@@ -76,10 +76,11 @@ regularizedGammaP(std::type_identity_t<Scalar> const & a, std::type_identity_t<S
     // 1 / d and r_0 = 1 / tiny for c, and r_n >= x - a + n + 1 for every n >= 1. Where a_n >= 0,
     // r_n >= b_n. Where a_n < 0, a_n / r_{n-1} >= -n: for n = 1, |a_1| = 1 - a < 1 and r_0 >= 1;
     // past it, a_n / r_{n-1} >= -n (n - a) / (x - a + n) >= -n since x >= 0. With x >= a + 1,
-    // every r_n is at least 3.
-    Scalar const tiny = Scalar((std::numeric_limits<Literal>::min)()) / epsilon;
+    // every r_n is at least 3. The start of c is computed in the literal type: in an autodiff scalar
+    // the derivative of 1 / tiny divides by tiny squared, which underflows, and is NaN.
+    Literal const tiny = (std::numeric_limits<Literal>::min)() / Literal(Eigen::NumTraits<Scalar>::epsilon());
     Scalar b = x + Scalar(1) - a;
-    Scalar c = Scalar(1) / tiny;
+    Scalar c = Scalar(Literal(1) / tiny);
     Scalar d = Scalar(1) / b;
     Scalar h = d;
     for (int i = 1; scalarFromCount<Scalar>(i) < maxIterations; ++i)

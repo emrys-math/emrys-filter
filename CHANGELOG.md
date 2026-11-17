@@ -410,6 +410,8 @@ instead.
   was undefined and could leave ancestors unwritten.
 - `LogSumExp` and `logSumExp()` compile for Eigen's `AutoDiffScalar`, which `LogSumExp::add()` of
   an array did not.
+- `chiSquaredCdf()` in an `AutoDiffScalar` has the chi-squared density as its derivative at
+  `x >= dof + 2` too, where it was NaN, and so does a Gaussian's `confidence()` there.
 
 ## [0.1.0] - 2026-11-13
 
