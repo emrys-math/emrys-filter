@@ -408,6 +408,11 @@ instead.
   which is positive, such as all NaN, in a build with `NDEBUG` returns ancestors of 0 rather than
   -1, and `resamplers::residual()` no longer converts a NaN or negative count to an integer, which
   was undefined and could leave ancestors unwritten.
+- `UnitQuaternion::rightJacobian()` is accurate to rounding near its series threshold, where
+  `1 - cos` cost it 2.6e-13 and its first-order series 4e-14, and `UnitQuaternion::logarithm()`
+  below its own, where it dropped the arctangent's cubic term (3.3e-13 relative). A half turn,
+  `w = 0`, now has one value and one rotation vector: `normalize()` and `logarithm()` choose the
+  sign whose axis points to positive x, then y, then z, where `q` and `-q` gave opposite vectors.
 - `LogSumExp` and `logSumExp()` compile for Eigen's `AutoDiffScalar`, which `LogSumExp::add()` of
   an array did not.
 - `chiSquaredCdf()` in an `AutoDiffScalar` has the chi-squared density as its derivative at

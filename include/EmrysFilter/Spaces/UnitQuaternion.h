@@ -35,7 +35,8 @@ namespace Emrys
  * Values are stored as (x, y, z, w), the order of <tt>Eigen::Quaternion::coeffs()</tt>, so a
  * state's attitude block is exactly what an <tt>Eigen::Quaternion</tt> stores and map() views it
  * as one; the product is Eigen's, Hamilton's. normalize() scales a value to unit norm with
- * \f$ w \ge 0 \f$, choosing one of the two quaternions of each rotation. Differences are rotation
+ * \f$ w > 0 \f$, choosing one of the two quaternions of each rotation, and for a half turn, where
+ * \f$ w = 0 \f$, the one whose axis points to positive x, y, then z (hemisphereSign()). Differences are rotation
  * vectors in Linear<3>, applied on the right, in the body frame:
  * \f[ q \boxplus \delta = q \otimes \mathrm{Exp}(\delta), \qquad
  *     q \boxminus p = \mathrm{Log}(p^{-1} \otimes q), \f]
@@ -69,8 +70,9 @@ struct UnitQuaternion
         return {};
     }
 
-    /** Scales each column of \a block, a value (x, y, z, w) per column, to unit norm with
-     * \f$ w \ge 0 \f$, writing through the const reference as writable() does.
+    /** Scales each column of \a block, a value (x, y, z, w) per column, to unit norm in the
+     * hemisphere of hemisphereSign(), \f$ w > 0 \f$ but for a half turn, writing through the const
+     * reference as writable() does.
      */
     template <typename Derived>
     void
@@ -80,9 +82,29 @@ struct UnitQuaternion
         auto & q = writable(block);
         for (Eigen::Index j = 0; j < q.cols(); ++j)
         {
-            T const sign = q(3, j) < T(0) ? T(-1) : T(1);
+            T const sign = hemisphereSign(q(0, j), q(1, j), q(2, j), q(3, j));
             q.col(j) *= sign / q.col(j).norm();
         }
+    }
+
+    /** \returns 1 or -1, the sign that takes the quaternion (x, y, z, w) to the one of \f$ \pm q \f$
+     * whose first nonzero coordinate in the order w, x, y, z is positive: the one with
+     * \f$ w > 0 \f$, and for a half turn, where \f$ w = 0 \f$, the one whose axis points to
+     * positive x, or failing that y, then z. normalize() and logarithm() both choose by it, so that
+     * \f$ q \f$ and \f$ -q \f$ are one value and one rotation vector, the half turn included.
+     */
+    template <typename T>
+    [[nodiscard]] static T
+    hemisphereSign(T const & x, T const & y, T const & z, T const & w)
+    {
+        for (T const * c : {&w, &x, &y, &z})
+        {
+            if (*c != T(0))
+            {
+                return *c < T(0) ? T(-1) : T(1);
+            }
+        }
+        return T(1);
     }
 
     /** Writes \f$ x \boxplus d = x \otimes \mathrm{Exp}(d) \f$ through \a out, column by column,
@@ -154,20 +176,25 @@ struct UnitQuaternion
     }
 
     /** \returns the rotation vector of the unit quaternion \a q, the logarithm map of SO(3), the
-     * short way round: \a q and \f$ -q \f$ give the same vector, of norm at most \f$ \pi \f$.
+     * short way round: \a q and \f$ -q \f$ give the same vector, of norm at most \f$ \pi \f$, a
+     * half turn's about the axis hemisphereSign() chooses. Below a small angle it is the series
+     * \f$ (2 / w)(1 - s^2 / 3w^2) v \f$ of \f$ 2 \operatorname{atan}(s / w) v / s \f$, with
+     * \f$ s = |v| \f$, which keeps its derivative at the identity.
      */
     template <typename Derived>
     [[nodiscard]] static Eigen::Matrix<typename Derived::Scalar, 3, 1>
     logarithm(Eigen::QuaternionBase<Derived> const & q)
     {
         using T = typename Derived::Scalar;
-        T const sign = q.w() < T(0) ? T(-1) : T(1);
+        T const sign = hemisphereSign(q.x(), q.y(), q.z(), q.w());
         T const w = sign * q.w();
         Eigen::Matrix<T, 3, 1> const v = sign * q.vec();
         T const s2 = v.squaredNorm();
         if (s2 < T(1e-12))
         {
-            return v * T(T(2) / w);
+            // The cubic term of the arctangent, without which the error is s^2 / 3, 3e-13 at the
+            // threshold.
+            return v * T(T(2) / w * T(T(1) - s2 / T(T(3) * w * w)));
         }
         T const s = Eigen::numext::sqrt(s2);
         T const angle = T(2) * Eigen::numext::atan2(s, w);
@@ -177,8 +204,10 @@ struct UnitQuaternion
     /** \returns the right Jacobian of SO(3) at the rotation vector \a d,
      * \f[ J_r(\delta) = I - \frac{1 - \cos\theta}{\theta^2} [\delta]_\times
      *     + \frac{\theta - \sin\theta}{\theta^3} [\delta]_\times^2, \qquad \theta = |\delta|, \f]
-     * from \ref Sola2018 "Solà, Deray, and Atchuthan (2018)", eq. (143), with its series
-     * \f$ I - \tfrac12 [\delta]_\times + \tfrac16 [\delta]_\times^2 \f$ below a small angle. It takes
+     * from \ref Sola2018 "Solà, Deray, and Atchuthan (2018)", eq. (143), with
+     * \f$ 1 - \cos\theta \f$ computed as \f$ 2 \sin^2(\theta / 2) \f$, which does not cancel, and
+     * below a small angle the series of both coefficients to \f$ \theta^2 \f$,
+     * \f$ \tfrac12 - \tfrac{\theta^2}{24} \f$ and \f$ \tfrac16 - \tfrac{\theta^2}{120} \f$. It takes
      * a change of the step to the change of \f$ q \boxplus \delta \f$ seen from there, so it is
      * both this space's reset Jacobian and the Jacobian of plus() in its step.
      */
@@ -192,10 +221,13 @@ struct UnitQuaternion
         T const angle2 = d.squaredNorm();
         if (angle2 < T(1e-8))
         {
-            return Eigen::Matrix<T, 3, 3>::Identity() - T(0.5) * skew + (skew * skew) / T(6);
+            T const first = T(0.5) - angle2 / T(24);
+            T const second = T(1) / T(6) - angle2 / T(120);
+            return Eigen::Matrix<T, 3, 3>::Identity() - first * skew + second * (skew * skew);
         }
         T const angle = Eigen::numext::sqrt(angle2);
-        return Eigen::Matrix<T, 3, 3>::Identity() - T((T(1) - Eigen::numext::cos(angle)) / angle2) * skew
+        T const halfSine = Eigen::numext::sin(T(angle / T(2)));
+        return Eigen::Matrix<T, 3, 3>::Identity() - T(T(2) * halfSine * halfSine / angle2) * skew
              + T((angle - Eigen::numext::sin(angle)) / (angle2 * angle)) * (skew * skew);
     }
 

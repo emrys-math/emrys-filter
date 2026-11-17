@@ -23,6 +23,7 @@
 #include <Eigen/Geometry>
 
 #include <array>
+#include <cmath>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -119,8 +120,9 @@ TEST(UnitQuaternion, BuildsValuesInItsOwnOrder)
     EXPECT_EQ(UnitQuaternion::map(identity).coeffs(), Eigen::Quaterniond::Identity().coeffs());
 }
 
-// normalize() scales to unit norm and picks w >= 0, so q and -q give one value; minus() agrees on
-// either sign of either argument, since they are the same rotation.
+// normalize() scales to unit norm and picks w > 0, so q and -q give one value (the half turn, with
+// w = 0, is HalfTurnHasOneValueAndOneRotationVector); minus() agrees on either sign of either
+// argument, since they are the same rotation.
 TEST(UnitQuaternion, NormalizesOntoOneHemisphere)
 {
     Eigen::Vector4d q = -3.0 * turned.coeffs();
@@ -162,6 +164,109 @@ TEST(UnitQuaternion, LogarithmTakesTheShortWay)
     Eigen::Vector3d const d = UnitQuaternion::logarithm(far);
     EXPECT_LT((d - Eigen::Vector3d{-0.5 * std::numbers::pi, 0.0, 0.0}).norm(), 1e-15);
     EXPECT_LT((UnitQuaternion::logarithm(UnitQuaternion::exponential(d)) - d).norm(), 1e-15);
+}
+
+// On either side of the angle where each switches to its series, and at a milliradian, the right
+// Jacobian and the logarithm match their closed forms in 60 digits, computed with mpmath by
+// tools/unit_quaternion_reference.py [reference-values], to a few ulp. Computed as 1 - cos, the
+// Jacobian was 2.6e-13 off just above its switch, and its series to first order 4e-14 just below;
+// the logarithm's series without its cubic term was 3.3e-13 off, relative, just below its switch.
+TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
+{
+    struct JacobianCase
+    {
+        Eigen::Vector3d step;
+        Eigen::Matrix3d expected;
+    };
+
+    for (auto const & c : {
+             JacobianCase{
+                 Eigen::Vector3d{6e-5, -7e-5, 4e-5},
+                 Eigen::Matrix3d{
+                     {9.999999989166666672137501e-1, 1.999929998316702180843847e-5, 3.500039997054146161050347e-5},
+                     {-2.000069998316631480835146e-5, 9.999999991333333337709999e-1, 2.999953330808356976852921e-5},
+                     {-3.499959997054186561041766e-5, -3.000046664141643176852391e-5, 9.999999985833333340487501e-1}
+                 }
+             },
+             JacobianCase{
+                 Eigen::Vector3d{6e-5, -7e-5, 3.8e-5},
+                 Eigen::Matrix3d{
+                     {9.999999989426666671923729e-1, 1.899929998425568242463393e-5, 3.500037997099647467418716e-5},
+                     {-1.900069998425498634454692e-5, 9.999999991593333337513127e-1, 2.999955664180688786028036e-5},
+                     {-3.499961997099685254612597e-5, -3.000044330847311367625161e-5, 9.999999985833333340377001e-1}
+                 }
+             },
+             JacobianCase{
+                 Eigen::Vector3d{6e-4, -7e-4, 4e-4},
+                 Eigen::Matrix3d{
+                     {9.999998916666721374998675e-1, 1.999299831702022428950612e-4, 3.500399705396476549213454e-4},
+                     {-2.000699831631322430513909e-4, 9.999999133333377099999027e-1, 2.999533080856908237438266e-4},
+                     {-3.499599705436876548273676e-4, -3.000466414143108238606954e-4, 9.999998583333404874998401e-1}
+                 }
+             },
+         })
+    {
+        EXPECT_LT((UnitQuaternion::rightJacobian(c.step) - c.expected).cwiseAbs().maxCoeff(), 4e-16)
+            << c.step.transpose();
+    }
+
+    struct LogarithmCase
+    {
+        Eigen::Vector3d v;
+        Eigen::Vector3d expected;
+    };
+
+    for (auto const & c : {
+             LogarithmCase{
+                 Eigen::Vector3d{6e-7, -7e-7, 4e-7},
+                 Eigen::Vector3d{
+                     1.200000000000201994242417e-6,
+                     -1.400000000000235659949486e-6,
+                     8.000000000001346628282777e-7
+                 }
+             },
+             LogarithmCase{
+                 Eigen::Vector3d{6e-7, -7e-7, 3.8e-7},
+                 Eigen::Vector3d{
+                     1.200000000000198775142247e-6,
+                     -1.400000000000231904332621e-6,
+                     7.60000000000125954450894e-7
+                 }
+             },
+         })
+    {
+        double const w = std::sqrt(1 - c.v.squaredNorm());
+        Eigen::Vector3d const log = UnitQuaternion::logarithm(Eigen::Quaterniond{w, c.v(0), c.v(1), c.v(2)});
+        EXPECT_LT((log - c.expected).norm(), 4e-16 * c.expected.norm()) << c.v.transpose();
+    }
+}
+
+// A half turn has w = 0, where q and -q both have w >= 0: normalize() and the logarithm choose the
+// one whose axis points to positive x, then y, then z, so that both signs give one value, and one
+// rotation vector of norm π.
+TEST(UnitQuaternion, HalfTurnHasOneValueAndOneRotationVector)
+{
+    for (Eigen::Vector3d const axis :
+         {Eigen::Vector3d{0.0, 0.6, 0.8},
+          Eigen::Vector3d{0.0, -0.6, 0.8},
+          Eigen::Vector3d{0.0, 0.0, -1.0},
+          Eigen::Vector3d{-0.48, 0.6, 0.64}})
+    {
+        Eigen::Vector3d const chosen = axis
+                                     * (axis(0) != 0   ? std::copysign(1.0, axis(0))
+                                        : axis(1) != 0 ? std::copysign(1.0, axis(1))
+                                                       : std::copysign(1.0, axis(2)));
+        auto const value = Eigen::Vector4d{chosen(0), chosen(1), chosen(2), 0.0};
+        for (double const sign : {1.0, -1.0})
+        {
+            Eigen::Vector4d q = sign * Eigen::Vector4d{axis(0), axis(1), axis(2), 0.0};
+            Emrys::normalizeValues(UnitQuaternion{}, q);
+            EXPECT_LT((q - value).norm(), 1e-15) << axis.transpose() << ", " << sign;
+            Eigen::Vector3d const log =
+                UnitQuaternion::logarithm(Eigen::Quaterniond{0.0, sign * axis(0), sign * axis(1), sign * axis(2)});
+            EXPECT_LT((log - std::numbers::pi * chosen).norm(), 1e-15) << axis.transpose() << ", " << sign;
+        }
+    }
 }
 
 // The space's reset Jacobian is its closed-form right Jacobian, which the reset computed by
