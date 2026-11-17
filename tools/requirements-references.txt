@@ -1,0 +1,5 @@
+# The packages of the scripts that compute test references [reference-values]. Install them into
+# .venv at the checkout's root, which git ignores:
+#   python -m venv .venv
+#   .venv/Scripts/python -m pip install -r tools/requirements-references.txt   (.venv/bin elsewhere)
+mpmath==1.4.1

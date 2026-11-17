@@ -103,10 +103,10 @@ TEST(Math, PiOfAFloatingPointScalarIsTheStandardConstant)
 }
 
 // log2Pi() of a floating-point scalar is log 2 pi correctly rounded to its type: the expected
-// literals are 40 digits of log 2 pi from a 60-digit decimal computation, which the compiler rounds
-// once, and casting the library's long double literal rounds twice to the same value for float and
-// double (checked in exact rational arithmetic). std::log(2 * pi) is one ulp low in double, since
-// pi is rounded before the log, so it is no reference.
+// literals are 40 digits of log 2 pi computed with mpmath by tools/math_reference.py
+// [reference-values], which the compiler rounds once, and casting the library's long double literal rounds twice to the
+// same value for float and double (checked in exact rational arithmetic). std::log(2 * pi) is one ulp low in double,
+// since pi is rounded before the log, so it is no reference.
 TEST(Math, Log2PiOfAFloatingPointScalarIsCorrectlyRounded)
 {
     EXPECT_EQ(Emrys::log2Pi<float>(), 1.837877066409345483560659472811235279723F);

@@ -132,6 +132,7 @@ Read the index, then the decisions your change touches.
 | [benchmarks](#benchmarks) | Speed is benchmarked in this repository against hand-rolled Eigen |
 | [speed-before-build-time](#speed-before-build-time) | No change to the headers trades a filter's speed for compile time |
 | [coverage](#coverage) | Full coverage is instantiation, region, and axis coverage, measured per instantiation (region, entity, and compile-error coverage built; axes Verification) |
+| [reference-values](#reference-values) | A test's expected values are computed independently, ahead of time, by a script kept beside the tests, and written into the test |
 | [check-stages](#check-stages) | Checks run in stages chosen by what each can catch, and the diff decides which a change needs |
 | [static-analysis](#static-analysis) | clang-tidy analyzes the headers through every test, example, and benchmark, before each release |
 | [splitting-hooks](#splitting-hooks) | Splitting by nonlinearity is our own work, kept outside the library, with the library supplying the hooks (the action outside the library; hooks not built: step 16b) |
@@ -3023,6 +3024,37 @@ with a message or a deleted function; its negative compile test is a case in
 by the report, and `tools/check_compile_errors.py` checks that each claim has one or a reason no
 misuse reaches it. CI's `coverage` job runs the tests and the report, and the `layers` job the
 check. The axis checklist is not built yet (roadmap, Verification).
+
+### reference-values
+
+*A test's expected values are computed independently, ahead of time, by a script kept beside the
+tests, and written into the test.*
+
+**Rule.** An expected value in a test is a closed form written in the test, the result of an
+independent implementation in the test itself (the filters' recursions in plain Eigen), or a
+literal computed by a script in `tools/` that the test's comment names. Such a script computes in
+exact or arbitrary-precision arithmetic: Python's `fractions` and `decimal`, or mpmath, by a method
+other than the code's where one exists. A reference computed by the code's own method checks its
+rounding, not its method, and the test says so. A double-precision library, NumPy or SciPy, may
+cross-check but sets no tolerance tighter than its own accuracy. No test runs Python. A script's
+packages are pinned in `tools/requirements-references.txt` and installed into a virtual
+environment, `.venv` at the checkout's root, which git ignores.
+
+**Why.** A test runs wherever the library builds, under QEMU for the Cortex-M and through the
+vcpkg and Conan packages among them, and must give the same verdict on each, which a literal does
+and a package installed at test time need not. The script beside it lets anyone recompute and
+review the literal. A reference by another method is what catches a wrong method: the incomplete
+gamma function's references at large shapes are a quadrature, not the asymptotic expansion that
+the code evaluates.
+
+**Rejected.** Python packages at test time, in a virtual environment the tests build: every test
+platform would need Python and a network, and a package update could change a verdict. SciPy or
+NumPy as the standard: they compute in double, and SciPy's incomplete gamma takes the library's
+expansion. FilterPy for the filters: another double-precision implementation, unreleased since
+2018, where the recursion in plain Eigen in each test is more independent.
+
+**Where.** The scripts in `tools/`, named for the tests they serve, as `chi_squared_reference.py`
+for `tests/Core/chi_squared.cpp`; `tools/requirements-references.txt`; `.venv` in `.gitignore`.
 
 ### check-stages
 

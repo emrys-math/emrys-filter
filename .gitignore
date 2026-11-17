@@ -8,3 +8,4 @@ CMakeUserPresets.json
 CLAUDE.local.md
 /.claude/
 __pycache__/
+/.venv/
