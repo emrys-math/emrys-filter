@@ -5,7 +5,7 @@
  * accepts, where the standard library and Eigen serve only some of them. Library code calls these
  * rather than their \c std:: or \c Eigen::numext:: counterparts, and they are public so that a
  * user's function evaluated in such a scalar, such as a measurement under \c methods::linearized(), can
- * too: pi(), log2Pi(), logGamma(), logOnePlus(), isFinite(), isNaN(), and allFinite().
+ * too: pi(), log2Pi(), logGamma(), logOnePlus(), erfcOf(), isFinite(), isNaN(), and allFinite().
  *
  * <b>Why this header exists.</b> Every distribution, model, and filter takes a \c Scalar, and
  * RealScalar admits any real number type, not only \c float, \c double, and <tt>long
@@ -29,7 +29,7 @@
  *   error with nothing to show for it.
  * - \c Eigen::numext::lgamma has implementations for \c float and \c double only; anything
  *   else, <tt>long double</tt> included, is a static assertion.
- * - \c AutoDiffScalar has no \c lgamma, \c log1p, \c floor, \c isfinite, or \c isnan, so the \c numext
+ * - \c AutoDiffScalar has no \c lgamma, \c log1p, \c erfc, \c floor, \c isfinite, or \c isnan, so the \c numext
  *   versions, \c std versions found through a <tt>using std::f;</tt> line, and Eigen's own
  *   <tt>DenseBase::allFinite()</tt> fail to compile for it.
  * - Arithmetic on \c AutoDiffScalar values yields expression types
@@ -258,6 +258,39 @@ logOnePlus(std::type_identity_t<Scalar> const & x)
     else
     {
         return Eigen::numext::log1p(x);
+    }
+}
+
+/** \ingroup Core
+ * \returns \f$ \operatorname{erfc}(x) = 1 - \operatorname{erf}(x) \f$, the complementary
+ * [error function](https://en.wikipedia.org/wiki/Error_function), as a \a Scalar, accurate where
+ * it is small.
+ *
+ * In place of \c Eigen::numext::erfc, which \c AutoDiffScalar lacks. A floating-point \a Scalar
+ * takes \c std::erfc. An \c Eigen::AutoDiffScalar takes its value's and carries the derivatives by
+ * \f$ \tfrac{d}{dx} \operatorname{erfc}(x) = -\tfrac{2}{\sqrt\pi} e^{-x^2} \f$. Any other scalar
+ * calls its own \c erfc, found by argument-dependent lookup.
+ *
+ * \a Scalar is not deduced, as for logGamma(): a call names it, as in <tt>erfcOf<Scalar>(x)</tt>.
+ */
+template <typename Scalar>
+[[nodiscard]] Scalar
+erfcOf(std::type_identity_t<Scalar> const & x)
+{
+    if constexpr (std::floating_point<Scalar>)
+    {
+        return std::erfc(x);
+    }
+    else if constexpr (internal::isAutoDiffScalar<Scalar>)
+    {
+        using Real = typename Scalar::Real;
+        Real const v = x.value();
+        Real const slope = -Real(2) / std::sqrt(std::numbers::pi_v<Real>) * std::exp(-v * v);
+        return Scalar{erfcOf<Real>(v), slope * x.derivatives()};
+    }
+    else
+    {
+        return erfc(x);
     }
 }
 

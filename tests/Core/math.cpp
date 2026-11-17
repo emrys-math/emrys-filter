@@ -1,7 +1,7 @@
 // The constants and scalar functions of Core/Math.h, a follow-up to roadmap step 13b's review
-// findings: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(), floorOf(), isFinite(), and isNaN() in
-// each scalar kind they serve, a floating-point type, Eigen's AutoDiffScalar, and a scalar whose
-// literal type is itself, standing in for a multiprecision type; and compileTimeSqrt(), in double.
+// findings: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(), erfcOf(), floorOf(), isFinite(), and isNaN()
+// in each scalar kind they serve, a floating-point type, Eigen's AutoDiffScalar, and a scalar whose literal type is
+// itself, standing in for a multiprecision type; and compileTimeSqrt(), in double.
 
 #include <EmrysFilter/Core/Math.h>
 
@@ -61,6 +61,15 @@ Extended
 log(Extended x)
 {
     return Extended{std::log(x.value)};
+}
+
+int erfcCalls = 0;
+
+Extended
+erfc(Extended x)
+{
+    ++erfcCalls;
+    return Extended{std::erfc(x.value)};
 }
 
 }  // namespace
@@ -217,6 +226,28 @@ TEST(Math, LogOnePlusCarriesDerivatives)
     Dual const sum = Emrys::logOnePlus<Dual>(x + y);
     EXPECT_EQ(sum.value(), std::log1p(1.0 + 1e-20));
     EXPECT_EQ(sum.derivatives(), Eigen::Vector2d(0.5, 0.5));
+}
+
+// erfcOf() is std::erfc for floating-point scalars, the scalar's own erfc otherwise, and for an
+// AutoDiffScalar the value's erfc with derivatives scaled by -2 exp(-x^2) / sqrt(pi), an
+// expression of Duals converting to a Dual first.
+TEST(Math, ErfcOfInEachScalarKind)
+{
+    EXPECT_EQ(Emrys::erfcOf<double>(20.0), std::erfc(20.0));
+    EXPECT_EQ(Emrys::erfcOf<float>(-1.5f), std::erfc(-1.5f));
+    EXPECT_EQ(Emrys::erfcOf<long double>(0.5L), std::erfc(0.5L));
+
+    erfcCalls = 0;
+    EXPECT_EQ(Emrys::erfcOf<Extended>(Extended{0.5L}).value, std::erfc(0.5L));
+    EXPECT_EQ(erfcCalls, 1);
+
+    auto const x = Dual{0.25, Eigen::Vector2d{1.0, 0.0}};
+    auto const y = Dual{0.5, Eigen::Vector2d{0.0, 2.0}};
+    Dual const value = Emrys::erfcOf<Dual>(x + y);
+    double const slope = -2 / std::sqrt(std::numbers::pi) * std::exp(-0.75 * 0.75);
+    EXPECT_EQ(value.value(), std::erfc(0.75));
+    EXPECT_NEAR(value.derivatives()(0), slope, 1e-16);
+    EXPECT_NEAR(value.derivatives()(1), 2 * slope, 1e-16);
 }
 
 // floorOf() is std::floor for floating-point scalars, numext::floor otherwise, and for an

@@ -1,6 +1,8 @@
 // The chi-squared CDF and quantile of Core/ChiSquared.h (step 2b): against closed forms, tabulated
 // values, and each other, at the edges of their domains, in float, and in Eigen's AutoDiffScalar
-// on both expansions of the regularized incomplete gamma function.
+// on each of the three expansions of the regularized incomplete gamma function; the incomplete
+// gamma function itself against 60-digit references at shapes up to 1e300, where Temme's
+// expansion takes over; and a return at every degree of freedom [value-preconditions].
 
 #include <EmrysFilter/Core/ChiSquared.h>
 
@@ -145,20 +147,103 @@ TEST(ChiSquared, ComputesInFloat)
     }
 }
 
+// P(a, x) against references to 60 digits from tools/incomplete_gamma_reference.py: at a = 100,
+// where Temme's expansion begins, on both sides of |x - a| = 0.4 a, where it hands over to the
+// series and the continued fraction; at a = 20000, which a cumulative monitor reaches; and at
+// a = 1e12, 1e30, and 1e300, where the series near x = a took a million terms, never returned, or
+// lost every digit to cancellation. The tolerance is 1e-12 relative, plus 4e-16 absolute, the
+// precision of a P near 1, whose complement it cannot carry.
+TEST(ChiSquared, IncompleteGammaMatchesReferences)
+{
+    struct Case
+    {
+        double a;
+        double x;
+        double p;
+    };
+
+    for (auto const & c : {
+             Case{1.00000000000000000e+2, 5.50000000000000000e+1, 3.2807973159552133085384626e-8},
+             Case{1.00000000000000000e+2, 6.00000000000000000e+1, 1.4815276326460467889180847e-6},
+             Case{1.00000000000000000e+2, 8.00000000000000000e+1, 1.7108313035133114165877308e-2},
+             Case{1.00000000000000000e+2, 9.50000000000000000e+1, 3.1735681116979999988020676e-1},
+             Case{1.00000000000000000e+2, 1.00000000000000000e+2, 5.1329879827914866485731426e-1},
+             Case{1.00000000000000000e+2, 1.01000000000000000e+2, 5.5289629343451124578668667e-1},
+             Case{1.00000000000000000e+2, 1.05000000000000000e+2, 7.0024534239115626755790790e-1},
+             Case{1.00000000000000000e+2, 1.20000000000000000e+2, 9.7213626010947933851581483e-1},
+             Case{1.00000000000000000e+2, 1.40000000000000000e+2, 9.9983894282528744414171307e-1},
+             Case{1.00000000000000000e+2, 1.45000000000000000e+2, 9.9996737275736458468017766e-1},
+             Case{2.00000000000000000e+4, 1.60000000000000000e+4, 1.3384359963055840298712885e-203},
+             Case{2.00000000000000000e+4, 1.90000000000000000e+4, 3.2368746436185901831330759e-13},
+             Case{2.00000000000000000e+4, 2.00000000000000000e+4, 5.0094031623374932319384597e-1},
+             Case{2.00000000000000000e+4, 2.02000000000000000e+4, 9.2100763001109949984023286e-1},
+             Case{2.00000000000000000e+4, 2.10000000000000000e+4, 9.9999999999828513339142460e-1},
+             Case{2.00000000000000000e+4, 2.40000000000000000e+4, 1.0000000000000000000000000e+0},
+             Case{2.00000000000000000e+4, 2.80000000000000000e+4, 1.0000000000000000000000000e+0},
+             Case{2.00000000000000000e+4, 2.90000000000000000e+4, 1.0000000000000000000000000e+0},
+             Case{1.00000000000000000e+12, 9.99997000000000000e+11, 1.3498862133920378812115962e-3},
+             Case{1.00000000000000000e+12, 9.99999000000000000e+11, 1.5865525393141672293200290e-1},
+             Case{1.00000000000000000e+12, 1.00000000000000000e+12, 5.0000013298076013381163143e-1},
+             Case{1.00000000000000000e+12, 1.00000050000000000e+12, 6.9146254929034296103846234e-1},
+             Case{1.00000000000000000e+12, 1.00000200000000000e+12, 9.7724981406088127511541852e-1},
+             Case{1.00000000000000002e+30, 9.99999999999997064e+29, 1.5608779714119041136906374e-3},
+             Case{1.00000000000000002e+30, 9.99999999999999035e+29, 1.6227214869029362549433061e-1},
+             Case{1.00000000000000002e+30, 1.00000000000000002e+30, 5.0000000000000013298076013e-1},
+             Case{1.00000000000000002e+30, 1.00000000000000044e+30, 6.6356502804037580192874258e-1},
+             Case{1.00000000000000002e+30, 1.00000000000000199e+30, 9.7559942315420327843005132e-1},
+             Case{1.00000000000000005e+300, 1.00000000000000005e+300, 5.0000000000000000000000000e-1},
+         })
+    {
+        EXPECT_NEAR(Emrys::internal::regularizedGammaP<double>(c.a, c.x), c.p, 1e-12 * c.p + 4e-16)
+            << "a " << c.a << ", x " << c.x;
+    }
+}
+
+// The degrees of freedom have no bound, and every call returns: the CDF at its median is a half,
+// with the 1 / (3 sqrt(2 pi a)) of P(a, a) gone below rounding, up to the largest double; a
+// quantile past the largest double is infinity, and one just below it finite; and infinite
+// degrees of freedom put every finite value at probability 0 and every quantile at infinity.
+// Before Temme's expansion, x near the degrees of freedom took some sqrt(dof) iterations, and
+// from about 1e30 never stopped.
+TEST(ChiSquared, ReturnsAtEveryDegreeOfFreedom)
+{
+    double const largest = std::numeric_limits<double>::max();
+    double const infinity = std::numeric_limits<double>::infinity();
+    EXPECT_NEAR(chiSquaredCdf<double>(largest, largest), 0.5, 1e-15);
+    EXPECT_NEAR(chiSquaredCdf<double>(1e30, 1e30), 0.5, 1e-15);
+    EXPECT_EQ(chiSquaredQuantile<double>(0.99, largest), infinity);
+    double const nearLargest = largest / 1.5;
+    EXPECT_NEAR(chiSquaredQuantile<double>(0.99, nearLargest) / nearLargest, 1.0, 1e-15);
+    // The median of chi-squared with k degrees of freedom is k - 2/3 + O(1 / k).
+    EXPECT_NEAR(chiSquaredQuantile<double>(0.5, 1e12), 1e12 - 2.0 / 3.0, 1e-3);
+    EXPECT_NEAR(chiSquaredQuantile<double>(0.5, 1e20) / 1e20, 1.0, 1e-15);
+    EXPECT_EQ(chiSquaredCdf<double>(1e300, infinity), 0.0);
+    EXPECT_EQ(chiSquaredQuantile<double>(0.5, infinity), infinity);
+    float const largestFloat = std::numeric_limits<float>::max();
+    EXPECT_NEAR(chiSquaredCdf<float>(largestFloat, largestFloat), 0.5f, 1e-6f);
+    EXPECT_EQ(chiSquaredQuantile<float>(0.99f, largestFloat), std::numeric_limits<float>::infinity());
+}
+
 // In an AutoDiffScalar the CDF has the double evaluation's value and, as its derivative in x, the
-// chi-squared density, on the series (x < k + 2) and on the continued fraction (x >= k + 2),
-// with x the one variable. The tolerance allows for each expansion stopping at the value's
-// epsilon, not the derivative's.
+// chi-squared density, on the series (x < k + 2), on the continued fraction (x >= k + 2), and
+// at 300 degrees of freedom on Temme's expansion, x = k included, where its eta has a square
+// root of zero; x is the one variable. The tolerance allows for each expansion stopping at the
+// value's epsilon, not the derivative's.
 TEST(ChiSquared, CdfOfAnAutoDiffScalarHasTheDensityAsItsDerivative)
 {
     using Dual = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
-    double const dof = 3.0;
-    double const a = dof / 2;
-    for (double const x : {1.0, 9.0, 30.0})
+    for (auto const & [dof, x] :
+         {std::pair{3.0, 1.0},
+          std::pair{3.0, 9.0},
+          std::pair{3.0, 30.0},
+          std::pair{300.0, 260.0},
+          std::pair{300.0, 300.0},
+          std::pair{300.0, 330.0}})
     {
+        double const a = dof / 2;
         Dual const cdf = chiSquaredCdf<Dual>(Dual{x, 1, 0}, Dual{dof});
         double const density = std::exp((a - 1) * std::log(x) - x / 2 - a * std::numbers::ln2 - std::lgamma(a));
-        EXPECT_NEAR(cdf.value(), chiSquaredCdf<double>(x, dof), 1e-15) << x;
-        EXPECT_NEAR(cdf.derivatives()(0), density, 1e-12) << x;
+        EXPECT_NEAR(cdf.value(), chiSquaredCdf<double>(x, dof), 1e-15) << dof << ", " << x;
+        EXPECT_NEAR(cdf.derivatives()(0), density, 1e-12) << dof << ", " << x;
     }
 }

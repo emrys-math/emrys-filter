@@ -412,6 +412,15 @@ instead.
   an array did not.
 - `chiSquaredCdf()` in an `AutoDiffScalar` has the chi-squared density as its derivative at
   `x >= dof + 2` too, where it was NaN, and so does a Gaussian's `confidence()` there.
+- **Security:** `chiSquaredCdf()` and `chiSquaredQuantile()` return at every degree of freedom, and
+  are accurate there. Near `x = dof` they took some `sqrt(dof)` iterations, lost every digit to
+  cancellation by `dof = 1e16` (the CDF at the median came out `1.8e-8`, not a half), and from
+  about `dof = 1e30` never returned, the iteration counter overflowing on the way. A large
+  degree of freedom now goes through Temme's uniform asymptotic expansion, the prefactor of every
+  expansion is computed without the cancellation, and every loop is bounded. A quantile past the
+  largest finite value is infinity, which the bracket's doubling reached too soon for degrees of
+  freedom above half of it. Cumulative NIS and NEES monitors over long runs, and gates on
+  measurements of many dimensions, are what reach such degrees of freedom.
 
 ## [0.1.0] - 2026-11-13
 

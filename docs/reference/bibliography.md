@@ -457,6 +457,11 @@ B. P. Welford. Note on a method for calculating corrected sums of squares and pr
 **Not read.** Described in
 [Algorithms for calculating variance](https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance#Welford's_online_algorithm).
 
+\anchor Temme1979
+N. M. Temme. The asymptotic expansion of the incomplete gamma functions. *SIAM Journal on
+Mathematical Analysis*, 10(4):757–766, 1979.
+**Not read.** Described in [DLMF §8.12](https://dlmf.nist.gov/8.12).
+
 \anchor Thompson1986
 I. J. Thompson and A. R. Barnett. Coulomb and Bessel functions of complex arguments and order.
 *Journal of Computational Physics*, 64(2):490–509, 1986.
