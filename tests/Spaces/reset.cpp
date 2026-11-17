@@ -129,6 +129,38 @@ struct Attitudes : Repeated<Attitude, 3>
 
 using Formation = Composite<Position, Attitudes>;
 
+/** A pose that gives its reset Jacobian as a whole, 2 I, where its attitude alone would give J_r:
+ * the value tells whose Jacobian was used.
+ */
+struct OwnResetPose : Composite<Position, ClosedFormAttitude>
+{
+    template <typename X, typename D, typename Out>
+    void
+    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Eigen::MatrixBase<Out> const & out) const
+    {
+        auto & o = Emrys::writable(out);
+        o.setIdentity();
+        o *= 2.0;
+    }
+};
+
+/** Repeated attitudes that give their reset Jacobian as a whole, 3 I. */
+struct OwnResetAttitudes : Repeated<ClosedFormAttitude, 3>
+{
+    using Repeated::Repeated;
+
+    template <typename X, typename D, typename Out>
+    void
+    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Eigen::MatrixBase<Out> const & out) const
+    {
+        auto & o = Emrys::writable(out);
+        o.setIdentity();
+        o *= 3.0;
+    }
+};
+
+using Rig = Composite<Velocity, OwnResetPose, OwnResetAttitudes>;
+
 static_assert(hasIdentityReset<Linear<3>>);
 static_assert(hasIdentityReset<Heading>);
 static_assert(hasIdentityReset<Range>);
@@ -292,6 +324,25 @@ TEST(Reset, RepeatedBlocksResetEachRepetition)
 
     Eigen::Matrix<double, 15, 1> const moved = Emrys::plus(space, x, d);
     EXPECT_LT((Emrys::minus(space, moved, x) - d).norm(), 1e-12);
+}
+
+// A Composite or a Repeated block that gives its own reset Jacobian is reset by it as a whole, at
+// its offsets, rather than block by block or repetition by repetition: the Jacobian of a velocity, a
+// pose giving 2 I, and two attitudes giving 3 I together is blockdiag(I, 2 I, 3 I), where the
+// attitudes inside would have given J_r.
+TEST(Reset, BlocksWithTheirOwnJacobianAreResetWhole)
+{
+    static_assert(Emrys::Space<Rig> && !hasIdentityReset<Rig>);
+    auto const space = Rig{Velocity{}, OwnResetPose{}, OwnResetAttitudes{ClosedFormAttitude{}, 2}};
+    auto x = Eigen::VectorXd(18);
+    x << 0.1, 0.2, 0.3, 1.0, 2.0, 3.0, turned, Quaternion<double>::UnitW(), turned;
+    auto d = Eigen::VectorXd(15);
+    d << 0.1, 0.1, 0.1, 0.2, 0.2, 0.2, 0.3, -0.1, 0.4, 0.5, 0.0, -0.2, 0.1, 0.6, -0.3;
+
+    Eigen::Matrix<double, 15, 15> expected = Eigen::Matrix<double, 15, 15>::Identity();
+    expected.block<6, 6>(3, 3) *= 2.0;
+    expected.block<6, 6>(9, 9) *= 3.0;
+    EXPECT_EQ(Eigen::MatrixXd{resetJacobian(space, x, d)}, Eigen::MatrixXd{expected});
 }
 
 // The Kalman update on a space with an identity reset is bit for bit the update on Linear<4> given

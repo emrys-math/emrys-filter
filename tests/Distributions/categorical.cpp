@@ -1,10 +1,10 @@
-// Discrete spaces and the distributions over them (step 5a, [discrete-spaces], [density-names], [params-and-density]):
-// DiscreteSpace and DiscreteProduct cardinalities and named values; CategoricalParams, whose weights are written
+// The distributions over discrete spaces (step 5a, [discrete-spaces], [density-names], [params-and-density]):
+// CategoricalParams, whose weights are written
 // unchecked or built from independent axes, and checked once by toDensity(), and the Categorical view it returns;
 // normalization, entropy, events, marginals, conditionals by path, Bayes updates, run-time cardinality, and sampling, a
 // batch or one draw at a time [allocation]; MarkovChain prediction, chains from transition weights, with independent
 // axes of a product, and from mean sojourn times and exit weights, the ChainError of values that fail to define one,
-// and stationary distributions.
+// and stationary distributions. The spaces themselves are tested in tests/Spaces/discrete.cpp.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Spaces/Discrete.h>
@@ -84,95 +84,6 @@ probabilitiesOf(Params const & params)
 }
 
 }  // namespace
-
-// A product of fixed dimensions is empty, like a fixed-size Composite.
-static_assert(std::is_empty_v<Mode> && std::is_empty_v<DiscreteProduct<Maneuver, Finite<3>>>);
-
-// Named, Finite, and DiscreteProduct satisfy DiscreteSpace and Linear does not; fixed cardinalities
-// and value indices are constexpr, a product with a dynamic axis has dynamic cardinality and a
-// bound, and a run-time product reports cardinality, strides, flat values, and coordinates.
-TEST(DiscreteSpace, Cardinalities)
-{
-    static_assert(DiscreteSpace<Maneuver> && DiscreteSpace<Mode> && DiscreteSpace<Finite<5>>);
-    static_assert(DiscreteSpace<Finite<Eigen::Dynamic>> && DiscreteSpace<Nested>);
-    static_assert(!DiscreteSpace<Linear<2>>);
-    static_assert(std::is_empty_v<Maneuver> && std::is_empty_v<Finite<4>>);
-    static_assert(Maneuver::Cardinality == 2 && Mode::Cardinality == 4 && Nested::Cardinality == 8);
-    static_assert(Maneuver::index<Cruise>() == 0 && Maneuver::index<Turn>() == 1);
-    static_assert(DiscreteProduct<Cell, Finite<Eigen::Dynamic>>::Cardinality == Eigen::Dynamic);
-    static_assert(DiscreteProduct<Cell, Finite<Eigen::Dynamic, 4>>::MaxCardinality == 12);
-
-    auto const grid = DiscreteProduct<Cell, Finite<Eigen::Dynamic>>{Cell{}, Finite<Eigen::Dynamic>{5}};
-    EXPECT_EQ(grid.cardinality(), 15);
-    EXPECT_EQ(grid.stride<0>(), 5);
-    EXPECT_EQ(grid.stride<1>(), 1);
-    EXPECT_EQ(grid.value({2, 3}), 13);
-    EXPECT_EQ(grid.coordinates(13), (std::array<Eigen::Index, 2>{2, 3}));
-    EXPECT_NE(grid, (DiscreteProduct<Cell, Finite<Eigen::Dynamic>>{Cell{}, Finite<Eigen::Dynamic>{4}}));
-}
-
-// valueOf<Names...>() flattens a product's named values with the last axis varying fastest, in any
-// order of names, and a nested product flattens as if its axes were listed in place.
-TEST(DiscreteSpace, ValuesByName)
-{
-    // The last dimension varies fastest.
-    EXPECT_EQ((valueOf<Mode, Cruise, Inlier>()), 0);
-    EXPECT_EQ((valueOf<Mode, Cruise, Outlier>()), 1);
-    EXPECT_EQ((valueOf<Mode, Turn, Inlier>()), 2);
-    EXPECT_EQ((valueOf<Mode, Outlier, Turn>()), 3);
-    EXPECT_EQ((valueOf<Maneuver, Turn>()), 1);
-
-    // A nested product flattens as if its dimensions were listed in place.
-    EXPECT_EQ((valueOf<Nested, Turn, TagPath<SensorA, Inlier>, TagPath<SensorB, Outlier>>()), 5);
-    EXPECT_EQ((valueOf<Nested, Turn, TagPath<Sensors, SensorA, Outlier>, TagPath<SensorB, Outlier>>()), 7);
-    EXPECT_EQ((DiscreteProduct<Maneuver, SensorA, SensorB>{}.value({1, 0, 1})), 5);
-}
-
-namespace
-{
-
-struct Row : Finite<Eigen::Dynamic>
-{
-    using Finite::Finite;
-};
-
-/** \returns 1 for the mode (Turn, Outlier), whose flat index is a constant expression usable as a case label */
-int
-isTurnOutlier(Eigen::Index mode)
-{
-    switch (mode)
-    {
-        case valueOf<Mode, Turn, Outlier>():
-            return 1;
-        default:
-            return 0;
-    }
-}
-
-}  // namespace
-
-// at<Axis>(i) gives an axis without names its value, alone or beside named values, in any order; a
-// Named axis takes an index too, and a product takes one per leaf axis in order. valueOf() of a
-// fixed-size space is a constant expression, and of a run-time one counts its run-time cardinality.
-TEST(DiscreteSpace, ValuesByIndex)
-{
-    using Gridded = DiscreteProduct<Maneuver, Cell>;
-    static_assert(valueOf<Gridded, Turn>(Emrys::at<Cell>(2)) == 5);
-    static_assert(valueOf<Gridded>(Emrys::at<Cell>(2), Emrys::at<Maneuver>(1)) == 5);
-    static_assert(valueOf<Gridded>(Emrys::at<Gridded>(1, 2)) == 5);
-    static_assert(valueOf<Turn>(Gridded{}, Emrys::at<Cell>(2)) == 5);
-    static_assert(valueOf<Mode, Turn, Outlier>() == 3);
-    EXPECT_EQ(isTurnOutlier(3), 1);
-    EXPECT_EQ(isTurnOutlier(2), 0);
-
-    // A nested product takes one index per leaf axis, so Sensors's two flatten in place.
-    static_assert(valueOf<Nested, Turn>(Emrys::at<Sensors>(1, 1)) == 7);
-    static_assert(valueOf<Nested, Turn, TagPath<SensorA, Inlier>>(Emrys::at<TagPath<Sensors, SensorB>>(1)) == 5);
-
-    auto const space = DiscreteProduct<Maneuver, Row>{Maneuver{}, Row{5}};
-    EXPECT_EQ(valueOf<Turn>(space, Emrys::at<Row>(3)), 8);
-    EXPECT_EQ(valueOf<Cruise>(space, Emrys::at<Row>(4)), 4);
-}
 
 // Parameters from a space are uniform, with log-weights that are already log-probabilities;
 // fromWeights(), with or without its fixed-size space, and log-weights need not sum to one, and
@@ -349,6 +260,13 @@ TEST(Categorical, NestedDimensionsByPath)
     auto const givenAOutlier = p.conditional<TagPath<SensorA, Outlier>>();
     static_assert(std::is_same_v<decltype(givenAOutlier), CategoricalParams<DiscreteProduct<Maneuver, SensorB>> const>);
     EXPECT_TRUE(probabilitiesOf(givenAOutlier).isApprox(Eigen::Array4d{3, 4, 7, 8} / 22));
+
+    // A path may start at the nested product's own tag, which the complement then enters.
+    CategoricalParams<SensorA> const a = p.marginal<TagPath<Sensors, SensorA>>();
+    EXPECT_TRUE(probabilitiesOf(a).isApprox(Eigen::Array2d{14, 22} / total));
+    auto const givenSensorsAOutlier = p.conditional<TagPath<Sensors, SensorA, Outlier>>();
+    static_assert(std::is_same_v<decltype(givenSensorsAOutlier), decltype(givenAOutlier)>);
+    EXPECT_TRUE(probabilitiesOf(givenSensorsAOutlier).isApprox(probabilitiesOf(givenAOutlier)));
 }
 
 // independent() on a product multiplies one distribution per axis into the weight of each value, in

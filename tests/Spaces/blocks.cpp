@@ -4,8 +4,9 @@
 // or matrix's block for a path with the rows the space's type fixes, in values and in differences, on a fixed space, a
 // resizable one, a Repeated block, and a UnitQuaternion block, whose value and difference blocks differ; idx() and
 // block() of one repetition, of a sequence, and of a list of them, through the tags that hold the repeated block; the
-// space of several repetitions (Spaces/Subspace.h); the size check against the space; and zeros(). Expected addresses
-// and sizes are counted by hand from the spaces' layouts.
+// space of several repetitions (Spaces/Subspace.h); the size check against the space; zeros(); and
+// internal::pathLiesIn, whether one path's block lies in another's. Expected addresses and sizes are counted by hand
+// from the spaces' layouts.
 
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -110,6 +111,19 @@ using RangeBearing = Composite<Range, Bearing>;
 struct Ownship : Composite<Position, Velocity>
 {};
 
+struct Platform : Composite<Ownship, Bias>
+{};
+
+struct Craft : Composite<Attitude, Heading>
+{};
+
+struct Squadron : Repeated<Craft, 3>
+{
+    using Repeated::Repeated;
+};
+
+using Air = Composite<Position, Squadron>;
+
 template <typename Block>
 constexpr int rowsAtCompileTime = std::remove_cvref_t<Block>::RowsAtCompileTime;
 
@@ -132,6 +146,27 @@ TEST(Blocks, PathsAreValues)
     );
     [[maybe_unused]] auto const renamed = Emrys::on<Range>(path<Ownship, Position>);
     static_assert(std::is_same_v<decltype(renamed), Emrys::internal::OnPath<TagPath<Ownship, Position>, Range> const>);
+}
+
+// internal::pathLiesIn, which decides whether a block a model reads lies in one it may read (the
+// static_asserts on a Rao-Blackwellized update's logLikelihood() and liesInNoOther in
+// Models/MeasurementReads.h), in each branch of its consteval tagsLieIn(), which coverage cannot
+// see: a path in itself; a block inside another, named from either; two paths that start at the
+// same tag and go on; a path that reaches the other's block from outside it; and, on the other
+// side, a path broader than the other, one past a sibling, and disjoint blocks.
+TEST(Blocks, PathLiesInTheBlocksThatContainIt)
+{
+    using Emrys::internal::pathLiesIn;
+    static_assert(pathLiesIn<Ownship, Ownship>);
+    static_assert(pathLiesIn<Position, Ownship>);
+    static_assert(pathLiesIn<TagPath<Ownship, Position>, Ownship>);
+    static_assert(pathLiesIn<TagPath<Ownship, Position>, TagPath<Ownship, Position>>);
+    static_assert(pathLiesIn<Position, TagPath<Ownship, Position>>);
+    static_assert(pathLiesIn<TagPath<Platform, Ownship, Position>, Ownship>);
+    static_assert(!pathLiesIn<Ownship, TagPath<Ownship, Position>>);
+    static_assert(!pathLiesIn<Platform, Ownship>);
+    static_assert(!pathLiesIn<Position, TagPath<Ownship, Velocity>>);
+    static_assert(!pathLiesIn<Bias, Ownship>);
 }
 
 // On a fixed space, block() is a segment of the vector with the block's rows fixed at compile time,
@@ -378,6 +413,29 @@ TEST(Blocks, RepetitionsSubspace)
     auto const headings = Emrys::internal::pathRepetitionsSubspace<TagPath<Fleet, Heading>>(convoy, 3);
     static_assert(std::is_same_v<decltype(headings), Repeated<Heading, 4> const>);
     EXPECT_EQ(headings.count(), 3);
+}
+
+// In a Repeated block whose repetitions have more values than differences, a craft of a unit
+// quaternion and a heading (five values, four differences), the same path is at one offset in
+// values and another in differences: a repetition's heading, its attitude, and the heading of
+// every repetition, through block(), diffBlock(), idx(), and diffIdx(), with and without the space.
+TEST(Blocks, RepeatedBlockOfUnequalDimensions)
+{
+    auto const air = Air{Position{}, Squadron{Craft{}, 2}};
+    Eigen::VectorXd x = Eigen::VectorXd::LinSpaced(12, 0.0, 11.0);
+    Eigen::VectorXd d = Eigen::VectorXd::LinSpaced(10, 0.0, 9.0);
+    EXPECT_EQ((block<TagPath<Squadron, Heading>>(air, x, 1).data()), x.data() + 11);
+    EXPECT_EQ((diffBlock<TagPath<Squadron, Heading>>(air, d, 1).data()), d.data() + 9);
+    auto const attitude = diffBlock<TagPath<Squadron, Attitude>>(air, d, 1);
+    static_assert(rowsAtCompileTime<decltype(attitude)> == 3);
+    EXPECT_EQ(attitude.data(), d.data() + 6);
+
+    EXPECT_EQ((Emrys::idx<Air, TagPath<Squadron, Heading>>(1)), 11);
+    EXPECT_EQ((Emrys::diffIdx<Air, TagPath<Squadron, Heading>>(1)), 9);
+    EXPECT_EQ((Emrys::diffIdx<TagPath<Squadron, Heading>>(air, 1)), 9);
+    EXPECT_EQ(Eigen::VectorXd{d(Emrys::diffIdx<Air, Squadron>(1))}, Eigen::Vector4d(6.0, 7.0, 8.0, 9.0));
+    EXPECT_EQ(Eigen::VectorXd{x(Emrys::idx<Air, TagPath<Squadron, Heading>>())}, Eigen::Vector2d(6.0, 11.0));
+    EXPECT_EQ(Eigen::VectorXd{d(Emrys::diffIdx<Air, TagPath<Squadron, Heading>>())}, Eigen::Vector2d(5.0, 9.0));
 }
 
 // A unit quaternion block has four value rows and three difference rows, so the blocks after it

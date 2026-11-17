@@ -394,6 +394,25 @@ TEST(Space, RepeatedNormalizesEveryRepetition)
     EXPECT_EQ(x(8), 4.0);
 }
 
+// The internal forEachLeaf() visits each leaf at its first coordinate, every repetition's in turn,
+// and none of a Repeated block with no repetitions.
+TEST(Space, ForEachLeafVisitsEveryRepetition)
+{
+    auto const offsets = [](World const & world) {
+        auto result = std::vector<Eigen::Index>{};
+        Emrys::internal::forEachLeaf(world, [&](Eigen::Index offset, auto const &) {
+            result.push_back(offset);
+        });
+        return result;
+    };
+    auto world = World{};
+    world.resize(6);
+    EXPECT_EQ(world.block<1>().count(), 0);
+    EXPECT_EQ(offsets(world), (std::vector<Eigen::Index>{0}));
+    world.resize(12);
+    EXPECT_EQ(offsets(world), (std::vector<Eigen::Index>{0, 6, 7, 8, 9, 10, 11}));
+}
+
 // idx<Space, Tag>() is a constexpr Eigen::Index for a fixed space, and indexing a vector with a
 // block's idx gives a fixed-size segment.
 TEST(SpaceIndex, FixedTags)
@@ -457,6 +476,12 @@ TEST(SpaceProjection, ComplementKeepsTheRemainingBlocks)
     EXPECT_EQ(valueDimension(rest), 10);
     [[maybe_unused]] auto const ownship = complementSubspace<Vehicles>(world);
     static_assert(std::is_same_v<decltype(ownship), Ownship const>);
+
+    // A path through a Repeated block to the whole of each repetition takes the Repeated block
+    // with it, and removing the whole space leaves Linear<0>.
+    [[maybe_unused]] auto const withoutVehicles = complementSubspace<Vehicles, Vehicle>(world);
+    static_assert(std::is_same_v<decltype(withoutVehicles), Ownship const>);
+    static_assert(std::is_same_v<decltype(complementSubspace<Left>(Left{})), Linear<0>>);
 }
 
 namespace
@@ -803,6 +828,18 @@ TEST(SpaceConcept, RejectsWhatIsNotASpace)
     static_assert(HasLinearity<Linear<2>> && !HasLinearity<double> && !HasLinearity<Eigen::Vector3d>);
     static_assert(Space<UserDegrees>, "the space each of them breaks is one");
 
+    // The size clauses of a difference space, on the concept itself, since a whole space built to
+    // break one could fail another requirement first: a difference space may have another fixed
+    // size or another bound, but is resizable exactly when the space is, and bounded exactly when
+    // it is.
+    using Emrys::internal::DifferenceSpaceFor;
+    static_assert(DifferenceSpaceFor<Linear<2>, UserDegrees>);
+    static_assert(DifferenceSpaceFor<Linear<Eigen::Dynamic, 4>, Linear<Eigen::Dynamic, 8>>);
+    static_assert(!DifferenceSpaceFor<Linear<Eigen::Dynamic>, UserDegrees>);
+    static_assert(!DifferenceSpaceFor<Linear<1>, Linear<Eigen::Dynamic>>);
+    static_assert(!DifferenceSpaceFor<Linear<Eigen::Dynamic, 8>, Linear<Eigen::Dynamic>>);
+    static_assert(!DifferenceSpaceFor<Linear<Eigen::Dynamic>, Linear<Eigen::Dynamic, 8>>);
+
     // A distribution rejects a misplaced argument where it is written, including the old
     // scalar-first order.
     static_assert(GaussianAccepts<State> && GaussianAccepts<State, float>);
@@ -848,6 +885,12 @@ TEST(SpaceConcept, LeavesReportWhereTheirValuesLie)
     );
     // A non-linear space written from scratch keeps its range to itself.
     static_assert(!leafSupport<UserDegrees>().has_value());
+    // The same at run time, which its callers never ask: every one evaluates it while compiling.
+    auto const heading = leafSupport<Heading>();
+    ASSERT_TRUE(heading.has_value());
+    EXPECT_EQ(heading->upper, pi);
+    EXPECT_TRUE(heading->periodic);
+    EXPECT_FALSE(leafSupport<UserDegrees>().has_value());
 }
 
 // hasPlainValues<> and hasPlainDifferences<> are independent: an unwrapped heading keeps its values
@@ -980,6 +1023,17 @@ TEST(SpacePlusMinus, DefaultsAreTheNormalizedSumAndDifference)
     Eigen::Matrix<double, 2, 3> const deviations = minus(bearings, samples, x);
     EXPECT_EQ(deviations, (Eigen::Matrix<double, 2, 3>{{20.0, -170.0, 5.0}, {-10.0, -10.0, -10.0}}));
     EXPECT_EQ((Eigen::Matrix<double, 2, 3>{plus(bearings, x, deviations)}), samples);
+    // Either operand may be the one with one column, minus()'s left as well as its right.
+    EXPECT_EQ(
+        (Eigen::Matrix<double, 2, 3>{minus(bearings, x, samples)}),
+        (Eigen::Matrix<double, 2, 3>{{-20.0, 170.0, -5.0}, {10.0, 10.0, 10.0}})
+    );
+
+    // An operand that is an expression without storage, such as a product, is evaluated once
+    // before the space reads it by column.
+    Eigen::Matrix2d const swap{{0.0, 1.0}, {1.0, 0.0}};
+    EXPECT_EQ(plus(bearings, x, swap * Eigen::Vector2d{-20.0, 20.0}), Eigen::Vector2d(10.0, 350.0));
+    EXPECT_EQ(minus(bearings, swap * Eigen::Vector2d{350.0, 10.0}, x), Eigen::Vector2d(20.0, -20.0));
 
     // In a linear space they are plain arithmetic, with the operands' fixed sizes.
     auto const sum = plus(Linear<2>{}, x, Eigen::Vector2d{20.0, -20.0});
@@ -1001,6 +1055,9 @@ TEST(SpacePlusMinus, LessTakesADifferenceAwayFromAValue)
     auto const samples = Eigen::Matrix<double, 2, 3>{{10.0, 180.0, 355.0}, {0.0, 0.0, 0.0}};
     Eigen::Matrix<double, 2, 3> const back = Emrys::less<Degrees360<2>>(samples, d);
     EXPECT_EQ(back, (Eigen::Matrix<double, 2, 3>{{350.0, 160.0, 335.0}, {20.0, 20.0, 20.0}}));
+    auto const steps = Eigen::Matrix<double, 2, 3>{{20.0, -170.0, 5.0}, {-10.0, -10.0, -10.0}};
+    Eigen::Matrix<double, 2, 3> const fromOne = Emrys::less(bearings, Eigen::Vector2d{350.0, 10.0}, steps);
+    EXPECT_EQ(fromOne, (Eigen::Matrix<double, 2, 3>{{330.0, 160.0, 345.0}, {20.0, 20.0, 20.0}}));
 
     // A reading less its bias, the bias declared in the reading's difference space.
     struct Gyro : Linear<1>

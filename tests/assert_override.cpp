@@ -85,6 +85,42 @@ TEST(AssertOverride, IndexOutOfRangeFailsOnce)
     EXPECT_EQ(AssertOverride::failures, 1);
 }
 
+// The sizes a space is given fail where they do not fit it: a run-time cardinality of none or
+// past its bound, a flat value past a product's cardinality, a resizable coordinate past its
+// bound, and operands of different numbers of columns, neither of them a single column.
+TEST(AssertOverride, SizesThatDoNotFitTheSpaceFail)
+{
+    AssertOverride::failures = 0;
+    std::ignore = Emrys::Finite<Eigen::Dynamic, 4>{4};
+    EXPECT_EQ(AssertOverride::failures, 0);
+    std::ignore = Emrys::Finite<Eigen::Dynamic, 4>{0};
+    EXPECT_EQ(AssertOverride::failures, 1);
+    std::ignore = Emrys::Finite<Eigen::Dynamic, 4>{5};
+    EXPECT_EQ(AssertOverride::failures, 2);
+
+    AssertOverride::failures = 0;
+    std::ignore = Mode{}.coordinates(11);
+    EXPECT_EQ(AssertOverride::failures, 0);
+    std::ignore = Mode{}.coordinates(12);
+    std::ignore = Mode{}.coordinates(-1);
+    EXPECT_EQ(AssertOverride::failures, 2);
+
+    AssertOverride::failures = 0;
+    auto coordinates = Emrys::Linear<Eigen::Dynamic, 4>{};
+    coordinates.resize(4);
+    EXPECT_EQ(AssertOverride::failures, 0);
+    coordinates.resize(5);
+    coordinates.resize(-1);
+    EXPECT_EQ(AssertOverride::failures, 2);
+
+    AssertOverride::failures = 0;
+    using Columns = Emrys::internal::PairedColumns<Eigen::MatrixXd, Eigen::MatrixXd>;
+    EXPECT_EQ(Columns::count(Eigen::MatrixXd(2, 3), Eigen::MatrixXd(2, 3)), 3);
+    EXPECT_EQ(AssertOverride::failures, 0);
+    std::ignore = Columns::count(Eigen::MatrixXd(2, 3), Eigen::MatrixXd(2, 2));
+    EXPECT_EQ(AssertOverride::failures, 1);
+}
+
 struct Position : Emrys::Linear<1>
 {};
 
