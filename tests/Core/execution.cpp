@@ -2,13 +2,15 @@
 // the ExecutionPolicy concept, forEachIndex(), forEachChunk(), reduceRanges(), transformReduce(),
 // cumulativeSum(), gather(), copyIfIndex(), and fill() in EmrysFilter/Core/Execution.h, under
 // Sequential, the standard policies, and policies of the user's own, and the
-// associative LogSumExp, logSumExp(), and logTotalWeight() under a policy in Core/Weights.h.
+// associative LogSumExp, logSumExp(), and logTotalWeight() under a policy in Core/Weights.h, in
+// double and in Eigen's AutoDiffScalar.
 // Roadmap step 18; the evidence for [execution-policies]: a for-each matches Sequential under every policy, and a
 // reduction or scan under a parallel policy is the same at every run and matches Sequential to
 // rounding.
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <compare>
 #include <execution>
@@ -19,10 +21,13 @@
 #include <random>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Weights.h>
+
+#include <unsupported/Eigen/AutoDiff>
 
 #include "standard_policies.h"
 #include "user_policies.h"
@@ -510,6 +515,118 @@ TEST(LogSumExp, AddingAnArrayMatchesAddingItsElements)
     auto infinite = Emrys::LogSumExp<double>{};
     infinite.add(Eigen::ArrayXd{{1.0, inf, inf}});
     EXPECT_EQ(infinite.value(), inf);
+}
+
+// An empty range under a policy other than Sequential reduces to one call of the partial on no
+// elements, as under Sequential: the identity, for transformReduce().
+TEST(ExecutionPrimitives, EmptyRangeReducesToTheEmptyPartial)
+{
+    auto const check = [](auto const & policy) {
+        int calls = 0;
+        Index const reduced = Emrys::internal::reduceRanges(
+            policy,
+            0,
+            [&](Index begin, Index length) {
+                ++calls;
+                EXPECT_EQ(begin, 0);
+                EXPECT_EQ(length, 0);
+                return Index{-7};
+            },
+            std::plus<>{}
+        );
+        EXPECT_EQ(reduced, -7);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(
+            Emrys::internal::transformReduce(
+                policy,
+                0,
+                2.5,
+                std::plus<>{},
+                [](Index) {
+                    return 1.0;
+                }
+            ),
+            2.5
+        );
+    };
+    check(execution::sequential);
+    check(ReversedPolicy{});
+    check(ThreadsPolicy{});
+}
+
+namespace
+{
+
+// Two variables, t and s; input i is v_i + t + i s.
+using Dual = Eigen::AutoDiffScalar<Eigen::Vector2d>;
+
+std::vector<Dual>
+dualInputs(Index count)
+{
+    auto inputs = std::vector<Dual>(std::size_t(count));
+    for (Index i = 0; i < count; ++i)
+    {
+        inputs[std::size_t(i)] = Dual{std::sin(double(i)) - 3.0, Eigen::Vector2d{1.0, double(i)}};
+    }
+    return inputs;
+}
+
+// The log-sum-exp of dualInputs() in double, with its gradient: 1 in t, the softmax average of i
+// in s.
+std::pair<double, double>
+logSumExpAndSlope(std::vector<Dual> const & inputs)
+{
+    double max = -std::numeric_limits<double>::infinity();
+    for (Dual const & x : inputs)
+    {
+        max = std::max(max, x.value());
+    }
+    double sum = 0;
+    double weighted = 0;
+    for (Dual const & x : inputs)
+    {
+        double const e = std::exp(x.value() - max);
+        sum += e;
+        weighted += e * x.derivatives()(1);
+    }
+    return {max + std::log(sum), weighted / sum};
+}
+
+}  // namespace
+
+// In an AutoDiffScalar, which is not floating point, adding an array adds its elements one by one
+// and logTotalWeight() under a policy streams each chunk, and both carry the gradient of the
+// log-sum-exp; logTotalWeight() still finds NaN and +inf in any chunk.
+TEST(LogSumExp, CarriesTheGradientOfAnAutoDiffScalar)
+{
+    std::vector<Dual> const inputs = dualInputs(2 * Emrys::internal::chunkSize + 5);
+    auto const [value, slope] = logSumExpAndSlope(inputs);
+
+    auto sum = Emrys::LogSumExp<Dual>{};
+    sum.add(Eigen::Map<Eigen::Array<Dual, Eigen::Dynamic, 1> const>{inputs.data(), Index(inputs.size())});
+    EXPECT_NEAR(sum.value().value(), value, 1e-12);
+    EXPECT_NEAR(sum.value().derivatives()(0), 1.0, 1e-12);
+    EXPECT_NEAR(sum.value().derivatives()(1), slope, 1e-9);
+
+    auto const total = Emrys::internal::logTotalWeight<Dual>(ThreadsPolicy{}, std::span<Dual const>{inputs});
+    ASSERT_TRUE(total);
+    EXPECT_NEAR(total->value(), value, 1e-12);
+    EXPECT_NEAR(total->derivatives()(0), 1.0, 1e-12);
+    EXPECT_NEAR(total->derivatives()(1), slope, 1e-9);
+
+    std::vector<Dual> broken = inputs;
+    broken[std::size_t(Emrys::internal::chunkSize + 1)] =
+        Dual{std::numeric_limits<double>::quiet_NaN(), Eigen::Vector2d::Zero()};
+    EXPECT_EQ(
+        Emrys::internal::logTotalWeight<Dual>(ThreadsPolicy{}, std::span<Dual const>{broken}).error(),
+        Emrys::WeightError::NonFinite
+    );
+    broken[std::size_t(Emrys::internal::chunkSize + 1)] =
+        Dual{std::numeric_limits<double>::infinity(), Eigen::Vector2d::Zero()};
+    EXPECT_EQ(
+        Emrys::internal::logTotalWeight<Dual>(ThreadsPolicy{}, std::span<Dual const>{broken}).error(),
+        Emrys::WeightError::NonFinite
+    );
 }
 
 #if EMRYS_FILTER_TEST_STANDARD_POLICIES

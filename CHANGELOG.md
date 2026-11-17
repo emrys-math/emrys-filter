@@ -404,6 +404,12 @@ instead.
   `1e-14` rather than to zero, which it took for information, returning a covariance of about
   `1e14` for a state it knew nothing of. The bound now factorizes by `CholeskyFactorization` in
   place of `Eigen::LLT`, so its values differ from before by rounding.
+- Under an execution policy other than `execution::sequential`, a resampler given weights none of
+  which is positive, such as all NaN, in a build with `NDEBUG` returns ancestors of 0 rather than
+  -1, and `resamplers::residual()` no longer converts a NaN or negative count to an integer, which
+  was undefined and could leave ancestors unwritten.
+- `LogSumExp` and `logSumExp()` compile for Eigen's `AutoDiffScalar`, which `LogSumExp::add()` of
+  an array did not.
 
 ## [0.1.0] - 2026-11-13
 

@@ -54,13 +54,15 @@ public:
         {
             return;
         }
+        // Each difference is a Scalar before its exponential, since an autodiff scalar's would be
+        // an expression whose exponential has another type.
         if (x <= m_max)
         {
-            m_sum += Eigen::numext::exp(x - m_max);
+            m_sum += Eigen::numext::exp(Scalar(x - m_max));
         }
         else
         {
-            m_sum = m_sum * Eigen::numext::exp(m_max - x) + Scalar(1);
+            m_sum = Scalar(m_sum * Eigen::numext::exp(Scalar(m_max - x))) + Scalar(1);
             m_max = x;
         }
     }
@@ -119,11 +121,11 @@ public:
         }
         if (other.m_max <= m_max)
         {
-            m_sum += other.m_sum * Eigen::numext::exp(other.m_max - m_max);
+            m_sum += Scalar(other.m_sum * Eigen::numext::exp(Scalar(other.m_max - m_max)));
         }
         else
         {
-            m_sum = m_sum * Eigen::numext::exp(m_max - other.m_max) + other.m_sum;
+            m_sum = Scalar(m_sum * Eigen::numext::exp(Scalar(m_max - other.m_max))) + other.m_sum;
             m_max = other.m_max;
         }
     }
@@ -132,7 +134,8 @@ public:
     [[nodiscard]] Scalar
     value() const
     {
-        return m_sum == Scalar(0) ? -Eigen::NumTraits<Scalar>::infinity() : m_max + Eigen::numext::log(m_sum);
+        return m_sum == Scalar(0) ? Scalar(-Eigen::NumTraits<Scalar>::infinity())
+                                  : Scalar(m_max + Eigen::numext::log(m_sum));
     }
 
 private:

@@ -53,6 +53,9 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Core/triangularization.cpp
     Core/cholesky.cpp
     Core/solve.cpp
+    Core/multiply.cpp
+    Core/chi_squared.cpp
+    Core/allocation.cpp
     Core/time.cpp
     Spaces/space.cpp
     Spaces/blocks.cpp

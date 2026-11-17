@@ -1,16 +1,18 @@
-// internal::transposedSolve() from Core/Solve.h, the solve by a factorization that gives the gain
-// of a conditional and the other transposed solves of the library through one of Eigen's
-// factorizations (decisions.md [innovation-cholesky]): column by column through an LLT or a pivoted LDLT of a
-// fixed size of at most eight, against Eigen's solve of the whole right-hand side, and the whole
-// solve unchanged for any other size. The library's own factorization has its own transposed
+// The solves of Core/Solve.h. internal::transposedSolve(), the solve by a factorization that gives
+// the gain of a conditional and the other transposed solves of the library through one of Eigen's
+// factorizations (decisions.md [innovation-cholesky]): column by column through an LLT or a pivoted
+// LDLT of a fixed size of at most eight, against Eigen's solve of the whole right-hand side, and the
+// whole solve unchanged for any other size. The library's own factorization has its own transposed
 // solve, which tests/Core/cholesky.cpp covers. internal::solveInPlace() through a triangular view
-// of a small fixed size substitutes itself, against Eigen's triangular solve.
+// of a small fixed size substitutes itself, against Eigen's triangular solve. internal::solveInPlace()
+// and internal::inverseFrom() on either side of unrolledSolveSize and at run-time sizes.
 
 #include <EmrysFilter/Core/Solve.h>
 
 #include <gtest/gtest.h>
 
 #include <Eigen/Cholesky>
+#include <Eigen/LU>
 
 #include <type_traits>
 
@@ -169,6 +171,69 @@ TEST(Solve, LeavesOtherTrianglesToEigen)
     static_assert(!Emrys::internal::substitutesTriangular<std::remove_cvref_t<decltype(largeView)>>);
     Eigen::Matrix<double, 25, 1> const largeB = Eigen::Matrix<double, 25, 1>::Random();
     EXPECT_EQ(Emrys::internal::solved(largeView, largeB), largeView.solve(largeB));
+}
+
+// On either side of unrolledSolveSize, eight solved by columns and nine solved whole, each of the
+// three solves agrees with Eigen's: transposedSolve() and inverseFrom() by a Cholesky
+// factorization, and solveInPlace() by the factorization, by its triangular factor, and on a
+// single column, which is solved whole at any size. Both branches give the same values; which one
+// ran is not observable here.
+template <int Size>
+void
+checkSolvesAgreeWithEigen()
+{
+    using Square = Eigen::Matrix<double, Size, Size>;
+    using Block = Eigen::Matrix<double, Size, 3>;
+    using Column = Eigen::Matrix<double, Size, 1>;
+    Square const a = positiveDefinite<Size>();
+    Block const b = Block::Random();
+    auto const llt = Eigen::LLT<Square>{a};
+
+    Eigen::Matrix<double, 3, Size> const expected = llt.solve(b).transpose();
+    EXPECT_TRUE((Emrys::internal::transposedSolve<Eigen::Matrix<double, 3, Size>>(llt, b)).isApprox(expected, 1e-13));
+
+    Square const inverse = Emrys::internal::inverseFrom<Square>(llt);
+    EXPECT_TRUE(inverse.isApprox(Square{a.inverse()}, 1e-12));
+    EXPECT_TRUE((a * inverse).isApprox(Square::Identity(), 1e-12));
+
+    Block solved = b;
+    Emrys::internal::solveInPlace(llt, solved);
+    EXPECT_TRUE(solved.isApprox(Block{llt.solve(b)}, 1e-13));
+
+    Block lowerSolved = b;
+    Emrys::internal::solveInPlace(llt.matrixL(), lowerSolved);
+    EXPECT_TRUE(lowerSolved.isApprox(Block{llt.matrixL().solve(b)}, 1e-13));
+
+    Column column = b.col(0);
+    Emrys::internal::solveInPlace(llt.matrixL(), column);
+    EXPECT_TRUE(column.isApprox(Column{llt.matrixL().solve(b.col(0))}, 1e-13));
+}
+
+TEST(Solve, AgreesWithEigenAtTheUnrolledSize)
+{
+    static_assert(Emrys::internal::unrolledSolveSize == 8);
+    checkSolvesAgreeWithEigen<8>();
+}
+
+TEST(Solve, AgreesWithEigenPastTheUnrolledSize)
+{
+    checkSolvesAgreeWithEigen<9>();
+}
+
+// inverseFrom() and solveInPlace() of a dynamic and a bounded size solve whole, as Eigen does.
+TEST(Solve, InvertsAndSolvesInPlaceAtRunTimeSizes)
+{
+    Eigen::MatrixXd const a = positiveDefinite<Eigen::Dynamic>(4);
+    Eigen::MatrixXd const b = Eigen::MatrixXd::Random(4, 2);
+    auto const llt = Eigen::LLT<Eigen::MatrixXd>{a};
+    EXPECT_TRUE(Emrys::internal::inverseFrom<Eigen::MatrixXd>(llt).isApprox(a.inverse(), 1e-12));
+    Eigen::MatrixXd solved = b;
+    Emrys::internal::solveInPlace(llt, solved);
+    EXPECT_EQ(solved, Eigen::MatrixXd{llt.solve(b)});
+
+    using Bounded = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, 6, 6>;
+    auto const boundedLlt = Eigen::LLT<Bounded>{Bounded{a}};
+    EXPECT_TRUE(Emrys::internal::inverseFrom<Bounded>(boundedLlt).isApprox(Bounded{a.inverse()}, 1e-12));
 }
 
 }  // namespace

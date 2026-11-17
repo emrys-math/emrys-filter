@@ -70,7 +70,13 @@ regularizedGammaP(std::type_identity_t<Scalar> const & a, std::type_identity_t<S
         Scalar const p = sum * Eigen::numext::exp(logPrefactor);
         return p < Scalar(1) ? p : Scalar(1);
     }
-    // Modified Lentz's method.
+    // Modified Lentz's method, with c starting at 1 / tiny for the fraction's leading zero. Lentz's
+    // guards against a vanishing d or c are left out because neither can vanish here. Each follows
+    // r_n = b_n + a_n / r_{n-1} with b_n = x - a + 2n + 1 and a_n = -n (n - a), from r_0 = b_0 for
+    // 1 / d and r_0 = 1 / tiny for c, and r_n >= x - a + n + 1 for every n >= 1. Where a_n >= 0,
+    // r_n >= b_n. Where a_n < 0, a_n / r_{n-1} >= -n: for n = 1, |a_1| = 1 - a < 1 and r_0 >= 1;
+    // past it, a_n / r_{n-1} >= -n (n - a) / (x - a + n) >= -n since x >= 0. With x >= a + 1,
+    // every r_n is at least 3.
     Scalar const tiny = Scalar((std::numeric_limits<Literal>::min)()) / epsilon;
     Scalar b = x + Scalar(1) - a;
     Scalar c = Scalar(1) / tiny;
@@ -80,17 +86,8 @@ regularizedGammaP(std::type_identity_t<Scalar> const & a, std::type_identity_t<S
     {
         Scalar const an = -Scalar(i) * (Scalar(i) - a);
         b += Scalar(2);
-        d = an * d + b;
-        if (Eigen::numext::abs(d) < tiny)
-        {
-            d = tiny;
-        }
+        d = Scalar(1) / (an * d + b);
         c = b + an / c;
-        if (Eigen::numext::abs(c) < tiny)
-        {
-            c = tiny;
-        }
-        d = Scalar(1) / d;
         Scalar const delta = d * c;
         h *= delta;
         if (Eigen::numext::abs(Scalar(delta - Scalar(1))) <= epsilon)

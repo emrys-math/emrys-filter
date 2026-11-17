@@ -157,7 +157,7 @@ invertCumulative(P && policy, std::span<Scalar const> weights, std::span<Eigen::
         auto cumulative = scratchVector<Scalar>(policy, weights.size());
         cumulativeSum(policy, weights, std::span<Scalar>{cumulative});
         // The last positive weight, or -1 for none, as the largest index of each range's.
-        Eigen::Index const lastPositive = reduceRanges(
+        Eigen::Index const foundPositive = reduceRanges(
             policy,
             count,
             [&](Eigen::Index begin, Eigen::Index length) {
@@ -177,7 +177,10 @@ invertCumulative(P && policy, std::span<Scalar const> weights, std::span<Eigen::
             }
         );
         Scalar const total = cumulative.back();
-        EMRYS_FILTER_ASSERT(lastPositive >= 0 && total > Scalar(0) && "weights must have a positive sum");
+        EMRYS_FILTER_ASSERT(foundPositive >= 0 && total > Scalar(0) && "weights must have a positive sum");
+        // With none positive, as when every weight is NaN, the ancestors are the first index, as
+        // the sequential walk leaves them, rather than -1.
+        Eigen::Index const lastPositive = std::max(foundPositive, Eigen::Index{0});
         forEachIndex(std::forward<P>(policy), Eigen::Index(ancestors.size()), [&](Eigen::Index j) {
             Scalar const position = u(std::size_t(j)) * total;
             auto const above = std::upper_bound(cumulative.begin(), cumulative.end(), position);
@@ -492,6 +495,7 @@ struct Residual
                     Scalar sum = 0;
                     for (Scalar const w : weights.subspan(std::size_t(begin), std::size_t(length)))
                     {
+                        EMRYS_FILTER_ASSERT(w >= Scalar(0) && "weights must be nonnegative");
                         sum += w;
                     }
                     return sum;
@@ -509,7 +513,8 @@ struct Residual
                 Scalar const expected = m * weights[std::size_t(i)] / total;
                 Scalar const copies = std::floor(expected);
                 fractions[std::size_t(i)] = expected - copies;
-                ends[std::size_t(i)] = Eigen::Index(copies);
+                // As in the sequential form, a negative or NaN count takes no copies.
+                ends[std::size_t(i)] = copies > Scalar(0) ? Eigen::Index(copies) : 0;
             });
             internal::cumulativeSum(policy, std::span<Eigen::Index const>{ends}, std::span<Eigen::Index>{ends});
             Eigen::Index const size = Eigen::Index(ancestors.size());

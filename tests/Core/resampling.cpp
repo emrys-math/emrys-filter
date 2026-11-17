@@ -1,7 +1,7 @@
 // The resamplers of Core/Resampling.h (step 7, [upkeep]): Multinomial, Stratified, Systematic, and
 // Residual draw offspring counts in proportion to the weights, never choose a zero-weight particle,
 // and the low-variance ones keep each count within one of its expectation. Each typed test runs
-// over all four.
+// over all four, with weights in double and in float, the two scalars a resampler takes.
 
 #include <EmrysFilter/Core/Resampling.h>
 #include <EmrysFilter/Core/Weights.h>
@@ -37,13 +37,22 @@ std::vector<double> const weights{0.8, 0.4, 0.0, 1.6, 0.2, 0.0};
 
 constexpr double totalWeight = 3.0;
 
-template <typename R>
+// The weights in Scalar.
+template <typename Scalar>
+std::vector<Scalar>
+weightsIn()
+{
+    return std::vector<Scalar>(weights.begin(), weights.end());
+}
+
+template <typename R, typename Scalar = double>
 std::vector<std::size_t>
 countOffspring(R const & resampler, std::size_t m, std::uint64_t seed)
 {
     auto rng = std::mt19937_64{seed};
     auto ancestors = std::vector<Eigen::Index>(m);
-    resampler(std::span<double const>{weights}, std::span<Eigen::Index>{ancestors}, rng);
+    std::vector<Scalar> const scaled = weightsIn<Scalar>();
+    resampler(std::span<Scalar const>{scaled}, std::span<Eigen::Index>{ancestors}, rng);
     auto counts = std::vector<std::size_t>(weights.size(), 0);
     for (auto const a : ancestors)
     {
@@ -101,9 +110,13 @@ TYPED_TEST(ResamplerTest, NeverChoosesZeroWeight)
 {
     for (std::uint64_t seed = 0; seed < 50; ++seed)
     {
-        auto const counts = countOffspring(TypeParam{}, 7, seed);
-        EXPECT_EQ(counts[2], 0u);
-        EXPECT_EQ(counts[5], 0u);
+        for (auto const & counts :
+             {countOffspring<TypeParam, double>(TypeParam{}, 7, seed),
+              countOffspring<TypeParam, float>(TypeParam{}, 7, seed)})
+        {
+            EXPECT_EQ(counts[2], 0u);
+            EXPECT_EQ(counts[5], 0u);
+        }
     }
 }
 
@@ -112,25 +125,56 @@ TYPED_TEST(ResamplerTest, NeverChoosesZeroWeight)
 TYPED_TEST(ResamplerTest, OffspringProportionalToWeight)
 {
     constexpr std::size_t m = 30000;
-    auto const counts = countOffspring(TypeParam{}, m, 1);
-    for (std::size_t i = 0; i < weights.size(); ++i)
+    for (auto const & counts :
+         {countOffspring<TypeParam, double>(TypeParam{}, m, 1), countOffspring<TypeParam, float>(TypeParam{}, m, 1)})
     {
-        double const p = weights[i] / totalWeight;
-        double const sigma = std::sqrt(double(m) * p * (1 - p));
-        EXPECT_NEAR(double(counts[i]), double(m) * p, 5 * sigma + 1) << "index " << i;
+        for (std::size_t i = 0; i < weights.size(); ++i)
+        {
+            double const p = weights[i] / totalWeight;
+            double const sigma = std::sqrt(double(m) * p * (1 - p));
+            EXPECT_NEAR(double(counts[i]), double(m) * p, 5 * sigma + 1) << "index " << i;
+        }
     }
 }
 
 // With one nonzero weight, every ancestor is that index.
-TYPED_TEST(ResamplerTest, SingleNonzeroWeight)
+template <typename R, typename Scalar>
+void
+checkSingleNonzeroWeight()
 {
-    auto const oneHot = std::vector<double>{0.0, 0.0, 2.0};
+    auto const oneHot = std::vector<Scalar>{0, 0, 2};
     auto rng = std::mt19937_64{3};
     auto ancestors = std::vector<Eigen::Index>(5);
-    TypeParam{}(std::span<double const>{oneHot}, std::span<Eigen::Index>{ancestors}, rng);
+    R{}(std::span<Scalar const>{oneHot}, std::span<Eigen::Index>{ancestors}, rng);
     for (auto const a : ancestors)
     {
         EXPECT_EQ(a, 2);
+    }
+}
+
+TYPED_TEST(ResamplerTest, SingleNonzeroWeight)
+{
+    checkSingleNonzeroWeight<TypeParam, double>();
+    checkSingleNonzeroWeight<TypeParam, float>();
+}
+
+// Under a parallel policy the inversion caps each ancestor at the last particle of positive
+// weight, found chunk by chunk; with the weight all in the first of three chunks, the later
+// chunks find none, and no ancestor lands past the first.
+TYPED_TEST(ResamplerTest, UnderAPolicyNeverChoosesAZeroWeight)
+{
+    auto spread = std::vector<double>(std::size_t(3 * Emrys::internal::chunkSize), 0.0);
+    for (std::size_t i = 0; i < 10; ++i)
+    {
+        spread[i] = double(i + 1);
+    }
+    auto ancestors = std::vector<Eigen::Index>(500);
+    auto rng = std::mt19937_64{3};
+    TypeParam{}(EmrysTest::ThreadsPolicy{}, std::span<double const>{spread}, std::span<Eigen::Index>{ancestors}, rng);
+    for (Eigen::Index const a : ancestors)
+    {
+        EXPECT_GE(a, 0);
+        EXPECT_LT(a, 10);
     }
 }
 
@@ -163,31 +207,6 @@ TEST(ResidualResampler, CountsAtLeastFloor)
         {
             EXPECT_GE(double(counts[i]), std::floor(double(m) * weights[i] / totalWeight)) << "index " << i;
         }
-    }
-}
-
-// Under a parallel policy the inversion caps each ancestor at the last particle of positive
-// weight, found chunk by chunk; with the weight all in the first of three chunks, the later
-// chunks find none, and no ancestor lands past the first.
-TEST(MultinomialResampler, UnderAPolicyNeverChoosesAZeroWeight)
-{
-    auto spread = std::vector<double>(std::size_t(3 * Emrys::internal::chunkSize), 0.0);
-    for (std::size_t i = 0; i < 10; ++i)
-    {
-        spread[i] = double(i + 1);
-    }
-    auto ancestors = std::vector<Eigen::Index>(500);
-    auto rng = std::mt19937_64{3};
-    resamplers::multinomial()(
-        EmrysTest::ThreadsPolicy{},
-        std::span<double const>{spread},
-        std::span<Eigen::Index>{ancestors},
-        rng
-    );
-    for (Eigen::Index const a : ancestors)
-    {
-        EXPECT_GE(a, 0);
-        EXPECT_LT(a, 10);
     }
 }
 

@@ -4,11 +4,10 @@
 // one use inside an expression; valueOf() asserts each index given by at(). The evidence for the assertion hook of
 // [embedded-builds], and for [time-steps]: a negative time step asserts at its conversion (Core/Time.h). It is also the
 // evidence that a release build, where the assertion does nothing, returns rather than hangs or
-// reads an error as a value: chiSquaredQuantile() and resamplers::Residual; and that the Gaussian mixture and
-// Rao-Blackwellized particle filters' update() return a WeightError for weights that cannot be normalized, with no
-// assertion ([update-outcomes]).
-// The test is its own executable because the override changes the body of every inline function
-// that asserts, and every translation unit of a program must agree on those.
+// reads an error as a value: chiSquaredQuantile() and the resamplers, given negative or NaN weights; and that the
+// Gaussian mixture and Rao-Blackwellized particle filters' update() return a WeightError for weights that cannot be
+// normalized, with no assertion ([update-outcomes]). The test is its own executable because the override changes the
+// body of every inline function that asserts, and every translation unit of a program must agree on those.
 
 namespace AssertOverride
 {
@@ -28,6 +27,8 @@ inline int failures = 0;
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <gtest/gtest.h>
+
+#include "user_policies.h"
 
 #include <chrono>
 #include <cmath>
@@ -148,6 +149,58 @@ TEST(AssertOverride, ResidualResamplerTakesNoCopiesOfANegativeWeight)
         EXPECT_GE(ancestor, 0);
         EXPECT_LT(ancestor, 3);
     }
+}
+
+// NaN weights fail, and where the assertion returns every ancestor is still written and in range
+// [value-preconditions]: one NaN in a later chunk, and every weight NaN, so that no weight is
+// positive, under each resampler, sequentially and under a parallel policy. Every weight NaN once
+// gave ancestors of -1 under a policy, and the parallel residual resampler converted the NaN
+// counts to integers.
+template <typename R>
+void
+checkNanWeightsGiveAncestorsInRange(R const & resampler)
+{
+    auto const count = std::size_t(2 * Emrys::internal::chunkSize + 3);
+    auto oneNan = std::vector<double>(count, 1.0);
+    oneNan[std::size_t(Emrys::internal::chunkSize + 1)] = std::numeric_limits<double>::quiet_NaN();
+    auto allNan = std::vector<double>(count, std::numeric_limits<double>::quiet_NaN());
+    for (auto const * weights : {&oneNan, &allNan})
+    {
+        for (bool const parallel : {false, true})
+        {
+            auto ancestors = std::vector<Eigen::Index>(50, -1);
+            auto rng = std::mt19937_64{5};
+            AssertOverride::failures = 0;
+            if (parallel)
+            {
+                resampler(
+                    EmrysTest::ThreadsPolicy{},
+                    std::span<double const>{*weights},
+                    std::span<Eigen::Index>{ancestors},
+                    rng
+                );
+            }
+            else
+            {
+                resampler(std::span<double const>{*weights}, std::span<Eigen::Index>{ancestors}, rng);
+            }
+            EXPECT_GT(AssertOverride::failures, 0) << (parallel ? "parallel" : "sequential");
+            for (Eigen::Index const ancestor : ancestors)
+            {
+                EXPECT_GE(ancestor, 0) << (parallel ? "parallel" : "sequential");
+                EXPECT_LT(ancestor, Eigen::Index(count)) << (parallel ? "parallel" : "sequential");
+            }
+        }
+    }
+}
+
+TEST(AssertOverride, NanWeightsGiveAncestorsInRange)
+{
+    checkNanWeightsGiveAncestorsInRange(Emrys::resamplers::multinomial());
+    checkNanWeightsGiveAncestorsInRange(Emrys::resamplers::stratified());
+    checkNanWeightsGiveAncestorsInRange(Emrys::resamplers::systematic());
+    checkNanWeightsGiveAncestorsInRange(Emrys::resamplers::residual());
+    checkNanWeightsGiveAncestorsInRange(Emrys::resamplers::residual(Emrys::resamplers::systematic()));
 }
 
 // A unit-variance fix of the position at 0.5.
