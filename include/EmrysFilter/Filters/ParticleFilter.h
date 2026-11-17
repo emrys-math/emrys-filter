@@ -70,13 +70,19 @@ private:
 namespace internal
 {
 
-/** An uncertain input to a particle filter's propagation: an independent draw for each particle,
- * from rows of that particle's standard normal draws, which the inputs take in turn. A known input
- * never reaches a propagation as an input to draw: the resolved call holds only the uncertain ones
+/** An input to a particle filter's propagation that it draws for each particle: an uncertain input or a
+ * sampled one (SampledInput), each taking its rows of a particle's draws in turn. A known input never
+ * reaches a propagation as an input to draw: the resolved call holds only the drawn ones
  * (ResolvedReads::inputs()), and the draw of a known one is its value, read from the call's arguments.
  */
+template <typename Input>
+struct DrawnInput;
+
+/** An uncertain input to a particle filter's propagation: an independent draw for each particle,
+ * from rows of that particle's standard normal draws.
+ */
 template <UncertainInput Input>
-struct DrawnInput
+struct DrawnInput<Input>
 {
     using Space = typename Input::SpaceType;  ///< the input's space
     using Scalar = typename Input::Scalar;    ///< the input's scalar type
@@ -128,14 +134,74 @@ struct DrawnInput
     }
 };
 
-/** \returns the rows of a particle's standard normal draws that \a input takes: its difference
- * dimension if it is uncertain, and none if it is known.
+/** A sampled input to a particle filter's propagation, one that is not %Gaussian (SampledInput): an
+ * independent draw for each particle by its drawSample(), kept in rows of that particle's draws, a
+ * row per value coordinate, which the inputs take in turn (decisions.md [sampled-inputs]).
  */
-template <UncertainInput Input>
+template <SampledInput Input>
+struct DrawnInput<Input>
+{
+    using Space = typename Input::SpaceType;  ///< the input's space
+    using Scalar = typename Input::Scalar;    ///< the input's scalar type
+
+    /** Refers to \a sampled, and takes the draws' rows from \a row on, one per value coordinate,
+     * advancing \a row past them.
+     */
+    DrawnInput(Input const & sampled, Eigen::Index & row)
+        : input{sampled}
+        , firstRow{row}
+    {
+        row += valueDimension(input.space());
+    }
+
+    /// the rows of a particle's draws it takes at compile time, or \c Eigen::Dynamic
+    static constexpr int RowsAtCompileTime = rowsAtCompileTime<false, Space>;
+
+    /// the bound on those rows, or \c Eigen::Dynamic
+    static constexpr int MaxRowsAtCompileTime = maxValueDimensionAtCompileTime<Space>;
+
+    Input const & input;  ///< the sampled input
+
+    Eigen::Index firstRow;  ///< the first row of a particle's draws that this input takes
+
+    /** Writes a draw of the input by \a rng into its rows of one particle's \a draws. The draw
+     * takes its numbers from \a rng by the input's own drawSample(), so \a normal is left as it is.
+     */
+    template <typename Derived, typename G, typename Normal>
+    void
+    fill(Derived && draws, G & rng, Normal & /*normal*/) const
+    {
+        using Column = typename std::remove_cvref_t<Derived>::Scalar;
+        typename Moments<Space, Scalar>::VectorType const value = drawSample(input, rng);
+        middleRowsOf<RowsAtCompileTime>(draws, firstRow, value.size()) = value.template cast<Column>();
+    }
+
+    /** \returns the draw kept in this input's rows of one particle's \a draws */
+    template <typename Derived>
+    [[nodiscard]] typename Moments<Space, Scalar>::VectorType
+    at(Eigen::MatrixBase<Derived> const & draws) const
+    {
+        return middleRowsOf<RowsAtCompileTime>(draws.derived(), firstRow, valueDimension(input.space()))
+            .template cast<Scalar>();
+    }
+};
+
+/** \returns the rows of a particle's draws that \a input takes: its difference dimension if it is
+ * uncertain, and its value dimension if it is sampled.
+ */
+template <typename Input>
+    requires(UncertainInput<Input> || SampledInput<Input>)
 [[nodiscard]] Eigen::Index
 drawnRows(Input const & input)
 {
-    return input.differenceDimension();
+    if constexpr (UncertainInput<Input>)
+    {
+        return input.differenceDimension();
+    }
+    else
+    {
+        return valueDimension(input.space());
+    }
 }
 
 }  // namespace internal
@@ -161,14 +227,15 @@ drawnRows(Input const & input)
  * as the proposal.
  *
  * Both steps also take an execution policy first (see \ref Execution). A propagation draws every
- * particle's standard normals before it moves any, in the order a sequential propagation draws
- * them, so the particles then move as a for-each and match Sequential's from the same generator.
+ * particle's standard normals and sampled inputs before it moves any, in the order a sequential
+ * propagation draws them, so the particles then move as a for-each and match Sequential's from the
+ * same generator.
  * The normals come from \c std::normal_distribution, so a seed fixes the run within one standard
  * library only (decisions.md [random-draws]).
  * An update's likelihoods are a for-each and its evidence a reduction.
  *
  * Under Sequential a propagation draws one particle's normals at a time, in a vector sized by the
- * noise and the uncertain inputs, so it takes no scratch, and an update's likelihoods go into
+ * noise and the inputs, so it takes no scratch, and an update's likelihoods go into
  * scratch from the state's allocator, reused across updates. On a bounded space its steps
  * therefore allocate nothing under Sequential once it has run one at a steady number of particles
  * (see \ref Allocation). Under another policy the draws go into scratch from the state's
@@ -333,11 +400,17 @@ public:
     /** Moves each particle forward by \a dt, any TimeStep (see \ref Time), through the process
      * model and adds an independent draw of the process noise \f$ Q \f$, drawn with \a rng.
      * \a inputs reach the model as in Emrys::propagate(), except that each uncertain input
-     * is drawn once per particle rather than carried as a covariance. The weights are unchanged.
+     * is drawn once per particle rather than carried as a covariance, and that an input which is
+     * not %Gaussian, a SampledInput such as a mixture's density, is also taken and drawn once per
+     * particle by its drawSample() (decisions.md [sampled-inputs]). The weights are unchanged.
      *
      * \f$ Q \f$ may be singular, as for a Constant model, whose coordinates then move only as the
-     * dynamics move them. Each particle's noise is drawn before its uncertain inputs, which are
-     * drawn in order.
+     * dynamics move them. Each particle's noise is drawn before its inputs, which are drawn in the
+     * order the model reads them.
+     *
+     * \code
+     * filter.propagate(dt, rng, slips.toDensity().value());   // slips: a GaussianMixtureParams<Slip>
+     * \endcode
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
@@ -360,11 +433,11 @@ public:
         auto const & space = m_state.space();
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
         auto const call = internal::modelWith(std::cref(m_model), inputs...);
-        auto const resolved = internal::resolveProcess(call, space);
+        auto const resolved = internal::resolveDrawnProcess(call, space);
         if constexpr (std::remove_cvref_t<decltype(resolved)>::DrawsFromState)
         {
             static_assert(
-                internal::carriedInputCount<Inputs...> == 0,
+                internal::carriedInputCount<Inputs...> == 0 && !(SampledInput<Inputs> || ... || false),
                 "propagate() through a model given returnsTimeDerivative(), or discretized(), takes a model's sure "
                 "inputs alone, sure<Tag>(value), since it draws from each particle's state by its own integrator"
             );
@@ -433,7 +506,7 @@ public:
         {
             auto const & space = m_state.space();
             auto const call = internal::modelWith(std::cref(m_model.model()), inputs...);
-            auto const resolved = internal::resolveProcess(call, space);
+            auto const resolved = internal::resolveDrawnProcess(call, space);
             std::apply(
                 [&](auto const &... uncertain) {
                     if constexpr (std::remove_cvref_t<decltype(resolved)>::BatchedFunction)
@@ -1682,9 +1755,10 @@ private:
      * It takes the factor rather than \f$ Q \f$ so that a fixed-step model's, computed once, is
      * not computed again at every step.
      *
-     * A particle's standard normals are a column with a row per difference coordinate of the noise
-     * and of each uncertain input, fixed in size where theirs are: the noise's rows, then each
-     * uncertain input's, each filled as one draw. Under Sequential each particle's column is drawn
+     * A particle's draws are a column with a row per difference coordinate of the noise and of
+     * each uncertain input, and per value coordinate of each sampled input, fixed in size where
+     * theirs are: the noise's standard normals, then each input's rows in the order the model reads
+     * them, each filled as one draw. Under Sequential each particle's column is drawn
      * on the stack and the particle moved before the next is drawn, so a propagation takes no
      * scratch. Under another policy every column is drawn first, particle by particle, into the
      * filter's scratch, reserved for the noise's rows and grown once if the inputs need more, and

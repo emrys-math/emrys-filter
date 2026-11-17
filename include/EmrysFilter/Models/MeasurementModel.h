@@ -1329,6 +1329,7 @@ struct NoObservation
 enum class ArgumentKind
 {
     uncertain,     ///< an uncertain input, a distribution over a tagged space
+    sampled,       ///< a sampled input, a distribution over a tagged space that is not %Gaussian (SampledInput)
     sure,          ///< a sure input, sure<Tag>(value)
     form,          ///< a covariance update form, updates::...
     carry,         ///< what carries the covariance when the update moves the mean, carries::...
@@ -1394,14 +1395,35 @@ inline constexpr ArgumentKind argumentKind = [] {
     {
         return ArgumentKind::processNoise;
     }
+    else if constexpr (SampledInput<Plain>)
+    {
+        return ArgumentKind::sampled;
+    }
     else
     {
         return ArgumentKind::other;
     }
 }();
 
-/** The tag of the input argument of type \a T: the space of an uncertain or a sure input, void for
- * any other argument.
+/** Whether the argument of type \a T is drawn: an uncertain or a sampled input. */
+template <typename T>
+inline constexpr bool isDrawnArgument =
+    argumentKind<T> == ArgumentKind::uncertain || argumentKind<T> == ArgumentKind::sampled;
+
+/** Whether the arguments \a Arguments, a \c std::tuple, hold a sampled input, which only a
+ * particle filter's propagation draws (decisions.md [sampled-inputs]).
+ */
+template <typename Arguments>
+inline constexpr bool hasSampled = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Args>
+inline constexpr bool hasSampled<std::tuple<Args...>> = ((argumentKind<Args> == ArgumentKind::sampled) || ... || false);
+
+/// \endcond
+
+/** The tag of the input argument of type \a T: the space of an uncertain, a sampled, or a sure
+ * input, void for any other argument.
  */
 template <typename T>
 struct InputTagOf
@@ -1411,7 +1433,7 @@ struct InputTagOf
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename T>
-    requires(argumentKind<T> == ArgumentKind::uncertain || argumentKind<T> == ArgumentKind::sure)
+    requires(isDrawnArgument<T> || argumentKind<T> == ArgumentKind::sure)
 struct InputTagOf<T>
 {
     using type =
@@ -1442,14 +1464,15 @@ checkArguments()
         "covariance such as roots::ridge(), the blocks to consider, consider(path<Bias>), the call's "
         "measurementNoise(), "
         "or uncertainPrediction(); after a propagation's step, an uncertain or a sure input, processNoise(), or a "
-        "linearizedAbout(reference)"
+        "linearizedAbout(reference); a particle filter's propagation also draws a distribution that is not "
+        "Gaussian, such as a mixture's density"
     );
     static_assert(
         (std::size_t{argumentKind<Args> == ArgumentKind::reference} + ... + 0) <= 1,
         "give the linearizedAbout() reference once"
     );
     static_assert(
-        ((argumentKind<Args> != ArgumentKind::uncertain || !IsUntagged<InputTag<Args>>) && ...),
+        ((!isDrawnArgument<Args> || !IsUntagged<InputTag<Args>>) && ...),
         "an uncertain input is named by the tag of its space, so give it over a tag such as struct SpecificForce : "
         "Linear<3> {}"
     );

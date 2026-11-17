@@ -97,6 +97,7 @@ Read the index, then the decisions your change touches.
 | [continuous-time-noise](#continuous-time-noise) | Process noise is continuous-time, discretized exactly by each model |
 | [colored-noise](#colored-noise) | Colored noise is a space of the library's states and a model of its pieces, apart |
 | [propagation-inputs](#propagation-inputs) | Propagation takes inputs by the tag of their space, uncertain or sure |
+| [sampled-inputs](#sampled-inputs) | A particle filter's propagation draws an input that is not Gaussian once per particle, and the Gaussian filters refuse it |
 | [model-arguments](#model-arguments) | A model is a function with named arguments given as calls, and a blockwise model's method is given at the call |
 | [function-scalars](#function-scalars) | A function the library calls with a vector may take the vector's scalar as its one template parameter, which the call supplies |
 | [filter-scalars](#filter-scalars) | The filters and smoothers run in `float` and `double` only, which the documentation says and no compile-time check enforces |
@@ -1162,6 +1163,18 @@ Read the index, then the decisions your change touches.
 **Why.** Navigation filters drive the state with inertial measurements rather than modeling the motion, and the sensors' noise has to go through the same, often nonlinear, mechanization as the state, which an uncertain input does and an added $Q$ can't. Matching by tag rather than by position lets each part of a blockwise model read the inputs it names, whatever the others take, and lets the library refuse an input nothing reads, which a positional pack passed on in silence.
 
 **Where.** `Models/ProcessModel.h`.
+
+### sampled-inputs
+
+*A particle filter's propagation draws an input that is not Gaussian once per particle, and the Gaussian filters refuse it.*
+
+**Rule.** A third kind of input stands beside the uncertain and the sure: a sampled input, a distribution over a tagged space that is not an `UncertainInput` and from which `drawSample()` draws a value of its space (`SampledInput`), such as a mixture's density, a kernel density, a Student-t, a gamma, a uniform, or a product of them. It is matched to `reads()` by its tag [propagation-inputs] and needs no wrapper. A particle filter's `propagate()` draws it once per particle by its own `drawSample()`, into rows of the particle's column of draws after the noise's normals, in the order the model reads its inputs, so under a policy the columns are drawn before the loop in the order Sequential draws them and the particles move alike [execution-policies]. A Gaussian stays an uncertain input, drawn from the shared normals, so its draws are those it had before. Every other reader of a model refuses a sampled input at compile time: a propagation that carries a Gaussian, a particle filter's `step()` and `auxiliaryStep()`, which carry each uncertain input with the state [carried-inputs], a model that draws from each particle's state, a simulation, the bound, and any measurement. Process noise of the model's own stays Gaussian; noise that is not Gaussian enters as an input, which the function may scale by the state.
+
+**Why.** A particle filter's reason to exist is noise a Kalman filter can't carry, such as an occasional maneuver or a wheel slip, and most process noise enters as an input. A model that drew its own noise inside the moves would put a generator in the parallel loop, and a sampled input whose shape, not only its scale, depends on the state is rare.
+
+**Rejected.** A sampling argument on the process model, used by the sample-based filters in place of $Q$: it draws inside the moves. Drawing every input by `drawSample()`: a Gaussian would lose the spare normal its draws now share, and every draw from a seed would change. A wrapper such as `drawn<Tag>(density)`: the type already says which kind an input is.
+
+**Where.** `Models/Linearization.h` (`SampledInput`), `Models/MeasurementModel.h`, `Models/ProcessModel.h` (`resolveDrawnProcess()`), `Filters/ParticleFilter.h`; particle-filter.md Q2.
 
 ### model-arguments
 

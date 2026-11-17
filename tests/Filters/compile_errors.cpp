@@ -384,6 +384,70 @@ particlePropagateDerivativeCarried()
 }
 #endif
 
+// A particle filter draws a sampled input [sampled-inputs] only where it moves each particle by the model's step:
+// a model that draws from each particle's state, and step(), which carries an uncertain input with the state,
+// refuse one.
+
+#if defined(PARTICLE_PROPAGATE_DERIVATIVE_SAMPLED)  // static_assert: ParticleFilter.h: propagate() through a
+[[maybe_unused]] void
+particlePropagateDerivativeSampled()
+{
+    struct Force : Emrys::Linear<2>
+    {};
+
+    // The model writes the whole state, so that the refusal of the sampled input is the only error.
+    auto const pushed = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto rate = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, rate) = Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, rate) = Emrys::block<Force>(inSpace, x);
+            return rate;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Force>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+    );
+    auto const initial = makeInitial();
+    auto filter = Emrys::ParticleFilter{
+        pushed,
+        Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+    };
+    auto force = Emrys::GaussianMixtureParams<Force>{Force{}};
+    force.add(0.0, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity());
+    filter.propagate(1.0, rng, force.toDensity().value());
+}
+#endif
+
+#if defined(PARTICLE_STEP_SAMPLED_INPUT)  // static_assert: ProcessModel.h: an input that is not Gaussian, such as a
+[[maybe_unused]] void
+particleStepSampledInput()
+{
+    struct Odometry : Emrys::Linear<2>
+    {};
+
+    auto const driven = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + Emrys::block<Odometry>(inSpace, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Odometry>),
+        Emrys::writes(Emrys::path<Position>)
+    );
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(makeNoise())
+    );
+    auto filter =
+        Emrys::ParticleFilter{driven, Emrys::ParticleSet<Position>{Position{}, Eigen::Matrix<double, 2, 3>::Zero()}};
+    auto odometry = Emrys::GaussianMixtureParams<Odometry>{Odometry{}};
+    odometry.add(0.0, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity());
+    [[maybe_unused]] auto const stepped =
+        filter.step(1.0, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng, odometry.toDensity().value());
+}
+#endif
+
 #if defined(PARTICLE_STEP_NO_COMPOSITE)  // static_assert: ParticleFilter.h: step() of a particle filter carries
 [[maybe_unused]] void
 particleStepNoComposite()

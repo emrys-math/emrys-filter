@@ -59,7 +59,7 @@ if (!resampling(filter.state())) {
 }
 ```
 
-The process model is any process model ([process-models.md](process-models.md)), and the propagation draws from its noise. A measurement model serves as it is written for a Kalman filter, by the Gaussian likelihood of its noise, and a measurement whose error is not Gaussian is a model known by its likelihood ([measurement-models.md](measurement-models.md)). Both steps take an execution policy first ([execution.md](execution.md)).
+The process model is any process model ([process-models.md](process-models.md)), and the propagation draws from its noise. Its inputs are a process model's, with one kind more: an input that is not Gaussian, a distribution over the input's tag such as a mixture's density, a kernel density, or a Student-t, is drawn once per particle by its own `drawSample()`, as in `filter.propagate(dt, rng, slips.toDensity().value())` for a `GaussianMixtureParams<Slip>`; every other filter refuses such an input at compile time. A measurement model serves as it is written for a Kalman filter, by the Gaussian likelihood of its noise, and a measurement whose error is not Gaussian is a model known by its likelihood ([measurement-models.md](measurement-models.md)). Both steps take an execution policy first ([execution.md](execution.md)).
 
 ## Resampling
 

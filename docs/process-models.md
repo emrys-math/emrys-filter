@@ -327,7 +327,7 @@ A model reads its blocks by name wherever they sit in the state, so one model se
 
 ## Inputs
 
-An input of a propagation is a block the model names in `reads()` that the state lacks, such as a gyroscope's reading `struct Gyro : Linear<3> {}`. The arguments to `propagate()` after the step give each by its tag: a known control as `Emrys::sure<Gyro>(value)`, or an uncertain input, such as an inertial reading with its noise, as a Gaussian over its tag, `GaussianParams<Gyro>{...}`, whose uncertainty is carried through the dynamics. The function reads either with `block<Gyro>(inSpace, x)`. Here a velocity is driven by a measured specific force and known gravity, where a built-in model would have modeled the acceleration:
+An input of a propagation is a block the model names in `reads()` that the state lacks, such as a gyroscope's reading `struct Gyro : Linear<3> {}`. The arguments to `propagate()` after the step give each by its tag: a known control as `Emrys::sure<Gyro>(value)`, or an uncertain input, such as an inertial reading with its noise, as a Gaussian over its tag, `GaussianParams<Gyro>{...}`, whose uncertainty is carried through the dynamics. A particle filter also takes an input that is not Gaussian, such as a mixture's density, and draws it once per particle ([particle-filters.md](particle-filters.md)). The function reads either with `block<Gyro>(inSpace, x)`. Here a velocity is driven by a measured specific force and known gravity, where a built-in model would have modeled the acceleration:
 
 <!-- snippet: tests/pages/process_models.cpp input-tags inputs -->
 ```cpp

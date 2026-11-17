@@ -1183,6 +1183,11 @@ template <typename Scalar, typename Space, typename M>
 [[nodiscard]] ResolvedMeasurement<Scalar, M, Space>
 resolveMeasurement(M const & measurement, Space const & space)
 {
+    static_assert(
+        !hasSampled<typename M::ArgumentsType>,
+        "an input that is not Gaussian, such as a mixture's density, is drawn only by a particle filter's "
+        "propagation; a measurement takes a Gaussian or a sure input (decisions.md [sampled-inputs])"
+    );
     return ResolvedMeasurement<Scalar, M, Space>{measurement, space};
 }
 

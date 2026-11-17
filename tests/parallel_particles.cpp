@@ -1,9 +1,10 @@
 // The overloads that take an execution policy on ParticleFilter and ParticleHistory (both smoothers, [smoothing]),
-// run under std::execution::par against the same call under Sequential, the batched likelihoods with an input, the
-// steps by the measurement, a bounded repeated block, and the particle filter under policies of the user's
-// own. The evidence for [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term)
-// gives Sequential's result bitwise, and a reduction (a total weight, an evidence, moments) matches it to rounding and
-// is the same from run to run. Counts are several chunks (internal::chunkSize) so the reductions split.
+// run under std::execution::par against the same call under Sequential, a propagation with a sampled input
+// ([sampled-inputs]), the batched likelihoods with an input, the steps by the measurement, a bounded repeated block,
+// and the particle filter under policies of the user's own. The evidence for [execution-policies]: a for-each (a
+// propagation, a gather, a likelihood, a Monte Carlo term) gives Sequential's result bitwise, and a reduction (a total
+// weight, an evidence, moments) matches it to rounding and is the same from run to run. Counts are several chunks
+// (internal::chunkSize) so the reductions split.
 
 #include "parallel_problem.h"
 
@@ -48,6 +49,27 @@ TEST(Parallel, ParticleFilterMatchesSequential)
     fixed.propagate(first, accelerometer);
     fixedInParallel.propagate(std::execution::par_unseq, second, accelerometer);
     expectSame(fixedInParallel.state().states(), fixed.state().states());
+
+    // A sampled input [sampled-inputs], a mixture's density or a Student-t, is drawn into the same
+    // columns before the loop, in the order Sequential draws it, so the particles move alike.
+    auto mixture = Emrys::GaussianMixtureParams<SpecificForce>{SpecificForce{}};
+    mixture.add(std::log(0.7), Eigen::Vector2d{0.3, -0.1}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}});
+    mixture.add(std::log(0.3), Eigen::Vector2d{-0.5, 0.4}, Eigen::Matrix2d{{0.4, 0.0}, {0.0, 0.2}});
+    auto const mixtureDensity = mixture.toDensity().value();
+    auto const heavyTailed = Emrys::StudentT<SpecificForce>::create(
+                                 Eigen::Vector2d{0.3, -0.1},
+                                 Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}},
+                                 4.0
+    )
+                                 .value();
+    auto drawnSequentially = Emrys::ParticleFilter{model, makeParticles(manyParticles, 41)};
+    auto drawnInParallel = Emrys::ParticleFilter{model, drawnSequentially.state()};
+    sequential.propagate(0.5, first, mixtureDensity);
+    parallel.propagate(std::execution::par, 0.5, second, mixtureDensity);
+    expectSame(parallel.state().states(), sequential.state().states());
+    drawnSequentially.propagate(0.5, first, heavyTailed);
+    drawnInParallel.propagate(std::execution::par, 0.5, second, heavyTailed);
+    expectSame(drawnInParallel.state().states(), drawnSequentially.state().states());
 }
 
 // A resampler built from its parts runs its function per child as a for-each [resampler-shape]: under par, by
