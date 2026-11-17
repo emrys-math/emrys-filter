@@ -246,25 +246,26 @@ TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
 // rotation vector of norm π.
 TEST(UnitQuaternion, HalfTurnHasOneValueAndOneRotationVector)
 {
-    for (Eigen::Vector3d const axis :
+    for (Eigen::Vector3d const halfTurnAxis :
          {Eigen::Vector3d{0.0, 0.6, 0.8},
           Eigen::Vector3d{0.0, -0.6, 0.8},
           Eigen::Vector3d{0.0, 0.0, -1.0},
           Eigen::Vector3d{-0.48, 0.6, 0.64}})
     {
-        Eigen::Vector3d const chosen = axis
-                                     * (axis(0) != 0   ? std::copysign(1.0, axis(0))
-                                        : axis(1) != 0 ? std::copysign(1.0, axis(1))
-                                                       : std::copysign(1.0, axis(2)));
+        Eigen::Vector3d const chosen = halfTurnAxis
+                                     * (halfTurnAxis(0) != 0   ? std::copysign(1.0, halfTurnAxis(0))
+                                        : halfTurnAxis(1) != 0 ? std::copysign(1.0, halfTurnAxis(1))
+                                                               : std::copysign(1.0, halfTurnAxis(2)));
         auto const value = Eigen::Vector4d{chosen(0), chosen(1), chosen(2), 0.0};
         for (double const sign : {1.0, -1.0})
         {
-            Eigen::Vector4d q = sign * Eigen::Vector4d{axis(0), axis(1), axis(2), 0.0};
+            Eigen::Vector4d q = sign * Eigen::Vector4d{halfTurnAxis(0), halfTurnAxis(1), halfTurnAxis(2), 0.0};
             Emrys::normalizeValues(UnitQuaternion{}, q);
-            EXPECT_LT((q - value).norm(), 1e-15) << axis.transpose() << ", " << sign;
-            Eigen::Vector3d const log =
-                UnitQuaternion::logarithm(Eigen::Quaterniond{0.0, sign * axis(0), sign * axis(1), sign * axis(2)});
-            EXPECT_LT((log - std::numbers::pi * chosen).norm(), 1e-15) << axis.transpose() << ", " << sign;
+            EXPECT_LT((q - value).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
+            Eigen::Vector3d const log = UnitQuaternion::logarithm(
+                Eigen::Quaterniond{0.0, sign * halfTurnAxis(0), sign * halfTurnAxis(1), sign * halfTurnAxis(2)}
+            );
+            EXPECT_LT((log - std::numbers::pi * chosen).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
         }
     }
 }
