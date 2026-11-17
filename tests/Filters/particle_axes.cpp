@@ -127,10 +127,7 @@ TYPED_TEST(ParticleFilterScalars, TrackAKalmanFilterInDistribution)
     auto rng = std::mt19937_64{5};
     auto filter = ParticleFilter{
         model,
-        ParticleSet<State, Emrys::SharedKernel, Scalar>{
-            State{},
-            Emrys::drawSamples(initial.toDensity().value(), count, rng)
-        }
+        ParticleSet<State, Emrys::SharedKernel, Scalar>{Emrys::drawSamples(initial.toDensity().value(), count, rng)}
     };
     static_assert(std::is_same_v<typename decltype(filter)::Scalar, Scalar>);
     static_assert(std::is_same_v<typename std::remove_cvref_t<decltype(filter.state().states())>::Scalar, Scalar>);
@@ -169,8 +166,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
     auto const model = blockwise(RandomWalk<Position>{density}, drift);
     auto const prior = GaussianParams<Map>{space, mean, covariance};
     auto rng = std::mt19937_64{7};
-    auto filter =
-        ParticleFilter{model, ParticleSet<Map>{space, Emrys::drawSamples(prior.toDensity().value(), count, rng)}};
+    auto filter = ParticleFilter{model, ParticleSet<Map>{Emrys::drawSamples(prior.toDensity().value(), count, rng)}};
     ASSERT_EQ(filter.state().states().rows(), 8);
     filter.propagate(1.0, rng);
     auto const fix = makeFix<double>(Eigen::Vector2d{0.5, -0.2});
@@ -212,7 +208,7 @@ TEST(ParticleFilterDeathTest, ASetWithoutParticlesAndANegativeStepCountFail)
     auto const initial = makeInitial<double>();
     auto filter = ParticleFilter{
         Emrys::FixedStepModel{model, State{}, 1.0},
-        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+        ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
     };
     EXPECT_DEATH(filter.setState(none), "the particle set must have a particle");
     EXPECT_DEATH(filter.propagate(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");

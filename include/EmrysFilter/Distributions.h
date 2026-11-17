@@ -42,6 +42,7 @@
 #include <EmrysFilter/Distributions/Conditionals.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Divergence.h>
+#include <EmrysFilter/Distributions/Draws.h>
 #include <EmrysFilter/Distributions/Fitting.h>
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Gaussian.h>

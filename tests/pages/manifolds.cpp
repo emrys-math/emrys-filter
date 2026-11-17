@@ -210,7 +210,7 @@ TEST(PagesManifolds, AttitudeFilter) {
     auto const density = prior.toDensity();
     ASSERT_TRUE(density);
     auto rng = std::mt19937_64{24};
-    Emrys::ValueVector<State> truth = Emrys::drawSamples(*density, 1, rng);
+    Emrys::ValueVector<State> truth = Emrys::drawSample(*density, rng);
 
     // snippet: attitude-filter
     auto const motion =
@@ -321,7 +321,8 @@ TEST(PagesManifolds, ASpaceOfYourOwn) {
     if (!density) {
         return;
     }
-    Eigen::MatrixXd const draws = Emrys::drawSamples(*density, 200, rng);
+    Eigen::MatrixXd const draws =
+        Emrys::drawSamples(*density, 200, rng).collect();
 
     // A filter estimates it as any block. The sensor reads three times the
     // gain, and the update moves the mean by plus().

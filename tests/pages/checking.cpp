@@ -126,7 +126,8 @@ TEST(PagesChecking, TheBoundRunsAlongTheSimulatedTruths) {
     // snippet: cramer-rao
     auto rng = std::mt19937_64{42};
     // A column per run.
-    auto truths = Emrys::drawSamples(initial.toDensity().value(), 1000, rng);
+    auto truths =
+        Emrys::drawSamples(initial.toDensity().value(), 1000, rng).collect();
     // J = P0^-1.
     auto bound = Emrys::PosteriorCramerRaoBound<State>::create(initial).value();
     for (int k = 0; k < steps; ++k) {

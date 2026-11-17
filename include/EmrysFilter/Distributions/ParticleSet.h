@@ -5,8 +5,9 @@
  * weights and particles, insert() and erase() on a resizable block, and a kernel bandwidth shared by
  * the particles (SharedKernel) or a kernel per particle (DiagonalKernels, FullKernels); the particles
  * a resampler's function per child reads and writes, ParentParticle and ChildParticle, and their
- * batches; its marginal view ParticleSetMarginal; and Silverman's bandwidth. It includes KernelDensity.h, the
- * view toDensity() returns. The particle filter's state [upkeep]. Read KernelDensity.h next.
+ * batches; its marginal view ParticleSetMarginal; drawParticleSet(), a set drawn from a density; and Silverman's
+ * bandwidth. It includes KernelDensity.h, the view toDensity() returns. The particle filter's state [upkeep]. Read
+ * KernelDensity.h next.
  */
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
+#include <EmrysFilter/Distributions/Draws.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/Moments.h>
@@ -572,7 +574,23 @@ public:
         assign(states, logWeights);
     }
 
+    /** Constructs a set of the draws \a draws, the range drawSamples() returns, with equal weights
+     * summing to one. The set takes its space and dimension from the draws and reads each into its
+     * own storage, from \a allocator, so that they never sit in a matrix of their own and, on a
+     * bounded space, nothing is allocated outside \a allocator. It takes the range rather than what
+     * made it, so it holds for any argument drawSamples() takes.
+     */
+    template <typename R>
+        requires internal::ValueDraws<R> && std::same_as<typename std::remove_cvref_t<R>::SpaceType, Space_>
+              && std::same_as<typename std::remove_cvref_t<R>::Scalar, Scalar_>
+    explicit ParticleSet(R && draws, Allocator_ const & allocator = {})
+        : ParticleSet{Space_(draws.space()), draws.valueDimension(), allocator}
+    {
+        assignDraws(draws);
+    }
+
     /** Constructs an empty set in \a space. */
+
     explicit ParticleSet(Space_ space, Allocator_ const & allocator = {})
         : ParticleSet{allocator}
     {
@@ -1094,6 +1112,19 @@ public:
         logWeightsMap() = logWeights.derived().array();
         fitSpace();
         zeroKernels();
+    }
+
+    /** Replaces the particles with the draws \a draws, the range drawSamples() returns, read into
+     * the set's storage, with equal weights summing to one. Clears the bandwidth if the number of
+     * coordinates changes; a kernel per particle is zero.
+     */
+    template <typename R>
+        requires internal::ValueDraws<R> && std::same_as<typename std::remove_cvref_t<R>::SpaceType, Space_>
+              && std::same_as<typename std::remove_cvref_t<R>::Scalar, Scalar_>
+    void
+    assign(R && draws)
+    {
+        assignDraws(draws);
     }
 
     /** Appends a particle, with a zero kernel in a set with a kernel per particle. Without a capacity it may
@@ -2647,9 +2678,39 @@ private:
         }
     }
 
+    /** Replaces the particles with \a draws, read in order into the set's storage, with equal
+     * weights summing to one, clearing the bandwidth if their dimension changes; a kernel per
+     * particle is zero.
+     */
+    template <typename R>
+    void
+    assignDraws(R & draws)
+    {
+        touchShape();
+        Index const rows = draws.valueDimension();
+        if (rows != m_rows)
+        {
+            m_bandwidth.reset();
+        }
+        m_rows = rows;
+        reserveRows(m_rows);
+        setCount(draws.size());
+        auto states = statesMap();
+        Index j = 0;
+        for (auto const & draw : draws)
+        {
+            states.col(j) = draw;
+            ++j;
+        }
+        logWeightsMap().setConstant(-Eigen::numext::log(Scalar(size())));
+        fitSpace();
+        zeroKernels();
+    }
+
     /** Replaces the states with the columns of \a states, clearing the bandwidth if their
      * dimension changes.
      */
+
     template <typename StatesDerived>
     void
     copyStates(Eigen::MatrixBase<StatesDerived> const & states)
@@ -2905,6 +2966,23 @@ private:
     std::optional<Scalar> m_logTotalWeight;                   ///< the log total weight, where known without a pass
     internal::Stamp m_stamp;                                  ///< what views check [view-stamp]
 };
+
+/// \cond DEDUCTION_GUIDES
+template <typename R>
+    requires internal::ValueDraws<R>
+ParticleSet(R &&)
+    -> ParticleSet<typename std::remove_cvref_t<R>::SpaceType, SharedKernel, typename std::remove_cvref_t<R>::Scalar>;
+
+template <typename R, typename Allocator>
+    requires internal::ValueDraws<R>
+ParticleSet(R &&, Allocator) -> ParticleSet<
+    typename std::remove_cvref_t<R>::SpaceType,
+    SharedKernel,
+    typename std::remove_cvref_t<R>::Scalar,
+    Allocator>;
+
+/// \endcond
+
 
 namespace internal
 {
@@ -3673,9 +3751,28 @@ silvermanBandwidth(P && policy, ParticleSet<Space, Kernels, Scalar, Allocator> c
     });
 }
 
+/** \ingroup Distributions
+ * \returns \a count equally weighted particles drawn from \a density by \a rng into storage from
+ * \a allocator: <tt>ParticleSet{drawSamples(density, count, rng), allocator}</tt>, in the density's
+ * space, with a shared kernel. It names the set, as drawParticleGaussian() names the state it
+ * draws: one distribution made of many draws.
+ */
+template <typename D, std::uniform_random_bit_generator G, typename Allocator = DefaultAllocator>
+    requires internal::DrawsSingly<std::remove_cvref_t<D>, G>
+[[nodiscard]] auto
+drawParticleSet(D && density, Eigen::Index count, G & rng, Allocator const & allocator = {})
+{
+    using Density = std::remove_cvref_t<D>;
+    return ParticleSet<typename Density::SpaceType, SharedKernel, typename Density::Scalar, Allocator>{
+        Emrys::drawSamples(std::forward<D>(density), count, rng),
+        allocator
+    };
+}
+
 }  // namespace Emrys
 
 #ifndef EMRYS_FILTER_NO_IO
+
 
 namespace Emrys
 {

@@ -133,7 +133,7 @@ main()
 
         // The true receiver: anywhere in the square, with a clock drawn from the prior.
         Emrys::ValueVector<State> truth;
-        truth << uniform(rng), uniform(rng), Emrys::drawSamples(clockDensity, 1, rng);
+        truth << uniform(rng), uniform(rng), Emrys::drawSample(clockDensity, rng);
         for (int k = 0; k < steps; ++k)
         {
             truth = Emrys::simulate<State>(truth, motion, dt, rng);

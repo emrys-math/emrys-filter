@@ -93,6 +93,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/particle_set.cpp
     Distributions/particle_resampling.cpp
     Distributions/sampling.cpp
+    Distributions/draws.cpp
     Distributions/roots.cpp
     Distributions/kernel_density.cpp
     Distributions/gaussian_subspace.cpp

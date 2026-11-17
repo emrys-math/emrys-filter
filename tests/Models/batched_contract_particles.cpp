@@ -93,7 +93,7 @@ TEST(BatchedContract, ParticleFilter)
     auto const particles = [] {
         auto rng = std::mt19937_64{5};
         auto const initial = makeInitial();
-        return Emrys::ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 20, rng)};
+        return Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 20, rng)};
     };
     auto perPoint = Emrys::ParticleFilter{turnModel(), particles()};
     auto batched = Emrys::ParticleFilter{batchedTurnModel(), particles()};

@@ -154,10 +154,8 @@ runParticles(unsigned seed, Eigen::Index count)
 {
     auto rng = std::mt19937_64{seed};
     auto const initial = makeInitial();
-    auto filter = ParticleFilter{
-        makeModel(),
-        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), count, rng)}
-    };
+    auto filter =
+        ParticleFilter{makeModel(), ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), count, rng)}};
     auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
     auto run = ParticleRun{};
     static_cast<void>(filter.update(makeFix(fixAt(0))));
@@ -244,7 +242,7 @@ TEST(Smoothing, ParticleSmootherOverAuxiliaryStepsIsNearTheKalmanSmoother)
     auto const initial = makeInitial();
     auto filter = ParticleFilter{
         makeModel(),
-        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 20000, rng)},
+        ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 20000, rng)},
         upkeep::whenEss(std::less{}, 0.5, upkeep::resample(resampling))
     };
     auto history = ParticleHistory<State>{};
@@ -312,10 +310,8 @@ backwardSimulated(unsigned seed, Eigen::Index count, Eigen::Index draws)
 {
     auto rng = std::mt19937_64{seed};
     auto const initial = makeInitial();
-    auto filter = ParticleFilter{
-        makeModel(),
-        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), count, rng)}
-    };
+    auto filter =
+        ParticleFilter{makeModel(), ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), count, rng)}};
     auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
     auto history = ParticleHistory<State>{};
     static_cast<void>(filter.update(makeFix(fixAt(0))));

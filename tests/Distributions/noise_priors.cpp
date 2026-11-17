@@ -83,7 +83,7 @@ TEST(InverseGamma, DrawsAverageToTheMean)
 {
     auto const prior = InverseGamma<Linear<2>>::fromMeanAndDegreesOfFreedom(Eigen::Vector2d{0.25, 2.0}, 12.0);
     auto rng = std::mt19937_64{5};
-    auto const draws = drawSamples(prior, 40000, rng);
+    auto const draws = drawSamples(prior, 40000, rng).collect();
     Eigen::Vector2d const mean = draws.rowwise().mean();
     EXPECT_NEAR(mean(0), 0.25, 0.005);
     EXPECT_NEAR(mean(1), 2.0, 0.04);

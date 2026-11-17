@@ -19,7 +19,6 @@
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Moments.h>
-#include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Spaces/Space.h>
 
@@ -59,7 +58,7 @@ namespace Emrys
  * \tparam Space_   space of the coordinates (see \ref Spaces)
  * \tparam Scalar_  scalar type, \c double by default
  *
- * \sa drawSamples(InverseGamma const &, Eigen::Index, G &), InverseWishart
+ * \sa drawSample(InverseGamma const &, G &), InverseWishart
  */
 template <Space Space_, RealScalar Scalar_ = double>
 class InverseGamma
@@ -313,7 +312,8 @@ private:
 /** \ingroup Distributions
  * \returns one draw from \a inverseGamma, the reciprocal of a <tt>std::gamma_distribution</tt> draw
  * of shape \f$ \alpha \f$ and scale \f$ 1 / \beta \f$ on each coordinate, in a vector sized by the
- * space.
+ * space: the stream of draws that drawSample() of a %Gaussian is, and what each element of
+ * drawSamples() is.
  */
 template <typename Scalar, typename Space, std::uniform_random_bit_generator G>
 [[nodiscard]] typename Moments<Space, Scalar>::VectorType
@@ -331,22 +331,6 @@ drawSample(InverseGamma<Space, Scalar> const & inverseGamma, G & rng)
                       : std::numeric_limits<Scalar>::quiet_NaN();
     }
     return sample;
-}
-
-/** \ingroup Distributions
- * \returns \a n independent draws from \a inverseGamma, one per column, each as drawSample() draws it.
- */
-template <typename Scalar, typename Space, std::uniform_random_bit_generator G>
-[[nodiscard]] SampleSet<Space, Scalar>
-drawSamples(InverseGamma<Space, Scalar> const & inverseGamma, Eigen::Index n, G & rng)
-{
-    EMRYS_FILTER_ASSERT(n >= 0);
-    auto samples = SampleSet<Space, Scalar>{inverseGamma.valueDimension(), n};
-    for (Eigen::Index j = 0; j < n; ++j)
-    {
-        samples.col(j) = drawSample(inverseGamma, rng);
-    }
-    return samples;
 }
 
 }  // namespace Emrys

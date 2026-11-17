@@ -818,7 +818,8 @@ TEST(UpdateFailure, AParticleFilterReturnsNonFiniteForALikelihoodThatIsNanOrInfi
 {
     auto rng = std::mt19937_64{7};
     auto const prior = makeUncertain();
-    Eigen::Matrix<double, 4, Eigen::Dynamic> const states = Emrys::drawSamples(prior.toDensity().value(), 8, rng);
+    Eigen::Matrix<double, 4, Eigen::Dynamic> const states =
+        Emrys::drawSamples(prior.toDensity().value(), 8, rng).collect();
     auto filter = Emrys::ParticleFilter{makeModel(), ParticleSet<State>{states}};
     ASSERT_TRUE(filter.update(makeLikelihoodFix(nowhere(), 0.0)));
     Eigen::Vector2d const where = states.col(3).head(2);

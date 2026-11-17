@@ -173,7 +173,7 @@ TEST(LinearMeasurement, WeighsAndSimulatesAsTheFunctionDoes)
     auto rng = std::mt19937_64{3};
     auto const prior = makePrior();
     // The prior's covariance is positive definite by construction, so toDensity() can't fail here.
-    Eigen::Matrix<double, 5, 20> const states = Emrys::drawSamples(prior.toDensity().value(), 20, rng);
+    Eigen::Matrix<double, 5, 20> const states = Emrys::drawSamples(prior.toDensity().value(), 20, rng).collect();
     auto const a = Emrys::logLikelihoods(observe(linear, reading), State{}, states);
     auto const b = Emrys::logLikelihoods(observe(function, reading), State{}, states);
     EXPECT_LT((a - b).matrix().norm(), 1e-12);

@@ -75,7 +75,8 @@ if (!density) {
     return 1;
 }
 double const logDensity = density->logDensity(mean);
-auto const samples = Emrys::drawSamples(*density, 500, rng);  // columns
+auto const samples =
+    Emrys::drawSamples(*density, 500, rng).collect();  // columns
 
 // The marginal of a block, as a view and as parameters of its own.
 auto const position = prior.marginal<Position>().copy();
@@ -251,7 +252,7 @@ auto nees = Emrys::NeesMonitor{runs};
 auto nis = Emrys::NisMonitor{runs * steps};
 for (int run = 0; run < runs; ++run) {
     auto filter = Emrys::KalmanFilter{motion, prior};
-    Emrys::ValueVector<State> truth = Emrys::drawSamples(*density, 1, rng);
+    Emrys::ValueVector<State> truth = Emrys::drawSample(*density, rng);
     for (int k = 0; k < steps; ++k) {
         truth = Emrys::simulate<State>(truth, motion, dt, rng);
         auto const z = Emrys::simulate<State>(truth, gps, rng);

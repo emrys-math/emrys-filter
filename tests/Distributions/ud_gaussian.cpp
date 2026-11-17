@@ -374,7 +374,7 @@ TEST(UdGaussianParams, DrawsHaveTheMoments)
     EXPECT_TRUE(density->colorNormals(many).isApprox(root * many, 1e-15));
 
     auto rng = std::mt19937{11};
-    Eigen::MatrixXd const batch = Emrys::drawSamples(*density, 40000, rng);
+    Eigen::MatrixXd const batch = Emrys::drawSamples(*density, 40000, rng).collect();
     EmrysTest::expectSampleMoments(batch, mean3, productOf(makeUnitUpper(), diagonal3), 0.05);
     Eigen::MatrixXd const stream = EmrysTest::streamOfDraws(*density, 40000, rng);
     EmrysTest::expectSampleMoments(stream, mean3, productOf(makeUnitUpper(), diagonal3), 0.05);
@@ -384,7 +384,7 @@ TEST(UdGaussianParams, DrawsHaveTheMoments)
     ASSERT_TRUE(pose);
     EmrysTest::expectSingleDrawsCarryTheirLogDensity(pose->toDensity().value(), 20, 8, 0.0);
     auto second = std::mt19937{5};
-    auto const withDensity = Emrys::drawSamplesWithLogDensity(*density, 6, second);
+    auto const withDensity = Emrys::drawSamplesWithLogDensity(*density, 6, second).collect();
     for (Eigen::Index j = 0; j < 6; ++j)
     {
         EXPECT_NEAR(withDensity.logDensity(j), density->logDensity(withDensity.samples.col(j)), 1e-12);

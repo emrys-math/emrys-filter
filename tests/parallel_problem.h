@@ -144,7 +144,8 @@ makeParticles(Index count, unsigned seed)
 {
     auto rng = std::mt19937_64{seed};
     auto const initial = makeInitial();
-    Emrys::SampleSet<State, double> const states = Emrys::drawSamples(initial.toDensity().value(), count, rng);
+    Emrys::SampleSet<State, double> const states =
+        Emrys::drawSamples(initial.toDensity().value(), count, rng).collect();
     auto spread = std::normal_distribution<double>{0.0, 1.5};
     auto logWeights = Eigen::ArrayXd{count};
     for (Index i = 0; i < count; ++i)

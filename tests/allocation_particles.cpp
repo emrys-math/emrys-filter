@@ -4,8 +4,8 @@
 // [fixed-step-models], the particle filter under a user's policy that brings its memory, off the global heap
 // [execution-policies], its steps that use the measurement and its Metropolis move [particle-steps], its
 // propagation with an uncertain input from construction on, Roughen, the kernel density
-// estimate, drawSample() and drawSampleWithLogDensity() between steps, and a Monte Carlo divergence from the
-// estimate, every resampler, the prunes of the particle states, the Rao-Blackwellized states'
+// estimate, drawSample() and drawSampleWithLogDensity() between steps, a set drawn into its resource, and a Monte
+// Carlo divergence from the estimate, every resampler, the prunes of the particle states, the Rao-Blackwellized states'
 // collapsed(), and a batched likelihood widened by an uncertain input, whose dual numbers take the
 // filter's scratch. Part of the allocation test target; the counters and fixtures are in allocation.h.
 
@@ -68,7 +68,6 @@ expectParticleFilterStepsWithinItsResource(Model const & model, Propagate const 
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
     };
@@ -177,7 +176,6 @@ TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
     };
@@ -203,7 +201,6 @@ TEST(Allocation, ParticleFilterSetStateFollowsTheAllocator)
     auto const initial = makeInitial();
     auto const draw = [&](auto const & allocator, Eigen::Index count) {
         return ParticleSet<State, SharedKernel, double, std::remove_cvref_t<decltype(allocator)>>{
-            State{},
             Emrys::drawSamples(initial.toDensity().value(), count, rng),
             allocator
         };
@@ -344,7 +341,6 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyStaysOffTheHeap)
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
     };
@@ -380,7 +376,6 @@ TEST(Allocation, ParticleFilterStepsByTheMeasurementWithinItsResource)
     auto resampling = std::mt19937_64{6};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
     };
@@ -489,7 +484,6 @@ TEST(Allocation, ParticleFilterPropagatesWithAnUncertainInputFromConstructionOn)
     auto rng = std::mt19937_64{7};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
     };
@@ -523,7 +517,6 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyReusesItsDrawsForAnUncertainInpu
     auto rng = std::mt19937_64{9};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
     };
@@ -553,11 +546,8 @@ TEST(Allocation, RoughenKernelDensityAndSingleDrawsAllocateNothing)
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
     auto const gaussian = initial.toDensity().value();
-    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
-        Emrys::drawSamples(gaussian, particleCount, rng),
-        Pmr{&resource}
-    };
+    auto particles =
+        ParticleSet<State, SharedKernel, double, Pmr>{Emrys::drawSamples(gaussian, particleCount, rng), Pmr{&resource}};
     particles.setCapacity(particleCount);
     auto const x = Vector4{0.5, -0.5, 0.1, 0.0};
     double total = 0;
@@ -581,6 +571,40 @@ TEST(Allocation, RoughenKernelDensityAndSingleDrawsAllocateNothing)
     EXPECT_TRUE(std::isfinite(total));
 }
 
+// A pmr ParticleSet drawn from a Gaussian over a bounded space reads the draws into its own storage
+// [lazy-draws]: building it takes nothing from the global heap, and redrawing it in place with
+// assign() at its capacity, or reading a range of draws without collecting it, allocates nothing.
+TEST(Allocation, ParticleSetDrawsIntoItsResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto rng = std::mt19937_64{9};
+    auto const initial = makeInitial();
+    auto const gaussian = initial.toDensity().value();
+    auto particles = std::optional<ParticleSet<State, SharedKernel, double, Pmr>>{};
+    int heap = 0;
+    {
+        auto const watch = HeapWatch{};
+        particles.emplace(Emrys::drawSamples(gaussian, particleCount, rng), Pmr{&resource});
+        heap = watch.allocations();
+    }
+    EXPECT_EQ(heap, 0) << "allocations from the global heap";
+    EXPECT_GT(resource.allocations(), 0);
+    EXPECT_EQ(particles->size(), particleCount);
+    particles->setCapacity(particleCount);
+    double total = 0;
+    expectStepsAllocateNothing(
+        [&](int) {
+            particles->assign(Emrys::drawSamples(gaussian, particleCount, rng));
+            for (auto const & draw : Emrys::drawSamples(gaussian, 10, rng))
+            {
+                total += draw.sum();
+            }
+        },
+        &resource
+    );
+    EXPECT_TRUE(std::isfinite(total));
+}
+
 // Every resampler resamples a pmr ParticleSet within its resource after warm-up [allocation]: the
 // stratified and systematic resamplers need no scratch, and the multinomial and residual ones
 // take the set's (ResamplerWithScratch), where their three-argument forms would allocate. The
@@ -593,7 +617,6 @@ expectResamplingAllocatesNothing(R const & resampler)
     auto rng = std::mt19937_64{5};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
     };
@@ -638,7 +661,7 @@ TEST(Allocation, KernelsPerParticleStayWithinTheResource)
     auto rng = std::mt19937_64{6};
     auto const initial = makeInitial();
     using Boxes = ParticleSet<State, Emrys::DiagonalKernels, double, Pmr>;
-    auto const states = Emrys::drawSamples(initial.toDensity().value(), particleCount, rng);
+    auto const states = Emrys::drawSamples(initial.toDensity().value(), particleCount, rng).collect();
     auto particles = Boxes{
         State{},
         states,
@@ -682,7 +705,6 @@ TEST(Allocation, KldResampleStaysWithinTheResource)
     auto rng = std::mt19937_64{8};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
     };
@@ -717,7 +739,6 @@ TEST(Allocation, CopiesKeepTheirSourcesResourceAndCapacity)
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
     };
@@ -767,7 +788,6 @@ TEST(Allocation, FixedLagParticleSmoothingStepsWithinItsResource)
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
     };
@@ -1003,7 +1023,6 @@ TEST(Allocation, ParticlePrunesStayWithinTheResource)
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
     auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
-        State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
     };

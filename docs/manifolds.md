@@ -389,7 +389,8 @@ auto const density = prior.toDensity();
 if (!density) {
     return;
 }
-Eigen::MatrixXd const draws = Emrys::drawSamples(*density, 200, rng);
+Eigen::MatrixXd const draws =
+    Emrys::drawSamples(*density, 200, rng).collect();
 
 // A filter estimates it as any block. The sensor reads three times the
 // gain, and the update moves the mean by plus().

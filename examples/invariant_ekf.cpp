@@ -164,7 +164,7 @@ main()
     {
         auto group = Emrys::KalmanFilter{motion, groupPrior};
         auto blocks = Emrys::KalmanFilter{motion, blockPrior};
-        Emrys::ValueVector<GroupState> truth = Emrys::drawSamples(groupPrior.toDensity().value(), 1, rng);
+        Emrys::ValueVector<GroupState> truth = Emrys::drawSample(groupPrior.toDensity().value(), rng);
         for (int k = 0; k < steps; ++k)
         {
             // The readings a body would give while it turns and sways: the gyroscope's as given, and the

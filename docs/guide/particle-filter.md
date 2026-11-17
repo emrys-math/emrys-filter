@@ -2,7 +2,7 @@
 
 Review notes on the particle filter: `Filters/ParticleFilter.h` and `Core/Resampling.h`, tested in `tests/Filters/particle_filter.cpp`, `tests/Core/resampling.cpp`, the particle filter's case of `tests/allocation_particles.cpp`, and its cases in `tests/parallel_particles.cpp`. It covers propagation with sampled process noise, weighting by the measurement likelihood, the effective sample size, the four resamplers, and roughening, and then what later decisions added: execution policies [execution-policies], time steps of any type and fixed-step models [fixed-step-models], [time-steps], allocation [allocation], printing [printing-and-simulation], and where the filter stands against the state/recursion split of [filters-and-recursions]. Each section says what a piece does and shows it in use. Questions are marked **Q*n*** and collected at the end.
 
-The examples were refreshed for the model rewrite (`next`, 2026-11-11), compiled and run with Clang 21 (MSVC STL); GCC was not re-run for this refresh, and the GCC remarks below are from 2026-11-04. Outputs shown in comments are Clang's. GCC's `std::normal_distribution` draws different numbers from the same seed [random-draws], so its sampled digits differ by about the Monte Carlo error; the resampler table in §7 draws only uniforms and is identical under both. Compiler errors are quoted from Clang, trimmed to the lines that matter. What the rewrite changed here: a process model is a function with `reads()` and `writes()`, so the built-in `ConstantVelocity<Position, Velocity>{0.1}` is itself the model and `blockwise()` puts models side by side; a measurement model comes from `measurementModel()`, and a filter that weights points takes it observed with no method, `observe(model, z)`; a measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))` [likelihood-measurements]; an uncertain input is a Gaussian over a tagged space and a known one `sure<Tag>(value)`, both matched to the model's `reads()` by tag (§3, Q15 decided); and noise that passes through the measurement function has a likelihood at a point only where the model declares itself affine in it (§4). Separately, since 2026-11-06 the root of a positive definite noise covariance is its Cholesky factor rather than the pivoted root (§3), which draws other samples of the same distribution from a seed, so §1's digits after the first propagation are new; the Kalman filter's numbers in §1 are unchanged. Every other sampled number in §1 to §4 is the same as on 2026-11-04, §3's Constant example among them, whose singular $Q$ still takes the pivoted root. Earlier refreshes found: `update()` is `[[nodiscard]]`; a fixed-size space is named rather than passed [space-storage]; weights that can't be normalized reject the update in a release build (§4, Q12 decided); a residual resampler given a negative weight asserts under `Sequential` but not under a policy (§7, Q16); and the multinomial and residual resamplers and `Roughen` allocate nothing through `resample()` and under `Sequential` (Q8 decided).
+The examples were refreshed for the model rewrite (`next`, 2026-11-11), compiled and run with Clang 21 (MSVC STL); GCC was not re-run for this refresh, and the GCC remarks below are from 2026-11-04. Outputs shown in comments are Clang's. GCC's `std::normal_distribution` draws different numbers from the same seed [random-draws], so its sampled digits differ by about the Monte Carlo error; the resampler table in §7 draws only uniforms and is identical under both. Compiler errors are quoted from Clang, trimmed to the lines that matter. What the rewrite changed here: a process model is a function with `reads()` and `writes()`, so the built-in `ConstantVelocity<Position, Velocity>{0.1}` is itself the model and `blockwise()` puts models side by side; a measurement model comes from `measurementModel()`, and a filter that weights points takes it observed with no method, `observe(model, z)`; a measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))` [likelihood-measurements]; an uncertain input is a Gaussian over a tagged space and a known one `sure<Tag>(value)`, both matched to the model's `reads()` by tag (§3, Q15 decided); and noise that passes through the measurement function has a likelihood at a point only where the model declares itself affine in it (§4). Separately, since 2026-11-06 the root of a positive definite noise covariance is its Cholesky factor rather than the pivoted root (§3), which draws other samples of the same distribution from a seed, so §1's digits after the first propagation are new; the Kalman filter's numbers in §1 are unchanged. Every other sampled number in §1 to §4 is the same as on 2026-11-04, §3's Constant example among them, whose singular $Q$ still takes the pivoted root. Since [lazy-draws] (2026-12-22) each element of `drawSamples()` is one `drawSample()`, which changes the draws a seed gives, so every sampled digit below predates it and differs from a run today by about the Monte Carlo error, until the next refresh. Earlier refreshes found: `update()` is `[[nodiscard]]`; a fixed-size space is named rather than passed [space-storage]; weights that can't be normalized reject the update in a release build (§4, Q12 decided); a residual resampler given a negative weight asserts under `Sequential` but not under a policy (§7, Q16); and the multinomial and residual resamplers and `Roughen` allocate nothing through `resample()` and under `Sequential` (Q8 decided).
 
 The examples share these declarations, and a helper `fix(z)` that builds a position fix with unit noise, as `makeFix` does in the tests (with its own noise there). The fix names a method because §1 gives it to a Kalman filter as well; the particle filter ignores the method, and takes `observe(model, z)` without one. `diag(...)` in the snippets is shorthand for a diagonal matrix:
 
@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-This review has decided Q3 [generator-arguments] and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q1 [lazy-draws], Q3 [generator-arguments], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -56,8 +56,8 @@ A full cycle, next to a Kalman filter on the same linear problem:
 
 ```cpp
 auto rng = std::mt19937_64{42};
-auto particles = ParticleSet<State>{drawSamples(initial.toDensity().value(), 5000, rng)};
-auto filter = ParticleFilter{model, particles};         // ParticleFilter<State, Kinematic<double, Position, Velocity>>
+auto filter = ParticleFilter{model, drawSamples(initial.toDensity().value(), 5000, rng)};
+// ParticleFilter<State, Kinematic<double, Position, Velocity>>
 auto kalman = KalmanFilter{model, initial};
 auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng), upkeep::roughen(rng));
 
@@ -90,17 +90,19 @@ ParticleFilter.h:223:5: note: candidate template ignored: could not match 'Parti
 
 ## 2. Building the initial set
 
-Every particle filter starts by drawing a set from a prior, and that still takes a `value()` of an `expected` and a density view. It no longer takes the space twice: a set of a fixed-size space takes its draws alone [space-storage].
+Every particle filter starts by drawing a set from a prior. The filter and the set take the range that `drawSamples()` returns and read the draws into the set's own storage [lazy-draws], and `drawParticleSet()` names the set, as `drawParticleGaussian<Path>(joint, count, rng)` names the Rao-Blackwellized particle filter's state. Each still takes a `value()` of an `expected`, which the range moves in:
 
 ```cpp
-auto particles = ParticleSet<State>{drawSamples(initial.toDensity().value(), 5000, rng)};
+auto filter = ParticleFilter{model, drawSamples(initial.toDensity().value(), 5000, rng)};
+auto particles = drawParticleSet(initial.toDensity().value(), 5000, rng);   // ParticleSet<State>
 ```
 
-`tests/Filters/particle_filter.cpp` defines a helper `drawParticles(gaussian, count, rng)` for exactly this, and the Rao-Blackwellized particle filter has a library function for its own state, `drawParticleGaussian<Path>(joint, count, rng)`.
-
-> **Q1.** Add `drawParticles(density, count, rng)`, returning an equal-weight `ParticleSet` in the density's space, for any density `drawSamples` accepts (a Gaussian, a mixture, a kernel density)? It would sit beside `drawParticleGaussian` and make the filter's first line short. A `ParticleSet` constructor taking `(density, count, rng)` would do the same, but a constructor that consumes a generator reads oddly. An allocator-extended form would also let the set be built in its resource rather than moved in (§13).
+> ~~**Q1.** Add `drawParticles(density, count, rng)`, returning an equal-weight `ParticleSet` in the density's space, for any density `drawSamples` accepts (a Gaussian, a mixture, a kernel density)? It would sit beside `drawParticleGaussian` and make the filter's first line short. A `ParticleSet` constructor taking `(density, count, rng)` would do the same, but a constructor that consumes a generator reads oddly. An allocator-extended form would also let the set be built in its resource rather than moved in (§13).~~
+>
+> Decided [lazy-draws]: `drawSamples(density, n, rng)` returns `Draws`, a sized input range of `n` draws taken from `rng` as it is read; on a bounded space each draw is a fixed-size vector, so reading it allocates nothing. Its element $i$ is the $i$-th of `n` calls of `drawSample(density, rng)`, so a stream of single draws and the range give the same sequence from the same generator; only a lower-variance resampler given to a kernel density's or a mixture's draws picks its ancestors for the whole range at once. `collect()` returns the draws as a `SampleSet`. The range holds its arguments as the standard's views do: a density passed by name by reference, one made in the call by value, and the generator by reference, since a copy of it would repeat its draws. The constructors take the range, not the arguments that made it, so a parameter added to `drawSamples()` never touches them: `ParticleSet{drawSamples(density, n, rng), allocator}` draws into the set's own storage, and `ParticleFilter{model, drawSamples(density, n, rng)}` builds the filter's set from it. `drawParticleSet(density, count, rng, allocator)` names that set, as `drawParticleGaussian()` names the state it returns; both return one distribution made of many draws, which is why their names are singular.
 
 ## 3. Propagate
+
 
 ### Process noise
 
@@ -353,7 +355,7 @@ Resampling leaves duplicates. If the process noise is small, as for a parameter 
 A draw from the kernel density has the cloud's covariance plus $s H$, so each `Roughen` inflates the covariance by a factor $1 + s c$. For four dimensions and 5,000 particles $c = 0.1075$:
 
 ```cpp
-auto p = ParticleSet<State>{State{}, drawSamples(initial.toDensity().value(), 5000, rng)};
+auto p = ParticleSet<State>{drawSamples(initial.toDensity().value(), 5000, rng)};
 p.kdeBandwidth().value()(0, 0) / p.moments()->covarianceLower()(0, 0);  // 0.1075
 auto const roughen = upkeep::roughen(rng);
 // covariance diagonal:    [4.062, 3.947, 1.027, 0.998]
@@ -466,7 +468,7 @@ particles.setCapacity(n);
 auto filter = ParticleFilter{model, std::move(particles)};   // filter.get_allocator() == allocator
 ```
 
-The particles are moved in, which saves a copy. A copy would stay in the resource too: against pmr's rule, [allocation] has a copy of a container keep its source's allocator and capacity, so a filter built from a copy of a set, or a copy of a whole filter, steps without an allocation from the first step on (`Allocation.CopiesKeepTheirSourcesResourceAndCapacity`). Nothing in the particle filter's own orbit allocates per call on `Sequential` any longer: every resampler takes the set's scratch through `resample()` (§7), and `Roughen` draws and moves one particle at a time (`Allocation.RoughenKernelDensityAndSingleDrawsAllocateNothing`), and of a `ParticleGaussianParams` it moves the particles in place (`Allocation.RbpFilterStepsWithinItsResource`).
+The set reads the draws into its resource, so on a bounded space building it takes nothing from the global heap, and `assign(drawSamples(...))` at its capacity allocates nothing (`Allocation.ParticleSetDrawsIntoItsResource`). The particles are moved into the filter, which saves a copy. A copy would stay in the resource too: against pmr's rule, [allocation] has a copy of a container keep its source's allocator and capacity, so a filter built from a copy of a set, or a copy of a whole filter, steps without an allocation from the first step on (`Allocation.CopiesKeepTheirSourcesResourceAndCapacity`). Nothing in the particle filter's own orbit allocates per call on `Sequential` any longer: every resampler takes the set's scratch through `resample()` (§7), and `Roughen` draws and moves one particle at a time (`Allocation.RoughenKernelDensityAndSingleDrawsAllocateNothing`), and of a `ParticleGaussianParams` it moves the particles in place (`Allocation.RbpFilterStepsWithinItsResource`).
 
 ## 14. Printing
 
@@ -495,7 +497,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 
 ## Questions
 
-1. A `drawParticles(density, count, rng)` for the initial set (§2).
+1. ~~A `drawParticles(density, count, rng)` for the initial set (§2).~~ Decided [lazy-draws]: a lazy `drawSamples()`, constructors that take it, and `drawParticleSet()`.
 2. Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling named argument (§3).
 3. ~~Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).~~ Decided [generator-arguments]: after the required arguments, before the optional ones.
 4. A gate for the particle filter, on the evidence (§4).

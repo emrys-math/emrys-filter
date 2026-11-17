@@ -267,7 +267,7 @@ TEST(DiagonalNoise, ParticlesAndSimulationDrawADiagonalQAsTheDenseQ)
     auto const denseModel = constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()});
     auto rng = std::mt19937_64{5};
     auto const initial = makeInitial();
-    auto const particles = ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 20, rng)};
+    auto const particles = ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 20, rng)};
     auto diagonal = ParticleFilter{Emrys::FixedStepModel{diagonalModel, State{}, timeStep}, particles};
     auto dense = ParticleFilter{Emrys::FixedStepModel{denseModel, State{}, timeStep}, particles};
     auto diagonalRng = std::mt19937_64{11};

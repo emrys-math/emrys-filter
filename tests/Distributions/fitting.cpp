@@ -102,7 +102,7 @@ TEST(FitMixture, UsesParticleWeights)
     auto const target = truth.toDensity();
     auto const proposal = GaussianParams<Linear<2>>{Eigen::Vector2d{0.0, 2.0}, 49.0 * Eigen::Matrix2d::Identity()};
     auto rng = std::mt19937_64{43};
-    auto const drawn = Emrys::drawSamplesWithLogDensity(proposal.toDensity().value(), 60000, rng);
+    auto const drawn = Emrys::drawSamplesWithLogDensity(proposal.toDensity().value(), 60000, rng).collect();
     auto logWeights = Eigen::ArrayXd{drawn.logDensity.size()};
     for (Eigen::Index i = 0; i < logWeights.size(); ++i)
     {
@@ -128,7 +128,7 @@ TEST(FitMixture, ReducesJitteredMixtureWithoutSampling)
     for (std::size_t c = 0; c < 3; ++c)
     {
         auto const jitter = GaussianParams<Linear<2>>{trueMeans[c], 0.5 * trueCovs[c]};
-        auto const centers = Emrys::drawSamples(jitter.toDensity().value(), 333, rng);
+        auto const centers = Emrys::drawSamples(jitter.toDensity().value(), 333, rng).collect();
         for (Eigen::Index j = 0; j < centers.cols(); ++j)
         {
             children.add(std::log(trueWeights[c] / 333.0), centers.col(j), 0.5 * trueCovs[c]);
@@ -220,7 +220,7 @@ TEST(FitMixture, FloorScalesWithEachDimension)
     // and the narrow dimension's stays below the source's variance in it, a millionth squared of the
     // wide one's, where a floor that leaked across dimensions would put it near the wide one's.
     auto const truth = makeTrueMixture();
-    Eigen::Matrix2Xd samples = Emrys::drawSamples(truth.toDensity().value(), 5000, rng);
+    Eigen::Matrix2Xd samples = Emrys::drawSamples(truth.toDensity().value(), 5000, rng).collect();
     samples.row(1) *= 1e-6;
     auto const sampledFit = Emrys::fitMixture(Particles2{samples}, 3, rng, options);
     ASSERT_TRUE(sampledFit.has_value());
@@ -294,8 +294,9 @@ TEST(FitMixture, DynamicSize)
 {
     auto const truth = makeTrueMixture();
     auto rng = std::mt19937_64{73};
-    auto const particles =
-        ParticleSet<Linear<Eigen::Dynamic>>{Eigen::MatrixXd{Emrys::drawSamples(truth.toDensity().value(), 5000, rng)}};
+    auto const particles = ParticleSet<Linear<Eigen::Dynamic>>{
+        Eigen::MatrixXd{Emrys::drawSamples(truth.toDensity().value(), 5000, rng).collect()}
+    };
     auto const fit = Emrys::fitMixture(particles, 3, rng);
     ASSERT_TRUE(fit.has_value());
     static_assert(std::is_same_v<decltype(fit->mixture), GaussianMixtureParams<Linear<Eigen::Dynamic>>>);
@@ -322,7 +323,7 @@ TEST(FitMixture, ManyComponentsUnderAPolicyMatchSequential)
     constexpr Eigen::Index perComponent = 800;
     for (std::size_t c = 0; c < 3; ++c)
     {
-        auto const centers = Emrys::drawSamples(truth.toDensity().value(), perComponent, rng);
+        auto const centers = Emrys::drawSamples(truth.toDensity().value(), perComponent, rng).collect();
         for (Eigen::Index j = 0; j < centers.cols(); ++j)
         {
             children.add(std::log(trueWeights[c] / double(perComponent)), centers.col(j), 0.5 * trueCovs[c]);

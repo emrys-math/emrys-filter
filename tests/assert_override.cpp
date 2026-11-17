@@ -376,7 +376,7 @@ TEST(AssertOverride, GammaOfInvalidParametersFailsAndDrawsNaN)
     auto const gamma = Emrys::Gamma<Emrys::Linear<2>>::fromShapeAndScale(Eigen::Vector2d{-1.0, 2.0}, 1.0);
     EXPECT_EQ(AssertOverride::failures, 1);
     auto rng = std::mt19937{5};
-    auto const draws = Emrys::drawSamples(gamma, 3, rng);
+    auto const draws = Emrys::drawSamples(gamma, 3, rng).collect();
     EXPECT_TRUE(draws.row(0).array().isNaN().all());
     EXPECT_TRUE(draws.row(1).array().isFinite().all());
     EXPECT_TRUE(std::isnan(Emrys::drawSample(gamma, rng)(0)));

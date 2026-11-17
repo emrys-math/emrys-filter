@@ -800,11 +800,11 @@ TEST(NeesMonitor, FlagsMistunedProcessNoise)
         {
             filters.emplace_back(ConstantVelocity<Position, Velocity>{scale * accelDensity}, initial);
         }
-        Vector4 truth = Emrys::drawSamples(initial.toDensity().value(), 1, rng);
+        Vector4 truth = Emrys::drawSample(initial.toDensity().value(), rng);
         for (int step = 0; step < 20; ++step)
         {
             truth = Emrys::simulate(State{}, truth, model, timeStep, rng);
-            Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
+            Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSample(fixDensity, rng);
             for (auto & filter : filters)
             {
                 filter.propagate(timeStep);
@@ -846,11 +846,11 @@ TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
         {
             filters.emplace_back(ConstantVelocity<Position, Velocity>{scale * accelDensity}, initial);
         }
-        Vector4 truth = Emrys::drawSamples(initial.toDensity().value(), 1, rng);
+        Vector4 truth = Emrys::drawSample(initial.toDensity().value(), rng);
         for (int step = 0; step < 100; ++step)
         {
             truth = Emrys::simulate(State{}, truth, model, timeStep, rng);
-            Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
+            Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSample(fixDensity, rng);
             for (std::size_t i = 0; i < 2; ++i)
             {
                 filters[i].propagate(timeStep);
