@@ -42,7 +42,12 @@ template <typename Scalar>
 std::vector<Scalar>
 weightsIn()
 {
-    return std::vector<Scalar>(weights.begin(), weights.end());
+    auto converted = std::vector<Scalar>{};
+    for (double const w : weights)
+    {
+        converted.push_back(static_cast<Scalar>(w));
+    }
+    return converted;
 }
 
 template <typename R, typename Scalar = double>
