@@ -53,6 +53,26 @@ namespace Emrys
 namespace internal
 {
 
+/** \returns the sigma-point \a method by which \a resolved, a ResolvedMeasurement whose blocks read are \a Reads,
+ * spreads its points: on the world side when its covariance is carried by the adjoint, the right-invariant filter's
+ * (docs/design/groups.md), and \a method itself otherwise. The update and a staged update's points both take it, so
+ * that the two spread the same points.
+ */
+template <typename Reads, typename R, typename Method>
+[[nodiscard]] constexpr auto
+sidedMethod(R const & resolved, Method const & method)
+{
+    using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
+    if constexpr (std::is_same_v<Carry, carries::Adjoint> && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>)
+    {
+        return onWorldSide(method);
+    }
+    else
+    {
+        return method;
+    }
+}
+
 /** The body of updateInto(): the update of \a prior by \a resolved, its measurement resolved against
  * the prior's space (ResolvedMeasurement), with the posteriors put where \a sink says, each branch's
  * NIS and log-likelihood computed with the gain when \a Statistics (decisions.md
@@ -159,6 +179,16 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
     }
     else if constexpr (isIterated<Method>)
     {
+        // Under sigma points the adjoint carry is the world-side filter's, whose iterates would be spread on the
+        // world side too. That is not written, and the body-side spread with this carry is a filter no paper
+        // describes (docs/design/groups.md, open question 9).
+        static_assert(
+            !(isSigmaPointMethod<std::remove_cvref_t<decltype(method.method)>>
+              && std::is_same_v<std::remove_cvref_t<decltype(resolved.covarianceCarry())>, carries::Adjoint>
+              && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>),
+            "carries::adjoint() is not yet taken by an iterated sigma-point method (docs/design/groups.md): iterate "
+            "methods::linearized(), or use the sigma-point method without iterating"
+        );
         if constexpr (R::MixtureNoise)
         {
             // Each component's branch is its own Iterated update, weighted as conditionOnPredictedMeasurement()
@@ -328,6 +358,8 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         // (decisions.md [linearization-forms]).
         // A spread by axes that can fail gives the update its error when their root does (decisions.md
         // [sigma-point-axes]).
+        // A measurement carried by the adjoint spreads its points on the world side (sidedMethod()).
+        auto const sided = sidedMethod<Reads>(resolved, method);
         // A staged update evaluated the function at the points already, in a batch (decisions.md
         // [batched-functions]).
         auto const transformed = [&] {
@@ -336,7 +368,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                 return std::apply(
                     [&](auto const &... inputs) {
                         return transformGivenPoints(
-                            factoringAffine<false>(method, resolved),
+                            factoringAffine<false>(sided, resolved),
                             reference,
                             f,
                             resolved.space(),
@@ -349,7 +381,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             }
             else
             {
-                return internal::transformMeasurement(resolved, method, f, read);
+                return internal::transformMeasurement(resolved, sided, f, read);
             }
         };
         return internal::withValue(transformed(), [&](auto const & predicted) -> decltype(auto) {
@@ -822,7 +854,10 @@ evaluatePointsForUpdateOf(
             }();
             return evaluatePointsForEach<Scalar>(
                 std::forward<P>(policy),
-                factoringAffine<false>(pointsMethodOf(resolved.method()), resolved),
+                factoringAffine<false>(
+                    sidedMethod<std::remove_cvref_t<decltype(reads)>>(resolved, pointsMethodOf(resolved.method())),
+                    resolved
+                ),
                 count,
                 [&](Eigen::Index i, auto const & use) {
                     readAt(i, reads, [&](auto const & read) {

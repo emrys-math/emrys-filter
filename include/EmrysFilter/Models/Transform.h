@@ -1819,6 +1819,11 @@ withFactoredPoints(
             gain = transposedSolve<AffineRest>(ldlt, restAffine);
             conditional.noalias() -= multiply(gain, restAffine);
             refuseFailingAxes<AxesOf<Points>>();
+            static_assert(
+                !isWorldSide<AxesOf<Points>>,
+                "roots::worldSide() is not yet taken by a transform that factors out affine() coordinates "
+                "(docs/design/groups.md)"
+            );
             restRoot = rootValue(Problem::spreadAxes(axesOf(method.points)).root(lowerSymmetricBlock(cov, rest, rest)));
         }
     }
