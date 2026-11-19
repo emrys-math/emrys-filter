@@ -87,7 +87,7 @@ correlated(double scale)
 GaussianParams<Spinning>
 spinningPrior()
 {
-    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exponential(DifferenceVector<Attitude>{0.3, -0.2, 1.0});
+    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     Emrys::ValueVector<Spinning> mean;
     mean << q.coeffs(), 0.4, -0.7, 1.3;
     return {mean, correlated<6>(0.05)};
@@ -653,7 +653,7 @@ decayingIncrementBatched(Emrys::Batched batched)
 GaussianParams<Spinning>
 otherSpinningPrior()
 {
-    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exponential(DifferenceVector<Attitude>{-0.5, 0.4, 0.2});
+    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(DifferenceVector<Attitude>{-0.5, 0.4, 0.2});
     Emrys::ValueVector<Spinning> mean;
     mean << q.coeffs(), 1.0, 0.2, -0.3;
     return {mean, correlated<6>(0.08)};

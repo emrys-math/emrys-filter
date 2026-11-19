@@ -100,7 +100,7 @@ std::array<Eigen::Vector3d, 5> const steps{
 // coordinates is Eigen's rotation matrix. 1e-15 is rounding in sin and cos.
 TEST(UnitQuaternion, StoresEigensCoefficientOrder)
 {
-    Eigen::Vector4d const q = UnitQuaternion::exponential(0.9 * axis).coeffs();
+    Eigen::Vector4d const q = UnitQuaternion::exp(0.9 * axis).coeffs();
     EXPECT_LT((q - turned.coeffs()).norm(), 1e-15);
     EXPECT_GT(q(3), 0.0);
     EXPECT_DOUBLE_EQ(q(3), std::cos(0.45));
@@ -161,9 +161,9 @@ TEST(UnitQuaternion, PlusIsBodyFrameAndMinusInvertsIt)
 TEST(UnitQuaternion, LogarithmTakesTheShortWay)
 {
     auto const far = Eigen::Quaterniond{Eigen::AngleAxisd{1.5 * std::numbers::pi, Eigen::Vector3d::UnitX()}};
-    Eigen::Vector3d const d = UnitQuaternion::logarithm(far);
+    Eigen::Vector3d const d = UnitQuaternion::log(far);
     EXPECT_LT((d - Eigen::Vector3d{-0.5 * std::numbers::pi, 0.0, 0.0}).norm(), 1e-15);
-    EXPECT_LT((UnitQuaternion::logarithm(UnitQuaternion::exponential(d)) - d).norm(), 1e-15);
+    EXPECT_LT((UnitQuaternion::log(UnitQuaternion::exp(d)) - d).norm(), 1e-15);
 }
 
 // On either side of the angle where each switches to its series, and at a milliradian, the right
@@ -236,8 +236,8 @@ TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
          })
     {
         double const w = std::sqrt(1 - c.v.squaredNorm());
-        Eigen::Vector3d const log = UnitQuaternion::logarithm(Eigen::Quaterniond{w, c.v(0), c.v(1), c.v(2)});
-        EXPECT_LT((log - c.expected).norm(), 4e-16 * c.expected.norm()) << c.v.transpose();
+        Eigen::Vector3d const rotation = UnitQuaternion::log(Eigen::Quaterniond{w, c.v(0), c.v(1), c.v(2)});
+        EXPECT_LT((rotation - c.expected).norm(), 4e-16 * c.expected.norm()) << c.v.transpose();
     }
 }
 
@@ -262,10 +262,10 @@ TEST(UnitQuaternion, HalfTurnHasOneValueAndOneRotationVector)
             Eigen::Vector4d q = sign * Eigen::Vector4d{halfTurnAxis(0), halfTurnAxis(1), halfTurnAxis(2), 0.0};
             Emrys::normalizeValues(UnitQuaternion{}, q);
             EXPECT_LT((q - value).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
-            Eigen::Vector3d const log = UnitQuaternion::logarithm(
+            Eigen::Vector3d const rotation = UnitQuaternion::log(
                 Eigen::Quaterniond{0.0, sign * halfTurnAxis(0), sign * halfTurnAxis(1), sign * halfTurnAxis(2)}
             );
-            EXPECT_LT((log - std::numbers::pi * chosen).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
+            EXPECT_LT((rotation - std::numbers::pi * chosen).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
         }
     }
 }
@@ -366,7 +366,7 @@ bodyRate(Eigen::Vector3d const & rate, double spectralDensity)
             auto y = Emrys::zeros<T>(outSpace);
             Eigen::Matrix<T, 3, 1> const turn = (dt * rate).template cast<T>();
             UnitQuaternion::map(block<Tag>(outSpace, y)) =
-                UnitQuaternion::map(block<Tag>(inSpace, x)) * UnitQuaternion::exponential(turn);
+                UnitQuaternion::map(block<Tag>(inSpace, x)) * UnitQuaternion::exp(turn);
             return y;
         },
         Emrys::reads(Emrys::path<Path>),
@@ -432,7 +432,7 @@ TEST(UnitQuaternion, KalmanFilterRunsModelsThroughMap)
     copied.propagate(0.5);
     unscented.propagate(0.5);
 
-    Eigen::Quaterniond const turnedOn = turned * UnitQuaternion::exponential(Eigen::Vector3d{0.5 * rate});
+    Eigen::Quaterniond const turnedOn = turned * UnitQuaternion::exp(Eigen::Vector3d{0.5 * rate});
     EXPECT_TRUE(UnitQuaternion::map(block<Attitude>(Body{}, linearized.state().mean())).isApprox(turnedOn, 1e-14));
     EXPECT_TRUE(UnitQuaternion::map(block<Attitude>(Body{}, unscented.state().mean())).isApprox(turnedOn, 1e-12));
 

@@ -65,6 +65,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Spaces/unit_quaternion.cpp
     Spaces/discrete.cpp
     Spaces/indexing.cpp
+    Spaces/group.cpp
     Distributions/moments.cpp
     Distributions/gaussian.cpp
     Distributions/gaussian_mixture.cpp

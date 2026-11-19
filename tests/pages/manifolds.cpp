@@ -80,7 +80,7 @@ auto referenceModel(Eigen::Vector3d const & reference) {
 TEST(PagesManifolds, AttitudeValues) {
     // snippet: attitude-values
     // The attitude of a rotation by the vector (0.3, -0.2, 1.0) radians.
-    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exponential(
+    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(
         Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     // A value holds it as (x, y, z, w), the order of Eigen's coeffs().
     Emrys::ValueVector<State> mean;
@@ -114,7 +114,7 @@ TEST(PagesManifolds, AttitudeValues) {
 
 TEST(PagesManifolds, AttitudeFilter) {
     double const dt = 0.01;
-    Eigen::Quaterniond const start = Emrys::UnitQuaternion::exponential(
+    Eigen::Quaterniond const start = Emrys::UnitQuaternion::exp(
         Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     Emrys::ValueVector<State> mean;
     mean << Emrys::UnitQuaternion::coefficientsOf(start), 0.0, 0.0, 0.0;

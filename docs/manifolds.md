@@ -18,12 +18,12 @@ This page takes the attitude first, since it is the curved space most states hav
 
 ## An attitude's values and differences
 
-A `UnitQuaternion` block has four coordinates, a quaternion of unit norm, and three differences, a rotation vector in radians about the body's axes. Its coordinates are in the order (x, y, z, w), which is the order of `Eigen::Quaternion::coeffs()` and not the order of Eigen's four-scalar constructor, so build one with `UnitQuaternion::identity()`, `UnitQuaternion::coefficientsOf(q)`, or `UnitQuaternion::exponential(rotationVector)` rather than by writing four numbers.
+A `UnitQuaternion` block has four coordinates, a quaternion of unit norm, and three differences, a rotation vector in radians about the body's axes. Its coordinates are in the order (x, y, z, w), which is the order of `Eigen::Quaternion::coeffs()` and not the order of Eigen's four-scalar constructor, so build one with `UnitQuaternion::identity()`, `UnitQuaternion::coefficientsOf(q)`, or `UnitQuaternion::exp(rotationVector)` rather than by writing four numbers.
 
 <!-- snippet: tests/pages/manifolds.cpp attitude-values -->
 ```cpp
 // The attitude of a rotation by the vector (0.3, -0.2, 1.0) radians.
-Eigen::Quaterniond const q = Emrys::UnitQuaternion::exponential(
+Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(
     Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
 // A value holds it as (x, y, z, w), the order of Eigen's coeffs().
 Emrys::ValueVector<State> mean;

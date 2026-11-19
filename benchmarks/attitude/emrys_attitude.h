@@ -48,7 +48,7 @@ gyroIntegration(double noiseDensity)
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
             Eigen::Vector3d const turn = (Emrys::block<Gyro>(inSpace, x) - Emrys::block<Bias>(inSpace, x)) * dt;
-            auto const step = Emrys::UnitQuaternion::exponential(turn);
+            auto const step = Emrys::UnitQuaternion::exp(turn);
             Emrys::UnitQuaternion::map(Emrys::block<Attitude>(outSpace, Emrys::value(output))) =
                 Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * step;
             if (Emrys::wantsJacobians(output))
