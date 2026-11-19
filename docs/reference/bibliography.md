@@ -31,6 +31,15 @@ M. Athans, D. Castañon, K.-P. Dunn, C. S. Greene, W. H. Lee, N. R. Sandell, Jr.
 \anchor Barber2006
 D. Barber. Expectation correction for smoothed inference in switching linear dynamical systems. *Journal of Machine Learning Research*, 7:2515–2540, 2006. No DOI. Section 2.2 is the backward pass; (12) and (13) give the smoothed switch given the next one, and the mean approximation evaluates the average in (12) at the mean of the smoothed %Gaussian. Free: [JMLR](https://jmlr.org/papers/v7/barber06a.html).
 
+\anchor Barrau2017
+A. Barrau and S. Bonnabel. The invariant extended Kalman filter as a stable observer. *IEEE
+Transactions on Automatic Control*, 62(4):1797–1812, 2017. The left- and right-invariant extended
+Kalman filters and the group-affine dynamics on which their error's Jacobian does not depend on
+the estimate. Free: [arXiv](https://arxiv.org/abs/1410.1465). **Not read.**
+\ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)" and
+\ref Sola2018 "Solà, Deray, and Atchuthan (2018)" describe the two error definitions and the
+groups; the filters' updates as implemented are in docs/guide/groups.md.
+
 \anchor BarShalom1975
 Y. Bar-Shalom and E. Tse. Tracking in a cluttered environment with probabilistic data association. *Automatica*, 11(5):451–460, 1975. [doi:10.1016/0005-1098(75)90021-7](https://doi.org/10.1016/0005-1098%2875%2990021-7). No free copy found.
 
@@ -54,6 +63,12 @@ G. J. Bierman. *Factorization Methods for Discrete Sequential Estimation*. Acade
 
 \anchor Blom1988
 H. A. P. Blom and Y. Bar-Shalom. The interacting multiple model algorithm for systems with Markovian switching coefficients. *IEEE Transactions on Automatic Control*, 33(8):780–783, 1988. [doi:10.1109/9.1299](https://doi.org/10.1109/9.1299). **Not read.** Described in \ref Hashimzade2024 "Hashimzade et al. (2024)", §2.2.3. No free copy found.
+
+\anchor Brossard2020
+M. Brossard, A. Barrau, and S. Bonnabel. A code for unscented Kalman filtering on manifolds
+(UKF-M). In *IEEE International Conference on Robotics and Automation (ICRA)*, pages 5701–5708,
+2020. The unscented filter on a Lie group with its uncertainty on the left or on the right of the
+mean. Free: [arXiv](https://arxiv.org/abs/2002.00878).
 
 \anchor Bucy1971
 R. S. Bucy and K. D. Senne. Digital synthesis of non-linear filters. *Automatica*, 7(3):287–298, 1971. [doi:10.1016/0005-1098(71)90121-x](https://doi.org/10.1016/0005-1098%2871%2990121-x). **Not read.** Described in \ref Bergman1999 "Bergman (1999)", §2.3 and §5.2. No free copy found.
@@ -120,6 +135,15 @@ N. J. Gordon, D. J. Salmond, and A. F. M. Smith. Novel approach to nonlinear/non
 
 \anchor Grassmann1985
 W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and steady state distributions for Markov chains. *Operations Research*, 33(5):1107–1116, 1985. [doi:10.1287/opre.33.5.1107](https://doi.org/10.1287/opre.33.5.1107). **Not read.** The GTH algorithm, as the code implements it (%Gaussian elimination of the states from the last, the diagonal never read), is described in Q. Bu and Y. Q. Zhao, GTH algorithm, censored Markov chains, and RG-factorization in block-form, [arXiv:2604.14347](https://arxiv.org/abs/2604.14347), §2. No free copy found.
+
+\anchor Hartley2020
+R. Hartley, M. Ghaffari, R. M. Eustice, and J. W. Grizzle. Contact-aided invariant extended Kalman
+filtering for robot state estimation. *The International Journal of Robotics Research*,
+39(4):402–430, 2020. The invariant filter of a legged robot, whose state keeps the position of
+each foot in contact inside the group, so that the group's size changes as feet touch down and
+lift. Free: [arXiv](https://arxiv.org/abs/1904.09251). **Not read.** The library takes no
+algorithm from it: it is the use that ExtendedPose's run-time size is designed for
+(docs/guide/groups.md, §9).
 
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. [doi:10.48550/arXiv.2402.08051](https://doi.org/10.48550/arXiv.2402.08051). Free: [arXiv](https://arxiv.org/abs/2402.08051).
