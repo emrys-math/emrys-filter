@@ -6,6 +6,7 @@ set(EMRYS_FILTER_EXAMPLES
   unicycle
   landmarks
   attitude
+  invariant_ekf
   consider_bias
   particle_filter
   imm
