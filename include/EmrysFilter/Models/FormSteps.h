@@ -1427,6 +1427,11 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(
+        std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
+        "a carry other than carries::reset() is the covariance form's so far (docs/design/groups.md): filter in a "
+        "Gaussian"
+    );
+    static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
@@ -1606,6 +1611,11 @@ updateInPlace(
     static_assert(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
+    );
+    static_assert(
+        std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
+        "a carry other than carries::reset() is the covariance form's so far (docs/design/groups.md): filter in a "
+        "Gaussian"
     );
     static_assert(
         !hasConsider<M>,
@@ -1814,6 +1824,11 @@ updateInPlace(
     static_assert(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
+    );
+    static_assert(
+        std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
+        "a carry other than carries::reset() is the covariance form's so far (docs/design/groups.md): filter in a "
+        "Gaussian"
     );
     static_assert(
         !hasConsider<M>,

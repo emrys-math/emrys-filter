@@ -186,6 +186,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/cramer_rao.cpp
     Models/simulation.cpp
     Models/emission.cpp
+    Models/carries.cpp
   )
 endif()
 
