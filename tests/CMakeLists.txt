@@ -187,6 +187,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/simulation.cpp
     Models/emission.cpp
     Models/carries.cpp
+    Models/group_parts.cpp
   )
 endif()
 
