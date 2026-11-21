@@ -105,6 +105,9 @@ N. J. Gordon, D. J. Salmond, and A. F. M. Smith. Novel approach to nonlinear/non
 \anchor Grassmann1985
 W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and steady state distributions for Markov chains. *Operations Research*, 33(5):1107–1116, 1985. **Not read.** The GTH algorithm, as the code implements it (%Gaussian elimination of the states from the last, the diagonal never read), is described in Q. Bu and Y. Q. Zhao, GTH algorithm, censored Markov chains, and RG-factorization in block-form, [arXiv:2604.14347](https://arxiv.org/abs/2604.14347), §2.
 
+\anchor Gray1993
+J. E. Gray and W. J. Murray. A derivation of an analytic expression for the tracking index for the alpha-beta-gamma filter. *IEEE Transactions on Aerospace and Electronic Systems*, 29(3):1064–1065, 1993. **Not read.** The closed form is as given in [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), whose printed formulas `tests/Models/steady_state.cpp` checks against the steady-state gain of the model they are derived for.
+
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. Free: [arXiv](https://arxiv.org/abs/2402.08051).
 
@@ -137,6 +140,9 @@ S. J. Julier and J. K. Uhlmann. Unscented filtering and nonlinear estimation. *P
 
 \anchor Kaminski1971
 P. G. Kaminski, A. E. Bryson, and S. F. Schmidt. Discrete square root filtering: a survey of current techniques. *IEEE Transactions on Automatic Control*, 16(6):727–736, 1971. The square-root covariance filter as a triangularization of stacked factors, in prediction and in the update. **Not read.** Described in K. S. Tracy, A square-root Kalman filter using only QR decompositions, [arXiv:2208.06452](https://arxiv.org/abs/2208.06452), §3, which forms the innovation factor and the posterior separately rather than as one array.
+
+\anchor Kalata1984
+P. R. Kalata. The tracking index: a generalized parameter for α-β and α-β-γ target trackers. *IEEE Transactions on Aerospace and Electronic Systems*, AES-20(2):174–182, 1984. **Not read.** The alpha-beta coefficients of a tracking index are as given in [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), which does not state the noise model they are derived for; `tests/Models/steady_state.cpp` finds it, an acceleration held over each step, by checking the coefficients against that model's steady-state gain.
 
 \anchor Kalman1960
 R. E. Kalman. A new approach to linear filtering and prediction problems. *Journal of Basic Engineering*, 82(1):35–45, 1960. Free: [PDF, course copy](https://www.cs.yale.edu/homes/yry/readings/general/Kalman1960.pdf).
@@ -212,6 +218,9 @@ H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear
 
 \anchor Runnalls2007
 A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
+
+\anchor Safonov1978
+M. G. Safonov and M. Athans. Robustness and computational aspects of nonlinear stochastic estimators and regulators. *IEEE Transactions on Automatic Control*, AC-23(4), 1978. [doi:10.1109/TAC.1978.1101825](https://doi.org/10.1109/TAC.1978.1101825). **Not read.** Its abstract describes the extended Kalman filter with a constant gain designed for a linear time-invariant model of the system; no source read gives its equations.
 
 \anchor Sarkka2012
 S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackwellized particle smoother for conditionally linear %Gaussian models. In *16th IFAC Symposium on System Identification (SYSID)*, 2012. The Rao-Blackwellized smoother that decisions.md [smoothing] defers. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/rb-smoother-sysid.pdf).

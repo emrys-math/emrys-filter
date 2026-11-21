@@ -81,6 +81,7 @@ Answer each question below on its own. The first answer is the default; where an
 | A sensor's bias or a parameter known only from its calibration, to account for without estimating it | `KalmanFilter`, with `Emrys::consider(Emrys::path<Bias>)` in the measurement's `observe()` | [consider_bias.cpp](../examples/consider_bias.cpp) |
 | A precise, strongly nonlinear measurement | `methods::iterated(methods::linearized())` (the iterated EKF) or `methods::iterated(methods::unscented())` (the iterated posterior linearization filter) as the measurement's method | — |
 | `float`, ill-conditioning, or an uninformative prior | `SqrtKalmanFilter`, `InfoFilter`, or `SqrtInfoFilter`: the same filter over another form of the Gaussian | — |
+| A linear model with a fixed step and one set of measurements per step, on a processor too small for the covariance | `FixedGainFilter`, with the gain of `steadyState()`, or an alpha-beta gain | — |
 | Outliers in the measurements | mixture noise on the measurement model, with `reductions::collapse()` or `select()`, or a `reductions::gate()` | [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) |
 | A wide prior with precise nonlinear measurements, such as a position located by ranges or bearings alone, or a posterior that is near-Gaussian piece by piece | `GaussianMixtureFilter`, with your own merge to bound its components; a `MixtureFilter` over `HybridGaussian` components, one IMM per component, if a regime switches as well | — |
 | Motion that switches between models | `ImmFilter{chain, byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(turn)), prior}` | [imm.cpp](../examples/imm.cpp) |
@@ -212,6 +213,23 @@ filter.update(Emrys::observe(Emrys::methods::linearized(), ranging, dwell.z));
 A linear measurement with a fixed and a repeated part whose noise is correlated is a matrix built the same way, for the blocks it reads and that measurement's count. A measurement whose error is not Gaussian is a model known by its likelihood, `measurementModel(reads(...), logLikelihood(g))` with `g(in, x, z)` returning $\log p(z \mid x)$, observed without a method, `observe(model, z)`, by the filters that weight points. Give it `sample(g)` too, with `g(in, x, rng)` returning a draw of the observation at `x`, and `simulate()` draws its observations; without it `simulate()` refuses the model.
 
 **A filter.** A filter owns its process model and its state, and has two operations: `predict(dt, inputs...)` and `update(measurement)`. A filter is named by the distribution of its state (`KalmanFilter<Gaussian<State>, Model>`), and its constructor deduces it from a model and a prior. `state()` returns the state's parameters, such as a `GaussianParams` with `mean()` and `covariance()`, a mixture, a hybrid, or a particle set. A particle set's estimate is its `moments()`, a `std::expected` that fails only on invalid weights, holding `mean()` and `covarianceLower()`, of which only the lower triangle is read: take the whole matrix with `covarianceLower().selfadjointView<Eigen::Lower>()`. A mixture has two estimates: the `moments()` of its density, `state().toDensity()`, which can sit between its modes, and its most probable component, `state()[state().mostProbable()].component`.
+
+**A filter with no covariance.** On a linear model with a fixed step, observed by the same measurement model once per step, a Kalman filter's covariance and gain converge to constants that depend on the models alone. `Emrys::steadyState<State>(motion, sensor)` computes them, and a `FixedGainFilter` then runs the Kalman filter's two steps on the estimate alone, with that gain:
+
+```cpp
+auto const motion = Emrys::fixedStep(
+    Emrys::ConstantVelocity<Position, Velocity>{q}, dt);
+auto const steady = Emrys::steadyState<State>(motion, gps);
+if (!steady) {
+  // SteadyStateError::NotConverged: the covariance did not settle
+}
+auto filter = Emrys::FixedGainFilter{motion, Emrys::Point<State>{mean}};
+filter.predict();
+auto const updated =
+    filter.update(Emrys::observe(std::cref(steady->gain()), gps, z));
+```
+
+Its state is a `Point`, read with `filter.state().value()`. Once it has run past its first steps, its estimates are the Kalman filter's, and its error covariance is `steady->updatedCovariance()` after an update and `steady->predictedCovariance()` before one. In its first steps, and on a system that departs from the models, that covariance does not describe its error, and nothing in the filter tells you so; check it in simulation as below. The update returns what a `KalmanFilter`'s does, so a `NisMonitor` and a `reductions::gate()` work as they do there. A gain of your own is `Emrys::fixedGain(K)`, or by block `Emrys::fixedGain(Emrys::Rows{Emrys::on<Position>(a), Emrys::on<Velocity>(b)})`, and `Emrys::alphaBeta<Position, Velocity>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt)` is the alpha-beta filter's; such a gain has no innovation covariance, so its update gives no NIS and takes no gate.
 
 ## Conventions
 

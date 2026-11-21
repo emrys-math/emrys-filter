@@ -108,6 +108,7 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Filters/mixture_filter.cpp
     Filters/time_steps.cpp
     Filters/fixed_step_binding.cpp
+    Filters/fixed_gain_filter.cpp
     Filters/filter_upkeep.cpp
     Filters/update_failure.cpp
     Filters/update_outcomes.cpp
@@ -156,6 +157,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/cramer_rao.cpp
     Models/simulation.cpp
     Models/emission.cpp
+    Models/steady_state.cpp
   )
 endif()
 

@@ -74,6 +74,11 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
     static_assert(
+        !isFixedGain<typename R::Method>,
+        "a Kalman update computes its gain from the prior; a measurement observed with a fixed gain is a "
+        "FixedGainFilter's"
+    );
+    static_assert(
         R::HasFunction,
         "a Kalman update needs the model's function; a model known by its likelihood alone serves the filters that "
         "weight points"

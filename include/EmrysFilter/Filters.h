@@ -104,6 +104,7 @@
 
 #include <EmrysFilter/Filters/AmmFilter.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
+#include <EmrysFilter/Filters/FixedGainFilter.h>
 #include <EmrysFilter/Filters/MixtureFilter.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
 #include <EmrysFilter/Filters/ImmFilter.h>

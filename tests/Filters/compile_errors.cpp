@@ -4,7 +4,7 @@
 // file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, for the policies and methods of [filters-and-recursions] and [gaussian-forms], and for
 // the filters that take a likelihood and those that refuse one [likelihood-measurements], and for the
-// refusals of [consider-states].
+// refusals of [consider-states], and for the measurements and policies a FixedGainFilter refuses (roadmap step 17zm).
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -765,6 +765,115 @@ particleFixedStepWithoutRoot()
         Emrys::ParticleSet<State>{State{}, Eigen::Matrix<double, 4, 3>::Zero()}
     };
     filter.predict(rng);
+}
+#endif
+
+[[maybe_unused]] auto
+makeFixedGainFilter()
+{
+    return Emrys::FixedGainFilter{makeModel(), Emrys::Point<State>{Eigen::Vector4d::Zero()}};
+}
+
+// A gain over the state for a fix of the position, with or without its innovation covariance.
+[[maybe_unused]] auto
+makeGain()
+{
+    return Emrys::fixedGain(Eigen::Matrix<double, 4, 2>::Zero().eval());
+}
+
+[[maybe_unused]] auto
+makeGainWithInnovation()
+{
+    return Emrys::fixedGain(Eigen::Matrix<double, 4, 2>::Zero().eval(), Eigen::Matrix2d::Identity().eval());
+}
+
+[[maybe_unused]] auto
+makeFixModel(auto noise)
+{
+    return Emrys::measurementModel(
+        readPosition,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(std::move(noise))
+    );
+}
+
+#if defined(FIXED_GAIN_NO_GAIN)  // static_assert: FixedGainFilter.h: a FixedGainFilter's update applies the gain
+[[maybe_unused]] void
+fixedGainNoGain()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated = filter.update(makeFix(Emrys::methods::linearized(), makeNoise()));
+}
+#endif
+
+#if defined(FIXED_GAIN_POLICY)  // static_assert: FixedGainFilter.h: a FixedGainFilter's update has one outcome
+[[maybe_unused]] void
+fixedGainPolicy()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(makeGainWithInnovation(), makeFixModel(makeNoise()), Eigen::Vector2d::Zero()),
+        Emrys::reductions::keep()
+    );
+}
+#endif
+
+#if defined(FIXED_GAIN_CONSIDER)  // static_assert: FixedGainFilter.h: a FixedGainFilter's gain already says how much
+[[maybe_unused]] void
+fixedGainConsider()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            makeGain(),
+            makeFixModel(makeNoise()),
+            Eigen::Vector2d::Zero(),
+            Emrys::consider(Emrys::path<Velocity>)
+        )
+    );
+}
+#endif
+
+#if defined(FIXED_GAIN_LIKELIHOOD)  // static_assert: FixedGainFilter.h: a FixedGainFilter's update needs the model's
+[[maybe_unused]] void
+fixedGainLikelihood()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            makeGain(),
+            Emrys::measurementModel(
+                Emrys::reads(Emrys::path<Position>),
+                Emrys::logLikelihood([](auto const & in, auto const & x, auto const &) {
+                    return -Emrys::block<Position>(in, x).squaredNorm();
+                })
+            ),
+            Eigen::Vector2d::Zero()
+        )
+    );
+}
+#endif
+
+#if defined(FIXED_GAIN_MIXTURE_NOISE)  // static_assert: FixedGainFilter.h: a FixedGainFilter's update takes measurement
+[[maybe_unused]] void
+fixedGainMixtureNoise()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated =
+        filter.update(Emrys::observe(makeGain(), makeFixModel(makeMixtureNoise()), Eigen::Vector2d::Zero()));
+}
+#endif
+
+#if defined(FIXED_GAIN_GATE_WITHOUT_NIS)  // static_assert: FixedGainFilter.h: a Gate tests the NIS, which a gain
+                                          // without
+[[maybe_unused]] void
+fixedGainGateWithoutNis()
+{
+    auto filter = makeFixedGainFilter();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(makeGain(), makeFixModel(makeNoise()), Eigen::Vector2d::Zero()),
+        Emrys::reductions::gate(0.99)
+    );
 }
 #endif
 

@@ -157,12 +157,17 @@ The state estimated through an input that nothing measures and nothing models: K
 
 Done when: it passes its test on all three compilers.
 
-## 17zm. Fixed-gain filters — not started
+## 17zm. Fixed-gain filters — in progress
 
-- [ ] The steady-state Kalman filter, its gain found by running the filter's own covariance recursion to convergence. Test: equals the Kalman filter once it has converged, and its gain the closed-form Riccati solution on a scalar problem.
-- [ ] The alpha-beta and alpha-beta-gamma filters, with the closed-form gains of the built-in kinematic blocks (Kalata 1984). Test: their gains equal the steady-state filter's on the constant-velocity and constant-acceleration models.
+A first implementation is in the headers below, and [the guide](../guide/fixed-gain-filter.md) reviews it and holds its open questions: `FixedGainFilter` over a `Point`, `steadyState()`, `fixedGain()` and `Rows`, and the alpha-beta gains, in `Models/FixedGain.h`, `Models/SteadyState.h`, `Models/AlphaBeta.h`, and `Filters/FixedGainFilter.h`, with `tests/Models/steady_state.cpp` and `tests/Filters/fixed_gain_filter.cpp`. Each test file was compiled and run alone with Clang 21, GCC 14, and MSVC, and the 13 negative compile cases with Clang; Doxygen over the branch's headers gives no warning, and its policy check passes; no workflow has run.
 
-Done when: both pass their tests on all three compilers.
+- [ ] The `land` checks: the `clang`, `msvc`, and `clang-compile-errors` workflows, after a rebase onto `next`.
+- [ ] The guide's questions, answered by the maintainer, and its decisions written into decisions.md as a decision of their own.
+- [ ] Closed-form gains of the built-in kinematic blocks. Kalata's (1984) and Gray and Murray's (1993) coefficients are for an acceleration held over each step, which the tests confirm, and `ConstantVelocity` and `ConstantAcceleration` are white noise in continuous time, so their gains come from `steadyState()` until a source that derives them is read (guide Q9).
+- [ ] The sources read: Kalata (1984), Gray and Murray (1993), and Safonov and Athans (1978) are cited from descriptions, and no source read states when the Riccati recursion converges.
+- [ ] Upkeep held by the filter and `maintain()`, the filter's description when printed, cases in `tests/allocation.cpp`, and an example program (guide Q11 lists what the filter lacks beside the others).
+
+Done when: the questions are answered, the checks pass on all three compilers, and the filter has what every filter has.
 
 ## 17zn. Generalized pseudo-Bayesian estimators — not started
 

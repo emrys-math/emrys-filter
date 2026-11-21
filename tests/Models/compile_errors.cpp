@@ -1,5 +1,6 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
-// Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h, Policies.h):
+// Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h, Policies.h,
+// SteadyState.h, AlphaBeta.h):
 // each case below is a misuse that must fail to compile with the static_assert it names, checked by
 // tests/compile_errors.cmake. Without a case the file compiles, which checks what the cases share. The evidence for
 // [coverage]'s negative compile tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and
@@ -2445,6 +2446,58 @@ struct Cells : Emrys::Finite<2>
         ),
         Eigen::Vector2d::Zero()
     )
+);
+#endif
+
+// A linear fix of the position, as steadyState() takes it, with the noise \a noise.
+[[maybe_unused]] auto
+makeLinearFix(auto noise)
+{
+    return Emrys::measurementModel(
+        Eigen::Matrix2d::Identity().eval(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(std::move(noise))
+    );
+}
+
+#if defined(KALMAN_UPDATE_FIXED_GAIN)  // static_assert: Measurement.h: a Kalman update computes its gain from the prior
+[[maybe_unused]] auto const updated = Emrys::update(
+    makeInitial(),
+    Emrys::observe(
+        Emrys::fixedGain(Eigen::Matrix<double, 4, 2>::Zero().eval()),
+        makeFixModel(),
+        Eigen::Vector2d::Zero()
+    )
+);
+#endif
+
+#if defined(STEADY_STATE_FREE_STEP)  // static_assert: SteadyState.h: steadyState() takes a process model over one fixed
+[[maybe_unused]] auto const steady = Emrys::steadyState<State>(makeModel(), makeLinearFix(makeNoise()));
+#endif
+
+#if defined(STEADY_STATE_NO_TRANSITION)  // static_assert: SteadyState.h: steadyState() takes a process model whose
+[[maybe_unused]] auto const steady =
+    Emrys::steadyState<State>(Emrys::fixedStep(makeModel(), 1.0, methods::cubature()), makeLinearFix(makeNoise()));
+#endif
+
+#if defined(STEADY_STATE_NONLINEAR_SENSOR)  // static_assert: SteadyState.h: steadyState() takes a linear measurement
+[[maybe_unused]] auto const steady = Emrys::steadyState<State>(Emrys::fixedStep(makeModel(), 1.0), makeFixModel());
+#endif
+
+#if defined(STEADY_STATE_MIXTURE_NOISE)  // static_assert: SteadyState.h: steadyState() takes additive Gaussian
+[[maybe_unused]] auto const steady =
+    Emrys::steadyState<State>(Emrys::fixedStep(makeModel(), 1.0), makeLinearFix(makeMixtureNoise()));
+#endif
+
+#if defined(ALPHA_BETA_BLOCK_SIZES)  // static_assert: AlphaBeta.h: an alpha-beta gain is for a position block
+[[maybe_unused]] auto const gain =
+    Emrys::alphaBeta<Position, Speed>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, 1.0);
+#endif
+
+#if defined(ALPHA_BETA_GAMMA_BLOCK_SIZES)  // static_assert: AlphaBeta.h: an alpha-beta-gamma gain is for position
+[[maybe_unused]] auto const gain = Emrys::alphaBetaGamma<Position, Velocity, Speed>(
+    Emrys::AlphaBetaGammaCoefficients{.alpha = 0.5, .beta = 0.2, .gamma = 0.1},
+    1.0
 );
 #endif
 

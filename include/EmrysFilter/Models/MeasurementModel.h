@@ -1525,6 +1525,13 @@ template <typename Method, typename Model, typename Observation, typename... Arg
 inline constexpr bool isObserved<Observed<Method, Model, Observation, Args...>>{true};
 /// \endcond
 
+/** Whether \a T is what observe() holds in a method's place when it is given a FixedGain: the gain, or a reference to
+ * one. FixedGain.h says which types are; it is declared here so that a Kalman update, which computes its gain, can
+ * refuse one.
+ */
+template <typename T>
+inline constexpr bool isFixedGain = false;
+
 }  // namespace internal
 
 /** \ingroup Models
