@@ -96,25 +96,47 @@ struct NoInnovationCovariance
 
 /** The innovation covariance \f$ S \f$ a FixedGain was given, factorized once, so that an update's NIS is one
  * forward substitution and its log-likelihood needs no logarithm.
+ *
+ * The factor is a plain matrix, not an \c Eigen::LLT, so that one the compiler computed, as
+ * steadyStateAtCompileTime() does, is a constant like the rest of the gain.
  */
 template <typename Matrix>
 struct FactorizedInnovation
 {
     using Scalar = typename Matrix::Scalar;  ///< the scalar type
 
-    /** \a covariance, of which only the lower triangle is read, with its Cholesky factorization. */
+    /** \a covariance, of which only the lower triangle is read, with its Cholesky factorization by Eigen. */
     explicit FactorizedInnovation(Matrix covariance)
+        : FactorizedInnovation{Eigen::LLT<Matrix>{covariance}, std::move(covariance)}
+    {}
+
+    /** \a covariance, with \a lowerFactor its Cholesky factor \f$ L \f$, \f$ S = L L^T \f$, if \a definite, and
+     * \a logOfDeterminant \f$ \log |S| \f$, or NaN if not: a factorization computed elsewhere.
+     */
+    constexpr FactorizedInnovation(Matrix covariance, Matrix lowerFactor, bool definite, Scalar logOfDeterminant)
         : cov{std::move(covariance)}
-        , llt{cov}
-        , logDeterminant{
+        , lower{std::move(lowerFactor)}
+        , positiveDefinite{definite}
+        , logDeterminant{logOfDeterminant}
+    {}
+
+    Matrix cov;             ///< \f$ S \f$
+    Matrix lower;           ///< its Cholesky factor \f$ L \f$, zero above the diagonal, if positiveDefinite
+    bool positiveDefinite;  ///< whether \f$ S \f$ is positive definite, so that \f$ L \f$ is its factor
+    Scalar logDeterminant;  ///< \f$ \log |S| \f$, or NaN if the factorization failed
+
+private:
+
+    /** \a covariance, with \a llt its factorization by Eigen. */
+    FactorizedInnovation(Eigen::LLT<Matrix> const & llt, Matrix covariance)
+        : FactorizedInnovation{
+              std::move(covariance),
+              Matrix{llt.matrixL()},
+              llt.info() == Eigen::Success,
               llt.info() == Eigen::Success ? Scalar(Scalar(2) * llt.matrixLLT().diagonal().array().log().sum())
                                            : std::numeric_limits<Scalar>::quiet_NaN()
           }
     {}
-
-    Matrix cov;              ///< \f$ S \f$
-    Eigen::LLT<Matrix> llt;  ///< its Cholesky factorization, which failed if \f$ S \f$ is not positive definite
-    Scalar logDeterminant;   ///< \f$ \log |S| \f$, or NaN if the factorization failed
 };
 
 /** Whether \a T is a Rows. */
@@ -215,7 +237,7 @@ public:
     static constexpr bool HasInnovationCovariance = !std::is_same_v<InnovationCov, internal::NoInnovationCovariance>;
 
     /** The gain \a gain, with no innovation covariance. */
-    explicit FixedGain(Gain gain)
+    constexpr explicit FixedGain(Gain gain)
         requires(!HasInnovationCovariance)
         : m_gain{std::move(gain)}
     {}
@@ -230,15 +252,24 @@ public:
         , m_innovation{std::move(innovationCovariance)}
     {}
 
+    /** The gain \a gain with the innovation covariance and its factorization \a innovation, computed elsewhere, as
+     * steadyState() and steadyStateAtCompileTime() compute them.
+     */
+    constexpr FixedGain(Gain gain, internal::FactorizedInnovation<InnovationCov> innovation)
+        requires HasInnovationCovariance
+        : m_gain{std::move(gain)}
+        , m_innovation{std::move(innovation)}
+    {}
+
     /** \returns \f$ K \f$ */
-    [[nodiscard]] Gain const &
+    [[nodiscard]] constexpr Gain const &
     gain() const
     {
         return m_gain;
     }
 
     /** \returns \f$ S \f$; only its lower triangle is guaranteed to be read */
-    [[nodiscard]] InnovationCov const &
+    [[nodiscard]] constexpr InnovationCov const &
     innovationCovarianceLower() const
         requires HasInnovationCovariance
     {
@@ -246,11 +277,11 @@ public:
     }
 
     /** \returns whether \f$ S \f$ is positive definite, so that an update by this gain has its statistics */
-    [[nodiscard]] bool
+    [[nodiscard]] constexpr bool
     factorized() const
         requires HasInnovationCovariance
     {
-        return m_innovation.llt.info() == Eigen::Success;
+        return m_innovation.positiveDefinite;
     }
 
     /** \returns the NIS and the log-determinant of \a residual under \f$ S \f$, which must be factorized() */
@@ -265,7 +296,7 @@ public:
             && "the innovation covariance has a row per coordinate of the residual"
         );
         typename Residual::PlainObject whitened = residual;
-        m_innovation.llt.matrixL().solveInPlace(whitened);
+        m_innovation.lower.template triangularView<Eigen::Lower>().solveInPlace(whitened);
         return {whitened.squaredNorm(), m_innovation.logDeterminant};
     }
 
@@ -284,10 +315,11 @@ private:
 /** \ingroup Models
  * \returns the FixedGain of \a gain, a matrix \f$ K \f$ with a row per difference coordinate of the state it will
  * correct and a column per coordinate of the residual, with no innovation covariance. The sizes are checked against
- * the state's space and the measurement's when an update applies it.
+ * the state's space and the measurement's when an update applies it. Given a plain fixed-size matrix that is a
+ * constant, the gain is a constant too: <tt>constexpr auto gain = fixedGain(k);</tt>.
  */
 template <MatrixExpression K>
-[[nodiscard]] auto
+[[nodiscard]] constexpr auto
 fixedGain(K && gain)
 {
     using Plain = typename internal::CrtpDerived<K>::PlainObject;

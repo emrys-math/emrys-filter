@@ -1,7 +1,8 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h, Policies.h,
 // SteadyState.h, AlphaBeta.h):
-// each case below is a misuse that must fail to compile with the static_assert it names, checked by
+// each case below is a misuse that must fail to compile with the static_assert it names, or in a compile-time
+// evaluation at the function it names, checked by
 // tests/compile_errors.cmake. Without a case the file compiles, which checks what the cases share. The evidence for
 // [coverage]'s negative compile tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and
 // the refusals of [consider-states].
@@ -2487,6 +2488,18 @@ makeLinearFix(auto noise)
 #if defined(STEADY_STATE_MIXTURE_NOISE)  // static_assert: SteadyState.h: steadyState() takes additive Gaussian
 [[maybe_unused]] auto const steady =
     Emrys::steadyState<State>(Emrys::fixedStep(makeModel(), 1.0), makeLinearFix(makeMixtureNoise()));
+#endif
+
+#if defined(STEADY_STATE_CONSTANT_NOT_CONVERGED)  // constant: SteadyState.h: steadyStateDidNotConverge
+constexpr Eigen::Matrix2d identity{{1.0, 0.0}, {0.0, 1.0}};
+constexpr auto steady =
+    Emrys::steadyStateAtCompileTime<Position, Position>(identity, identity, identity, identity, {.maxIterations = 1});
+#endif
+
+#if defined(STEADY_STATE_CONSTANT_INDEFINITE)  // constant: SteadyState.h: innovationCovarianceNotPositiveDefinite
+constexpr Eigen::Matrix2d identity{{1.0, 0.0}, {0.0, 1.0}};
+constexpr Eigen::Matrix2d none{{0.0, 0.0}, {0.0, 0.0}};
+constexpr auto steady = Emrys::steadyStateAtCompileTime<Position, Position>(identity, none, identity, none);
 #endif
 
 #if defined(ALPHA_BETA_BLOCK_SIZES)  // static_assert: AlphaBeta.h: an alpha-beta gain is for a position block

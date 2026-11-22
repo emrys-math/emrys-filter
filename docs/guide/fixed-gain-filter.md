@@ -2,7 +2,7 @@
 
 Review notes on the filter that carries no covariance: `FixedGainFilter` predicts an estimate through a process model and corrects it by a gain that each measurement brings. The document covers the filter and its state, the steady-state gain that `steadyState()` computes, gains given by hand, the alpha-beta and alpha-beta-gamma gains, and what the filter does on spaces and models that are not linear. Questions are marked **Q*n*** and collected at the end.
 
-Headers reviewed: `Filters/FixedGainFilter.h`, `Models/FixedGain.h`, `Models/SteadyState.h`, and `Models/AlphaBeta.h`. Tests: `tests/Filters/fixed_gain_filter.cpp`, `tests/Models/steady_state.cpp`, and the cases named `FIXED_GAIN_*`, `STEADY_STATE_*`, `ALPHA_BETA_*`, and `KALMAN_UPDATE_FIXED_GAIN` in `tests/Filters/compile_errors.cpp` and `tests/Models/compile_errors.cpp`. Roadmap step 17zm.
+Headers reviewed: `Filters/FixedGainFilter.h`, `Models/FixedGain.h`, `Models/SteadyState.h`, `Models/AlphaBeta.h`, and the two functions of `Core/Math.h` that §2a adds. Tests: `tests/Filters/fixed_gain_filter.cpp`, `tests/Models/steady_state.cpp`, and the cases named `FIXED_GAIN_*`, `STEADY_STATE_*`, `ALPHA_BETA_*`, and `KALMAN_UPDATE_FIXED_GAIN` in `tests/Filters/compile_errors.cpp` and `tests/Models/compile_errors.cpp`. Roadmap step 17zm.
 
 This is the review of a first implementation, written with it, on the branch `fixed-gain` (2026-11-21). Nothing here has landed on `next`, and no decision of it is in decisions.md yet. What was checked: the two test files, 18 tests, were each compiled and run alone with Clang 21 (MSVC's library), GCC 14 (in WSL), and MSVC, with warnings as errors, and pass with all three; the 13 negative compile cases were compiled with Clang, and each fails with the message it names; clang-format, `check_layers.py`, `check_decisions.py`, and `check_compile_errors.py` pass; and Doxygen, run with the main checkout's configuration over this branch's headers, gives no warning, and `check_policies.py` passes over its XML. What was not: no workflow preset has run, so the rest of the suite has not been built against the two headers this branch changes (`Models/Measurement.h` and `Models/MeasurementModel.h`, by one `static_assert` and one trait).
 
@@ -29,6 +29,11 @@ The maintainer agreed to these four on 2026-11-21, before the implementation. Th
 - **The gain belongs to the measurement.** `observe(gain, model, z)` takes it in a method's place, so the filter knows no sensor, as no other filter does, and each sensor brings its own gain.
 - **The alpha-beta gains come in two parts.** The coefficients of a tracking index are tested on the model they are derived for, written with its matrices. A closed form for a built-in block comes from a source that derives it for that block's noise, and until one is read the block's gain is `steadyState()`'s.
 - **`steadyState()` iterates the filter's covariance recursion.** A doubling algorithm could replace the loop later behind the same signature.
+
+And these on 2026-11-22, for §2a:
+
+- **A steady state computed by the compiler comes from a function of its own,** `steadyStateAtCompileTime()`, which is `consteval`. It is not an overload of `steadyState()`: C++ does not overload on `consteval`, and an overload on matrix arguments would make "given as matrices" mean "only at compile time", which leaves out a caller whose $R$ comes from a calibration at start-up.
+- **Where `steadyState()` returns an error, `steadyStateAtCompileTime()` fails to compile.** It returns the `SteadyState` itself, so no check of a `std::expected` can be left out.
 
 These are in decisions.md and taken as given:
 
@@ -118,6 +123,39 @@ The second is right and may surprise. A Kalman filter on a constant, from any pr
 > **Q4.** `SteadyStateError` is an enumeration of its own, with `NotConverged` and `NotPositiveDefinite`. [update-outcomes] keeps one enumeration, `NumericError`, so that every comparison reads one type. Should `NotConverged` join `NumericError`, which `Iterated` could then use too, or does a design function that no filter's step calls keep its own?
 
 > **Q5.** The recursion's start and its stopping test are choices of this implementation, not of a source. The start $P^- = Q$ gives the smallest solution; for a model with an unstable mode that no noise reaches, a Kalman filter from a positive prior converges to another one, which this function does not find. The test compares successive cycles, so where convergence is slow it stops early by a factor of $1 / (1 - \rho)$, $\rho$ the rate. Should the options take a starting covariance? And when does the doubling algorithm replace the loop: now, or when a user meets a model that needs more than 100,000 cycles?
+
+## 2a. The steady state computed by the compiler
+
+An embedded target wants the gain as a constant, with no code of the recursion in the program. `steadyStateAtCompileTime<State, Linear<2>>(F, Q, H, R)` computes the `SteadyState` of §2 in the compiler. It is `consteval`, so the compiler evaluates every call:
+
+```cpp
+constexpr double q = 0.4;  // ConstantVelocity's spectral density
+constexpr Eigen::Matrix4d F{{1.0, 0.0, dt, 0.0}, {0.0, 1.0, 0.0, dt}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
+constexpr Eigen::Matrix4d Q{{q * dt * dt * dt / 3, 0.0, q * dt * dt / 2, 0.0}, /* ... */};
+constexpr Eigen::Matrix<double, 2, 4> H{{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}};
+constexpr Eigen::Matrix2d R{{0.8, 0.3}, {0.3, 1.5}};
+
+constexpr auto steady = steadyStateAtCompileTime<State, Linear<2>>(F, Q, H, R);
+// steady.iterations(): 50, as steadyState()'s; the gain and the covariances of §2 within 1e-12
+auto const updated = filter.update(observe(std::cref(steady.gain()), radar, z));
+```
+
+The test `SteadyState.AtCompileTimeEqualsAtRunTime` compares it with `steadyState<State>(motion, radar)`: the same type, the same 50 cycles, and every matrix within $10^{-12}$, with Clang 21, GCC 14, and MSVC. `AtCompileTimeGivesTheStatisticsOfItsGain` finds the NIS, the log-determinant, and a filter's update by the gain within $10^{-12}$ of the run-time gain's.
+
+What the function is, and why:
+
+- **It takes the four matrices, not the models.** Eigen 5's fixed-size `Matrix` can be built from coefficients, copied, and indexed in a constant expression, but none of its expressions can: `Zero()`, `Identity()`, `+`, `*`, and `LLT` are not `constexpr`, so neither are the models' functions. A caller writes each matrix by its coefficients, and $Q$ of a built-in block from its formula, as above for `ConstantVelocity` (Q15).
+- **Both spaces are named,** since the library does not infer a space from a size. A sensor given its matrix without `outputSpace()` measures in `Linear<m>`, so with `Linear<2>` the result has the type `steadyState()` returns for the radar; the test checks that.
+- **One recursion serves both functions.** `internal::steadyStateRecursion()` is written once over a set of operations: Eigen's expressions for `steadyState()`, and loops over the coefficients for this function. The loops are `constexpr`, not `consteval`, because MSVC does not let a `constexpr` template become `consteval` by calling one (P2564, C++23; error C7595), where Clang and GCC do. The test `CoefficientOperationsAgreeWithEigensAtRunTime` runs the loops at run time against the expressions, failures included. That also keeps them in the coverage: Clang's coverage records a function that only the compiler evaluated as one that never ran.
+- **The square root and the logarithm are the library's own,** `internal::newtonSqrt()` and `internal::seriesLog()` in `Core/Math.h`. `std::sqrt` and `std::log` are not `constexpr` in C++23, and no library tested makes them so at C++26 either: `__cpp_lib_constexpr_cmath` is defined by none of libstdc++, libc++, and MSVC's library, GCC evaluates them as an extension, and MSVC's library does not make even `std::fabs` `constexpr`, which C++23 requires. `compileTimeSqrt()` now calls `newtonSqrt()`.
+- **A gain holds its factor as a matrix.** `internal::FactorizedInnovation` held an `Eigen::LLT`, which is not a literal type; it now holds the Cholesky factor as a plain matrix, a flag, and the log-determinant, so a factorization the compiler computed is a constant like the gain. `fixedGain(K)` is `constexpr` too, so a gain given as a constant matrix is a constant (`FixedGainFilter.AGainOfAConstantMatrixIsAConstant`). `fixedGain(K, S)` is not, since it factorizes $S$ with Eigen (Q16).
+- **A failure is a compile error.** The recursion stops at `internal::steadyStateDidNotConverge()` or `internal::innovationCovarianceNotPositiveDefinite()`, functions declared and never defined, and each compiler's diagnostic names the function and `SteadyState.h`. Such a claim is a new kind of negative compile test, `// constant: <header>: <function>`, which `tests/compile_errors.cmake` runs and `tools/check_compile_errors.py` counts.
+- **The compiler limits the work.** The 4-state example needs more evaluation steps than the default limit of Clang and of MSVC, 1,048,576 each; Clang needs between $10^6$ and $10^7$. `tests/CMakeLists.txt` raises both to $10^8$ for `steady_state.cpp`, and the function's documentation names the flags. GCC's default is enough. A model that converges slowly, such as Q5's, would not fit in any limit a user would set; a doubling algorithm would.
+- **GCC and a matrix of one column.** Under GCC 14, a `constexpr` Eigen matrix of one column at namespace scope, such as `constexpr Eigen::Matrix<double, 1, 1> one{{1.0}};`, is not a constant: Eigen's list constructor compares the address of the list with `nullptr` on that path, which GCC does not take as a constant there. Inside a function it compiles, and Clang and MSVC take both. The negative compile tests use $2 \times 2$ matrices for that reason.
+
+> **Q15.** A caller of `steadyStateAtCompileTime()` writes $F$ and $Q$ of a built-in block from its formula, which the model already knows. Should the kinematic blocks give their matrices over a step as constants, such as a `constexpr` function of the step on `ConstantVelocity`, written in coefficient loops, so that the call reads `steadyStateAtCompileTime<State, Linear<2>>(ConstantVelocity<Position, Velocity>::transitionOver(dt), ...)`? The exponential of the Singer and Ornstein-Uhlenbeck blocks would need a `constexpr` exponential as well.
+
+> **Q16.** `fixedGain(K, S)` of constant matrices is not a constant, since it factorizes $S$ by Eigen's `LLT`. A gain computed offline and written into the program as $K$ and $S$ would want it. It could factorize by the coefficient loops under `if consteval`, which leaves a branch that the coverage counts as never run, or come from a function of its own, `fixedGainAtCompileTime(K, S)`, as the steady state does. Which, if either?
 
 > **Q12.** The function takes no input of a call. A process model that reads a control, given as `sure<Tag>(u)` to `predict()`, has a transition that does not depend on the control, yet `CachesTransition` is false for it, so `steadyState()` refuses it; and an uncertain input, such as noise that enters through the model's function, would add a constant term to $Q$ or $R$ that the function has no argument for. Should `steadyState()` take the inputs' covariances, as `predict()` and `observe()` take the inputs?
 
@@ -335,3 +373,5 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 12. **Q12.** Inputs of a call in `steadyState()`.
 13. **Q13.** A benchmark row for the filter.
 14. **Q14.** `SteadyState::gain()` and `FixedGain::gain()`, one name for two things.
+15. **Q15.** The matrices of the built-in blocks over a step, as constants for `steadyStateAtCompileTime()`.
+16. **Q16.** `fixedGain(K, S)` of constant matrices as a constant.

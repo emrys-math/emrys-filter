@@ -1,14 +1,16 @@
 """Checks that every compile error the headers claim has a negative compile test (decisions.md
 [coverage]).
 
-A claim is a static_assert with a message, which a misuse can reach, or a deleted function, such as
-marginal() of a temporary. A static_assert without a message checks the library, not its user. A
+A claim is a static_assert with a message, which a misuse can reach; a deleted function, such as
+marginal() of a temporary; or a function declared and never defined, `void name();` at namespace scope, which a
+consteval function calls so that the compiler stops its evaluation there, as steadyStateAtCompileTime() does. A static_assert without a message checks the library, not its user. A
 case is a block of a tests/*/compile_errors.cpp file opened by `#if defined(CASE)` and a comment
 naming its claim (tests/compile_errors.cmake runs it):
 
     // static_assert: <header>: <text>   covers a static_assert of <header> whose message holds <text>
     // deleted: <header>: <declaration>  covers the deleted <declaration> of <header>
     // constraint: <header>: <concept>    a function of <header> constrained by <concept> refuses a misuse
+    // constant: <header>: <function>     a compile-time evaluation stops at the undefined <function> of <header>
 
 A constraint is not a claim the headers make, so it needs no case; a case of one must name a
 concept that <header> uses. A message repeated within one header is one claim. Prints the claims with no case and the cases
@@ -21,7 +23,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HEADERS = ROOT / 'include' / 'EmrysFilter'
-CASE = re.compile(r'^#if defined\((\w+)\)\s*// (static_assert|deleted|constraint): ([^:]+): (.+)$')
+CASE = re.compile(r'^#if defined\((\w+)\)\s*// (static_assert|deleted|constraint|constant): ([^:]+): (.+)$')
+# A function declared and never defined at namespace scope, as clang-format writes it: `void` on its own line.
+UNDEFINED = re.compile(r'^void\s+(\w+)\(\);', re.MULTILINE)
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 # Claims no case can reach, and why.
 UNREACHABLE = {
@@ -91,7 +95,8 @@ def normalize(declaration):
 
 
 def claims():
-    """Returns {(header, kind, text): [locations]}: messages, and the declarations deleted."""
+    """Returns {(header, kind, text): [locations]}: messages, the declarations deleted, and the functions declared
+    and never defined."""
     found = collections.defaultdict(list)
     names = collections.Counter()
     for header in sorted(HEADERS.rglob('*.h')):
@@ -104,6 +109,9 @@ def claims():
             code = source.split('//')[0]
             if re.search(r'=\s*delete\s*;', code):
                 found[(header.name, 'deleted', normalize(code))].append(f'{where}:{line}')
+        for match in UNDEFINED.finditer(text):
+            line = text.count('\n', 0, match.start()) + 1
+            found[(header.name, 'constant', match.group(1))].append(f'{where}:{line}')
     repeated = [name for name, count in names.items() if count > 1]
     if repeated:
         sys.exit(f'header names are not unique, so a case cannot name one: {repeated}')
@@ -124,7 +132,9 @@ def covers(claim, kind, header, text):
     claim_header, claim_kind, claim_text = claim
     if (claim_header, claim_kind) != (header, kind):
         return False
-    return text in claim_text if kind == 'static_assert' else normalize(text) == claim_text
+    if kind == 'static_assert':
+        return text in claim_text
+    return text == claim_text if kind == 'constant' else normalize(text) == claim_text
 
 
 def main():

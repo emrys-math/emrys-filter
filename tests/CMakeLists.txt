@@ -37,6 +37,12 @@ function(emrys_filter_unit_tests target)
   gtest_discover_tests(${target})
 endfunction()
 
+# steadyStateAtCompileTime() runs the steady-state recursion in the compiler, and on a state of four coordinates
+# takes more evaluation steps than Clang's and MSVC's default limits allow; GCC's default is enough.
+set_source_files_properties(Models/steady_state.cpp PROPERTIES COMPILE_OPTIONS
+  "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-fconstexpr-steps=100000000>;$<$<CXX_COMPILER_ID:MSVC>:/constexpr:steps100000000>"
+)
+
 if(EMRYS_FILTER_TEST_SHARD_library)
   emrys_filter_unit_tests(emrys_filter_tests
     smoke.cpp

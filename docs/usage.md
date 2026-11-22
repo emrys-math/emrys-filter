@@ -231,6 +231,20 @@ auto const updated =
 
 Its state is a `Point`, read with `filter.state().value()`. Once it has run past its first steps, its estimates are the Kalman filter's, and its error covariance is `steady->updatedCovariance()` after an update and `steady->predictedCovariance()` before one. In its first steps, and on a system that departs from the models, that covariance does not describe its error, and nothing in the filter tells you so; check it in simulation as below. The update returns what a `KalmanFilter`'s does, so a `NisMonitor` and a `reductions::gate()` work as they do there. A gain of your own is `Emrys::fixedGain(K)`, or by block `Emrys::fixedGain(Emrys::Rows{Emrys::on<Position>(a), Emrys::on<Velocity>(b)})`, and `Emrys::alphaBeta<Position, Velocity>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt)` is the alpha-beta filter's; such a gain has no innovation covariance, so its update gives no NIS and takes no gate.
 
+On an embedded target you may want the gain as a constant, with no code of the computation in the program. `Emrys::steadyStateAtCompileTime<State, Emrys::Linear<2>>(F, Q, H, R)` computes the same steady state in the compiler. It takes the model's matrices over the step, each given by its coefficients, since Eigen's expressions such as `Identity()` or `*` can't be evaluated by the compiler, and names the measurement space, `Linear<m>` for a sensor given its matrix. For a `Track` of a range and its rate, measured in range:
+
+```cpp
+constexpr Eigen::Matrix2d F{{1.0, dt}, {0.0, 1.0}};
+constexpr Eigen::Matrix2d Q{{q * dt * dt * dt / 3, q * dt * dt / 2},
+                            {q * dt * dt / 2, q * dt}};
+constexpr Eigen::Matrix<double, 1, 2> H{{1.0, 0.0}};
+constexpr Eigen::Matrix<double, 1, 1> R{{4.0}};
+constexpr auto steady =
+    Emrys::steadyStateAtCompileTime<Track, Emrys::Linear<1>>(F, Q, H, R);
+```
+
+Where `steadyState()` would return an error, this fails to compile, with a diagnostic that names `steadyStateDidNotConverge` or `innovationCovarianceNotPositiveDefinite`. The compiler limits the work of one constant: the example above takes more than Clang allows by default, and a state of four coordinates more than MSVC allows as well. Compile with `-fconstexpr-steps=100000000` (Clang) or `/constexpr:steps100000000` (MSVC); GCC needs no flag. Under GCC, declare a constant matrix of one column, such as `R` above, inside a function rather than at namespace scope.
+
 ## Conventions
 
 - **Values and differences.** A space's values and its differences can differ: a heading's differences wrap into [-pi, pi), and a unit quaternion's four coordinates have three-coordinate rotation vectors as differences. A covariance is over the differences, so an attitude-and-bias state has 7 values and a 6 by 6 covariance. Take an error with `Emrys::minus<State>(a, b)`, never `a - b`, and apply a correction with `Emrys::plus<State>(x, delta)`; a space with a count is passed instead, `Emrys::minus(space, a, b)`. The space sizes its Eigen types, so no dimension is written out: `Emrys::ValueVector<State>` is a value, such as a mean or a true state, `Emrys::DifferenceVector<State>` a difference, such as an error or a covariance's diagonal, and `Emrys::DifferenceMatrix<State>` a covariance; `DifferenceMatrix<Position, State>` is a matrix from the state's differences to a measurement's, such as `H`. A block names its own, `ValueVector<Position>`, and a resizable space's are dynamic with its bound. A covariance given by its variances is `variances.asDiagonal()`, as in `GaussianParams<State>{mean, Emrys::DifferenceVector<State>{4.0, 4.0, 1.0, 1.0}.asDiagonal()}`.

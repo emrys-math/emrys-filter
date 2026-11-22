@@ -1,7 +1,8 @@
 // The constants and scalar functions of Core/Math.h, a follow-up to roadmap step 13b's review
 // findings: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(), erfcOf(), floorOf(), isFinite(), and isNaN()
 // in each scalar kind they serve, a floating-point type, Eigen's AutoDiffScalar, and a scalar whose literal type is
-// itself, standing in for a multiprecision type; and compileTimeSqrt(), in double.
+// itself, standing in for a multiprecision type; compileTimeSqrt(), in double; and newtonSqrt() and seriesLog(), which
+// the compiler can evaluate, in double and float.
 
 #include <EmrysFilter/Core/Math.h>
 
@@ -196,6 +197,54 @@ TEST(Math, CompileTimeSqrtIsWithinAnUlpOfTheStandardOne)
         EXPECT_GE(roots[i], std::nextafter(expected, 0.0)) << arguments[i];
         EXPECT_LE(roots[i], std::nextafter(expected, 2 * expected)) << arguments[i];
     }
+}
+
+// Expects newtonSqrt() within an ulp of std::sqrt and seriesLog() within four ulps of std::log, in \a Scalar, over
+// arguments from the smallest normal value to the largest.
+template <typename Scalar>
+void
+expectSqrtAndLogNearTheStandardOnes()
+{
+    for (Scalar const x :
+         {Scalar(2),
+          Scalar(3),
+          Scalar(0.5),
+          Scalar(1e-3),
+          Scalar(0.7),
+          Scalar(1.6),
+          Scalar(1e20),
+          Scalar(1e-30),
+          Scalar(2.9388823),
+          std::numeric_limits<Scalar>::min(),
+          std::numeric_limits<Scalar>::max()})
+    {
+        Scalar const root = Emrys::internal::newtonSqrt(x);
+        Scalar const expected = std::sqrt(x);
+        EXPECT_GE(root, std::nextafter(expected, Scalar(0))) << x;
+        EXPECT_LE(root, std::nextafter(expected, std::numeric_limits<Scalar>::max())) << x;
+
+        Scalar const logarithm = Emrys::internal::seriesLog(x);
+        Scalar const ulp = std::numeric_limits<Scalar>::epsilon() * std::abs(std::log(x));
+        EXPECT_NEAR(logarithm, std::log(x), 4 * ulp) << x;
+    }
+}
+
+// newtonSqrt() and seriesLog(), which steadyStateAtCompileTime() factorizes by, are constants of constant
+// arguments, and at run time within an ulp of std::sqrt and four of std::log, in double and in float, over
+// arguments from far below 1 to far above it, where seriesLog() halves or doubles hundreds of times; seriesLog()
+// is 0 at 1 and NaN at and below 0. Four ulps of the result is a bound set by the test: k log 2 rounds once more
+// than the series.
+TEST(Math, NewtonSqrtAndSeriesLogAreNearTheStandardOnes)
+{
+    static_assert(Emrys::internal::newtonSqrt(6.25) == 2.5);
+    static_assert(Emrys::internal::newtonSqrt(0.25F) == 0.5F);
+    static_assert(Emrys::internal::newtonSqrt(-1.0) == 0.0);
+    static_assert(Emrys::internal::seriesLog(1.0) == 0.0);
+    static_assert(Emrys::internal::seriesLog(8.0F) > 2.07F && Emrys::internal::seriesLog(8.0F) < 2.08F);
+    EXPECT_TRUE(std::isnan(Emrys::internal::seriesLog(0.0)));
+    EXPECT_TRUE(std::isnan(Emrys::internal::seriesLog(-1.0F)));
+    expectSqrtAndLogNearTheStandardOnes<double>();
+    expectSqrtAndLogNearTheStandardOnes<float>();
 }
 
 // logGamma() is std::lgamma for floating-point scalars, the scalar's own lgamma otherwise, and for

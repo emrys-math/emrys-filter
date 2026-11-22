@@ -11,6 +11,8 @@
 #   // static_assert: <header>: <text>   a static_assert of <header> fails with a message holding <text>
 #   // deleted: <header>: <declaration>  a call selects the deleted <declaration> of <header>
 #   // constraint: <header>: <concept>    a call to a function of <header> fails the constraint <concept>
+#   // constant: <header>: <function>     a compile-time evaluation stops at <function> of <header>, declared and
+#                                         never defined, which a consteval function calls to fail
 #
 # A compiler names the header in the diagnostic's location, so the header names the claim's site,
 # and tools/check_compile_errors.py checks that each claim in the headers has a case.
@@ -62,7 +64,7 @@ endforeach()
 
 file(READ "${SOURCE}" text)
 string(REGEX MATCH "\n#if defined\\(${CASE}\\)[^\r\n]*" opening "${text}")
-if(NOT opening MATCHES "// (static_assert|deleted|constraint): ([^:]+): (.+)$")
+if(NOT opening MATCHES "// (static_assert|deleted|constraint|constant): ([^:]+): (.+)$")
   message(FATAL_ERROR "${SOURCE} has no case ${CASE} naming its claim")
 endif()
 set(kind "${CMAKE_MATCH_1}")
@@ -81,9 +83,10 @@ if(result EQUAL 0)
   message(FATAL_ERROR "${CASE} compiled; it should fail with the ${kind} ${header}: ${claim}")
 endif()
 
-# The diagnostic names the header and the message, the concept, or the deleted function's name.
+# The diagnostic names the header and the message, the concept, the function a constant evaluation stopped at, or
+# the deleted function's name.
 string(FIND "${output}" "${header_name}" at_header)
-if(kind STREQUAL "static_assert" OR kind STREQUAL "constraint")
+if(kind STREQUAL "static_assert" OR kind STREQUAL "constraint" OR kind STREQUAL "constant")
   string(FIND "${output}" "${claim}" at_claim)
 else()
   # MSVC writes `operator =` where the declaration has `operator=`.

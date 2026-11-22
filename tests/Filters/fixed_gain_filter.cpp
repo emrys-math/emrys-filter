@@ -187,6 +187,25 @@ TEST(FixedGainFilter, CorrectsByTheGainTimesTheResidual)
     EXPECT_NEAR(updated->logLikelihood(), logLikelihood, 1e-12);
 }
 
+// fixedGain() of a matrix that is a constant is a constant, held in the program as data, and corrects as the
+// same gain made at run time does, bitwise.
+TEST(FixedGainFilter, AGainOfAConstantMatrixIsAConstant)
+{
+    static constexpr Eigen::Matrix<double, 4, 2> k{{0.5, 0.1}, {0.0, 0.6}, {0.2, 0.0}, {-0.1, 0.3}};
+    static constexpr auto constant = Emrys::fixedGain(k);
+    static_assert(constant.gain()(3, 1) == 0.3);
+    static_assert(!std::remove_cvref_t<decltype(constant)>::HasInnovationCovariance);
+
+    auto const radar = makeRadar();
+    Eigen::Vector4d const mean{1.0, 2.0, 0.5, -0.5};
+    Eigen::Vector2d const z{1.4, 1.1};
+    auto byConstant = FixedGainFilter{makeMotion(), Point<State>{mean}};
+    auto byRunTime = FixedGainFilter{makeMotion(), Point<State>{mean}};
+    EXPECT_TRUE(byConstant.update(Emrys::observe(std::cref(constant), radar, z)).accepted);
+    EXPECT_TRUE(byRunTime.update(Emrys::observe(Emrys::fixedGain(Eigen::Matrix<double, 4, 2>{k}), radar, z)).accepted);
+    EXPECT_EQ(byConstant.state().value(), byRunTime.state().value());
+}
+
 // A Gate refuses a measurement whose NIS under the gain's innovation covariance is over its threshold: not
 // accepted, the estimate as it was, bitwise, and the log-likelihood still the observation's. A measurement within
 // the gate is taken.

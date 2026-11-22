@@ -57,6 +57,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -455,28 +456,85 @@ scalarFromCount(std::integral auto count)
     }
 }
 
-/** \returns \f$ \sqrt{x} \f$ of \a x at least 0, by Newton's method from above, for constants
- * computed at compile time, such as a method's weights (Methods.h, Transform.h): \c std::sqrt is not
- * \c constexpr before C++26. Newton's iterates from above decrease to the root, and it stops at
- * the first that does not, within an ulp of it.
+/** \returns \f$ \sqrt{x} \f$ of \a x at least 0, a finite value of the floating-point type \a Scalar, by Newton's
+ * method from above, in a function the compiler can evaluate: \c std::sqrt is not \c constexpr before C++26, and
+ * MSVC's library makes no function of <tt>\<cmath\></tt> \c constexpr. Newton's iterates from above decrease to the
+ * root, and it stops at the first that does not, within an ulp of it. It is 0 at and below 0.
+ *
+ * Library code calls \c Eigen::numext::sqrt at run time, and this only where a value must be a constant
+ * (compileTimeSqrt(), and steadyStateAtCompileTime()'s factorization of the innovation covariance).
  */
-[[nodiscard]] consteval double
-compileTimeSqrt(double x)
+template <std::floating_point Scalar>
+[[nodiscard]] constexpr Scalar
+newtonSqrt(Scalar x)
 {
-    if (x <= 0)
+    if (x <= Scalar(0))
     {
-        return 0;
+        return Scalar(0);
     }
-    double root = x > 1 ? x : 1;
+    Scalar root = x > Scalar(1) ? x : Scalar(1);
     while (true)
     {
-        double const next = (root + x / root) / 2;
+        Scalar const next = (root + x / root) / Scalar(2);
         if (!(next < root))
         {
             return root;
         }
         root = next;
     }
+}
+
+/** \returns \f$ \log x \f$ of \a x greater than 0, a finite value of the floating-point type \a Scalar, in a
+ * function the compiler can evaluate, as newtonSqrt() is for the square root.
+ *
+ * It takes \f$ x = 2^k m \f$ with \f$ m \f$ in \f$ [1 / \sqrt{2}, \sqrt{2}) \f$, by halving or doubling, which are
+ * exact, and sums \f$ \log m = 2 \operatorname{artanh} t = 2 \sum_{i \ge 0} t^{2i + 1} / (2i + 1) \f$ with
+ * \f$ t = (m - 1) / (m + 1) \f$, so \f$ |t| \le 0.172 \f$, until a term no longer changes the sum. Then
+ * \f$ \log x = k \log 2 + \log m \f$, within a few ulps of the correctly rounded value. It is NaN at and below 0.
+ */
+template <std::floating_point Scalar>
+[[nodiscard]] constexpr Scalar
+seriesLog(Scalar x)
+{
+    if (!(x > Scalar(0)))
+    {
+        return std::numeric_limits<Scalar>::quiet_NaN();
+    }
+    int exponent = 0;
+    while (x > std::numbers::sqrt2_v<Scalar>)
+    {
+        x /= Scalar(2);
+        ++exponent;
+    }
+    while (x < std::numbers::sqrt2_v<Scalar> / Scalar(2))
+    {
+        x *= Scalar(2);
+        --exponent;
+    }
+    Scalar const t = (x - Scalar(1)) / (x + Scalar(1));
+    Scalar const tSquared = t * t;
+    Scalar power = t;
+    Scalar sum = 0;
+    for (int i = 0;; ++i)
+    {
+        Scalar const next = sum + power / Scalar(2 * i + 1);
+        if (next == sum)
+        {
+            break;
+        }
+        sum = next;
+        power *= tSquared;
+    }
+    return Scalar(exponent) * std::numbers::ln2_v<Scalar> + Scalar(2) * sum;
+}
+
+/** \returns \f$ \sqrt{x} \f$ of \a x at least 0, newtonSqrt() in \c double, for constants computed at compile
+ * time, such as a method's weights (Methods.h, Transform.h).
+ */
+[[nodiscard]] consteval double
+compileTimeSqrt(double x)
+{
+    return newtonSqrt(x);
 }
 
 }  // namespace internal

@@ -2,10 +2,11 @@
 
 /** \file
  * steadyState(): the gain and covariances a Kalman filter converges to on a time-invariant linear model observed
- * once per step, as a SteadyState, whose gain() is the FixedGain a FixedGainFilter applies (roadmap step 17zm).
- * Read AlphaBeta.h next.
+ * once per step, as a SteadyState, whose gain() is the FixedGain a FixedGainFilter applies (roadmap step 17zm); and
+ * steadyStateAtCompileTime(), the same computed by the compiler from the model's matrices. Read AlphaBeta.h next.
  */
 
+#include <concepts>
 #include <expected>
 #include <functional>
 #include <limits>
@@ -90,17 +91,18 @@ public:
     /// the gain with its innovation covariance, as observe() takes it
     using GainType = FixedGain<GainMatrix, InnovationMatrix>;
 
-    /** The steady state with gain \a gain, innovation covariance \a innovationCovariance, and covariances
-     * \a predictedCovariance before and \a updatedCovariance after each update, reached in \a iterations cycles.
+    /** The steady state with gain \a gain, innovation covariance \a innovation with its factorization, and
+     * covariances \a predictedCovariance before and \a updatedCovariance after each update, reached in
+     * \a iterations cycles.
      */
-    SteadyState(
+    constexpr SteadyState(
         GainMatrix gain,
-        InnovationMatrix innovationCovariance,
+        internal::FactorizedInnovation<InnovationMatrix> innovation,
         MatrixType predictedCovariance,
         MatrixType updatedCovariance,
         Eigen::Index iterations
     )
-        : m_gain{std::move(gain), std::move(innovationCovariance)}
+        : m_gain{std::move(gain), std::move(innovation)}
         , m_predicted{std::move(predictedCovariance)}
         , m_updated{std::move(updatedCovariance)}
         , m_iterations{iterations}
@@ -109,35 +111,35 @@ public:
     /** \returns the gain \f$ K \f$ with the innovation covariance \f$ S \f$: what observe() takes in a method's
      * place, by copy or by <tt>std::cref()</tt>
      */
-    [[nodiscard]] GainType const &
+    [[nodiscard]] constexpr GainType const &
     gain() const
     {
         return m_gain;
     }
 
     /** \returns the innovation covariance \f$ S = H P^- H^T + R \f$, symmetric */
-    [[nodiscard]] InnovationMatrix const &
+    [[nodiscard]] constexpr InnovationMatrix const &
     innovationCovariance() const
     {
         return m_gain.innovationCovarianceLower();
     }
 
     /** \returns the state's covariance before each update, \f$ P^- \f$, symmetric */
-    [[nodiscard]] MatrixType const &
+    [[nodiscard]] constexpr MatrixType const &
     predictedCovariance() const
     {
         return m_predicted;
     }
 
     /** \returns the state's covariance after each update, \f$ P^+ \f$, symmetric */
-    [[nodiscard]] MatrixType const &
+    [[nodiscard]] constexpr MatrixType const &
     updatedCovariance() const
     {
         return m_updated;
     }
 
     /** \returns the cycles the recursion took to settle */
-    [[nodiscard]] Eigen::Index
+    [[nodiscard]] constexpr Eigen::Index
     iterations() const
     {
         return m_iterations;
@@ -171,13 +173,402 @@ steadyStateStep(Space_ const & space, UnboundFixedStep<Model_, Method_, Time_> c
     return FixedStepModel<Space_, Model_, Method_, Scalar>{step.model(), space, step.timeStep(), step.method()};
 }
 
-/** \returns the largest magnitude of an entry of \a matrix, or zero for an empty one */
-template <typename Derived>
-[[nodiscard]] typename Derived::Scalar
-largestEntry(Eigen::MatrixBase<Derived> const & matrix)
+/** The operations of the steady-state recursion in Eigen's expressions, which steadyState() runs. Each returns
+ * the plain matrix type \a Result its caller names.
+ */
+struct EigenSteadyStateOperations
 {
-    return matrix.size() == 0 ? typename Derived::Scalar(0) : matrix.cwiseAbs().maxCoeff();
+    /** \returns a \a Result of \a rows by \a cols, zero */
+    template <typename Result>
+    [[nodiscard]] static Result
+    zeros(Eigen::Index rows, Eigen::Index cols)
+    {
+        return Result::Zero(rows, cols);
+    }
+
+    /** \returns \f$ a b \f$ */
+    template <typename Result, typename A, typename B>
+    [[nodiscard]] static Result
+    multiply(A const & a, B const & b)
+    {
+        return a * b;
+    }
+
+    /** \returns \f$ a^T \f$ */
+    template <typename Result, typename A>
+    [[nodiscard]] static Result
+    transposed(A const & a)
+    {
+        return a.transpose();
+    }
+
+    /** \returns \f$ a + b \f$, of two matrices of one type */
+    template <typename A>
+    [[nodiscard]] static A
+    add(A const & a, A const & b)
+    {
+        return a + b;
+    }
+
+    /** \returns \f$ (a + a^T) / 2 \f$ */
+    template <typename A>
+    [[nodiscard]] static A
+    symmetrized(A const & a)
+    {
+        return typename A::Scalar(0.5) * (a + a.transpose());
+    }
+
+    /** \returns \f$ I - a \f$ */
+    template <typename A>
+    [[nodiscard]] static A
+    identityMinus(A const & a)
+    {
+        return A::Identity(a.rows(), a.cols()) - a;
+    }
+
+    /** \returns the largest magnitude of an entry of \a a, or zero for an empty one */
+    template <typename A>
+    [[nodiscard]] static typename A::Scalar
+    largestEntry(A const & a)
+    {
+        return a.size() == 0 ? typename A::Scalar(0) : a.cwiseAbs().maxCoeff();
+    }
+
+    /** \returns the largest magnitude of an entry of \f$ a - b \f$, or zero for empty matrices */
+    template <typename A>
+    [[nodiscard]] static typename A::Scalar
+    largestDifference(A const & a, A const & b)
+    {
+        return a.size() == 0 ? typename A::Scalar(0) : (a - b).cwiseAbs().maxCoeff();
+    }
+
+    /** \returns \a covariance with its Cholesky factorization, by Eigen */
+    template <typename Matrix>
+    [[nodiscard]] static FactorizedInnovation<Matrix>
+    factorize(Matrix covariance)
+    {
+        return FactorizedInnovation<Matrix>{std::move(covariance)};
+    }
+
+    /** \returns \f$ b S^{-1} \f$ for the factorization \a factorization of \f$ S \f$, which must be positive
+     * definite
+     */
+    template <typename B, typename Matrix>
+    [[nodiscard]] static B
+    divideByFactorized(B const & b, FactorizedInnovation<Matrix> const & factorization)
+    {
+        typename Eigen::Transpose<B const>::PlainObject solved = b.transpose();
+        auto const lower = factorization.lower.template triangularView<Eigen::Lower>();
+        lower.solveInPlace(solved);
+        lower.transpose().solveInPlace(solved);
+        return solved.transpose();
+    }
+};
+
+/** The operations of the steady-state recursion as loops over the coefficients of fixed-size matrices, which the
+ * compiler can evaluate, since Eigen's expressions are not \c constexpr: what steadyStateAtCompileTime() runs. They
+ * take the same arguments and return the same types as EigenSteadyStateOperations, and the tests also run them at
+ * run time against those.
+ */
+struct CoefficientSteadyStateOperations
+{
+    /** \returns a \a Result, zero, of the size its type fixes */
+    template <typename Result>
+    [[nodiscard]] static constexpr Result
+    zeros(Eigen::Index, Eigen::Index)
+    {
+        static_assert(Result::SizeAtCompileTime != Eigen::Dynamic);
+        auto result = Result{};
+        for (Eigen::Index i = 0; i < Result::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < Result::ColsAtCompileTime; ++j)
+            {
+                result(i, j) = typename Result::Scalar(0);
+            }
+        }
+        return result;
+    }
+
+    /** \returns \f$ a b \f$ */
+    template <typename Result, typename A, typename B>
+    [[nodiscard]] static constexpr Result
+    multiply(A const & a, B const & b)
+    {
+        auto result = zeros<Result>(a.rows(), b.cols());
+        for (Eigen::Index i = 0; i < Result::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < Result::ColsAtCompileTime; ++j)
+            {
+                for (Eigen::Index k = 0; k < A::ColsAtCompileTime; ++k)
+                {
+                    result(i, j) += a(i, k) * b(k, j);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** \returns \f$ a^T \f$ */
+    template <typename Result, typename A>
+    [[nodiscard]] static constexpr Result
+    transposed(A const & a)
+    {
+        auto result = zeros<Result>(a.cols(), a.rows());
+        for (Eigen::Index i = 0; i < Result::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < Result::ColsAtCompileTime; ++j)
+            {
+                result(i, j) = a(j, i);
+            }
+        }
+        return result;
+    }
+
+    /** \returns \f$ a + b \f$, of two matrices of one type */
+    template <typename A>
+    [[nodiscard]] static constexpr A
+    add(A const & a, A const & b)
+    {
+        A result = a;
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                result(i, j) += b(i, j);
+            }
+        }
+        return result;
+    }
+
+    /** \returns \f$ (a + a^T) / 2 \f$ */
+    template <typename A>
+    [[nodiscard]] static constexpr A
+    symmetrized(A const & a)
+    {
+        A result = a;
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                result(i, j) = typename A::Scalar(0.5) * (a(i, j) + a(j, i));
+            }
+        }
+        return result;
+    }
+
+    /** \returns \f$ I - a \f$ */
+    template <typename A>
+    [[nodiscard]] static constexpr A
+    identityMinus(A const & a)
+    {
+        A result = a;
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                result(i, j) = (i == j ? typename A::Scalar(1) : typename A::Scalar(0)) - a(i, j);
+            }
+        }
+        return result;
+    }
+
+    /** \returns the magnitude of \a x */
+    template <typename Scalar>
+    [[nodiscard]] static constexpr Scalar
+    magnitude(Scalar x)
+    {
+        return x < Scalar(0) ? -x : x;
+    }
+
+    /** \returns the largest magnitude of an entry of \a a, or zero for an empty one */
+    template <typename A>
+    [[nodiscard]] static constexpr typename A::Scalar
+    largestEntry(A const & a)
+    {
+        auto largest = typename A::Scalar(0);
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                largest = magnitude(a(i, j)) > largest ? magnitude(a(i, j)) : largest;
+            }
+        }
+        return largest;
+    }
+
+    /** \returns the largest magnitude of an entry of \f$ a - b \f$, or zero for empty matrices */
+    template <typename A>
+    [[nodiscard]] static constexpr typename A::Scalar
+    largestDifference(A const & a, A const & b)
+    {
+        auto largest = typename A::Scalar(0);
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                auto const difference = magnitude(a(i, j) - b(i, j));
+                largest = difference > largest ? difference : largest;
+            }
+        }
+        return largest;
+    }
+
+    /** \returns \a covariance, of which only the lower triangle is read, with its Cholesky factorization, column by
+     * column as Eigen's LLT computes it, and the log-determinant from the factor's diagonal by seriesLog()
+     */
+    template <typename Matrix>
+    [[nodiscard]] static constexpr FactorizedInnovation<Matrix>
+    factorize(Matrix covariance)
+    {
+        using Scalar = typename Matrix::Scalar;
+        auto lower = zeros<Matrix>(covariance.rows(), covariance.cols());
+        auto logDeterminant = Scalar(0);
+        for (Eigen::Index j = 0; j < Matrix::RowsAtCompileTime; ++j)
+        {
+            Scalar pivot = covariance(j, j);
+            for (Eigen::Index k = 0; k < j; ++k)
+            {
+                pivot -= lower(j, k) * lower(j, k);
+            }
+            if (!(pivot > Scalar(0)))
+            {
+                return FactorizedInnovation<Matrix>{
+                    std::move(covariance),
+                    std::move(lower),
+                    false,
+                    std::numeric_limits<Scalar>::quiet_NaN()
+                };
+            }
+            Scalar const root = newtonSqrt(pivot);
+            lower(j, j) = root;
+            logDeterminant += Scalar(2) * seriesLog(root);
+            for (Eigen::Index i = j + 1; i < Matrix::RowsAtCompileTime; ++i)
+            {
+                Scalar entry = covariance(i, j);
+                for (Eigen::Index k = 0; k < j; ++k)
+                {
+                    entry -= lower(i, k) * lower(j, k);
+                }
+                lower(i, j) = entry / root;
+            }
+        }
+        return FactorizedInnovation<Matrix>{std::move(covariance), std::move(lower), true, logDeterminant};
+    }
+
+    /** \returns \f$ b S^{-1} \f$ for the factorization \a factorization of \f$ S \f$, which must be positive
+     * definite: each row by a forward and a back substitution
+     */
+    template <typename B, typename Matrix>
+    [[nodiscard]] static constexpr B
+    divideByFactorized(B const & b, FactorizedInnovation<Matrix> const & factorization)
+    {
+        using Scalar = typename B::Scalar;
+        Matrix const & lower = factorization.lower;
+        constexpr Eigen::Index m = Matrix::RowsAtCompileTime;
+        B result = b;
+        for (Eigen::Index row = 0; row < B::RowsAtCompileTime; ++row)
+        {
+            for (Eigen::Index i = 0; i < m; ++i)
+            {
+                Scalar entry = result(row, i);
+                for (Eigen::Index k = 0; k < i; ++k)
+                {
+                    entry -= lower(i, k) * result(row, k);
+                }
+                result(row, i) = entry / lower(i, i);
+            }
+            for (Eigen::Index i = m - 1; i >= 0; --i)
+            {
+                Scalar entry = result(row, i);
+                for (Eigen::Index k = i + 1; k < m; ++k)
+                {
+                    entry -= lower(k, i) * result(row, k);
+                }
+                result(row, i) = entry / lower(i, i);
+            }
+        }
+        return result;
+    }
+};
+
+/** The steady-state recursion, by \a Operations, one of EigenSteadyStateOperations and
+ * CoefficientSteadyStateOperations: \returns the \a Result, a SteadyState, of the Kalman filter with transition
+ * \a f, process noise \a q, measurement matrix \a h, and measurement noise \a r, the noises given whole, found as
+ * \a options says; or why there is none. steadyState() describes the recursion.
+ */
+template <typename Operations, typename Result, typename Jacobian>
+[[nodiscard]] constexpr std::expected<Result, SteadyStateError>
+steadyStateRecursion(
+    typename Result::MatrixType const & f,
+    typename Result::MatrixType const & q,
+    Jacobian const & h,
+    typename Result::InnovationMatrix const & r,
+    SteadyStateOptions<typename Result::Scalar> const & options
+)
+{
+    using Outcome = std::expected<Result, SteadyStateError>;
+    using Matrix = typename Result::MatrixType;
+    using Gain = typename Result::GainMatrix;
+    using Innovation = typename Result::InnovationMatrix;
+
+    Gain const hTransposed = Operations::template transposed<Gain>(h);
+    Matrix const fTransposed = Operations::template transposed<Matrix>(f);
+    Matrix predicted = q;
+    Gain previousGain = Operations::template zeros<Gain>(h.cols(), h.rows());
+    for (Eigen::Index iteration = 1; iteration <= options.maxIterations; ++iteration)
+    {
+        Gain const cross = Operations::template multiply<Gain>(predicted, hTransposed);
+        Innovation const innovation =
+            Operations::symmetrized(Operations::add(Operations::template multiply<Innovation>(h, cross), r));
+        auto factorization = Operations::factorize(innovation);
+        if (!factorization.positiveDefinite)
+        {
+            return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+        }
+        Gain const gain = Operations::divideByFactorized(cross, factorization);
+        Matrix const kept = Operations::identityMinus(Operations::template multiply<Matrix>(gain, h));
+        Matrix const keptPart = Operations::template multiply<Matrix>(
+            Operations::template multiply<Matrix>(kept, predicted),
+            Operations::template transposed<Matrix>(kept)
+        );
+        Matrix const noisePart = Operations::template multiply<Matrix>(
+            Operations::template multiply<Gain>(gain, r),
+            Operations::template transposed<Jacobian>(gain)
+        );
+        Matrix const updated = Operations::symmetrized(Operations::add(keptPart, noisePart));
+        Matrix const next = Operations::symmetrized(
+            Operations::add(
+                Operations::template multiply<Matrix>(Operations::template multiply<Matrix>(f, updated), fTransposed),
+                q
+            )
+        );
+
+        bool const settled =
+            iteration > 1
+            && Operations::largestDifference(next, predicted) <= options.tolerance * Operations::largestEntry(next)
+            && Operations::largestDifference(gain, previousGain) <= options.tolerance * Operations::largestEntry(gain);
+        if (settled)
+        {
+            return Outcome{Result{gain, std::move(factorization), std::move(predicted), updated, iteration}};
+        }
+        previousGain = gain;
+        predicted = next;
+    }
+    return Outcome{std::unexpected{SteadyStateError::NotConverged}};
 }
+
+/** Reached by steadyStateAtCompileTime() when the recursion has not settled within the cycles allowed. It is
+ * declared and never defined, and is not \c constexpr, so the compiler stops the evaluation at the call with a
+ * diagnostic that names it.
+ */
+void
+steadyStateDidNotConverge();
+
+/** Reached by steadyStateAtCompileTime() when an innovation covariance on the way is not positive definite,
+ * declared and never defined as steadyStateDidNotConverge() is.
+ */
+void
+innovationCovarianceNotPositiveDefinite();
 
 /** The body of steadyState(): the steady state over \a space of \a step, a FixedStepModel in \a Scalar, observed
  * by \a sensor once per step, found as \a options says.
@@ -215,47 +606,13 @@ steadyStateOf(
     using Linearization = std::remove_cvref_t<decltype(linearization)>;
     using MeasurementSpace = typename Linearization::MeasurementSpaceType;
     using Result = SteadyState<Space_, MeasurementSpace, Scalar>;
-    using Outcome = std::expected<Result, SteadyStateError>;
     using Matrix = typename Result::MatrixType;
-    using Gain = typename Result::GainMatrix;
     using Innovation = typename Result::InnovationMatrix;
 
-    Eigen::Index const n = differenceDimension(space);
     Matrix const f = step.transition();
     Matrix const q = step.noise().template selfadjointView<Eigen::Lower>();
-    auto const & h = linearization.jacobian;
     Innovation const r = linearization.noise;
-    Matrix const identity = Matrix::Identity(n, n);
-
-    Matrix predicted = q;
-    Gain previousGain = Gain::Zero(n, h.rows());
-    for (Eigen::Index iteration = 1; iteration <= options.maxIterations; ++iteration)
-    {
-        Gain const cross = predicted * h.transpose();
-        Innovation innovation = h * cross + r;
-        innovation = (Scalar(0.5) * (innovation + innovation.transpose())).eval();
-        auto const llt = Eigen::LLT<Innovation>{innovation};
-        if (llt.info() != Eigen::Success)
-        {
-            return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
-        }
-        Gain const gain = llt.solve(cross.transpose()).transpose();
-        Matrix const kept = identity - gain * h;
-        Matrix updated = kept * predicted * kept.transpose() + gain * r * gain.transpose();
-        updated = (Scalar(0.5) * (updated + updated.transpose())).eval();
-        Matrix next = f * updated * f.transpose() + q;
-        next = (Scalar(0.5) * (next + next.transpose())).eval();
-
-        bool const settled = iteration > 1 && largestEntry(next - predicted) <= options.tolerance * largestEntry(next)
-                          && largestEntry(gain - previousGain) <= options.tolerance * largestEntry(gain);
-        if (settled)
-        {
-            return Outcome{Result{gain, std::move(innovation), std::move(predicted), std::move(updated), iteration}};
-        }
-        previousGain = gain;
-        predicted = std::move(next);
-    }
-    return Outcome{std::unexpected{SteadyStateError::NotConverged}};
+    return steadyStateRecursion<EigenSteadyStateOperations, Result>(f, q, linearization.jacobian, r, options);
 }
 
 }  // namespace internal
@@ -338,6 +695,78 @@ template <FixedSizeSpace Space_, RealScalar Scalar = double, typename Model, Mea
 steadyState(Model const & model, Sensor const & sensor, SteadyStateOptions<Scalar> const & options = {})
 {
     return steadyState<Space_, Scalar>(Space_{}, model, sensor, options);
+}
+
+/** \ingroup Models
+ * \returns the steady state that steadyState() finds, computed by the compiler: of the Kalman filter over the
+ * fixed-size space \a StateSpace with transition \a transition and process noise \a processNoise over its step,
+ * observed once per step in \a MeasurementSpace through the matrix \a measurementMatrix with noise
+ * \a measurementNoise, the two noises symmetric and given whole, found as \a options says.
+ *
+ * A function the compiler evaluates at every call, so the gain is a constant and no code of the recursion is in
+ * the program: what an embedded target wants of a gain that it never changes.
+ *
+ * \code
+ * constexpr Eigen::Matrix4d F{{1.0, 0.0, dt, 0.0}, {0.0, 1.0, 0.0, dt}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
+ * constexpr Eigen::Matrix<double, 2, 4> H{{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}};
+ * // ... Q and R likewise
+ * constexpr auto steady = steadyStateAtCompileTime<State, Linear<2>>(F, Q, H, R);
+ * auto const updated = filter.update(observe(std::cref(steady.gain()), radar, z));
+ * \endcode
+ *
+ * It takes the four matrices, not the models: Eigen's expressions are not \c constexpr, so neither are the
+ * models' functions, and a matrix that is a constant is given by its coefficients, as above, not by an expression
+ * such as <tt>Eigen::Matrix4d::Identity()</tt>. The two spaces are named, since the library does not infer a
+ * space from a size; a measurement model given its matrix without outputSpace() measures in
+ * <tt>Linear<m></tt>, and the result has the type steadyState() returns for it. The recursion is steadyState()'s,
+ * run on the coefficients, with the square root and the logarithm of the factorization by newtonSqrt() and
+ * seriesLog(), so the two agree to rounding.
+ *
+ * Where steadyState() returns an error, this fails to compile. A recursion that does not settle in
+ * <tt>options.maxIterations</tt> cycles stops at internal::steadyStateDidNotConverge(), and an innovation
+ * covariance that is not positive definite at internal::innovationCovarianceNotPositiveDefinite(), and the
+ * compiler's diagnostic names the function. The compiler also limits the work of one evaluation, and the
+ * recursion on a state of four coordinates takes more than Clang's and MSVC's default limits allow: such a
+ * program compiles with <tt>-fconstexpr-steps=100000000</tt> under Clang or <tt>/constexpr:steps100000000</tt>
+ * under MSVC; GCC's default is enough.
+ *
+ * \tparam StateSpace        the state's space, of fixed size
+ * \tparam MeasurementSpace  the measurement space, of fixed size
+ * \tparam Scalar            the scalar type, a floating-point type
+ *
+ * \sa steadyState(), SteadyState, FixedGainFilter
+ */
+template <FixedSizeSpace StateSpace, FixedSizeSpace MeasurementSpace, std::floating_point Scalar = double>
+    requires Space<StateSpace> && Space<MeasurementSpace>
+[[nodiscard]] consteval SteadyState<StateSpace, MeasurementSpace, Scalar>
+steadyStateAtCompileTime(
+    DifferenceMatrix<StateSpace, StateSpace, Scalar> const & transition,
+    DifferenceMatrix<StateSpace, StateSpace, Scalar> const & processNoise,
+    DifferenceMatrix<MeasurementSpace, StateSpace, Scalar> const & measurementMatrix,
+    DifferenceMatrix<MeasurementSpace, MeasurementSpace, Scalar> const & measurementNoise,
+    SteadyStateOptions<Scalar> const & options = {}
+)
+{
+    using Result = SteadyState<StateSpace, MeasurementSpace, Scalar>;
+    auto const outcome = internal::steadyStateRecursion<internal::CoefficientSteadyStateOperations, Result>(
+        transition,
+        processNoise,
+        measurementMatrix,
+        measurementNoise,
+        options
+    );
+    if (!outcome)
+    {
+        if (outcome.error() == SteadyStateError::NotConverged)
+        {
+            internal::steadyStateDidNotConverge();
+        }
+        else
+        {
+            internal::innovationCovarianceNotPositiveDefinite();
+        }
+    }
+    return *outcome;
 }
 
 }  // namespace Emrys
