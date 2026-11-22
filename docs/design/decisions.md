@@ -2745,7 +2745,9 @@ the newest $L$ with `Lag{L}`, as a list that recycles its nodes. The backward st
 Rauch-Tung-Striebel in the tangent space, applied by each family as its state allows: the IMM by
 Nadarajah (2009, §8.2.1) with Barber's (2006) expectation correction, the mixture filter by
 Rahmathullah, Svensson, and Svensson (2014) over its `MixtureLineage`, and the particle filter by
-ancestor tracing (Kitagawa 1996), told by `ParticleSet::resampleCount()` when ancestors are new.
+ancestor tracing (Kitagawa 1996), told by `ParticleSet::resampleCount()` when ancestors are new,
+or by backward simulation (Godsill et al. 2004) given the caller's transition density; a Gaussian
+record also by two filters, an `InfoFilter` run backward, and by iteration [linearization-reference].
 
 **Why.** Every smoother needs the same two things from the filter, the posterior and the predicted
 joint at each step. A history inside the filter would fix a window and a storage policy before the
@@ -2759,9 +2761,7 @@ sees every merge, split, and removal, so it keeps the lineage.
 **Rejected.** The two-filter IMM smoother (Helmick, Blair, and Hoffman 1995): it needs backward-time
 dynamics the process models don't have. Smoothing each mixture component against the next step's
 collapsed moments: it has no source and mixes every component's evidence. A flag the caller passes
-to the particle history: it can be forgotten without a sign. A growing vector for the history: it
-copies on reallocation and leaves abandoned buffers in a monotonic resource. Backward simulation for
-particles (Godsill, Doucet, and West 2004): it needs a transition density no process model exposes.
+to the particle history: it can be forgotten without a sign. A growing vector for the history.
 
 **Where.** `Smoothers/`, whose headers state where each smoother departs from its source.
 

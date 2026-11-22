@@ -420,21 +420,19 @@ filter, for measurements taken continuously, stays out of scope.
 
 Done when: the three pass their tests on all three compilers.
 
-## 14b. More smoothers — not started
+## 14b. More smoothers — in progress
 
-The smoothers smoothing.md lists as absent, and the fixed-point smoother.
+The fixed-point, two-filter, and iterated smoothers and backward simulation are on branch
+`smoothers`, tested with Clang and MSVC; the `pr` checks are owed. Backward simulation takes the transition
+log-density as the caller's callable, so 17zh's `TransitionDensity` is passed in as a lambda
+when it lands.
 
-- [ ] The fixed-point smoother (Simon 2006, §9.2): one past state's estimate, refined as
-      measurements arrive. Test: equals the fixed-interval smoother's estimate of that state at
-      every step.
-- [ ] The two-filter smoother (Fraser and Potter 1969), through `InfoFilter`. Test: equals the
-      Rauch-Tung-Striebel smoother on an affine model.
-- [ ] The iterated smoothers (Bell 1994; García-Fernández, Svensson, and Särkkä 2017). Test: on an
-      affine model one iteration equals the Rauch-Tung-Striebel smoother.
-- [ ] Smoothers for the Rao-Blackwellized and grid filters, and smoothing a mixture of IMMs.
-- [ ] Particle smoothing by backward simulation (Godsill, Doucet, and West 2004), on 17zh's density.
-      Test: on a linear Gaussian model its moments approach the Rauch-Tung-Striebel smoother's as
-      the counts grow.
+- [ ] Smoothers for the Rao-Blackwellized and grid filters, and smoothing a mixture of IMMs. A
+      point-mass filter's cells exchange no probability, so its smoother is the final cell
+      probabilities with a Rauch-Tung-Striebel pass per cell; it needs an
+      `RbPointMassFilter::predictJoint()` and a lineage through `Subdivide`. The
+      Rao-Blackwellized particle smoothers are smoothing.md Q7 (Särkkä, Bunch, and Godsill 2012),
+      and a mixture of IMMs Q10, which has no source yet.
 
 Done when: each passes its test on all three compilers.
 

@@ -7,7 +7,9 @@
 // matches the backward equations of Nadarajah (2009) by hand, places a maneuver where the filter
 // lags, and agrees between fixed-lag and fixed-interval. Ancestor tracing over a ParticleHistory
 // follows a genealogy written by hand, refuses two resamples between records, and on the affine
-// problem is near the Kalman smoother at short lags while its paths collapse at long ones. The
+// problem is near the Kalman smoother at short lags while its paths collapse at long ones; backward
+// simulation over the same record (roadmap 14b) is near it at every lag, closer with more
+// particles and trajectories. The
 // hidden Markov model smoother over a
 // CategoricalHistory (step 15; [emissions]), its transition posteriors, and its Viterbi path match
 // enumeration of every value sequence, for a discrete chain and for a Markov-modulated Poisson
@@ -564,6 +566,191 @@ TEST(Smoothing, ParticleSmootherIsNearTheKalmanSmootherAtShortLags)
         ++k;
     }
     EXPECT_LT(distinctStates(run.history.front().smoothed), std::size_t(2000));
+}
+
+namespace
+{
+
+// The log-density of the affine step x_{k+1} = F x_k + w, w ~ N(0, Q), up to a constant, by hand.
+struct AffineTransition
+{
+    Matrix4 f = transitionMatrix();
+    Eigen::LLT<Matrix4> noise{Emrys::FixedStepModel{makeModel(), State{}, timeStep}.noise()};
+
+    template <typename From, typename To>
+    double
+    operator()(Eigen::MatrixBase<From> const & from, Eigen::MatrixBase<To> const & to) const
+    {
+        Vector4 const residual = to - f * from;
+        return -0.5 * noise.matrixL().solve(residual).squaredNorm();
+    }
+};
+
+// The record of one particle run smoothed two ways: by ancestor tracing and by backward simulation.
+struct SmoothedTwice
+{
+    ParticleHistory<State> traced;
+    ParticleHistory<State> simulated;
+};
+
+// Runs the particle filter of runParticles() and smooths its record by ancestor tracing and by
+// backward simulation with draws trajectories.
+SmoothedTwice
+backwardSimulated(unsigned seed, Eigen::Index count, Eigen::Index draws)
+{
+    auto rng = std::mt19937_64{seed};
+    auto const initial = makeInitial();
+    auto filter = ParticleFilter{
+        makeModel(),
+        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), count, rng)}
+    };
+    auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
+    auto history = ParticleHistory<State>{};
+    static_cast<void>(filter.update(makeFix(fixAt(0))));
+    static_cast<void>(resampling(filter.state()));
+    for (int k = 1; k <= stepCount; ++k)
+    {
+        history.push(filter.state());
+        filter.predict(rng, timeStep);
+        static_cast<void>(filter.update(makeFix(fixAt(k))));
+        static_cast<void>(resampling(filter.state()));
+    }
+    auto traced = history;
+    traced.smooth(filter.state());
+    history.smoothByBackwardSimulation(rng, filter.state(), draws, AffineTransition{});
+    return {std::move(traced), std::move(history)};
+}
+
+// The largest error of a smoothed set's mean from the Kalman smoother's, in its standard
+// deviations, and the ratio of their covariances' traces.
+std::pair<double, double>
+errorFrom(ParticleSet<State> const & particles, GaussianParams<State> const & smoothed)
+{
+    auto const moments = particles.moments();
+    EXPECT_TRUE(moments);
+    Vector4 const error =
+        (moments->mean() - smoothed.mean()).array().abs() / smoothed.covarianceLower().diagonal().array().sqrt();
+    return {error.maxCoeff(), moments->covarianceLower().trace() / smoothed.covarianceLower().trace()};
+}
+
+}  // namespace
+
+// Backward simulation over three particles on a line in two recorded steps and a latest set, each
+// with weights of its own, draws the pair of indices at the two steps with the probability that
+// enumeration over the latest index gives (Särkkä 2013, Algorithm 11.2):
+// P(i0, i1) = sum_i2 w2(i2) P(i1 | i2) P(i0 | i1), with P(i | j) proportional to w(i) p(x_j | x_i).
+// 40,000 trajectories put each frequency within 0.01 of it, four times the largest standard error.
+TEST(Smoothing, BackwardSimulationDrawsByTheBackwardWeights)
+{
+    using Row3 = Eigen::Matrix<double, 1, 3>;
+    auto const makeSet = [](Row3 const & states, Eigen::Array3d const & weights) {
+        auto set = ParticleSet<Line>{Line{}, states};
+        set.setLogWeights(weights.log());
+        return set;
+    };
+    auto const sets = std::array<ParticleSet<Line>, 3>{
+        makeSet(Row3{0.0, 0.5, 1.5}, Eigen::Array3d{0.5, 0.3, 0.2}),
+        makeSet(Row3{1.0, 1.4, 2.2}, Eigen::Array3d{0.2, 0.5, 0.3}),
+        makeSet(Row3{2.1, 2.5, 3.0}, Eigen::Array3d{0.6, 0.3, 0.1})
+    };
+    auto const logTransition = [](auto const & from, auto const & to) {
+        double const r = to(0) - from(0) - 1.0;
+        return -0.5 * r * r / 0.25;
+    };
+    auto history = ParticleHistory<Line>{};
+    history.push(sets[0]);
+    history.push(sets[1]);
+    auto rng = std::mt19937_64{3};
+    Eigen::Index const draws = 40000;
+    history.smoothByBackwardSimulation(rng, sets[2], draws, logTransition);
+
+    // P(i | j) at step k, the backward weights toward particle j of step k + 1.
+    auto const backward = [&](std::size_t k, Eigen::Index i, Eigen::Index j) {
+        double total = 0;
+        double chosen = 0;
+        for (Eigen::Index m = 0; m < 3; ++m)
+        {
+            double const w = std::exp(sets[k].logWeights()(m) + logTransition(sets[k].state(m), sets[k + 1].state(j)));
+            total += w;
+            chosen += m == i ? w : 0.0;
+        }
+        return chosen / total;
+    };
+    auto exact = Eigen::Matrix3d{Eigen::Matrix3d::Zero()};
+    for (Eigen::Index i2 = 0; i2 < 3; ++i2)
+    {
+        for (Eigen::Index i1 = 0; i1 < 3; ++i1)
+        {
+            for (Eigen::Index i0 = 0; i0 < 3; ++i0)
+            {
+                exact(i0, i1) += std::exp(sets[2].logWeights()(i2)) * backward(1, i1, i2) * backward(0, i0, i1);
+            }
+        }
+    }
+    auto const indexOf = [](ParticleSet<Line> const & set, double x) {
+        for (Eigen::Index i = 0; i < set.size(); ++i)
+        {
+            if (set.state(i)(0) == x)
+            {
+                return i;
+            }
+        }
+        return Eigen::Index(-1);
+    };
+    auto frequency = Eigen::Matrix3d{Eigen::Matrix3d::Zero()};
+    ParticleSet<Line> const & first = history.front().smoothed;
+    ParticleSet<Line> const & second = history.back().smoothed;
+    ASSERT_EQ(first.size(), draws);
+    for (Eigen::Index s = 0; s < draws; ++s)
+    {
+        Eigen::Index const i0 = indexOf(sets[0], first.state(s)(0));
+        Eigen::Index const i1 = indexOf(sets[1], second.state(s)(0));
+        ASSERT_TRUE(i0 >= 0 && i1 >= 0);
+        frequency(i0, i1) += 1.0 / double(draws);
+    }
+    EXPECT_NEAR(exact.sum(), 1.0, 1e-12);
+    EXPECT_LT((frequency - exact).cwiseAbs().maxCoeff(), 0.01) << "exact\n" << exact << "\nfrequency\n" << frequency;
+    EXPECT_TRUE((first.logWeights() == first.logWeights()(0)).all());
+}
+
+// Backward simulation on the affine problem of runForward(), with the transition density by hand:
+// with 2000 particles and 1000 trajectories every step's smoothed set is near the Kalman
+// smoother's moments, each mean within 0.4 of its standard deviations and the covariance's trace
+// within 30%, eight steps back too, the bound the filter's own Monte Carlo error at this count
+// allows (0.27 seen at seed 7, where ancestor tracing at 20,000 particles stays within 0.1). Eight
+// steps back it draws from more distinct particles than ancestor tracing of the same record keeps.
+// With 150 particles and 75 trajectories the error summed over the steps is larger: the moments
+// approach the smoother's as the counts grow.
+TEST(Smoothing, BackwardSimulationApproachesTheKalmanSmootherAsTheCountsGrow)
+{
+    auto filter = KalmanFilter{makeModel(), makeInitial()};
+    auto exact = GaussianHistory<State>{};
+    exact.smooth(runForward(filter, exact));
+    auto const totalError = [&](ParticleHistory<State> const & history, bool check) {
+        double total = 0;
+        auto expected = exact.begin();
+        int k = 0;
+        for (auto const & step : history)
+        {
+            auto const [error, traceRatio] = errorFrom(step.smoothed, expected->smoothed);
+            total += error;
+            if (check)
+            {
+                EXPECT_LT(error, 0.4) << "step " << k;
+                EXPECT_NEAR(traceRatio, 1.0, 0.3) << "step " << k;
+            }
+            ++expected;
+            ++k;
+        }
+        return total;
+    };
+    SmoothedTwice const many = backwardSimulated(7, 2000, 1000);
+    ASSERT_EQ(many.simulated.size(), stepCount);
+    EXPECT_EQ(many.simulated.front().smoothed.size(), 1000);
+    EXPECT_GT(distinctStates(many.simulated.front().smoothed), distinctStates(many.traced.front().smoothed));
+    double const manyError = totalError(many.simulated, true);
+    double const fewError = totalError(backwardSimulated(7, 150, 75).simulated, false);
+    EXPECT_GT(fewError, manyError);
 }
 
 namespace

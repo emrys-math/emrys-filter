@@ -15,12 +15,16 @@
  * over the whole run or the newest steps of a Lag. GaussianHistory.h, with smoothStep(), the Rauch-Tung-Striebel step,
  * is the shape the others follow: HybridGaussianHistory.h smooths an ImmFilter by its modes, GaussianMixtureHistory.h a
  * MixtureFilter of Gaussians by its components' lineage, ParticleHistory.h a ParticleFilter by its particles'
- * ancestors, and CategoricalHistory.h a HiddenMarkovFilter, with its most probable sequence.
+ * ancestors, and CategoricalHistory.h a HiddenMarkovFilter, with its most probable sequence. Beside them, a
+ * GaussianHistory smooths by two filters (backwardInfoStep() and an InfoFilter run backward) and by iteration
+ * (IteratedSmoother.h), and FixedPointSmoother.h refines one past state as the filter runs, with no history.
  */
 
 #include <EmrysFilter/Smoothers/CategoricalHistory.h>
+#include <EmrysFilter/Smoothers/FixedPointSmoother.h>
 #include <EmrysFilter/Smoothers/GaussianHistory.h>
 #include <EmrysFilter/Smoothers/GaussianMixtureHistory.h>
 #include <EmrysFilter/Smoothers/HybridGaussianHistory.h>
+#include <EmrysFilter/Smoothers/IteratedSmoother.h>
 #include <EmrysFilter/Smoothers/Lag.h>
 #include <EmrysFilter/Smoothers/ParticleHistory.h>

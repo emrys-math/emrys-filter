@@ -20,6 +20,7 @@
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Smoothers/CategoricalHistory.h>
+#include <EmrysFilter/Smoothers/FixedPointSmoother.h>
 #include <EmrysFilter/Smoothers/GaussianHistory.h>
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
@@ -259,6 +260,22 @@ TEST(Allocation, FixedLagSmoothingAllocatesNothingOnceFull)
     expectSmoothingAllocatesNothing(unscented, unscentedFix, overTheStep);
     auto fixed = KalmanFilter{FixedStepModel{makeModel(), State{}, timeStep}, makeInitial()};
     expectSmoothingAllocatesNothing(fixed, linearizedFix, overTheFixedStep);
+}
+
+// A KalmanFilter feeding a FixedPointSmoother each prediction and reading its estimate after each
+// update allocates nothing: the smoother keeps no history, only matrices sized by the state.
+TEST(Allocation, FixedPointSmoothingAllocatesNothing)
+{
+    auto filter = KalmanFilter{makeModel(), makeInitial()};
+    auto point = Emrys::FixedPointSmoother{filter.state()};
+    double trace = 0;
+    expectStepsAllocateNothing([&](int k) {
+        point.push(filter.predictJoint(timeStep));
+        EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
+        trace = point.smoothed(filter.state()).covarianceLower().trace();
+    });
+    EXPECT_GT(point.steps(), 0);
+    EXPECT_GT(trace, 0.0);
 }
 
 // A Gaussian and a categorical history over a pmr resource, each keeping the newest steps, copy and

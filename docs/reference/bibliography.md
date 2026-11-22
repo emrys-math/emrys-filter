@@ -71,6 +71,13 @@ Transactions on Automatic Control*, 38(2):294–297, 1993.
 **Not read.** Described in J. Huai and X. Gao, A quick guide for the iterated extended Kalman filter
 on manifolds, [arXiv:2307.09237](https://arxiv.org/abs/2307.09237), §II and Algorithm 1.
 
+\anchor Bell1994
+B. M. Bell. The iterated Kalman smoother as a Gauss-Newton method. *SIAM Journal on
+Optimization*, 4(3):626–636, 1994. The iterated extended Kalman smoother, which smoothIterated()
+is under Linearized: each forward pass linearized at the last smoothed means.
+**Not read.** Its update is that of \ref Bell1993 "Bell and Cathey (1993)", applied to the whole
+trajectory.
+
 \anchor Bergman1999
 N. Bergman. *Recursive Bayesian Estimation: Navigation and Tracking Applications*. PhD thesis,
 Linköping University, Linköping Studies in Science and Technology, Dissertation No. 579, 1999. Free: [PDF](https://rt.isy.liu.se/research/reports/Ph.D.Thesis/PhD579.pdf).
@@ -151,12 +158,26 @@ W. Fischer and K. Meier-Hellstern. The Markov-modulated Poisson process (MMPP) c
 **Not read.** The likelihood is as given in S. Mews, J.-O. Koslik, and R. Langrock, How to build
 your latent Markov model, [arXiv:2406.19157](https://arxiv.org/abs/2406.19157), §3.1.
 
+\anchor Fraser1969
+D. C. Fraser and J. E. Potter. The optimum linear smoother as a combination of two optimum linear
+filters. *IEEE Transactions on Automatic Control*, 14(4):387–390, 1969. The two-filter smoother,
+whose backward filter is an information filter, GaussianHistory::smoothByTwoFilters().
+**Not read.** Outlined in \ref Sarkka2013 "Särkkä (2013)", §8.3; the backward information step,
+backwardInfoStep(), is derived from its equation (8.18) for a linear step.
+
 \anchor GarciaFernandez2015
 Á. F. García-Fernández, L. Svensson, M. R. Morelande, and S. Särkkä. Posterior linearization
 filter: principles and implementation using sigma points. *IEEE Transactions on Signal
 Processing*, 63(20):5561–5573, 2015. Algorithm 1, the iterated posterior linearization filter;
 §IV-C on earlier iterated sigma-point filters. Free:
 [author's version](https://publications.lib.chalmers.se/records/fulltext/224518/local_224518.pdf).
+
+\anchor GarciaFernandez2017
+Á. F. García-Fernández, L. Svensson, and S. Särkkä. Iterated posterior linearization smoother.
+*IEEE Transactions on Automatic Control*, 62(4):2056–2063, 2017. The smoother that
+smoothIterated() is under a sigma-point method: each forward pass takes the statistical linear
+regressions over the last smoothed estimates.
+**Not read.** The regressions are those of \ref GarciaFernandez2015 "García-Fernández et al. (2015)".
 
 \anchor Gelb1974
 A. Gelb, editor. *Applied Optimal Estimation*. MIT Press, 1974.
@@ -167,8 +188,8 @@ free source read describes the linearized Kalman filter.
 \anchor Godsill2004
 S. J. Godsill, A. Doucet, and M. West. Monte Carlo smoothing for nonlinear time series.
 *Journal of the American Statistical Association*, 99(465):156–168, 2004. Backward simulation
-for particles, which decisions.md [smoothing] leaves out until a process model exposes its
-transition density.
+for particles, ParticleHistory::smoothByBackwardSimulation().
+**Not read.** As given in \ref Sarkka2013 "Särkkä (2013)", §11.2, Algorithm 11.2.
 
 \anchor Golub2013
 G. H. Golub and C. F. Van Loan. *Matrix Computations*. Fourth edition, Johns Hopkins University

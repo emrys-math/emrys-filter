@@ -113,6 +113,7 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Filters/update_outcomes.cpp
     Filters/large_fixed.cpp
     Filters/selected_filters.cpp
+    Smoothers/gaussian_smoothers.cpp
     Smoothers/smoothing.cpp
     Smoothers/mixture_smoothing.cpp
   )

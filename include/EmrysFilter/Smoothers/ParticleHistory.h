@@ -2,13 +2,14 @@
 
 /** \file
  * ParticleHistory, the record of a particle filter's particles and their genealogy, smoothed by
- * ancestor tracing (decisions.md [smoothing]). The filter is unchanged: the history records its
- * state. Read ParticleFilter.h first, and CategoricalHistory.h next.
+ * ancestor tracing or by backward simulation (decisions.md [smoothing]). The filter is unchanged:
+ * the history records its state. Read ParticleFilter.h first, and CategoricalHistory.h next.
  */
 
 #include <cstddef>
 #include <list>
 #include <optional>
+#include <random>
 #include <span>
 #include <utility>
 
@@ -16,6 +17,8 @@
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Resampling.h>
+#include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Smoothers/Lag.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -63,7 +66,8 @@ namespace Emrys
  * resample. Each resample keeps only some lineages, so going back the traced paths pass through
  * fewer and fewer distinct particles and the smoothed sets lose their spread: it is a fixed-lag
  * smoother, for a lag short enough that the paths have not yet collapsed. Backward simulation,
- * which does not degenerate, needs the transition density and is not yet provided [smoothing].
+ * smoothByBackwardSimulation(), does not degenerate so, at the cost of the transition density,
+ * which the caller gives, at every particle of every step for each trajectory drawn.
  *
  * As with GaussianHistory, a Lag keeps the newest steps and reuses the oldest step's node once
  * full, copying the particles into its storage, so at a steady particle count fixed-lag smoothing
@@ -180,6 +184,7 @@ public:
         : m_steps(StepAllocator(allocator))
         , m_lineage(IndexAllocator(allocator))
         , m_traced(internal::bufferOf<Scalar>(allocator))
+        , m_uniforms(internal::bufferOf<Scalar>(allocator))
     {}
 
     /** An empty history that keeps the newest \a lag steps, with storage from \a allocator. */
@@ -187,6 +192,7 @@ public:
         : m_steps(StepAllocator(allocator))
         , m_lineage(IndexAllocator(allocator))
         , m_traced(internal::bufferOf<Scalar>(allocator))
+        , m_uniforms(internal::bufferOf<Scalar>(allocator))
         , m_lag{lag.steps}
     {
         EMRYS_FILTER_ASSERT(lag.steps > 0 && "a fixed-lag history keeps at least one step");
@@ -202,6 +208,7 @@ public:
         : m_steps(other.m_steps, StepAllocator(allocator))
         , m_lineage(IndexAllocator(allocator))
         , m_traced(internal::bufferOf<Scalar>(allocator))
+        , m_uniforms(internal::bufferOf<Scalar>(allocator))
         , m_lag{other.m_lag}
         , m_resampleCount{other.m_resampleCount}
     {}
@@ -216,6 +223,7 @@ public:
         : m_steps(std::move(other.m_steps), StepAllocator(allocator))
         , m_lineage(IndexAllocator(allocator))
         , m_traced(internal::bufferOf<Scalar>(allocator))
+        , m_uniforms(internal::bufferOf<Scalar>(allocator))
         , m_lag{other.m_lag}
         , m_resampleCount{other.m_resampleCount}
     {}
@@ -374,6 +382,101 @@ public:
         }
     }
 
+    /** Fills every step's smoothed set with \a draws trajectories drawn by backward simulation,
+     * from the newest step back, given \a latest, the filter's particles after the newest step, and
+     * \a logTransition, called as <tt>logTransition(from, to)</tt> with two states, which returns
+     * \f$ \log p(x_{k+1} = to \mid x_k = from) \f$ up to a constant the same at every call.
+     *
+     * Each trajectory starts at a particle of \a latest drawn by its weight, and at each step back
+     * moves to a particle \f$ i \f$ of the step drawn with probability proportional to
+     * \f$ w_k^{(i)} \, p(\tilde x_{k+1} \mid x_k^{(i)}) \f$, its filtering weight times the
+     * transition density to the state drawn after it: the backward-simulation particle smoother of
+     * \ref Godsill2004 "Godsill, Doucet, and West (2004)", as given in
+     * \ref Sarkka2013 "Särkkä (2013)", Algorithm 11.2. Particle \a s of each step's smoothed set is
+     * trajectory \a s's state there, with equal weights, so read across the steps a particle is a
+     * draw from the smoothing distribution of the whole trajectory. Unlike ancestor tracing it does
+     * not follow the resamples, and draws far back from as many distinct particles as the filter
+     * kept there; it costs \f$ O(S N L) \f$ transition densities for \f$ S \f$ draws of
+     * \f$ N \f$ particles over \f$ L \f$ steps. The departure is the draw itself: each is two
+     * passes over the step's particles, the log-sum of the weights and then the walk to the drawn
+     * one, so a trajectory needs no scratch of the particle count, at the cost of evaluating every
+     * density twice. A step at which no particle reaches the state drawn after it, every weight
+     * zero, violates the precondition; with assertions off it draws its last particle.
+     *
+     * The uniform draws come from \a rng before any trajectory is drawn, \a draws per step and
+     * one more for the start. The smoothed sets store no bandwidth, as smooth()'s don't. The recorded
+     * particles' genealogy is not used, so the record may hold resamples of any kind.
+     */
+    template <std::uniform_random_bit_generator G, typename LogTransition>
+    void
+    smoothByBackwardSimulation(
+        G & rng,
+        ParticleSetType const & latest,
+        Index draws,
+        LogTransition const & logTransition
+    )
+    {
+        smoothByBackwardSimulation(execution::sequential, rng, latest, draws, logTransition);
+    }
+
+    /** smoothByBackwardSimulation() under \a policy: at each step, the trajectories' draws are a
+     * for-each over the trajectories and the gather one over the drawn states (see \ref Execution),
+     * so the smoothed sets are Sequential's exactly. \a logTransition is called from the policy's
+     * threads at once.
+     */
+    template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename LogTransition>
+    void
+    smoothByBackwardSimulation(
+        P && policy,
+        G & rng,
+        ParticleSetType const & latest,
+        Index draws,
+        LogTransition const & logTransition
+    )
+    {
+        EMRYS_FILTER_ASSERT(draws > 0 && "backward simulation draws at least one trajectory");
+        EMRYS_FILTER_ASSERT(latest.size() > 0 && "the latest particles must not be empty");
+        if (empty())
+        {
+            return;
+        }
+        std::size_t const perStep = std::size_t(draws);
+        m_uniforms.resize(perStep * (std::size_t(size()) + 1));
+        for (Scalar_ & u : m_uniforms)
+        {
+            u = internal::uniform01<Scalar_>(rng);
+        }
+        m_lineage.resize(perStep);
+        auto const latestWeights = latest.logWeights();
+        internal::forEachIndex(policy, draws, [&](Index s) {
+            m_lineage[std::size_t(s)] = drawIndex(latest.size(), m_uniforms[std::size_t(s)], [&](Index i) {
+                return Scalar_(latestWeights(i));
+            });
+        });
+        ParticleSetType const * next = &latest;
+        std::size_t offset = perStep;
+        for (auto step = m_steps.rbegin(); step != m_steps.rend(); ++step)
+        {
+            auto const states = step->particles.states();
+            auto const logWeights = step->particles.logWeights();
+            auto const targets = next->states();
+            Index const count = step->particles.size();
+            internal::forEachIndex(policy, draws, [&](Index s) {
+                auto const target = targets.col(m_lineage[std::size_t(s)]);
+                m_lineage[std::size_t(s)] = drawIndex(count, m_uniforms[offset + std::size_t(s)], [&](Index i) {
+                    return Scalar_(logWeights(i) + logTransition(states.col(i), target));
+                });
+            });
+            m_traced.resize(std::size_t(states.rows() * draws));
+            auto traced = SampleSetMap<Space_, Scalar_>{m_traced.data(), states.rows(), draws};
+            internal::gather(policy, std::span<Index const>{m_lineage}, states, traced);
+            step->smoothed.assign(traced);
+            step->smoothed.clearBandwidth();
+            next = &step->particles;
+            offset += perStep;
+        }
+    }
+
     /** Drops every step, keeping the lag. */
     void
     clear()
@@ -382,6 +485,37 @@ public:
     }
 
 private:
+
+    /** \returns an index in [0, \a count) drawn with probability proportional to
+     * \f$ e^{\ell(i)} \f$, with \f$ \ell \f$ given by \a logWeightOf, at the uniform position
+     * \a u: the log-sum in one pass, then the walk of the cumulative weights to \a u in another.
+     * With every weight zero it asserts, and draws the last index with assertions off.
+     */
+    template <typename LogWeightOf>
+    [[nodiscard]] static Index
+    drawIndex(Index count, Scalar_ u, LogWeightOf const & logWeightOf)
+    {
+        auto sum = LogSumExp<Scalar_>{};
+        for (Index i = 0; i < count; ++i)
+        {
+            sum.add(logWeightOf(i));
+        }
+        Scalar_ const total = sum.value();
+        EMRYS_FILTER_ASSERT(
+            total > -Eigen::NumTraits<Scalar_>::infinity()
+            && "no particle of a step reaches the state drawn after it: every weight is zero"
+        );
+        Scalar_ cumulative = 0;
+        for (Index i = 0; i + 1 < count; ++i)
+        {
+            cumulative += Eigen::numext::exp(Scalar_(logWeightOf(i) - total));
+            if (u < cumulative)
+            {
+                return i;
+            }
+        }
+        return count - 1;
+    }
 
     /** \returns whether \a particles were resampled since the newest step was recorded, which
      * may have happened at most once
@@ -396,11 +530,12 @@ private:
         return resamples == 1;
     }
 
-    ListType m_steps;                               ///< the steps, oldest first
-    IndexBuffer m_lineage;                          ///< each latest particle's index at the step being traced
-    internal::Buffer<Scalar, Allocator_> m_traced;  ///< the traced states of the step being smoothed
-    Index m_lag = 0;                                ///< the most steps kept, or zero to keep every step
-    Index m_resampleCount = 0;                      ///< the resampleCount() of the newest step's particles
+    ListType m_steps;                                 ///< the steps, oldest first
+    IndexBuffer m_lineage;                            ///< each latest particle's index at the step being traced
+    internal::Buffer<Scalar, Allocator_> m_traced;    ///< the traced states of the step being smoothed
+    internal::Buffer<Scalar, Allocator_> m_uniforms;  ///< backward simulation's uniform draws, a set per step
+    Index m_lag = 0;                                  ///< the most steps kept, or zero to keep every step
+    Index m_resampleCount = 0;                        ///< the resampleCount() of the newest step's particles
 };
 
 }  // namespace Emrys

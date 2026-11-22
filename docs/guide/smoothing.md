@@ -765,14 +765,15 @@ steps, and the steps run in sequence.
 | `AmmFilter` | `HybridGaussianHistory`, inherited | exact: per-mode Gaussians and the constant mode probabilities (§6) |
 | `MixtureFilter` of Gaussians | `GaussianMixtureHistory` | §7 |
 | `MixtureFilter` of hybrids, square-root Gaussians, or other components | none | `requires isGaussian` (Q6, Q10) |
-| `ParticleFilter` | `ParticleHistory` | ancestor tracing only; backward simulation deferred |
+| `ParticleFilter` | `ParticleHistory` | ancestor tracing, or backward simulation with the caller's transition density |
 | `RbParticleFilter`, `RbPointMassFilter`, `PointMassFilter` | none | deferred ([smoothing]; Q7) |
 | `HiddenMarkovFilter` | `CategoricalHistory`, `mostProbableSequence()` | §9 |
 
-Two-filter smoothers, iterated smoothers that relinearize about the smoothed estimates, and
-smoothers for the continuous-time models between measurement times are not in the library.
-[smoothing] records the choice of the RTS form; the others would be new algorithms, so they wait
-past the 0.1 algorithm freeze.
+Since roadmap 14b a `GaussianHistory` also smooths by two filters (`smoothByTwoFilters()`, an
+`InfoFilter` run backward through `backwardInfoStep()`) and by iteration (`smoothIterated()`,
+which reruns the caller's forward pass about the smoothed estimates), and `FixedPointSmoother`
+refines one past state with no history. Smoothers for the continuous-time models between
+measurement times are not in the library.
 
 Nor is there a consider smoother. A Kalman filter whose updates considered a block
 [consider-states] is smoothed by `GaussianHistory` as any other, since the history records the

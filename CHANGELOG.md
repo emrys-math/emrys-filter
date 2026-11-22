@@ -144,6 +144,18 @@ instead.
   `decltype(filter)::RecursionType::UpdateType<M>`.
 - `ParticleGaussianParams::forEachParticle(policy, f)`, which calls `f` on each particle as a
   `ParticleSet`'s `forEach()` does, to move the particles in place and keep their Gaussians.
+- More smoothers of the Kalman and particle families (`Smoothers/`). `FixedPointSmoother{state}`
+  refines the estimate of one past state at each `push(filter.predictJoint(dt))`, and
+  `smoothed(filter.state())` gives it, equal to the fixed-interval smoother's over the steps so
+  far. `GaussianHistory::smoothByTwoFilters(latest, backward, fold)` smooths by two filters: an
+  `InfoFilter` run backward, updated by `fold(backward, k)` with the measurements at each step and
+  carried through each recorded joint by `backwardInfoStep()`, combined with the forward filtered
+  estimates. `smoothIterated(history, latest, pass)` runs the caller's forward pass again,
+  linearized about the smoothed estimates through `about(k)`, until they stop moving: the iterated
+  extended Kalman smoother under Linearized and the iterated posterior linearization smoother
+  under a sigma-point method. `ParticleHistory::smoothByBackwardSimulation(rng, latest, draws,
+  logTransition)` draws trajectories by backward simulation with the transition log-density the
+  caller gives, and takes an execution policy.
 - An update takes a sigma-point method spread by axes that can fail, such as
   `spread(cubature(), roots::cholesky())`, and returns `GaussianError::NotPositiveDefinite` when
   the axes cannot take the root of the blocks the measurement reads; it was a compile error. A

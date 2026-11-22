@@ -4,16 +4,20 @@
  * Smoothing the Kalman family (decisions.md [smoothing]): smoothStep(), the Rauch-Tung-Striebel
  * backward step in the tangent space; and GaussianHistory, the record of a Kalman filter's forward
  * pass that a caller keeps, whose smooth() runs the backward pass over it, fixed-interval or
- * fixed-lag. The filter is unchanged but for predictJoint() (see PredictedJoint in
- * ProcessModel.h). The other histories follow its shape. Read KalmanFilter.h first, and
- * HybridGaussianHistory.h next; the design review is docs/guide/smoothing.md.
+ * fixed-lag, by Rauch-Tung-Striebel or, with backwardInfoStep(), by two filters. The filter is
+ * unchanged but for predictJoint() (see PredictedJoint in ProcessModel.h). The other histories
+ * follow its shape. Read KalmanFilter.h first, and HybridGaussianHistory.h next; the design review
+ * is docs/guide/smoothing.md.
  */
 
+#include <expected>
 #include <list>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 #include <Eigen/Cholesky>
+#include <Eigen/LU>
 
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
@@ -21,6 +25,8 @@
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/GaussianForm.h>
+#include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Smoothers/Lag.h>
 #include <EmrysFilter/Spaces/Reset.h>
@@ -130,6 +136,66 @@ template <typename Space_, typename Scalar_>
 smoothStep(PredictedJoint<Space_, Scalar_> const & joint, GaussianParams<Space_, Scalar_> const & smoothedNext)
 {
     return smoothStep(joint, internal::rtsGain(joint), smoothedNext);
+}
+
+/** \ingroup Smoothers
+ * \returns the information about the state at the start of \a joint's step that \a next holds
+ * about the state at its end: the prediction step of the backward information filter of a
+ * two-filter smoother, about the joint's filtered mean.
+ *
+ * \a next is information from the measurements after the step, \f$ p(z_{k+1:N} \mid x_{k+1}) \f$ up
+ * to a constant, possibly none at all. The step is the joint's statistical linearization,
+ * \f$ x_{k+1} \boxminus \hat x_{k+1 \mid k} = A (x_k \boxminus \hat x_{k \mid k}) + e \f$ with
+ * \f$ A = C_k^T P_{k \mid k}^{-1} \f$ and \f$ e \sim N(0, Q) \f$, \f$ Q = P_{k+1 \mid k} - A C_k \f$,
+ * which on an affine model is its transition and process noise. With \a next about the predicted
+ * mean, precision \f$ \Lambda \f$ and information vector \f$ \eta \f$, integrating out \f$ e \f$ gives
+ *
+ * \f[ \Lambda_k = A^T (I + \Lambda Q)^{-1} \Lambda A, \qquad \eta_k = A^T (I + \Lambda Q)^{-1} \eta, \f]
+ *
+ * the backward recursion of \ref Fraser1969 "Fraser and Potter (1969)", whose information form
+ * avoids the backward covariance that is infinite before the first measurement, as given in
+ * \ref Sarkka2013 "Särkkä (2013)", §8.3, eqs. (8.18) and (8.20), for a linear step.
+ * \f$ I + \Lambda Q \f$ is invertible whenever both are positive semidefinite, so a singular process
+ * noise and a backward filter with no information need no inverse of either. The departures: the step is the forward
+ * pass's linearization, taken from the joint, rather than the model's, so any prediction method
+ * serves; and \f$ P_{k \mid k} \f$ must be positive definite, since \f$ A \f$ is solved with it.
+ *
+ * \sa GaussianHistory::smoothByTwoFilters(), InfoFilter, \ref Smoothers
+ */
+template <typename Space_, typename Scalar_>
+[[nodiscard]] InfoGaussianParams<Space_, Scalar_>
+backwardInfoStep(PredictedJoint<Space_, Scalar_> const & joint, InfoGaussianParams<Space_, Scalar_> next)
+{
+    using MatrixType = typename GaussianParams<Space_, Scalar_>::MatrixType;
+    using DifferenceVectorType = typename GaussianParams<Space_, Scalar_>::DifferenceVectorType;
+    EMRYS_FILTER_ASSERT(
+        joint.cross.rows() == joint.filtered.differenceDimension()
+        && joint.cross.cols() == joint.predicted.differenceDimension()
+        && "the joint's cross-covariance has the wrong shape"
+    );
+    EMRYS_FILTER_ASSERT(
+        next.differenceDimension() == joint.predicted.differenceDimension()
+        && "the backward information must be over the space the joint predicted"
+    );
+    next.setReference(joint.predicted.mean());
+    MatrixType const filteredCov = joint.filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
+    MatrixType const predictedCov = joint.predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
+    // A^T = P_{k|k}^{-1} C_k, and the noise the linearization leaves, P_{k+1|k} - C_k^T A^T.
+    MatrixType const transitionTransposed = Eigen::LDLT<MatrixType>{filteredCov}.solve(joint.cross);
+    MatrixType noise = predictedCov - internal::multiply(joint.cross.transpose(), transitionTransposed);
+    noise = (Scalar_(0.5) * (noise + noise.transpose())).eval();
+    MatrixType const precision = next.infoMatrix().template selfadjointView<Eigen::Lower>();
+    MatrixType widened = internal::multiply(precision, noise);
+    widened.diagonal().array() += Scalar_(1);
+    auto const lu = Eigen::PartialPivLU<MatrixType>{widened};
+    MatrixType marginal = lu.solve(precision);
+    marginal = (Scalar_(0.5) * (marginal + marginal.transpose())).eval();
+    DifferenceVectorType const vector = lu.solve(next.infoVector());
+    MatrixType info =
+        internal::multiply(internal::multiply(transitionTransposed, marginal), transitionTransposed.transpose());
+    info = (Scalar_(0.5) * (info + info.transpose())).eval();
+    DifferenceVectorType infoVector = internal::multiply(transitionTransposed, vector);
+    return {joint.filtered.space(), joint.filtered.mean(), std::move(info), std::move(infoVector)};
 }
 
 /** \ingroup Smoothers
@@ -349,6 +415,97 @@ public:
             step->smoothed = smoothStep(step->joint, step->gain, *next);
             next = &step->smoothed;
         }
+    }
+
+    /** Fills every step's smoothed %Gaussian by the two-filter smoother of
+     * \ref Fraser1969 "Fraser and Potter (1969)": the filtered %Gaussian of each step combined with
+     * the information a backward information filter gathered from the measurements after it.
+     *
+     * \a backward is an InfoFilter, or another filter whose state() is an InfoGaussianParams, which
+     * gives the backward filter its updates; its state is replaced first by no information about
+     * \a latest's mean, the filter's state after the newest step. \a fold, called as
+     * <tt>fold(backward, k)</tt>, updates it with the measurements taken at step \a k's time, the
+     * steps counted from 0 at front() and \a k equal to size() for \a latest's: from size() down to
+     * 1, between backward steps. Between them, backwardInfoStep() carries the information to the
+     * start of each step, where it is multiplied with the step's filtered %Gaussian (multiply()):
+     * \f$ p(x_k \mid z_{1:N}) \propto p(x_k \mid z_{1:k}) \, p(z_{k+1:N} \mid x_k) \f$.
+     *
+     * \code
+     * auto backward = InfoFilter{model, InfoGaussianParams<State>{}};
+     * auto const smoothed = history.smoothByTwoFilters(filter.state(), backward, [&](auto & b, Eigen::Index k) {
+     *     return b.update(fix(z[k]));
+     * });
+     * \endcode
+     *
+     * On an affine model with every measurement folded in, the estimates are smooth()'s to rounding.
+     * The backward filter's updates are its own, linearized at its reference, the forward estimate,
+     * until it has information enough to have a mean.
+     *
+     * \returns nothing, or the first GaussianError: of \a fold, where it returns a \c std::expected,
+     *          or GaussianError::Singular where a step's filtered covariance or the combination
+     *          has no inverse, leaving the steps before it as they were
+     */
+    template <typename Backward, typename Fold>
+        requires std::is_same_v<
+            std::remove_cvref_t<decltype(std::declval<Backward &>().state())>,
+            InfoGaussianParams<Space_, Scalar_>>
+    [[nodiscard]] std::expected<void, GaussianError>
+    smoothByTwoFilters(GaussianType const & latest, Backward & backward, Fold && fold)
+    {
+        using InfoType = InfoGaussianParams<Space_, Scalar_>;
+        Index const n = latest.differenceDimension();
+        backward.state() = InfoType{
+            latest.space(),
+            latest.mean(),
+            GaussianType::MatrixType::Zero(n, n),
+            GaussianType::DifferenceVectorType::Zero(n)
+        };
+        auto const take = [&](Index k) -> std::expected<void, GaussianError> {
+            using Outcome = decltype(fold(backward, k));
+            if constexpr (std::is_void_v<Outcome>)
+            {
+                fold(backward, k);
+            }
+            else
+            {
+                auto outcome = fold(backward, k);
+                if (!outcome)
+                {
+                    return std::unexpected{GaussianError(outcome.error())};
+                }
+            }
+            return {};
+        };
+        Index k = size();
+        if (auto const taken = take(k); !taken)
+        {
+            return taken;
+        }
+        for (auto step = m_steps.rbegin(); step != m_steps.rend(); ++step)
+        {
+            backward.state() = backwardInfoStep(step->joint, std::as_const(backward.state()));
+            std::expected<InfoType, GaussianError> const forward = toInfo(step->joint.filtered);
+            if (!forward)
+            {
+                return std::unexpected{forward.error()};
+            }
+            std::expected<GaussianType, GaussianError> smoothed =
+                toGaussian(multiply(*forward, std::as_const(backward.state())));
+            if (!smoothed)
+            {
+                return std::unexpected{smoothed.error()};
+            }
+            step->smoothed = *std::move(smoothed);
+            --k;
+            if (k > 0)
+            {
+                if (auto const taken = take(k); !taken)
+                {
+                    return taken;
+                }
+            }
+        }
+        return {};
     }
 
     /** Drops every step, keeping the lag. */

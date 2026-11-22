@@ -1,6 +1,6 @@
 // Every overload that takes an execution policy, run under std::execution::par (and par_unseq)
 // against the same call under Sequential: ParticleSet, the resamplers, KernelDensity,
-// GaussianMixtureParams, the upkeep actions and triggers, ParticleFilter, ParticleHistory and
+// GaussianMixtureParams, the upkeep actions and triggers, ParticleFilter, ParticleHistory (both smoothers) and
 // GaussianMixtureHistory (step 14, [smoothing]), the Rao-Blackwellized particle and point-mass filters,
 // GaussianMixtureFilter and its predictJoint(), fitMixture(), and the Monte Carlo divergences, over
 // the headers they live in, and the particle filter under policies of the user's own. Roadmap step
@@ -514,6 +514,38 @@ TEST(Parallel, ParticleHistoryMatchesSequential)
     auto expected = sequential.begin();
     for (auto const & step : parallel)
     {
+        expectSame(step.smoothed.states(), expected->smoothed.states());
+        expectSame(step.smoothed.logWeights(), expected->smoothed.logWeights());
+        ++expected;
+    }
+}
+
+// Backward simulation over a ParticleHistory draws its uniforms before the loops, and each step's
+// draws are a for-each over the trajectories, so under par the smoothed sets are Sequential's
+// exactly. The transition density is a Gaussian random walk's, by hand.
+TEST(Parallel, BackwardSimulationMatchesSequential)
+{
+    ParticleSet<State> set = makeParticles(manyParticles, 37);
+    auto sequential = Emrys::ParticleHistory<State>{};
+    auto rng = std::mt19937_64{41};
+    for (int k = 0; k < 4; ++k)
+    {
+        sequential.push(set);
+        set.setStates((set.states().array() + 0.25).matrix());
+        set.setLogWeights(makeParticles(manyParticles, 43 + unsigned(k)).logWeights());
+    }
+    auto parallel = Emrys::ParticleHistory<State>{sequential};
+    auto const walk = [](auto const & from, auto const & to) {
+        return -0.5 * (to - from).array().square().sum() / 0.09;
+    };
+    auto first = std::mt19937_64{5};
+    auto second = std::mt19937_64{5};
+    sequential.smoothByBackwardSimulation(first, set, 300, walk);
+    parallel.smoothByBackwardSimulation(std::execution::par, second, set, 300, walk);
+    auto expected = sequential.begin();
+    for (auto const & step : parallel)
+    {
+        ASSERT_EQ(step.smoothed.size(), 300);
         expectSame(step.smoothed.states(), expected->smoothed.states());
         expectSame(step.smoothed.logWeights(), expected->smoothed.logWeights());
         ++expected;
