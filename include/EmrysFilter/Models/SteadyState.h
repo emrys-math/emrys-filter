@@ -2,8 +2,10 @@
 
 /** \file
  * steadyState(): the gain and covariances a Kalman filter converges to on a time-invariant linear model observed
- * once per step, as a SteadyState, whose gain() is the FixedGain a FixedGainFilter applies (roadmap step 17zm); and
- * steadyStateAtCompileTime(), the same computed by the compiler from the model's matrices. Read AlphaBeta.h next.
+ * once per step, as a SteadyState, whose gain() is the FixedGain a FixedGainFilter applies (roadmap step 17zm),
+ * found by the structure-preserving doubling algorithm; and steadyStateAtCompileTime(), the same computed by the
+ * compiler from the model's matrices. Read AlphaBeta.h next, whose alphaBeta() gives a ConstantVelocity block's
+ * steady-state gain in closed form.
  */
 
 #include <concepts>
@@ -15,6 +17,7 @@
 
 #include <Eigen/Cholesky>
 #include <Eigen/Core>
+#include <Eigen/LU>
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
@@ -31,29 +34,33 @@ namespace Emrys
 {
 
 /** \ingroup Models
- * Reasons steadyState() can fail to give a steady state.
+ * Reasons steadyState() and alphaBeta() can fail to give a steady state.
  */
 enum class SteadyStateError
 {
-    NotConverged,         ///< the covariance had not settled within the iterations allowed
-    NotPositiveDefinite,  ///< an innovation covariance on the way was not positive definite
+    NotConverged,         ///< the covariance had not settled within the doublings allowed, or grew without bound
+    NotPositiveDefinite,  ///< the measurement noise, or an innovation covariance, was not positive definite
 };
 
 /** \ingroup Models
- * \brief When steadyState() stops iterating.
+ * \brief When steadyState() stops doubling.
  *
  * \tparam Scalar_  the scalar of the steady state
  */
 template <RealScalar Scalar_ = double>
 struct SteadyStateOptions
 {
-    /** The largest change of an entry of the predicted covariance, and of the gain, from one cycle to the next,
-     * relative to its matrix's largest entry, at which the recursion has settled.
+    /** The largest change of an entry of the predicted covariance from one doubling to the next, relative to its
+     * largest entry, at which the recursion has settled; and the largest change one cycle of the filter may make to
+     * the result.
      */
     Scalar_ tolerance = Scalar_(1024) * std::numeric_limits<Scalar_>::epsilon();
 
-    /** The cycles after which steadyState() gives up with SteadyStateError::NotConverged. */
-    Eigen::Index maxIterations = 100'000;
+    /** The doublings after which steadyState() gives up with SteadyStateError::NotConverged. Doubling \f$ k \f$
+     * reaches cycle \f$ 2^k \f$ of the Kalman filter's recursion, so the default, 40, covers more than \f$ 10^{12} \f$
+     * cycles.
+     */
+    Eigen::Index maxDoublings = 40;
 };
 
 /** \ingroup Models
@@ -93,19 +100,19 @@ public:
 
     /** The steady state with gain \a gain, innovation covariance \a innovation with its factorization, and
      * covariances \a predictedCovariance before and \a updatedCovariance after each update, reached in
-     * \a iterations cycles.
+     * \a doublings doublings.
      */
     constexpr SteadyState(
         GainMatrix gain,
         internal::FactorizedInnovation<InnovationMatrix> innovation,
         MatrixType predictedCovariance,
         MatrixType updatedCovariance,
-        Eigen::Index iterations
+        Eigen::Index doublings
     )
         : m_gain{std::move(gain), std::move(innovation)}
         , m_predicted{std::move(predictedCovariance)}
         , m_updated{std::move(updatedCovariance)}
-        , m_iterations{iterations}
+        , m_doublings{doublings}
     {}
 
     /** \returns the gain \f$ K \f$ with the innovation covariance \f$ S \f$: what observe() takes in a method's
@@ -138,19 +145,21 @@ public:
         return m_updated;
     }
 
-    /** \returns the cycles the recursion took to settle */
+    /** \returns the doublings the recursion took to settle: \f$ P^- \f$ is the Kalman filter's prediction at cycle
+     * \f$ 2^k \f$ for \f$ k \f$ doublings
+     */
     [[nodiscard]] constexpr Eigen::Index
-    iterations() const
+    doublings() const
     {
-        return m_iterations;
+        return m_doublings;
     }
 
 private:
 
-    GainType m_gain;            ///< \f$ K \f$ and \f$ S \f$
-    MatrixType m_predicted;     ///< \f$ P^- \f$
-    MatrixType m_updated;       ///< \f$ P^+ \f$
-    Eigen::Index m_iterations;  ///< the cycles taken
+    GainType m_gain;           ///< \f$ K \f$ and \f$ S \f$
+    MatrixType m_predicted;    ///< \f$ P^- \f$
+    MatrixType m_updated;      ///< \f$ P^+ \f$
+    Eigen::Index m_doublings;  ///< the doublings taken
 };
 
 namespace internal
@@ -224,6 +233,38 @@ struct EigenSteadyStateOperations
     identityMinus(A const & a)
     {
         return A::Identity(a.rows(), a.cols()) - a;
+    }
+
+    /** \returns \f$ I + a \f$ */
+    template <typename A>
+    [[nodiscard]] static A
+    identityPlus(A const & a)
+    {
+        return A::Identity(a.rows(), a.cols()) + a;
+    }
+
+    /** \returns \f$ w^{-1} b \f$, by Eigen's LU factorization with partial pivoting */
+    template <typename W, typename B>
+    [[nodiscard]] static B
+    solve(W const & w, B const & b)
+    {
+        return Eigen::PartialPivLU<W>{w}.solve(b);
+    }
+
+    /** \returns whether every entry of \a a is finite */
+    template <typename A>
+    [[nodiscard]] static bool
+    finite(A const & a)
+    {
+        return Emrys::allFinite(a);
+    }
+
+    /** \returns the smallest entry of the diagonal of \a a, or zero for an empty one */
+    template <typename A>
+    [[nodiscard]] static typename A::Scalar
+    smallestDiagonal(A const & a)
+    {
+        return a.size() == 0 ? typename A::Scalar(0) : a.diagonal().minCoeff();
     }
 
     /** \returns the largest magnitude of an entry of \a a, or zero for an empty one */
@@ -372,6 +413,111 @@ struct CoefficientSteadyStateOperations
         return result;
     }
 
+    /** \returns \f$ I + a \f$ */
+    template <typename A>
+    [[nodiscard]] static constexpr A
+    identityPlus(A const & a)
+    {
+        A result = a;
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            result(i, i) += typename A::Scalar(1);
+        }
+        return result;
+    }
+
+    /** \returns \f$ w^{-1} b \f$, by Gaussian elimination with partial pivoting, as Eigen's PartialPivLU pivots */
+    template <typename W, typename B>
+    [[nodiscard]] static constexpr B
+    solve(W const & w, B const & b)
+    {
+        using Scalar = typename B::Scalar;
+        constexpr Eigen::Index n = W::RowsAtCompileTime;
+        constexpr Eigen::Index columns = B::ColsAtCompileTime;
+        W reduced = w;
+        B result = b;
+        for (Eigen::Index k = 0; k < n; ++k)
+        {
+            Eigen::Index pivot = k;
+            for (Eigen::Index i = k + 1; i < n; ++i)
+            {
+                pivot = magnitude(reduced(i, k)) > magnitude(reduced(pivot, k)) ? i : pivot;
+            }
+            for (Eigen::Index j = 0; j < n; ++j)
+            {
+                Scalar const held = reduced(k, j);
+                reduced(k, j) = reduced(pivot, j);
+                reduced(pivot, j) = held;
+            }
+            for (Eigen::Index j = 0; j < columns; ++j)
+            {
+                Scalar const held = result(k, j);
+                result(k, j) = result(pivot, j);
+                result(pivot, j) = held;
+            }
+            for (Eigen::Index i = k + 1; i < n; ++i)
+            {
+                Scalar const factor = reduced(i, k) / reduced(k, k);
+                for (Eigen::Index j = k; j < n; ++j)
+                {
+                    reduced(i, j) -= factor * reduced(k, j);
+                }
+                for (Eigen::Index j = 0; j < columns; ++j)
+                {
+                    result(i, j) -= factor * result(k, j);
+                }
+            }
+        }
+        for (Eigen::Index i = n - 1; i >= 0; --i)
+        {
+            for (Eigen::Index j = 0; j < columns; ++j)
+            {
+                Scalar entry = result(i, j);
+                for (Eigen::Index k = i + 1; k < n; ++k)
+                {
+                    entry -= reduced(i, k) * result(k, j);
+                }
+                result(i, j) = entry / reduced(i, i);
+            }
+        }
+        return result;
+    }
+
+    /** \returns whether every entry of \a a is finite: equal to itself, which a NaN is not, and of a magnitude no
+     * larger than the scalar's largest
+     */
+    template <typename A>
+    [[nodiscard]] static constexpr bool
+    finite(A const & a)
+    {
+        using Scalar = typename A::Scalar;
+        for (Eigen::Index i = 0; i < A::RowsAtCompileTime; ++i)
+        {
+            for (Eigen::Index j = 0; j < A::ColsAtCompileTime; ++j)
+            {
+                // NOLINTNEXTLINE(misc-redundant-expression): false only for a NaN
+                if (!(a(i, j) == a(i, j)) || magnitude(a(i, j)) > std::numeric_limits<Scalar>::max())
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** \returns the smallest entry of the diagonal of \a a, or zero for an empty one */
+    template <typename A>
+    [[nodiscard]] static constexpr typename A::Scalar
+    smallestDiagonal(A const & a)
+    {
+        auto smallest = A::RowsAtCompileTime > 0 ? a(0, 0) : typename A::Scalar(0);
+        for (Eigen::Index i = 1; i < A::RowsAtCompileTime; ++i)
+        {
+            smallest = a(i, i) < smallest ? a(i, i) : smallest;
+        }
+        return smallest;
+    }
+
     /** \returns the magnitude of \a x */
     template <typename Scalar>
     [[nodiscard]] static constexpr Scalar
@@ -491,14 +637,14 @@ struct CoefficientSteadyStateOperations
     }
 };
 
-/** The steady-state recursion, by \a Operations, one of EigenSteadyStateOperations and
+/** The steady-state recursion by doubling, by \a Operations, one of EigenSteadyStateOperations and
  * CoefficientSteadyStateOperations: \returns the \a Result, a SteadyState, of the Kalman filter with transition
  * \a f, process noise \a q, measurement matrix \a h, and measurement noise \a r, the noises given whole, found as
  * \a options says; or why there is none. steadyState() describes the recursion.
  */
 template <typename Operations, typename Result, typename Jacobian>
 [[nodiscard]] constexpr std::expected<Result, SteadyStateError>
-steadyStateRecursion(
+steadyStateDoubling(
     typename Result::MatrixType const & f,
     typename Result::MatrixType const & q,
     Jacobian const & h,
@@ -511,64 +657,110 @@ steadyStateRecursion(
     using Gain = typename Result::GainMatrix;
     using Innovation = typename Result::InnovationMatrix;
 
-    Gain const hTransposed = Operations::template transposed<Gain>(h);
-    Matrix const fTransposed = Operations::template transposed<Matrix>(f);
-    Matrix predicted = q;
-    Gain previousGain = Operations::template zeros<Gain>(h.cols(), h.rows());
-    for (Eigen::Index iteration = 1; iteration <= options.maxIterations; ++iteration)
+    auto const noiseFactorization = Operations::factorize(r);
+    if (!noiseFactorization.positiveDefinite)
     {
-        Gain const cross = Operations::template multiply<Gain>(predicted, hTransposed);
-        Innovation const innovation =
-            Operations::symmetrized(Operations::add(Operations::template multiply<Innovation>(h, cross), r));
-        auto factorization = Operations::factorize(innovation);
-        if (!factorization.positiveDefinite)
+        return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+    }
+    Gain const hTransposed = Operations::template transposed<Gain>(h);
+
+    // The doubling of the Riccati equation P = A^T P (I + G P)^{-1} A + Q, with A = F^T and G = H^T R^{-1} H.
+    Matrix a = Operations::template transposed<Matrix>(f);
+    Matrix g = Operations::symmetrized(
+        Operations::template multiply<Matrix>(Operations::divideByFactorized(hTransposed, noiseFactorization), h)
+    );
+    Matrix predicted = q;
+    Eigen::Index doubling = 0;
+    for (bool settled = false; !settled;)
+    {
+        if (doubling == options.maxDoublings)
         {
-            return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+            return Outcome{std::unexpected{SteadyStateError::NotConverged}};
         }
-        Gain const gain = Operations::divideByFactorized(cross, factorization);
-        Matrix const kept = Operations::identityMinus(Operations::template multiply<Matrix>(gain, h));
-        Matrix const keptPart = Operations::template multiply<Matrix>(
-            Operations::template multiply<Matrix>(kept, predicted),
-            Operations::template transposed<Matrix>(kept)
-        );
-        Matrix const noisePart = Operations::template multiply<Matrix>(
-            Operations::template multiply<Gain>(gain, r),
-            Operations::template transposed<Jacobian>(gain)
-        );
-        Matrix const updated = Operations::symmetrized(Operations::add(keptPart, noisePart));
+        ++doubling;
+        Matrix const w = Operations::identityPlus(Operations::template multiply<Matrix>(g, predicted));
+        Matrix const solvedA = Operations::solve(w, a);
+        Matrix const solvedG = Operations::solve(w, g);
+        Matrix const aTransposed = Operations::template transposed<Matrix>(a);
         Matrix const next = Operations::symmetrized(
             Operations::add(
-                Operations::template multiply<Matrix>(Operations::template multiply<Matrix>(f, updated), fTransposed),
-                q
+                predicted,
+                Operations::template multiply<Matrix>(
+                    Operations::template multiply<Matrix>(aTransposed, predicted),
+                    solvedA
+                )
             )
         );
-
-        bool const settled =
-            iteration > 1
-            && Operations::largestDifference(next, predicted) <= options.tolerance * Operations::largestEntry(next)
-            && Operations::largestDifference(gain, previousGain) <= options.tolerance * Operations::largestEntry(gain);
-        if (settled)
+        g = Operations::symmetrized(
+            Operations::add(
+                g,
+                Operations::template multiply<Matrix>(Operations::template multiply<Matrix>(a, solvedG), aTransposed)
+            )
+        );
+        a = Operations::template multiply<Matrix>(a, solvedA);
+        if (!Operations::finite(next) || !Operations::finite(g) || !Operations::finite(a))
         {
-            return Outcome{Result{gain, std::move(factorization), std::move(predicted), updated, iteration}};
+            return Outcome{std::unexpected{SteadyStateError::NotConverged}};
         }
-        previousGain = gain;
+        settled = Operations::largestDifference(next, predicted) <= options.tolerance * Operations::largestEntry(next);
         predicted = next;
     }
-    return Outcome{std::unexpected{SteadyStateError::NotConverged}};
+
+    // The gain, the innovation covariance, and the update of the settled prediction, in the Joseph form.
+    Gain const cross = Operations::template multiply<Gain>(predicted, hTransposed);
+    Innovation const innovation =
+        Operations::symmetrized(Operations::add(Operations::template multiply<Innovation>(h, cross), r));
+    auto factorization = Operations::factorize(innovation);
+    if (!factorization.positiveDefinite)
+    {
+        return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+    }
+    Gain const gain = Operations::divideByFactorized(cross, factorization);
+    Matrix const kept = Operations::identityMinus(Operations::template multiply<Matrix>(gain, h));
+    Matrix const keptPart = Operations::template multiply<Matrix>(
+        Operations::template multiply<Matrix>(kept, predicted),
+        Operations::template transposed<Matrix>(kept)
+    );
+    Matrix const noisePart = Operations::template multiply<Matrix>(
+        Operations::template multiply<Gain>(gain, r),
+        Operations::template transposed<Jacobian>(gain)
+    );
+    Matrix const updated = Operations::symmetrized(Operations::add(keptPart, noisePart));
+
+    // Where the measurements leave the covariance unbounded, rounding can lose its growth after enough doublings,
+    // so that the doubling stalls on a matrix that is no limit: one with a negative variance, or one that a cycle of
+    // the filter moves.
+    Matrix const cycled = Operations::symmetrized(
+        Operations::add(
+            Operations::template multiply<Matrix>(
+                Operations::template multiply<Matrix>(f, updated),
+                Operations::template transposed<Matrix>(f)
+            ),
+            q
+        )
+    );
+    bool const limit =
+        !(Operations::smallestDiagonal(predicted) < typename Result::Scalar(0))
+        && Operations::largestDifference(cycled, predicted) <= options.tolerance * Operations::largestEntry(predicted);
+    if (!limit)
+    {
+        return Outcome{std::unexpected{SteadyStateError::NotConverged}};
+    }
+    return Outcome{Result{gain, std::move(factorization), std::move(predicted), updated, doubling}};
 }
 
-/** Reached by steadyStateAtCompileTime() when the recursion has not settled within the cycles allowed. It is
+/** Reached by steadyStateAtCompileTime() when the recursion has not settled within the doublings allowed. It is
  * declared and never defined, and is not \c constexpr, so the compiler stops the evaluation at the call with a
  * diagnostic that names it.
  */
 void
 steadyStateDidNotConverge();
 
-/** Reached by steadyStateAtCompileTime() when an innovation covariance on the way is not positive definite,
- * declared and never defined as steadyStateDidNotConverge() is.
+/** Reached by steadyStateAtCompileTime() when the measurement noise, or an innovation covariance on the way, is not
+ * positive definite, declared and never defined as steadyStateDidNotConverge() is.
  */
 void
-innovationCovarianceNotPositiveDefinite();
+steadyStateNotPositiveDefinite();
 
 /** The body of steadyState(): the steady state over \a space of \a step, a FixedStepModel in \a Scalar, observed
  * by \a sensor once per step, found as \a options says.
@@ -612,7 +804,7 @@ steadyStateOf(
     Matrix const f = step.transition();
     Matrix const q = step.noise().template selfadjointView<Eigen::Lower>();
     Innovation const r = linearization.noise;
-    return steadyStateRecursion<EigenSteadyStateOperations, Result>(f, q, linearization.jacobian, r, options);
+    return steadyStateDoubling<EigenSteadyStateOperations, Result>(f, q, linearization.jacobian, r, options);
 }
 
 }  // namespace internal
@@ -620,16 +812,29 @@ steadyStateOf(
 /** \ingroup Models
  * \returns the steady state of the Kalman filter over \a space that predicts by \a model, a fixed-step process
  * model, and then updates by \a sensor, a linear measurement model, once per step: the limit of the filter's
- * covariance recursion, found by running that recursion until it settles as \a options says.
+ * covariance recursion, found by doubling that recursion until it settles as \a options says.
  *
  * With \f$ F \f$ and \f$ Q \f$ the model's transition and noise over its step, and \f$ H \f$ and \f$ R \f$ the
- * sensor's matrix and noise, each cycle is the Kalman filter's:
+ * sensor's matrix and noise, each cycle of the Kalman filter is
  * \f[ S = H P^- H^T + R, \quad K = P^- H^T S^{-1}, \quad
  *     P^+ = (I - K H) P^- (I - K H)^T + K R K^T, \quad P^- \leftarrow F P^+ F^T + Q, \f]
- * started from \f$ P^- = Q \f$, the prediction of a state known exactly, with the update in the Joseph form so that
- * rounding over many cycles keeps the covariance symmetric and positive semidefinite. The recursion has settled
- * when neither \f$ P^- \f$ nor \f$ K \f$ changes by more than the tolerance from one cycle to the next. A limit
- * satisfies the [discrete algebraic Riccati equation](https://en.wikipedia.org/wiki/Algebraic_Riccati_equation).
+ * which is the Riccati recursion \f$ P^- \leftarrow F P^- (I + C P^-)^{-1} F^T + Q \f$ with
+ * \f$ C = H^T R^{-1} H \f$. Started from \f$ P^- = Q \f$, the prediction of a state known exactly, doubling
+ * \f$ k \f$ computes the prediction at cycle \f$ 2^k \f$ directly: with \f$ A_0 = F^T \f$, \f$ G_0 = C \f$, and
+ * \f$ P_0 = Q \f$,
+ * \f[ W = I + G_k P_k, \quad A_{k+1} = A_k W^{-1} A_k, \quad G_{k+1} = G_k + A_k W^{-1} G_k A_k^T, \quad
+ *     P_{k+1} = P_k + A_k^T P_k W^{-1} A_k, \f]
+ * so a recursion that would take \f$ n \f$ cycles takes about \f$ \log_2 n \f$ doublings, and converges
+ * quadratically. The recursion has settled when \f$ P^- \f$ changes by no more than the tolerance from one doubling
+ * to the next; the gain and the innovation covariance are those of that \f$ P^- \f$, and the result's \f$ P^+ \f$ is
+ * its update in the Joseph form. A limit satisfies the
+ * [discrete algebraic Riccati equation](https://en.wikipedia.org/wiki/Algebraic_Riccati_equation), and the result
+ * is checked to be one: its variances are not negative, and one cycle of the filter from it returns it within the
+ * tolerance. Where the measurements leave the covariance unbounded, rounding can lose its growth after enough
+ * doublings, so that the doubling stalls on a matrix that is not a limit; the check refuses it.
+ *
+ * The measurement noise must be positive definite, since \f$ C \f$ is formed from its inverse; a sensor with no
+ * noise on some coordinate gives SteadyStateError::NotPositiveDefinite.
  *
  * The model must fix its transition: a fixed-step model, from fixedStep() or a FixedStepModel over \a space, that
  * is affine in everything it reads and returns its Jacobian, as the built-in models and a model given its matrix
@@ -642,14 +847,18 @@ steadyStateOf(
  * whose variance falls as one over the number of updates, and a filter that no longer corrects the block. And
  * where the measurements do not bound the covariance, as a velocity measurement leaves a position's growing
  * without limit, the recursion does not settle and the result is SteadyStateError::NotConverged, as it is where it
- * settles more slowly than the cycles allowed.
+ * settles more slowly than the doublings allowed or grows past the scalar's range.
  *
- * Each cycle is the covariance recursion of \ref Kalman1960 "Kalman (1960)" with constant matrices.
+ * Each cycle is the covariance recursion of \ref Kalman1960 "Kalman (1960)" with constant matrices. The doubling is
+ * the structure-preserving doubling algorithm of \ref Chu2004 "Chu, Fan, Lin, and Wang (2004)", as given in
+ * \ref Guo2020 "Guo, Chu, Liang, and Lin (2020)", §2, eq. (4), for the Riccati equation
+ * \f$ X = A^T X (I + G X)^{-1} A + H \f$, here with \f$ A = F^T \f$, \f$ G = C \f$, and \f$ H = Q \f$. It needs no
+ * inverse of \f$ F \f$, as the eigenvectors of the symplectic matrix of the same recursion would.
  *
  * \returns the steady state; SteadyStateError::NotConverged if the recursion has not settled in
- *          <tt>options.maxIterations</tt> cycles; or SteadyStateError::NotPositiveDefinite if an innovation
- *          covariance on the way is not positive definite, as with no measurement noise on a quantity the state
- *          knows exactly
+ *          <tt>options.maxDoublings</tt> doublings or has grown past the scalar's range; or
+ *          SteadyStateError::NotPositiveDefinite if the measurement noise, or an innovation covariance on the way,
+ *          is not positive definite
  *
  * \sa SteadyState, FixedGainFilter, alphaBeta()
  */
@@ -723,12 +932,13 @@ steadyState(Model const & model, Sensor const & sensor, SteadyStateOptions<Scala
  * seriesLog(), so the two agree to rounding.
  *
  * Where steadyState() returns an error, this fails to compile. A recursion that does not settle in
- * <tt>options.maxIterations</tt> cycles stops at internal::steadyStateDidNotConverge(), and an innovation
- * covariance that is not positive definite at internal::innovationCovarianceNotPositiveDefinite(), and the
- * compiler's diagnostic names the function. The compiler also limits the work of one evaluation, and the
- * recursion on a state of four coordinates takes more than Clang's and MSVC's default limits allow: such a
- * program compiles with <tt>-fconstexpr-steps=100000000</tt> under Clang or <tt>/constexpr:steps100000000</tt>
- * under MSVC; GCC's default is enough.
+ * <tt>options.maxDoublings</tt> doublings stops at internal::steadyStateDidNotConverge(), and a measurement noise
+ * or an innovation covariance that is not positive definite at internal::steadyStateNotPositiveDefinite(), and the
+ * compiler's diagnostic names the function. A covariance that grows past the scalar's range stops the evaluation
+ * where it overflows, which the compiler's diagnostic names instead. The compiler also limits the work of one
+ * evaluation: the doubling on a state of two coordinates fits every compiler's default, and on a state of four it
+ * takes about 1.5 million of Clang's steps, more than its default allows, so such a program compiles with
+ * <tt>-fconstexpr-steps=10000000</tt> under Clang; MSVC's and GCC's defaults are enough.
  *
  * \tparam StateSpace        the state's space, of fixed size
  * \tparam MeasurementSpace  the measurement space, of fixed size
@@ -748,7 +958,7 @@ steadyStateAtCompileTime(
 )
 {
     using Result = SteadyState<StateSpace, MeasurementSpace, Scalar>;
-    auto const outcome = internal::steadyStateRecursion<internal::CoefficientSteadyStateOperations, Result>(
+    auto const outcome = internal::steadyStateDoubling<internal::CoefficientSteadyStateOperations, Result>(
         transition,
         processNoise,
         measurementMatrix,
@@ -763,7 +973,7 @@ steadyStateAtCompileTime(
         }
         else
         {
-            internal::innovationCovarianceNotPositiveDefinite();
+            internal::steadyStateNotPositiveDefinite();
         }
     }
     return *outcome;

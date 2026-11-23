@@ -2493,10 +2493,10 @@ makeLinearFix(auto noise)
 #if defined(STEADY_STATE_CONSTANT_NOT_CONVERGED)  // constant: SteadyState.h: steadyStateDidNotConverge
 constexpr Eigen::Matrix2d identity{{1.0, 0.0}, {0.0, 1.0}};
 constexpr auto steady =
-    Emrys::steadyStateAtCompileTime<Position, Position>(identity, identity, identity, identity, {.maxIterations = 1});
+    Emrys::steadyStateAtCompileTime<Position, Position>(identity, identity, identity, identity, {.maxDoublings = 1});
 #endif
 
-#if defined(STEADY_STATE_CONSTANT_INDEFINITE)  // constant: SteadyState.h: innovationCovarianceNotPositiveDefinite
+#if defined(STEADY_STATE_CONSTANT_INDEFINITE)  // constant: SteadyState.h: steadyStateNotPositiveDefinite
 constexpr Eigen::Matrix2d identity{{1.0, 0.0}, {0.0, 1.0}};
 constexpr Eigen::Matrix2d none{{0.0, 0.0}, {0.0, 0.0}};
 constexpr auto steady = Emrys::steadyStateAtCompileTime<Position, Position>(identity, none, identity, none);

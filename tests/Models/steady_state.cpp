@@ -120,7 +120,63 @@ TEST(SteadyState, EqualsTheScalarRiccatiSolution)
     EXPECT_NEAR(steady->gain().gain()(0, 0), p / (p + r), 1e-12);
     EXPECT_NEAR(steady->innovationCovariance()(0, 0), p + r, 1e-12);
     EXPECT_NEAR(steady->updatedCovariance()(0, 0), p * r / (p + r), 1e-12);
-    EXPECT_GT(steady->iterations(), 1);
+    EXPECT_GE(steady->doublings(), 1);
+}
+
+// Doubling k computes the Kalman filter's prediction at cycle 2^k of the recursion started from P = Q, against a
+// plain-Eigen Riccati recursion: the first doubling, which a tolerance no change exceeds returns, is cycle 2, and
+// the doubling that settles, after a handful where the recursion takes tens of cycles, is cycle 2^k.
+TEST(SteadyState, DoublingComputesThePredictionAtCycleTwoToTheK)
+{
+    using Result = Emrys::SteadyState<State, Linear<2>>;
+    using Expressions = Emrys::internal::EigenSteadyStateOperations;
+    Eigen::Matrix4d const f = constantVelocityTransition;
+    Eigen::Matrix4d const q = constantVelocityNoise;
+    Eigen::Matrix<double, 2, 4> const h = radarMatrix;
+    Eigen::Matrix2d const r = constantRadarNoise;
+
+    // P^-_{n+1} = F (P^-_n - K H P^-_n) F^T + Q, K = P^-_n H^T (H P^-_n H^T + R)^{-1}, from P^-_1 = Q.
+    auto const predictionAtCycle = [&](int cycles) {
+        Eigen::Matrix4d predicted = q;
+        for (int cycle = 1; cycle < cycles; ++cycle)
+        {
+            Eigen::Matrix<double, 4, 2> const gain =
+                predicted * h.transpose() * (h * predicted * h.transpose() + r).inverse();
+            predicted = f * (predicted - gain * h * predicted) * f.transpose() + q;
+        }
+        return predicted;
+    };
+
+    auto const first = Emrys::SteadyStateOptions<>{.tolerance = 1e300};
+    auto const atFirst = Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, h, r, first);
+    ASSERT_TRUE(atFirst.has_value());
+    EXPECT_EQ(atFirst->doublings(), 1);
+    expectNear(atFirst->predictedCovariance(), predictionAtCycle(2), 1e-12);
+
+    auto const settled = Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, h, r, {});
+    ASSERT_TRUE(settled.has_value());
+    EXPECT_LE(settled->doublings(), 8);
+    expectNear(settled->predictedCovariance(), predictionAtCycle(1 << settled->doublings()), 1e-12);
+
+    auto const never = Emrys::SteadyStateOptions<>{.tolerance = -1.0, .maxDoublings = 3};
+    auto const stopped = Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, h, r, never);
+    ASSERT_FALSE(stopped.has_value());
+    EXPECT_EQ(stopped.error(), SteadyStateError::NotConverged);
+}
+
+// The doubling forms H^T R^{-1} H, so a sensor with no noise on a coordinate is refused even where the predicted
+// covariance would make the innovation covariance positive definite.
+TEST(SteadyState, RefusesMeasurementNoiseThatIsNotPositiveDefinite)
+{
+    auto const motion = Emrys::fixedStep(ConstantVelocity<Position, Velocity>{0.4}, timeStep);
+    auto const exact = Emrys::measurementModel(
+        Eigen::Matrix2d::Identity(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(Eigen::Matrix2d{{1.0, 0.0}, {0.0, 0.0}})
+    );
+    auto const steady = Emrys::steadyState<State>(motion, exact);
+    ASSERT_FALSE(steady.has_value());
+    EXPECT_EQ(steady.error(), SteadyStateError::NotPositiveDefinite);
 }
 
 // A KalmanFilter on the built-in constant-velocity model with a correlated position fix, run for 2000 steps from a
@@ -194,7 +250,7 @@ TEST(SteadyState, InFloat)
 // coefficients and one in Eigen's expressions. The static_asserts show that the result is a constant.
 TEST(SteadyState, AtCompileTimeEqualsAtRunTime)
 {
-    static_assert(steadyAtCompileTime.iterations() > 1);
+    static_assert(steadyAtCompileTime.doublings() > 1);
     static_assert(steadyAtCompileTime.gain().factorized());
 
     auto const motion = Emrys::fixedStep(ConstantVelocity<Position, Velocity>{spectralDensity}, timeStep);
@@ -206,7 +262,7 @@ TEST(SteadyState, AtCompileTimeEqualsAtRunTime)
     auto const atRunTime = Emrys::steadyState<State>(motion, radar);
     ASSERT_TRUE(atRunTime.has_value());
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(steadyAtCompileTime)>, decltype(atRunTime)::value_type>);
-    EXPECT_EQ(steadyAtCompileTime.iterations(), atRunTime->iterations());
+    EXPECT_EQ(steadyAtCompileTime.doublings(), atRunTime->doublings());
     expectNear(steadyAtCompileTime.gain().gain(), atRunTime->gain().gain(), 1e-12);
     expectNear(steadyAtCompileTime.innovationCovariance(), atRunTime->innovationCovariance(), 1e-12);
     expectNear(steadyAtCompileTime.predictedCovariance(), atRunTime->predictedCovariance(), 1e-12);
@@ -261,31 +317,43 @@ TEST(SteadyState, CoefficientOperationsAgreeWithEigensAtRunTime)
     Eigen::Matrix2d const r = constantRadarNoise;
     auto const options = Emrys::SteadyStateOptions<>{};
 
-    auto const byCoefficients = Emrys::internal::steadyStateRecursion<Coefficients, Result>(f, q, h, r, options);
-    auto const byExpressions = Emrys::internal::steadyStateRecursion<Expressions, Result>(f, q, h, r, options);
+    auto const byCoefficients = Emrys::internal::steadyStateDoubling<Coefficients, Result>(f, q, h, r, options);
+    auto const byExpressions = Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, h, r, options);
     ASSERT_TRUE(byCoefficients.has_value());
     ASSERT_TRUE(byExpressions.has_value());
-    EXPECT_EQ(byCoefficients->iterations(), byExpressions->iterations());
+    EXPECT_EQ(byCoefficients->doublings(), byExpressions->doublings());
     expectNear(byCoefficients->gain().gain(), byExpressions->gain().gain(), 1e-12);
     expectNear(byCoefficients->predictedCovariance(), byExpressions->predictedCovariance(), 1e-12);
     expectNear(byCoefficients->updatedCovariance(), byExpressions->updatedCovariance(), 1e-12);
 
     Eigen::Matrix<double, 2, 4> const doppler{{0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
-    auto const few = Emrys::SteadyStateOptions<>{.maxIterations = 500};
-    auto const unbounded = Emrys::internal::steadyStateRecursion<Coefficients, Result>(f, q, doppler, r, few);
+    auto const few = Emrys::SteadyStateOptions<>{.maxDoublings = 9};
+    auto const unbounded = Emrys::internal::steadyStateDoubling<Coefficients, Result>(f, q, doppler, r, few);
     auto const unboundedByExpressions =
-        Emrys::internal::steadyStateRecursion<Expressions, Result>(f, q, doppler, r, few);
+        Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, doppler, r, few);
     ASSERT_FALSE(unbounded.has_value());
     ASSERT_FALSE(unboundedByExpressions.has_value());
     EXPECT_EQ(unbounded.error(), SteadyStateError::NotConverged);
     EXPECT_EQ(unboundedByExpressions.error(), SteadyStateError::NotConverged);
 
+    // Allowed 1000 doublings, the position's variance, which grows as the cube of the cycles, would pass double's
+    // range at about doubling 340; before that, rounding loses its growth and the doubling stalls on a matrix with
+    // negative variances, about doubling 60, which neither takes for a limit.
+    auto const many = Emrys::SteadyStateOptions<>{.maxDoublings = 1000};
+    auto const overflowed = Emrys::internal::steadyStateDoubling<Coefficients, Result>(f, q, doppler, r, many);
+    auto const overflowedByExpressions =
+        Emrys::internal::steadyStateDoubling<Expressions, Result>(f, q, doppler, r, many);
+    ASSERT_FALSE(overflowed.has_value());
+    ASSERT_FALSE(overflowedByExpressions.has_value());
+    EXPECT_EQ(overflowed.error(), SteadyStateError::NotConverged);
+    EXPECT_EQ(overflowedByExpressions.error(), SteadyStateError::NotConverged);
+
     Eigen::Matrix4d const noProcessNoise = Eigen::Matrix4d::Zero();
     Eigen::Matrix2d const noMeasurementNoise = Eigen::Matrix2d::Zero();
     auto const singular =
-        Emrys::internal::steadyStateRecursion<Coefficients, Result>(f, noProcessNoise, h, noMeasurementNoise, options);
+        Emrys::internal::steadyStateDoubling<Coefficients, Result>(f, noProcessNoise, h, noMeasurementNoise, options);
     auto const singularByExpressions =
-        Emrys::internal::steadyStateRecursion<Expressions, Result>(f, noProcessNoise, h, noMeasurementNoise, options);
+        Emrys::internal::steadyStateDoubling<Expressions, Result>(f, noProcessNoise, h, noMeasurementNoise, options);
     ASSERT_FALSE(singular.has_value());
     ASSERT_FALSE(singularByExpressions.has_value());
     EXPECT_EQ(singular.error(), SteadyStateError::NotPositiveDefinite);
@@ -316,7 +384,7 @@ TEST(SteadyState, AtCompileTimeInFloat)
         Emrys::measurementModel(Eigen::Matrix<float, 1, 1>{1.0F}, Emrys::additiveNoise(Eigen::Matrix<float, 1, 1>{r}));
     auto const atRunTime = Emrys::steadyState<Linear<1>, float>(walk, sensor);
     ASSERT_TRUE(atRunTime.has_value());
-    EXPECT_EQ(steady.iterations(), atRunTime->iterations());
+    EXPECT_EQ(steady.doublings(), atRunTime->doublings());
     EXPECT_NEAR(steady.predictedCovariance()(0, 0), atRunTime->predictedCovariance()(0, 0), 1e-6);
     EXPECT_NEAR(steady.gain().gain()(0, 0), atRunTime->gain().gain()(0, 0), 1e-6);
 
@@ -336,7 +404,7 @@ TEST(SteadyState, DoesNotConvergeWhereTheMeasurementsDoNotBoundTheCovariance)
         Emrys::reads(Emrys::path<Velocity>),
         Emrys::additiveNoise(radarNoise())
     );
-    auto const steady = Emrys::steadyState<State>(motion, doppler, {.maxIterations = 500});
+    auto const steady = Emrys::steadyState<State>(motion, doppler, {.maxDoublings = 9});
     ASSERT_FALSE(steady.has_value());
     EXPECT_EQ(steady.error(), SteadyStateError::NotConverged);
 }
@@ -408,4 +476,161 @@ TEST(AlphaBeta, GammaCoefficientsOfATrackingIndexAreTheSteadyStateGain)
         EXPECT_NEAR(steady->gain().gain()(1, 0), coefficients.beta / timeStep, 1e-9) << "index " << index;
         EXPECT_NEAR(steady->gain().gain()(2, 0), coefficients.gamma / (timeStep * timeStep), 1e-9) << "index " << index;
     }
+}
+
+namespace
+{
+
+// Expects the closed-form gain of a ConstantVelocity block, \a closed, to be the gain and innovation covariance of
+// \a steady, steadyState()'s on the same model, within \a tolerance: its rows on Position, then on Velocity.
+template <typename Closed, typename Steady>
+void
+expectTheSteadyStateGain(Closed const & closed, Steady const & steady, double tolerance)
+{
+    auto const & rows = closed.gain().placed();
+    expectNear(std::get<0>(rows).value, steady.gain().gain().template topRows<2>().eval(), tolerance);
+    expectNear(std::get<1>(rows).value, steady.gain().gain().template bottomRows<2>().eval(), tolerance);
+    expectNear(closed.innovationCovarianceLower(), steady.innovationCovariance(), tolerance);
+}
+
+}  // namespace
+
+// The closed form of a ConstantVelocity block with a correlated position fix is steadyState()'s gain and innovation
+// covariance on the same model, within the doubling's tolerance; and a FixedGainFilter updated by either gain
+// reaches the same estimate with the same log-likelihood, so the closed form's innovation covariance gives the
+// update's statistics.
+TEST(AlphaBeta, GainOfAConstantVelocityBlockIsTheSteadyStateGain)
+{
+    auto const block = ConstantVelocity<Position, Velocity>{0.4};
+    auto const motion = Emrys::fixedStep(block, timeStep);
+    auto const radar = Emrys::measurementModel(
+        Eigen::Matrix2d::Identity(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(radarNoise())
+    );
+    auto const steady = Emrys::steadyState<State>(motion, radar);
+    auto const closed = Emrys::alphaBeta(block, timeStep, radarNoise());
+    ASSERT_TRUE(steady.has_value());
+    ASSERT_TRUE(closed.has_value());
+    expectTheSteadyStateGain(*closed, *steady, 1e-10);
+    static_assert(std::remove_cvref_t<decltype(*closed)>::HasInnovationCovariance);
+
+    auto const mean = Eigen::Vector4d{1.0, 2.0, 0.5, -0.5};
+    auto const z = Eigen::Vector2d{1.4, 1.1};
+    auto byClosedForm = Emrys::FixedGainFilter{motion, State{}, mean};
+    auto bySteadyState = Emrys::FixedGainFilter{motion, State{}, mean};
+    auto const updatedByClosedForm = byClosedForm.update(Emrys::observe(std::cref(*closed), radar, z));
+    auto const updatedBySteadyState = bySteadyState.update(Emrys::observe(std::cref(steady->gain()), radar, z));
+    ASSERT_TRUE(updatedByClosedForm.has_value());
+    ASSERT_TRUE(updatedBySteadyState.has_value());
+    expectNear(byClosedForm.state(), bySteadyState.state(), 1e-10);
+    EXPECT_NEAR(updatedByClosedForm->logLikelihood(), updatedBySteadyState->logLikelihood(), 1e-10);
+}
+
+// A spectral density that differs between the coordinates and is correlated across them, with a correlated
+// position fix: the generalized eigenvectors of the two decouple the axes, and the gain, which is then not
+// symmetric on either block, is steadyState()'s.
+TEST(AlphaBeta, GainOfAConstantVelocityBlockWithAMatrixDensity)
+{
+    Eigen::Matrix2d const density{{0.4, 0.15}, {0.15, 0.1}};
+    auto const block = ConstantVelocity<Position, Velocity>{density};
+    auto const radar = Emrys::measurementModel(
+        Eigen::Matrix2d::Identity(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(radarNoise())
+    );
+    auto const steady = Emrys::steadyState<State>(Emrys::fixedStep(block, timeStep), radar);
+    auto const closed = Emrys::alphaBeta(block, timeStep, radarNoise());
+    ASSERT_TRUE(steady.has_value());
+    ASSERT_TRUE(closed.has_value());
+    expectTheSteadyStateGain(*closed, *steady, 1e-10);
+    auto const & positionGain = std::get<0>(closed->gain().placed()).value;
+    EXPECT_GT(std::abs(positionGain(0, 1) - positionGain(1, 0)), 1e-3);
+}
+
+// On one coordinate, with the measurement's standard deviation sigma_v = 3 and the block given the spectral density
+// sigma_w^2 T, which adds the variance per step of an acceleration of standard deviation sigma_w held over it, the
+// closed form is steadyState()'s gain at tracking indices from a quiet target to a maneuvering one; at index 1 it
+// is alpha = 0.756738 and beta = 0.493216, the values the guide's table prints, against Kalata's 0.75 and 0.5.
+TEST(AlphaBeta, GainOfAOneCoordinateBlockAtATrackingIndex)
+{
+    double const sigmaV = 3.0;
+    auto const noise = Eigen::Matrix<double, 1, 1>{sigmaV * sigmaV};
+    for (double const index : {0.01, 0.1, 1.0, 10.0})
+    {
+        double const sigmaW = index * sigmaV / (timeStep * timeStep);
+        auto const block = ConstantVelocity<Range, RangeRate>{sigmaW * sigmaW * timeStep};
+        auto const sensor = Emrys::measurementModel(
+            Eigen::Matrix<double, 1, 1>{1.0},
+            Emrys::reads(Emrys::path<Range>),
+            Emrys::additiveNoise(noise)
+        );
+        auto const steady = Emrys::steadyState<Track>(Emrys::fixedStep(block, timeStep), sensor);
+        auto const closed = Emrys::alphaBeta(block, timeStep, noise);
+        ASSERT_TRUE(steady.has_value()) << "index " << index;
+        ASSERT_TRUE(closed.has_value()) << "index " << index;
+        auto const & rows = closed->gain().placed();
+        double const alpha = std::get<0>(rows).value(0, 0);
+        double const beta = std::get<1>(rows).value(0, 0) * timeStep;
+        EXPECT_NEAR(alpha, steady->gain().gain()(0, 0), 1e-9) << "index " << index;
+        EXPECT_NEAR(beta / timeStep, steady->gain().gain()(1, 0), 1e-9) << "index " << index;
+        EXPECT_NEAR(closed->innovationCovarianceLower()(0, 0), steady->innovationCovariance()(0, 0), 1e-9 * sigmaV)
+            << "index " << index;
+        if (index == 1.0)
+        {
+            EXPECT_NEAR(alpha, 0.756738, 1e-6);
+            EXPECT_NEAR(beta, 0.493216, 1e-6);
+        }
+    }
+}
+
+// A coordinate that no process noise reaches gets no gain, as steadyState() gives a Constant block none, and its
+// innovation covariance is the measurement noise alone.
+TEST(AlphaBeta, GivesNoGainToACoordinateNoNoiseReaches)
+{
+    Eigen::Matrix2d const density{{0.4, 0.0}, {0.0, 0.0}};
+    Eigen::Matrix2d const noise{{0.8, 0.0}, {0.0, 1.5}};
+    auto const closed = Emrys::alphaBeta(ConstantVelocity<Position, Velocity>{density}, timeStep, noise);
+    ASSERT_TRUE(closed.has_value());
+    auto const & rows = closed->gain().placed();
+    EXPECT_GT(std::get<0>(rows).value(0, 0), 0.0);
+    EXPECT_NEAR(std::get<0>(rows).value(1, 1), 0.0, 1e-15);
+    EXPECT_NEAR(std::get<1>(rows).value(1, 1), 0.0, 1e-15);
+    EXPECT_NEAR(closed->innovationCovarianceLower()(1, 1), 1.5, 1e-12);
+}
+
+// A measurement noise that is not positive definite, and a spectral density with a negative eigenvalue, have no
+// steady state to give.
+TEST(AlphaBeta, RefusesNoisesThatAreNotPositive)
+{
+    auto const block = ConstantVelocity<Position, Velocity>{0.4};
+    auto const singular = Emrys::alphaBeta(block, timeStep, Eigen::Matrix2d{{1.0, 1.0}, {1.0, 1.0}});
+    ASSERT_FALSE(singular.has_value());
+    EXPECT_EQ(singular.error(), SteadyStateError::NotPositiveDefinite);
+
+    auto const indefinite = ConstantVelocity<Position, Velocity>{Eigen::Matrix2d{{0.4, 0.0}, {0.0, -0.1}}};
+    auto const negative = Emrys::alphaBeta(indefinite, timeStep, radarNoise());
+    ASSERT_FALSE(negative.has_value());
+    EXPECT_EQ(negative.error(), SteadyStateError::NotPositiveDefinite);
+}
+
+// The closed form in float, from a block and a noise in float, holds no double and agrees with the one in double
+// to float's precision.
+TEST(AlphaBeta, GainOfAConstantVelocityBlockInFloat)
+{
+    auto const inDouble = Emrys::alphaBeta(ConstantVelocity<Position, Velocity>{0.4}, timeStep, radarNoise());
+    auto const inFloat = Emrys::alphaBeta(
+        ConstantVelocity<Position, Velocity, float>{0.4F},
+        float(timeStep),
+        radarNoise().cast<float>().eval()
+    );
+    ASSERT_TRUE(inDouble.has_value());
+    ASSERT_TRUE(inFloat.has_value());
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(*inFloat)>::Scalar, float>);
+    expectNear(
+        std::get<0>(inFloat->gain().placed()).value.cast<double>().eval(),
+        std::get<0>(inDouble->gain().placed()).value,
+        1e-5
+    );
+    expectNear(inFloat->innovationCovarianceLower().cast<double>().eval(), inDouble->innovationCovarianceLower(), 1e-5);
 }

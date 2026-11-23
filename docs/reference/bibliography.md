@@ -60,6 +60,9 @@ C. Chahbazian, K. Dahia, N. Merlinge, B. Winter-Bonnet, A. Blanc, and C. Musso. 
 \anchor Chen2023
 Z. Chen, H. Biggie, N. Ahmed, S. Julier, and C. Heckman. Kalman filter auto-tuning through enforcing chi-squared normalized error distributions with Bayesian optimization. arXiv:2306.07225, 2023. Free: [arXiv](https://arxiv.org/abs/2306.07225).
 
+\anchor Chu2004
+E. K.-W. Chu, H.-Y. Fan, W.-W. Lin, and C.-S. Wang. A structure-preserving doubling algorithm for periodic discrete-time algebraic Riccati equations. *International Journal of Control*, 77(8):767–788, 2004. **Not read.** \ref Guo2020 "Guo, Chu, Liang, and Lin (2020)", §2, states the algorithm for the discrete-time algebraic Riccati equation and cites this paper for it.
+
 \anchor Dempster1977
 A. P. Dempster, N. M. Laird, and D. B. Rubin. Maximum likelihood from incomplete data via the EM algorithm. *Journal of the Royal Statistical Society, Series B*, 39(1):1–38, 1977. Free: [PDF, course copy](https://www.ms.uky.edu/~mai/sta705/DLR.pdf).
 
@@ -107,6 +110,9 @@ W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and stead
 
 \anchor Gray1993
 J. E. Gray and W. J. Murray. A derivation of an analytic expression for the tracking index for the alpha-beta-gamma filter. *IEEE Transactions on Aerospace and Electronic Systems*, 29(3):1064–1065, 1993. **Not read.** The closed form is as given in [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), whose printed formulas `tests/Models/steady_state.cpp` checks against the steady-state gain of the model they are derived for.
+
+\anchor Guo2020
+Z.-C. Guo, E. K.-W. Chu, X. Liang, and W.-W. Lin. A decoupled form of the structure-preserving doubling algorithm with low-rank structures. arXiv:2005.08288, 2020. §2, eq. (4), states the doubling for \f$ X = A^T X (I + G X)^{-1} A + H \f$, with \f$ A_k \to 0 \f$ and \f$ H_k \to X \f$ quadratically except in the critical case; §§1–2 were read, not the decoupled form of §3. Free: [arXiv](https://arxiv.org/abs/2005.08288).
 
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. Free: [arXiv](https://arxiv.org/abs/2402.08051).

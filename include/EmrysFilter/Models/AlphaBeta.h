@@ -2,18 +2,25 @@
 
 /** \file
  * The alpha-beta and alpha-beta-gamma filters' gains (roadmap step 17zm): alphaBeta() and alphaBetaGamma(), which
- * make the FixedGain of a position block and its derivatives from the coefficients, and alphaBetaCoefficients() and
- * alphaBetaGammaCoefficients(), the coefficients of a TrackingIndex. Read Filters/FixedGainFilter.h next.
+ * make the FixedGain of a position block and its derivatives from the coefficients, alphaBetaCoefficients() and
+ * alphaBetaGammaCoefficients(), the coefficients of a TrackingIndex, and alphaBeta() of a ConstantVelocity block,
+ * its steady-state gain in closed form. Read Filters/FixedGainFilter.h next.
  */
 
+#include <expected>
+#include <limits>
 #include <type_traits>
 
+#include <Eigen/Cholesky>
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Time.h>
 #include <EmrysFilter/Models/FixedGain.h>
+#include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Models/SteadyState.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
@@ -65,32 +72,60 @@ struct AlphaBetaGammaCoefficients
     Scalar gamma;
 };
 
+namespace internal
+{
+
+/** \returns the coefficients of the steady-state Kalman filter of a position and a velocity, transition
+ * \f$ F = \begin{pmatrix} 1 & T \\ 0 & 1 \end{pmatrix} \f$, observed in position with variance \f$ r \f$, for the
+ * process noise \f$ Q \f$ given by \a index \f$ L = \sqrt{q_{22}} \, T / \sqrt{r} \f$ and \a shape
+ * \f$ c = (q_{11} - q_{12} T) / (q_{22} T^2) \f$, which is at least \f$ -1/4 \f$ for a positive semidefinite
+ * \f$ Q \f$. alphaBetaCoefficients() describes the solution.
+ */
+template <typename Scalar>
+[[nodiscard]] AlphaBetaCoefficients<Scalar>
+alphaBetaOfIndex(Scalar index, Scalar shape)
+{
+    Scalar const discriminant = (Scalar(1) + Scalar(4) * shape) * index * index + Scalar(16);
+    Scalar const sum =
+        (index + Eigen::numext::sqrt(Scalar(discriminant > Scalar(0) ? discriminant : Scalar(0)))) / Scalar(2);
+    Scalar const spread = sum * sum - Scalar(4);
+    // u is the root of u + 1 / u = sum below 1, written without the cancellation of (sum - sqrt(spread)) / 2.
+    Scalar const u = Scalar(2) / (sum + Eigen::numext::sqrt(Scalar(spread > Scalar(0) ? spread : Scalar(0))));
+    return {Scalar(1) - u * u, index * u};
+}
+
+}  // namespace internal
+
 /** \ingroup Models
  * \returns the coefficients of the alpha-beta filter that is the steady-state Kalman filter at the tracking index
  * \a index, for one position coordinate:
- * \f[ r = \frac{4 + \Lambda - \sqrt{8 \Lambda + \Lambda^2}}{4}, \qquad \alpha = 1 - r^2, \qquad
- *     \beta = 2 (2 - \alpha) - 4 \sqrt{1 - \alpha}. \f]
+ * \f[ u + \frac{1}{u} = \frac{\Lambda + 4}{2}, \qquad \alpha = 1 - u^2, \qquad \beta = \Lambda u, \f]
+ * with \f$ u \f$ the root below 1, which is \f$ \sqrt{1 - \alpha} \f$.
  *
  * The model is a position and a velocity whose acceleration is constant over each step and independent from step
  * to step, \f$ Q = \sigma_w^2 \, \Gamma \Gamma^T \f$ with \f$ \Gamma = (T^2 / 2, \; T)^T \f$, and a position
  * measurement of variance \f$ \sigma_v^2 \f$. It is not the model of ConstantVelocity, whose noise is white in
- * continuous time; steadyState() gives that model's gain.
+ * continuous time; alphaBeta() of the block gives that model's gain.
  *
- * The closed form of \ref Kalata1984 "Kalata (1984)", as given in
- * [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter). The tests check it against steadyState()
- * on the model above.
+ * Any noise \f$ Q \f$ on this model has a steady state that satisfies, with \f$ L^2 = q_{22} T^2 / r \f$ and
+ * \f$ c = (q_{11} - q_{12} T) / (q_{22} T^2) \f$,
+ * \f[ \frac{\beta^2}{1 - \alpha} = L^2, \qquad \alpha^2 + \alpha \beta - 2 \beta = c \, \beta^2, \f]
+ * found by eliminating the covariance from the Riccati equation of \ref Kalman1960 "Kalman (1960)". With
+ * \f$ u = \sqrt{1 - \alpha} \f$ and \f$ \beta = L u \f$ the two are the palindromic quartic
+ * \f$ u^4 - L u^3 - (2 + c L^2) u^2 - L u + 1 = 0 \f$, which is a quadratic in \f$ u + 1/u \f$:
+ * \f[ u + \frac{1}{u} = \frac{L + \sqrt{(1 + 4 c) L^2 + 16}}{2}. \f]
+ * An acceleration held over the step has \f$ c = -1/4 \f$ and \f$ L = \Lambda \f$, and the result is the closed
+ * form of \ref Kalata1984 "Kalata (1984)", as given in
+ * [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), written another way: there
+ * \f$ \sqrt{1 - \alpha} = (4 + \Lambda - \sqrt{8 \Lambda + \Lambda^2}) / 4 \f$. The tests check both against
+ * steadyState().
  */
 template <RealScalar Scalar>
 [[nodiscard]] AlphaBetaCoefficients<Scalar>
 alphaBetaCoefficients(TrackingIndex<Scalar> index)
 {
-    Scalar const lambda = index.value;
-    EMRYS_FILTER_ASSERT(lambda > Scalar(0) && "a tracking index is positive");
-    Scalar const r =
-        (Scalar(4) + lambda - Eigen::numext::sqrt(Scalar(Scalar(8) * lambda + lambda * lambda))) / Scalar(4);
-    Scalar const alpha = Scalar(1) - r * r;
-    Scalar const beta = Scalar(2) * (Scalar(2) - alpha) - Scalar(4) * r;
-    return {alpha, beta};
+    EMRYS_FILTER_ASSERT(index.value > Scalar(0) && "a tracking index is positive");
+    return internal::alphaBetaOfIndex(index.value, Scalar(-0.25));
 }
 
 /** \ingroup Models
@@ -196,6 +231,105 @@ alphaBeta(AlphaBetaCoefficients<Scalar> coefficients, TimeStep<Scalar> auto cons
             on<Velocity>(internal::scaledIdentity<Velocity, Scalar>(coefficients.beta / step))
         }
     );
+}
+
+/** \ingroup Models
+ * \returns the steady-state gain of the Kalman filter that predicts by \a block, a ConstantVelocity of the blocks
+ * \a Position and \a Velocity, over the step \a dt, and measures the position directly, every coordinate, with the
+ * noise \a measurementNoise: the gain of steadyState() for that model, with its innovation covariance, in closed
+ * form, as a FixedGain of a Rows on the two blocks.
+ *
+ * \code
+ * auto const block = ConstantVelocity<Position, Velocity>{0.4};
+ * auto const gain = alphaBeta(block, dt, R);  // a std::expected
+ * auto filter = FixedGainFilter{fixedStep(block, dt), State{}, mean};
+ * filter.predict();
+ * auto const updated = filter.update(observe(std::cref(*gain), radar, z));
+ * \endcode
+ *
+ * The spectral density \f$ Q_c \f$ and the noise \f$ R \f$ are any symmetric matrices over the position's
+ * coordinates, \f$ Q_c \f$ positive semidefinite and \f$ R \f$ positive definite. The generalized eigenvectors
+ * \f$ X \f$ of \f$ Q_c x = \lambda R x \f$, scaled so that \f$ X^T R X = I \f$, make \f$ X^T Q_c X = \Lambda \f$
+ * diagonal too. In the coordinates \f$ X^T p \f$ of the position and \f$ X^T v \f$ of the velocity the measurement
+ * noise is \f$ I \f$, each coordinate's process noise is
+ * \f$ \lambda_i \begin{pmatrix} T^3/3 & T^2/2 \\ T^2/2 & T \end{pmatrix} \f$, and the transition acts on each
+ * coordinate alone, so the filter is one alpha-beta filter per coordinate. The coefficients of each are those of
+ * alphaBetaCoefficients() with \f$ L_i = \sqrt{\lambda_i T^3} \f$ and \f$ c = -1/6 \f$:
+ * \f[ u_i + \frac{1}{u_i} = \frac{L_i + \sqrt{L_i^2 / 3 + 16}}{2}, \qquad \alpha_i = 1 - u_i^2, \qquad
+ *     \beta_i = L_i u_i, \f]
+ * and the innovation variance is \f$ s_i = 1 / u_i^2 \f$. Back in the state's coordinates, with
+ * \f$ X^{-T} = R X \f$,
+ * \f[ K_p = R X \, \mathrm{diag}(\alpha_i) \, X^T, \quad K_v = R X \, \mathrm{diag}(\beta_i / T) \, X^T, \quad
+ *     S = R X \, \mathrm{diag}(s_i) \, X^T R. \f]
+ * A coordinate that no process noise reaches, \f$ \lambda_i = 0 \f$, gets no gain, as in steadyState(). The gain
+ * is a multiple of the identity on each block only when \f$ Q_c \f$ and \f$ R \f$ are proportional.
+ *
+ * The decoupling and the coefficients are derived from the Riccati equation of \ref Kalman1960 "Kalman (1960)";
+ * no source read states them for the white-noise model, and the tests check them against steadyState(). Other
+ * blocks of the state are not corrected, which is the steady state where they are independent of these two.
+ *
+ * \returns the gain; SteadyStateError::NotPositiveDefinite if \a measurementNoise is not positive definite or the
+ *          block's spectral density has a negative eigenvalue beyond rounding
+ *
+ * \sa alphaBetaCoefficients(), steadyState(), FixedGainFilter
+ */
+template <RealScalar BlockScalar, typename Position, typename Velocity, typename Noise>
+[[nodiscard]] auto
+alphaBeta(
+    Kinematic<BlockScalar, Position, Velocity> const & block,
+    TimeStep<typename Noise::Scalar> auto const & dt,
+    Eigen::MatrixBase<Noise> const & measurementNoise
+)
+{
+    using Scalar = typename Noise::Scalar;
+    constexpr int dimension = Kinematic<BlockScalar, Position, Velocity>::Dimension;
+    using Matrix = Eigen::Matrix<Scalar, dimension, dimension>;
+    using Vector = Eigen::Vector<Scalar, dimension>;
+    using Gain = decltype(fixedGain(Rows{on<Position>(Matrix{}), on<Velocity>(Matrix{})}, Matrix{}));
+    using Outcome = std::expected<Gain, SteadyStateError>;
+
+    Scalar const step = internal::toScalarTime<Scalar>(dt);
+    EMRYS_FILTER_ASSERT(step > Scalar(0) && "an alpha-beta gain is over a positive step");
+    EMRYS_FILTER_ASSERT(
+        measurementNoise.rows() == dimension && measurementNoise.cols() == dimension
+        && "the measurement noise has a row and a column per coordinate of the position"
+    );
+    Matrix const noise = measurementNoise;
+    if (Eigen::LLT<Matrix>{noise}.info() != Eigen::Success)
+    {
+        return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+    }
+    Matrix const density = block.spectralDensity().template cast<Scalar>();
+    auto const decomposition = Eigen::GeneralizedSelfAdjointEigenSolver<Matrix>{density, noise};
+    if (decomposition.info() != Eigen::Success)
+    {
+        return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+    }
+    Vector const & eigenvalues = decomposition.eigenvalues();
+    Scalar const largest = eigenvalues.cwiseAbs().maxCoeff();
+    if (eigenvalues.minCoeff() < -Scalar(1024) * std::numeric_limits<Scalar>::epsilon() * largest)
+    {
+        return Outcome{std::unexpected{SteadyStateError::NotPositiveDefinite}};
+    }
+
+    auto alphas = Vector{};
+    auto betas = Vector{};
+    auto innovations = Vector{};
+    for (int i = 0; i < dimension; ++i)
+    {
+        Scalar const lambda = eigenvalues(i) > Scalar(0) ? eigenvalues(i) : Scalar(0);
+        Scalar const index = Eigen::numext::sqrt(Scalar(lambda * step * step * step));
+        auto const coefficients = internal::alphaBetaOfIndex(index, Scalar(-1) / Scalar(6));
+        alphas(i) = coefficients.alpha;
+        betas(i) = coefficients.beta / step;
+        innovations(i) = Scalar(1) / (Scalar(1) - coefficients.alpha);
+    }
+    Matrix const & x = decomposition.eigenvectors();
+    Matrix const back = noise * x;
+    Matrix const positionGain = back * alphas.asDiagonal() * x.transpose();
+    Matrix const velocityGain = back * betas.asDiagonal() * x.transpose();
+    Matrix const innovation = back * innovations.asDiagonal() * back.transpose();
+    return Outcome{fixedGain(Rows{on<Position>(positionGain), on<Velocity>(velocityGain)}, innovation)};
 }
 
 /** \ingroup Models

@@ -6,6 +6,8 @@ Headers reviewed: `Filters/FixedGainFilter.h`, `Models/FixedGain.h`, `Models/Ste
 
 This is the review of a first implementation, written with it, on the branch `fixed-gain` (2026-11-21). Nothing here has landed on `next`, and no decision of it is in decisions.md yet. What was checked: the two test files, 18 tests, were each compiled and run alone with Clang 21 (MSVC's library), GCC 14 (in WSL), and MSVC, with warnings as errors, and pass with all three; the 13 negative compile cases were compiled with Clang, and each fails with the message it names; clang-format, `check_layers.py`, `check_decisions.py`, and `check_compile_errors.py` pass; and Doxygen, run with the main checkout's configuration over this branch's headers, gives no warning, and `check_policies.py` passes over its XML. What was not: no workflow preset has run, so the rest of the suite has not been built against the two headers this branch changes (`Models/Measurement.h` and `Models/MeasurementModel.h`, by one `static_assert` and one trait).
 
+A second revision (2026-11-22) replaced the recursion's loop by the structure-preserving doubling algorithm (§2), and added the closed form of a `ConstantVelocity` block's gain (§5). What was checked for it: `tests/Models/steady_state.cpp`, 19 tests, and `tests/Filters/fixed_gain_filter.cpp`, 12 tests, each compiled alone with Clang 21 and run, passing; `steady_state.cpp` compiled by MSVC with its default constexpr limits; the two `STEADY_STATE_CONSTANT_*` negative cases with Clang, each stopping at the function it names; and clang-format, `check_layers.py`, `check_decisions.py`, and `check_compile_errors.py`. The branch's base predates two warning fixes on `next` in `ProcessModel.h` and `Upkeep.h`, so those files were compiled without warnings as errors; the files this revision changes give no warning. Not yet: GCC, Doxygen, and any workflow. The examples of §2 and §5 were printed again from the new code and give the digits shown.
+
 Every example below was compiled and run with those three compilers, in one scratch program outside the repository, and the outputs in comments are the printed results. The three print the same digits wherever no random draw is involved. The runs that draw (the tables of §3) differ under GCC, whose library draws other normals from one seed [random-draws]; the text gives Clang's and MSVC's, which agree, and says what GCC's were.
 
 The examples share these declarations:
@@ -27,8 +29,8 @@ The maintainer agreed to these four on 2026-11-21, before the implementation. Th
 
 - **The state is the estimate alone.** The filter holds no covariance and reports none. The alternative, a `GaussianParams` holding the steady state's covariance, would state a covariance that is wrong in the filter's first steps, between a prediction and an update, and for any gain given by hand (§3 shows the first of these in numbers).
 - **The gain belongs to the measurement.** `observe(gain, model, z)` takes it in a method's place, so the filter knows no sensor, as no other filter does, and each sensor brings its own gain.
-- **The alpha-beta gains come in two parts.** The coefficients of a tracking index are tested on the model they are derived for, written with its matrices. A closed form for a built-in block comes from a source that derives it for that block's noise, and until one is read the block's gain is `steadyState()`'s.
-- **`steadyState()` iterates the filter's covariance recursion.** A doubling algorithm could replace the loop later behind the same signature.
+- **The alpha-beta gains come in two parts.** The coefficients of a tracking index are tested on the model they are derived for, written with its matrices. ~~A closed form for a built-in block comes from a source that derives it for that block's noise, and until one is read the block's gain is `steadyState()`'s.~~ Changed on 2026-11-22, when the maintainer asked for the closed forms to be used: `alphaBeta(block, dt, R)` gives a `ConstantVelocity` block's gain in closed form, derived from the Riccati equation and checked against `steadyState()` by the tests, with no source read that states it (§5, Q9).
+- **`steadyState()` iterates the filter's covariance recursion.** A doubling algorithm could replace the loop later behind the same signature. Done on 2026-11-22, at the maintainer's request: the loop is now the structure-preserving doubling algorithm (§2), and the options and the result count doublings, `maxDoublings` and `doublings()`, in place of `maxIterations` and `iterations()`.
 
 And these on 2026-11-22:
 
@@ -72,7 +74,7 @@ A vector names no space, and the library never infers a space from a size, so th
 
 ```cpp
 auto const steady = steadyState<State>(motion, radar);  // a std::expected
-// steady.has_value(): true, after 50 cycles (steady->iterations())
+// steady.has_value(): true, after 7 doublings (steady->doublings()), where the loop took 50 cycles
 
 // steady->gain().gain(), K, 4 by 2:
 //    0.511299 -0.0235435
@@ -90,12 +92,28 @@ auto const steady = steadyState<State>(motion, radar);  // a std::expected
 
 `gain()` is a `FixedGain` that holds $K$ and $S$, with $S$ factorized once, and is what `observe()` takes. The off-diagonal entries of $K$ come from the correlated noise $R$: the gain of a position block is a multiple of the identity only when $R$ is (Q10).
 
-The recursion is written in `Models/SteadyState.h` in plain Eigen. With $F$ and $Q$ the model's transition and noise over its step and $H$ and $R$ the sensor's matrix and noise, each cycle is
+The recursion is written in `Models/SteadyState.h` in plain Eigen. With $F$ and $Q$ the model's transition and noise over its step and $H$ and $R$ the sensor's matrix and noise, each cycle of the Kalman filter is
 
 $$ S = H P^- H^T + R, \quad K = P^- H^T S^{-1}, \quad P^+ = (I - K H) P^- (I - K H)^T + K R K^T,
    \quad P^- \leftarrow F P^+ F^T + Q, $$
 
-started from $P^- = Q$, the prediction of a state known exactly, and stopped when no entry of $P^-$ or of $K$ changes by more than `tolerance` times its matrix's largest entry (1024 $\epsilon$ by default) from one cycle to the next, or after `maxIterations` cycles (100,000). The cycle is the covariance recursion of [Kalman (1960)](../reference/bibliography.md#kalman1960) with constant matrices; the update is in the Joseph form so that rounding over many cycles keeps $P$ symmetric and positive semidefinite. $F$ and $Q$ are read from a `FixedStepModel`, and $H$ and $R$ from the sensor through the function the Cramér-Rao bound and the information forms linearize a measurement by (`internal::linearizeMeasurementAtPoint()`).
+the covariance recursion of [Kalman (1960)](../reference/bibliography.md#kalman1960) with constant matrices. On $P^-$ alone it is the Riccati recursion $P^- \leftarrow F P^- (I + C P^-)^{-1} F^T + Q$, with $C = H^T R^{-1} H$. The function does not run it cycle by cycle. It runs the structure-preserving doubling algorithm of [Chu, Fan, Lin, and Wang (2004)](../reference/bibliography.md#chu2004), as given in [Guo, Chu, Liang, and Lin (2020)](../reference/bibliography.md#guo2020), §2, eq. (4), whose doubling $k$ is the recursion's prediction at cycle $2^k$: with $A_0 = F^T$, $G_0 = C$, and $P_0 = Q$,
+
+$$ W = I + G_k P_k, \quad A_{k+1} = A_k W^{-1} A_k, \quad G_{k+1} = G_k + A_k W^{-1} G_k A_k^T,
+   \quad P_{k+1} = P_k + A_k^T P_k W^{-1} A_k. $$
+
+It starts from $P^- = Q$, the prediction of a state known exactly, as the loop did, and stops when no entry of $P^-$ changes by more than `tolerance` times its largest entry (1024 $\epsilon$ by default) from one doubling to the next, or after `maxDoublings` doublings (40, which reach cycle $2^{40}$, more than $10^{12}$). Its convergence is quadratic, so where the loop's test stopped early by a factor of $1 / (1 - \rho)$ on a slow model, $\rho$ the rate, the doubling's last change bounds its error. The gain, $S$, and $P^+$ are computed once, from the settled $P^-$, the update in the Joseph form. The test `SteadyState.DoublingComputesThePredictionAtCycleTwoToTheK` checks the first doubling against cycle 2 of a plain-Eigen recursion, and the settled one against cycle $2^k$, both within $10^{-12}$.
+
+What the doubling gains is seen on a slow model. On a scalar random walk with $r = 1$ and a process noise $q$ far smaller, the loop converges at the rate $1 - \sqrt{q}$ or so, and would have needed more than its 100,000 cycles from $q = 10^{-8}$ down:
+
+| $q$ | $10^{-4}$ | $10^{-8}$ | $10^{-12}$ |
+|---|---|---|---|
+| Doublings | 12 | 19 | 25 |
+| Relative error of $p$ | 0 | $5.3 \times 10^{-13}$ | $3.1 \times 10^{-11}$ |
+
+Two things the doubling asks that the loop did not. $C$ needs $R^{-1}$, so the measurement noise must be positive definite: a sensor with no noise on one coordinate is refused with `NotPositiveDefinite`, though $H P^- H^T + R$ might have been positive definite for the loop (`SteadyState.RefusesMeasurementNoiseThatIsNotPositiveDefinite`; Q17). And where the measurements leave the covariance unbounded, the doubling can stall: on §2's position measured only through its velocity, the variance grows as the cube of the cycles, and by about doubling 60 rounding has lost its growth, so that the doubling settles on a matrix with negative variances. The result is therefore checked to be a limit: no variance is negative, and one cycle of the filter from it returns it within the tolerance. The stalled matrix fails the first, and the default of 40 doublings ends before the stall. Doubling does not need $F^{-1}$, which the eigenvectors of the symplectic matrix of the same recursion, the other closed form of a general steady state, would; and Eigen has no reordered Schur form, which that method needs to be robust.
+
+$F$ and $Q$ are read from a `FixedStepModel`, and $H$ and $R$ from the sensor through the function the Cramér-Rao bound and the information forms linearize a measurement by (`internal::linearizeMeasurementAtPoint()`).
 
 The test `SteadyState.EqualsTheKalmanFilterOnceItHasConverged` runs a `KalmanFilter` for 2000 steps from a wide prior and finds its covariance before and after the update within $10^{-10}$ of the two above. How fast it gets there, from variances of 100 and 25, as the largest difference of its predicted covariance from the steady one over the steady one's largest entry:
 
@@ -119,11 +137,11 @@ auto const unbounded = steadyState<State>(motion, doppler);
 // withConstant->gain().gain(), 5 by 2: the four rows of K above, and a last row of zeros
 ```
 
-The second is right and may surprise. A Kalman filter on a constant, from any prior, has a variance that falls as one over the number of updates, so its gain goes to zero and it stops correcting the block. The recursion starts from no uncertainty, so it is at that limit from its first cycle.
+The second is right and may surprise. A Kalman filter on a constant, from any prior, has a variance that falls as one over the number of updates, so its gain goes to zero and it stops correcting the block. The recursion starts from no uncertainty, so it is at that limit from its first doubling.
 
 > **Q4.** `SteadyStateError` is an enumeration of its own, with `NotConverged` and `NotPositiveDefinite`. [update-outcomes] keeps one enumeration, `NumericError`, so that every comparison reads one type. Should `NotConverged` join `NumericError`, which `Iterated` could then use too, or does a design function that no filter's step calls keep its own?
 
-> **Q5.** The recursion's start and its stopping test are choices of this implementation, not of a source. The start $P^- = Q$ gives the smallest solution; for a model with an unstable mode that no noise reaches, a Kalman filter from a positive prior converges to another one, which this function does not find. The test compares successive cycles, so where convergence is slow it stops early by a factor of $1 / (1 - \rho)$, $\rho$ the rate. Should the options take a starting covariance? And when does the doubling algorithm replace the loop: now, or when a user meets a model that needs more than 100,000 cycles?
+> **Q5.** The recursion's start and its stopping test are choices of this implementation, not of a source. The start $P^- = Q$ gives the smallest solution; for a model with an unstable mode that no noise reaches, a Kalman filter from a positive prior converges to another one, which this function does not find. Should the options take a starting covariance? Doubling from another start needs the algorithm's form for a nonzero initial solution, which the source read does not give. ~~And when does the doubling algorithm replace the loop?~~ It has (2026-11-22). Is the check of the result, no negative variance and one cycle that returns it, the right test of a limit, or should the function also test the closed loop $F (I - K H)$ for stability, which needs its eigenvalues?
 
 ## 2a. The steady state computed by the compiler
 
@@ -137,21 +155,21 @@ constexpr Eigen::Matrix<double, 2, 4> H{{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.
 constexpr Eigen::Matrix2d R{{0.8, 0.3}, {0.3, 1.5}};
 
 constexpr auto steady = steadyStateAtCompileTime<State, Linear<2>>(F, Q, H, R);
-// steady.iterations(): 50, as steadyState()'s; the gain and the covariances of §2 within 1e-12
+// steady.doublings(): 7, as steadyState()'s; the gain and the covariances of §2 within 1e-12
 auto const updated = filter.update(observe(std::cref(steady.gain()), radar, z));
 ```
 
-The test `SteadyState.AtCompileTimeEqualsAtRunTime` compares it with `steadyState<State>(motion, radar)`: the same type, the same 50 cycles, and every matrix within $10^{-12}$, with Clang 21, GCC 14, and MSVC. `AtCompileTimeGivesTheStatisticsOfItsGain` finds the NIS, the log-determinant, and a filter's update by the gain within $10^{-12}$ of the run-time gain's.
+The test `SteadyState.AtCompileTimeEqualsAtRunTime` compares it with `steadyState<State>(motion, radar)`: the same type, the same 7 doublings, and every matrix within $10^{-12}$, with Clang 21, GCC 14, and MSVC (with the loop: 50 cycles; the doubling was run with Clang). `AtCompileTimeGivesTheStatisticsOfItsGain` finds the NIS, the log-determinant, and a filter's update by the gain within $10^{-12}$ of the run-time gain's.
 
 What the function is, and why:
 
 - **It takes the four matrices, not the models.** Eigen 5's fixed-size `Matrix` can be built from coefficients, copied, and indexed in a constant expression, but none of its expressions can: `Zero()`, `Identity()`, `+`, `*`, and `LLT` are not `constexpr`, so neither are the models' functions. A caller writes each matrix by its coefficients, and $Q$ of a built-in block from its formula, as above for `ConstantVelocity` (Q15).
 - **Both spaces are named,** since the library does not infer a space from a size. A sensor given its matrix without `outputSpace()` measures in `Linear<m>`, so with `Linear<2>` the result has the type `steadyState()` returns for the radar; the test checks that.
-- **One recursion serves both functions.** `internal::steadyStateRecursion()` is written once over a set of operations: Eigen's expressions for `steadyState()`, and loops over the coefficients for this function. The loops are `constexpr`, not `consteval`, because MSVC does not let a `constexpr` template become `consteval` by calling one (P2564, C++23; error C7595), where Clang and GCC do. The test `CoefficientOperationsAgreeWithEigensAtRunTime` runs the loops at run time against the expressions, failures included. That also keeps them in the coverage: Clang's coverage records a function that only the compiler evaluated as one that never ran.
+- **One recursion serves both functions.** `internal::steadyStateDoubling()` is written once over a set of operations: Eigen's expressions for `steadyState()`, and loops over the coefficients for this function. The loops are `constexpr`, not `consteval`, because MSVC does not let a `constexpr` template become `consteval` by calling one (P2564, C++23; error C7595), where Clang and GCC do. The test `CoefficientOperationsAgreeWithEigensAtRunTime` runs the loops at run time against the expressions, failures included. That also keeps them in the coverage: Clang's coverage records a function that only the compiler evaluated as one that never ran.
 - **The square root and the logarithm are the library's own,** `internal::newtonSqrt()` and `internal::seriesLog()` in `Core/Math.h`. `std::sqrt` and `std::log` are not `constexpr` in C++23, and no library tested makes them so at C++26 either: `__cpp_lib_constexpr_cmath` is defined by none of libstdc++, libc++, and MSVC's library, GCC evaluates them as an extension, and MSVC's library does not make even `std::fabs` `constexpr`, which C++23 requires. `compileTimeSqrt()` now calls `newtonSqrt()`.
 - **A gain holds its factor as a matrix.** `internal::FactorizedInnovation` held an `Eigen::LLT`, which is not a literal type; it now holds the Cholesky factor as a plain matrix, a flag, and the log-determinant, so a factorization the compiler computed is a constant like the gain. `fixedGain(K)` is `constexpr` too, so a gain given as a constant matrix is a constant (`FixedGainFilter.AGainOfAConstantMatrixIsAConstant`). `fixedGain(K, S)` is not, since it factorizes $S$ with Eigen (Q16).
-- **A failure is a compile error.** The recursion stops at `internal::steadyStateDidNotConverge()` or `internal::innovationCovarianceNotPositiveDefinite()`, functions declared and never defined, and each compiler's diagnostic names the function and `SteadyState.h`. Such a claim is a new kind of negative compile test, `// constant: <header>: <function>`, which `tests/compile_errors.cmake` runs and `tools/check_compile_errors.py` counts.
-- **The compiler limits the work.** The 4-state example needs more evaluation steps than the default limit of Clang and of MSVC, 1,048,576 each; Clang needs between $10^6$ and $10^7$. `tests/CMakeLists.txt` raises both to $10^8$ for `steady_state.cpp`, and the function's documentation names the flags. GCC's default is enough. A model that converges slowly, such as Q5's, would not fit in any limit a user would set; a doubling algorithm would.
+- **A failure is a compile error.** The recursion stops at `internal::steadyStateDidNotConverge()` or `internal::steadyStateNotPositiveDefinite()` (named `innovationCovarianceNotPositiveDefinite()` before the doubling, which fails there on a measurement noise that is not positive definite), functions declared and never defined, and each compiler's diagnostic names the function and `SteadyState.h`. Such a claim is a new kind of negative compile test, `// constant: <header>: <function>`, which `tests/compile_errors.cmake` runs and `tools/check_compile_errors.py` counts.
+- **The compiler limits the work.** Clang's and MSVC's default limit is 1,048,576 steps. With the loop, the 4-state example needed between 4 and 8 million of Clang's and failed under MSVC's default, and usage.md's 2-state example needed a flag under Clang. With the doubling, the 2-state example fits every default, and the 4-state one needs between 1 and 1.5 million of Clang's and fits MSVC's default (`/Zs`, checked against the loop, which fails there). `tests/CMakeLists.txt` now raises Clang's alone, to $10^7$, for `steady_state.cpp`; GCC's default is enough. Each doubling solves two $n \times n$ systems by Gaussian elimination with partial pivoting, `CoefficientSteadyStateOperations::solve()`, where Eigen's `PartialPivLU` serves at run time.
 - **GCC and a matrix of one column.** Under GCC 14, a `constexpr` Eigen matrix of one column at namespace scope, such as `constexpr Eigen::Matrix<double, 1, 1> one{{1.0}};`, is not a constant: Eigen's list constructor compares the address of the list with `nullptr` on that path, which GCC does not take as a constant there. Inside a function it compiles, and Clang and MSVC take both. The negative compile tests use $2 \times 2$ matrices for that reason.
 
 > **Q15.** A caller of `steadyStateAtCompileTime()` writes $F$ and $Q$ of a built-in block from its formula, which the model already knows. Should the kinematic blocks give their matrices over a step as constants, such as a `constexpr` function of the step on `ConstantVelocity`, written in coefficient loops, so that the call reads `steadyStateAtCompileTime<State, Linear<2>>(ConstantVelocity<Position, Velocity>::transitionOver(dt), ...)`? The exponential of the Singer and Ornstein-Uhlenbeck blocks would need a `constexpr` exponential as well.
@@ -269,11 +287,47 @@ That model is not the built-in blocks'. `ConstantVelocity` and `ConstantAccelera
 | 1 | held acceleration, and `alphaBetaCoefficients()` | 0.75 | 0.5 |
 | 1 | `ConstantVelocity`, by `steadyState()` | 0.756738 | 0.493216 |
 
-The two are within 1.4% of each other here and are not the same, so the test the roadmap first asked for, Kalata's gains against the built-in blocks, would have failed. For a built-in block the gain to use is `steadyState()`'s, which also gives the innovation covariance.
+The two are within 1.4% of each other here and are not the same, so the test the roadmap first asked for, Kalata's gains against the built-in blocks, would have failed.
 
-> **Q9.** Three things about the alpha-beta gains are open. *Sources.* Closed forms exist for the continuous white-noise models; I recall one for the alpha-beta case in Bar-Shalom, Li, and Kirubarajan (2001) and do not know one for white-noise jerk (Fitzgerald 1981 is where I would look). None was read, so none is built. *The factor on $\gamma$.* The page read prints the acceleration update with $2 \gamma / T^2$ and the coefficient as $\gamma = \beta^2 / (2 \alpha)$. With that coefficient the steady-state gain of the model above is $\gamma / T^2$, which the test confirms and the library uses; the page's two statements cannot both be Kalata's, and which is must be read from the paper. *Names.* The coefficients are plain structs with named fields, `AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}`. The first draft had `Alpha{0.5}` and `Beta{0.2}`, as `TimeConstant{}` is spelled, and `Gamma` collided with the Gamma distribution. Are the structs right?
+The two models differ in one number. For $F = \begin{pmatrix} 1 & T \\ 0 & 1 \end{pmatrix}$, a position measurement of variance $r$, and any noise $Q$, write $s = p^-_{11} + r$, so that $\alpha = p^-_{11} / s$ and $\beta / T = p^-_{12} / s$, and eliminate the covariance from the Riccati equation. The three equations of the steady state reduce to two:
 
-> **Q10.** An alpha-beta gain corrects every coordinate of the position alike, which is the steady state only when the measurement noise is the same on each and uncorrelated; §2's gain, for a correlated $R$, has other entries on each coordinate and off the diagonal. Should `alphaBeta()` take coefficients per coordinate, or is a gain that is not a multiple of the identity always `steadyState()`'s or `fixedGain()`'s?
+$$ \frac{\beta^2}{1 - \alpha} = L^2 = \frac{q_{22} T^2}{r}, \qquad
+   \alpha^2 + \alpha \beta - 2 \beta = c \, \beta^2, \quad c = \frac{q_{11} - q_{12} T}{q_{22} T^2}. $$
+
+The held acceleration has $c = -1/4$, `ConstantVelocity` has $c = -1/6$, and $c \ge -1/4$ for any positive semidefinite $Q$. With $u = \sqrt{1 - \alpha}$ and $\beta = L u$ the two are the palindromic quartic $u^4 - L u^3 - (2 + c L^2) u^2 - L u + 1 = 0$, a quadratic in $u + 1/u$:
+
+$$ u + \frac{1}{u} = \frac{L + \sqrt{(1 + 4 c) L^2 + 16}}{2}, \qquad \alpha = 1 - u^2, \qquad
+   \beta = L u. $$
+
+At $c = -1/4$ this is Kalata's formula, written another way, and `alphaBetaCoefficients()` now computes it so, in the form that avoids the cancellation of $(4 + \Lambda - \sqrt{8 \Lambda + \Lambda^2}) / 4$ at large indices. At $c = -1/6$ it is `ConstantVelocity`'s: at index 1 it gives 0.756738 and 0.493216, the table's row. I derived this; no source read states it, and Q9's recollection of Bar-Shalom, Li, and Kirubarajan (2001) was not checked. The tests check it against `steadyState()`.
+
+A block of $d$ coordinates decouples into $d$ such problems for any spectral density $Q_c$ and any positive definite $R$. The generalized eigenvectors $X$ of $Q_c x = \lambda R x$, scaled so that $X^T R X = I$, make $X^T Q_c X = \Lambda$ diagonal as well; in the coordinates $X^T p$ and $X^T v$ the measurement noise is $I$, coordinate $i$'s process noise is $\lambda_i$ times the white-noise $Q$ of one coordinate, and the transition acts on each coordinate alone. So coordinate $i$ has $L_i = \sqrt{\lambda_i T^3}$ and $c = -1/6$, and with $X^{-T} = R X$ the gain and $S$ are
+
+$$ K_p = R X \, \mathrm{diag}(\alpha_i) \, X^T, \quad K_v = R X \, \mathrm{diag}(\beta_i / T) \, X^T, \quad
+   S = R X \, \mathrm{diag}(1 / u_i^2) \, X^T R. $$
+
+`alphaBeta(block, dt, R)` computes these, from `Eigen::GeneralizedSelfAdjointEigenSolver`:
+
+```cpp
+auto const block = ConstantVelocity<Position, Velocity>{0.4};
+auto const gain = alphaBeta(block, dt, R);  // a std::expected
+// std::get<0>(gain->gain().placed()).value, K_p:
+//   0.511299 -0.0235435
+// -0.0235435   0.456364
+// std::get<1>(gain->gain().placed()).value, K_v:
+//   0.359854 -0.0362489
+// -0.0362489   0.275273
+// gain->innovationCovarianceLower(), S: §2's, within 1.2e-15; K within 2.3e-16
+auto const updated = filter.update(observe(std::cref(*gain), radar, z));
+```
+
+It returns a `FixedGain` of a `Rows` on the two blocks with $S$, so an update by it gives the NIS and takes a gate, which the coefficients' gain cannot. It fails with `NotPositiveDefinite` when $R$ is not positive definite or $Q_c$ has a negative eigenvalue beyond rounding. A coordinate that $Q_c$ does not reach gets no gain, as in `steadyState()`. With $Q_c = q I$ the blocks of $K$ are symmetric, as §2's are, and with a $Q_c$ that is not proportional to $R$ they are not (`AlphaBeta.GainOfAConstantVelocityBlockWithAMatrixDensity`). The tests check the gain and $S$ against `steadyState()` within $10^{-10}$, for the radar of §2, for that matrix density, and on one coordinate at the tracking indices of the Kalata test, and a `FixedGainFilter`'s update by each gain within $10^{-10}$.
+
+> **Q9.** Three things about the alpha-beta gains are open. *Sources.* The closed form for `ConstantVelocity` is built (above), derived and tested, with no source read that states it. Is a derivation checked against `steadyState()` enough, or does [published-algorithms-only] ask for a source before it ships? Ekstrand (2012), *Some aspects on filter design for target tracking*, may give it and refused an automated fetch. White-noise jerk, `ConstantAcceleration`, has none built. The same reduction works through the closed loop's characteristic polynomial: the steady state's spectral factor of the measurement's spectrum is a palindromic polynomial of degree $2n$ for $n$ blocks, so a cubic in $z + 1/z$ for three, solvable by Cardano's formula with complex roots. Should it be built as `alphaBetaGamma(block, dt, R)`? *The factor on $\gamma$.* The page read prints the acceleration update with $2 \gamma / T^2$ and the coefficient as $\gamma = \beta^2 / (2 \alpha)$. With that coefficient the steady-state gain of the model above is $\gamma / T^2$, which the test confirms and the library uses; the page's two statements cannot both be Kalata's, and which is must be read from the paper. *Names.* The coefficients are plain structs with named fields, `AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}`. The first draft had `Alpha{0.5}` and `Beta{0.2}`, as `TimeConstant{}` is spelled, and `Gamma` collided with the Gamma distribution. Are the structs right?
+
+> **Q10.** An alpha-beta gain from coefficients corrects every coordinate of the position alike, which is the steady state only when $Q_c$ and $R$ are proportional. `alphaBeta(block, dt, R)` now gives the gain for any $Q_c$ and $R$, so coefficients per coordinate would serve only a gain chosen by hand. Should `alphaBeta()` of coefficients still take them per coordinate, or is that case `fixedGain()`'s?
+
+> **Q17.** `alphaBeta(block, dt, R)` is an overload of `alphaBeta<Position, Velocity>(coefficients, dt)`, deducing the blocks from the `ConstantVelocity` it is given. It takes $R$, not the sensor, and assumes the sensor reads every coordinate of the position directly, as the coefficients' gain does; `steadyState()` takes the sensor. Should it take the sensor and check its matrix, and should it return a `SteadyState`, with $P^-$ and $P^+$, which the closed form also gives? And `steadyState()` now refuses a measurement noise that is not positive definite (§2): acceptable, or should it fall back to the loop there? A `RandomWalk` block has the scalar closed form of `SteadyState.EqualsTheScalarRiccatiSolution` and decouples the same way; should it have the same function, and under what name?
 
 ## 6. Spaces and models that are not linear
 
@@ -349,7 +403,7 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 
 ## 9. Smaller notes
 
-- **Sources not read.** Kalata (1984) and Gray and Murray (1993) are cited through the page that prints their formulas, and Safonov and Athans (1978) through its abstract. `steadyState()`'s comment links the algebraic Riccati equation's page and states no condition for convergence, because no source read states one; what §2 says of the two cases is what the tests show.
+- **Sources not read.** Kalata (1984) and Gray and Murray (1993) are cited through the page that prints their formulas, and Safonov and Athans (1978) through its abstract. The doubling is implemented from §2 of Guo, Chu, Liang, and Lin (2020), the sections that state it, and credits Chu, Fan, Lin, and Wang (2004), which was not read; the closed form of `ConstantVelocity` has no source (Q9). `steadyState()`'s comment links the algebraic Riccati equation's page and states no condition for convergence, because no source read states one; what §2 says of the two cases is what the tests show.
 - **The square-root forms.** `steadyState()` works on covariances. A steady state has no conditioning problem that a root would cure at these sizes, and none was looked for.
 - **`float`.** `steadyState<State, float>()` and a filter given a `float` vector hold no `double`, with models spelled in `float`, as every `float` filter is. The default tolerance in `float` is $1.2 \times 10^{-4}$.
 - **`NDEBUG`.** Compiling the examples with `NDEBUG` showed one parameter of the new headers read only by an assertion, now marked `[[maybe_unused]]`. It also showed four such warnings in headers this branch does not touch (`ContinuousTimeMarkovChain.h:96`, `Divergence.h:283`, and `Gamma.h:362`), which the roadmap's Verification section already expects of a release build.
@@ -364,11 +418,11 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 2. **Q2.** An update by a gain without $S$ returns a `FixedGainUpdate`, with no `std::expected` and no `logLikelihood()`, against [update-outcomes].
 3. **Q3.** An update with $S$ copies $S$ into its result.
 4. **Q4.** `SteadyStateError` beside `NumericError`.
-5. **Q5.** The recursion's start, its stopping test, and when a doubling algorithm replaces it.
+5. **Q5.** The recursion's start, and the check that the doubling's result is a limit.
 6. **Q6.** A gain is copied into each measurement unless given by `std::cref()`.
 7. **Q7.** The filter holds `fixedStep()`'s result unbound, where `KalmanFilter` binds it.
 8. **Q8.** Which other updates refuse a fixed-gain measurement.
-9. **Q9.** The alpha-beta gains: sources for the built-in blocks, the factor on $\gamma$, and the coefficients' spelling.
+9. **Q9.** The alpha-beta gains: a source for the closed form of `ConstantVelocity`, the one of `ConstantAcceleration`, the factor on $\gamma$, and the coefficients' spelling.
 10. **Q10.** Alpha-beta coefficients per coordinate.
 11. **Q11.** Upkeep, printing, allocation cases, an example, and a recursion for a bank of steady-state filters.
 12. **Q12.** Inputs of a call in `steadyState()`.
@@ -376,3 +430,4 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 14. **Q14.** `SteadyState::gain()` and `FixedGain::gain()`, one name for two things.
 15. **Q15.** The matrices of the built-in blocks over a step, as constants for `steadyStateAtCompileTime()`.
 16. **Q16.** `fixedGain(K, S)` of constant matrices as a constant.
+17. **Q17.** What `alphaBeta(block, dt, R)` takes and returns, `steadyState()`'s refusal of a singular $R$, and a `RandomWalk`'s closed form.
