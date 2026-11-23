@@ -683,7 +683,7 @@ steadyState(
  * auto const steady = steadyState<State>(motion, radar);
  * if (steady)
  * {
- *     auto filter = FixedGainFilter{motion, Point<State>{mean}};
+ *     auto filter = FixedGainFilter{motion, State{}, mean};
  *     filter.predict();
  *     auto const updated = filter.update(observe(std::cref(steady->gain()), radar, z));
  * }

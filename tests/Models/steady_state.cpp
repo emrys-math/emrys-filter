@@ -235,14 +235,14 @@ TEST(SteadyState, AtCompileTimeGivesTheStatisticsOfItsGain)
 
     auto const mean = Eigen::Vector4d{1.0, 2.0, 0.5, -0.5};
     auto const z = Eigen::Vector2d{1.4, 1.1};
-    auto byCompileTime = Emrys::FixedGainFilter{motion, Emrys::Point<State>{mean}};
-    auto byRunTime = Emrys::FixedGainFilter{motion, Emrys::Point<State>{mean}};
+    auto byCompileTime = Emrys::FixedGainFilter{motion, State{}, mean};
+    auto byRunTime = Emrys::FixedGainFilter{motion, State{}, mean};
     auto const updatedByCompileTime =
         byCompileTime.update(Emrys::observe(std::cref(steadyAtCompileTime.gain()), radar, z));
     auto const updatedByRunTime = byRunTime.update(Emrys::observe(std::cref(atRunTime->gain()), radar, z));
     ASSERT_TRUE(updatedByCompileTime.has_value());
     ASSERT_TRUE(updatedByRunTime.has_value());
-    expectNear(byCompileTime.state().value(), byRunTime.state().value(), 1e-12);
+    expectNear(byCompileTime.state(), byRunTime.state(), 1e-12);
     EXPECT_NEAR(updatedByCompileTime->logLikelihood(), updatedByRunTime->logLikelihood(), 1e-12);
 }
 

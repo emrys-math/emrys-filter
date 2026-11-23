@@ -30,10 +30,11 @@ The maintainer agreed to these four on 2026-11-21, before the implementation. Th
 - **The alpha-beta gains come in two parts.** The coefficients of a tracking index are tested on the model they are derived for, written with its matrices. A closed form for a built-in block comes from a source that derives it for that block's noise, and until one is read the block's gain is `steadyState()`'s.
 - **`steadyState()` iterates the filter's covariance recursion.** A doubling algorithm could replace the loop later behind the same signature.
 
-And these on 2026-11-22, for §2a:
+And these on 2026-11-22:
 
 - **A steady state computed by the compiler comes from a function of its own,** `steadyStateAtCompileTime()`, which is `consteval`. It is not an overload of `steadyState()`: C++ does not overload on `consteval`, and an overload on matrix arguments would make "given as matrices" mean "only at compile time", which leaves out a caller whose $R$ comes from a calibration at start-up.
 - **Where `steadyState()` returns an error, `steadyStateAtCompileTime()` fails to compile.** It returns the `SteadyState` itself, so no check of a `std::expected` can be left out.
+- **The filter holds its state's space, and its state is a vector (Q1).** There is no `Point` type: a type made for this filter alone was not worth adding, and `Sure` already is a value with its space, the better one for a known input (§1).
 
 These are in decisions.md and taken as given:
 
@@ -52,7 +53,7 @@ $$ x \leftarrow f(x), \qquad x \leftarrow x \boxplus K \, (z \boxminus h(x)). $$
 
 | | `KalmanFilter` | `FixedGainFilter` |
 |---|---|---|
-| State | `GaussianParams<State>` | `Point<State>`, a value in the space |
+| State | `GaussianParams<State>` | a vector, a value in the space the filter holds |
 | Prediction | the model by the filter's method, mean and covariance | the model's function at the estimate |
 | Update's argument | `observe(method, model, z)` | `observe(gain, model, z)` |
 | Gain | computed from the prior, at each update | given, by `fixedGain()`, `steadyState()`, or `alphaBeta()` |
@@ -61,9 +62,9 @@ $$ x \leftarrow f(x), \qquad x \leftarrow x \boxplus K \, (z \boxminus h(x)). $$
 | A fixed step | bound to a `FixedStepModel`, which caches $Q$, its root, $F$, and $F^{-1}$ | held as given; none of the four is computed |
 | Size of the filter, in this document's example | 976 bytes with Clang, 960 with MSVC, 944 with GCC | 128, 128, and 96 |
 
-The state is a `Point` because a vector names no space, and the library never infers a space from a size. `Point<State>{mean}` names a fixed-size space as `GaussianParams<State>{mean, cov}` does, `Point{space, mean}` takes an instance of one sized at run time, and either normalizes the value in the space. `value()` reads it and `setValue()` replaces it.
+A vector names no space, and the library never infers a space from a size, so the filter is given its space beside the estimate: `FixedGainFilter{motion, State{}, mean}`, with an instance of the space, which for one sized at run time carries its sizes. The filter holds the space, `space()` reads it, and its state is the vector: `state()` reads it, the mutable `state()` changes it in place, `setState(x)` replaces it, and `setState(space, x)` replaces both, as when reinitializing over a space of other sizes. The constructor and `setState()` normalize the value in the space.
 
-> **Q1.** `Point` is a placeholder name, and the type sits in `Filters/FixedGainFilter.h`. It is not a distribution, so it does not belong beside `GaussianParams`; it is a value with its space, which nothing else in the library is. Is `Point` its name, and is `Spaces/` or `Filters/` its home? And should `filter.state()` return the `Point`, as now, or the vector, with the space read from the filter?
+> ~~**Q1.** `Point` is a placeholder name, and the type sits in `Filters/FixedGainFilter.h`. It is not a distribution, so it does not belong beside `GaussianParams`; it is a value with its space, which nothing else in the library is. Is `Point` its name, and is `Spaces/` or `Filters/` its home? And should `filter.state()` return the `Point`, as now, or the vector, with the space read from the filter?~~ *Decided (2026-11-22): no `Point`. The filter holds the space and its state is the vector. A type made for this filter alone was not worth its name, and a value with its space is not new to the library: `Sure`, what `sure()` makes, is one, and is the better type for the use a second one would have, a known input, since its name says how a filter treats it and it requires the tag that matches the input to the model's reads. `Sure` does not serve as this state either: an estimate is not known exactly, a state's space need not be tagged, and a state must stay normalized, which a struct with public members cannot keep.*
 
 ## 2. The steady state
 
@@ -162,11 +163,11 @@ What the function is, and why:
 ## 3. The filter
 
 ```cpp
-auto filter = FixedGainFilter{motion, Point<State>{Eigen::Vector4d::Zero()}};
+auto filter = FixedGainFilter{motion, State{}, Eigen::Vector4d::Zero()};
 filter.predict();
 auto const updated = filter.update(observe(std::cref(steady->gain()), radar, z));
 // updated.has_value(), updated->accepted, updated->logLikelihood(), updated->branches.front().nis()
-filter.state().value();  // the estimate
+filter.state();  // the estimate
 ```
 
 The update returns what a `KalmanFilter`'s does, a `FilterUpdate` of one branch in a `std::expected`, with the innovation, its NIS $r^T S^{-1} r$, and the observation's log-likelihood $\log \mathcal{N}(r; 0, S)$, both under the gain's $S$. A `NisMonitor` takes it, and a `reductions::gate()` decides on the NIS before the estimate is written (§4). The `std::expected` is empty only when $S$ is not positive definite, which a gain from `steadyState()` never is.
@@ -192,13 +193,13 @@ The two agree once the Kalman filter's gain has converged, at the rate of §2's 
 The filter reports no covariance. After its first steps, on the model the gain was designed for, its error has the steady state's, so a NEES test builds the Gaussian from the two:
 
 ```cpp
-auto const estimate = GaussianParams<State>{filter.state().value(), steady->updatedCovariance()};
+auto const estimate = GaussianParams<State>{filter.state(), steady->updatedCovariance()};
 monitor.add(truth, estimate);
 ```
 
 Over 500 runs, each started 3 units from the truth in one coordinate, the NEES of the estimate after 60 steps averages 1.02 per degree of freedom and `verdict(0.999)` is `Consistent`. The same runs read after 3 steps average 2.16, and the verdict is `Overconfident` (GCC: 1.02 and 2.26, the same verdicts). That is the first decision above in numbers: the steady state's covariance is a statement about the filter after its first steps, and a state that held it would state it from the first one. The NIS has the same limit: over steps 41 to 400 of the run in the table it averages 0.996 per degree of freedom and is consistent.
 
-A filter that starts with the Kalman filter and continues with a fixed gain is two filters, the second made from the first's mean when the caller decides the first has converged: `FixedGainFilter{motion, Point<State>{kalman.state().mean()}}`.
+A filter that starts with the Kalman filter and continues with a fixed gain is two filters, the second made from the first's mean when the caller decides the first has converged: `FixedGainFilter{motion, State{}, kalman.state().mean()}`.
 
 The process model is held as it is given. A `FixedGainFilter` over `fixedStep(model, dt)` has `predict()` and `predict(Steps{n})`, one over a plain process model has `predict(dt)`, and one over a `FixedStepModel` behaves as the first; the test `PredictsOverAFixedOrAGivenStep` checks the three against each other. Inputs of the call go to the model as `Emrys::propagate()` passes them: a sure one as it is, an uncertain one at its mean.
 
@@ -211,12 +212,12 @@ A gain of the caller's is a matrix over the whole state, or a matrix per block.
 ```cpp
 Eigen::Vector4d const mean{1.0, 2.0, 0.5, -0.5};
 Eigen::Vector2d const z{1.4, 1.1};
-auto filter = FixedGainFilter{motion, Point<State>{mean}};
+auto filter = FixedGainFilter{motion, State{}, mean};
 
 Eigen::Matrix<double, 4, 2> const k{{0.5, 0.0}, {0.0, 0.5}, {0.2, 0.0}, {0.0, 0.2}};
 auto const updated = filter.update(observe(fixedGain(k), radar, z));
 // updated.residual: 0.4 -0.9; updated.accepted: true
-// filter.state().value(): 1.2 1.55 0.58 -0.68
+// filter.state(): 1.2 1.55 0.58 -0.68
 
 // the same gain by rows, from the same start: 1.2 1.55 0.58 -0.68
 auto const rows = fixedGain(Rows{on<Position>(0.5 * Eigen::Matrix2d::Identity()),
@@ -235,7 +236,7 @@ Such a gain has no innovation covariance, and its update returns a `FixedGainUpd
 auto const refused = filter.update(observe(std::cref(steady->gain()), radar, Eigen::Vector2d{40.0, -30.0}),
                                    reductions::gate(0.99));
 // refused->accepted: false; refused->branches.front().nis(): 1676.82
-// filter.state().value(): 1 2 0.5 -0.5, as it was
+// filter.state(): 1 2 0.5 -0.5, as it was
 ```
 
 An $S$ that is not positive definite makes every update by that gain return `GaussianError::NotPositiveDefinite`, with the estimate unchanged.
@@ -248,11 +249,11 @@ The alpha-beta filter corrects a position by $\alpha$ times the position residua
 
 ```cpp
 auto const gain = alphaBeta<Position, Velocity>(AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt);
-auto filter = FixedGainFilter{motion, Point<State>{Eigen::Vector4d{1.0, 2.0, 0.5, -0.5}}};
+auto filter = FixedGainFilter{motion, State{}, Eigen::Vector4d{1.0, 2.0, 0.5, -0.5}};
 filter.predict();
 auto const updated = filter.update(observe(gain, radar, Eigen::Vector2d{1.9, 1.2}));
 // updated.residual: 0.65 -0.55
-// filter.state().value(): 1.575 1.475 0.76 -0.72
+// filter.state(): 1.575 1.475 0.76 -0.72
 ```
 
 The gain is a `Rows` of two multiples of the identity, over two blocks of the same fixed number of coordinates, and has no innovation covariance. `alphaBeta()` asserts that the coefficients make the filter stable on a constant-velocity prediction: the characteristic polynomial of its error is $z^2 + (\alpha + \beta - 2) z + (1 - \alpha)$, whose roots are inside the unit circle exactly when $\alpha > 0$, $\beta > 0$, and $4 - 2 \alpha - \beta > 0$. `alphaBetaGamma<Position, Velocity, Acceleration>()` asserts only that its coefficients are positive.
@@ -290,7 +291,7 @@ auto const compass = measurementModel(Eigen::Matrix<double, 1, 1>{1.0}, reads(pa
 auto const steady = steadyState<Turning>(turning, compass);
 // steady->gain().gain(): 0.568659 0.464403
 
-auto filter = FixedGainFilter{turning, Point<Turning>{Eigen::Vector2d{pi - 0.05, 0.0}}};
+auto filter = FixedGainFilter{turning, Turning{}, Eigen::Vector2d{pi - 0.05, 0.0}};
 Eigen::Matrix<double, 1, 1> const reading{-pi + 0.15};
 auto const updated = filter.update(observe(std::cref(steady->gain()), compass, reading));
 // residual: 0.2, across the seam; heading after the update: -3.07786, in [-pi, pi)
@@ -350,7 +351,7 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 
 - **Sources not read.** Kalata (1984) and Gray and Murray (1993) are cited through the page that prints their formulas, and Safonov and Athans (1978) through its abstract. `steadyState()`'s comment links the algebraic Riccati equation's page and states no condition for convergence, because no source read states one; what §2 says of the two cases is what the tests show.
 - **The square-root forms.** `steadyState()` works on covariances. A steady state has no conditioning problem that a root would cure at these sizes, and none was looked for.
-- **`float`.** `steadyState<State, float>()` and `Point<State, float>` hold no `double`, with models spelled in `float`, as every `float` filter is. The default tolerance in `float` is $1.2 \times 10^{-4}$.
+- **`float`.** `steadyState<State, float>()` and a filter given a `float` vector hold no `double`, with models spelled in `float`, as every `float` filter is. The default tolerance in `float` is $1.2 \times 10^{-4}$.
 - **`NDEBUG`.** Compiling the examples with `NDEBUG` showed one parameter of the new headers read only by an assertion, now marked `[[maybe_unused]]`. It also showed four such warnings in headers this branch does not touch (`ContinuousTimeMarkovChain.h:96`, `Divergence.h:283`, and `Gamma.h:362`), which the roadmap's Verification section already expects of a release build.
 
 > **Q14.** `steady->gain().gain()` reads badly: `SteadyState::gain()` returns the `FixedGain`, and `FixedGain::gain()` returns $K$, which is a matrix or a `Rows`. Which of the two takes another name?
@@ -359,7 +360,7 @@ The fixed-gain filter takes a little over a third of the Kalman filter's time on
 
 ## Questions
 
-1. **Q1.** `Point`: its name, its header, and whether `state()` returns it or the vector.
+1. ~~**Q1.** `Point`: its name, its header, and whether `state()` returns it or the vector.~~ Decided: no `Point`; the filter holds the space, and its state is the vector.
 2. **Q2.** An update by a gain without $S$ returns a `FixedGainUpdate`, with no `std::expected` and no `logLikelihood()`, against [update-outcomes].
 3. **Q3.** An update with $S$ copies $S$ into its result.
 4. **Q4.** `SteadyStateError` beside `NumericError`.

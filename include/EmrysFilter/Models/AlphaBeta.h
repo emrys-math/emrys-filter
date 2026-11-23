@@ -159,7 +159,7 @@ scaledIdentity(Scalar factor)
  *
  * \code
  * auto const gain = alphaBeta<Position, Velocity>(AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt);
- * auto filter = FixedGainFilter{fixedStep(ConstantVelocity<Position, Velocity>{q}, dt), Point<State>{mean}};
+ * auto filter = FixedGainFilter{fixedStep(ConstantVelocity<Position, Velocity>{q}, dt), State{}, mean};
  * filter.predict();
  * filter.update(observe(gain, radar, z));
  * \endcode

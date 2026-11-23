@@ -1,10 +1,10 @@
 #pragma once
 
 /** \file
- * FixedGainFilter, the filter whose update applies a gain it is given (roadmap step 17zm): Point, its state, an
- * estimate with no covariance; FixedGainUpdate, what an update by a gain without an innovation covariance returns;
- * and the filter, which predicts its estimate through a process model and corrects it by each measurement's own
- * FixedGain. The gains are Models/FixedGain.h's, Models/SteadyState.h's, and Models/AlphaBeta.h's.
+ * FixedGainFilter, the filter whose update applies a gain it is given (roadmap step 17zm): FixedGainUpdate, what an
+ * update by a gain without an innovation covariance returns; and the filter, whose state is an estimate with no
+ * covariance, which it predicts through a process model and corrects by each measurement's own FixedGain. The gains are
+ * Models/FixedGain.h's, Models/SteadyState.h's, and Models/AlphaBeta.h's.
  */
 
 #include <array>
@@ -31,87 +31,6 @@
 
 namespace Emrys
 {
-
-/** \ingroup Filters
- * \brief A point estimate: a value in a space, with no covariance. The state of a FixedGainFilter.
- *
- * A vector alone names no space, so the point does, as GaussianParams names the space of its mean:
- * <tt>Point<State>{mean}</tt> over a fixed-size space, or <tt>Point{space, mean}</tt> with an instance of one sized
- * at run time. The value is normalized in the space when it is given, as values from outside are.
- *
- * \tparam Space_   the space
- * \tparam Scalar_  the scalar type
- *
- * \sa FixedGainFilter
- */
-template <Space Space_, RealScalar Scalar_ = double>
-class Point
-{
-public:
-
-    using Scalar = Scalar_;                           ///< the scalar type
-    using SpaceType = Space_;                         ///< the space
-    using VectorType = ValueVector<Space_, Scalar_>;  ///< the value's type
-
-    /** The point \a value in the fixed-size space \a Space_. */
-    template <MatrixExpression V>
-        requires FixedSizeSpace<Space_> && std::default_initializable<Space_>
-    explicit Point(V && value)
-        : Point{Space_{}, std::forward<V>(value)}
-    {}
-
-    /** The point \a value in \a space. */
-    template <MatrixExpression V>
-    Point(Space_ space, V && value)
-        : m_space{std::move(space)}
-        , m_value{std::forward<V>(value)}
-    {
-        EMRYS_FILTER_ASSERT(m_value.size() == Emrys::valueDimension(m_space) && "a point must be a value in its space");
-        normalizeValues(m_space, m_value);
-    }
-
-    /** \returns the space */
-    [[nodiscard]] Space_ const &
-    space() const
-    {
-        return m_space;
-    }
-
-    /** \returns the value */
-    [[nodiscard]] VectorType const &
-    value() const
-    {
-        return m_value;
-    }
-
-    /** Replaces the value by \a value, a value in the same space, normalized there. */
-    template <MatrixExpression V>
-    void
-    setValue(V && value)
-    {
-        EMRYS_FILTER_ASSERT(value.size() == Emrys::valueDimension(m_space) && "a point must be a value in its space");
-        m_value = std::forward<V>(value);
-        normalizeValues(m_space, m_value);
-    }
-
-    /** \returns the number of coordinates of the value */
-    [[nodiscard]] Eigen::Index
-    valueDimension() const
-    {
-        return m_value.size();
-    }
-
-private:
-
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;  ///< the space, with its sizes
-    VectorType m_value;                             ///< the value
-};
-
-/// \cond DEDUCTION_GUIDES
-template <Space Space_, MatrixExpression V>
-Point(Space_, V &&) -> Point<Space_, typename internal::CrtpDerived<V>::Scalar>;
-
-/// \endcond
 
 /** \ingroup Filters
  * \brief What a FixedGainFilter's update returns when its gain has no innovation covariance: the residual it
@@ -192,16 +111,17 @@ steppedTime([[maybe_unused]] Model const & model)
  * auto const motion = fixedStep(ConstantVelocity<Position, Velocity>{q}, dt);
  * auto const radar = measurementModel(Eigen::Matrix2d::Identity(), reads(path<Position>), additiveNoise(R));
  * auto const steady = steadyState<State>(motion, radar);  // a std::expected
- * auto filter = FixedGainFilter{motion, Point<State>{mean}};
+ * auto filter = FixedGainFilter{motion, State{}, mean};
  * filter.predict();
  * auto const updated = filter.update(observe(std::cref(steady->gain()), radar, z));
  * \endcode
  *
- * The state is a Point, since the filter carries no covariance. The covariance of its error is not the filter's to
- * report: from a start the gain was not designed for, and with a gain that is not a Kalman filter's limit, it is
- * not the design's. Once a steady-state gain's filter has run past its transient on the model it was designed for,
- * its error covariance is SteadyState::updatedCovariance() after an update and SteadyState::predictedCovariance()
- * before one, and a NEES test takes <tt>GaussianParams<State>{filter.state().value(),
+ * The filter holds its state's space, given as an instance, which for a space sized at run time carries its sizes,
+ * and its state is a value in that space: a vector, since the filter carries no covariance. The covariance of its error
+ * is not the filter's to report: from a start the gain was not designed for, and with a gain that is not a Kalman
+ * filter's limit, it is not the design's. Once a steady-state gain's filter has run past its transient on the model it
+ * was designed for, its error covariance is SteadyState::updatedCovariance() after an update and
+ * SteadyState::predictedCovariance() before one, and a NEES test takes <tt>GaussianParams<State>{filter.state(),
  * steady->updatedCovariance()}</tt>.
  *
  * The models need not be linear: the prediction is the process model's function at the estimate, with each
@@ -233,20 +153,32 @@ class FixedGainFilter
 
 public:
 
-    using Scalar = Scalar_;                    ///< the scalar type
-    using SpaceType = Space_;                  ///< the state's space
-    using ModelType = Model_;                  ///< the process model, as given
-    using StateType = Point<Space_, Scalar_>;  ///< the state the filter owns
+    using Scalar = Scalar_;                          ///< the scalar type
+    using SpaceType = Space_;                        ///< the state's space
+    using ModelType = Model_;                        ///< the process model, as given
+    using StateType = ValueVector<Space_, Scalar_>;  ///< the state the filter owns, a value in its space
 
-    /** A filter with process model \a model and initial estimate \a state, whose space the model's writes must
-     * partition.
+    /** A filter with process model \a model and initial estimate \a state, a value in \a space, whose partition
+     * the model's writes must be. The value is normalized in the space, as values from outside are. The scalar
+     * type is the value's, by the deduction guide alone.
      */
-    FixedGainFilter(Model_ model, StateType state)
+    template <MatrixExpression V>
+    FixedGainFilter(Model_ model, std::type_identity_t<Space_> space, V && state)
         : m_model{std::move(model)}
-        , m_state{std::move(state)}
+        , m_space{std::move(space)}
+        , m_state{std::forward<V>(state)}
         , m_timeStep{internal::steppedTime<Scalar_>(m_model)}
     {
-        internal::assertPartitions(internal::steppedModel(m_model), m_state.space());
+        internal::assertPartitions(internal::steppedModel(m_model), m_space);
+        assertInSpace(m_state);
+        normalizeValues(m_space, m_state);
+    }
+
+    /** \returns the state's space */
+    [[nodiscard]] Space_ const &
+    space() const
+    {
+        return m_space;
     }
 
     /** \returns the current estimate */
@@ -256,19 +188,41 @@ public:
         return m_state;
     }
 
-    /** \returns the current estimate, to change where it is between steps, by Point::setValue() */
+    /** \returns the current estimate, to change where it is between steps. It must stay a value in the filter's
+     * space, normalized there; setState() replaces it with another, and normalizes it.
+     */
     [[nodiscard]] StateType &
     state()
     {
         return m_state;
     }
 
-    /** Replaces the estimate, as when reinitializing, with one whose space the process model's writes partition. */
+    /** Replaces the estimate, as when reinitializing, with \a state, a value in the filter's space, normalized
+     * there.
+     */
+    template <MatrixExpression V>
     void
-    setState(StateType state)
+    setState(V && state)
     {
-        internal::assertPartitions(internal::steppedModel(m_model), state.space());
-        m_state = std::move(state);
+        assertInSpace(state);
+        m_state = std::forward<V>(state);
+        normalizeValues(m_space, m_state);
+    }
+
+    /** Replaces the space and the estimate, as when reinitializing over a space of other sizes, with \a state, a
+     * value in \a space, whose partition the process model's writes must be, as the constructor's are.
+     */
+    template <MatrixExpression V>
+    void
+    setState(Space_ space, V && state)
+    {
+        internal::assertPartitions(internal::steppedModel(m_model), space);
+        EMRYS_FILTER_ASSERT(
+            state.size() == Emrys::valueDimension(space) && "a fixed-gain filter's state must be a value in its space"
+        );
+        m_space = std::move(space);
+        m_state = std::forward<V>(state);
+        normalizeValues(m_space, m_state);
     }
 
     /** \returns the process model, as given */
@@ -347,8 +301,7 @@ public:
         );
         auto const & gain = internal::gainOf(measurement.method());
         using Gain = std::remove_cvref_t<decltype(gain)>;
-        auto const & space = m_state.space();
-        auto const resolved = internal::resolveMeasurement(measurement, space);
+        auto const resolved = internal::resolveMeasurement(measurement, m_space);
         using Resolved = std::remove_cvref_t<decltype(resolved)>;
         static_assert(
             Resolved::HasFunction,
@@ -363,7 +316,7 @@ public:
         using MeasurementSpace = typename Resolved::Out;
         using Predicted = typename Moments<MeasurementSpace, Scalar_>::VectorType;
         auto const & measurementSpace = resolved.space();
-        Predicted predicted = internal::valueOf(resolved.evaluateAtState(m_state.value())).eval();
+        Predicted predicted = internal::valueOf(resolved.evaluateAtState(m_state)).eval();
         normalizeValues(measurementSpace, predicted);
         if constexpr (Resolved::HasAdditiveNoise)
         {
@@ -421,10 +374,9 @@ private:
     void
     step(Scalar_ dt, Inputs const &... inputs)
     {
-        auto const & space = m_state.space();
-        typename StateType::VectorType moved =
-            Emrys::propagate(space, m_state.value(), internal::steppedModel(m_model), dt, inputs...);
-        m_state.setValue(std::move(moved));
+        StateType moved = Emrys::propagate(m_space, m_state, internal::steppedModel(m_model), dt, inputs...);
+        m_state = std::move(moved);
+        normalizeValues(m_space, m_state);
     }
 
     /** Adds \a gain times \a residual to the estimate. */
@@ -432,23 +384,35 @@ private:
     void
     correct(Gain const & gain, Residual const & residual)
     {
-        auto const & space = m_state.space();
-        DifferenceVector<Space_, Scalar_> const correction = internal::gainTimes<Scalar_>(space, gain.gain(), residual);
-        typename StateType::VectorType corrected = Emrys::plus(space, m_state.value(), correction);
-        m_state.setValue(std::move(corrected));
+        DifferenceVector<Space_, Scalar_> const correction =
+            internal::gainTimes<Scalar_>(m_space, gain.gain(), residual);
+        StateType corrected = Emrys::plus(m_space, m_state, correction);
+        m_state = std::move(corrected);
+        normalizeValues(m_space, m_state);
+    }
+
+    /** Asserts that \a state is a value in the filter's space. */
+    template <typename V>
+    void
+    assertInSpace([[maybe_unused]] V const & state) const
+    {
+        EMRYS_FILTER_ASSERT(
+            state.size() == Emrys::valueDimension(m_space) && "a fixed-gain filter's state must be a value in its space"
+        );
     }
 
     /// the step in the filter's scalar, or nothing
     using StepTime = std::conditional_t<FixesStep, Scalar_, internal::NoStepTime>;
 
     Model_ m_model;                                      ///< the process model, as given
-    StateType m_state;                                   ///< the estimate
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;       ///< the state's space, with its sizes
+    StateType m_state;                                   ///< the estimate, a value in the space
     EMRYS_FILTER_NO_UNIQUE_ADDRESS StepTime m_timeStep;  ///< the model's fixed step, converted once
 };
 
 /// \cond DEDUCTION_GUIDES
-template <typename Model, Space Space_, RealScalar Scalar>
-FixedGainFilter(Model, Point<Space_, Scalar>) -> FixedGainFilter<Space_, Model, Scalar>;
+template <typename Model, Space Space_, MatrixExpression V>
+FixedGainFilter(Model, Space_, V &&) -> FixedGainFilter<Space_, Model, typename internal::CrtpDerived<V>::Scalar>;
 /// \endcond
 
 }  // namespace Emrys

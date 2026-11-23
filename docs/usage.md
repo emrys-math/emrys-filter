@@ -223,13 +223,13 @@ auto const steady = Emrys::steadyState<State>(motion, gps);
 if (!steady) {
   // SteadyStateError::NotConverged: the covariance did not settle
 }
-auto filter = Emrys::FixedGainFilter{motion, Emrys::Point<State>{mean}};
+auto filter = Emrys::FixedGainFilter{motion, State{}, mean};
 filter.predict();
 auto const updated =
     filter.update(Emrys::observe(std::cref(steady->gain()), gps, z));
 ```
 
-Its state is a `Point`, read with `filter.state().value()`. Once it has run past its first steps, its estimates are the Kalman filter's, and its error covariance is `steady->updatedCovariance()` after an update and `steady->predictedCovariance()` before one. In its first steps, and on a system that departs from the models, that covariance does not describe its error, and nothing in the filter tells you so; check it in simulation as below. The update returns what a `KalmanFilter`'s does, so a `NisMonitor` and a `reductions::gate()` work as they do there. A gain of your own is `Emrys::fixedGain(K)`, or by block `Emrys::fixedGain(Emrys::Rows{Emrys::on<Position>(a), Emrys::on<Velocity>(b)})`, and `Emrys::alphaBeta<Position, Velocity>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt)` is the alpha-beta filter's; such a gain has no innovation covariance, so its update gives no NIS and takes no gate.
+The filter holds the space it is given, and its state is the estimate, a vector in that space, read with `filter.state()`. Once it has run past its first steps, its estimates are the Kalman filter's, and its error covariance is `steady->updatedCovariance()` after an update and `steady->predictedCovariance()` before one. In its first steps, and on a system that departs from the models, that covariance does not describe its error, and nothing in the filter tells you so; check it in simulation as below. The update returns what a `KalmanFilter`'s does, so a `NisMonitor` and a `reductions::gate()` work as they do there. A gain of your own is `Emrys::fixedGain(K)`, or by block `Emrys::fixedGain(Emrys::Rows{Emrys::on<Position>(a), Emrys::on<Velocity>(b)})`, and `Emrys::alphaBeta<Position, Velocity>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, dt)` is the alpha-beta filter's; such a gain has no innovation covariance, so its update gives no NIS and takes no gate.
 
 On an embedded target you may want the gain as a constant, with no code of the computation in the program. `Emrys::steadyStateAtCompileTime<State, Emrys::Linear<2>>(F, Q, H, R)` computes the same steady state in the compiler. It takes the model's matrices over the step, each given by its coefficients, since Eigen's expressions such as `Identity()` or `*` can't be evaluated by the compiler, and names the measurement space, `Linear<m>` for a sensor given its matrix. For a `Track` of a range and its rate, measured in range:
 

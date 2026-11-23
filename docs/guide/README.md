@@ -69,7 +69,7 @@ The record the caller keeps of the forward pass and the backward pass over it: `
 
 ### 5. Fixed-gain filters
 
-`FixedGainFilter` and its state `Point`; `FixedGain`, `fixedGain()`, `Rows`, and the `observe()` that takes a gain in a method's place; `steadyState()` and `SteadyState`; and the alpha-beta and alpha-beta-gamma gains and the coefficients of a tracking index.
+`FixedGainFilter`, which holds its state's space and a vector; `FixedGain`, `fixedGain()`, `Rows`, and the `observe()` that takes a gain in a method's place; `steadyState()` and `SteadyState`; and the alpha-beta and alpha-beta-gamma gains and the coefficients of a tracking index.
 
 - Decisions: none recorded yet; [filters-and-recursions], [update-outcomes], [state-access], [fixed-step-models], [method-per-measurement], [linear-sensors], and [published-algorithms-only] as given.
 - Headers: `Filters/FixedGainFilter.h`, `Models/FixedGain.h`, `Models/SteadyState.h`, `Models/AlphaBeta.h`.

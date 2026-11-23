@@ -771,7 +771,7 @@ particleFixedStepWithoutRoot()
 [[maybe_unused]] auto
 makeFixedGainFilter()
 {
-    return Emrys::FixedGainFilter{makeModel(), Emrys::Point<State>{Eigen::Vector4d::Zero()}};
+    return Emrys::FixedGainFilter{makeModel(), State{}, Eigen::Vector4d::Zero()};
 }
 
 // A gain over the state for a fix of the position, with or without its innovation covariance.
