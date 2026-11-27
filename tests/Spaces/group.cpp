@@ -1,19 +1,19 @@
 // Lie groups as spaces (docs/guide/groups.md, a prototype): which spaces satisfy LieGroup; the group members of
 // Linear, Periodic, UnitQuaternion, Composite, and Repeated through the free functions of Spaces/Group.h; and
 // ExtendedPose, the family of a rotation and the vectors it turns, of fixed size, of run-time size, and in the plane
-// under a heading in degrees. checkGroup() checks each group's members against each other; expected values for the
-// poses come from Eigen's 4 by 4 homogeneous matrices and its matrix exponential, an implementation independent of
+// under a heading in degrees. checks::checkGroup() checks each group's members against each other; expected values for
+// the poses come from Eigen's 4 by 4 homogeneous matrices and its matrix exponential, an implementation independent of
 // the space's.
 
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/ExtendedPose.h>
 #include <EmrysFilter/Spaces/Group.h>
-#include <EmrysFilter/Spaces/GroupChecks.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
+#include <EmrysFilter/Checks/Group.h>
 
 #include <gtest/gtest.h>
 
@@ -23,7 +23,6 @@
 #include <numbers>
 
 using Emrys::block;
-using Emrys::checkGroup;
 using Emrys::Composite;
 using Emrys::Degrees360;
 using Emrys::DifferenceMatrix;
@@ -39,6 +38,7 @@ using Emrys::Rotation;
 using Emrys::Space;
 using Emrys::UnitQuaternion;
 using Emrys::ValueVector;
+using Emrys::checks::checkGroup;
 
 namespace
 {
@@ -190,13 +190,13 @@ TEST(Group, AdditiveGroupsComposeByAddition)
     EXPECT_TRUE(Emrys::identity<Position>().isZero());
     EXPECT_TRUE(Emrys::exp<Position>(a).isApprox(a));
     EXPECT_TRUE(Emrys::adjoint<Position>(a).isIdentity());
-    EXPECT_LT(checkGroup(Position{}, a, b, Eigen::Vector3d{0.1, 0.2, -0.3}).worst(), tolerance);
+    EXPECT_LT(checkGroup(Position{}, a, b, Eigen::Vector3d{0.1, 0.2, -0.3}).largestResidual(), tolerance);
 
     // A heading wraps: 3 rad and 1 rad compose to 4 - 2 pi.
     Eigen::Matrix<double, 1, 1> const three{3.0};
     Eigen::Matrix<double, 1, 1> const one{1.0};
     EXPECT_NEAR(Emrys::compose<Heading>(three, one)(0), 4.0 - 2 * std::numbers::pi, tolerance);
-    EXPECT_LT(checkGroup(Heading{}, three, one, Eigen::Matrix<double, 1, 1>{0.7}).worst(), tolerance);
+    EXPECT_LT(checkGroup(Heading{}, three, one, Eigen::Matrix<double, 1, 1>{0.7}).largestResidual(), tolerance);
 }
 
 TEST(Group, UnitQuaternionIsAGroup)
@@ -204,7 +204,7 @@ TEST(Group, UnitQuaternionIsAGroup)
     Eigen::Vector4d const a = UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
     Eigen::Vector4d const b = UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
     Eigen::Vector3d const d{0.3, 0.5, -0.4};
-    EXPECT_LT(checkGroup(Attitude{}, a, b, d).worst(), tolerance);
+    EXPECT_LT(checkGroup(Attitude{}, a, b, d).largestResidual(), tolerance);
     Eigen::Quaterniond const product = Eigen::Quaterniond{a} * Eigen::Quaterniond{b};
     EXPECT_TRUE(Emrys::compose<Attitude>(a, b).isApprox(product.coeffs()));
     EXPECT_TRUE(Emrys::adjoint<Attitude>(a).isApprox(Eigen::Quaterniond{a}.toRotationMatrix()));
@@ -219,7 +219,7 @@ TEST(Group, CompositeIsAGroupBlockByBlock)
     b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), -1, 0.5, 2;
     Eigen::Matrix<double, 6, 1> d;
     d << 0.3, 0.5, -0.4, 0.1, 0.2, 0.3;
-    EXPECT_LT(checkGroup(State{}, a, b, d).worst(), tolerance);
+    EXPECT_LT(checkGroup(State{}, a, b, d).largestResidual(), tolerance);
     DifferenceMatrix<State> const ad = Emrys::adjoint<State>(a);
     EXPECT_TRUE(ad.bottomRightCorner(3, 3).isIdentity());
     EXPECT_TRUE(ad.topRightCorner(3, 3).isZero());
@@ -239,7 +239,7 @@ TEST(Group, PoseMatchesHomogeneousMatrices)
     // Ad_a d is the element whose matrix is a hat(d) a^-1.
     Eigen::Matrix<double, 6, 1> const turned = Emrys::adjoint<Pose>(a) * d;
     EXPECT_TRUE(hat(turned).isApprox(homogeneous(a) * hat(d) * homogeneous(a).inverse(), 1e-12));
-    EXPECT_LT(checkGroup(Pose{}, a, b, d).worst(), 1e-11);
+    EXPECT_LT(checkGroup(Pose{}, a, b, d).largestResidual(), 1e-11);
 
     // A position's rows are a step in the body frame: a step in them alone moves the position by R times it.
     Eigen::Matrix<double, 6, 1> alone = Eigen::Matrix<double, 6, 1>::Zero();
@@ -286,7 +286,7 @@ TEST(Group, RunTimeSizedGroup)
     Eigen::VectorXd b(16);
     b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1, 2, 2, -3, 1, 1, 1, -2, 0, 3;
     Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(15, -0.5, 0.6);
-    EXPECT_LT(checkGroup(space, a, b, d).worst(), 1e-11);
+    EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
 
     // The second foot by its path, and its rows of a difference.
     EXPECT_TRUE(block<Feet>(space, a, 1).isApprox(Eigen::Vector3d{4, 5, 6}));
@@ -309,7 +309,7 @@ TEST(Group, PlanarPoseUnderAHeadingInDegrees)
     Eigen::Vector3d const a{30.0, 1.0, 2.0};
     Eigen::Vector3d const b{100.0, -0.5, 0.3};
     Eigen::Vector3d const d{20.0, 0.4, -0.2};
-    EXPECT_LT(checkGroup(PlanarPose{}, a, b, d).worst(), 1e-11);
+    EXPECT_LT(checkGroup(PlanarPose{}, a, b, d).largestResidual(), 1e-11);
 
     double const radians = 30.0 * std::numbers::pi / 180.0;
     Eigen::Rotation2Dd const turn{radians};

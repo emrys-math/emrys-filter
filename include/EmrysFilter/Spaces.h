@@ -27,7 +27,6 @@
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/ExtendedPose.h>
 #include <EmrysFilter/Spaces/Group.h>
-#include <EmrysFilter/Spaces/GroupChecks.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Selection.h>

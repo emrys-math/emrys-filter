@@ -16,7 +16,7 @@ with [lie-groups], [covariance-reset], [model-placement], and [unit-quaternion] 
 [decisions.md](../design/decisions.md), this document is the newer one; "Decisions so far" lists
 what was decided and is not yet written there.
 
-Headers reviewed: `Spaces/Group.h`, `Spaces/GroupChecks.h`, `Spaces/ExtendedPose.h`, the group
+Headers reviewed: `Spaces/Group.h`, `Checks/Group.h`, `Spaces/ExtendedPose.h`, the group
 members of `Spaces/UnitQuaternion.h`, the carries in `Spaces/Reset.h` and `Models/Condition.h`,
 `roots::worldSide()` in `Distributions/Roots.h`, `Models/GroupModels.h`, `Models/Insertion.h`, and
 what changed for a pose's parts in `Models/ResolvedReads.h`, `Models/MeasurementReads.h`,
@@ -166,18 +166,32 @@ identity. For `Composite<Attitude, Bias>` at `a` with any bias:
 under addition or a `Composite` or `Repeated` of such, and the adjoint carry (§5) does nothing
 there.
 
-`checkGroup(space, a, b, d)` in `Spaces/GroupChecks.h` checks a group's members against each other
-at two values and a difference, for the author of a group written from scratch. It returns the
-largest residual of each relation: the group axioms, `plus()` and `minus()` against the two
-formulas above, the adjoint against the product, and the right Jacobian against the automatic
-derivative of $\mathrm{Log}(\mathrm{Exp}(d)^{-1} \mathrm{Exp}(d + \epsilon))$:
+`Checks/Group.h` checks a group's members against each other, for the author of a group
+written from scratch to run in a test. No umbrella header includes it, and its functions are in
+`Emrys::checks`. Each relation has a function that takes only what the relation needs and returns
+its residual, the largest absolute coordinate of what should be zero: `checkIdentity(space, a)` and
+`checkInverse(space, a)`, on both sides; `checkAssociativity(space, a, b, d)`, with the third value
+$\mathrm{Exp}(d)$; `checkLogOfExp(space, d)`; `checkPlus(space, a, d)` and `checkMinus(space, a, b)`,
+against the two formulas above; `checkAdjoint(space, a, d)`, against the product; and
+`checkRightJacobian(space, d)` and `checkLeftJacobian(space, d)`, against the automatic derivatives of
+$\mathrm{Log}(\mathrm{Exp}(d)^{-1} \mathrm{Exp}(d + \epsilon))$ and
+$\mathrm{Log}(\mathrm{Exp}(d + \epsilon) \mathrm{Exp}(d)^{-1})$. `checkGroup(space, a, b, d)` runs all
+nine:
 
 ```cpp
-Emrys::GroupCheck const check = Emrys::checkGroup(Attitude{}, a, b, d);
-// identity 1e-16, inverse 0e+00, associative 2e-16, logOfExp 6e-17
-// plus 0e+00, minus 6e-17, adjoint 2e-16, rightJacobian 1e-16
-check.worst();   // the largest of the eight
+Emrys::checks::GroupCheck const check = Emrys::checks::checkGroup(Attitude{}, a, b, d);
+check.largestResidual();   // the largest of the nine
+
+// One relation at more values: the right Jacobian along a line of steps.
+for (double t = 0.5; t < 3.0; t += 0.5)
+{
+    Emrys::checks::checkRightJacobian(Attitude{}, Eigen::Vector3d{t * d});
+}
 ```
+
+*Since the rebase.* The user decided that the checks are in `Checks/` and `Emrys::checks`, out of
+the umbrella headers, one function per relation, with the left Jacobian and the inverse on the left
+added, and `worst()` renamed `largestResidual()` (decisions.md [layered-headers]).
 
 The tests call it on every group in the table, on a pose of run-time size, and on a planar pose in
 degrees.

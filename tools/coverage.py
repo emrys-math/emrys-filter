@@ -50,7 +50,7 @@ import xml.etree.ElementTree as ElementTree
 
 REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
 HEADERS = REPOSITORY / 'include' / 'EmrysFilter'
-LAYERS = ['Core', 'Spaces', 'Distributions', 'Models', 'Filters', 'Smoothers']
+LAYERS = ['Core', 'Spaces', 'Distributions', 'Models', 'Filters', 'Smoothers', 'Checks']
 UMBRELLA = 'umbrella headers'
 # The variables that are false for every argument, whose static_assert makes a claimed compile error.
 ALWAYS_FALSE = ('internal::alwaysFalse<', 'internal::noSensorFor<')

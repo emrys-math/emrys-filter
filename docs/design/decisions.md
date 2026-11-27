@@ -127,7 +127,7 @@ Read the index, then the decisions your change touches.
 | [state-access](#state-access) | Every filter has a mutable `state()` to change its state in place and `setState()` to replace it |
 | [update-outcomes](#update-outcomes) | Every filter's update reports one of four outcomes in one shape, and no filter copies its state to undo one |
 | **Project** | |
-| [layered-headers](#layered-headers) | Headers are grouped in layered directories, under one namespace |
+| [layered-headers](#layered-headers) | Headers are grouped in layered directories, under one namespace, with checks for tests apart |
 | [analysis-project](#analysis-project) | Analysis tools live in one separate project; the libraries keep the numerics |
 | [benchmarks](#benchmarks) | Speed is benchmarked in this repository against hand-rolled Eigen |
 | [speed-before-build-time](#speed-before-build-time) | No change to the headers trades a filter's speed for compile time |
@@ -1483,9 +1483,9 @@ Read the index, then the decisions your change touches.
 
 ### layered-headers
 
-*Headers are grouped in layered directories, under one namespace.*
+*Headers are grouped in layered directories, under one namespace, with checks for tests apart.*
 
-**Rule.** The headers live in layered directories under `include/EmrysFilter/`, each a layer that includes only from itself and the layers before it: `Core/`, `Spaces/`, `Distributions/`, `Models/`, `Filters/`, and `Smoothers/`. Each has an umbrella header beside it, and `EmrysFilter.h` includes every umbrella header. A header includes another as `<EmrysFilter/Spaces/Space.h>`, never by a relative path, and `tools/check_layers.py` fails on an include from a later layer. Within a directory, a parameters type and its view may include each other. `tests/` mirrors the directories. The library keeps one namespace, `Emrys`. The headers stay the primary interface; a C++23 module, if one comes, is an addition beside them.
+**Rule.** The headers live in layered directories under `include/EmrysFilter/`, each a layer that includes only from itself and the layers before it: `Core/`, `Spaces/`, `Distributions/`, `Models/`, `Filters/`, and `Smoothers/`. Each has an umbrella header beside it, and `EmrysFilter.h` includes every umbrella header. A header includes another as `<EmrysFilter/Spaces/Space.h>`, never by a relative path, and `tools/check_layers.py` fails on an include from a later layer. Within a directory, a parameters type and its view may include each other. `tests/` mirrors the directories. The library keeps one namespace, `Emrys`, but for checks a test runs, such as `checkGroup()`: they live in `Checks/`, after the layers and in no umbrella header, in `Emrys::checks`, so no program gets one unasked. The headers stay the primary interface; a C++23 module, if one comes, is an addition beside them.
 
 **Why.** A flat directory of every header no longer told a reader where to look or what depends on what, and directories make a violation of the layering visible in an include path. Eigen is one namespace with module directories, which is the shape to follow, and the umbrella headers map onto partitions of a module if one is added. The smoothers are a layer after the filters because each history reads its filter's joints and no filter reads a history; in one header among the filters, a Kalman smoother included every filter.
 
