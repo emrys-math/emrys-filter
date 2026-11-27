@@ -200,14 +200,13 @@ degrees.
 `map()`, as overloads of one argument fewer than the members. No other group has a typed view,
 because Eigen has no type for one.
 
-> **Q7.** The signatures of `LieGroup`'s members, and whether `UnitQuaternion`'s `exp` returns
-> Eigen's quaternion or coefficients.
->
-> *Proposed.* As above: members that write through `out`, free functions that return coefficients,
-> and `UnitQuaternion`'s typed overloads kept. One cost showed while writing these examples: the
-> free functions `exp` and `log` are in the namespace `Emrys`, so code under `using namespace Emrys`
-> has them beside `std::exp` and the C library's. Nothing in the library or its tests failed for
-> it, since every call there is qualified.
+> **Q7.** *Decided 2026-11-27.* As above. The members write through `out`, as a space's `plus()`,
+> `minus()`, and `resetJacobian()` do; that precedent is enough. `UnitQuaternion` keeps its typed
+> overloads. The free functions keep the names `exp` and `log` in `Emrys`, beside `std::exp` under
+> `using namespace Emrys`, which overload resolution tells apart. Whether the free functions should
+> take and return `Eigen::Quaternion` for a unit quaternion has good arguments each way: they keep
+> returning coefficients, and the question waits on users' feedback
+> ([user-questions.md](../design/user-questions.md)).
 
 ## 2. One side
 
@@ -1140,7 +1139,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open. The prototype implements the answer marked *Proposed* where the question is raised.
+Each is open but Q7. The prototype implements the answer marked *Proposed* where the question is raised.
 
 1. How do separate models write parts of one group, and should a measurement's read of a part
    take only the smaller pose of the rotation and the vectors read? (§6)
@@ -1152,8 +1151,9 @@ Each is open. The prototype implements the answer marked *Proposed* where the qu
    the side (§5); `observedInWorld()` and `observedInBody()` in place of a general action (§7).
 6. What must a rotation provide to head the family, and should every one-coordinate `Periodic`
    space be one? (§3)
-7. The signatures of `LieGroup`'s members, and free functions named `exp` and `log` in the
-   namespace `Emrys`. (§1)
+7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
+   overloads, and the free functions keep their names and return coefficients, which waits on
+   users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
 8. How does a model say that its Jacobian does not depend on the estimate, how is $b$ spelled, and
    what backs the claim about cost? (§7)
 9. How does a sigma-point method get the world side: the update's policy, a prediction's method,
