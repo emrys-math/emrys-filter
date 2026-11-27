@@ -1418,29 +1418,29 @@ squareRootWithReport(A const & axes, Eigen::MatrixBase<Derived> const & cov)
 }
 
 /** \ingroup Distributions
- * \brief Axes for a sigma-point spread on the world side of a Lie group (docs/guide/groups.md, open question 9; a
+ * \brief Axes for a sigma-point spread on the left side of a Lie group (docs/guide/groups.md, open question 9; a
  * prototype): the root \f$ \mathrm{Ad}_{\hat X}^{-1} \, S_w \f$, with \f$ S_w \f$ the root by \a Inner of the
- * covariance in world-frame differences, \f$ \mathrm{Ad}_{\hat X} P \, \mathrm{Ad}_{\hat X}^T \f$.
+ * covariance in left-side differences, \f$ \mathrm{Ad}_{\hat X} P \, \mathrm{Ad}_{\hat X}^T \f$.
  *
- * Every group here has its differences in the body frame, \f$ X = \hat X \cdot \mathrm{Exp}(\xi) \f$, and a
+ * Every group here has its differences on the right side, \f$ X = \hat X \cdot \mathrm{Exp}(\xi) \f$, and a
  * sigma-point method spreads its points along the columns of a root of the covariance of \f$ \xi \f$. The points
  * these axes give are \f$ \mathrm{Exp}(\zeta_j) \cdot \hat X \f$ with \f$ \zeta_j \f$ the columns of
- * \f$ S_w \f$: those of a filter that keeps its differences on the world side, as the right-invariant filters do
+ * \f$ S_w \f$: those of a filter that keeps its differences on the left side, as the right-invariant filters do
  * (\ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)"). They need the mean, which root() is not given, so
  * they have a second member, <tt>rootAt(space, mean, cov)</tt>, which a transform calls where axes have one. On a
  * space whose adjoint is the identity they are \a Inner.
  *
  * A measurement with carries::adjoint() under a sigma-point method spreads by these without being told; a
- * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::worldSide())</tt>.
+ * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::leftSide())</tt>.
  */
 template <typename Inner = DefaultAxes>
-struct WorldSide
+struct LeftSide
 {
-    static_assert(!Inner::canFail, "the world side takes its root by axes that cannot fail, such as the default");
+    static_assert(!Inner::canFail, "the left side takes its root by axes that cannot fail, such as the default");
 
     static constexpr bool canFail = false;  ///< as the axes within
 
-    Inner inner{};  ///< the axes that take the root of the covariance in world-frame differences
+    Inner inner{};  ///< the axes that take the root of the covariance in left-side differences
 
     /** \returns the root of \a cov by the axes within: the spread where no mean is at hand */
     template <typename Derived>
@@ -1460,7 +1460,7 @@ struct WorldSide
     {
         static_assert(
             LieGroup<S>,
-            "roots::worldSide() spreads sigma points on the world side of a Lie group, and this input's space is "
+            "roots::leftSide() spreads sigma points on the left side of a Lie group, and this input's space is "
             "not one"
         );
         using Matrix = internal::SquareMatrixOf<Derived>;
@@ -1479,11 +1479,11 @@ struct WorldSide
 };
 
 /** \ingroup Distributions
- * \returns the WorldSide axes over \a inner, by default the library's default axes
+ * \returns the LeftSide axes over \a inner, by default the library's default axes
  */
 template <typename Inner = DefaultAxes>
-[[nodiscard]] constexpr WorldSide<Inner>
-worldSide(Inner inner = {})
+[[nodiscard]] constexpr LeftSide<Inner>
+leftSide(Inner inner = {})
 {
     return {std::move(inner)};
 }
@@ -1493,13 +1493,13 @@ worldSide(Inner inner = {})
 namespace internal
 {
 
-/** Whether \a A is roots::WorldSide over some axes. */
+/** Whether \a A is roots::LeftSide over some axes. */
 template <typename A>
-inline constexpr bool isWorldSide = false;
+inline constexpr bool isLeftSide = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Inner>
-inline constexpr bool isWorldSide<roots::WorldSide<Inner>>{true};
+inline constexpr bool isLeftSide<roots::LeftSide<Inner>>{true};
 /// \endcond
 
 }  // namespace internal

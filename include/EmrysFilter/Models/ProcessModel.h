@@ -3374,7 +3374,7 @@ readsOnlyState()
 }
 
 /** \returns whether \a Model reads from the state space \a Space, or writes, a block that is a part of an
- * ExtendedPose and not the pose whole. Such a block's rows are steps in the pose's body frame, so the Jacobian of
+ * ExtendedPose and not the pose whole. Such a block's rows are steps on the pose's right side, so the Jacobian of
  * the model's step over the state's differences depends on the pose's rotation even where the function is affine
  * (docs/guide/groups.md).
  */
@@ -4331,7 +4331,8 @@ private:
      * among its vectors that the function reads or writes has its columns or rows turned from the block's own
      * differences to its rows in the pose, by the pose's rotation at \a state for a block read and at \a next,
      * the next state, for a block written; and a vector the step does not write, which stays where it was in the
-     * world, gets the turn from the old body frame to the new in place of the identity (docs/guide/groups.md).
+     * world, gets the turn from the rows at the old rotation to those at the new in place of the identity
+     * (docs/guide/groups.md).
      */
     template <typename Returned, typename State, typename Next>
     [[nodiscard]] auto
@@ -4360,8 +4361,8 @@ private:
             if constexpr (containsPose<Space>())
             {
                 Space const & space = *this->m_stateSpace;
-                // A vector the step leaves where it was in the world: its step in the new body frame is the old one
-                // turned by R'^T R. Rows the function writes are overwritten below.
+                // A vector the step leaves where it was in the world: its step in the rows at the new rotation is the
+                // old one turned by R'^T R. Rows the function writes are overwritten below.
                 forEachPose(space, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
                     using Pose = std::remove_cvref_t<decltype(pose)>;
                     constexpr int N = Pose::VectorDimension;

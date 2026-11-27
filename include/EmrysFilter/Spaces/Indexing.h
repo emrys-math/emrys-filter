@@ -332,7 +332,7 @@ tagConditional(Space const & space, Condition condition)
         posePartOf<Space, GivenPath> == PosePart::none,
         "a conditional given a part of an ExtendedPose is not defined yet (docs/guide/groups.md, open question 2): "
         "the "
-        "part's rows are steps in the pose's body frame, so its value alone gives no residual in them. Condition on "
+        "part's rows are steps on the pose's right side, so its value alone gives no residual in them. Condition on "
         "the pose whole, or update by a measurement of the part"
     );
     auto const given = pathCoordinates<GivenPath>(space);
@@ -352,7 +352,7 @@ marginalOverPath(Space const & space, Make make)
 {
     if constexpr (posePartOf<Space, Path> == PosePart::vectors)
     {
-        // A vector of a pose has no distribution of its own: its rows are steps in the pose's body frame. Its
+        // A vector of a pose has no distribution of its own: its rows are steps on the pose's right side. Its
         // marginal is that of the smaller pose of the rotation and the vector, which is exact, since dropping the
         // other vectors is a homomorphism of the group (docs/guide/groups.md, open question 2).
         using Location = typename PoseLocationOf<Space, Path>::type;

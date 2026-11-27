@@ -2,7 +2,7 @@
 // question 3; a prototype): a body with a Repeated block of feet among its vectors. A foot is inserted as a function
 // of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...) (Models/Insertion.h),
 // a model placed on each foot predicts beside the body's, a measurement reads the feet, and a foot is erased.
-// Expected values are written out in plain Eigen from the pose's rows: a foot's rows are its step in the body frame.
+// Expected values are written out in plain Eigen from the pose's rows: a foot's rows are its step on the right side.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Insertion.h>
@@ -190,7 +190,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::MatrixXd const before = state.covarianceLower().selfadjointView<Eigen::Lower>();
     auto const predicted = Emrys::predict(methods::linearized(), state, motion, dt);
     Eigen::MatrixXd const after = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-    // Each foot stays where it was in the world, so its rows turn from the old body frame to the new.
+    // Each foot stays where it was in the world, so its rows turn from those at the old attitude to those at the new.
     Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
     for (int foot = 0; foot < 2; ++foot)
     {

@@ -1,11 +1,11 @@
 // What carries a covariance when an update moves its mean (docs/guide/groups.md, a prototype; Spaces/Reset.h,
 // Models/Condition.h): carries::none(), carries::reset(), and carries::adjoint() as an argument of observe(), on a pose
 // with landmarks seen from the body. Expected values are the two published invariant filters written out in plain
-// Eigen: the left-invariant one in the pose's body-frame differences with no carry, and the right-invariant one in
-// world-frame differences with no carry there, its covariance then brought to body-frame differences by the adjoint
-// at the posterior mean. Also a prediction on the pose, whose Jacobian under a body-frame twist is the adjoint of
+// Eigen: the left-invariant one in the pose's right-side differences with no carry, and the right-invariant one in
+// left-side differences with no carry there, its covariance then brought to right-side differences by the adjoint
+// at the posterior mean. Also a prediction on the pose, whose Jacobian under a twist on the right is the adjoint of
 // the twist's step at every estimate. Under a sigma-point method the adjoint carry also spreads the points on the
-// world side (roots::worldSide()), checked against a cubature filter written out in world-frame differences.
+// left side (roots::leftSide()), checked against a cubature filter written out in left-side differences.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -112,7 +112,7 @@ observed()
     return z;
 }
 
-// The update in the pose's body-frame differences, by hand: the gain, the step, and the covariance before any carry.
+// The update in the pose's right-side differences, by hand: the gain, the step, and the covariance before any carry.
 struct BodyUpdate
 {
     Vector6 step;
@@ -166,7 +166,7 @@ TEST(Carries, ResetIsTheRightJacobianOfTheStep)
 
 TEST(Carries, AdjointCarryIsTheRightInvariantUpdate)
 {
-    // The right-invariant filter, in world-frame differences X = Exp(zeta) X_hat, with no carry there.
+    // The right-invariant filter, in left-side differences X = Exp(zeta) X_hat, with no carry there.
     Vector7 const x = priorMean();
     Eigen::Quaterniond const q{x(3), x(0), x(1), x(2)};
     Eigen::Matrix3d const turnBack = q.toRotationMatrix().transpose();
@@ -182,7 +182,7 @@ TEST(Carries, AdjointCarryIsTheRightInvariantUpdate)
     Vector6 const zeta = k * (observed() - predicted);
     Vector7 const mean = Emrys::compose<Pose>(Emrys::exp<Pose>(zeta), x);
     Matrix6 const worldPosterior = worldCov - k * s * k.transpose();
-    // Brought to body-frame differences at the posterior mean.
+    // Brought to right-side differences at the posterior mean.
     Matrix6 const back = Emrys::adjoint<Pose>(mean).inverse();
     Matrix6 const expected = back * worldPosterior * back.transpose();
 
@@ -221,7 +221,7 @@ TEST(Carries, BiasBesideTheGroupIsCarriedUnchanged)
 
 TEST(Carries, TwistPredictionHasTheAdjointAsItsJacobian)
 {
-    // X' = X Exp(u dt): group-affine, so the Jacobian in body-frame differences is Ad(Exp(-u dt)) at every X.
+    // X' = X Exp(u dt): group-affine, so the Jacobian in right-side differences is Ad(Exp(-u dt)) at every X.
     Vector6 const twist{0.3, -0.2, 0.5, 1.0, 0.5, -0.4};
     Matrix6 const noise = Vector6{0.01, 0.01, 0.02, 0.05, 0.05, 0.03}.asDiagonal();
     auto const motion = Emrys::processModel(
@@ -259,10 +259,10 @@ sightingsAt(Vector7 const & x)
     return y;
 }
 
-TEST(Carries, AdjointCarryUnderSigmaPointsIsTheWorldSideFilter)
+TEST(Carries, AdjointCarryUnderSigmaPointsIsTheLeftSideFilter)
 {
-    // A cubature filter with its differences on the world side, X = Exp(zeta) X_hat: 12 points at
-    // Exp(+-sqrt(6) L_j) X_hat with L the Cholesky factor of the covariance in world-frame differences.
+    // A cubature filter with its differences on the left side, X = Exp(zeta) X_hat: 12 points at
+    // Exp(+-sqrt(6) L_j) X_hat with L the Cholesky factor of the covariance in left-side differences.
     Vector7 const x = priorMean();
     Matrix6 const ad = Emrys::adjoint<Pose>(x);
     Matrix6 const worldCov = ad * priorCovariance() * ad.transpose();
@@ -298,11 +298,11 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheWorldSideFilter)
     EXPECT_LT(Emrys::minus<Pose>(posterior.mean(), mean).norm(), 1e-10);
     EXPECT_LT((cov - expected).norm(), 1e-9);
 
-    // Named in the method, the same; and on the body side with the same carry, another filter.
+    // Named in the method, the same; and on the right side with the same carry, another filter.
     auto const named = Emrys::update(
         prior,
         Emrys::observe(
-            methods::spread(methods::cubature(), Emrys::roots::worldSide()),
+            methods::spread(methods::cubature(), Emrys::roots::leftSide()),
             sightings(),
             observed(),
             carries::adjoint()
@@ -316,7 +316,7 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheWorldSideFilter)
     EXPECT_GT(Emrys::minus<Pose>(body->branches[0].posterior.mean(), mean).norm(), 1e-3);
 }
 
-TEST(Carries, PredictionSpreadsOnTheWorldSideByItsMethod)
+TEST(Carries, PredictionSpreadsOnTheLeftSideByItsMethod)
 {
     // A motion that is not group-affine, so that the side of the spread shows: the position drifts by a
     // function of the attitude.
@@ -333,7 +333,7 @@ TEST(Carries, PredictionSpreadsOnTheWorldSideByItsMethod)
     auto const body = Emrys::predict(prior, Emrys::fixedStep(motion, 0.5, methods::cubature()));
     auto const world = Emrys::predict(
         prior,
-        Emrys::fixedStep(motion, 0.5, methods::spread(methods::cubature(), Emrys::roots::worldSide()))
+        Emrys::fixedStep(motion, 0.5, methods::spread(methods::cubature(), Emrys::roots::leftSide()))
     );
     Matrix6 const bodyCov = Matrix6{body.covarianceLower().selfadjointView<Eigen::Lower>()};
     Matrix6 const worldCov = Matrix6{world.covarianceLower().selfadjointView<Eigen::Lower>()};

@@ -194,7 +194,7 @@ bodyVelocity(Policies &&... policies)
  * <tt>observedInWorld<Body>(arm, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>, and a velocity fix names the
  * velocity with a zero point. \a policies are the model's others: its noise, and its output space if not plain.
  *
- * The model returns its Jacobian, \f$ R \, [G(b_0), \; c_i I] \f$ over the pose's body-frame differences, and a
+ * The model returns its Jacobian, \f$ R \, [G(b_0), \; c_i I] \f$ over the pose's right-side differences, and a
  * measurement by it that names no method is linearized, and one that names no carry takes carries::None: the update
  * of the left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".
  */
@@ -217,7 +217,7 @@ observedInWorld(Point const & point, std::tuple<Weights...> weights, Policies &&
  * seen from the body is <tt>observedInBody<Body>(landmark, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>,
  * and a magnetometer or a gravity direction names no vector.
  *
- * The model returns its Jacobian, \f$ [-G(\hat y), \; -c_i I] \f$ over the pose's body-frame differences, which
+ * The model returns its Jacobian, \f$ [-G(\hat y), \; -c_i I] \f$ over the pose's right-side differences, which
  * depends on the estimate only through the predicted measurement. A measurement by it that names no method is
  * linearized, and one that names no carry takes carries::Adjoint: the update of the right-invariant extended Kalman
  * filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".

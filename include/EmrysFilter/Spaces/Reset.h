@@ -537,7 +537,7 @@ reset()
 
 /** \ingroup Spaces
  * No carry: \f$ G = I \f$, the covariance kept as the update computed it. On a group whose differences are steps
- * in the body frame, as every group here has them, this is the left-invariant extended Kalman filter of
+ * on the right side, as every group here has them, this is the left-invariant extended Kalman filter of
  * \ref Barrau2017 "Barrau and Bonnabel (2017)", which suits a measurement of something fixed in the body, observed in
  * the world, \f$ y = X \cdot b \f$: a position or a velocity fix.
  */
@@ -555,7 +555,7 @@ none()
 
 /** \ingroup Spaces
  * The adjoint carry: \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$, block by block. On a group whose differences
- * are steps in the body frame this is the right-invariant extended Kalman filter of
+ * are steps on the right side this is the right-invariant extended Kalman filter of
  * \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held in body coordinates, which suits a
  * measurement of something fixed in the world, observed from the body, \f$ y = X^{-1} \cdot b \f$: a landmark, a
  * magnetic field, a gravity direction. Every block of the space must be a LieGroup; a block that is not fails to

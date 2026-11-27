@@ -18,7 +18,7 @@ what was decided and is not yet written there.
 
 Headers reviewed: `Spaces/Group.h`, `Checks/Group.h`, `Spaces/ExtendedPose.h`, the group
 members of `Spaces/UnitQuaternion.h`, the carries in `Spaces/Reset.h` and `Models/Condition.h`,
-`roots::worldSide()` in `Distributions/Roots.h`, `Models/GroupModels.h`, `Models/Insertion.h`, and
+`roots::leftSide()` in `Distributions/Roots.h`, `Models/GroupModels.h`, `Models/Insertion.h`, and
 what changed for a pose's parts in `Models/ResolvedReads.h`, `Models/MeasurementReads.h`,
 `Models/ProcessModel.h`, `Models/Policies.h`, `Spaces/Indexing.h`, and `Distributions/Gaussian.h`.
 Tests: `tests/Spaces/group.cpp` and `tests/Models/carries.cpp`, `group_parts.cpp`,
@@ -50,14 +50,18 @@ They go there, and [lie-groups], [covariance-reset], [model-placement], and [uni
 change, when the questions below are closed.
 
 - **No space has a side.** Every group applies its increment on the right,
-  $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, so every difference is a step in the body frame (§2).
+  $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, so every difference is a step on the right side (§2).
   [lie-groups] says each pose space has "the side its increment is applied on".
+- **The sides are named right and left**, for where $\mathrm{Exp}(\delta)$ sits in the product
+  (§2), in every name and wherever the text means a side: `roots::leftSide()`, "right-side rows".
+  Body and world fit only a pose from body to world coordinates, and say only what a side means
+  for one, or what a sensor measures (decided 2026-11-19, recorded 2026-11-27).
 - **The side belongs to the update, as a policy** (§5). [covariance-reset] has the reset alone.
 - **A group may have a size known only at run time, from the start** (§3, §9). [lie-groups] names
   $SE(3)$ and $SE_2(3)$.
 - **`Linear` and `Periodic` are Lie groups**, under addition (§1).
 - **The adjoint carry on a space that is not a group is a compile error** (§5).
-- **A part's rows of a difference are steps in the body frame, everywhere in the API** (§4).
+- **A part's rows of a difference are steps on the pose's right side, everywhere in the API** (§4).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -69,7 +73,7 @@ change, when the questions below are closed.
   space, as `Composite` does.
 - **Where a Jacobian does not depend on the estimate, the library does not differentiate at each
   step** (§7).
-- **A sigma-point method gets the world side** (§8).
+- **A sigma-point method gets the left side** (§8).
 - **Noise in a frame other than the body's is an uncertain input** that the dynamics read
   [prediction-inputs], not a new kind of noise (§6).
 - **A published result is not confirmed again before building.** That the invariant filter does
@@ -166,17 +170,16 @@ identity. For `Composite<Attitude, Bias>` at `a` with any bias:
 under addition or a `Composite` or `Repeated` of such, and the adjoint carry (§5) does nothing
 there.
 
-`Checks/Group.h` checks a group's members against each other, for the author of a group
-written from scratch to run in a test. No umbrella header includes it, and its functions are in
-`Emrys::checks`. Each relation has a function that takes only what the relation needs and returns
-its residual, the largest absolute coordinate of what should be zero: `checkIdentity(space, a)` and
+`Checks/Group.h` checks a group's members against each other, for the author of a group written from
+scratch to run in a test. No umbrella header includes it, and its functions are in `Emrys::checks`.
+Each relation has a function that takes only what the relation needs and returns its residual, the
+largest absolute coordinate of what should be zero: `checkIdentity(space, a)` and
 `checkInverse(space, a)`, on both sides; `checkAssociativity(space, a, b, d)`, with the third value
-$\mathrm{Exp}(d)$; `checkLogOfExp(space, d)`; `checkPlus(space, a, d)` and `checkMinus(space, a, b)`,
-against the two formulas above; `checkAdjoint(space, a, d)`, against the product; and
-`checkRightJacobian(space, d)` and `checkLeftJacobian(space, d)`, against the automatic derivatives of
-$\mathrm{Log}(\mathrm{Exp}(d)^{-1} \mathrm{Exp}(d + \epsilon))$ and
-$\mathrm{Log}(\mathrm{Exp}(d + \epsilon) \mathrm{Exp}(d)^{-1})$. `checkGroup(space, a, b, d)` runs all
-nine:
+$\mathrm{Exp}(d)$; `checkLogOfExp(space, d)`; `checkPlus(space, a, d)` and `checkMinus(space, a,
+b)`, against the two formulas above; `checkAdjoint(space, a, d)`, against the product; and
+`checkRightJacobian(space, d)` and `checkLeftJacobian(space, d)`, against the automatic derivatives
+of $\mathrm{Log}(\mathrm{Exp}(d)^{-1} \mathrm{Exp}(d + \epsilon))$ and $\mathrm{Log}(\mathrm{Exp}(d
++ \epsilon) \mathrm{Exp}(d)^{-1})$. `checkGroup(space, a, b, d)` runs all nine:
 
 ```cpp
 Emrys::checks::GroupCheck const check = Emrys::checks::checkGroup(Attitude{}, a, b, d);
@@ -211,10 +214,12 @@ because Eigen has no type for one.
 ## 2. One side
 
 Every group puts its increment on the right, $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, as
-`UnitQuaternion` did before this step. The differences are then steps in the body frame. In the
-papers' vocabulary this is the *left-invariant* error $\hat{X}^{-1} X$; the names are crossed, and
-this document says "right side" and "body frame" for the library and keeps "left-invariant" and
-"right-invariant" for the published filters
+`UnitQuaternion` did before this step. The differences are then steps on the right side, which for
+a pose from body to world coordinates are steps in the body frame; the left side,
+$X = \mathrm{Exp}(\zeta) \cdot \hat{X}$, has them in the world frame. Body and world fit only that
+kind of pose, so the library's names and this document say "right side" and "left side". In the
+papers' vocabulary the right side is the *left-invariant* error $\hat{X}^{-1} X$; the names are
+crossed, and this document keeps "left-invariant" and "right-invariant" for the published filters
 ([Barrau and Bonnabel (2017)](../reference/bibliography.md#barrau2017), as given in
 [Brossard, Barrau, and Bonnabel (2020)](../reference/bibliography.md#brossard2020) and
 [Solà, Deray, and Atchuthan (2018)](../reference/bibliography.md#sola2018)).
@@ -223,7 +228,7 @@ There is no side parameter on any space, for two reasons.
 
 - With the reset, the choice changes no estimate. The two error coordinates are related exactly,
   $\mathrm{Exp}(\mathrm{Ad}_{\hat{X}} \xi) \cdot \hat{X} = \hat{X} \cdot \mathrm{Exp}(\xi)$, and the
-  reset preserves the relation $P_\text{world} = \mathrm{Ad}_{\hat{X}} P_\text{body}
+  reset preserves the relation $P_\text{left} = \mathrm{Ad}_{\hat{X}} P_\text{right}
   \mathrm{Ad}_{\hat{X}}^T$ through every step. §11's first table measures it: under `Linearized`
   the two sides' means agree to $10^{-14}$ rad over 1000 steps.
 - A parameter that changes only the frame the covariance and the process noise are expressed in
@@ -342,7 +347,7 @@ The heading's column of the adjoint is then per degree, which a test checks.
 > of day could head a pose of `Linear<2>` vectors and nothing would object. A heading may need to
 > say that it is one.
 
-## 4. Body-frame rows
+## 4. Right-side rows
 
 Each part owns rows of a difference, as a block of a `Composite` does. A step in one vector's rows
 alone moves only that vector, by the step turned to the world:
@@ -350,14 +355,14 @@ alone moves only that vector, by the step turned to the world:
 $$\hat{X} \cdot \mathrm{Exp}(0, \dots, \rho_i, \dots, 0) =
   (\hat{R}, \dots, \hat{v}_i + \hat{R} \rho_i, \dots).$$
 
-So a vector's rows are steps of that vector expressed in the body frame at the mean, and they mean
-that everywhere in the API:
+So a vector's rows are steps of that vector on the pose's right side at the mean, which for a
+body's pose are steps in the body frame, and they mean that everywhere in the API:
 
-- `covariance<Position>()` is the covariance of the body-frame step. To first order the covariance
+- `covariance<Position>()` is the covariance of the right-side step. To first order the covariance
   of the position's own error is $\hat{R} P_{\rho\rho} \hat{R}^T$.
 - A prior over a pose gives its vectors' variances in these rows.
-- Noise placed on a part is body-frame noise, which is what an accelerometer's and a gyro's is
-  (§6).
+- Noise placed on a part is in these rows, which for a body's pose is body-frame noise, what an
+  accelerometer's and a gyro's is (§6).
 - Erasing a vector drops its rows, which is exact. Inserting one takes its covariance and
   cross-covariance in these rows (§9).
 
@@ -376,12 +381,13 @@ Three 3 by 3 matrices can be called "the position's covariance", and they differ
 returns the first: $P_{\rho\rho}$, in the pose's rows. The second, $\hat{R} P_{\rho\rho}
 \hat{R}^T$, is the covariance of $p - \hat{p}$ to first order, which is what a plot or a gate in
 the world frame wants; the caller forms it, as above. The third is the position's block of
-$\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T$, the covariance in world-side differences of the
+$\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T$, the covariance in left-side differences of the
 pose, whose position rows are $\delta p + \hat{p} \times \phi_w$ and so include the attitude's
 uncertainty times the distance from the origin.
 
-A Gaussian over a part's own space, in the world frame, is never what the library returns under
-the part's name. The marginal of a vector is over the smaller pose of the rotation and that vector:
+A Gaussian over a part's own space, in the vector's own coordinates, is never what the library
+returns under the part's name. The marginal of a vector is over the smaller pose of the rotation and
+that vector:
 
 ```cpp
 auto const marginal = state.marginal<Position>();
@@ -403,28 +409,28 @@ auto const given = state.conditional<Position>(Eigen::Vector3d{10.0, 0.5, 0.0});
 ```
 error: static assertion failed due to requirement 'posePartOf<Navigation, Position> ==
 PosePart::none': a conditional given a part of an ExtendedPose is not defined yet
-(docs/guide/groups.md, open question 2): the part's rows are steps in the pose's body frame, so
+(docs/guide/groups.md, open question 2): the part's rows are steps on the pose's right side, so
 its value alone gives no residual in them. Condition on the pose whole, or update by a measurement
 of the part
 ```
 
 > **Q2.** What is a distribution over a part? `covariance<>()` of a part is settled above. What
 > `marginal<>`, a conditional, and an `on<>()` factor return for a part is not: a Gaussian labeled
-> with the part's own space would be read as a world-frame one.
+> with the part's own space would be read as one in the vector's own coordinates.
 >
 > *Proposed.* The marginal as above; the conditional refused, with the message above; an `on<>()`
 > factor of a part not addressed, since a `Product` already refuses a space with a quaternion. The
 > marginal is exact, and it is probably not what a caller of `marginal<Position>()` wants: it hands
-> back seven values and a space the caller did not name, and the world-frame Gaussian over the
-> position that a plot or a gate needs still has to be formed by hand.
+> back seven values and a space the caller did not name, and the Gaussian over the position in
+> its own coordinates that a plot or a gate needs still has to be formed by hand.
 
-> **Q10.** Should the library turn a vector's covariance between the pose's rows and the world
-> frame? A prior goes in as body-frame variances and a covariance comes out as one, and for equal
-> variances on the three axes the frames agree, which is why the example's prior is the same
-> numbers on both spaces. For anything else the caller multiplies by $\hat{R}$ on each side, in
-> each direction, and nothing in a type says which frame a 3 by 3 matrix is in. A function of the
-> state and a path that returns $\hat{R} P_{\rho\rho} \hat{R}^T$, and its inverse for a prior,
-> would cover both.
+> **Q10.** Should the library turn a vector's covariance between the pose's right-side rows and the
+> vector's own coordinates? A prior goes in as variances in the rows and a covariance comes out in
+> them, and for equal variances on the three axes the two agree, which is why the example's prior is
+> the same numbers on both spaces. For anything else the caller multiplies by $\hat{R}$ on each
+> side, in each direction, and nothing in a type says which coordinates a 3 by 3 matrix is in. A
+> function of the state and a path that returns $\hat{R} P_{\rho\rho} \hat{R}^T$, and its inverse
+> for a prior, would cover both.
 
 ## 5. The covariance carry
 
@@ -488,7 +494,7 @@ apart(full(adjoint->branches[0].posterior), ad * p * ad.transpose());   // 3.6e-
 `z` is the sightings from a pose well away from the prior mean, so that the step is large; at a
 small step the three covariances agree. A filter's `update()` takes the same argument. The tests
 compare `none()` with a left-invariant update written out in plain Eigen, to $10^{-11}$, and
-`adjoint()` with a right-invariant update written out in world-frame differences and brought back
+`adjoint()` with a right-invariant update written out in left-side differences and brought back
 by the adjoint at the posterior mean, to $10^{-10}$.
 
 - **The default stays the reset.** It needs no knowledge of the measurement and is the only one
@@ -536,7 +542,7 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 
 > **Q5, continued.** *Proposed for the carry.* `carries::reset()`, `carries::none()`, and
 > `carries::adjoint()`, named for what each does to the covariance. These are the weakest names
-> here. Under a sigma-point method `carries::adjoint()` also moves the spread to the world side
+> here. Under a sigma-point method `carries::adjoint()` also moves the spread to the left side
 > (§8), which the name does not say, so what the argument chooses is the side and the carry is one
 > consequence. Names by the published filter (`leftInvariant()`, `rightInvariant()`) or by the
 > side would say that, at the cost of the papers' crossed vocabulary (§2).
@@ -592,7 +598,7 @@ auto const onPose = Emrys::predict(methods::linearized(), GaussianParams<State>{
 auto const onSeparate = Emrys::predict(methods::linearized(), GaussianParams<Separate>{mean, covariance}, motion, dt);
 apart(onPose.mean(), onSeparate.mean());   // 0.0e+00: the same values
 
-// The foot did not move in the world, and its rows are steps in the body frame, which turned.
+// The foot did not move in the world, and its rows are right-side steps, which turned.
 onPose.covariance<Emrys::TagPath<Body, Foot>>();
 //   1.2013 0.3190 0.3715
 //   0.3190 1.9226 0.0261
@@ -603,7 +609,7 @@ onSeparate.covariance<Foot>();
 //   0.0000 0.0000 3.0200
 ```
 
-A foot's rows are body-frame steps at the *new* attitude, which another model writes, so a random
+A foot's rows are right-side steps at the *new* attitude, which another model writes, so a random
 walk on a foot has the Jacobian $\hat{R}'^T \hat{R}$ in the foot's rows, not the identity that
 `RandomWalk` returns. What the library does to make that so:
 
@@ -656,10 +662,10 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 
 ### Noise
 
-- **Noise in the body frame is additive** on the pose's rows, by `continuousNoise()` or
+- **Noise in the pose's right-side rows is additive**, by `continuousNoise()` or
   `additiveNoise()` [continuous-time-noise], placed on the pose or on a part.
-- **Noise in another frame is an uncertain input** that the dynamics read. World-frame noise read
-  as $X' = \mathrm{Exp}(w) \cdot f(X)$ gave the estimate-dependent
+- **Noise in another frame is an uncertain input** that the dynamics read. Noise on the left side,
+  read as $X' = \mathrm{Exp}(w) \cdot f(X)$, gave the estimate-dependent
   $\mathrm{Ad}(\hat{X}'^{-1}) \, Q \, \mathrm{Ad}(\hat{X}'^{-1})^T$ to $2 \times 10^{-14}$ in the
   scratch program of §11.
 - **A defect is fixed:** `additiveNoise(on<Body>(Q))` did not compile on a block whose values and
@@ -667,10 +673,10 @@ writes the pose as one block and is differentiated through the pose's own `plus(
   requires equal sizes. It now places each covariance over its block's differences.
 
 A model that names a part therefore has two frames. Its function, and any Jacobian it returns, are
-in the part's own differences, which for a vector are world-frame. Noise it places on the part is
-in the part's rows, which are body-frame. For a scalar density the two are the same, which is why
-`RandomWalk<Foot>{0.05}` above and the example's mechanization mean the same on both spaces. For a
-matrix they are not:
+in the part's own differences, which for a vector are in the coordinates it is stored in. Noise it
+places on the part is in the part's rows, which are on the pose's right side. For a scalar density
+the two are the same, which is why `RandomWalk<Foot>{0.05}` above and the example's mechanization
+mean the same on both spaces. For a matrix they are not:
 
 ```cpp
 // A position that drifts along the world's first axis only, on a body turned a quarter turn about z.
@@ -695,14 +701,15 @@ auto const pose = Emrys::predict(methods::linearized(), GaussianParams<Pose>{fac
 On the pose the drift is along the body's first axis, which points along the world's $y$.
 
 > **Q11.** Should a matrix of noise placed on a vector of a pose be refused, or turned, or left as
-> it is? As built, the same model object puts the same matrix in the world frame on a `Composite`
-> and in the body frame on a pose, and nothing warns. The decisions cover each half: a part's rows
-> are body-frame everywhere, and noise in another frame is an uncertain input. What they do not
-> cover is that a model written for a `Composite` changes meaning when the state's space changes,
-> which the "one model object serves both" of Q1 invites. Three choices: leave it and document it;
-> turn a matrix placed on a vector by $\hat{R}$, so that a model means the same on both spaces and
-> body-frame noise is placed on the pose or needs a spelling of its own; or refuse a matrix that is
-> not a multiple of the identity there unless the placement names its frame.
+> it is? As built, the same model object puts the same matrix in the vector's own coordinates on a
+> `Composite` and in the pose's right-side rows on a pose, and nothing warns. The decisions cover
+> each half: a part's rows are right-side rows everywhere, and noise in another frame is an
+> uncertain input. What they do not cover is that a model written for a `Composite` changes meaning
+> when the state's space changes, which the "one model object serves both" of Q1 invites. Three
+> choices: leave it and document it; turn a matrix placed on a vector by $\hat{R}$, so that a model
+> means the same on both spaces and noise in the pose's rows is placed on the pose or needs a
+> spelling of its own; or refuse a matrix that is not a multiple of the identity there unless the
+> placement names its frame.
 
 ## 7. Jacobians that do not depend on the estimate
 
@@ -716,7 +723,7 @@ differentiate at each step. Before this step it would have: a function that does
 Jacobian is differentiated automatically at every call [returned-jacobians]. That gave the right
 numbers in §11 and costs what the published filters avoid.
 
-The Jacobians are in the library's body-frame rows, with $c_i$ the weight of vector $i$ in $b$ and
+The Jacobians are in the library's right-side rows, with $c_i$ the weight of vector $i$ in $b$ and
 $b_0$ its part that only rotates:
 
 | Case | The Jacobian depends on | The library |
@@ -727,10 +734,10 @@ $b_0$ its part that only rotates:
 | $y = X^{-1} \cdot b$ | the predicted measurement | forms $[\hat{y}_0^\wedge, \; -c_1 I, \dots, -c_k I]$, with $\hat{y}_0 = \hat{R}^T b_0$ |
 
 A Jacobian that is the same for the whole run exists only in the first row. An inertial
-mechanization's is constant in the world frame, where it depends on gravity alone, and in
-body-frame rows it depends on the gyro and accelerometer readings. The world frame is no cheaper:
-there the process noise is $\mathrm{Ad}_{\hat{X}} \, Q \, \mathrm{Ad}_{\hat{X}}^T$ at every step,
-where in body-frame rows it is constant. Neither frame differentiates.
+mechanization's is constant on the left side, where it depends on gravity alone, and on the right
+side it depends on the gyro and accelerometer readings. The left side is no cheaper: there the
+process noise is $\mathrm{Ad}_{\hat{X}} \, Q \, \mathrm{Ad}_{\hat{X}}^T$ at every step, where on
+the right side it is constant. Neither side differentiates.
 
 `Models/GroupModels.h` has the last three rows as models that return their Jacobians
 [returned-jacobians]:
@@ -819,11 +826,11 @@ UKF-M's default uncertainty, $\chi = \hat\chi \exp(\xi)$, is the library's right
 - **The side matters again, and the carry does not cover it.** With the reset, the two sides give
   the same filter under `Linearized` and different ones under a sigma-point method (§2). Since
   $\mathrm{Exp}(\zeta) \hat{X} = \hat{X} \, \mathrm{Exp}(\mathrm{Ad}_{\hat{X}}^{-1} \zeta)$, the
-  world-side filter is, in body-frame rows, the same filter with its points spread by another
+  left-side filter is, in right-side rows, the same filter with its points spread by another
   square root of the same covariance, $\mathrm{Ad}_{\hat{X}}^{-1} \,
   \mathrm{chol}(\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T)$, and with the adjoint carry. So
-  the world side needs the root as well as the carry, in a prediction as well as an update. UKF-M
-  offers both sides and reports the world side ahead on its inertial navigation example, with no
+  the left side needs the root as well as the carry, in a prediction as well as an update. UKF-M
+  offers both sides and reports the left side ahead on its inertial navigation example, with no
   general rule.
 - **The library's filter is not UKF-M step for step.** UKF-M propagates the mean through the model
   without noise and uses the points for the covariance alone; the library takes a tangent-space
@@ -839,15 +846,15 @@ UKF-M's default uncertainty, $\chi = \hat\chi \exp(\xi)$, is the library's right
   the group, such as biases.
 - **The matching side is a matter of the root too.** For $y = X \cdot b$ the points
   $\hat{X} \cdot \mathrm{Exp}(\xi_i) \cdot b$ are $\hat{X}$ acting on points that do not depend on
-  the estimate, so the gain in the body frame does not depend on it, as in the invariant EKF. For
-  $y = X^{-1} \cdot b$ the same holds only with the points spread on the world side. This is from
+  the estimate, so the gain on the right side does not depend on it, as in the invariant EKF. For
+  $y = X^{-1} \cdot b$ the same holds only with the points spread on the left side. This is from
   the algebra; no run has checked it.
 
-`roots::worldSide(inner)` is axes [sigma-point-axes] whose root is
-$\mathrm{Ad}_{\hat{X}}^{-1} S_w$, with $S_w$ the root by `inner` of the covariance in world-frame
+`roots::leftSide(inner)` is axes [sigma-point-axes] whose root is
+$\mathrm{Ad}_{\hat{X}}^{-1} S_w$, with $S_w$ the root by `inner` of the covariance in left-side
 differences. Axes see a covariance and not a mean, so these have a second member,
 `rootAt(space, mean, cov)`, which the transform calls at the mean of the input it spreads. A
-measurement with `carries::adjoint()` under a sigma-point method spreads on the world side without
+measurement with `carries::adjoint()` under a sigma-point method spreads on the left side without
 being told, and a prediction chooses by its method:
 
 ```cpp
@@ -855,24 +862,24 @@ being told, and a prediction chooses by its method:
 auto const cubature = Emrys::update(prior, Emrys::observe(methods::cubature(), byFunction, z, carries::adjoint()));
 auto const named = Emrys::update(
     prior,
-    Emrys::observe(methods::spread(methods::cubature(), Emrys::roots::worldSide()), byFunction, z, carries::adjoint())
+    Emrys::observe(methods::spread(methods::cubature(), Emrys::roots::leftSide()), byFunction, z, carries::adjoint())
 );
-auto const bodySide = Emrys::update(prior, Emrys::observe(methods::cubature(), byFunction, z));
-// cubature with carries::adjoint(), against worldSide() named: 0.0e+00
-// cubature with the reset, on the body side, apart from it:    1.9e-01
+auto const rightSide = Emrys::update(prior, Emrys::observe(methods::cubature(), byFunction, z));
+// cubature with carries::adjoint(), against leftSide() named: 0.0e+00
+// cubature with the reset, on the right side, apart from it:    1.9e-01
 
 // A motion that is not group-affine, so that the side shows.
 // bend, as in tests/Models/carries.cpp, has additiveNoise(), the Q of one step, which only fixedStep() predicts.
 auto const onBody = Emrys::predict(prior, Emrys::fixedStep(bend, dt, methods::cubature()));
 auto const onWorld =
-    Emrys::predict(prior, Emrys::fixedStep(bend, dt, methods::spread(methods::cubature(), Emrys::roots::worldSide())));
+    Emrys::predict(prior, Emrys::fixedStep(bend, dt, methods::spread(methods::cubature(), Emrys::roots::leftSide())));
 apart(full(onBody), full(onWorld));   // 9.5e-02
 ```
 
 A test checks the identity in the first item of the list above: a cubature filter written out in
-plain Eigen in world-frame differences, with no carry there, agrees with the library's under
+plain Eigen in left-side differences, with no carry there, agrees with the library's under
 `carries::adjoint()` to $10^{-9}$. An iterated sigma-point method refuses the adjoint carry, since
-its iterates are not spread on the world side:
+its iterates are not spread on the left side:
 
 ```cpp
 // The prior and the sightings of §5, on its Pose.
@@ -887,10 +894,10 @@ iterated sigma-point method (docs/guide/groups.md): iterate methods::linearized(
 sigma-point method without iterating
 ```
 
-The world side is also refused, at compile time, from a square-root form's factor and in a
+The left side is also refused, at compile time, from a square-root form's factor and in a
 transform that factors out `affineIn()` coordinates.
 
-> **Q9.** How does a sigma-point method get the world side? That it does is decided. Undecided:
+> **Q9.** How does a sigma-point method get the left side? That it does is decided. Undecided:
 > whether the policy of the update is the side and not only the carry; how a prediction chooses,
 > with no measurement to carry a policy; who builds the axes, which need the mean; what a model
 > that reads some parts of a group spreads over, since the adjoint mixes the rotation's rows into
@@ -901,7 +908,7 @@ transform that factors out `affineIn()` coordinates.
 >
 > *Proposed.* As built:
 > - *The update's policy* is the side: `carries::adjoint()` brings the world root.
-> - *A prediction* chooses by its method, `methods::spread(rule, roots::worldSide())`.
+> - *A prediction* chooses by its method, `methods::spread(rule, roots::leftSide())`.
 > - *The axes* are built by the library, through `rootAt()`. A user's axes may have one too, which
 >   widens what axes are without having decided to.
 > - *A model that reads some parts* reads the whole pose (§6), so the adjoint is over a group.
@@ -955,9 +962,9 @@ Emrys::adjoint(state.space(), state.mean());   // 15 by 15
 
 `insert<Path>(state, element, method, model, inputs...)` in `Models/Insertion.h` inserts what the
 measurement model `model` would measure at the state, with the covariance and cross-covariance the
-method gives. Among a pose's vectors the new rows are turned to the body frame: in them the foot's
-step is $-l^\wedge \phi + \rho_p$ plus the leg's own error, with no rotation in it, which is the
-block printed above. A model placed on each foot predicts beside the body's, a measurement reads
+method gives. Among a pose's vectors the new rows are turned to the pose's right side: in them the
+foot's step is $-l^\wedge \phi + \rho_p$ plus the leg's own error, with no rotation in it, which is
+the block printed above. A model placed on each foot predicts beside the body's, a measurement reads
 the run of feet, and a foot is erased:
 
 ```cpp
@@ -1077,12 +1084,12 @@ difference of the mean attitude between the two runs.
 The default `Iterated` tolerance is per coordinate in prior standard deviations, which differ
 between the frames, so the two sides stop at different iterates.
 
-**Carries.** $SE(3)$ with a known body-frame twist, $X' = X \cdot \mathrm{Exp}(u \, \Delta t) \cdot
-\mathrm{Exp}(w)$, and either a position fix or three landmarks seen from the body, each with
-anisotropic noise. The library ran `Linearized` on a right-side $SE(3)$ space written for the
-test, with its reset by autodiff or turned off by `identityReset`. Hand-written filters ran on
-either side with and without a reset, and on the right side with the adjoint carry too. At full
-width the prior is up to 1 rad in attitude and 3 m in position.
+**Carries.** $SE(3)$ with a known twist on the right, $X' = X \cdot \mathrm{Exp}(u \, \Delta t)
+\cdot \mathrm{Exp}(w)$, and either a position fix or three landmarks seen from the body, each with
+anisotropic noise. The library ran `Linearized` on a right-side $SE(3)$ space written for the test,
+with its reset by autodiff or turned off by `identityReset`. Hand-written filters ran on either side
+with and without a reset, and on the right side with the adjoint carry too. At full width the prior
+is up to 1 rad in attitude and 3 m in position.
 
 | Comparison | Largest difference, mean and covariance |
 | --- | --- |
@@ -1122,7 +1129,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- The carries in the square-root and information forms (§5), the world side from a square-root
+- The carries in the square-root and information forms (§5), the left side from a square-root
   form's factor and with `affineIn()` factoring (§8), and both under an iterated sigma-point
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
@@ -1139,7 +1146,8 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q7. The prototype implements the answer marked *Proposed* where the question is raised.
+Each is open but Q7. The prototype implements the answer marked *Proposed* where the question is
+raised.
 
 1. How do separate models write parts of one group, and should a measurement's read of a part
    take only the smaller pose of the rotation and the vectors read? (§6)
@@ -1156,10 +1164,10 @@ Each is open but Q7. The prototype implements the answer marked *Proposed* where
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
 8. How does a model say that its Jacobian does not depend on the estimate, how is $b$ spelled, and
    what backs the claim about cost? (§7)
-9. How does a sigma-point method get the world side: the update's policy, a prediction's method,
+9. How does a sigma-point method get the left side: the update's policy, a prediction's method,
    who builds the axes, and which pairs of root and carry compile? (§8)
-10. Should the library turn a vector's covariance between the pose's rows and the world frame, for
-    a prior going in and a covariance coming out? (§4)
-11. A matrix of noise placed on a vector of a pose is body-frame, and on the same block of a
-    `Composite` world-frame: refuse it, turn it, or leave it? (§6)
+10. Should the library turn a vector's covariance between the pose's rows and its own coordinates,
+    for a prior going in and a covariance coming out? (§4)
+11. A matrix of noise placed on a vector of a pose is in the pose's right-side rows, and on the same
+    block of a `Composite` in the vector's own coordinates: refuse it, turn it, or leave it? (§6)
 12. What is the carry under `Iterated`? (§5)

@@ -241,7 +241,7 @@ TEST(Group, PoseMatchesHomogeneousMatrices)
     EXPECT_TRUE(hat(turned).isApprox(homogeneous(a) * hat(d) * homogeneous(a).inverse(), 1e-12));
     EXPECT_LT(checkGroup(Pose{}, a, b, d).largestResidual(), 1e-11);
 
-    // A position's rows are a step in the body frame: a step in them alone moves the position by R times it.
+    // A position's rows are a step on the right side: a step in them alone moves the position by R times it.
     Eigen::Matrix<double, 6, 1> alone = Eigen::Matrix<double, 6, 1>::Zero();
     alone.tail<3>() << 0.1, 0.2, 0.3;
     Eigen::Matrix<double, 7, 1> const moved = Emrys::plus<Pose>(a, alone);
@@ -316,7 +316,7 @@ TEST(Group, PlanarPoseUnderAHeadingInDegrees)
     Eigen::Vector3d const product = Emrys::compose<PlanarPose>(a, b);
     EXPECT_NEAR(product(0), 130.0, tolerance);
     EXPECT_TRUE(product.tail<2>().isApprox(a.tail<2>() + turn * b.tail<2>().eval()));
-    // The heading's row of the adjoint is in degrees: a degree of turn at a moves the world-frame step by
+    // The heading's row of the adjoint is in degrees: a degree of turn at a moves the left-side step by
     // -[1]x p, per radian.
     DifferenceMatrix<PlanarPose> const ad = Emrys::adjoint<PlanarPose>(a);
     EXPECT_NEAR(ad(1, 0), a(2) * std::numbers::pi / 180.0, tolerance);

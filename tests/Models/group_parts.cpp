@@ -1,7 +1,7 @@
 // Models that read or write a part of an ExtendedPose (docs/guide/groups.md, open question 1; a prototype): a
 // measurement that reads the position alone, as a function and as a matrix; and process models side by side that
 // each write some parts of one pose, one of them returning its Jacobian. A part's rows of the covariance are steps
-// in the pose's body frame, so a model that names a part sees the part's own values and differences, and the
+// on the pose's right side, so a model that names a part sees the part's own values and differences, and the
 // library turns between the two. Expected values come from the same models written over the whole state, which
 // reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
 
@@ -136,7 +136,7 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
     expectSame(part->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     expectSame(matrix->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     // The posterior moved, and not as a Composite of the same blocks would move it: the fix corrects the attitude
-    // through the position's body-frame rows.
+    // through the position's right-side rows.
     EXPECT_GT(Emrys::minus<State>(part->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 
     // Under sigma points the part's read spreads over the pose, as the whole-state model's does over the state.
@@ -211,14 +211,14 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     EXPECT_LT(Emrys::minus<State>(predicted.mean(), expected.mean()).norm(), 1e-12);
     StateMatrix const a = predicted.covarianceLower().selfadjointView<Eigen::Lower>();
     StateMatrix b = expected.covarianceLower().selfadjointView<Eigen::Lower>();
-    // Q of a constant-velocity model over dt, in the pose's rows: the same in the body frame, being isotropic.
+    // Q of a constant-velocity model over dt, in the pose's rows: the same on the right side, being isotropic.
     b.block<3, 3>(3, 3) += Eigen::Matrix3d::Zero();
     b.block<3, 3>(6, 6) += 0.2 * dt * dt * dt / 3 * Eigen::Matrix3d::Identity();
     b.block<3, 3>(3, 6) += 0.2 * dt * dt / 2 * Eigen::Matrix3d::Identity();
     b.block<3, 3>(6, 3) += 0.2 * dt * dt / 2 * Eigen::Matrix3d::Identity();
     EXPECT_LT((a - b).norm(), 1e-11);
 
-    // The foot's rows against the attitude's: the turn from the old body frame to the new.
+    // The foot's rows against the attitude's: the turn from the rows at the old attitude to those at the new.
     StateMatrix const p = priorCovariance();
     Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
     Eigen::Matrix3d const footCov = a.block<3, 3>(9, 9);
@@ -257,8 +257,8 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
-// rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's
-// body frame, as its rows are.
+// rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is on the pose's
+// right side, as its rows are.
 TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
 {
     Eigen::Matrix<double, 12, 12> const bodyNoise =

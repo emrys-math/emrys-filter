@@ -204,7 +204,7 @@ concept Rotation =
  * applied to every vector alike, and so in its \f$ \boxplus \f$ and \f$ \boxminus \f$: with \f$ V \f$ the rotation's
  * integratedRotation(), which for a UnitQuaternion is the left Jacobian of SO(3),
  * \f[ (R, v_i) \boxplus (\phi, \rho_i) = (R \, \mathrm{Exp}(\phi), \; v_i + R \, V(\phi) \, \rho_i). \f]
- * A vector's difference rows are then a step of that vector in the body frame at the value: to first order
+ * A vector's difference rows are then a step of that vector on the right side at the value: to first order
  * \f$ v_i + R \rho_i \f$. The extended Kalman filter on this space is the invariant extended Kalman filter of
  * \ref Barrau2017 "Barrau and Bonnabel (2017)", with the error they call left-invariant.
  *
@@ -244,7 +244,7 @@ public:
     static constexpr int RotationDifferenceDimension = Rd;  ///< the rotation's differences, which come first
 
     /** Writes through \a out, a square matrix of the vectors' size, the matrix by which the value \a x turns its
-     * vectors' body-frame steps into the world frame: the rotation matrix of its rotation.
+     * vectors' right-side steps into left-side steps: the rotation matrix of its rotation.
      */
     template <typename X, typename Out>
     void
@@ -605,7 +605,7 @@ enum class PosePart
 {
     none,      ///< in no pose, or a pose whole
     rotation,  ///< the rotation of a pose, whose difference rows are its own
-    vectors    ///< among the vectors of a pose, whose difference rows are steps in the pose's body frame
+    vectors    ///< among the vectors of a pose, whose difference rows are steps on the pose's right side
 };
 
 /** The pose that the block a path names is a part of: \a Unit is the path of the pose from the space the path was
@@ -748,7 +748,8 @@ inline constexpr PosePart posePartOf = PoseLocationOf<S, P>::type::part;
 
 /** Multiplies the columns of \a m, three by three (or by the size of the vectors of \a pose), on the right by the
  * turn of \a pose at its value \a x, or by its transpose when \a Back: from columns over the vectors' own
- * differences, in the world frame, to columns over their rows in the pose, steps in its body frame, or back.
+ * differences, in the coordinates they are stored in, to columns over their rows in the pose, steps on its right
+ * side, or back.
  */
 template <bool Back = false, typename Pose, typename X, typename M>
 void
@@ -770,8 +771,8 @@ turnColumns(Pose const & pose, Eigen::MatrixBase<X> const & x, M && m)
 }
 
 /** Multiplies the rows of \a m, by the size of the vectors of \a pose, on the left by the transpose of the turn of
- * \a pose at its value \a x: from rows over the vectors' own differences, in the world frame, to their rows in the
- * pose, steps in its body frame.
+ * \a pose at its value \a x: from rows over the vectors' own differences, in the coordinates they are stored in, to
+ * their rows in the pose, steps on its right side.
  */
 template <typename Pose, typename X, typename M>
 void

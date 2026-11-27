@@ -134,7 +134,7 @@ writeItemRows(
 
 /** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the
  * ExtendedPose at the path \a Taken (WholeSpace for the state itself) that the item's block is a part of. A part
- * of a pose has no difference of its own, since its rows are steps in the pose's body frame, so the read takes the
+ * of a pose has no difference of its own, since its rows are steps on the pose's right side, so the read takes the
  * whole pose (docs/guide/groups.md).
  */
 template <typename Taken, bool Pose>
@@ -1299,7 +1299,7 @@ public:
 
     /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
      * linear space, and a block of the state or an uncertain input, since a sure input has no spread. A part of
-     * an ExtendedPose is not factored out: its rows are steps in the pose's body frame, in which a function
+     * an ExtendedPose is not factored out: its rows are steps on the pose's right side, in which a function
      * affine in the part is affine only given the rotation (docs/guide/groups.md).
      */
     template <std::size_t I>

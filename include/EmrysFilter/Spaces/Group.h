@@ -129,9 +129,10 @@ isAbelianGroup()
  *
  * In a group the product determines the space's operations,
  * \f[ x \boxplus \delta = x \cdot \mathrm{Exp}(\delta), \qquad a \boxminus b = \mathrm{Log}(b^{-1} \cdot a), \f]
- * with the increment on the right, so that a difference is a step in the body frame. Linear and Periodic are groups
- * under addition; UnitQuaternion and ExtendedPose have their own products; a Composite or Repeated of groups is one
- * block by block. A space with a plus() of its own that is not a group, such as a unit direction, stays a Space.
+ * with the increment on the right, so that a difference is a step on the right side (for a pose from body to world
+ * coordinates, in the body frame). Linear and Periodic are groups under addition; UnitQuaternion and ExtendedPose have
+ * their own products; a Composite or Repeated of groups is one block by block. A space with a plus() of its own that is
+ * not a group, such as a unit direction, stays a Space.
  *
  * A group written from scratch has, beside what Space asks for, these const members, each taking one column per
  * operand, in any scalar, and writing through \a out as plus() does:
@@ -455,9 +456,9 @@ log(S const & space, Eigen::MatrixBase<A> const & a)
 
 /** \ingroup Spaces
  * \returns the adjoint \f$ \mathrm{Ad}_a \f$ of the group \a space at the value \a a, the matrix over its differences
- * with \f$ a \cdot \mathrm{Exp}(d) = \mathrm{Exp}(\mathrm{Ad}_a d) \cdot a \f$: it takes a step in the body frame at
- * \a a to the same step in the world frame, and a covariance \f$ P \f$ in the body frame to
- * \f$ \mathrm{Ad}_a P \mathrm{Ad}_a^T \f$ in the world frame. The identity for a group under addition.
+ * with \f$ a \cdot \mathrm{Exp}(d) = \mathrm{Exp}(\mathrm{Ad}_a d) \cdot a \f$: it takes a step on the right side of
+ * \a a to the same step on its left side, and a covariance \f$ P \f$ on the right side to
+ * \f$ \mathrm{Ad}_a P \mathrm{Ad}_a^T \f$ on the left. The identity for a group under addition.
  */
 template <LieGroup S, typename A>
 [[nodiscard]] DifferenceMatrix<S, S, typename A::Scalar>

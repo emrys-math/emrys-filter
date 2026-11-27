@@ -32,7 +32,7 @@ namespace Emrys
  * inputs of the call that the model reads, as observe() takes them.
  *
  * Where the block is among the vectors of an ExtendedPose, the model computes the new vector in the world frame, as
- * it would a measurement, and the new rows of the covariance are turned to steps in the pose's body frame by the
+ * it would a measurement, and the new rows of the covariance are turned to steps on the pose's right side by the
  * rotation at the state's mean, as every vector's rows of that pose are.
  *
  * \code

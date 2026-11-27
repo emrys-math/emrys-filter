@@ -54,7 +54,7 @@ namespace internal
 {
 
 /** \returns the sigma-point \a method by which \a resolved, a ResolvedMeasurement whose blocks read are \a Reads,
- * spreads its points: on the world side when its covariance is carried by the adjoint, the right-invariant filter's
+ * spreads its points: on the left side when its covariance is carried by the adjoint, the right-invariant filter's
  * (docs/guide/groups.md), and \a method itself otherwise. The update and a staged update's points both take it, so
  * that the two spread the same points.
  */
@@ -65,7 +65,7 @@ sidedMethod(R const & resolved, Method const & method)
     using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
     if constexpr (std::is_same_v<Carry, carries::Adjoint> && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>)
     {
-        return onWorldSide(method);
+        return onLeftSide(method);
     }
     else
     {
@@ -179,8 +179,8 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
     }
     else if constexpr (isIterated<Method>)
     {
-        // Under sigma points the adjoint carry is the world-side filter's, whose iterates would be spread on the
-        // world side too. That is not written, and the body-side spread with this carry is a filter no paper
+        // Under sigma points the adjoint carry is the left-side filter's, whose iterates would be spread on the
+        // left side too. That is not written, and the right-side spread with this carry is a filter no paper
         // describes (docs/guide/groups.md, open question 9).
         static_assert(
             !(isSigmaPointMethod<std::remove_cvref_t<decltype(method.method)>>
@@ -358,7 +358,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         // (decisions.md [linearization-forms]).
         // A spread by axes that can fail gives the update its error when their root does (decisions.md
         // [sigma-point-axes]).
-        // A measurement carried by the adjoint spreads its points on the world side (sidedMethod()).
+        // A measurement carried by the adjoint spreads its points on the left side (sidedMethod()).
         auto const sided = sidedMethod<Reads>(resolved, method);
         // A staged update evaluated the function at the points already, in a batch (decisions.md
         // [batched-functions]).

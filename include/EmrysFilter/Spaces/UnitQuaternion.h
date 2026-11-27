@@ -200,8 +200,8 @@ struct UnitQuaternion
         writable(out) = log(quaternionOf<T>(a));
     }
 
-    /** Writes the adjoint of \a a through \a out: its rotation matrix, which takes a rotation vector in the body
-     * frame to the same rotation in the world frame.
+    /** Writes the adjoint of \a a through \a out: its rotation matrix, which takes a rotation vector on the right
+     * side to the same rotation on the left.
      */
     template <typename A, typename Out>
     void
