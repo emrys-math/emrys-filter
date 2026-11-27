@@ -506,6 +506,10 @@ public:
     /// whether the function is batched, batched(h) (decisions.md [batched-functions])
     static constexpr bool BatchedFunction = takesBatches<Function>;
 
+    /// whether the batched function's Jacobian is taken in dual numbers, its mark giving none
+    static constexpr bool DifferentiatesBatches =
+        BatchedFunction && std::is_same_v<BatchMarkOrNone<Function>, NoJacobians>;
+
     /** A matrix whose columns are vectors in the output space, in \a T: a batched function's output. */
     template <typename T, typename S = Out>
     using OutMatrix =
@@ -525,18 +529,25 @@ public:
 
     /** Writes into \a y the function at \a x, the inputs of a batch, a column per point, by one call
      * of the batched function, and into \a jacobians its Jacobian over the uncertain inputs, in the
-     * order of inputs(), a block of columns per point (internal::callBatchedWithJacobians())
+     * order of inputs(), a block of columns per point, any dual numbers it is differentiated in made in
+     * \a room, or in storage of their own where it is null (internal::callBatchedWithJacobiansIn())
      */
     template <typename X, typename Y, typename J>
     void
-    evaluateBatchWithInputJacobians(X const & x, Y & y, J & jacobians) const
+    evaluateBatchWithInputJacobians(
+        X const & x,
+        Y & y,
+        J & jacobians,
+        BatchDual<In, typename X::Scalar> * room = nullptr
+    ) const
         requires BatchedFunction
     {
         auto wanted = std::array<bool, std::tuple_size_v<InputBlocks<In>>>{};
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             ((wanted[I] = argumentIsUncertain(I)), ...);
         }(std::make_index_sequence<ItemCount>{});
-        callBatchedWithJacobians(
+        callBatchedWithJacobiansIn(
+            room,
             m_measurement.model().function(),
             m_in,
             m_out,

@@ -141,7 +141,9 @@ fillBatchedLogLikelihoods(
  * A batched logLikelihood(), or a batched function under additive noise that no input widens, is
  * called once over every column under Sequential and once per chunk of internal::chunkSize columns
  * otherwise (decisions.md [batched-functions]), its input and output in \a scratch, which is resized
- * to hold a column of each per state and reused.
+ * to hold a column of each per state and reused; so are the Jacobians of a batched function whose
+ * uncertain inputs widen the noise, and the dual numbers it is differentiated in where its mark
+ * gives no Jacobians.
  */
 template <ExecutionPolicy P, WeighsPoints M, typename Space, typename Derived, typename Result, typename Scratch>
 void
@@ -264,9 +266,17 @@ fillLogLikelihoods(
             Eigen::Index const inRows = valueDimension(resolved.in());
             Eigen::Index const outRows = valueDimension(space_);
             Eigen::Index const m = differenceDimension(space_);
-            scratch.resize(std::size_t((inRows + outRows + m * w) * count));
+            using Dual = BatchDual<typename R::In, Scalar>;
+            std::size_t const scalars = std::size_t((inRows + outRows + m * w) * count);
+            std::size_t const dualBytes =
+                R::DifferentiatesBatches ? batchDualBytes<Scalar>(resolved.in(), space_, count) : 0;
+            // The dual numbers after the scalars, in whole scalars, aligned within them.
+            scratch.resize(scalars + (dualBytes + sizeof(Scalar) - 1) / sizeof(Scalar));
             Scalar * const outputs = scratch.data() + inRows * count;
             Scalar * const jacobianData = outputs + outRows * count;
+            Dual * const duals = R::DifferentiatesBatches
+                                   ? alignedBatchDuals<Scalar, typename R::In>(scratch.data() + scalars, dualBytes)
+                                   : nullptr;
             forEachChunk(std::forward<P>(policy), count, [&](Eigen::Index begin, Eigen::Index length) {
                 auto x = Eigen::Map<InMatrix>{scratch.data() + inRows * begin, inRows, length};
                 auto y = Eigen::Map<OutMatrix>{outputs + outRows * begin, outRows, length};
@@ -281,7 +291,8 @@ fillLogLikelihoods(
                 resolved.evaluateBatchWithInputJacobians(
                     Eigen::Map<InMatrix const>{x.data(), inRows, length},
                     y,
-                    jacobians
+                    jacobians,
+                    duals == nullptr ? nullptr : duals + (inRows + outRows) * begin
                 );
                 for (Eigen::Index j = 0; j < length; ++j)
                 {

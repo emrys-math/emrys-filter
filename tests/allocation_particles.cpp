@@ -4,8 +4,9 @@
 // [fixed-step-models], the particle filter under a user's policy that brings its memory, off the global heap
 // [execution-policies], its prediction with an uncertain input from construction on, Roughen, the kernel density
 // estimate, drawSample() and drawSampleWithLogDensity() between steps, and a Monte Carlo divergence from the
-// estimate, every resampler, the prunes of the particle states, and the Rao-Blackwellized states'
-// collapsed(). Part of the allocation test target; the counters and fixtures are in allocation.h.
+// estimate, every resampler, the prunes of the particle states, the Rao-Blackwellized states'
+// collapsed(), and a batched likelihood widened by an uncertain input, whose dual numbers take the
+// filter's scratch. Part of the allocation test target; the counters and fixtures are in allocation.h.
 
 #include <EmrysFilter/Distributions/Conditionals.h>
 #include <EmrysFilter/Distributions/Divergence.h>
@@ -129,11 +130,35 @@ batchedFix(Eigen::Vector2d const & z)
     );
 }
 
+// A bias added to a position fix, an uncertain input the fix is affine in.
+struct FixBias : Linear<2>
+{};
+
+// The position fix plus its bias as a batched function without a mark of Jacobians: the likelihood
+// widened by the bias differentiates it in dual numbers, a column per particle.
+auto
+batchedBiasedFix(Eigen::Vector2d const & z)
+{
+    return observe(
+        Emrys::measurementModel(
+            Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
+                Emrys::values(y) = Emrys::block<Position>(in, x) + Emrys::block<FixBias>(in, x);
+            }),
+            Emrys::reads(Emrys::path<Position>, Emrys::path<FixBias>),
+            additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}}),
+            Emrys::affineIn(Emrys::path<FixBias>)
+        ),
+        z,
+        GaussianParams<FixBias>{Eigen::Vector2d{0.1, -0.05}, Eigen::Matrix2d{{0.04, 0.01}, {0.01, 0.03}}}
+    );
+}
+
 }  // namespace
 
 // A particle filter whose process and measurement models are batched keeps each batch's input and
-// output in scratch from its own resource, so its predict and update allocate nothing after warm-up
-// ([batched-functions], [allocation]).
+// output in scratch from its own resource, so its predict and update allocate nothing after warm-up,
+// and so does an update whose uncertain input widens the likelihood, whose dual numbers, a column per
+// particle, go into the same scratch ([batched-functions], [allocation]).
 TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
 {
     auto resource = CountingResource{arenaBytes};
@@ -150,6 +175,7 @@ TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
         [&](int k) {
             filter.predict(rng, timeStep);
             static_cast<void>(filter.update(batchedFix(fixAt(k))));
+            static_cast<void>(filter.update(batchedBiasedFix(fixAt(k))));
         },
         &resource
     );
@@ -301,6 +327,21 @@ makeLaplaceFix(Eigen::Vector2d const & z)
             Emrys::logLikelihood([](auto const & in, auto const & x, auto const & observed) {
                 return -Eigen::Vector2d{observed - Emrys::block<Position>(in, x)}.lpNorm<1>();
             })
+        ),
+        z
+    );
+}
+
+// The same fix with its likelihood batched, every point's at once [batched-functions].
+auto
+makeBatchedLaplaceFix(Eigen::Vector2d const & z)
+{
+    return observe(
+        Emrys::measurementModel(
+            Emrys::reads(Emrys::path<Position>),
+            Emrys::logLikelihood(Emrys::batched([](auto const & in, auto const & x, auto const & observed, auto & y) {
+                Emrys::values(y) = -(Emrys::block<Position>(in, x).colwise() - observed).cwiseAbs().colwise().sum();
+            }))
         ),
         z
     );
@@ -565,6 +606,7 @@ expectRbpFilterStepsWithinItsResource(Model const & model)
             EXPECT_TRUE(updateInto(makeFix<Position>(fixAt(k))));
             EXPECT_TRUE(updateInto(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
             EXPECT_TRUE(filter.update(makeLaplaceFix(fixAt(k)), result));
+            EXPECT_TRUE(filter.update(makeBatchedLaplaceFix(fixAt(k)), result));
             static_cast<void>(resampling(filter.state()));
             // The whole-state readout streams the particles [allocation].
             static_cast<void>(filter.state().toDensity()->collapsed());
@@ -575,8 +617,8 @@ expectRbpFilterStepsWithinItsResource(Model const & model)
 }
 
 // An RbParticleFilter over a pmr ParticleGaussian, under both covariance forms, takes its allocator and runs
-// predict, two updates and a likelihood into one result, and resampling and roughening without allocating
-// after warm-up, with a fixed-step model too, whose prediction given each particle takes the cached
+// predict, two updates and two likelihoods, the second batched, into one result, and resampling and roughening without
+// allocating after warm-up, with a fixed-step model too, whose prediction given each particle takes the cached
 // transition.
 TEST(Allocation, RbpFilterStepsWithinItsResource)
 {

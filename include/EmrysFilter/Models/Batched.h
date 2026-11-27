@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -867,6 +868,106 @@ inline constexpr bool batchTakesDuals = functionForm<
                                             BatchedOutput<In, Out, Dual, NoJacobians> &>
                                      != 0;
 
+/** The dual numbers in \a T that a batched function without a mark of Jacobians is differentiated
+ * in over the input space \a In: their derivatives have at most a coordinate per difference
+ * coordinate of the input, so that they need no heap where the input's dimension is fixed or bounded.
+ */
+template <typename In, typename T>
+using BatchDual = Eigen::AutoDiffScalar<
+    Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, maxValueDimensionAtCompileTime<DifferenceSpace<In>>, 1>>;
+
+/** \returns the bytes of room that callBatchedWithJacobiansIn() takes for the dual numbers of a batch
+ * of \a count points over \a in into \a out, in \a T, a column of input and one of output per point,
+ * with the slack that aligning the room needs (alignedBatchDuals())
+ */
+template <typename T, typename In, typename Out>
+[[nodiscard]] std::size_t
+batchDualBytes(In const & in, Out const & out, Eigen::Index count)
+{
+    using Dual = BatchDual<In, T>;
+    return sizeof(Dual) * std::size_t((valueDimension(in) + valueDimension(out)) * count) + alignof(Dual);
+}
+
+/** \returns the first address in the \a bytes bytes at \a room that is aligned for BatchDual<In, T>,
+ * from which callBatchedWithJacobiansIn() lays out a batch's dual numbers, \a bytes being at least
+ * batchDualBytes()
+ */
+template <typename T, typename In>
+[[nodiscard]] BatchDual<In, T> *
+alignedBatchDuals(void * room, std::size_t bytes)
+{
+    using Dual = BatchDual<In, T>;
+    void * aligned = room;
+    std::size_t space = bytes;
+    void * const result = std::align(alignof(Dual), sizeof(Dual), aligned, space);
+    EMRYS_FILTER_ASSERT(result != nullptr && "the room holds at least one aligned dual number");
+    return static_cast<Dual *>(result);
+}
+
+/** Destroys the dual numbers a makeDualsInRoom() made, leaving their room to its owner. */
+template <typename Dual>
+struct DestroyDuals
+{
+    std::size_t count;  ///< how many there are
+
+    /** Destroys the \a count numbers at \a first. */
+    void
+    operator()(Dual * first) const
+    {
+        std::destroy_n(first, count);
+    }
+};
+
+/** Makes \a count dual numbers at \a room, which is aligned for them, destroyed with the pointer. */
+template <typename Dual>
+[[nodiscard]] std::unique_ptr<Dual, DestroyDuals<Dual>>
+makeDualsInRoom(Dual * room, Eigen::Index count)
+{
+    std::uninitialized_default_construct_n(room, std::size_t(count));
+    return std::unique_ptr<Dual, DestroyDuals<Dual>>{room, DestroyDuals<Dual>{std::size_t(count)}};
+}
+
+template <typename F, typename In, typename Out, typename X, std::size_t K, typename Y, typename J, typename... Rest>
+void
+callBatchedWithJacobiansIn(
+    BatchDual<In, typename X::Scalar> * room,
+    F const & batched,
+    In const & in,
+    Out const & out,
+    X const & x,
+    std::array<bool, K> const & wanted,
+    std::array<bool, K> const & shared,
+    Y & y,
+    J & jacobians,
+    Rest const &... rest
+);
+
+template <
+    typename F,
+    typename In,
+    typename Out,
+    typename X,
+    std::size_t K,
+    typename XD,
+    typename YD,
+    typename Y,
+    typename J,
+    typename... Rest>
+void
+differentiateBatch(
+    F const & batched,
+    In const & in,
+    Out const & out,
+    X const & x,
+    std::array<bool, K> const & wanted,
+    Eigen::Index w,
+    XD & xd,
+    YD & yd,
+    Y & y,
+    J & jacobians,
+    Rest const &... rest
+);
+
 /** Calls the batched function \a batched once over \a x, the inputs of a batch, a column per point
  * in the input space \a in, with \a rest, the step of a process model or nothing, before its output,
  * writing into \a y its values, a column per point in the output space \a out, and into
@@ -884,6 +985,41 @@ inline constexpr bool batchTakesDuals = functionForm<
 template <typename F, typename In, typename Out, typename X, std::size_t K, typename Y, typename J, typename... Rest>
 void
 callBatchedWithJacobians(
+    F const & batched,
+    In const & in,
+    Out const & out,
+    X const & x,
+    std::array<bool, K> const & wanted,
+    std::array<bool, K> const & shared,
+    Y & y,
+    J & jacobians,
+    Rest const &... rest
+)
+{
+    callBatchedWithJacobiansIn(
+        static_cast<BatchDual<In, typename X::Scalar> *>(nullptr),
+        batched,
+        in,
+        out,
+        x,
+        wanted,
+        shared,
+        y,
+        jacobians,
+        rest...
+    );
+}
+
+/** callBatchedWithJacobians() with the dual numbers of a function without a mark made in \a room,
+ * aligned and with room for a column of input and one of output per point (batchDualBytes()), in
+ * place of storage of their own, which comes from the heap where the batch's columns are a run-time
+ * count; with \a room null, in storage of their own. A caller that runs batches at once gives each
+ * its own room.
+ */
+template <typename F, typename In, typename Out, typename X, std::size_t K, typename Y, typename J, typename... Rest>
+void
+callBatchedWithJacobiansIn(
+    BatchDual<In, typename X::Scalar> * room,
     F const & batched,
     In const & in,
     Out const & out,
@@ -962,9 +1098,7 @@ callBatchedWithJacobians(
     }
     else
     {
-        using Derivatives = Eigen::
-            Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, maxValueDimensionAtCompileTime<DifferenceSpace<In>>, 1>;
-        using Dual = Eigen::AutoDiffScalar<Derivatives>;
+        using Dual = BatchDual<In, T>;
         static_assert(
             batchTakesDuals<BatchBody<F>, In, Out, Dual, Rest...>,
             "a batched function whose Jacobian a method uses is differentiated in dual numbers, so it takes X as "
@@ -982,77 +1116,126 @@ callBatchedWithJacobians(
             Y::ColsAtCompileTime,
             maxValueDimensionAtCompileTime<Out>,
             Y::MaxColsAtCompileTime>;
-        auto xd = DualX{};
-        xd.resize(x.rows(), count);
-        for (Eigen::Index j = 0; j < count; ++j)
+        if (room == nullptr)
         {
-            for (Eigen::Index r = 0; r < x.rows(); ++r)
-            {
-                xd(r, j) = Dual{x(r, j), Derivatives::Zero(w)};
-            }
+            auto xd = DualX{};
+            xd.resize(x.rows(), count);
+            auto yd = DualY{};
+            yd.resize(y.rows(), count);
+            differentiateBatch(batched, in, out, x, wanted, w, xd, yd, y, jacobians, rest...);
         }
-        Eigen::Index offset = 0;
-        [&]<std::size_t... B>(std::index_sequence<B...>) {
-            (
-                [&] {
-                    using Name = std::tuple_element_t<B, Blocks>;
-                    if (wanted[B])
-                    {
-                        BlockRows const values = inputValueBlockRows<Name>(in);
-                        BlockRows const differences = inputBlockRows<Name>(in);
-                        EMRYS_FILTER_ASSERT(
-                            isLinear<Name> && values.size == differences.size
-                            && "a block differentiated in a batch is linear, its values its differences"
-                        );
-                        for (Eigen::Index r = 0; r < values.size; ++r)
-                        {
-                            for (Eigen::Index j = 0; j < count; ++j)
-                            {
-                                xd(values.start + r, j).derivatives()(offset + r) = T(1);
-                            }
-                        }
-                        offset += differences.size;
-                    }
-                }(),
-                ...
-            );
-        }(std::make_index_sequence<K>{});
-        auto yd = DualY{};
-        yd.resize(y.rows(), count);
-        callBatched(batched, in, out, xd, yd, rest...);
-        using Deviation = MatrixOf<
-            Dual,
-            valueDimensionAtCompileTime<DifferenceSpace<Out>>,
-            1,
-            maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
-            1>;
-        for (Eigen::Index j = 0; j < count; ++j)
+        else
         {
-            for (Eigen::Index r = 0; r < y.rows(); ++r)
+            auto const duals = makeDualsInRoom(room, (x.rows() + y.rows()) * count);
+            auto xd = Eigen::Map<DualX>{room, x.rows(), count};
+            auto yd = Eigen::Map<DualY>{room + x.rows() * count, y.rows(), count};
+            differentiateBatch(batched, in, out, x, wanted, w, xd, yd, y, jacobians, rest...);
+        }
+    }
+}
+
+/** The differentiation of callBatchedWithJacobiansIn() for a function without a mark, over the
+ * batch \a x with the \a w difference columns of its \a wanted blocks, its dual numbers in \a xd and
+ * \a yd, of \a x's and \a y's shapes
+ */
+template <
+    typename F,
+    typename In,
+    typename Out,
+    typename X,
+    std::size_t K,
+    typename XD,
+    typename YD,
+    typename Y,
+    typename J,
+    typename... Rest>
+void
+differentiateBatch(
+    F const & batched,
+    In const & in,
+    Out const & out,
+    X const & x,
+    std::array<bool, K> const & wanted,
+    Eigen::Index w,
+    XD & xd,
+    YD & yd,
+    Y & y,
+    J & jacobians,
+    Rest const &... rest
+)
+{
+    using T = typename X::Scalar;
+    using Blocks = InputBlocks<In>;
+    using Dual = BatchDual<In, T>;
+    using Derivatives = typename Dual::DerType;
+    Eigen::Index const count = x.cols();
+    Eigen::Index const m = differenceDimension(out);
+    for (Eigen::Index j = 0; j < count; ++j)
+    {
+        for (Eigen::Index r = 0; r < x.rows(); ++r)
+        {
+            xd(r, j) = Dual{x(r, j), Derivatives::Zero(w)};
+        }
+    }
+    Eigen::Index offset = 0;
+    [&]<std::size_t... B>(std::index_sequence<B...>) {
+        (
+            [&] {
+                using Name = std::tuple_element_t<B, Blocks>;
+                if (wanted[B])
+                {
+                    BlockRows const values = inputValueBlockRows<Name>(in);
+                    BlockRows const differences = inputBlockRows<Name>(in);
+                    EMRYS_FILTER_ASSERT(
+                        isLinear<Name> && values.size == differences.size
+                        && "a block differentiated in a batch is linear, its values its differences"
+                    );
+                    for (Eigen::Index r = 0; r < values.size; ++r)
+                    {
+                        for (Eigen::Index j = 0; j < count; ++j)
+                        {
+                            xd(values.start + r, j).derivatives()(offset + r) = T(1);
+                        }
+                    }
+                    offset += differences.size;
+                }
+            }(),
+            ...
+        );
+    }(std::make_index_sequence<K>{});
+    callBatched(batched, in, out, xd, yd, rest...);
+    using Deviation = MatrixOf<
+        Dual,
+        valueDimensionAtCompileTime<DifferenceSpace<Out>>,
+        1,
+        maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
+        1>;
+    for (Eigen::Index j = 0; j < count; ++j)
+    {
+        for (Eigen::Index r = 0; r < y.rows(); ++r)
+        {
+            y(r, j) = yd(r, j).value();
+        }
+        Deviation const deviation = [&] {
+            if constexpr (HasMinus<Out>)
             {
-                y(r, j) = yd(r, j).value();
+                return Deviation{Emrys::minus(out, yd.col(j), y.col(j).template cast<Dual>())};
             }
-            Deviation const deviation = [&] {
-                if constexpr (HasMinus<Out>)
-                {
-                    return Deviation{Emrys::minus(out, yd.col(j), y.col(j).template cast<Dual>())};
-                }
-                else
-                {
-                    return Deviation{yd.col(j)};
-                }
-            }();
-            for (Eigen::Index r = 0; r < m; ++r)
+            else
             {
-                // An output that does not depend on the wanted blocks may carry no derivatives.
-                if (deviation(r).derivatives().size() > 0)
-                {
-                    jacobians.block(r, j * w, 1, w) = deviation(r).derivatives().transpose();
-                }
-                else
-                {
-                    jacobians.block(r, j * w, 1, w).setZero();
-                }
+                return Deviation{yd.col(j)};
+            }
+        }();
+        for (Eigen::Index r = 0; r < m; ++r)
+        {
+            // An output that does not depend on the wanted blocks may carry no derivatives.
+            if (deviation(r).derivatives().size() > 0)
+            {
+                jacobians.block(r, j * w, 1, w) = deviation(r).derivatives().transpose();
+            }
+            else
+            {
+                jacobians.block(r, j * w, 1, w).setZero();
             }
         }
     }

@@ -93,11 +93,6 @@ the batch. `tests/Models/batched.cpp` counts the calls and matches each against 
 `tests/parallel.cpp` and `tests/allocation_particles.cpp` have their cases, and
 `BATCHED_NOT_GENERIC` the negative compile test.
 
-- [ ] The dual numbers over a batch come from the heap where the batch's columns are a run-time
-      count, as the likelihood widened by uncertain inputs has them (its chunks): keep them in
-      scratch of the filter's, rebound to the dual scalar, and add the case to
-      `tests/allocation_particles.cpp`, with the Rao-Blackwellized reweighting's
-      `PointLikelihoods::batchData`.
 - [ ] Benchmark: the ranging particle filter, per point and batched, at $10^4$ and $10^6$
       particles. The runner has the `batch` likelihood and the $10^6$ count. A first run at $10^4$
       (November 12, Windows, Clang 21, no `-march`, pinned to one core) put the batched row within

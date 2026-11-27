@@ -378,6 +378,10 @@ instead.
 
 ### Fixed
 
+- A `ParticleFilter`'s update by a batched measurement function without a mark of Jacobians,
+  whose likelihood an uncertain input in `affineIn()` widens, allocates nothing after warm-up: the
+  dual numbers it is differentiated in, a column per particle, came from the heap on every update,
+  and are now kept in the filter's scratch.
 - The factored unscented transform of a bounded input affine in many coordinates compiles: it held
   the Jacobians of every sigma point on the stack at their largest, which over a repeated block of
   at most four 4-coordinate repetitions passed Eigen's limit. It holds them on the heap where they
