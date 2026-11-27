@@ -20,6 +20,7 @@ Answer each question below on its own. The first answer is the default; where an
 | Mildly nonlinear models, a posterior near one Gaussian | `KalmanFilter`: `methods::linearized()` is the EKF, `methods::unscented()` the unscented filter, chosen per model | [unicycle.cpp](../examples/unicycle.cpp) |
 | A map of many landmarks, each measurement of one | `KalmanFilter` over a `Repeated` block, each model reading `path<Landmarks>[k]` | [landmarks.cpp](../examples/landmarks.cpp) |
 | A state on a manifold, such as an attitude | `KalmanFilter` over a `UnitQuaternion` block | [attitude.cpp](../examples/attitude.cpp) |
+| An attitude with a position or a velocity, started far from the truth | `KalmanFilter` over an `ExtendedPose` block, the invariant extended Kalman filter, with `observedInBody()` and `observedInWorld()` measurements | [invariant_ekf.cpp](../examples/invariant_ekf.cpp) |
 | A sensor's bias or a parameter known only from its calibration, to account for without estimating it | `KalmanFilter`, with `Emrys::consider(Emrys::path<Bias>)` in the measurement's `observe()` | [consider_bias.cpp](../examples/consider_bias.cpp) |
 | A precise, strongly nonlinear measurement | `methods::iterated(methods::linearized())` (the iterated EKF) or `methods::iterated(methods::unscented())` (the iterated posterior linearization filter) as the measurement's method | — |
 | `float`, ill-conditioning, or an uninformative prior | `SqrtKalmanFilter`, `UdKalmanFilter`, `InfoFilter`, or `SqrtInfoFilter`: the same filter over another form of the Gaussian | — |

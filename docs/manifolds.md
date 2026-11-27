@@ -154,6 +154,18 @@ A `GaussianParams` over such a space is a Gaussian in the differences about its 
 - **Weighted means are taken in the differences.** The mean of sigma points or of particles is taken through `minus()` and `plus()`, not over the coordinates: headings on either side of the seam average to a heading at the seam, and on the positive scale below the mean is the geometric mean.
 - **The spread must be small against the space.** A heading known to within a fraction of a turn is a Gaussian, also when its mean is at the seam, since a residual takes the short way round. A heading that could be anywhere on the circle, or an attitude that could be a half turn off, is not a distribution that a Gaussian holds: use particles, a grid, or a mixture ([choosing.md](choosing.md), [trust.md](trust.md)).
 
+## A pose as one group
+
+An attitude and the vectors that turn with it, such as a velocity and a position, may be one block, a Lie group, in place of blocks side by side:
+
+<!-- snippet: tests/pages/manifolds.cpp pose-state -->
+```cpp
+struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position> {};
+using State = Emrys::Composite<Body, Bias>;
+```
+
+It holds the same values as `Composite<Attitude, Velocity, Position>` and names them by the same tags, so a model that reads or writes `Position` is written the same for both. What differs is the covariance: a vector's rows are steps on the pose's right side, which for this pose are steps in the body frame at the mean, not in the world frame, so `Emrys::plus<Body>(x, delta)` moves the position by the attitude's rotation of `delta`'s position rows. A prior's variances for a vector, the covariance read back for one, and a matrix of noise placed on one are all in that frame. The Kalman filter on this space is the invariant extended Kalman filter, which converges from a large initial attitude error where the filter on the `Composite` grows overconfident, though not from one near a half turn. A measurement of a point fixed in the world and seen from the body, such as a landmark or a magnetic field, is `Emrys::observedInBody<Body>(point, std::tuple{Emrys::on<Position>(1.0)}, noise)`, and one of a point fixed in the body and seen in the world, such as a position fix, is `Emrys::observedInWorld<Body>(...)`; each is observed with no method, `observe(model, z)`, as in [invariant_ekf.cpp](../examples/invariant_ekf.cpp). This part of the library is a prototype (docs/guide/groups.md), and its names may change.
+
 ## The other curved coordinates
 
 The periodic coordinates `RadiansPi`, `Radians2Pi`, `Degrees180`, and `Degrees360` are angles of a circle, each with the range its name gives, and their differences wrap into `[-pi, pi)` or `[-180, 180)`. A model may compute on them with bare arithmetic where it returns the angle as a value, which the filter wraps, and must take a difference of two angles by `minus()` ([spaces.md](spaces.md)). Several attitudes, or several of any block, are a `Repeated` of it ([space-sizes.md](space-sizes.md)).

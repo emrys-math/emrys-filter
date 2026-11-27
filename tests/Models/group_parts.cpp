@@ -97,7 +97,9 @@ expectSame(A const & a, B const & b, double tolerance)
 }
 
 static_assert(Emrys::internal::posePartOf<State, Position> == Emrys::internal::PosePart::vectors);
-static_assert(Emrys::internal::posePartOf<State, Emrys::TagPath<Body, Attitude>> == Emrys::internal::PosePart::rotation);
+static_assert(
+    Emrys::internal::posePartOf<State, Emrys::TagPath<Body, Attitude>> == Emrys::internal::PosePart::rotation
+);
 static_assert(Emrys::internal::posePartOf<State, Body> == Emrys::internal::PosePart::none);
 static_assert(Emrys::internal::posePartOf<State, Bias> == Emrys::internal::PosePart::none);
 static_assert(Emrys::internal::posePartOf<Body, Foot> == Emrys::internal::PosePart::vectors);
@@ -231,9 +233,7 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     auto const marginal = prior.marginal<Emrys::TagPath<Body, Position>>();
-    static_assert(std::is_same_v<
-                  std::remove_cvref_t<decltype(marginal.space())>,
-                  ExtendedPose<Attitude, Position>>);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, ExtendedPose<Attitude, Position>>);
     Eigen::Matrix<double, 7, 1> const mean = marginal.mean();
     EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
     EXPECT_EQ(mean.tail<3>(), prior.mean().segment<3>(7));

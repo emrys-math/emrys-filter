@@ -4268,11 +4268,7 @@ private:
      */
     template <typename Returned, typename State, typename Next>
     [[nodiscard]] auto
-    expand(
-        Returned const & returned,
-        [[maybe_unused]] State const & state,
-        [[maybe_unused]] Next const & next
-    ) const
+    expand(Returned const & returned, [[maybe_unused]] State const & state, [[maybe_unused]] Next const & next) const
     {
         EMRYS_FILTER_ASSERT(
             returned.rows() == differenceDimension(m_out) && returned.cols() == differenceDimension(m_in)
@@ -4324,9 +4320,13 @@ private:
                                     using Pose = std::remove_cvref_t<decltype(pose)>;
                                     turnColumns(
                                         pose,
-                                        state.template middleRows<Pose::RotationValueDimension>(m_reads.unitRows(I).start),
-                                        jacobian
-                                            .middleCols(m_differenceRows[stateItems(I)].start, m_differenceRows[stateItems(I)].size)
+                                        state.template middleRows<Pose::RotationValueDimension>(
+                                            m_reads.unitRows(I).start
+                                        ),
+                                        jacobian.middleCols(
+                                            m_differenceRows[stateItems(I)].start,
+                                            m_differenceRows[stateItems(I)].size
+                                        )
                                     );
                                 });
                             }

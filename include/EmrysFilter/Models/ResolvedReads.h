@@ -401,7 +401,10 @@ public:
                         constexpr std::size_t k = unitItem(U);
                         unitRows[U] = writeItemRows<Item<k>, false>(space, std::get<k>(chosen), m_indices, offset);
                         unitDifferenceRows[U] = writeItemRows<Item<k>, true>(
-                            space, std::get<k>(chosen), m_differenceIndices, differenceOffset
+                            space,
+                            std::get<k>(chosen),
+                            m_differenceIndices,
+                            differenceOffset
                         );
                     }
                     offset += unitRows[U].size;

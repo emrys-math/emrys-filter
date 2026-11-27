@@ -22,6 +22,22 @@ struct Bias : Emrys::DifferenceSpace<Gyro> {};
 using State = Emrys::Composite<Attitude, Bias>;
 // end snippet: attitude-state
 
+// A pose: the attitude with a velocity and a position that it turns.
+namespace pose {
+
+struct Velocity : Emrys::Linear<3> {};
+struct Position : Emrys::Linear<3> {};
+
+// snippet: pose-state
+struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position> {};
+using State = Emrys::Composite<Body, Bias>;
+// end snippet: pose-state
+
+// The pose is a Lie group, and the state a space of it beside the bias.
+static_assert(Emrys::LieGroup<Body> && Emrys::Space<State>);
+
+}  // namespace pose
+
 // A reading of a reference vector in the body frame.
 using Reading = Emrys::Linear<3>;
 

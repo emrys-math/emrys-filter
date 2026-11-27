@@ -184,8 +184,10 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );
-    auto const velocityByMatrix =
-        Emrys::measurementModel(Eigen::Matrix3d::Identity(), Emrys::reads(path<Velocity>), Emrys::additiveNoise(noise()));
+    auto const velocityByMatrix = Emrys::measurementModel(
+        Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix3d::Identity())),
+        Emrys::additiveNoise(noise())
+    );
     auto const bySpeed = Emrys::update(prior, Emrys::observe(speed, z));
     auto const byMatrix = Emrys::update(prior, Emrys::observe(velocityByMatrix, z, carries::none()));
     ASSERT_TRUE(bySpeed.has_value() && byMatrix.has_value());
