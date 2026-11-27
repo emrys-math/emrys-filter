@@ -515,6 +515,22 @@ public:
     using OutMatrix =
         MatrixOf<T, valueDimensionAtCompileTime<S>, Eigen::Dynamic, maxValueDimensionAtCompileTime<S>, Eigen::Dynamic>;
 
+    /** \returns the most points the batched function is given in one call, batchSize() */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires BatchedFunction
+    {
+        return batchSizeOf(m_measurement.model().function());
+    }
+
+    /** \returns the most points the batched logLikelihood() is given in one call, batchSize() */
+    [[nodiscard]] Eigen::Index
+    likelihoodBatchSize() const
+        requires BatchedLikelihood
+    {
+        return batchSizeOf(model().template policy<PolicyKind::logLikelihood>().function);
+    }
+
     /** Calls the batched function once over \a x, the inputs of a batch, a column per point, writing
      * into \a y a column per point in the output space, with no Jacobian wanted (decisions.md
      * [batched-functions]).

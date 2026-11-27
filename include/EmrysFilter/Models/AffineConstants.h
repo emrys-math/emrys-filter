@@ -169,6 +169,13 @@ public:
      */
     using MarkType = BatchMarkOrNone<F>;
 
+    /** \returns the most points it is given in one call, the function given's (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return batchSizeOf(m_function);
+    }
+
     /// whether \a Name names a constant item's input, whose columns are the same at every point
     template <typename Name>
     static constexpr bool ConstantColumns = (std::is_same_v<ConstantName<Constants>, Name> || ... || false);

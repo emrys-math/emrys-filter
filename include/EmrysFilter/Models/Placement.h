@@ -419,6 +419,13 @@ public:
     /** The Jacobians the placed function writes in a batch: the model's, by the same blocks. */
     using MarkType = BatchMarkOrNone<Inner>;
 
+    /** \returns the most points it is given in one call, the model's (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return batchSizeOf(m_model.function());
+    }
+
     /** Writes into \a y the model's step of a batch \a x, a column per point in the placed input
      * space \a in, into the placed output space \a out over \a dt, by one call of the model's batched
      * function, which writes \a y under its own names for the same blocks
@@ -889,6 +896,13 @@ public:
      */
     using MarkType = BatchMarkOrNone<Inner>;
 
+    /** \returns the most points it is given in one call, the model's (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return batchSizeOf(m_model.function());
+    }
+
     /** Writes into \a y the step of a batch \a x, a column per point in the placed input space
      * \a in, into the placed output space \a out over \a dt: the model's batched function called once
      * per repetition over that repetition's columns, as the decision on batched functions has it, and
@@ -1221,6 +1235,13 @@ public:
     /** The Jacobians the placed function writes in a batch: the function's, by the same blocks. */
     using MarkType = BatchMarkOrNone<F>;
 
+    /** \returns the most points it is given in one call, the function's (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return batchSizeOf(m_function);
+    }
+
     /** Writes into \a y the measurement of a batch \a x, a column per point in the placed input space
      * \a in, in \a out, by one call of the batched function, which reads its input by its own names
      */
@@ -1436,6 +1457,13 @@ public:
      * own, and otherwise none, so that a method differentiates it (decisions.md [batched-functions]).
      */
     using MarkType = MeasurementPartsMark<Models...>;
+
+    /** \returns the most points it is given in one call, the smallest of its batched models' (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return smallestBatchSizeOf(m_parts);
+    }
 
     /** Writes into \a y the measurement of a batch \a x, a column per point in the whole's input space
      * \a in, in \a out: each batched model called once over its columns, and each other model at each

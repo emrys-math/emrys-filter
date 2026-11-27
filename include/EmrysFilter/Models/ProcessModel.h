@@ -3031,6 +3031,13 @@ public:
      */
     using MarkType = internal::PartsMark<double, Models...>;
 
+    /** \returns the most points it is given in one call, the smallest of its batched parts' (batchSizeOf()) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return internal::smallestBatchSizeOf(m_parts);
+    }
+
     /** Writes into \a y the whole's step of a batch \a x, a column per point in the input space
      * \a in, into the output space \a out over \a dt: each batched part called once over its
      * columns, and each other part at each column (internal::stepPartsBatch())
@@ -3574,6 +3581,14 @@ public:
     {
         static_assert(sizeof...(Inputs) == InputCount, "the step takes one vector per uncertain input");
         column = this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...});
+    }
+
+    /** \returns the most points the batched function is given in one call, batchSize() */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires BatchedFunction
+    {
+        return batchSizeOf(model().function());
     }
 
     /** Calls the batched function once over \a x, the inputs of a batch, a column per point, over

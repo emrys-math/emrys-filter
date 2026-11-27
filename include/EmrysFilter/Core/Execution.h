@@ -568,6 +568,55 @@ forEachChunk(P && policy, Eigen::Index count, F && f)
     }
 }
 
+/** \returns the columns of scratch that forEachBatch() under \a P gives its body over \a count
+ * elements in batches of at most \a size: one batch's under Sequential, which every batch reuses,
+ * and one per element otherwise.
+ */
+template <ExecutionPolicy P>
+[[nodiscard]] constexpr Eigen::Index
+batchColumns(Eigen::Index count, Eigen::Index size)
+{
+    EMRYS_FILTER_ASSERT(count >= 0 && size > 0);
+    if constexpr (isSequential<P>)
+    {
+        return std::min(count, size);
+    }
+    else
+    {
+        return count;
+    }
+}
+
+/** Calls \a f(begin, length, slot) on batches that cover <tt>[0, count)</tt>, once each, \a slot
+ * being the first of the scratch's columns the batch is given: under Sequential, batches of
+ * \a size in order, each at slot 0, so that the scratch holds one batch however many elements
+ * there are; otherwise batches of at most chunkSize, so that the threads share the work, under
+ * \a policy, each at slot \a begin, so that batches run at once write disjoint columns. A batched
+ * function's scratch then holds batchColumns() columns, and each element is written by one call
+ * whatever the partition.
+ */
+template <ExecutionPolicy P, typename F>
+void
+forEachBatch(P && policy, Eigen::Index count, Eigen::Index size, F && f)
+{
+    EMRYS_FILTER_ASSERT(count >= 0 && size > 0);
+    if constexpr (isSequential<P>)
+    {
+        for (Eigen::Index begin = 0; begin < count; begin += size)
+        {
+            f(begin, std::min(size, count - begin), Eigen::Index{0});
+        }
+    }
+    else
+    {
+        Eigen::Index const length = std::min(size, chunkSize);
+        forEachIndex(std::forward<P>(policy), (count + length - 1) / length, [&](Eigen::Index batch) {
+            Eigen::Index const begin = batch * length;
+            f(begin, std::min(length, count - begin), begin);
+        });
+    }
+}
+
 /** \returns the reduction of <tt>[0, count)</tt>, in which \a partial(begin, length) gives the
  * result of a range, a plain value such as a matrix rather than an Eigen expression, and
  * \a combine(a, b) joins the results of two adjacent ranges, \a a's before \a b's, associatively.

@@ -626,9 +626,10 @@ private:
 
     /** Moves each particle as moveParticles() does, by \a resolved, a resolved call of a process
      * model whose function is batched, over \a dt: every particle's draws are taken first, in the
-     * order moveParticles() takes them, and the function is then called once over every particle
-     * under Sequential and once per chunk of internal::chunkSize particles under another policy
-     * (decisions.md [batched-functions]), its input and output in the filter's scratch.
+     * order moveParticles() takes them, and the function is then called once per batch of
+     * particles, of its batchSize() under Sequential (internal::forEachBatch(), decisions.md
+     * [batched-functions]), its input and output in the filter's scratch, one batch's under
+     * Sequential.
      */
     template <typename P, typename G, typename Derived, typename R, typename TimeScalar, typename... Inputs>
     void
@@ -674,40 +675,47 @@ private:
         }
         Eigen::Index const inRows = valueDimension(resolved.in());
         Eigen::Index const outRows = valueDimension(resolved.out());
-        m_batch.resize(std::size_t((inRows + outRows) * count));
-        internal::forEachChunk(std::forward<P>(policy), count, [&](Eigen::Index begin, Eigen::Index length) {
-            auto x = Eigen::Map<X>{m_batch.data() + inRows * begin, inRows, length};
-            auto y = Eigen::Map<Y>{m_batch.data() + inRows * count + outRows * begin, outRows, length};
-            for (Eigen::Index j = 0; j < length; ++j)
-            {
-                std::apply(
-                    [&](auto const &... inputDraws) {
-                        resolved.template gatherColumn<Scalar_>(
-                            x.col(j),
-                            m_state.state(begin + j),
-                            inputDraws.at(draws.col(begin + j))...
-                        );
-                    },
-                    drawn
-                );
+        Eigen::Index const size = resolved.batchSize();
+        Eigen::Index const columns = internal::batchColumns<P>(count, size);
+        m_batch.resize(std::size_t((inRows + outRows) * columns));
+        internal::forEachBatch(
+            std::forward<P>(policy),
+            count,
+            size,
+            [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                auto x = Eigen::Map<X>{m_batch.data() + inRows * slot, inRows, length};
+                auto y = Eigen::Map<Y>{m_batch.data() + inRows * columns + outRows * slot, outRows, length};
+                for (Eigen::Index j = 0; j < length; ++j)
+                {
+                    std::apply(
+                        [&](auto const &... inputDraws) {
+                            resolved.template gatherColumn<Scalar_>(
+                                x.col(j),
+                                m_state.state(begin + j),
+                                inputDraws.at(draws.col(begin + j))...
+                            );
+                        },
+                        drawn
+                    );
+                }
+                resolved.stepBatch(Eigen::Map<X const>{x.data(), inRows, length}, dt, y);
+                for (Eigen::Index j = 0; j < length; ++j)
+                {
+                    Eigen::Index const i = begin + j;
+                    auto const column = draws.col(i);
+                    Difference const z = internal::middleRowsOf<NoiseRows>(column, 0, noiseRows);
+                    auto const moved = resolved.scattered(m_state.state(i), y.col(j));
+                    m_state.setState(i, Emrys::plus(space, moved, Difference{internal::multiply(noiseFactor, z)}));
+                }
             }
-            resolved.stepBatch(Eigen::Map<X const>{x.data(), inRows, length}, dt, y);
-            for (Eigen::Index j = 0; j < length; ++j)
-            {
-                Eigen::Index const i = begin + j;
-                auto const column = draws.col(i);
-                Difference const z = internal::middleRowsOf<NoiseRows>(column, 0, noiseRows);
-                auto const moved = resolved.scattered(m_state.state(i), y.col(j));
-                m_state.setState(i, Emrys::plus(space, moved, Difference{internal::multiply(noiseFactor, z)}));
-            }
-        });
+        );
     }
 
     Model_ m_model;                                          ///< the process model
     StateType m_state;                                       ///< the particles
     internal::Buffer<Scalar_, Allocator_> m_logLikelihoods;  ///< scratch, reused across updates
     internal::Buffer<Scalar_, Allocator_> m_draws;  ///< standard normal draws under a policy, a column per particle
-    internal::Buffer<Scalar_, Allocator_> m_batch;  ///< a batched function's input and output, a column per particle
+    internal::Buffer<Scalar_, Allocator_> m_batch;  ///< a batched function's input and output, batchColumns() columns
 };
 
 /// \cond DEDUCTION_GUIDES

@@ -94,11 +94,11 @@ widenedLogDensity(Noise const & noise, Residual const & residual, Omega const & 
 }
 
 /** Writes the batched logLikelihood() of \a resolved, a ResolvedMeasurement, at \a count points into
- * \a result, an entry per point, by one call over every point under Sequential and one per chunk of
- * internal::chunkSize points under another \a policy (decisions.md [batched-functions]). Point
- * \a j's rows of a state, from row \a start on, are <tt>rowsOf(j)</tt>; the batch's input is
- * gathered from them into \a scratch, a Buffer resized to a column per point, so that the chunks
- * write disjoint columns of it.
+ * \a result, an entry per point, by one call per batch under \a policy, of the function's
+ * batchSize() under Sequential (forEachBatch(), decisions.md [batched-functions]). Point \a j's rows
+ * of a state, from row \a start on, are <tt>rowsOf(j)</tt>; the batch's input is gathered from them
+ * into \a scratch, a Buffer resized to batchColumns() columns, one batch's under Sequential and a
+ * column per point otherwise, so that batches run at once write disjoint columns of it.
  */
 template <ExecutionPolicy P, typename R, typename RowsOf, typename Scalar, typename Scratch>
 void
@@ -114,9 +114,10 @@ fillBatchedLogLikelihoods(
 {
     using InMatrix = typename R::template InMatrix<Scalar>;
     Eigen::Index const rows = valueDimension(resolved.in());
-    scratch.resize(std::size_t(rows * count));
-    forEachChunk(std::forward<P>(policy), count, [&](Eigen::Index begin, Eigen::Index length) {
-        auto x = Eigen::Map<InMatrix>{scratch.data() + rows * begin, rows, length};
+    Eigen::Index const size = resolved.likelihoodBatchSize();
+    scratch.resize(std::size_t(rows * batchColumns<P>(count, size)));
+    forEachBatch(std::forward<P>(policy), count, size, [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+        auto x = Eigen::Map<InMatrix>{scratch.data() + rows * slot, rows, length};
         resolved.template gatherColumnsFromRows<Scalar>(
             x,
             [&](Eigen::Index j) {
@@ -138,12 +139,12 @@ fillBatchedLogLikelihoods(
  * inputs carry through the function added (decisions.md [likelihood-measurements]). The noise is
  * factorized once, before the loop, where no input widens it.
  *
- * A batched logLikelihood(), or a batched function under additive noise that no input widens, is
- * called once over every column under Sequential and once per chunk of internal::chunkSize columns
- * otherwise (decisions.md [batched-functions]), its input and output in \a scratch, which is resized
- * to hold a column of each per state and reused; so are the Jacobians of a batched function whose
- * uncertain inputs widen the noise, and the dual numbers it is differentiated in where its mark
- * gives no Jacobians.
+ * A batched logLikelihood() or a batched function under additive noise is called once per batch,
+ * of the function's batchSize() under Sequential (forEachBatch(), decisions.md [batched-functions]),
+ * its input and output in \a scratch, which is resized to hold a column of each per column of the
+ * batch, one batch's under Sequential and one per state otherwise, and reused; so are the Jacobians
+ * of a batched function whose uncertain inputs widen the noise, and the dual numbers it is
+ * differentiated in where its mark gives no Jacobians.
  */
 template <ExecutionPolicy P, WeighsPoints M, typename Space, typename Derived, typename Result, typename Scratch>
 void
@@ -209,25 +210,32 @@ fillLogLikelihoods(
             using InMatrix = typename R::template InMatrix<Scalar>;
             using OutMatrix = typename R::template OutMatrix<Scalar>;
             Eigen::Index const count = states.cols();
+            Eigen::Index const size = resolved.batchSize();
+            Eigen::Index const columns = batchColumns<P>(count, size);
             Eigen::Index const inRows = valueDimension(resolved.in());
             Eigen::Index const outRows = valueDimension(space_);
-            scratch.resize(std::size_t((inRows + outRows) * count));
-            forEachChunk(std::forward<P>(policy), count, [&](Eigen::Index begin, Eigen::Index length) {
-                auto x = Eigen::Map<InMatrix>{scratch.data() + inRows * begin, inRows, length};
-                auto y = Eigen::Map<OutMatrix>{scratch.data() + inRows * count + outRows * begin, outRows, length};
-                resolved.template gatherColumnsFromRows<Scalar>(
-                    x,
-                    [&](Eigen::Index j) {
-                        return states.col(begin + j);
-                    },
-                    Eigen::Index{0}
-                );
-                resolved.evaluateBatch(Eigen::Map<InMatrix const>{x.data(), inRows, length}, y);
-                for (Eigen::Index j = 0; j < length; ++j)
-                {
-                    result(begin + j) = density->logDensity(observedResidual<Scalar>(resolved, space_, y.col(j)));
+            scratch.resize(std::size_t((inRows + outRows) * columns));
+            forEachBatch(
+                std::forward<P>(policy),
+                count,
+                size,
+                [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                    auto x = Eigen::Map<InMatrix>{scratch.data() + inRows * slot, inRows, length};
+                    auto y = Eigen::Map<OutMatrix>{scratch.data() + inRows * columns + outRows * slot, outRows, length};
+                    resolved.template gatherColumnsFromRows<Scalar>(
+                        x,
+                        [&](Eigen::Index j) {
+                            return states.col(begin + j);
+                        },
+                        Eigen::Index{0}
+                    );
+                    resolved.evaluateBatch(Eigen::Map<InMatrix const>{x.data(), inRows, length}, y);
+                    for (Eigen::Index j = 0; j < length; ++j)
+                    {
+                        result(begin + j) = density->logDensity(observedResidual<Scalar>(resolved, space_, y.col(j)));
+                    }
                 }
-            });
+            );
         }
         else if constexpr (R::InputCount == 0)
         {
@@ -263,72 +271,79 @@ fillLogLikelihoods(
                 inputs
             );
             Eigen::Index const count = states.cols();
+            Eigen::Index const size = resolved.batchSize();
+            Eigen::Index const columns = batchColumns<P>(count, size);
             Eigen::Index const inRows = valueDimension(resolved.in());
             Eigen::Index const outRows = valueDimension(space_);
             Eigen::Index const m = differenceDimension(space_);
             using Dual = BatchDual<typename R::In, Scalar>;
-            std::size_t const scalars = std::size_t((inRows + outRows + m * w) * count);
+            std::size_t const scalars = std::size_t((inRows + outRows + m * w) * columns);
             std::size_t const dualBytes =
-                R::DifferentiatesBatches ? batchDualBytes<Scalar>(resolved.in(), space_, count) : 0;
+                R::DifferentiatesBatches ? batchDualBytes<Scalar>(resolved.in(), space_, columns) : 0;
             // The dual numbers after the scalars, in whole scalars, aligned within them.
             scratch.resize(scalars + (dualBytes + sizeof(Scalar) - 1) / sizeof(Scalar));
-            Scalar * const outputs = scratch.data() + inRows * count;
-            Scalar * const jacobianData = outputs + outRows * count;
+            Scalar * const outputs = scratch.data() + inRows * columns;
+            Scalar * const jacobianData = outputs + outRows * columns;
             Dual * const duals = R::DifferentiatesBatches
                                    ? alignedBatchDuals<Scalar, typename R::In>(scratch.data() + scalars, dualBytes)
                                    : nullptr;
-            forEachChunk(std::forward<P>(policy), count, [&](Eigen::Index begin, Eigen::Index length) {
-                auto x = Eigen::Map<InMatrix>{scratch.data() + inRows * begin, inRows, length};
-                auto y = Eigen::Map<OutMatrix>{outputs + outRows * begin, outRows, length};
-                auto jacobians = Eigen::Map<JacobianMatrix>{jacobianData + m * w * begin, m, w * length};
-                resolved.template gatherColumnsFromRows<Scalar>(
-                    x,
-                    [&](Eigen::Index j) {
-                        return states.col(begin + j);
-                    },
-                    Eigen::Index{0}
-                );
-                resolved.evaluateBatchWithInputJacobians(
-                    Eigen::Map<InMatrix const>{x.data(), inRows, length},
-                    y,
-                    jacobians,
-                    duals == nullptr ? nullptr : duals + (inRows + outRows) * begin
-                );
-                for (Eigen::Index j = 0; j < length; ++j)
-                {
-                    Omega omega = Omega::Zero(m, m);
-                    Eigen::Index offset = j * w;
-                    std::apply(
-                        [&](auto const &... argument) {
-                            (
-                                [&](auto const & input) {
-                                    using Input = std::remove_cvref_t<decltype(input)>;
-                                    using Cov = MatrixOf<
-                                        Scalar,
-                                        Input::DifferenceDimensionAtCompileTime,
-                                        Input::DifferenceDimensionAtCompileTime,
-                                        Input::MaxDifferenceDimensionAtCompileTime,
-                                        Input::MaxDifferenceDimensionAtCompileTime>;
-                                    Eigen::Index const d = input.differenceDimension();
-                                    auto const block =
-                                        middleColsOf<Input::DifferenceDimensionAtCompileTime>(jacobians, offset, d);
-                                    Cov const cov = symmetricFromLower<Cov>(covarianceLowerOf(input));
-                                    omega.noalias() += multiply(multiply(block, cov), block.transpose());
-                                    offset += d;
-                                }(inputOf(argument)),
-                                ...
-                            );
+            forEachBatch(
+                std::forward<P>(policy),
+                count,
+                size,
+                [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                    auto x = Eigen::Map<InMatrix>{scratch.data() + inRows * slot, inRows, length};
+                    auto y = Eigen::Map<OutMatrix>{outputs + outRows * slot, outRows, length};
+                    auto jacobians = Eigen::Map<JacobianMatrix>{jacobianData + m * w * slot, m, w * length};
+                    resolved.template gatherColumnsFromRows<Scalar>(
+                        x,
+                        [&](Eigen::Index j) {
+                            return states.col(begin + j);
                         },
-                        inputs
+                        Eigen::Index{0}
                     );
-                    omega = (Scalar(0.5) * (omega + omega.transpose())).eval();
-                    result(begin + j) = widenedLogDensity<Scalar>(
-                        resolved.noise().distribution(),
-                        observedResidual<Scalar>(resolved, space_, y.col(j)),
-                        omega
+                    resolved.evaluateBatchWithInputJacobians(
+                        Eigen::Map<InMatrix const>{x.data(), inRows, length},
+                        y,
+                        jacobians,
+                        duals == nullptr ? nullptr : duals + (inRows + outRows) * slot
                     );
+                    for (Eigen::Index j = 0; j < length; ++j)
+                    {
+                        Omega omega = Omega::Zero(m, m);
+                        Eigen::Index offset = j * w;
+                        std::apply(
+                            [&](auto const &... argument) {
+                                (
+                                    [&](auto const & input) {
+                                        using Input = std::remove_cvref_t<decltype(input)>;
+                                        using Cov = MatrixOf<
+                                            Scalar,
+                                            Input::DifferenceDimensionAtCompileTime,
+                                            Input::DifferenceDimensionAtCompileTime,
+                                            Input::MaxDifferenceDimensionAtCompileTime,
+                                            Input::MaxDifferenceDimensionAtCompileTime>;
+                                        Eigen::Index const d = input.differenceDimension();
+                                        auto const block =
+                                            middleColsOf<Input::DifferenceDimensionAtCompileTime>(jacobians, offset, d);
+                                        Cov const cov = symmetricFromLower<Cov>(covarianceLowerOf(input));
+                                        omega.noalias() += multiply(multiply(block, cov), block.transpose());
+                                        offset += d;
+                                    }(inputOf(argument)),
+                                    ...
+                                );
+                            },
+                            inputs
+                        );
+                        omega = (Scalar(0.5) * (omega + omega.transpose())).eval();
+                        result(begin + j) = widenedLogDensity<Scalar>(
+                            resolved.noise().distribution(),
+                            observedResidual<Scalar>(resolved, space_, y.col(j)),
+                            omega
+                        );
+                    }
                 }
-            });
+            );
         }
         else
         {

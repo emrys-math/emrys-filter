@@ -166,7 +166,7 @@ batchedRangeModel(Mark... mark)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
                     Emrys::values(y)(0, j) = r;
-                    if constexpr (sizeof...(Mark) > 0)
+                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
                     {
                         if (Emrys::wantsJacobian<Position>(y))
                         {
@@ -219,7 +219,7 @@ batchedVelocityModel(Mark... mark)
                 Emrys::block<Position>(out, Emrys::values(y)) =
                     Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
                 Emrys::block<Velocity>(out, Emrys::values(y)) = Emrys::block<Velocity>(in, x);
-                if constexpr (sizeof...(Mark) > 0)
+                if constexpr ((Emrys::JacobianMark<Mark> || ...))
                 {
                     Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
                     position.topRows<2>().setIdentity();
@@ -242,7 +242,7 @@ batchedVelocityModel(Mark... mark)
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
         [] {
-            if constexpr (sizeof...(Mark) > 0)
+            if constexpr ((Emrys::JacobianMark<Mark> || ...))
             {
                 return Emrys::affineIn(Emrys::shared(Emrys::path<Position>), Emrys::shared(Emrys::path<Velocity>));
             }
@@ -419,7 +419,7 @@ batchedBiasedRangeModel(Mark... mark)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
                     Emrys::values(y)(0, j) = r + Emrys::block<RangeBias>(in, x)(0, j);
-                    if constexpr (sizeof...(Mark) > 0)
+                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
                     {
                         if (Emrys::wantsJacobian<Position>(y))
                         {
@@ -457,7 +457,7 @@ constantBiasRangeModel(Mark... mark)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
                     Emrys::values(y)(0, j) = r;
-                    if constexpr (sizeof...(Mark) > 0)
+                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
                     {
                         if (Emrys::wantsJacobian<Position>(y))
                         {
@@ -1155,6 +1155,61 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
     };
     check(EmrysTest::ReversedPolicy{});
     check(EmrysTest::ThreadsPolicy{});
+}
+
+// batchSize(n) bounds the points of a call: under Sequential the particle filter calls a batched
+// process model of batchSize(1000) three times over 3000 particles and a batched measurement model of
+// batchSize(700) five times, each point in one call, with the particles and log-likelihood of one call
+// over all of them; under another policy the batches are also at most a chunk, so batchSize(500)
+// gives six.
+TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto whole = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 29)};
+    auto rng = std::mt19937_64{31};
+    whole.predict(rng, 0.5);
+    auto const expected = whole.update(observe(batchedRangeModel(), z));
+    auto bounded = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(1000)), makeParticles(3000, 29)};
+    auto same = std::mt19937_64{31};
+    stepCalls = 0;
+    stepColumns = 0;
+    rangeCalls = 0;
+    rangeColumns = 0;
+    bounded.predict(same, 0.5);
+    auto const update = bounded.update(observe(batchedRangeModel(Emrys::batchSize(700)), z));
+    EXPECT_EQ(stepCalls, 3);
+    EXPECT_EQ(stepColumns, 3000);
+    EXPECT_EQ(rangeCalls, 5);
+    EXPECT_EQ(rangeColumns, 3000);
+    EXPECT_EQ(bounded.state().states(), whole.state().states());
+    EXPECT_NEAR(update->logLikelihood(), expected->logLikelihood(), 1e-12);
+
+    auto parallel = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(500)), makeParticles(3000, 29)};
+    auto again = std::mt19937_64{31};
+    stepCalls = 0;
+    parallel.predict(EmrysTest::ThreadsPolicy{}, again, 0.5);
+    EXPECT_EQ(stepCalls, 6);
+    EXPECT_EQ(parallel.state().states(), whole.state().states());
+}
+
+// A batched function's size is a run-time value beside its mark, 65536 by default; a placed model
+// keeps its model's, and a composition takes the smallest of its batched parts'.
+TEST(Batched, BatchSizeIsKeptThroughPlacementAndComposition)
+{
+    auto const marked = Emrys::batched([] {}, jacobians::perColumn(), Emrys::batchSize(8));
+    static_assert(decltype(marked)::PerColumn);
+    EXPECT_EQ(marked.batchSize, 8);
+    EXPECT_EQ(Emrys::batched([] {}).batchSize, 65536);
+    auto const lead = Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300)));
+    EXPECT_EQ(Emrys::internal::batchSizeOf(lead.function()), 300);
+    auto const formation = Emrys::compose(
+        Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))),
+        Emrys::on<Wing>(batchedVelocityModel(Emrys::batchSize(200)))
+    );
+    EXPECT_EQ(Emrys::internal::batchSizeOf(formation.function()), 200);
+    auto const mixed =
+        Emrys::compose(Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))), Emrys::on<Wing>(velocityModel()));
+    EXPECT_EQ(Emrys::internal::batchSizeOf(mixed.function()), 300);
 }
 
 // A batched process model with an uncertain input moves the particles as its per-point form does

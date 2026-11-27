@@ -39,7 +39,7 @@ Read the index, then the decisions your change touches.
 | [view-stamp](#view-stamp) | A view checks its parameters' modification stamp when read, in builds with assertions, and no view is made of a temporary; every build keeps the stamp |
 | [time-steps](#time-steps) | A time step is any type with a conversion to the filter's scalar, made once, below which time is that scalar |
 | [printing-and-simulation](#printing-and-simulation) | Every distribution and filter prints a summary, and simulation draws the truth one step at a time |
-| [batched-functions](#batched-functions) | A batched function takes every point at once and writes one output, its Jacobians by block when its mark gives them, and the library calls it once per batch (in progress: step 18c) |
+| [batched-functions](#batched-functions) | A batched function takes every point at once and writes one output, its Jacobians by block when its mark gives them, and the library calls it once per batch |
 | [params-and-density](#params-and-density) | The plain name evaluates a density, its parameters are `...Params`, and a closed list of abbreviations shortens names |
 | [policy-factories](#policy-factories) | A policy is made by a factory in the namespace of its kind, and a parameter that sets how much work is done is a run-time value |
 | **Spaces** | |
@@ -333,7 +333,7 @@ comes from the policy because it belongs to the execution, as C++26's `std::exec
 receiver for `get_allocator()`. Drawing before the loop keeps a caller's `std::mt19937` usable.
 
 **Rejected.** A chunk size set by a macro: results would depend on the build, and translation
-units that disagreed would break the one-definition rule. Step 18c's policy adaptor will set it.
+units that disagreed would break the one-definition rule. A policy adaptor would set it.
 
 **Evidence.** `tests/parallel.cpp`, every overload against `Sequential`; `tests/allocation*.cpp`.
 
@@ -441,8 +441,8 @@ which blocks the method uses, and it writes `values(Y)` and `jacobian<Name>(Y, j
 `jacobian<Name>(Y)` for a block `affineIn()` names `shared(path<Name>)`. Unmarked, a needed Jacobian
 comes by autodiff, of one column for `Linearized` and the iterated updates, and of the whole batch
 where every point's is needed [affine-coordinates], [likelihood-measurements]; the library calls it
-once per sigma-point set and per particle set or chunk [execution-policies]. `on()` keeps its
-model's mark; `compose()` calls each batched part once and `onEach()` once per repetition,
+once per sigma-point set and per batch of particles, at most `batchSize(n)` [execution-policies].
+`on()` keeps its mark; `compose()` calls each batched part once and `onEach()` once per repetition,
 forwarding the Jacobians the parts write, or differentiated where one writes none. A user's space
 whose `normalize()`, `plus()`, or `minus()` can't take columns is not a `Space`.
 

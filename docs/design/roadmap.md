@@ -81,11 +81,13 @@ model's with `dt` before `Y`, and a whole-state model's writes its Jacobian whol
 [whole-state-models].
 
 Every call site takes a batched function and calls it once per batch: the particle filter's
-predict and update and the Rao-Blackwellized reweighting once per set or chunk; the sigma-point
+predict and update and the Rao-Blackwellized reweighting once per batch of at most the function's
+`batchSize(n)`, 65536 unless given, and of at most a chunk under a parallel policy
+(`internal::forEachBatch()`), so that the scratch holds one batch; the sigma-point
 transforms, the factored one, the iterated posterior linearization filter, the update given a block
 (`PinnedMeasurement`), and the Rao-Blackwellized prediction of hybrid particles once per point set,
 through `Transform::evaluateEach()` and the function objects the resolvers give; the likelihood
-widened by uncertain inputs once per set or chunk; `on()`, `compose()` part by part, and `onEach()`
+widened by uncertain inputs once per batch; `on()`, `compose()` part by part, and `onEach()`
 once per repetition. `Linearized` and the iterated updates call `Batched::operator()`, a batch of
 one column, which is their final form. Where a method needs the Jacobian at every point,
 `internal::callBatchedWithJacobians()` takes it from the function's mark or by dual numbers over
@@ -93,19 +95,15 @@ the batch. `tests/Models/batched.cpp` counts the calls and matches each against 
 `tests/parallel.cpp` and `tests/allocation_particles.cpp` have their cases, and
 `BATCHED_NOT_GENERIC` the negative compile test.
 
-- [ ] Benchmark: the ranging particle filter, per point and batched, at $10^4$ and $10^6$
-      particles. The runner has the `batch` likelihood and the $10^6$ count. A first run at $10^4$
-      (November 12, Windows, Clang 21, no `-march`, pinned to one core) put the batched row within
-      2% of the noise row, as expected of a function with no cost per call, but every row at 2.1 to
-      2.6 times the hand loop, against 1.09 to 1.41 on November 8 (benchmarks.md). The commit
-      before this step measures the same, and a release probe at $10^4$ found no heap allocation:
-      the time is in `predict()`, 3.1 to 3.2 times the hand loop's, with `update()` and
-      `housekeep()` near it. Bisect `a7778c4..244c802` for the prediction's slowdown before the
-      rows are published; the $10^6$ run was not taken.
+- [ ] Benchmark: publish the ranging particle filter's batched row at $10^4$ and $10^6$
+      particles, from a full run of the particle runner with Clang and with MSVC on Windows at the
+      commit that bounds the batch, and the ranges of the page's particle rows that the batched row
+      set. A run of 200 samples on Windows with Clang put it at 1.40 and 1.41 times the hand loop in
+      2D and 3D at $10^6$ in batches of 256 to 4096, against 1.46 and 1.55 in one call, and the
+      noise row at 1.34 and 1.36; the default of 65536 measured 1.42 and 1.41.
 
 Done when: every call site above takes a batched function, the tests pass on all three compilers,
-and the benchmark row is published. A chunk size other than 1024, if a user needs one, would be a
-policy adaptor such as `chunked(std::execution::par, 4096)`, never a build flag.
+and the benchmark row is published.
 
 ## 18. Execution policies — in progress
 

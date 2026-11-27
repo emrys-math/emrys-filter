@@ -16,6 +16,11 @@ instead.
 
 ### Added
 
+- `batchSize(n)`, the most points a batched function is given in one call:
+  `batched(f, batchSize(4096))`, or `batched(f, jacobians::perColumn(), batchSize(4096))`, a
+  run-time value to tune to the function, larger where a call has a fixed cost such as a lock or a
+  device's dispatch, and smaller where a point's input and output are large. `on()` keeps it, and a
+  composition takes the smallest of its parts'.
 - `shared(path<Name>)` in `affineIn()`: the input `Name`, in which the function is affine with a
   Jacobian that is the same at every point of a call, such as one that depends on a sure input or
   on a process model's step. A function marked `writesJacobians()` is asked for it at the first
@@ -160,6 +165,13 @@ instead.
   and a result built from the allocator and reserved by hand, which still work.
 
 ### Changed
+
+- A batched function over particles, grid cells, or the states given to `logLikelihoods()` is
+  called once per batch of at most 65536 of them under `Sequential`, in place of once over all of
+  them, and the filter keeps one batch's input and output in its scratch. Over a million particles
+  one call's scratch outgrew the cache: a batched likelihood took 1.46 and 1.55 times the
+  hand-written loop's time in 2D and 3D, and takes 1.42 and 1.41. Under another policy the batches
+  are also at most 1024, as the chunks were.
 
 - The square-root form's update triangularizes its joint root by reflections over the state's
   columns and one column of the noise's root at a time, not over the whole root, so its cost grows

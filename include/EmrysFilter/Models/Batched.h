@@ -3,12 +3,15 @@
 /** \file
  * Batched functions (decisions.md [batched-functions]): batched(), the mark that a function takes every point at
  * once, as the columns of a matrix, and writes one output; the marks of the Jacobians it writes,
- * jacobians::perColumn(); and BatchedOutput, the output the library provides, sized once
- * for the batch and for the blocks whose Jacobians it uses. Read Policies.h next.
+ * jacobians::perColumn(); batchSize(), the most points it is given in one call; and BatchedOutput,
+ * the output the library provides, sized once for the batch and for the blocks whose Jacobians it
+ * uses. Read Policies.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <type_traits>
@@ -51,6 +54,39 @@ perColumn()
 
 
 }  // namespace jacobians
+
+namespace internal
+{
+
+/** The most points a batched function is given in one call where batched() is given no
+ * batchSize(): enough that a call's fixed cost is paid a few times over a million particles, few
+ * enough that a batch's input and output, tens of bytes a point, stay in cache.
+ */
+inline constexpr Eigen::Index defaultBatchSize = 65536;
+
+}  // namespace internal
+
+/** \ingroup Models
+ * \brief The most points a batched function is given in one call, made by batchSize() (decisions.md
+ * [batched-functions]).
+ */
+struct BatchSize
+{
+    Eigen::Index columns;  ///< the most columns of a call, at least one
+};
+
+/** \ingroup Models
+ * \returns the mark that a batched function is given at most \a columns points in one call,
+ * <tt>batched(f, batchSize(4096))</tt>: a run-time value, to be tuned to the function, larger where
+ * a call has a fixed cost such as a lock or a device's dispatch and smaller where a point's input
+ * and output are large. Without it, a batch is at most 65536 points.
+ */
+[[nodiscard]] constexpr BatchSize
+batchSize(Eigen::Index columns)
+{
+    EMRYS_FILTER_ASSERT(columns > 0 && "a batch holds at least one point");
+    return BatchSize{columns};
+}
 
 namespace internal
 {
@@ -110,6 +146,8 @@ struct Batched
     static constexpr bool PerColumn = std::is_same_v<Mark, jacobians::PerColumn>;
 
     F function;  ///< the function
+
+    Eigen::Index batchSize = internal::defaultBatchSize;  ///< the most points it is given in one call
 
     /** \returns the function at one point, \a x, a vector in its input space \a in, as a batch of one
      * column, with \a rest, the step of a process model or nothing, before its output: the value, a
@@ -209,6 +247,53 @@ batchBody(F const & f)
 template <typename F>
 using BatchBody = std::remove_cvref_t<decltype(batchBody(std::declval<F const &>()))>;
 
+/** \returns the most points \a f, a function that takes batches, is given in one call: a Batched's
+ * batchSize, or what a function of placed or composed models says by its batchSize(), the
+ * smallest of its batched parts'
+ */
+template <typename F>
+[[nodiscard]] Eigen::Index
+batchSizeOf(F const & f)
+{
+    if constexpr (isBatched<F>)
+    {
+        return f.batchSize;
+    }
+    else if constexpr (requires { f.batchSize(); })
+    {
+        return f.batchSize();
+    }
+    else
+    {
+        return defaultBatchSize;
+    }
+}
+
+/** \returns the smallest batchSizeOf() among the functions of \a models that take batches, models
+ * side by side, or the largest Index where none does
+ */
+template <typename... Models>
+[[nodiscard]] Eigen::Index
+smallestBatchSizeOf(std::tuple<Models...> const & models)
+{
+    return std::apply(
+        [](auto const &... model) {
+            auto size = std::numeric_limits<Eigen::Index>::max();
+            (
+                [&](auto const & function) {
+                    if constexpr (takesBatches<std::remove_cvref_t<decltype(function)>>)
+                    {
+                        size = std::min(size, batchSizeOf(function));
+                    }
+                }(model.function()),
+                ...
+            );
+            return size;
+        },
+        models
+    );
+}
+
 }  // namespace internal
 
 /** \ingroup Models
@@ -242,6 +327,30 @@ template <typename F, JacobianMark Mark>
 batched(F && function, Mark)
 {
     return {std::forward<F>(function)};
+}
+
+/** \ingroup Models
+ * \returns \a function marked as taking at most \a size points at once, batchSize(n), with no
+ * Jacobian (see Batched)
+ */
+template <typename F>
+    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
+[[nodiscard]] Batched<std::remove_cvref_t<F>>
+batched(F && function, BatchSize size)
+{
+    return {std::forward<F>(function), size.columns};
+}
+
+/** \ingroup Models
+ * \returns \a function marked as taking at most \a size points at once and writing the Jacobians
+ * \a mark says (see Batched)
+ */
+template <typename F, JacobianMark Mark>
+    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
+[[nodiscard]] Batched<std::remove_cvref_t<F>, std::remove_cvref_t<Mark>>
+batched(F && function, Mark, BatchSize size)
+{
+    return {std::forward<F>(function), size.columns};
 }
 
 namespace internal
