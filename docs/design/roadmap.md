@@ -823,7 +823,29 @@ are what a reader checks in the first hour, and a thread that finds them wrong i
       entries marked **Not read.** (2026-11-12), which comments credit while taking their numbers
       from a free source, are the first. The maintainer obtains the paywalled papers and keeps
       them out of the repository, which is public. Done when no entry says **Not read.** and a
-      reader who checks a citation finds what the comment says there.
+      reader who checks a citation finds what the comment says there. The review also sorts each
+      composition by [published-compositions] and settles each that needs a source of its own:
+      a source cited, an exception marked with its reason, or the composition taken out. Nothing
+      is removed before it is checked. To investigate first, found on 2026-11-29:
+      - Hybrid particles in `RbParticleFilter`: an IMM per particle, whose evidence, from the
+        IMM's mixing approximation, reweights the particles, as the IMM per cell does in the
+        point-mass filter [rb-point-mass]. It cites no source for the hybrid case and is not
+        marked an exception. Search the Rao-Blackwellized filters for jump Markov nonlinear
+        systems.
+      - `SharedCovariance`, the default of both Rao-Blackwellized filters, on a rest that is not
+        affine with one Jacobian: the one transform at the most probable point linearizes every
+        point's evidence, which weights it, where the shared gain of
+        [Schön et al. (2005)](../reference/bibliography.md#schon2005) is derived for the affine
+        case. If no source covers it: mark it, or steer a nonlinear rest to
+        `PerPointCovariance`, refusing where the types can tell (a model without `affineIn()`).
+      - `PerPointCovariance` on a nonlinear rest: each point's linearized or sigma-point
+        evidence weights it. FastSLAM (Montemerlo et al. 2002) is likely its source; check it
+        and cite it.
+      - The mixture of IMMs (`MixtureFilter` over hybrid components), which cites Pasha, Vo,
+        Tuan, and Ma (2009) for mode-matched components: check that the paper covers the mixing
+        within each component that an IMM component does.
+      - Not yet sorted: the smoothers over compositions, and the mixture-noise updates of the
+        Rao-Blackwellized filters, whose collapsed branches feed the next evidence.
 - [ ] Benchmarks against the other libraries that run the same problem, those in the README's
       comparison table and the ones a user would otherwise pick, by the method of benchmarks.md
       (claim 9), since a reader's first question is "how fast against X", and the README's

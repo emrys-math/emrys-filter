@@ -140,6 +140,7 @@ Read the index, then the decisions your change touches.
 | [distributed-fusion](#distributed-fusion) | Distributed fusion is factor operations and filter steps here, node bookkeeping in the tracker, and no project of its own (not built: step 16c) |
 | [eigen-partner](#eigen-partner) | The library is a partner to Eigen, not part of it |
 | [published-algorithms-only](#published-algorithms-only) | The library implements only algorithms from the public literature |
+| [published-compositions](#published-compositions) | A composition of published parts needs a source of its own when one part's approximation reaches a place where another part's source assumed exactness |
 | [user-extension-points](#user-extension-points) | What the library won't implement, a user must be able to, against public contracts and without touching it |
 | [user-skills](#user-skills) | Skills for a user's agent install from the library, at its version, into the directory the user's project names |
 | [cmake-package](#cmake-package) | The install is a CMake package, and installs a fetched Eigen beside it |
@@ -3232,9 +3233,7 @@ it (style.md, Documentation), saying what the code takes from the source and whe
 library invents nothing, and its user documentation says so. A method with no source yet stays
 outside, as a problem on the research page, with only its published hooks inside [splitting-hooks].
 A foundational concept, such as a distribution or a divergence, links its Wikipedia article.
-The point-mass filter has two exceptions, kept for now and marked in its documentation
-[rb-point-mass]: an IMM per cell, a composition of published filters that no publication found
-states, and a cell's covariance about its center, an approximation with no source.
+When a composition of published parts needs a source of its own is [published-compositions].
 A citation separates credit from provenance: the original is cited for the method, and equation
 and section numbers come only from a source that was read, named beside the original when the
 original was not (the bibliography's opening).
@@ -3249,6 +3248,37 @@ than read: a paywalled original's section numbers could not be checked by anyone
 
 **Where.** [CONTRIBUTING.md](../../CONTRIBUTING.md), [research.md](../research.md),
 `docs/reference/bibliography.md`.
+
+### published-compositions
+
+*A composition of published parts needs a source of its own when one part's approximation reaches
+a place where another part's source assumed exactness.*
+
+**Rule.** A composition is one of three kinds. An *equivalent computation* (a square-root form, a
+scalar type, an execution policy, an allocator, a batched evaluation) is the same algorithm in
+exact arithmetic and needs no source. An *exact composition* joins published parts by an identity
+of probability (conditioning, marginalization, the product rule) with each part inside its own
+assumptions, so its error is its parts' errors, each described by its source; it cites the parts
+and says it composes them. A composition in which an approximate quantity (a linearized evidence,
+a collapsed moment, a kernel width) reaches a part whose source treats that quantity as exact is a
+new method: what the library ships, names, or makes a default of it needs a source, or is an
+exception marked in its documentation with its reason, or stays out [published-algorithms-only].
+The rule is on what the library ships and claims, not on what its types allow: where a user can
+assemble a new method from parts, the documentation of the part says it has no source. A review
+follows each approximate quantity to where it is used.
+
+**Why.** A modular library composes more than its sources state, and most of it is sound: each
+part's guarantees hold where its inputs meet its assumptions, which the probability calculus
+preserves. They fail where an approximation's error enters a place its source never analyzed,
+most often an approximate evidence used as an exact weight.
+
+**Rejected.** A source for every composition: Rao-Blackwellizing a published filter, or running it
+in square-root form, would need a paper of its own. Refusing every new method at compile time: the
+types cannot tell an exact composition from an inexact one.
+
+**Where.** The point-mass filter's two exceptions [rb-point-mass]: an IMM per cell, whose evidence,
+from the IMM's mixing approximation, reweights the cells, where its sources take an exact
+likelihood, and a cell's covariance about its center; a Kalman filter per cell is exact.
 
 ### user-extension-points
 
