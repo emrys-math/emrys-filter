@@ -1,13 +1,16 @@
-// EMRYS_FILTER_ASSERT defined as a statement (Core/Macros.h): the common do-while shape of an
-// override compiles with every header, since the library uses the macro only as a statement of its
-// own, and it fires where the default would. DiscreteProduct::value() (Spaces/Discrete.h) was the
-// one use inside an expression; valueOf() asserts each index given by at(). The evidence for the assertion hook of
-// [embedded-builds], and for [time-steps]: a negative time step asserts at its conversion (Core/Time.h). It is also the
-// evidence that a release build, where the assertion does nothing, returns rather than hangs or
-// reads an error as a value: chiSquaredQuantile() and the resamplers, given negative or NaN weights; and that the
-// Gaussian mixture and Rao-Blackwellized particle filters' update() return a WeightError for weights that cannot be
-// normalized, with no assertion ([update-outcomes]). The test is its own executable because the override changes the
-// body of every inline function that asserts, and every translation unit of a program must agree on those.
+// EMRYS_FILTER_ASSERT defined as a statement (Core/Macros.h) that counts its failures and returns: the evidence for the
+// assertion hook of [embedded-builds], since the common do-while shape of an override compiles with every header and
+// fires where the default would (DiscreteProduct::value() was the one use inside an expression; valueOf() now asserts
+// each index given by at()), and for [value-preconditions], that after each assertion on a value the program received
+// or computed, a build without assertions stays defined, returns, and reads no error as a value. The cases run by
+// layer: indices, coordinates, and sizes that do not fit a space; a negative time step [time-steps]; a chi-squared
+// quantile or a confidence outside (0, 1); the resamplers given negative or NaN weights; a product of overlapping
+// factors; non-finite observations, a negative iteration tolerance, and a negative alternative weight; the mixture and
+// Rao-Blackwellized filters given weights that cannot be normalized, which return a WeightError ([update-outcomes]), a
+// component whose mean holds a NaN, and a hybrid particle with no density for its drawn mode; and the smoothers given
+// a latest state they cannot use, a mode the prediction rules out, and NaN weights in the most probable sequence. The
+// test is its own executable because the override changes the body of every inline function that asserts, and every
+// translation unit of a program must agree on those.
 
 namespace AssertOverride
 {
