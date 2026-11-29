@@ -810,3 +810,48 @@ TEST(Allocation, RbpmFilterScratchFollowsAPropagatingAllocator)
     expectRbpmFilterScratchFollowsAPropagatingAllocator<SharedCovariance>();
     expectRbpmFilterScratchFollowsAPropagatingAllocator<PerPointCovariance>();
 }
+
+// A copy of a pmr Rao-Blackwellized state keeps its source's resource through the conditionals it
+// holds beside the particles or the cells: the copy and the move allocate nothing from the global
+// heap, and the copy takes from the resource, under both covariance forms [allocation].
+template <typename Covariance>
+void
+expectCopiedConditionalsKeepTheResource()
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto rng = std::mt19937_64{4};
+    auto const expectCopyAndMoveStayInTheResource = [&](auto const & state) {
+        int const reserved = resource.allocations();
+        int heap = 0;
+        {
+            auto const watch = HeapWatch{};
+            auto copied = state;
+            heap = watch.allocations();
+            EXPECT_EQ(copied.get_allocator(), allocator);
+            EXPECT_EQ(copied.size(), state.size());
+            EXPECT_EQ(copied.conditional(1).mean(), state.conditional(1).mean());
+            auto const moved = std::move(copied);
+            EXPECT_EQ(moved.get_allocator(), allocator);
+            EXPECT_EQ(moved.conditional(1).mean(), state.conditional(1).mean());
+        }
+        EXPECT_EQ(heap, 0) << "allocations from the global heap";
+        EXPECT_GT(resource.allocations(), reserved) << "the copy took nothing from the resource";
+    };
+
+    auto const particles = Emrys::drawParticleGaussian<Position>(makeInitial(), 20, rng, Covariance{}, allocator);
+    expectCopyAndMoveStayInTheResource(particles);
+
+    auto grid =
+        regularGrid<State, Position>(Eigen::Vector2d{-4, -4}, Eigen::Vector2d{2, 2}, {3, 3}, std::nullopt, allocator);
+    using Rest = typename decltype(grid)::RestSpace;
+    auto const velocity = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d::Identity()};
+    auto const cells = Emrys::GridGaussianParams<decltype(grid), Covariance>{std::move(grid), velocity};
+    expectCopyAndMoveStayInTheResource(cells);
+}
+
+TEST(Allocation, CopiedRaoBlackwellizedStatesKeepTheirSourcesResource)
+{
+    expectCopiedConditionalsKeepTheResource<SharedCovariance>();
+    expectCopiedConditionalsKeepTheResource<PerPointCovariance>();
+}

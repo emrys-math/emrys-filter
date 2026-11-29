@@ -607,3 +607,27 @@ TEST(Allocation, ImmSmoothingStepsWithinItsResource)
         FixedStepModel{makeModel(4.0), State{}, timeStep}
     );
 }
+
+// A hybrid copied or moved with an allocator takes its modes and components into that allocator's
+// storage, whatever resource its source held [allocation].
+TEST(Allocation, HybridCopiesAndMovesWithAnAllocatorTakeIt)
+{
+    auto first = CountingResource{arenaBytes};
+    auto second = CountingResource{arenaBytes};
+    using Hybrid = HybridGaussianParams<State, Mode, double, Pmr>;
+    auto const source = Hybrid{CategoricalParams<Mode>{}, makeInitial(), Pmr{&first}};
+    ASSERT_EQ(source.get_allocator(), Pmr{&first});
+
+    int const before = second.allocations();
+    auto const copied = Hybrid{source, Pmr{&second}};
+    EXPECT_EQ(copied.get_allocator(), Pmr{&second});
+    EXPECT_GT(second.allocations(), before);
+    EXPECT_EQ(copied.size(), source.size());
+    EXPECT_EQ(copied.conditional(2).mean(), source.conditional(2).mean());
+    EXPECT_EQ(copied.modes().logWeight(3), source.modes().logWeight(3));
+
+    auto movable = Hybrid{source, Pmr{&first}};
+    auto const moved = Hybrid{std::move(movable), Pmr{&second}};
+    EXPECT_EQ(moved.get_allocator(), Pmr{&second});
+    EXPECT_EQ(moved.conditional(2).mean(), source.conditional(2).mean());
+}
