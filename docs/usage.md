@@ -14,7 +14,13 @@ The library needs a C++23 compiler and Eigen 5.0, which its CMake project fetche
 installed Eigen 5.0 is found. CI tests GCC 14, Clang 21, Apple Clang 21, and the MSVC of Visual
 Studio 2026; GCC 13 builds the examples but is not tested. `std::expected` sets the floor, and a
 compiler without it, Clang 18 on libstdc++ among them, stops at the first `std::expected` in
-`Core/Weights.h` rather than with a message naming the floor. Install it from a checkout with
+`Core/Weights.h` rather than with a message naming the floor. Use MSVC 19.52 or later: MSVC 19.50,
+the first of Visual Studio 2026, at `/O2` on x64 without `/arch:AVX2`, computes one in four of the
+column norms of a `float` matrix with 8 or 12 columns and copies it over the other three, where the
+norms are kept in a column, copied, and read again
+([#27](https://github.com/emrys-math/emrys-filter/issues/27)). The library's own code avoids that
+pattern, but a model function such as `(anchors.colwise() - p).colwise().norm()` can meet it.
+Install it from a checkout with
 
 ```sh
 cmake -S <checkout> -B <build directory> -DEMRYS_FILTER_BUILD_TESTS=OFF

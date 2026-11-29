@@ -450,6 +450,10 @@ used through `find_package(EmrysFilter 0.1 CONFIG)` or `FetchContent`.
 
 ### Known limitations
 
+- MSVC 19.50 at `/O2` on x64 without `/arch:AVX2` miscompiles the column norms of a `float` matrix
+  with 8 or 12 columns, kept in a column and read again, as a model function may write them
+  ([#27](https://github.com/emrys-math/emrys-filter/issues/27)): use MSVC 19.52 or later, which
+  computes them correctly.
 - [docs/usage.md](docs/usage.md), "What is not built yet", lists what is missing.
 - The design reviews in [docs/guide/](docs/guide/) hold open questions whose answers may break
   code in a later 0.x release, among them the hidden Markov filter's argument order and emissions,

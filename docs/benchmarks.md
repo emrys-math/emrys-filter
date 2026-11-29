@@ -171,10 +171,11 @@ the Windows ones.
 ## With MSVC
 
 Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agrees as it does with
-Clang, but for `float` at 2D with 8 anchors. There MSVC at `/O2` miscompiles the benchmark's own
-measurement function, on both sides, and the estimate is lost within a few steps; the same code at
-`/Od` tracks the `double` estimate to 3e-6. So the pairs against mherb/kalman and
-FrancoisCarouge/Kalman are not timed there. Times on Windows, at high priority on one core:
+Clang, but for `float` at 2D with 8 anchors. There MSVC 19.50 at `/O2` miscompiles the benchmark's
+own measurement function, on both sides: it computes one of each four of the eight ranges and copies
+it over the other three ([#27](https://github.com/emrys-math/emrys-filter/issues/27)), and the
+estimate is lost from the first step; the same code at `/Od`, and MSVC 19.52 at `/O2`, compute them
+correctly. So the pairs against mherb/kalman and FrancoisCarouge/Kalman are not timed there. Times on Windows, at high priority on one core:
 
 | Time per step, MSVC | Against hand code | Against hand code with Eigen's LLT |
 |---|---|---|
