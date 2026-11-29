@@ -505,8 +505,8 @@ TEST(MarkovChain, CreateNormalizesEachRow)
 
 // create(), persistent(), and fromSojournTimes() return the ChainError of values that fail to
 // define a chain: a negative weight, a weight or sojourn time that is NaN, an infinite weight, a
-// value with nowhere to go, a probability of staying outside [0, 1], and a sojourn time shorter
-// than one step.
+// value with nowhere to go, finite weights whose row sum overflows, a probability of staying outside
+// [0, 1], and a sojourn time shorter than one step.
 TEST(MarkovChain, FactoriesCheckTheirValues)
 {
     EXPECT_EQ(MarkovChain<Maneuver>::persistent(1.5).error(), ChainError::NotAProbability);
@@ -519,6 +519,12 @@ TEST(MarkovChain, FactoriesCheckTheirValues)
     EXPECT_EQ(MarkovChain<Maneuver>::create(Eigen::Matrix2d{{NAN, 1}, {0.5, 0.5}}).error(), ChainError::NonFinite);
     EXPECT_EQ(MarkovChain<Maneuver>::create(Eigen::Matrix2d{{inf, 1}, {0.5, 0.5}}).error(), ChainError::NonFinite);
     EXPECT_EQ(MarkovChain<Maneuver>::create(Eigen::Matrix2d{{0.5, 0.5}, {0, 0}}).error(), ChainError::ZeroRow);
+    // Finite entries whose row sum overflows to infinity are not weights either.
+    double const largest = std::numeric_limits<double>::max();
+    EXPECT_EQ(
+        MarkovChain<Maneuver>::create(Eigen::Matrix2d{{0.5, 0.5}, {largest, largest}}).error(),
+        ChainError::NonFinite
+    );
 
     auto const exits = Eigen::Matrix2d{{0, 1}, {1, 0}};
     EXPECT_EQ(

@@ -172,8 +172,8 @@ TEST(ContinuousTimeMarkovChain, CreateSetsTheDiagonal)
 }
 
 // create() and fromSojournTimes() return the ChainError of values that fail to define a chain: a
-// negative rate or exit weight, a rate or sojourn time that is NaN, an infinite rate, a sojourn
-// time that is not positive, and a value that is left with nowhere to go.
+// negative rate or exit weight, a rate or sojourn time that is NaN, an infinite rate, finite rates
+// whose sum overflows, a sojourn time that is not positive, and a value that is left with nowhere to go.
 TEST(ContinuousTimeMarkovChain, CreateAndFromSojournTimesCheckTheirValues)
 {
     using Emrys::ChainError;
@@ -187,6 +187,13 @@ TEST(ContinuousTimeMarkovChain, CreateAndFromSojournTimesCheckTheirValues)
     );
     EXPECT_EQ(
         ContinuousTimeMarkovChain<Maneuver>::create(Eigen::Matrix2d{{0, 1}, {inf, 0}}).error(),
+        ChainError::NonFinite
+    );
+    // Finite rates whose row sum, the rate of leaving, overflows to infinity do not define a chain.
+    double const largest = std::numeric_limits<double>::max();
+    EXPECT_EQ(
+        ContinuousTimeMarkovChain<Finite<3>>::create(Eigen::Matrix3d{{0, largest, largest}, {1, 0, 1}, {1, 1, 0}})
+            .error(),
         ChainError::NonFinite
     );
 
