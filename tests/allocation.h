@@ -9,6 +9,7 @@
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Models/Measurement.h>
+#include <EmrysFilter/Smoothers/Lag.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -303,7 +304,7 @@ expectStepsAllocateNothing(Step step, CountingResource const * resource = nullpt
     }
 }
 
-constexpr std::size_t arenaBytes = 1 << 20;
+constexpr std::size_t arenaBytes = 1 << 22;
 
 // Checks that a non-empty pmr smoothing history copies and moves as an allocator-aware container
 // does [allocation]: a copy keeps the source's resource, the allocator-extended copy and move take
@@ -335,6 +336,29 @@ expectHistoryIsAllocatorAware(History & history)
     auto const fresh = History{Pmr{&other}};
     EXPECT_TRUE(fresh.empty());
     EXPECT_FALSE(fresh.lag());
+
+    // Assignment keeps the target's allocator and takes the steps and the lag: onto an empty
+    // history with another lag, then onto one that holds steps, by copy and by move, from a history
+    // whose resource is the target's and from one whose resource is not.
+    Emrys::Lag const otherLag{history.lag().value_or(0) + 3};
+    auto assigned = History{otherLag, Pmr{&other}};
+    assigned = history;
+    expectSteps(assigned, Pmr{&other});
+    assigned = History{otherLag, allocator};
+    EXPECT_TRUE(assigned.empty());
+    EXPECT_EQ(assigned.lag(), otherLag.steps);
+    EXPECT_EQ(assigned.get_allocator(), Pmr{&other});
+    assigned = History{history};
+    expectSteps(assigned, Pmr{&other});
+    assigned = History{otherLag, allocator};
+    assigned = History{history, Pmr{&other}};
+    expectSteps(assigned, Pmr{&other});
+    auto assignedHere = History{otherLag, allocator};
+    assignedHere = history;
+    expectSteps(assignedHere, allocator);
+    assignedHere = History{otherLag, allocator};
+    assignedHere = History{history};
+    expectSteps(assignedHere, allocator);
 
     auto const lag = history.lag();
     history.clear();
