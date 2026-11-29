@@ -100,6 +100,38 @@ TEST(Roots, CholeskyIsTheLowerFactorAndSymmetricIsSymmetric)
     }
 }
 
+// The columns of Principal's root are an eigenvector's arbitrary sign made definite: the entry of
+// largest magnitude of each column is not negative. Where two entries tie for the largest magnitude, as
+// the eigenvectors (1, 1) and (1, -1) of [[2, 1], [1, 2]] do, maxCoeff() takes the first, so the
+// sign does not depend on rounding between them; the tie is checked up to rounding, as the
+// largest entry that is not negative.
+TEST(Roots, PrincipalsColumnsHaveANonnegativeEntryOfLargestMagnitude)
+{
+    auto const expectSigns = [](auto const & root) {
+        for (Eigen::Index j = 0; j < root.cols(); ++j)
+        {
+            Eigen::VectorXd const column = root.col(j);
+            Eigen::Index largest = 0;
+            double const magnitude = column.cwiseAbs().maxCoeff(&largest);
+            EXPECT_GE(column(largest), 0.0) << "column " << j;
+            EXPECT_GE(column.maxCoeff(), magnitude * (1.0 - 1e-12)) << "column " << j;
+        }
+    };
+    expectSigns(roots::squareRoot(roots::principal(), positiveDefinite()));
+    expectSigns(roots::squareRoot(roots::principal(), semidefinite()));
+    Eigen::Matrix2d const tie{{2.0, 1.0}, {1.0, 2.0}};
+    auto const root = roots::squareRoot(roots::principal(), tie);
+    expectRootOf(root, tie);
+    expectSigns(root);
+    // The off-diagonal's other sign swaps which eigenvector is which.
+    Eigen::Matrix2d const flipped{{2.0, -1.0}, {-1.0, 2.0}};
+    auto const flippedRoot = roots::squareRoot(roots::principal(), flipped);
+    expectRootOf(flippedRoot, flipped);
+    expectSigns(flippedRoot);
+    // A diagonal covariance keeps its columns along the axes, positive.
+    expectSigns(roots::squareRoot(roots::principal(), Eigen::Matrix2d{{3.0, 0.0}, {0.0, 1.0}}));
+}
+
 TEST(Roots, AFactorGivesTheSameRootAsItsCovariance)
 {
     auto const cov = positiveDefinite();
@@ -194,6 +226,17 @@ TEST(Roots, ARidgeWithAPositiveFloorRepairsAZeroBlock)
     );
     auto const root = roots::squareRoot(roots::cholesky(roots::ridge<1.0, 1e-12>()), zero).value();
     expectRootOf(root, (1e-12 * Eigen::Matrix2d::Identity()).eval());
+}
+
+// A repair that fails does not end the list: the entry after it is tried. A NaN covariance fails
+// Ridge with NonFinite, and Pivoted after it takes it, since Pivoted does not fail.
+TEST(Roots, AFailedRepairContinuesToTheNextEntry)
+{
+    Eigen::Matrix2d cov = Eigen::Matrix2d::Identity();
+    cov(1, 0) = std::numeric_limits<double>::quiet_NaN();
+    auto const report = roots::squareRootWithReport(roots::cholesky(roots::ridge(), roots::pivoted()), cov);
+    EXPECT_EQ(report.report.index(), 2U);
+    EXPECT_TRUE(std::holds_alternative<roots::ClampReport>(report.report));
 }
 
 TEST(Roots, AListThatFailsReportsEachEntryTried)
