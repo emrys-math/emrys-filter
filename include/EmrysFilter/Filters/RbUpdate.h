@@ -41,21 +41,6 @@ namespace Emrys
 namespace internal
 {
 
-/** \returns the mean of \a input if it is uncertain, or \a input itself if it is known. */
-template <typename Input>
-[[nodiscard]] decltype(auto)
-meanOf(Input const & input)
-{
-    if constexpr (UncertainInput<Input>)
-    {
-        return input.mean();
-    }
-    else
-    {
-        return (input);
-    }
-}
-
 /** Each point's log-likelihood and NIS from an update given each point, in storage reused across
  * updates. A point the policy rejected has log-likelihood \f$ -\infty \f$ and NIS NaN; a point
  * whose update failed also has its error (decisions.md [innovation-cholesky]).

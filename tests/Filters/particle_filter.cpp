@@ -337,6 +337,39 @@ TEST(ParticleFilter, PredictMatchesTheKalmanPredictionInDistribution)
     expectMomentsNear(weightedMoments(filter.state()), expected.mean(), expected.covarianceLower(), double(count), 5.0);
 }
 
+// A known input, sure<Tag>(value), takes no draws: its value is read from the call's arguments and no
+// rows of a particle's standard normals are taken for it. From the same particles and seed, a prediction
+// with the force known moves every particle as a model with that force fixed in its function does,
+// and leaves the generator where that prediction leaves it.
+TEST(ParticleFilter, AKnownInputTakesNoDraws)
+{
+    Eigen::Vector2d const force{0.3, -0.1};
+    auto const driven = accelerometerDriven<Position, Velocity>();
+    auto const fixed = Emrys::processModel(
+        [force]<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(out);
+            Eigen::Matrix<T, 2, 1> const a = force.cast<T>();
+            Emrys::block<Position>(out, y) =
+                Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x) + T(dt * dt / 2) * a;
+            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.05))
+    );
+    auto setup = std::mt19937_64{29};
+    auto const particles = drawParticles(makeInitial(), 100, setup);
+    auto known = ParticleFilter{driven, particles};
+    auto byHand = ParticleFilter{fixed, particles};
+    auto knownRng = std::mt19937_64{31};
+    auto handRng = std::mt19937_64{31};
+    known.predict(knownRng, 2.0, Emrys::sure<SpecificForce>(force));
+    byHand.predict(handRng, 2.0);
+    EXPECT_TRUE(known.state().states().isApprox(byHand.state().states(), 1e-12));
+    EXPECT_EQ(knownRng(), handRng());
+}
+
 // With a FixedStepModel [fixed-step-models], from the same particles, input, and seed, the filter moves every
 // particle exactly as one predicting over the step does: the noise and the draws are the same.
 TEST(ParticleFilter, AFixedStepModelMovesParticlesAsTheStepDoes)

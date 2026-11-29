@@ -66,42 +66,13 @@ private:
 namespace internal
 {
 
-/** An input to a particle filter's prediction: a known one passed through unchanged, which takes
- * no rows of a particle's standard normal draws.
- */
-template <typename Input>
-struct DrawnInput
-{
-    /** Refers to \a known; the draws' rows from \a row on are left to the next input. */
-    DrawnInput(Input const & known, Eigen::Index & /*row*/)
-        : input{known}
-    {}
-
-    static constexpr int RowsAtCompileTime = 0;     ///< the rows of a particle's draws it takes: none
-    static constexpr int MaxRowsAtCompileTime = 0;  ///< the bound on those rows: none
-
-    Input const & input;  ///< the known input
-
-    /** Draws nothing: a known input takes no rows of \a draws. */
-    template <typename Derived, typename G>
-    void
-    fill(Derived && /*draws*/, G & /*rng*/) const
-    {}
-
-    /** \returns the input itself, for every particle whatever its draws */
-    template <typename Derived>
-    [[nodiscard]] Input const &
-    at(Eigen::MatrixBase<Derived> const & /*draws*/) const
-    {
-        return input;
-    }
-};
-
 /** An uncertain input to a particle filter's prediction: an independent draw for each particle,
- * from rows of that particle's standard normal draws, which the inputs take in turn.
+ * from rows of that particle's standard normal draws, which the inputs take in turn. A known input
+ * never reaches a prediction as an input to draw: the resolved call holds only the uncertain ones
+ * (ResolvedReads::inputs()), and the draw of a known one is its value, read from the call's arguments.
  */
 template <UncertainInput Input>
-struct DrawnInput<Input>
+struct DrawnInput
 {
     using Space = typename Input::SpaceType;  ///< the input's space
     using Scalar = typename Input::Scalar;    ///< the input's scalar type
@@ -156,18 +127,11 @@ struct DrawnInput<Input>
 /** \returns the rows of a particle's standard normal draws that \a input takes: its difference
  * dimension if it is uncertain, and none if it is known.
  */
-template <typename Input>
+template <UncertainInput Input>
 [[nodiscard]] Eigen::Index
-drawnRows([[maybe_unused]] Input const & input)
+drawnRows(Input const & input)
 {
-    if constexpr (UncertainInput<Input>)
-    {
-        return input.differenceDimension();
-    }
-    else
-    {
-        return 0;
-    }
+    return input.differenceDimension();
 }
 
 }  // namespace internal

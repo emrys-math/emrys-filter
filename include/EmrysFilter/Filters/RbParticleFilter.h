@@ -1260,7 +1260,7 @@ private:
                 internal::pinnedConditioning(split, predictGiven(m_state.mostProbable()).covarianceLower());
             auto means = conditionals.means();
             internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
-                auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), internal::meanOf(inputs)...);
+                auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), inputs.mean()...);
                 normalizeValues(space, mean);
                 internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
             });
