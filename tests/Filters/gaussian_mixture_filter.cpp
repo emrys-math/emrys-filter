@@ -934,3 +934,50 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     EXPECT_EQ(timed.state()[1].component.covarianceLower(), timedPlain.state()[1].component.covarianceLower());
     EXPECT_TRUE(timed.predict(timeStep));
 }
+
+// A policy of the user's own that adds a branch's component by copy, as a const reference, leaves the same components
+// and weights as one that adds it by move, and leaves the branch intact for the policy to read again.
+TEST(GaussianMixtureFilter, APolicyMayAddAComponentByCopy)
+{
+    auto noise = GaussianMixtureParams<Linear<2>>{2};
+    noise.add(std::log(0.8), Eigen::Vector2d::Zero(), R);
+    noise.add(std::log(0.2), Eigen::Vector2d{2.0, -1.0}, 16 * R);
+    auto const initial =
+        GaussianMixtureFilter{makeModel(), makeMixture({{0.4, Vector4{0, 0, 1, 0.5}}, {0.6, Vector4{1, -1, 0.5, 1}}})};
+    auto const fix = makeFix(Eigen::Vector2d{1.2, 0.4}, methods::linearized(), noise);
+
+    auto const byMove = [](auto && branches, auto & out) {
+        for (auto & branch : branches)
+        {
+            if (branch.component == 0)
+            {
+                out.add(branch.logWeight, std::move(branch.posterior));
+            }
+        }
+    };
+    auto const byCopy = [](auto && branches, auto & out) {
+        for (auto & branch : branches)
+        {
+            if (branch.component == 0)
+            {
+                auto const & posterior = branch.posterior;
+                out.add(branch.logWeight, posterior);
+                EXPECT_EQ(posterior.mean(), branch.posterior.mean());
+            }
+        }
+    };
+    auto moved = initial;
+    auto copied = initial;
+    auto const movedResult = moved.update(fix, byMove);
+    auto const copiedResult = copied.update(fix, byCopy);
+    ASSERT_TRUE(movedResult && copiedResult);
+    ASSERT_EQ(copied.state().size(), 2);
+    ASSERT_EQ(moved.state().size(), copied.state().size());
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(copied.state()[i].logWeight, moved.state()[i].logWeight);
+        EXPECT_EQ(copied.state()[i].component.mean(), moved.state()[i].component.mean());
+        EXPECT_EQ(copied.state()[i].component.covarianceLower(), moved.state()[i].component.covarianceLower());
+    }
+    EXPECT_EQ(copiedResult->logLikelihood(), movedResult->logLikelihood());
+}
