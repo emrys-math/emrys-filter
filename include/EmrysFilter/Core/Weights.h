@@ -241,7 +241,7 @@ logTotalWeight(R && logWeights)
     {
         auto total = LogSumExp<Scalar>{};
         bool empty = true;
-        for (Scalar const w : logWeights)
+        for (Scalar const & w : logWeights)
         {
             if (isNaN(w) || w == Eigen::NumTraits<Scalar>::infinity())
             {
@@ -299,7 +299,7 @@ logTotalWeight(P && policy, std::span<Scalar const> logWeights)
             }
             else
             {
-                for (Scalar const w : weights)
+                for (Scalar const & w : weights)
                 {
                     if (isNaN(w) || w == Eigen::NumTraits<Scalar>::infinity())
                     {

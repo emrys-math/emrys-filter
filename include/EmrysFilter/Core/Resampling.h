@@ -423,7 +423,7 @@ struct Residual
             && "the scratch must hold a fraction per weight and a draw per ancestor"
         );
         Scalar total = 0;
-        for (Scalar const w : weights)
+        for (Scalar const & w : weights)
         {
             EMRYS_FILTER_ASSERT(w >= Scalar(0) && "weights must be nonnegative");
             total += w;
@@ -493,7 +493,7 @@ struct Residual
                 count,
                 [&](Eigen::Index begin, Eigen::Index length) {
                     Scalar sum = 0;
-                    for (Scalar const w : weights.subspan(std::size_t(begin), std::size_t(length)))
+                    for (Scalar const & w : weights.subspan(std::size_t(begin), std::size_t(length)))
                     {
                         EMRYS_FILTER_ASSERT(w >= Scalar(0) && "weights must be nonnegative");
                         sum += w;

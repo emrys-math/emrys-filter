@@ -486,7 +486,7 @@ private:
         });
         // Summed in order, so that the test for convergence is Sequential's under every policy.
         Scalar logLikelihood = 0;
-        for (Scalar const contribution : contributions)
+        for (Scalar const & contribution : contributions)
         {
             logLikelihood += contribution;
         }
