@@ -1,0 +1,8 @@
+# Commits that only reformat, which blame passes over. GitHub reads this file by itself, and
+# `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` read it.
+#
+# Each line is the full hash a commit has on dev. A rebase gives the commit a new hash, so a commit
+# listed here that is rebased before it reaches dev gets its line rewritten in the same rebase.
+
+# Put each paragraph of the Markdown files on one line (the output of tools/format_markdown.py)
+d2d34ff47ab28c7ef647da735e09d6a49fe01abf
