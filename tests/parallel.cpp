@@ -1032,7 +1032,9 @@ TEST(Parallel, GaussianMixtureUpdateUnderAPolicyThatKeepsOnePerComponentMatchesS
         expectSameStates(sequential.state(), into.state());
 
         // The slots hold the recursion's update type, and a pmr state's result the same type with its allocator.
-        auto resource = std::pmr::monotonic_buffer_resource{};
+        // A slot grows inside the loop, on the thread updating its component, so the resource is one that is safe
+        // to call from several threads.
+        auto resource = std::pmr::synchronized_pool_resource{};
         auto pmrPrior = GaussianMixtureParams<State, double, std::pmr::polymorphic_allocator<>>{
             Emrys::Capacity{prior.size()},
             std::pmr::polymorphic_allocator<>{&resource}

@@ -92,6 +92,11 @@ namespace Emrys
  *    a ParticleSet::forEach() callback, runs concurrently for different elements, so it must not
  *    write shared state. Under \c par_unseq and \c unseq it must not allocate or synchronize
  *    either, which rules out a space of dynamic size.
+ *  - The state's own allocator, unlike a policy's, may be called inside a loop: a result's slot
+ *    that grows while its element updates, as a mixture filter's component update does into a
+ *    result from emptyUpdate(), asks it for memory from that element's thread. Under a policy
+ *    other than Sequential that allocator must be safe to call from several threads, as
+ *    \c std::pmr::synchronized_pool_resource is and \c std::pmr::monotonic_buffer_resource is not.
  *  - The standard library's parallel algorithms allocate, and so do the chunks' results, so a
  *    filter's steps allocate nothing (\ref Allocation) only under Sequential. Under a standard
  *    policy that memory comes from the heap, not from the state's allocator, which the standard

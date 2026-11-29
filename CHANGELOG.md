@@ -414,7 +414,10 @@ instead.
   `select()`, a `gate()` over them), with noise whose branches are counted at run time: the call did not
   compile, since it moved each component's update, made with the default allocator, into a result that holds
   the state's. Each component now updates into the result's own slot, as the sequential update does, and the
-  result keeps its storage between calls under a policy too.
+  result keeps its storage between calls under a policy too. A slot that grows inside the loop asks the
+  state's allocator for memory from the thread updating its component, so under such a policy that allocator
+  must be safe to call from several threads, as `std::pmr::synchronized_pool_resource` is and
+  `std::pmr::monotonic_buffer_resource` is not.
 - `KalmanFilter::predict(Steps{n}, inputs...)` returns what the recursion's `predict()` returns, as
   `predict(inputs...)` does, whenever that is a `std::expected`: it chose by the state's form, so a
   recursion of the user's own over a fixed-step model, whose `predict()` returns an error, had the
