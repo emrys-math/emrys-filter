@@ -478,6 +478,10 @@ instead.
   weights that cannot be normalized, such as the negative weight of `when<Value>(...).weight(...)`,
   read the mixture's total weight as a value although it was an error, which is undefined. An
   update returns the `NumericError` and the log-likelihood is NaN.
+- **Security:** `GaussianMixtureHistory::smooth()` to a latest mixture whose weights have no total,
+  one with a NaN or `+inf` log-weight or with every weight zero, in a build with `NDEBUG` no longer
+  reads the value of a `std::expected` that holds an error, which was undefined. Every component of
+  each step then keeps its filtered Gaussian, with no weight.
 
 ## [0.1.0] - 2026-11-13
 

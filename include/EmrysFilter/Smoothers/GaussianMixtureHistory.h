@@ -91,10 +91,12 @@ smoothMixtureStep(
         nextLineage.parentCount() == parents && nextLineage.size() == children
         && "the lineage must have a row per component at the step's end and a share per component at its start"
     );
-    auto const logTotal = next.logTotalWeight();
-    EMRYS_FILTER_ASSERT(logTotal && "the smoothed mixture at the step's end must have valid weights");
+    auto const nextTotal = next.logTotalWeight();
+    EMRYS_FILTER_ASSERT(nextTotal && "the smoothed mixture at the step's end must have valid weights");
+    // NaN for weights that are not valid, which pairs no child with a parent [value-preconditions].
+    Scalar const logTotal = nextTotal.value_or(Eigen::NumTraits<Scalar>::quiet_NaN());
     auto const logChildWeight = [&](Index p) {
-        return next[p].logWeight - *logTotal;
+        return next[p].logWeight - logTotal;
     };
     auto const paired = [&](Index p, Index n) {
         return logChildWeight(p) > minusInfinity && nextLineage.logShare(p, n) > minusInfinity;

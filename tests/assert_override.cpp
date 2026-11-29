@@ -559,4 +559,37 @@ TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertio
     EXPECT_TRUE(filter.state().particles().logWeights().isApprox(drawn.particles().logWeights()));
 }
 
+// A Gaussian mixture history's backward step from a latest mixture whose weights have no total, one with a NaN
+// log-weight and one with every log-weight at minus infinity, fails its assertion on that total and, since no
+// component at the end then pairs with one at the start, its assertion on the smoothed weights
+// [value-preconditions]. It reads no total that is not there, as it once did, and smooth() returns with every
+// component of the step at its filtered Gaussian, with no weight.
+TEST(AssertOverride, MixtureSmootherReturnsFromALatestMixtureWithoutATotalWeight)
+{
+    using State = Emrys::Composite<Position, Velocity>;
+    double const zero = -std::numeric_limits<double>::infinity();
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    for (auto const & logWeights : {Eigen::Array2d{nan, 0.0}, Eigen::Array2d{zero, zero}})
+    {
+        auto prior = Emrys::GaussianMixtureParams<State>{State{}};
+        prior.add(std::log(0.6), Eigen::Vector2d{0.0, 1.0}, Eigen::Matrix2d::Identity());
+        prior.add(std::log(0.4), Eigen::Vector2d{3.0, -1.0}, Eigen::Matrix2d::Identity());
+        auto filter = Emrys::GaussianMixtureFilter{Emrys::ConstantVelocity<Position, Velocity>{0.1}, prior};
+        auto history = Emrys::GaussianMixtureHistory<State>{};
+        history.push(filter.predictJoint(1.0));
+        filter.state().setLogWeight(0, logWeights(0));
+        filter.state().setLogWeight(1, logWeights(1));
+        AssertOverride::failures = 0;
+        history.smooth(filter.state());
+        EXPECT_EQ(AssertOverride::failures, 2);
+        auto const & step = history.front();
+        ASSERT_EQ(step.smoothed.size(), 2);
+        for (Eigen::Index n = 0; n < 2; ++n)
+        {
+            EXPECT_EQ(step.smoothed[n].logWeight, zero);
+            EXPECT_EQ(step.smoothed[n].component.mean(), step.joint.joints[std::size_t(n)].filtered.mean());
+        }
+    }
+}
+
 }  // namespace
