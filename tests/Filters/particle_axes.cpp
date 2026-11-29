@@ -21,7 +21,7 @@
 #include <utility>
 
 using Emrys::additiveNoise;
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::ConstantVelocity;
 using Emrys::GaussianParams;
@@ -162,7 +162,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
         Emrys::writes(Emrys::path<Landmarks>),
         Emrys::continuousNoise(0.01)
     );
-    auto const model = compose(RandomWalk<Position>{density}, drift);
+    auto const model = blockwise(RandomWalk<Position>{density}, drift);
     auto const prior = GaussianParams<Map>{space, mean, covariance};
     auto rng = std::mt19937_64{7};
     auto filter =

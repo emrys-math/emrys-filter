@@ -626,7 +626,7 @@ TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
     prior.add(std::log(0.5), mean, cov);
     prior.add(std::log(0.3), Eigen::VectorXd{mean.array() + 1.0}, cov);
     prior.add(std::log(0.2), Eigen::VectorXd{mean.array() - 1.0}, Eigen::MatrixXd{2.0 * cov});
-    auto const motion = compose(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Marks>{});
+    auto const motion = blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Marks>{});
     auto filter = GaussianMixtureFilter{motion, std::move(prior)};
 
     auto z = Eigen::Vector2d{};

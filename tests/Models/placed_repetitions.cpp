@@ -22,7 +22,7 @@
 
 using Emrys::additiveNoise;
 using Emrys::block;
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::continuousNoise;
 using Emrys::GaussianParams;
@@ -303,8 +303,8 @@ TEST(PlacedRepetitions, OnOneRepetitionHoldsIt)
 TEST(PlacedRepetitions, OnOneRepetitionIsOnItsTaggedBlock)
 {
     expectSamePredictions(
-        compose(on(path<Fleet>[1], turning()), onEach(path<Fleet>[std::array{0, 2}], cruising())),
-        compose(on<First>(cruising()), on<Second>(turning()), on<Third>(cruising()))
+        blockwise(on(path<Fleet>[1], turning()), onEach(path<Fleet>[std::array{0, 2}], cruising())),
+        blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(cruising()))
     );
 }
 
@@ -313,16 +313,16 @@ TEST(PlacedRepetitions, OnOneRepetitionIsOnItsTaggedBlock)
 TEST(PlacedRepetitions, OnEachOfASelectionIsOnEachTaggedBlock)
 {
     expectSamePredictions(
-        compose(onEach(path<Fleet>[std::array{2, 0}], turning()), on(path<Fleet>[1], cruising())),
-        compose(on<First>(turning()), on<Second>(cruising()), on<Third>(turning()))
+        blockwise(onEach(path<Fleet>[std::array{2, 0}], turning()), on(path<Fleet>[1], cruising())),
+        blockwise(on<First>(turning()), on<Second>(cruising()), on<Third>(turning()))
     );
     expectSamePredictions(
-        compose(onEach(path<Fleet>[Eigen::seqN(1, 2)], turning()), on(path<Fleet>[0], cruising())),
-        compose(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
+        blockwise(onEach(path<Fleet>[Eigen::seqN(1, 2)], turning()), on(path<Fleet>[0], cruising())),
+        blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
     );
     expectSamePredictions(
-        compose(onEach(path<Fleet>[Eigen::placeholders::lastN(2)], turning()), on(path<Fleet>[0], cruising())),
-        compose(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
+        blockwise(onEach(path<Fleet>[Eigen::placeholders::lastN(2)], turning()), on(path<Fleet>[0], cruising())),
+        blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
     );
 }
 
@@ -331,12 +331,12 @@ TEST(PlacedRepetitions, OnEachOfASelectionIsOnEachTaggedBlock)
 TEST(PlacedRepetitions, ModelsOnOneRepetitionWriteItsBlocks)
 {
     expectSamePredictions(
-        compose(
+        blockwise(
             on(path<Fleet>[1], spinning()),
             on(path<Fleet>[1], moving()),
             onEach(path<Fleet>[std::array{0, 2}], cruising())
         ),
-        compose(on<First>(cruising()), on<Second>(spinning()), on<Second>(moving()), on<Third>(cruising()))
+        blockwise(on<First>(cruising()), on<Second>(spinning()), on<Second>(moving()), on<Third>(cruising()))
     );
 }
 
@@ -352,11 +352,11 @@ TEST(PlacedRepetitions, AnInputHasAValuePerRepetitionSelected)
     auto const thirdPush = GaussianParams<ThirdPush>{pushMean.head<2>(), covariance.topLeftCorner<2, 2>()};
     auto const firstPush = GaussianParams<FirstPush>{pushMean.tail<2>(), covariance.bottomRightCorner<2, 2>()};
     expectSamePredictions(
-        compose(
+        blockwise(
             onEach(path<Fleet>[std::array{2, 0}], pushed(), on<Pushes>(path<Push>)),
             on(path<Fleet>[1], cruising())
         ),
-        compose(
+        blockwise(
             on<First>(pushed(), on<FirstPush>(path<Push>)),
             on<Second>(cruising()),
             on<Third>(pushed(), on<ThirdPush>(path<Push>))
@@ -453,8 +453,8 @@ TEST(PlacedRepetitions, OnABlockInsideOneRepetitionIsOnTheTaggedBlock)
         continuousNoise(0.02)
     );
     auto const selected =
-        compose(on(path<Rovers, Body>[1], turning()), on(path<Rovers>[1], Emrys::RandomWalk<Clock>{0.1}), held);
-    auto const byTag = compose(
+        blockwise(on(path<Rovers, Body>[1], turning()), on(path<Rovers>[1], Emrys::RandomWalk<Clock>{0.1}), held);
+    auto const byTag = blockwise(
         on<Emrys::TagPath<SecondRover, Body>>(turning()),
         on<SecondRover>(Emrys::RandomWalk<Clock>{0.1}),
         taggedHeld
@@ -603,8 +603,8 @@ TEST(PlacedRepetitions, OnEachReadsARepetitionOutsideItFromTheState)
         continuousNoise(0.3)
     );
     expectSamePredictions(
-        compose(lead, onEach(path<Fleet>[std::array{1, 2}], following(on<TargetVelocity>(path<Fleet, Velocity>[0])))),
-        compose(
+        blockwise(lead, onEach(path<Fleet>[std::array{1, 2}], following(on<TargetVelocity>(path<Fleet, Velocity>[0])))),
+        blockwise(
             taggedLead,
             on<Second>(following(on<TargetVelocity>(path<First, Velocity>))),
             on<Third>(following(on<TargetVelocity>(path<First, Velocity>)))

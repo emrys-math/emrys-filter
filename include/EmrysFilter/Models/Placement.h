@@ -5,7 +5,7 @@
  * [model-policies], [composed-selections]): on<Path>(model), which places a process or a measurement model on the block
  * that a path names, prefixing every path into the state it reads and writes, each with the selection of repetitions it
  * holds; onEach<Path>(model), which places one copy of a process model on every repetition of a repeated block; and
- * compose() of measurement models, whose output is their outputs side by side. compose() of process models is in
+ * blockwise() of measurement models, whose output is their outputs side by side. blockwise() of process models is in
  * ProcessModel.h. Read Measurement.h next.
  */
 
@@ -1397,7 +1397,7 @@ placedPolicy(Policy const & policy, [[maybe_unused]] Selection const & where)
     }
 }
 
-/** The function of measurement models side by side (see compose()): each model's function on its
+/** The function of measurement models side by side (see blockwise()): each model's function on its
  * own input, gathered from the whole's by name, its result written into the whole's output by
  * block, and the Jacobian assembled from the models' where every one returns one.
  *
@@ -1685,7 +1685,7 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
  * input \a Tag the name \a Name.
  *
  * \code
- * auto const pair = compose(on<Ownship>(vehicle), on<Target>(vehicle, on<TargetForce>(path<SpecificForce>)));
+ * auto const pair = blockwise(on<Ownship>(vehicle), on<Target>(vehicle, on<TargetForce>(path<SpecificForce>)));
  * \endcode
  */
 template <typename Path, ProcessModel Model, typename... Renames>
@@ -1706,7 +1706,7 @@ on(Model const & model, Renames const &... renames)
  * reads one repetition under it; onEach(path<Fleet>[repetitions], model) places a model on several.
  *
  * \code
- * auto const fleet = compose(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
+ * auto const fleet = blockwise(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
  * \endcode
  */
 template <typename Path, typename Selection, ProcessModel Model, typename... Renames>
@@ -1764,7 +1764,7 @@ on(SelectedPath<Path, Selection> const & where, Model const & model, Renames con
  * state where the state has it, and is shared by every repetition.
  *
  * \code
- * auto const fleet = compose(on<Ownship>(vehicle), onEach<Targets>(vehicle, on<TargetForces>(path<SpecificForce>)));
+ * auto const fleet = blockwise(on<Ownship>(vehicle), onEach<Targets>(vehicle, on<TargetForces>(path<SpecificForce>)));
  * \endcode
  */
 template <typename Path, ProcessModel Model, typename... Renames>
@@ -1783,7 +1783,7 @@ onEach(Model const & model, Renames const &... renames)
  * repetitions not selected are left to other parts of a composition.
  *
  * \code
- * auto const fleet = compose(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
+ * auto const fleet = blockwise(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
  * \endcode
  */
 template <typename Path, typename Selection, ProcessModel Model, typename... Renames>
@@ -1806,7 +1806,7 @@ onEach(SelectedPath<Path, Selection> const & where, Model const & model, Renames
 namespace internal
 {
 
-/** \returns the measurement model of \a models side by side (see compose()) */
+/** \returns the measurement model of \a models side by side (see blockwise()) */
 template <typename... Models>
 [[nodiscard]] auto
 composeMeasurements(Models... models)
@@ -1815,15 +1815,15 @@ composeMeasurements(Models... models)
     // A whole-state model has no writes() either, which its own refusal says.
     static_assert(
         ((Models::template has<PolicyKind::writes> || readsWholeState<Models>) && ...),
-        "compose() takes measurement models that name their output with writes()"
+        "blockwise() takes measurement models that name their output with writes()"
     );
     static_assert(
         (Models::HasFunction && ...),
-        "compose() takes measurement models with a function; one known by its likelihood alone has no output"
+        "blockwise() takes measurement models with a function; one known by its likelihood alone has no output"
     );
     static_assert(
         (!Models::template has<PolicyKind::outputSpace> && ...),
-        "compose() takes measurement models whose output writes() fixes, without outputSpace()"
+        "blockwise() takes measurement models whose output writes() fixes, without outputSpace()"
     );
     constexpr std::size_t likelihoods = (std::size_t{Models::template has<PolicyKind::logLikelihood>} + ...);
     static_assert(
@@ -1891,13 +1891,13 @@ composeMeasurements(Models... models)
  * has its own, their sum. Each must name its output with writes().
  *
  * \code
- * auto const radar = compose(range, bearing);  // measures Composite<Range, Bearing>
+ * auto const radar = blockwise(range, bearing);  // measures Composite<Range, Bearing>
  * \endcode
  */
 template <MeasurementModel... Models>
     requires(sizeof...(Models) > 0)
 [[nodiscard]] auto
-compose(Models &&... models)
+blockwise(Models &&... models)
 {
     return internal::composeMeasurements(std::remove_cvref_t<Models>{std::forward<Models>(models)}...);
 }

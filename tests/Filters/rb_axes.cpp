@@ -270,7 +270,7 @@ struct UnboundedProblem
     static auto
     model()
     {
-        return Emrys::compose(Emrys::RandomWalk<Position>{0.2}, drift());
+        return Emrys::blockwise(Emrys::RandomWalk<Position>{0.2}, drift());
     }
 };
 

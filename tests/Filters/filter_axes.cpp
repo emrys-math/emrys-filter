@@ -462,7 +462,7 @@ TEST(FilterAxes, FiltersRunOverASpaceOfUnboundedRunTimeSize)
         Emrys::writes(Emrys::path<Landmarks>),
         Emrys::continuousNoise(0.2)
     );
-    auto const model = Emrys::compose(Emrys::RandomWalk<Position>{0.2}, drift);
+    auto const model = Emrys::blockwise(Emrys::RandomWalk<Position>{0.2}, drift);
     auto const prior = makeMapPrior(1.0);
     Eigen::Index const n = prior.mean().size();
     ASSERT_EQ(n, 8);

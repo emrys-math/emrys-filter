@@ -88,7 +88,7 @@ main()
     // bias wanders as a random walk of 1e-8 rad^2/s^3.
     double const gyroDensity = 1e-6;
     double const biasDensity = 1e-8;
-    auto const motion = Emrys::compose(gyroIntegration(gyroDensity), Emrys::RandomWalk<Bias>{biasDensity});
+    auto const motion = Emrys::blockwise(gyroIntegration(gyroDensity), Emrys::RandomWalk<Bias>{biasDensity});
 
     // Gravity points along the world's vertical z axis; the magnetic field dips 60 degrees below the
     // horizontal. Gravity alone leaves the heading unobserved, which the magnetometer supplies.

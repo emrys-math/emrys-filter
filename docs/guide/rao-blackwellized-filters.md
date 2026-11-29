@@ -574,7 +574,7 @@ The static assertions say what to do; each is a negative compile test in `tests/
 
 > **Q17.** Add a constrained overload for the shared form, `update(measurement, policy) requires Shared`, whose body is a `static_assert` saying "a SharedCovariance filter takes no reduction policy; use PerPointCovariance for a gate or a mixture"? It would win overload resolution over the policy-first overload, whose constraint fails, and turn the third note into the first error. Q5's gate would replace it for `Gate`.
 
-A NaN log-likelihood at a single point is handled differently by the two states. Over a state `Composite<X, R>` of two `Linear<1>` blocks, with points of `X` at 4, 9, and −1, each with the Gaussian $\mathcal{N}(0, 1)$ over `R`, a linearized measurement $\sqrt{x} + r$ with noise variance 0.25, observed at 2.5 (the grid with `RandomWalk<R>{0.01}`, the particles with `compose(RandomWalk<X>{0.01}, RandomWalk<R>{0.01})`):
+A NaN log-likelihood at a single point is handled differently by the two states. Over a state `Composite<X, R>` of two `Linear<1>` blocks, with points of `X` at 4, 9, and −1, each with the Gaussian $\mathcal{N}(0, 1)$ over `R`, a linearized measurement $\sqrt{x} + r$ with noise variance 0.25, observed at 2.5 (the grid with `RandomWalk<R>{0.01}`, the particles with `blockwise(RandomWalk<X>{0.01}, RandomWalk<R>{0.01})`):
 
 ```
 RbPointMassFilter: accepted 0, logLikelihood -nan(ind), per cell -1.13051 -1.13051 -nan(ind), size 3

@@ -954,8 +954,8 @@ spreadPrior(S const & space)
 TEST(Batched, ACompositionCallsItsBatchedPartOncePerTransform)
 {
     auto const prior = spreadPrior(Formation{});
-    auto const byPoint = Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::on<Wing>(velocityModel()));
-    auto const byBatch = Emrys::compose(Emrys::on<Lead>(batchedVelocityModel()), Emrys::on<Wing>(velocityModel()));
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::on<Wing>(velocityModel()));
+    auto const byBatch = Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel()), Emrys::on<Wing>(velocityModel()));
     auto const expected = Emrys::predict(Emrys::methods::unscented(), prior, byPoint, 0.5);
     stepCalls = 0;
     stepColumns = 0;
@@ -972,7 +972,7 @@ TEST(Batched, ACompositionCallsItsBatchedPartOncePerTransform)
 TEST(Batched, ACompositionForwardsItsPartsJacobians)
 {
     auto const prior = spreadPrior(Formation{});
-    auto const byPoint = Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::on<Wing>(velocityModel()));
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::on<Wing>(velocityModel()));
     auto const check = [&](auto const & byBatch) {
         static_assert(std::is_same_v<
                       Emrys::internal::BatchMark<typename std::remove_cvref_t<decltype(byBatch)>::FunctionType>,
@@ -990,7 +990,7 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
     {
         SCOPED_TRACE("shared");
         check(
-            Emrys::compose(
+            Emrys::blockwise(
                 Emrys::on<Lead>(batchedVelocityModel(jacobians::perColumn())),
                 Emrys::on<Wing>(batchedVelocityModel(jacobians::perColumn()))
             )
@@ -998,7 +998,7 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
     }
     {
         SCOPED_TRACE("per column");
-        check(Emrys::compose(Emrys::on<Lead>(columnVelocityModel()), Emrys::on<Wing>(columnVelocityModel())));
+        check(Emrys::blockwise(Emrys::on<Lead>(columnVelocityModel()), Emrys::on<Wing>(columnVelocityModel())));
     }
 }
 
@@ -1010,9 +1010,9 @@ TEST(Batched, OnEachCallsABatchedModelOncePerRepetition)
 {
     auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
     auto const prior = spreadPrior(flight);
-    auto const byPoint = Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
     auto const byBatch =
-        Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(batchedVelocityModel()));
+        Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(batchedVelocityModel()));
     auto const expected = Emrys::predict(Emrys::methods::unscented(), prior, byPoint, 0.5);
     stepCalls = 0;
     stepColumns = 0;
@@ -1029,9 +1029,9 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
 {
     auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
     auto const prior = spreadPrior(flight);
-    auto const byPoint = Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
     auto const byBatch =
-        Emrys::compose(Emrys::on<Lead>(columnVelocityModel()), Emrys::onEach<Escorts>(columnVelocityModel()));
+        Emrys::blockwise(Emrys::on<Lead>(columnVelocityModel()), Emrys::onEach<Escorts>(columnVelocityModel()));
     static_assert(
         std::is_same_v<Emrys::internal::BatchMark<typename decltype(byBatch)::FunctionType>, jacobians::PerColumn>
     );
@@ -1057,8 +1057,8 @@ TEST(Batched, OnEachPlacesAModelThatSharesItsJacobians)
     auto const placed = Emrys::onEach<Escorts>(batchedVelocityModel(jacobians::perColumn()));
     using Shared = typename decltype(placed)::template Policy<Emrys::internal::PolicyKind::sharedJacobians>;
     static_assert(Emrys::internal::sharedNames<Shared, Escorts>);
-    auto const byPoint = Emrys::compose(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
-    auto const byBatch = Emrys::compose(Emrys::on<Lead>(batchedVelocityModel(jacobians::perColumn())), placed);
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
+    auto const byBatch = Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel(jacobians::perColumn())), placed);
     auto const check = [&](auto const & method, char const * name) {
         SCOPED_TRACE(name);
         dualStepCalls = 0;
@@ -1202,13 +1202,15 @@ TEST(Batched, BatchSizeIsKeptThroughPlacementAndComposition)
     EXPECT_EQ(Emrys::batched([] {}).batchSize, 65536);
     auto const lead = Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300)));
     EXPECT_EQ(Emrys::internal::batchSizeOf(lead.function()), 300);
-    auto const formation = Emrys::compose(
+    auto const formation = Emrys::blockwise(
         Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))),
         Emrys::on<Wing>(batchedVelocityModel(Emrys::batchSize(200)))
     );
     EXPECT_EQ(Emrys::internal::batchSizeOf(formation.function()), 200);
-    auto const mixed =
-        Emrys::compose(Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))), Emrys::on<Wing>(velocityModel()));
+    auto const mixed = Emrys::blockwise(
+        Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))),
+        Emrys::on<Wing>(velocityModel())
+    );
     EXPECT_EQ(Emrys::internal::batchSizeOf(mixed.function()), 300);
 }
 

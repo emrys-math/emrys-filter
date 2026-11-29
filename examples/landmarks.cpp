@@ -106,7 +106,7 @@ main()
 
     // The speed is a random walk and the turn rate decays toward zero, as in unicycle.cpp; the
     // landmarks stay where they are.
-    auto const motion = Emrys::compose(
+    auto const motion = Emrys::blockwise(
         unicycle(),
         Emrys::RandomWalk<Speed>{0.1},
         Emrys::OrnsteinUhlenbeck<TurnRate>{Emrys::TimeConstant{10.0}, Emrys::StationaryVariance{0.01}},

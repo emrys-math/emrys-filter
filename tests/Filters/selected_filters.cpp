@@ -39,8 +39,8 @@
 
 using Emrys::additiveNoise;
 using Emrys::block;
+using Emrys::blockwise;
 using Emrys::byMode;
-using Emrys::compose;
 using Emrys::Composite;
 using Emrys::continuousNoise;
 using Emrys::GaussianParams;
@@ -185,7 +185,7 @@ driftOf(Items const &... items)
 auto
 selectedMotion()
 {
-    return compose(
+    return blockwise(
         RandomWalk<Position>{0.2},
         RandomWalk<Heading>{0.01},
         driftOf(path<Landmarks>[1]),
@@ -196,7 +196,7 @@ selectedMotion()
 auto
 taggedMotion()
 {
-    return compose(
+    return blockwise(
         RandomWalk<Position>{0.2},
         RandomWalk<Heading>{0.01},
         driftOf(on<Landmark>(path<Second>)),
@@ -353,7 +353,7 @@ TEST(SelectedFilters, AParticleFilterMovesParticlesByABatchedFunctionThatWritesA
         continuousNoise(0.01)
     );
     auto const byBatch =
-        compose(RandomWalk<Position>{0.2}, RandomWalk<Heading>{0.01}, driftOf(path<Landmarks>[1]), batchedDrift);
+        blockwise(RandomWalk<Position>{0.2}, RandomWalk<Heading>{0.01}, driftOf(path<Landmarks>[1]), batchedDrift);
     auto draws = std::mt19937_64{5};
     auto const prior = mapPrior();
     Eigen::MatrixXd const states = Emrys::drawSamples(prior.toDensity().value(), 50, draws);
@@ -373,7 +373,7 @@ TEST(SelectedFilters, AParticleFilterMovesParticlesByABatchedFunctionThatWritesA
 TEST(SelectedFilters, ARaoBlackwellizedPointMassFilterStepsAsTheTaggedBlocks)
 {
     auto const still = [](auto const & landmark, auto const &... others) {
-        return compose(RandomWalk<Heading>{0.01}, driftOf(landmark), driftOf(others...));
+        return blockwise(RandomWalk<Heading>{0.01}, driftOf(landmark), driftOf(others...));
     };
     auto const restMean = Eigen::Matrix<double, 7, 1>{mapMean().tail<7>()};
     auto const restCovariance = Eigen::Matrix<double, 7, 7>{mapCovariance().bottomRightCorner<7, 7>()};

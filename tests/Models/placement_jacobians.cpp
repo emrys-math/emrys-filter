@@ -3,7 +3,7 @@
 // Models/Placement.h and Models/ProcessModel.h: onEach() of a process model whose function returns its Jacobian and
 // reads an input outside the repeated block, which is affine in both, under every method; on<Path>() of a measurement
 // model with an output space, fixed and computed, which updates as the model written for the whole path does;
-// compose() of measurement models with a batched part, with a likelihood of their own, and with Jacobians of their
+// blockwise() of measurement models with a batched part, with a likelihood of their own, and with Jacobians of their
 // own. Expected values come from the closed forms of the affine maps and from the same models written
 // without the feature under test.
 
@@ -22,7 +22,7 @@
 
 using Emrys::additiveNoise;
 using Emrys::block;
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::CountFrom;
 using Emrys::GaussianParams;
@@ -339,7 +339,7 @@ TEST(PlacementJacobians, OnEachPlacesAReturnedJacobianAndAnInputOutsideTheRepeat
     Eigen::MatrixXd const p = prior.covarianceLower().selfadjointView<Eigen::Lower>();
     Eigen::MatrixXd const cov = f * p * f.transpose() + q;
 
-    auto const field = compose(onEach<Drifts>(driftAboutOffset()), Emrys::Constant<DriftOffset>{});
+    auto const field = blockwise(onEach<Drifts>(driftAboutOffset()), Emrys::Constant<DriftOffset>{});
     using Placed = std::remove_cvref_t<decltype(onEach<Drifts>(driftAboutOffset()))>;
     static_assert(std::is_same_v<
                   typename Placed::template Policy<Emrys::internal::PolicyKind::affineIn>,
@@ -410,8 +410,8 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsCallsItsBatchedPartOnce)
 {
     auto const prior = makePlane();
     Eigen::Vector2d const z{5.1, 0.95};
-    auto const byPoint = compose(rangePart(), bearingPart());
-    auto const byBatch = compose(batchedRangePart(), bearingPart());
+    auto const byPoint = blockwise(rangePart(), bearingPart());
+    auto const byBatch = blockwise(batchedRangePart(), bearingPart());
     static_assert(decltype(byBatch)::FunctionType::TakesBatches);
     static_assert(!decltype(byPoint)::FunctionType::TakesBatches);
     auto const check = [&](auto const & method) {
@@ -435,8 +435,8 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsAssemblesTheJacobiansIts
 {
     auto const prior = makePlane();
     Eigen::Vector2d const z{5.1, 0.95};
-    auto const byAutoDiff = compose(rangePart(), bearingPart());
-    auto const byJacobian = compose(rangePartWithJacobian(), bearingPartWithJacobian());
+    auto const byAutoDiff = blockwise(rangePart(), bearingPart());
+    auto const byJacobian = blockwise(rangePartWithJacobian(), bearingPartWithJacobian());
     auto const check = [&](auto const & method) {
         auto const expected = Emrys::update(prior, observe(method, byAutoDiff, z));
         auto const updated = Emrys::update(prior, observe(method, byJacobian, z));
@@ -456,7 +456,7 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsSumsTheLikelihoodsOfItsP
 {
     double const rangeDeviation = 0.3;
     double const bearingDeviation = 0.1;
-    auto const radar = compose(rangePartWithLikelihood(rangeDeviation), bearingPartWithLikelihood(bearingDeviation));
+    auto const radar = blockwise(rangePartWithLikelihood(rangeDeviation), bearingPartWithLikelihood(bearingDeviation));
     static_assert(!decltype(radar)::template has<Emrys::internal::PolicyKind::additiveNoise>);
     Eigen::Vector2d const z{5.1, 0.95};
     auto const weigher = observe(radar, z);

@@ -199,7 +199,8 @@ TEST(LinearMeasurement, GivesTheFunctionsPosterior)
 // four filters end where the Kalman filter with the function does.
 TEST(LinearMeasurement, EveryFormGivesTheSamePosterior)
 {
-    auto const model = Emrys::compose(Emrys::ConstantVelocity<Position, Velocity>{0.1}, Emrys::RandomWalk<Bias>{0.01});
+    auto const model =
+        Emrys::blockwise(Emrys::ConstantVelocity<Position, Velocity>{0.1}, Emrys::RandomWalk<Bias>{0.01});
     auto reference = Emrys::KalmanFilter{model, makePrior()};
     auto kalman = Emrys::KalmanFilter{model, makePrior()};
     auto root = Emrys::SqrtKalmanFilter{model, Emrys::toSqrt(makePrior()).value()};
@@ -541,7 +542,7 @@ TEST(LinearMeasurement, RepeatsOverTheRepetitionsSelected)
     auto const expected = Emrys::update(prior, observe(methods::linearized(), relative, observed));
     ASSERT_TRUE(expected);
     auto const & reference = expected->branches[0].posterior;
-    auto const still = Emrys::compose(Emrys::Constant<Position>{}, Emrys::Constant<Landmarks>{});
+    auto const still = Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::Constant<Landmarks>{});
     auto const expectNear = [&](auto filter) {
         ASSERT_TRUE(filter.update(observe(methods::linearized(), relative, observed)));
         auto const gaussian = Emrys::toGaussian(filter.state());

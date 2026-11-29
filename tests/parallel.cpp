@@ -1138,7 +1138,7 @@ TEST(Parallel, ParticleFilterOverABoundedRepeatedBlockMatchesSequential)
         Emrys::writes(Emrys::path<Landmarks>),
         Emrys::continuousNoise(0.01)
     );
-    auto const model = Emrys::compose(Emrys::RandomWalk<Position>{0.2}, drift);
+    auto const model = Emrys::blockwise(Emrys::RandomWalk<Position>{0.2}, drift);
     auto setup = std::mt19937_64{3};
     Eigen::MatrixXd const states = Eigen::MatrixXd::NullaryExpr(8, manyParticles, [&] {
         return std::normal_distribution<double>{}(setup);

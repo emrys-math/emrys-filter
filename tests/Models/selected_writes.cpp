@@ -19,7 +19,7 @@
 #include <tuple>
 #include <type_traits>
 
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::continuousNoise;
 using Emrys::GaussianParams;
@@ -236,9 +236,9 @@ TEST(SelectedWrites, ItemsNamesAndSelections)
 TEST(SelectedWrites, OneRepetitionAndAListAreTheirTaggedBlocks)
 {
     auto const selected =
-        compose(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[std::array{0, 2}]));
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[std::array{0, 2}]));
     auto const byTag =
-        compose(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<First>, path<Third>));
+        blockwise(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<First>, path<Third>));
     expectSamePredictions(selected, byTag);
 }
 
@@ -248,13 +248,13 @@ TEST(SelectedWrites, OneRepetitionAndAListAreTheirTaggedBlocks)
 TEST(SelectedWrites, ASequenceIsItsTaggedBlocks)
 {
     auto const byTag =
-        compose(partOf(turnAll, 0.3, path<Second>, path<Third>), partOf(hold, 0.05, on<Vehicle>(path<First>)));
+        blockwise(partOf(turnAll, 0.3, path<Second>, path<Third>), partOf(hold, 0.05, on<Vehicle>(path<First>)));
     expectSamePredictions(
-        compose(partOf(turnAll, 0.3, path<Fleet>[Eigen::seqN(1, 2)]), partOf(hold, 0.05, path<Fleet>[0])),
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[Eigen::seqN(1, 2)]), partOf(hold, 0.05, path<Fleet>[0])),
         byTag
     );
     expectSamePredictions(
-        compose(partOf(turnAll, 0.3, path<Fleet>[Eigen::placeholders::lastN(2)]), partOf(hold, 0.05, path<Fleet>[0])),
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[Eigen::placeholders::lastN(2)]), partOf(hold, 0.05, path<Fleet>[0])),
         byTag
     );
 }
@@ -265,9 +265,9 @@ TEST(SelectedWrites, ASequenceIsItsTaggedBlocks)
 TEST(SelectedWrites, AListIsWrittenInItsOrder)
 {
     auto const selected =
-        compose(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
     auto const byTag =
-        compose(partOf(turnAll, 0.3, path<Third>, path<First>), partOf(hold, 0.05, on<Vehicle>(path<Second>)));
+        blockwise(partOf(turnAll, 0.3, path<Third>, path<First>), partOf(hold, 0.05, on<Vehicle>(path<Second>)));
     expectSamePredictions(selected, byTag);
 }
 
@@ -307,10 +307,12 @@ TEST(SelectedWrites, AReturnedJacobianIsWrittenToTheSelection)
             }
         }
     );
-    auto const supplied =
-        compose(partOf(turnReturning, 0.3, path<Fleet>[std::array{2, 0}]), partOf(holdReturning, 0.05, path<Fleet>[1]));
+    auto const supplied = blockwise(
+        partOf(turnReturning, 0.3, path<Fleet>[std::array{2, 0}]),
+        partOf(holdReturning, 0.05, path<Fleet>[1])
+    );
     auto const automatic =
-        compose(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
     expectSamePrediction(
         Emrys::predict(methods::linearized(), fleetPrior(), supplied, 0.5),
         Emrys::predict(methods::linearized(), fleetPrior(), automatic, 0.5),
@@ -364,11 +366,11 @@ TEST(SelectedWrites, NoiseIsPlacedOnSelectedRepetitions)
 TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
 {
     auto const fleetModel =
-        compose(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[std::array{2, 0}]));
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[std::array{2, 0}]));
     auto const taggedModel =
-        compose(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<Third>, path<First>));
-    auto const selected = compose(RandomWalk<Clock>{0.02}, on<Convoy>(fleetModel));
-    auto const byTag = compose(RandomWalk<Clock>{0.02}, on<TaggedConvoy>(taggedModel));
+        blockwise(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<Third>, path<First>));
+    auto const selected = blockwise(RandomWalk<Clock>{0.02}, on<Convoy>(fleetModel));
+    auto const byTag = blockwise(RandomWalk<Clock>{0.02}, on<TaggedConvoy>(taggedModel));
     expectSamePrediction(
         Emrys::predict(methods::linearized(), sitePrior(), selected, 0.5),
         Emrys::predict(methods::linearized(), taggedSitePrior(), byTag, 0.5),
@@ -386,9 +388,9 @@ TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
 TEST(SelectedWrites, WritesThatDoNotPartitionAssert)
 {
     auto const overlapping =
-        compose(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[Eigen::seqN(0, 2)]));
+        blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[Eigen::seqN(0, 2)]));
     EXPECT_DEATH(std::ignore = Emrys::predict(methods::linearized(), fleetPrior(), overlapping, 0.5), "partitions");
-    auto const missing = compose(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, on<First>(path<Fleet>[0])));
+    auto const missing = blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, on<First>(path<Fleet>[0])));
     EXPECT_DEATH(std::ignore = Emrys::predict(methods::linearized(), fleetPrior(), missing, 0.5), "partitions");
 }
 
@@ -405,8 +407,8 @@ TEST(SelectedWrites, ABatchedFunctionWritesAList)
         Emrys::values(y) = (1.0 - 0.1 * dt) * x + 0.05 * x.cwiseProduct(x);
     });
     auto const list = path<Fleet>[std::array{2, 0}];
-    auto const byPoint = compose(partOf(shrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
-    auto const byBatch = compose(partOf(batchedShrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
+    auto const byPoint = blockwise(partOf(shrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
+    auto const byBatch = blockwise(partOf(batchedShrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
     expectSamePrediction(
         Emrys::predict(methods::unscented(), fleetPrior(), byBatch, 0.5),
         Emrys::predict(methods::unscented(), fleetPrior(), byPoint, 0.5),

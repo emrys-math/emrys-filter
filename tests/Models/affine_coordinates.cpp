@@ -21,7 +21,7 @@
 using Emrys::additiveNoise;
 using Emrys::affineIn;
 using Emrys::block;
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::Constant;
 using Emrys::GaussianParams;
@@ -70,12 +70,12 @@ productModels()
         return y;
     };
     return std::tuple{
-        compose(
+        blockwise(
             processModel(f, reads(path<Scale>, path<Value>), writes(path<Product>), affineIn(path<Value>)),
             Constant<Scale>{},
             Constant<Value>{}
         ),
-        compose(
+        blockwise(
             processModel(f, reads(path<Scale>, path<Value>), writes(path<Product>)),
             Constant<Scale>{},
             Constant<Value>{}
@@ -140,7 +140,7 @@ using Scaled = Composite<Position, Scale>;
 [[nodiscard]] auto
 scaledNoiseModel()
 {
-    return compose(
+    return blockwise(
         processModel(
             []<typename T>(auto const & in, auto const & out, auto const & x, double) {
                 auto y = zeros<T>(out);
@@ -189,7 +189,7 @@ TEST(AffineCoordinates, ASureInputIsNotFactored)
         block<Position>(out, y) = block<Position>(in, x) + block<Scale>(in, x)(0) * block<Noise>(in, x);
         return y;
     };
-    auto const withName = compose(
+    auto const withName = blockwise(
         processModel(
             f,
             reads(path<Position>, path<Scale>, path<Noise>),
@@ -198,7 +198,7 @@ TEST(AffineCoordinates, ASureInputIsNotFactored)
         ),
         Constant<Scale>{}
     );
-    auto const withoutName = compose(
+    auto const withoutName = blockwise(
         processModel(
             f,
             reads(path<Position>, path<Scale>, path<Noise>),
@@ -314,7 +314,7 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
         writes(path<Planar>, path<Velocity>, path<Heading>),
         affineIn(path<Planar>, path<Velocity>)
     );
-    auto const byParts = compose(
+    auto const byParts = blockwise(
         processModel(
             Emrys::writesJacobians([&calls](auto const & in, auto const &, auto const & x, double dt, auto & output) {
                 ++calls;
@@ -608,7 +608,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
     Eigen::Matrix2d const driftColumns{{dt, 0.1}, {0.0, dt}};
     int constantCalls = 0;
     int wholeCalls = 0;
-    auto const constant = Emrys::compose(
+    auto const constant = Emrys::blockwise(
         processModel(
             [&]<typename T>(auto const & in, auto const & out, auto const & x, double) {
                 ++constantCalls;
@@ -625,7 +625,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
         Constant<Lean>{},
         Constant<Drift>{}
     );
-    auto const whole = Emrys::compose(
+    auto const whole = Emrys::blockwise(
         processModel(
             [&]<typename T>(auto const & in, auto const & out, auto const & x, double) {
                 ++wholeCalls;
@@ -753,7 +753,7 @@ TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
 {
     constexpr double dt = 0.5;
     Eigen::Matrix2d const i2 = Eigen::Matrix2d::Identity();
-    auto const model = Emrys::compose(
+    auto const model = Emrys::blockwise(
         processModel(
             affineIn(on<Place>(i2), on<Drift>(Eigen::Matrix2d{dt * i2})),
             writes(path<Place>),
@@ -1128,7 +1128,7 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
 TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)
 {
     Asked asked;
-    auto const model = compose(
+    auto const model = blockwise(
         processModel(
             Emrys::writesJacobians([&asked](auto const & in, auto const &, auto const & x, double, auto & y) {
                 ++asked.calls;

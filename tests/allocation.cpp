@@ -151,7 +151,7 @@ TEST(Allocation, AnUpdateOfOneRepetitionAllocatesNothing)
         Eigen::VectorXd::LinSpaced(8, 0.0, 7.0),
         Eigen::MatrixXd::Identity(8, 8)
     };
-    auto const motion = compose(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Landmarks>{});
+    auto const motion = blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Landmarks>{});
     auto const sighting = [](Eigen::Index k) {
         return Emrys::measurementModel(
             []<typename T>(auto const & in, auto const & x) {
@@ -360,7 +360,7 @@ expectAttitudeStepsAllocateNothing()
     Eigen::Matrix<double, 7, 7> cov = Eigen::Matrix<double, 7, 7>::Identity();
     cov.topLeftCorner<3, 3>() *= 0.5;
     auto filter = KalmanFilter{
-        compose(attitudeWalk<A>(0.01), ConstantVelocity<Position, Velocity>{0.1}),
+        blockwise(attitudeWalk<A>(0.01), ConstantVelocity<Position, Velocity>{0.1}),
         GaussianParams<Body>{mean, cov}
     };
     auto window = GaussianHistory<Body>{Lag{5}};
@@ -464,7 +464,7 @@ expectIteratedAttitudeStepsAllocateNothing()
     Eigen::Matrix<double, 7, 7> cov = Eigen::Matrix<double, 7, 7>::Identity();
     cov.topLeftCorner<3, 3>() *= 0.5;
     auto filter = KalmanFilter{
-        compose(attitudeWalk<A>(0.01), ConstantVelocity<Position, Velocity>{0.1}),
+        blockwise(attitudeWalk<A>(0.01), ConstantVelocity<Position, Velocity>{0.1}),
         GaussianParams<Body>{mean, cov}
     };
     auto const method = Emrys::methods::iterated(Inner{}, {.tolerance = 0.0, .maxIterations = 4});

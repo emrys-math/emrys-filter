@@ -1,5 +1,5 @@
 // Selections of repetitions through compositions and placements (roadmap step 17zu, decisions.md
-// [composed-selections], [selected-reads]): compose() of measurement models and of process models whose
+// [composed-selections], [selected-reads]): blockwise() of measurement models and of process models whose
 // reads() select repetitions of a repeated block, and on<Path>() of such a model. As in
 // selected_reads.cpp, a state written with one tag per repetition, Composite<Position, Heading, First,
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,
@@ -25,7 +25,7 @@
 
 using Emrys::additiveNoise;
 using Emrys::block;
-using Emrys::compose;
+using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::continuousNoise;
 using Emrys::GaussianParams;
@@ -325,7 +325,7 @@ template <typename ToApproach, typename ToSettle>
 auto
 mapProcess(ToApproach const & toApproach, ToSettle const & toSettle)
 {
-    return compose(
+    return blockwise(
         approach(path<Landmarks>[toApproach]),
         RandomWalk<Heading>{0.01},
         settle(writes(path<Landmarks>), path<Landmarks>[toSettle])
@@ -336,7 +336,7 @@ mapProcess(ToApproach const & toApproach, ToSettle const & toSettle)
 auto
 taggedProcess()
 {
-    return compose(
+    return blockwise(
         approach(path<Third>, path<First>, path<Second>),
         RandomWalk<Heading>{0.01},
         settle(writes(path<First>, path<Second>, path<Third>), path<Third>, path<First>, path<Second>)
@@ -379,12 +379,12 @@ template <typename Method>
 void
 expectComposedSightingsAreTheirBlocks(Method const & method)
 {
-    auto const selected = compose(
+    auto const selected = blockwise(
         sightingAs<Near, NearSight>(on<Near>(path<Landmarks>[0])),
         sightingAs<Far, FarSight>(on<Far>(path<Landmarks>[2]))
     );
     auto const byTag =
-        compose(sightingAs<Near, NearSight>(on<Near>(path<First>)), sightingAs<Far, FarSight>(on<Far>(path<Third>)));
+        blockwise(sightingAs<Near, NearSight>(on<Near>(path<First>)), sightingAs<Far, FarSight>(on<Far>(path<Third>)));
     Eigen::Vector4d const observed{9.5, 0.0, 10.0, -1.3};
     expectSamePosterior(
         Emrys::update(mapPrior(), observe(method, selected, observed)),
@@ -399,7 +399,7 @@ expectComposedSightingsAreTheirBlocks(Method const & method)
 // sightings share once, then each sighting's landmark with its repetition.
 TEST(SelectedPlacement, ACompositionHoldsItsPartsSelections)
 {
-    auto const composed = compose(
+    auto const composed = blockwise(
         sightingAs<Near, NearSight>(on<Near>(path<Landmarks>[0])),
         sightingAs<Far, FarSight>(on<Far>(path<Landmarks>[2]))
     );
@@ -431,8 +431,8 @@ TEST(SelectedPlacement, ComposedSightingsAreTheirTaggedBlocks)
 // landmark at repetition 1 update as the range and the bearing to the block Second.
 TEST(SelectedPlacement, PartsShareOneRepetitionUnderOneName)
 {
-    auto const selected = compose(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1]));
-    auto const byTag = compose(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>)));
+    auto const selected = blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1]));
+    auto const byTag = blockwise(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>)));
     using ReadsPolicy = decltype(selected)::Policy<Emrys::internal::PolicyKind::reads>;
     static_assert(std::is_same_v<ReadsPolicy::InputSpace, Composite<Position, Landmark, Heading>>);
     Eigen::Vector2d const observed{7.0, 1.7};
@@ -453,7 +453,7 @@ TEST(SelectedPlacement, PartsShareOneRepetitionUnderOneName)
 // the state's count, and the parts update as the parts that read the tagged blocks.
 TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
 {
-    auto const byTag = compose(twoRanges(path<Second>, path<Third>), spreadOf(path<Second>, path<Third>));
+    auto const byTag = blockwise(twoRanges(path<Second>, path<Third>), spreadOf(path<Second>, path<Third>));
     Eigen::Vector3d const observed{7.0, 10.0, 17.0};
     auto const expected = Emrys::update(taggedPrior(), observe(methods::unscented(), byTag, observed));
     auto const lastTwo = std::array{1, 2};
@@ -462,7 +462,7 @@ TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
             mapPrior(),
             observe(
                 methods::unscented(),
-                compose(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[lastTwo])),
+                blockwise(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[lastTwo])),
                 observed
             )
         ),
@@ -474,7 +474,10 @@ TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
             mapPrior(),
             observe(
                 methods::unscented(),
-                compose(twoRanges(path<Landmarks>[lastTwo]), spreadOf(path<Landmarks>[Eigen::placeholders::lastN(2)])),
+                blockwise(
+                    twoRanges(path<Landmarks>[lastTwo]),
+                    spreadOf(path<Landmarks>[Eigen::placeholders::lastN(2)])
+                ),
                 observed
             )
         ),
@@ -514,9 +517,9 @@ TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
         siteMean()
     );
 
-    auto const composed = on<Survey>(compose(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1])));
+    auto const composed = on<Survey>(blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1])));
     auto const composedByTag =
-        on<TaggedSurvey>(compose(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>))));
+        on<TaggedSurvey>(blockwise(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>))));
     expectSamePosterior(
         Emrys::update(sitePrior(), observe(methods::unscented(), composed, observed)),
         Emrys::update(taggedSitePrior(), observe(methods::unscented(), composedByTag, observed)),
@@ -549,8 +552,8 @@ TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
 TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
 {
     auto const order = std::array{2, 0, 1};
-    auto const selected = compose(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(order, order)));
-    auto const byTag = compose(RandomWalk<Drift>{0.02}, on<TaggedSurvey>(taggedProcess()));
+    auto const selected = blockwise(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(order, order)));
+    auto const byTag = blockwise(RandomWalk<Drift>{0.02}, on<TaggedSurvey>(taggedProcess()));
     expectSamePrediction(
         Emrys::predict(methods::linearized(), sitePrior(), selected, 0.5),
         Emrys::predict(methods::linearized(), taggedSitePrior(), byTag, 0.5),
@@ -569,13 +572,13 @@ TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
 TEST(SelectedPlacement, PartsThatDisagreeAssert)
 {
     Eigen::Vector2d const observed{7.0, 1.7};
-    auto const integers = compose(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[2]));
+    auto const integers = blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[2]));
     EXPECT_DEATH(
         std::ignore = Emrys::update(mapPrior(), observe(methods::linearized(), integers, observed)),
         "select the same ones"
     );
     auto const lists =
-        compose(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[std::array{2, 1}]));
+        blockwise(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[std::array{2, 1}]));
     EXPECT_DEATH(
         std::ignore =
             Emrys::update(mapPrior(), observe(methods::linearized(), lists, Eigen::Vector3d{7.0, 10.0, 17.0})),
@@ -586,7 +589,7 @@ TEST(SelectedPlacement, PartsThatDisagreeAssert)
         "select the same ones"
     );
     auto const process =
-        compose(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(std::array{2, 0, 1}, std::array{0, 1, 2})));
+        blockwise(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(std::array{2, 0, 1}, std::array{0, 1, 2})));
     EXPECT_DEATH(
         std::ignore = Emrys::predict(methods::linearized(), sitePrior(), process, 0.5),
         "select the same ones"
@@ -597,7 +600,7 @@ TEST(SelectedPlacement, PartsThatDisagreeAssert)
 // beside a part that reads the whole block under the block's name is refused when it meets the state.
 TEST(SelectedPlacement, APartBesideOneThatReadsTheWholeBlockAsserts)
 {
-    auto const overlapping = compose(rangeTo(path<Landmarks>[1]), spreadOf(path<Landmarks>));
+    auto const overlapping = blockwise(rangeTo(path<Landmarks>[1]), spreadOf(path<Landmarks>));
     EXPECT_DEATH(
         std::ignore =
             Emrys::update(mapPrior(), observe(methods::linearized(), overlapping, Eigen::Vector2d{7.0, 17.0})),

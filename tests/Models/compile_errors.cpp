@@ -496,7 +496,7 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
 [[maybe_unused]] auto const predicted = Emrys::predict(
     methods::linearized(),
     makeInitial(),
-    Emrys::compose(
+    Emrys::blockwise(
         Emrys::Constant<Position>{},
         Emrys::processModel(
             []<typename T>(auto const & in, auto const &, auto const & x, auto) {
@@ -619,7 +619,7 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const predicted = Emrys::predict(
     methods::linearized(),
     makeInitial(),
-    Emrys::compose(
+    Emrys::blockwise(
         Emrys::Constant<Velocity>{},
         Emrys::processModel(
             []<typename T>(auto const & in, auto const &, auto const & x, auto) {
@@ -816,7 +816,7 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(COMPOSE_WHOLE_STATE_MODELS)  // static_assert: ResolvedReads.h: a model without reads() and writes() reads
-[[maybe_unused]] auto const composed = Emrys::compose(makeWholeFix(), makeFixModel());
+[[maybe_unused]] auto const composed = Emrys::blockwise(makeWholeFix(), makeFixModel());
 #endif
 
 #if defined(ON_EACH_SELECTED_WRITES)  // static_assert: Placement.h: the model's writes() select no repetitions
@@ -852,7 +852,7 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(COMPOSE_A_BLOCK_AND_A_SELECTION_OF_IT)  // static_assert: ProcessModel.h: two parts of a composition read a
-[[maybe_unused]] auto const composed = Emrys::compose(
+[[maybe_unused]] auto const composed = Emrys::blockwise(
     makeStepFromFixes<Offset>(Emrys::path<Fixes>),
     makeStepFromFixes<Position>(Emrys::path<Fixes>[Eigen::seqN(0, 2)])
 );
@@ -947,27 +947,27 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(COMPOSE_NOTHING)  // static_assert: ProcessModel.h: a composition needs a process model
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::Composition<>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::Blockwise<>);
 #endif
 
 #if defined(COMPOSE_WRITES_TWICE)  // static_assert: ProcessModel.h: two parts of a composition write the same block
-[[maybe_unused]] auto const model = Emrys::compose(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Position>{});
+[[maybe_unused]] auto const model = Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Position>{});
 #endif
 
 #if defined(COMPOSE_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a composition must have one scalar
 [[maybe_unused]] auto const model =
-    Emrys::compose(Emrys::RandomWalk<Position>{0.1}, Emrys::RandomWalk<Velocity, float>{0.1f});
+    Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::RandomWalk<Velocity, float>{0.1f});
 #endif
 
 #if defined(COMPOSE_NESTED_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a composition must have one
-[[maybe_unused]] auto const model = Emrys::compose(
-    Emrys::compose(Emrys::Constant<Position>{}, Emrys::RandomWalk<Velocity, float>{0.1f}),
+[[maybe_unused]] auto const model = Emrys::blockwise(
+    Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::RandomWalk<Velocity, float>{0.1f}),
     Emrys::RandomWalk<Speed>{0.1}
 );
 #endif
 
 #if defined(COMPOSITION_POLICY_MISSING)  // static_assert: ProcessModel.h: the composition was not given this policy
-[[maybe_unused]] auto const & noise = Emrys::compose(Emrys::Constant<Position>{}, Emrys::Constant<Velocity>{})
+[[maybe_unused]] auto const & noise = Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::Constant<Velocity>{})
                                           .policy<Emrys::internal::PolicyKind::continuousNoise>();
 #endif
 
@@ -1784,7 +1784,7 @@ struct Target : Emrys::Composite<Position, Velocity>
 {};
 
 #if defined(COMPOSE_SHARED_NAME)  // static_assert: ProcessModel.h: two parts of a composition read different blocks
-[[maybe_unused]] auto const model = Emrys::compose(
+[[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::RandomWalk<Emrys::TagPath<Ownship, Position>>{0.1},
     Emrys::RandomWalk<Emrys::TagPath<Target, Position>>{0.1}
 );
@@ -2050,7 +2050,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 [[maybe_unused]] auto const predicted = Emrys::predict(
     Emrys::methods::linearized(),
     makeFleetPrior(),
-    Emrys::compose(Emrys::RandomWalk<FleetPosition>{0.1}, Emrys::RandomWalk<Emrys::TagPath<Fleet, Velocity>>{0.1}),
+    Emrys::blockwise(Emrys::RandomWalk<FleetPosition>{0.1}, Emrys::RandomWalk<Emrys::TagPath<Fleet, Velocity>>{0.1}),
     1.0
 );
 #endif
@@ -2068,7 +2068,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 [[maybe_unused]] auto const predicted = Emrys::predict(
     Emrys::methods::linearized(),
     makeFleetPrior(),
-    Emrys::compose(
+    Emrys::blockwise(
         Emrys::OrnsteinUhlenbeck<FleetPosition>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
         Emrys::Constant<Emrys::TagPath<Fleet, Velocity>>{}
     ),
@@ -2080,7 +2080,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 [[maybe_unused]] auto const predicted = Emrys::predict(
     Emrys::methods::linearized(),
     makeFleetPrior(),
-    Emrys::compose(Emrys::Zero<FleetPosition>{1.0}, Emrys::Constant<Emrys::TagPath<Fleet, Velocity>>{}),
+    Emrys::blockwise(Emrys::Zero<FleetPosition>{1.0}, Emrys::Constant<Emrys::TagPath<Fleet, Velocity>>{}),
     1.0
 );
 #endif
@@ -2099,7 +2099,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #endif
 
 #if defined(COMPOSE_WRITES_ONE_NAME)  // static_assert: ProcessModel.h: two parts of a composition write blocks under
-[[maybe_unused]] auto const model = Emrys::compose(
+[[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::processModel(
         [](auto const &, auto const &, auto const & x, double) {
             return x.eval();
@@ -2117,15 +2117,15 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 );
 #endif
 
-#if defined(COMPOSE_MEASUREMENT_NO_WRITES)  // static_assert: Placement.h: compose() takes measurement models that
-[[maybe_unused]] auto const model = Emrys::compose(
+#if defined(COMPOSE_MEASUREMENT_NO_WRITES)  // static_assert: Placement.h: blockwise() takes measurement models that
+[[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::measurementModel(Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity()))),
     scalarOf<Range>()
 );
 #endif
 
-#if defined(COMPOSE_LIKELIHOOD_ALONE)  // static_assert: Placement.h: compose() takes measurement models with a
-[[maybe_unused]] auto const model = Emrys::compose(
+#if defined(COMPOSE_LIKELIHOOD_ALONE)  // static_assert: Placement.h: blockwise() takes measurement models with a
+[[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::measurementModel(
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Bearing>),
@@ -2137,13 +2137,13 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 );
 #endif
 
-#if defined(COMPOSE_OUTPUT_SPACE)  // static_assert: Placement.h: compose() takes measurement models whose output
+#if defined(COMPOSE_OUTPUT_SPACE)  // static_assert: Placement.h: blockwise() takes measurement models whose output
 [[maybe_unused]] auto const model =
-    Emrys::compose(scalarOf<Range>(Emrys::outputSpace(Emrys::Composite<Range>{})), scalarOf<Bearing>());
+    Emrys::blockwise(scalarOf<Range>(Emrys::outputSpace(Emrys::Composite<Range>{})), scalarOf<Bearing>());
 #endif
 
 #if defined(COMPOSE_SOME_LIKELIHOODS)  // static_assert: Placement.h: in a composition of measurement models, every
-[[maybe_unused]] auto const model = Emrys::compose(
+[[maybe_unused]] auto const model = Emrys::blockwise(
     scalarOf<Range>(Emrys::logLikelihood([](auto const &, auto const &, auto const &) {
         return 0.0;
     })),
@@ -2152,7 +2152,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #endif
 
 #if defined(COMPOSE_WHOLE_NOISE)  // static_assert: Placement.h: a part of a composition whose additiveNoise() covers
-[[maybe_unused]] auto const model = Emrys::compose(
+[[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::measurementModel(
         [](auto const & in, auto const &, auto const & x) {
             return Emrys::block<Position>(in, x).eval();
