@@ -1,7 +1,6 @@
 # Header map
 
-The headers live in `include/EmrysFilter/` in six layers. A header includes only its own layer
-and the ones before it, and CI checks that.
+The headers live in `include/EmrysFilter/` in six layers. A header includes only its own layer and the ones before it, and CI checks that.
 
 | Layer | Holds | Headers |
 |---|---|---|
@@ -12,6 +11,4 @@ and the ones before it, and CI checks that.
 | `Filters/` | The recursions | `Recursion.h` (the contract), `FilterUpkeep.h` (the upkeep a filter holds), `KalmanFilter.h`, `SqrtKalmanFilter.h`, `InfoFilter.h`, `SqrtInfoFilter.h`, `MixtureFilter.h`, `ImmFilter.h`, `AmmFilter.h`, `ParticleFilter.h`, `RbUpdate.h`, `RbParticleFilter.h`, `RbPointMassFilter.h`, `HiddenMarkovFilter.h` |
 | `Smoothers/` | Estimates of past states from later data | `Lag.h`, `GaussianHistory.h` (with `smoothStep()`), `HybridGaussianHistory.h`, `GaussianMixtureHistory.h`, `ParticleHistory.h`, `CategoricalHistory.h` |
 
-Include `<EmrysFilter/EmrysFilter.h>` for everything, a layer's umbrella header, such as
-`<EmrysFilter/Filters.h>`, or one header. [The reference](https://emrys-math.github.io/emrys-filter/)
-documents each header, and its module pages are the place to start reading a layer.
+Include `<EmrysFilter/EmrysFilter.h>` for everything, a layer's umbrella header, such as `<EmrysFilter/Filters.h>`, or one header. [The reference](https://emrys-math.github.io/emrys-filter/) documents each header, and its module pages are the place to start reading a layer.
