@@ -15,6 +15,8 @@
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
 
+#include "relative_difference.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -211,19 +213,24 @@ expectFloatGridFilterTracksDouble()
         ASSERT_TRUE(reference.update(makeRange<double>(60.0 + k)));
     }
     ASSERT_EQ(single.state().size(), reference.state().size());
+    double const bound = 4e-5;
     for (Eigen::Index c = 0; c < reference.state().size(); ++c)
     {
-        EXPECT_NEAR(single.state().logWeight(c), reference.state().logWeight(c), 2e-3) << c;
+        EXPECT_LE(EmrysTest::relativeDifference(single.state().logWeight(c), reference.state().logWeight(c)), bound)
+            << c;
         EXPECT_LE(
-            (single.state().conditional(c).mean().template cast<double>() - reference.state().conditional(c).mean())
-                .norm(),
-            2e-3 * (1.0 + reference.state().conditional(c).mean().norm())
+            EmrysTest::relativeDifference(
+                single.state().conditional(c).mean(),
+                reference.state().conditional(c).mean()
+            ),
+            bound
         ) << c;
         EXPECT_LE(
-            (single.state().conditional(c).covarianceLower().template cast<double>()
-             - reference.state().conditional(c).covarianceLower())
-                .norm(),
-            2e-3 * (1.0 + reference.state().conditional(c).covarianceLower().norm())
+            EmrysTest::relativeDifference(
+                single.state().conditional(c).covarianceLower(),
+                reference.state().conditional(c).covarianceLower()
+            ),
+            bound
         ) << c;
     }
 }
@@ -334,7 +341,9 @@ TEST(RbAxes, ARbParticleFilterRunsInFloatAndDouble)
 }
 
 // A point-mass filter over a grid of float, under each covariance form, takes four predictions and range
-// updates to the double filter's cell probabilities and Gaussians within float rounding.
+// updates to the double filter's cell log-weights and Gaussians within 4e-5 relative to their size
+// (relative_difference.h), where the worst seen is 3.5e-6, about 30 times float's epsilon over ranges near 60,
+// and a wrong cell update is of order one.
 TEST(RbAxes, ARbPointMassFilterOverAGridOfFloatTracksTheDoubleFilter)
 {
     expectFloatGridFilterTracksDouble<SharedCovariance>();

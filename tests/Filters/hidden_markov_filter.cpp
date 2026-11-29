@@ -13,6 +13,8 @@
 #include <EmrysFilter/Models/Simulation.h>
 #include <EmrysFilter/Spaces/Discrete.h>
 
+#include "relative_difference.h"
+
 #include <gtest/gtest.h>
 
 #include <unsupported/Eigen/MatrixFunctions>
@@ -363,9 +365,10 @@ TEST(HiddenMarkovFilter, AnImpossibleArrivalFailsThePredictionAndLeavesTheState)
     EXPECT_EQ(filter.logEvidence(), 0.0);
 }
 
-// A filter over float chains follows the double filter to float rounding through predictions and updates, and a
-// continuous-time chain's, over intervals, which is where the log weights underflow sooner and the normalization at
-// each update is what keeps them in range.
+// A filter over float chains follows the double filter through predictions and updates, and a continuous-time
+// chain's, over intervals, which is where the log weights underflow sooner and the normalization at each update is
+// what keeps them in range: the log-likelihoods, the probabilities, and the log-evidence agree to 4e-6 relative to
+// their size (relative_difference.h), where the worst seen is 3.7e-7, and a wrong step is of order one.
 TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
 {
     auto doubled = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
@@ -373,6 +376,7 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
     static_assert(std::is_same_v<decltype(floated)::Scalar, float>);
     auto const table = EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2f{{0.9F, 0.1F}, {0.2F, 0.8F}}};
     static_assert(std::is_same_v<decltype(table)::Scalar, float>);
+    double const bound = 4e-6;
     for (Eigen::Index const z : {0, 0, 1, 0, 1, 1, 0, 0, 0, 1})
     {
         doubled.predict();
@@ -381,14 +385,16 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
         auto const rounded = floated.update(table.observe(z));
         ASSERT_TRUE(exact && rounded);
         EXPECT_TRUE(rounded->accepted);
-        EXPECT_NEAR(rounded->logLikelihood(), exact->logLikelihood(), 1e-5);
+        EXPECT_LE(EmrysTest::relativeDifference(rounded->logLikelihood(), exact->logLikelihood()), bound);
     }
-    EXPECT_NEAR(
-        floated.state().toDensity().value().probability<Rain>(),
-        doubled.state().toDensity().value().probability<Rain>(),
-        1e-5
+    EXPECT_LE(
+        EmrysTest::relativeDifference(
+            floated.state().toDensity().value().probability<Rain>(),
+            doubled.state().toDensity().value().probability<Rain>()
+        ),
+        bound
     );
-    EXPECT_NEAR(floated.logEvidence(), doubled.logEvidence(), 1e-4);
+    EXPECT_LE(EmrysTest::relativeDifference(floated.logEvidence(), doubled.logEvidence()), bound);
 
     auto const rates = Eigen::Matrix2d{{-0.4, 0.4}, {1.1, -1.1}};
     auto continuous = HiddenMarkovFilter{ContinuousTimeMarkovChain<Weather>::create(rates).value()};
@@ -402,12 +408,14 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
     }
     ASSERT_TRUE(continuous.predict(0.5, ArrivalInterval<Weather>{Eigen::Array2d{0.5, 6.0}}));
     ASSERT_TRUE(continuousFloat.predict(0.5F, ArrivalInterval<Weather, float>{Eigen::Array2f{0.5F, 6.0F}}));
-    EXPECT_NEAR(
-        continuousFloat.state().toDensity().value().probability<Rain>(),
-        continuous.state().toDensity().value().probability<Rain>(),
-        1e-5
+    EXPECT_LE(
+        EmrysTest::relativeDifference(
+            continuousFloat.state().toDensity().value().probability<Rain>(),
+            continuous.state().toDensity().value().probability<Rain>()
+        ),
+        bound
     );
-    EXPECT_NEAR(continuousFloat.logEvidence(), continuous.logEvidence(), 1e-4);
+    EXPECT_LE(EmrysTest::relativeDifference(continuousFloat.logEvidence(), continuous.logEvidence()), bound);
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)

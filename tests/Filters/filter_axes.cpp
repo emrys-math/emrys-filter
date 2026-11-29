@@ -26,6 +26,7 @@
 #include <EmrysFilter/Spaces/Discrete.h>
 
 #include "Filters/form_filters.h"
+#include "relative_difference.h"
 
 #include <gtest/gtest.h>
 
@@ -170,23 +171,21 @@ secondMean()
     return Vector4<Scalar>{Scalar(1), Scalar(-1), Scalar(0.5), Scalar(1)};
 }
 
+// Whether a's mean and covariance are within  bound of b's, relative to their size (relative_difference.h).
 template <typename Scalar, typename Other>
 void
-expectSameMoments(GaussianParams<State, Scalar> const & a, GaussianParams<State, Other> const & b, double tolerance)
+expectSameMoments(GaussianParams<State, Scalar> const & a, GaussianParams<State, Other> const & b, double bound)
 {
-    EXPECT_LT((a.mean().template cast<double>() - b.mean().template cast<double>()).norm(), tolerance);
-    EXPECT_LT(
-        (a.covarianceLower().template cast<double>() - b.covarianceLower().template cast<double>()).norm(),
-        tolerance
-    );
+    EXPECT_LE(EmrysTest::relativeDifference(a.mean(), b.mean()), bound);
+    EXPECT_LE(EmrysTest::relativeDifference(a.covarianceLower(), b.covarianceLower()), bound);
 }
 
 }  // namespace
 
 // The information and square-root information filters in float follow the covariance form in double through ten
-// predictions and updates: the means, the covariances formed from the information, the log-likelihoods, and the
-// information form's own accumulations agree to the rounding of float, which the inversions and the sums of precisions
-// of the information form make larger than the covariance form's.
+// predictions and updates: the means, the covariances formed from the information, and the log-likelihoods agree to
+// 3e-6 relative to their size (relative_difference.h), where the worst seen is 3.1e-7, about three times float's
+// epsilon, and a wrong step of either form is of order one.
 TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
 {
     auto reference = KalmanFilter{makeModel<double>(), makeGaussian<double>(firstMean<double>())};
@@ -195,6 +194,7 @@ TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
         Emrys::SqrtInfoFilter{makeModel<float>(), toSqrtInfo(makeGaussian<float>(firstMean<float>())).value()};
     static_assert(std::is_same_v<decltype(info)::Scalar, float>);
     static_assert(std::is_same_v<decltype(rootInfo)::Scalar, float>);
+    double const infoBound = 3e-6;
     for (int k = 1; k <= 10; ++k)
     {
         reference.predict(1.0);
@@ -205,15 +205,16 @@ TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
         auto const fromRoot = rootInfo.update(makeFix<float>(observedAt<float>(k)));
         ASSERT_TRUE(expected && fromInfo && fromRoot);
         EXPECT_TRUE(fromInfo->accepted && fromRoot->accepted);
-        EXPECT_NEAR(fromInfo->logLikelihood(), expected->logLikelihood(), 2e-3) << k;
-        EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), 2e-3) << k;
-        expectSameMoments(toGaussian(info.state()).value(), reference.state(), 2e-3);
-        expectSameMoments(toGaussian(rootInfo.state()).value(), reference.state(), 2e-3);
+        EXPECT_LE(EmrysTest::relativeDifference(fromInfo->logLikelihood(), expected->logLikelihood()), infoBound) << k;
+        EXPECT_LE(EmrysTest::relativeDifference(fromRoot->logLikelihood(), expected->logLikelihood()), infoBound) << k;
+        expectSameMoments(toGaussian(info.state()).value(), reference.state(), infoBound);
+        expectSameMoments(toGaussian(rootInfo.state()).value(), reference.state(), infoBound);
     }
 }
 
 // A Gaussian mixture filter in float follows the double one through a prediction and an update under Collapse, under
-// Keep with mixture noise, and under a Gate: the components, weights, and log-likelihood agree to float rounding.
+// Keep with mixture noise, and under a Gate: the components, log-weights, and log-likelihood agree to 4e-6 relative to
+// their size, where the worst seen is 4.1e-7, and a wrong reweighting or reduction is of order one.
 TEST(FilterAxes, AGaussianMixtureFilterTracksTheDoubleFilterInFloat)
 {
     auto const run = []<typename Scalar>(Scalar, auto const & policy) {
@@ -234,16 +235,17 @@ TEST(FilterAxes, AGaussianMixtureFilterTracksTheDoubleFilterInFloat)
         EXPECT_TRUE(updated && updated->accepted);
         return std::pair{filter.state(), updated->logLikelihood()};
     };
+    double const mixtureBound = 4e-6;
     auto const expectSameMixtures = [&](auto const & policy) {
         auto const [exact, exactEvidence] = run(0.0, policy);
         auto const [rounded, roundedEvidence] = run(0.0F, policy);
         ASSERT_EQ(rounded.size(), exact.size());
         for (Eigen::Index i = 0; i < exact.size(); ++i)
         {
-            EXPECT_NEAR(rounded[i].logWeight, exact[i].logWeight, 1e-4) << i;
-            expectSameMoments(rounded[i].component, exact[i].component, 1e-4);
+            EXPECT_LE(EmrysTest::relativeDifference(rounded[i].logWeight, exact[i].logWeight), mixtureBound) << i;
+            expectSameMoments(rounded[i].component, exact[i].component, mixtureBound);
         }
-        EXPECT_NEAR(roundedEvidence, exactEvidence, 1e-4);
+        EXPECT_LE(EmrysTest::relativeDifference(roundedEvidence, exactEvidence), mixtureBound);
     };
     expectSameMixtures(reductions::collapse());
     expectSameMixtures(reductions::keep());
@@ -549,19 +551,22 @@ makePaceRoots()
     };
 }
 
-// Whether two IMM or AMM states agree in their mode probabilities and each mode's moments.
+// Whether two IMM or AMM states agree in their mode probabilities and each mode's moments, within  bound relative
+// to their size.
 template <typename A, typename B>
 void
-expectSameHybrids(A const & a, B const & b, double tolerance)
+expectSameHybrids(A const & a, B const & b, double bound)
 {
     for (Eigen::Index m = 0; m < 2; ++m)
     {
-        EXPECT_NEAR(
-            double(a.modes().toDensity().value().probability(m)),
-            double(b.modes().toDensity().value().probability(m)),
-            tolerance
+        EXPECT_LE(
+            EmrysTest::relativeDifference(
+                a.modes().toDensity().value().probability(m),
+                b.modes().toDensity().value().probability(m)
+            ),
+            bound
         );
-        expectSameMoments(toGaussian(a.conditional(m)).value(), toGaussian(b.conditional(m)).value(), tolerance);
+        expectSameMoments(toGaussian(a.conditional(m)).value(), toGaussian(b.conditional(m)).value(), bound);
     }
 }
 
@@ -569,7 +574,9 @@ expectSameHybrids(A const & a, B const & b, double tolerance)
 
 // An IMM filter and an AMM filter in float follow the double ones through eight predictions and updates, in the
 // covariance form and in the square-root form, and the square-root form follows the covariance form in double to
-// rounding: the mode probabilities, the modes' moments, and the log-likelihoods agree.
+// rounding: the mode probabilities, the modes' moments, and the log-likelihoods agree, in float to 5e-6 relative to
+// their size, where the worst seen is 4.5e-7 and a wrong mixing or mode update is of order one, and in the square-root
+// form to 1e-10.
 TEST(FilterAxes, ImmAndAmmFiltersTrackTheDoubleFiltersInFloatAndInRootForm)
 {
     auto const chain = [](auto scalar) {
@@ -589,6 +596,7 @@ TEST(FilterAxes, ImmAndAmmFiltersTrackTheDoubleFiltersInFloatAndInRootForm)
                   std::remove_cvref_t<decltype(roundedRoots.state().conditional(0))>,
                   SqrtGaussianParams<State, float>>);
 
+    double const immBound = 5e-6;
     for (int k = 1; k <= 8; ++k)
     {
         exact.predict(1.0);
@@ -611,17 +619,27 @@ TEST(FilterAxes, ImmAndAmmFiltersTrackTheDoubleFiltersInFloatAndInRootForm)
         auto const autonomousFromFloatRoots = autonomousRoundedRoots.update(floatFix);
         ASSERT_TRUE(expected && fromFloat && fromRoots && fromFloatRoots);
         ASSERT_TRUE(autonomousExpected && autonomousFromFloat && autonomousFromRoots && autonomousFromFloatRoots);
-        EXPECT_NEAR(fromFloat->logLikelihood(), expected->logLikelihood(), 1e-3) << k;
+        EXPECT_LE(EmrysTest::relativeDifference(fromFloat->logLikelihood(), expected->logLikelihood()), immBound) << k;
         EXPECT_NEAR(fromRoots->logLikelihood(), expected->logLikelihood(), 1e-10) << k;
-        EXPECT_NEAR(fromFloatRoots->logLikelihood(), expected->logLikelihood(), 1e-3) << k;
-        EXPECT_NEAR(autonomousFromFloat->logLikelihood(), autonomousExpected->logLikelihood(), 1e-3) << k;
+        EXPECT_LE(EmrysTest::relativeDifference(fromFloatRoots->logLikelihood(), expected->logLikelihood()), immBound)
+            << k;
+        EXPECT_LE(
+            EmrysTest::relativeDifference(autonomousFromFloat->logLikelihood(), autonomousExpected->logLikelihood()),
+            immBound
+        ) << k;
         EXPECT_NEAR(autonomousFromRoots->logLikelihood(), autonomousExpected->logLikelihood(), 1e-10) << k;
-        EXPECT_NEAR(autonomousFromFloatRoots->logLikelihood(), autonomousExpected->logLikelihood(), 1e-3) << k;
-        expectSameHybrids(rounded.state(), exact.state(), 1e-3);
+        EXPECT_LE(
+            EmrysTest::relativeDifference(
+                autonomousFromFloatRoots->logLikelihood(),
+                autonomousExpected->logLikelihood()
+            ),
+            immBound
+        ) << k;
+        expectSameHybrids(rounded.state(), exact.state(), immBound);
         expectSameHybrids(roots.state(), exact.state(), 1e-10);
-        expectSameHybrids(roundedRoots.state(), exact.state(), 1e-3);
-        expectSameHybrids(autonomousFloat.state(), autonomous.state(), 1e-3);
+        expectSameHybrids(roundedRoots.state(), exact.state(), immBound);
+        expectSameHybrids(autonomousFloat.state(), autonomous.state(), immBound);
         expectSameHybrids(autonomousRoots.state(), autonomous.state(), 1e-10);
-        expectSameHybrids(autonomousRoundedRoots.state(), autonomous.state(), 1e-3);
+        expectSameHybrids(autonomousRoundedRoots.state(), autonomous.state(), immBound);
     }
 }
