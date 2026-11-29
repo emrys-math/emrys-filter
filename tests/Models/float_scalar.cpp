@@ -77,7 +77,8 @@ struct Sighting : Named<Umbrella, NoUmbrella>
 
 // A bound in float, from no information, is singular after one step and one fix of the position, which leaves
 // rounding of float where the velocity's information is, and has an inverse after a second, as the double bound
-// does, whose covariance the float one equals to float rounding.
+// does, whose covariance the float one equals to float rounding: 3e-5 relative to the double covariance's norm,
+// where the worst seen is 2.6e-6, about 20 times float's epsilon, and a wrong information step is of order one.
 TEST(FloatScalar, ACramerRaoBoundTellsRoundingFromInformation)
 {
     using Matrix4f = Eigen::Matrix4f;
@@ -104,7 +105,7 @@ TEST(FloatScalar, ACramerRaoBoundTellsRoundingFromInformation)
     }
     auto const expected = exact.covariance();
     ASSERT_TRUE(expected.has_value());
-    EXPECT_LT((covariance->cast<double>() - *expected).norm() / expected->norm(), 1e-4);
+    EXPECT_LT((covariance->cast<double>() - *expected).norm() / expected->norm(), 3e-5);
 }
 
 // A table of float probabilities takes rows whose sums are one to float's precision, and gives the logarithms of

@@ -253,6 +253,11 @@ the decision, and history belongs in the commit message. An open question goes i
   `TEST` has a plain comment before it saying what it verifies and, where the name does not say,
   where the expected values come from (a hand computation, a closed form, a plain-Eigen
   reference) or why the tolerance is what it is.
+- A test that compares a run in a lower precision with the same run in a higher one, such as float
+  against double, bounds each difference relative to the size of the quantity compared (its
+  magnitude, or a matrix's norm), never by an absolute constant, at about ten times the worst
+  difference seen. Its comment states the worst seen and how far the bound sits below a real
+  failure, usually of order one, as `benchmarks/ranging/agreement.cpp` does.
 - A new test file goes in `tests/CMakeLists.txt`, under the directory that mirrors the header's.
 - A static_assert with a message and a deleted function are claimed compile errors, and each gets
   a case in its layer's `tests/<Layer>/compile_errors.cpp`: an `#if defined(CASE)` block whose
