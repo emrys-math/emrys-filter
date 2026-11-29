@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory_resource>
 #include <utility>
 #include <vector>
 
@@ -530,6 +531,143 @@ TEST(MixtureSmoothing, FixedLagMatchesFixedIntervalOverTheWindow)
         }
         ++expected;
     }
+}
+
+namespace
+{
+
+// Runs \a filter over \a steps fixes under Collapse, recording each prediction in \a history.
+template <typename Filter, typename History>
+void
+runMixture(Filter & filter, History & history, int steps)
+{
+    for (int k = 1; k <= steps; ++k)
+    {
+        history.push(filter.predictJoint(timeStep));
+        EXPECT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse()));
+    }
+}
+
+// Expects each step of \a a to have the smoothed mixture of the same step of \a b, bit for bit.
+template <typename A, typename B>
+void
+expectSameSmoothedMixtures(A const & a, B const & b)
+{
+    ASSERT_EQ(a.size(), b.size());
+    auto other = b.begin();
+    for (auto const & step : a)
+    {
+        ASSERT_EQ(step.smoothed.size(), other->smoothed.size());
+        for (Eigen::Index n = 0; n < step.smoothed.size(); ++n)
+        {
+            EXPECT_EQ(step.smoothed[n].logWeight, other->smoothed[n].logWeight);
+            EXPECT_EQ(step.smoothed[n].component.mean(), other->smoothed[n].component.mean());
+            EXPECT_EQ(step.smoothed[n].component.covarianceLower(), other->smoothed[n].component.covarianceLower());
+        }
+        ++other;
+    }
+}
+
+}  // namespace
+
+// smooth() takes a latest mixture on an allocator other than the history's: a history over the
+// default allocator smoothed to a pmr filter's state, and a pmr history smoothed to a default
+// filter's, give the smoothed mixtures of the same history smoothed to its own filter's state.
+TEST(MixtureSmoothing, SmoothsToALatestMixtureOnAnotherAllocator)
+{
+    using Pmr = std::pmr::polymorphic_allocator<>;
+    constexpr int steps = 5;
+    auto resource = std::pmr::monotonic_buffer_resource{};
+    auto const allocator = Pmr{&resource};
+
+    auto plain = GaussianMixtureFilter{makeModel(), makePrior()};
+    auto plainHistory = GaussianMixtureHistory<State>{};
+    runMixture(plain, plainHistory, steps);
+    auto pooledPrior = GaussianMixtureParams<State, double, Pmr>{State{}, allocator};
+    pooledPrior.add(std::log(0.6), Vector4{0.0, 0.0, 1.0, 0.5}, initialCov());
+    pooledPrior.add(std::log(0.4), Vector4{3.0, -2.0, 0.5, 1.0}, initialCov());
+    auto pooled = GaussianMixtureFilter{makeModel(), std::move(pooledPrior)};
+    auto pooledHistory = GaussianMixtureHistory<State, double, Pmr>{allocator};
+    runMixture(pooled, pooledHistory, steps);
+
+    auto reference = plainHistory;
+    reference.smooth(plain.state());
+    plainHistory.smooth(pooled.state());
+    expectSameSmoothedMixtures(plainHistory, reference);
+    pooledHistory.smooth(plain.state());
+    expectSameSmoothedMixtures(pooledHistory, reference);
+    for (auto const & step : pooledHistory)
+    {
+        EXPECT_EQ(step.smoothed.get_allocator(), allocator);
+    }
+}
+
+// A window of one step, Lag{1}, holds the newest step, and smoothed after each update its smoothed
+// mixture is the fixed-interval pass's last. Before smooth() a step's smoothed mixture is its filtered
+// one, also in the node a full window refilled after an earlier smooth().
+TEST(MixtureSmoothing, WindowOfOneStepHoldsTheNewestStep)
+{
+    constexpr int steps = 6;
+    auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
+    auto all = GaussianMixtureHistory<State>{};
+    auto single = GaussianMixtureHistory<State>{Lag{1}};
+    auto empty = GaussianMixtureHistory<State>{Lag{1}};
+    for (int k = 1; k <= steps; ++k)
+    {
+        auto joint = filter.predictJoint(timeStep);
+        all.push(joint);
+        single.push(std::move(joint));
+        ASSERT_EQ(single.size(), 1);
+        auto const & step = single.back();
+        ASSERT_EQ(step.smoothed.size(), Eigen::Index(step.joint.joints.size()));
+        for (Eigen::Index n = 0; n < step.smoothed.size(); ++n)
+        {
+            EXPECT_EQ(step.smoothed[n].component.mean(), step.joint.joints[std::size_t(n)].filtered.mean());
+            EXPECT_EQ(step.smoothed[n].logWeight, step.joint.logWeights[std::size_t(n)]);
+        }
+        EXPECT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse()));
+        single.smooth(filter.state());
+    }
+    all.smooth(filter.state());
+    ASSERT_EQ(all.size(), steps);
+    auto const & want = all.back();
+    ASSERT_EQ(single.back().smoothed.size(), want.smoothed.size());
+    for (Eigen::Index n = 0; n < want.smoothed.size(); ++n)
+    {
+        EXPECT_EQ(single.back().smoothed[n].logWeight, want.smoothed[n].logWeight);
+        EXPECT_EQ(single.back().smoothed[n].component.mean(), want.smoothed[n].component.mean());
+    }
+    empty.smooth(filter.state());
+    EXPECT_TRUE(empty.empty());
+}
+
+// A history over the default allocator copies, moves, and assigns: a copy and its source smooth to the same
+// mixtures, a moved-from copy's steps arrive in the new history, and an assignment takes the steps and the lag.
+TEST(MixtureSmoothing, DefaultAllocatedHistoryCopiesMovesAndAssigns)
+{
+    auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
+    auto history = GaussianMixtureHistory<State>{Lag{3}};
+    runMixture(filter, history, 5);
+    history.smooth(filter.state());
+
+    auto const copy = history;
+    expectSameSmoothedMixtures(copy, history);
+    EXPECT_EQ(copy.lag(), history.lag());
+    auto source = copy;
+    auto const moved = GaussianMixtureHistory<State>{std::move(source)};
+    expectSameSmoothedMixtures(moved, history);
+    EXPECT_EQ(moved.lag(), history.lag());
+
+    auto assigned = GaussianMixtureHistory<State>{Lag{5}};
+    assigned = history;
+    expectSameSmoothedMixtures(assigned, history);
+    EXPECT_EQ(assigned.lag(), history.lag());
+    auto movedFrom = history;
+    assigned = GaussianMixtureHistory<State>{Lag{2}};
+    EXPECT_TRUE(assigned.empty());
+    assigned = std::move(movedFrom);
+    expectSameSmoothedMixtures(assigned, history);
+    EXPECT_EQ(assigned.lag(), history.lag());
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)

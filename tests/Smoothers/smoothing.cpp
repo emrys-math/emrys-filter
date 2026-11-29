@@ -1954,6 +1954,113 @@ TEST(Smoothing, ParticleHistoryTracesThroughResamplesToAnotherCount)
     EXPECT_TRUE((history.back().smoothed.logWeights() == set.logWeights()).all());
 }
 
+namespace
+{
+
+// Expects each step of \a a to have the smoothed modes and conditionals of the same step of \a b, bit for bit.
+template <typename A, typename B>
+void
+expectSameSmoothedHybrids(A const & a, B const & b)
+{
+    ASSERT_EQ(a.size(), b.size());
+    auto other = b.begin();
+    for (auto const & step : a)
+    {
+        EXPECT_TRUE((step.smoothed.modes().logWeights() == other->smoothed.modes().logWeights()).all());
+        for (Eigen::Index j = 0; j < step.smoothed.size(); ++j)
+        {
+            EXPECT_EQ(step.smoothed.conditional(j).mean(), other->smoothed.conditional(j).mean());
+            EXPECT_EQ(step.smoothed.conditional(j).covarianceLower(), other->smoothed.conditional(j).covarianceLower());
+        }
+        ++other;
+    }
+}
+
+}  // namespace
+
+// smooth() takes a latest state on an allocator other than the history's: a history over the default
+// allocator smoothed to a pmr filter's state, and a pmr history smoothed to a default filter's, give the
+// smoothed states of the same history smoothed to its own filter's state.
+TEST(Smoothing, HybridSmoothsToALatestStateOnAnotherAllocator)
+{
+    using Pmr = std::pmr::polymorphic_allocator<>;
+    auto resource = std::pmr::monotonic_buffer_resource{};
+    auto const allocator = Pmr{&resource};
+    auto plain = makeImm();
+    auto plainHistory = HybridGaussianHistory<State, Maneuver>{};
+    runImm(plain, plainHistory);
+    auto pooled = ImmFilter{
+        chain,
+        makeMotion(),
+        HybridParams{
+            CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.7, 0.3}),
+            makeInitial(),
+            allocator
+        }
+    };
+    auto pooledHistory = HybridGaussianHistory<State, Maneuver, double, Pmr>{allocator};
+    runImm(pooled, pooledHistory);
+
+    auto reference = plainHistory;
+    reference.smooth(plain.state());
+    plainHistory.smooth(pooled.state());
+    expectSameSmoothedHybrids(plainHistory, reference);
+    pooledHistory.smooth(plain.state());
+    expectSameSmoothedHybrids(pooledHistory, reference);
+}
+
+// A window of one step, Lag{1}, holds the newest step, and smoothed after each update its smoothed state is
+// the fixed-interval pass's last. Before smooth() a step's smoothed state is its filtered one, also in the
+// node a full window refilled after an earlier smooth(). A history over the default allocator copies,
+// moves, and assigns, an assignment taking the steps and the lag; and smooth() of an empty one does nothing.
+TEST(Smoothing, HybridWindowOfOneStepAndDefaultAllocatedCopies)
+{
+    auto filter = makeImm();
+    auto all = HybridGaussianHistory<State, Maneuver>{};
+    auto single = HybridGaussianHistory<State, Maneuver>{Lag{1}};
+    EXPECT_TRUE(filter.update(makeFix(fixAt(0))));
+    for (int k = 1; k <= stepCount; ++k)
+    {
+        auto const joint = filter.predictJoint(timeStep);
+        all.push(joint);
+        single.push(joint);
+        ASSERT_EQ(single.size(), 1);
+        auto const & step = single.back();
+        EXPECT_TRUE((step.smoothed.modes().logWeights() == step.joint.modes.logWeights()).all());
+        for (Eigen::Index j = 0; j < step.smoothed.size(); ++j)
+        {
+            EXPECT_EQ(step.smoothed.conditional(j).mean(), step.joint.joints[std::size_t(j)].filtered.mean());
+        }
+        EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
+        single.smooth(filter.state());
+    }
+    all.smooth(filter.state());
+    auto const & want = all.back().smoothed;
+    EXPECT_TRUE((single.back().smoothed.modes().logWeights() == want.modes().logWeights()).all());
+    for (Eigen::Index j = 0; j < want.size(); ++j)
+    {
+        EXPECT_EQ(single.back().smoothed.conditional(j).mean(), want.conditional(j).mean());
+    }
+
+    auto const copy = all;
+    expectSameSmoothedHybrids(copy, all);
+    auto source = copy;
+    auto const moved = HybridGaussianHistory<State, Maneuver>{std::move(source)};
+    expectSameSmoothedHybrids(moved, all);
+    auto assigned = HybridGaussianHistory<State, Maneuver>{Lag{2}};
+    assigned = single;
+    expectSameSmoothedHybrids(assigned, single);
+    EXPECT_EQ(assigned.lag(), 1);
+    auto movedFrom = all;
+    assigned = std::move(movedFrom);
+    expectSameSmoothedHybrids(assigned, all);
+    EXPECT_FALSE(assigned.lag());
+
+    auto empty = HybridGaussianHistory<State, Maneuver>{Lag{1}};
+    empty.smooth(filter.state());
+    EXPECT_TRUE(empty.empty());
+}
+
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
 // predictJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
 // and Viterbi over them match enumeration of the chain's value at each of the ten epochs (the
