@@ -510,4 +510,53 @@ TEST(AssertOverride, NegativeAlternativeWeightFailsAndTheUpdateReturns)
     EXPECT_EQ(iterated.error(), Emrys::WeightError::NonFinite);
 }
 
+struct FlipSteady
+{};
+
+struct FlipManeuvering
+{};
+
+struct Flip : Emrys::Named<FlipSteady, FlipManeuvering>
+{};
+
+// A hybrid particle whose position is NaN has a NaN log-density under every mode, so its mode weights cannot
+// be updated by the draw: the assertion that the drawn mode has a density fires, once for that particle,
+// and where it returns the prediction still finishes, with the number of particles and their weights as
+// they were ([value-preconditions]).
+TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertionAndPredictReturns)
+{
+    using State = Emrys::Composite<Position, Velocity>;
+    using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
+    auto const joint = Emrys::GaussianParams<State>{State{}, Eigen::Vector2d{0.0, 1.0}, Eigen::Matrix2d::Identity()};
+    auto rng = std::mt19937_64{1};
+    auto const drawn = Emrys::drawParticleGaussian<Position, Emrys::PerPointCovariance>(joint, 4, rng);
+    auto hybrids = std::vector<Emrys::HybridGaussianParams<Rest, Flip>>{};
+    for (Eigen::Index i = 0; i < drawn.size(); ++i)
+    {
+        hybrids.emplace_back(
+            Emrys::CategoricalParams<Flip>::fromWeights(Flip{}, Eigen::Vector2d{0.5, 0.5}),
+            drawn.conditional(i)
+        );
+    }
+    Eigen::MatrixXd states = drawn.particles().states();
+    states(0, 2) = std::numeric_limits<double>::quiet_NaN();
+    using HybridState = Emrys::ParticleGaussianParams<
+        State,
+        Position,
+        Emrys::PerPointCovariance,
+        double,
+        Emrys::DefaultAllocator,
+        Emrys::HybridGaussian<Rest, Flip>>;
+    auto filter = Emrys::RbParticleFilter{
+        Emrys::ContinuousTimeMarkovChain<Flip>::persistent(0.1),
+        Emrys::ConstantVelocity<Position, Velocity>{0.1},
+        HybridState{State{}, Emrys::ParticleSet<Position>{Position{}, states, drawn.particles().logWeights()}, hybrids}
+    };
+    AssertOverride::failures = 0;
+    std::ignore = filter.predict(rng, 1.0);
+    EXPECT_EQ(AssertOverride::failures, 1);
+    EXPECT_EQ(filter.state().size(), 4);
+    EXPECT_TRUE(filter.state().particles().logWeights().isApprox(drawn.particles().logWeights()));
+}
+
 }  // namespace

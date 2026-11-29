@@ -894,3 +894,36 @@ TEST(UpdateFailure, APointMassFilterReturnsNonFiniteForALikelihoodThatIsNanOrInf
     checkWhole(Emrys::PointMassFilter{whole});
     checkWhole(Emrys::PointMassFilter{whole, PerPointCovariance{}});
 }
+
+// With a covariance per particle, a policy of the user's and the result of the caller's go through the
+// check of the prior weights that SharedCovariance's update goes through: weights that are all zero return
+// ZeroSum and a NaN weight NonFinite, before any particle is conditioned, with the weights as they were.
+TEST(UpdateFailure, APerPointRbParticleFilterReturnsTheErrorOfPriorWeightsThatCannotBeNormalized)
+{
+    auto rng = std::mt19937_64{3};
+    auto const drawn = drawParticleGaussian<Position, PerPointCovariance>(makeUncertain(), 2, rng);
+    using RbState = std::remove_cvref_t<decltype(drawn)>;
+    auto const fix = makeVelocityFix(methods::linearized(), 1.0);
+    auto const cases = std::vector<std::pair<Eigen::Array2d, Emrys::WeightError>>{
+        {Eigen::Array2d{-infinite, -infinite}, Emrys::WeightError::ZeroSum},
+        {Eigen::Array2d{0.0, notANumber}, Emrys::WeightError::NonFinite}
+    };
+    for (auto const & [logWeights, error] : cases)
+    {
+        auto const particles =
+            typename RbState::ParticlesType{Position{}, Eigen::Matrix2d{{0.0, 1.0}, {0.0, 1.0}}, logWeights};
+        auto filter =
+            RbParticleFilter{makeModel(), RbState{State{}, particles, drawn.conditional(0), PerPointCovariance{}}};
+        auto result = typename decltype(filter)::UpdateType{};
+        auto const collapsed = filter.update(fix, Emrys::reductions::collapse());
+        auto const into = filter.update(fix, Emrys::reductions::collapse(), result);
+        auto const policy = filter.update(Emrys::execution::sequential, fix, Emrys::reductions::select(), result);
+        ASSERT_FALSE(collapsed);
+        ASSERT_FALSE(into);
+        ASSERT_FALSE(policy);
+        EXPECT_EQ(collapsed.error(), error);
+        EXPECT_EQ(into.error(), error);
+        EXPECT_EQ(policy.error(), error);
+        EXPECT_EQ(filter.state().logWeight(0), logWeights(0));
+    }
+}

@@ -1,0 +1,577 @@
+// The predictions of the Rao-Blackwellized filters that no other test runs ([rao-blackwellized-core],
+// [rb-particle-filter], [imm], [fixed-step-models]). With an uncertain input, such as an accelerometer's
+// reading, RbParticleFilter's collapsed moments match the Kalman prediction under both covariance forms
+// and under a switching model whose modes share one model, and RbPointMassFilter's cells match a Kalman
+// filter or an IMM filter per cell given the same input. A switching model of fixed-step models predicts
+// Steps{n} as n steps one at a time and stops at the first that fails. A hybrid particle whose mode
+// weights cannot be normalized fails the prediction with the error and leaves the state as it was; a mode
+// the chain cannot reach is predicted from its own Gaussian, as under the identity chain. Headers under
+// test: Filters/RbParticleFilter.h, Filters/RbPointMassFilter.h, Filters/RbUpdate.h.
+
+#include <EmrysFilter/Distributions/Categorical.h>
+#include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
+#include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/GridGaussian.h>
+#include <EmrysFilter/Distributions/Hybrid.h>
+#include <EmrysFilter/Distributions/ParticleGaussian.h>
+#include <EmrysFilter/Filters/ImmFilter.h>
+#include <EmrysFilter/Filters/KalmanFilter.h>
+#include <EmrysFilter/Filters/RbParticleFilter.h>
+#include <EmrysFilter/Filters/RbPointMassFilter.h>
+#include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Models/SwitchingModel.h>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <random>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+using Emrys::Composite;
+using Emrys::ConstantVelocity;
+using Emrys::ContinuousTimeMarkovChain;
+using Emrys::drawParticleGaussian;
+using Emrys::GaussianParams;
+using Emrys::KalmanFilter;
+using Emrys::Linear;
+using Emrys::ParticleGaussianParams;
+using Emrys::PerPointCovariance;
+using Emrys::RbParticleFilter;
+using Emrys::RbPointMassFilter;
+using Emrys::SharedCovariance;
+using Emrys::Steps;
+
+namespace methods = Emrys::methods;
+
+namespace
+{
+
+struct Position : Linear<2>
+{};
+
+struct Velocity : Linear<2>
+{};
+
+// The specific force an accelerometer reads, an uncertain input of the call.
+struct SpecificForce : Linear<2>
+{};
+
+struct Steady
+{};
+
+struct Maneuvering
+{};
+
+struct Mode : Emrys::Named<Steady, Maneuvering>
+{};
+
+using State = Composite<Position, Velocity>;
+using Rest = ParticleGaussianParams<State, Position>::RestSpace;
+using Vector4 = Eigen::Matrix<double, 4, 1>;
+using Matrix4 = Eigen::Matrix<double, 4, 4>;
+
+constexpr double timeStep = 2.0;
+
+// Position and velocity correlated, so the velocity given a position depends on it.
+GaussianParams<State>
+makeInitial()
+{
+    Matrix4 cov = Matrix4::Zero();
+    cov.diagonal() << 4.0, 4.0, 1.0, 1.0;
+    cov(0, 2) = cov(2, 0) = 1.2;
+    cov(1, 3) = cov(3, 1) = -0.8;
+    return {State{}, Vector4{0.0, 0.0, 1.0, 0.5}, cov};
+}
+
+GaussianParams<SpecificForce>
+makeAccelerometer()
+{
+    return {Eigen::Vector2d{0.3, -0.1}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
+}
+
+// Position and velocity driven by a measured acceleration, with a little velocity noise of density
+// \a density.
+auto
+accelerometerDriven(double density)
+{
+    return Emrys::processModel(
+        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(out);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
+            Emrys::block<Position>(out, y) =
+                Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x) + T(dt * dt / 2) * a;
+            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(density))
+    );
+}
+
+// The velocity alone driven by a measured acceleration, for a model over the rest of a grid.
+auto
+velocityDriven(double density)
+{
+    return Emrys::processModel(
+        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(out);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
+            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+            return y;
+        },
+        Emrys::reads(Emrys::path<Velocity>, Emrys::path<SpecificForce>),
+        Emrys::writes(Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(density))
+    );
+}
+
+// Checks moments against a Gaussian's, to within \a sigmas standard errors of \a count independent
+// draws, which bound those of Rao-Blackwellized particles.
+template <typename Moments, typename Mean, typename Cov>
+void
+expectMomentsNear(Moments const & sample, Mean const & mean, Cov const & cov, double count, double sigmas)
+{
+    for (Eigen::Index i = 0; i < mean.size(); ++i)
+    {
+        EXPECT_NEAR(sample.mean()(i), mean(i), sigmas * std::sqrt(cov(i, i) / count)) << "mean " << i;
+        for (Eigen::Index j = 0; j < mean.size(); ++j)
+        {
+            double const standardError = std::sqrt((cov(i, i) * cov(j, j) + cov(i, j) * cov(i, j)) / count);
+            EXPECT_NEAR(sample.covarianceLower()(i, j), cov(i, j), sigmas * standardError) << "cov " << i << ", " << j;
+        }
+    }
+}
+
+// The largest difference between the mode probabilities and the Gaussians of two hybrids.
+template <typename Hybrid>
+double
+distance(Hybrid const & a, Hybrid const & b)
+{
+    auto const probabilities = [](auto const & hybrid) {
+        Eigen::ArrayXd const logP = hybrid.modes().logWeights() - hybrid.modes().logTotalWeight().value();
+        return Eigen::ArrayXd{logP.exp()};
+    };
+    double result = (probabilities(a) - probabilities(b)).matrix().cwiseAbs().maxCoeff();
+    for (Eigen::Index m = 0; m < a.size(); ++m)
+    {
+        result = std::max(result, (a.conditional(m).mean() - b.conditional(m).mean()).cwiseAbs().maxCoeff());
+        result = std::max(
+            result,
+            (a.conditional(m).covarianceLower() - b.conditional(m).covarianceLower()).cwiseAbs().maxCoeff()
+        );
+    }
+    return result;
+}
+
+using HybridParticles = ParticleGaussianParams<
+    State,
+    Position,
+    PerPointCovariance,
+    double,
+    Emrys::DefaultAllocator,
+    Emrys::HybridGaussian<Rest, Mode>>;
+
+// \a count particles of the Gaussian's draw, each with the mode weights \a modes, except the
+// particle \a odd, which has \a oddModes.
+HybridParticles
+makeHybridParticles(
+    Eigen::Index count,
+    std::mt19937_64 & rng,
+    Emrys::CategoricalParams<Mode> const & modes,
+    Eigen::Index odd = -1,
+    Emrys::CategoricalParams<Mode> const & oddModes =
+        Emrys::CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{0.5, 0.5})
+)
+{
+    auto const initial = drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), count, rng);
+    auto hybrids = std::vector<Emrys::HybridGaussianParams<Rest, Mode>>{};
+    for (Eigen::Index i = 0; i < initial.size(); ++i)
+    {
+        hybrids.emplace_back(i == odd ? oddModes : modes, initial.conditional(i));
+    }
+    return HybridParticles{State{}, initial.particles(), hybrids};
+}
+
+auto
+persistentChain()
+{
+    return ContinuousTimeMarkovChain<Mode>::persistent(0.1);
+}
+
+Emrys::CategoricalParams<Mode>
+priorModes()
+{
+    return Emrys::CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{0.6, 0.4});
+}
+
+}  // namespace
+
+// 40,000 particles moved through a model driven by an uncertain accelerometer reading and by noise of
+// its own have collapsed moments within five standard errors of the affine Kalman prediction, under
+// the shared covariance, which propagates each mean at the input's mean and takes the covariance from
+// the most probable particle, and under a covariance per particle.
+TEST(RbPredictions, AnUncertainInputGivesTheKalmanPredictionInDistribution)
+{
+    constexpr Eigen::Index count = 40000;
+    auto const model = accelerometerDriven(0.05);
+    auto const expected = Emrys::predict(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
+    auto rng = std::mt19937_64{41};
+    auto shared = RbParticleFilter{model, drawParticleGaussian<Position>(makeInitial(), count, rng)};
+    static_assert(std::is_same_v<decltype(shared)::StateType::CovarianceType, SharedCovariance>);
+    shared.predict(rng, timeStep, makeAccelerometer());
+    expectMomentsNear(
+        shared.state().toDensity()->collapsed(),
+        expected.mean(),
+        expected.covarianceLower(),
+        double(count),
+        5.0
+    );
+    auto perPoint =
+        RbParticleFilter{model, drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), count, rng)};
+    perPoint.predict(rng, timeStep, makeAccelerometer());
+    expectMomentsNear(
+        perPoint.state().toDensity()->collapsed(),
+        expected.mean(),
+        expected.covarianceLower(),
+        double(count),
+        5.0
+    );
+}
+
+// With a FixedStepModel the filter moves every particle and its Gaussian as the continuous model over the
+// step does, from the same draws, with an uncertain input.
+TEST(RbPredictions, AFixedStepModelWithAnInputMatchesTheStep)
+{
+    auto const model = accelerometerDriven(0.05);
+    auto const check = [&](auto covariance) {
+        auto rng = std::mt19937_64{43};
+        auto const particles = drawParticleGaussian<Position>(makeInitial(), 200, rng, covariance);
+        auto continuous = RbParticleFilter{model, particles};
+        auto fixed = RbParticleFilter{Emrys::FixedStepModel{model, State{}, timeStep}, particles};
+        auto continuousRng = std::mt19937_64{44};
+        auto fixedRng = std::mt19937_64{44};
+        continuous.predict(continuousRng, timeStep, makeAccelerometer());
+        fixed.predict(fixedRng, makeAccelerometer());
+        EXPECT_TRUE(fixed.state().particles().states().isApprox(continuous.state().particles().states(), 1e-12));
+        for (Eigen::Index i = 0; i < fixed.state().size(); ++i)
+        {
+            EXPECT_TRUE(fixed.state().conditional(i).mean().isApprox(continuous.state().conditional(i).mean(), 1e-12))
+                << i;
+            EXPECT_TRUE(fixed.state().conditional(i).covarianceLower().isApprox(
+                continuous.state().conditional(i).covarianceLower(),
+                1e-12
+            )) << i;
+        }
+    };
+    check(SharedCovariance{});
+    check(PerPointCovariance{});
+}
+
+// Under a switching model whose modes share one model, the collapsed moments of 20,000 hybrid particles
+// moved through it with an uncertain input match the Kalman prediction, since the modes never part.
+TEST(RbPredictions, HybridParticlesWithAnInputGiveTheKalmanPredictionInDistribution)
+{
+    constexpr Eigen::Index count = 20000;
+    auto const model = accelerometerDriven(0.05);
+    auto const expected = Emrys::predict(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
+    auto rng = std::mt19937_64{45};
+    auto filter = RbParticleFilter{persistentChain(), model, makeHybridParticles(count, rng, priorModes())};
+    ASSERT_TRUE(filter.predict(rng, timeStep, makeAccelerometer()));
+    expectMomentsNear(
+        filter.state().toDensity()->collapsed(),
+        expected.mean(),
+        expected.covarianceLower(),
+        double(count),
+        5.0
+    );
+}
+
+// Over a switching model of fixed-step models with an uncertain input, Steps{3} is three steps of
+// predict(), bitwise, and a fixed step matches the continuous model's.
+TEST(RbPredictions, StepsOfHybridParticlesAreStepsOneAtATime)
+{
+    auto rngSetup = std::mt19937_64{46};
+    auto const particles = makeHybridParticles(50, rngSetup, priorModes());
+    auto const motion = Emrys::byMode<Mode>(
+        Emrys::when<Steady>(Emrys::FixedStepModel{accelerometerDriven(0.01), State{}, timeStep}),
+        Emrys::when<Maneuvering>(Emrys::FixedStepModel{accelerometerDriven(2.0), State{}, timeStep})
+    );
+    auto stepped = RbParticleFilter{persistentChain(), motion, particles};
+    auto once = stepped;
+    auto steppedRng = std::mt19937_64{47};
+    auto onceRng = std::mt19937_64{47};
+    ASSERT_TRUE(stepped.predict(steppedRng, Steps{3}, makeAccelerometer()));
+    for (int k = 0; k < 3; ++k)
+    {
+        ASSERT_TRUE(once.predict(onceRng, makeAccelerometer()));
+    }
+    EXPECT_EQ(stepped.state().particles().states(), once.state().particles().states());
+    for (Eigen::Index i = 0; i < stepped.state().size(); ++i)
+    {
+        EXPECT_EQ(distance(stepped.state().conditional(i), once.state().conditional(i)), 0.0) << i;
+    }
+    EXPECT_EQ(steppedRng(), onceRng());
+
+    auto continuous = RbParticleFilter{
+        persistentChain(),
+        Emrys::byMode<Mode>(
+            Emrys::when<Steady>(accelerometerDriven(0.01)),
+            Emrys::when<Maneuvering>(accelerometerDriven(2.0))
+        ),
+        particles
+    };
+    auto continuousRng = std::mt19937_64{47};
+    for (int k = 0; k < 3; ++k)
+    {
+        ASSERT_TRUE(continuous.predict(continuousRng, timeStep, makeAccelerometer()));
+    }
+    for (Eigen::Index i = 0; i < continuous.state().size(); ++i)
+    {
+        EXPECT_LE(distance(stepped.state().conditional(i), continuous.state().conditional(i)), 1e-9) << i;
+    }
+    EXPECT_TRUE(stepped.state().particles().states().isApprox(continuous.state().particles().states(), 1e-9));
+}
+
+// With a mode that has no density, Steps{3} stops at the first step, which fails with NotPositiveDefinite
+// and leaves the particles and their hybrids as they were.
+TEST(RbPredictions, StepsOfHybridParticlesStopAtTheFirstStepThatFails)
+{
+    auto rngSetup = std::mt19937_64{48};
+    auto const initial = drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), 6, rngSetup);
+    auto hybrids = std::vector<Emrys::HybridGaussianParams<Rest, Mode>>{};
+    for (Eigen::Index i = 0; i < initial.size(); ++i)
+    {
+        hybrids.emplace_back(priorModes(), initial.conditional(i));
+        hybrids.back().setConditional(1, GaussianParams<Rest>{Rest{}, Eigen::Vector2d{1, 0}, Eigen::Matrix2d::Zero()});
+    }
+    auto filter = RbParticleFilter{
+        ContinuousTimeMarkovChain<Mode>{},
+        Emrys::byMode<Mode>(
+            Emrys::when<Steady>(Emrys::FixedStepModel{ConstantVelocity<Position, Velocity>{0.01}, State{}, 1.0}),
+            Emrys::when<Maneuvering>(Emrys::FixedStepModel{ConstantVelocity<Position, Velocity>{0.0}, State{}, 1.0})
+        ),
+        HybridParticles{State{}, initial.particles(), hybrids}
+    };
+    auto const before = filter.state();
+    auto rng = std::mt19937_64{49};
+    auto const moved = filter.predict(rng, Steps{3});
+    ASSERT_FALSE(moved);
+    EXPECT_EQ(moved.error(), Emrys::NumericError::NotPositiveDefinite);
+    EXPECT_EQ(filter.state().particles().states(), before.particles().states());
+    for (Eigen::Index i = 0; i < before.size(); ++i)
+    {
+        EXPECT_EQ(distance(filter.state().conditional(i), before.conditional(i)), 0.0) << i;
+    }
+}
+
+// A hybrid particle whose mode weights cannot be normalized fails the prediction with the weights' error
+// and leaves the particles and hybrids as they were: ZeroSum for weights that are all zero, NonFinite for
+// a NaN.
+TEST(RbPredictions, HybridParticlesWhoseModeWeightsFailReturnTheError)
+{
+    double const none = -std::numeric_limits<double>::infinity();
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    auto const cases = std::vector<std::pair<Eigen::Array2d, Emrys::NumericError>>{
+        {Eigen::Array2d{none, none}, Emrys::NumericError::ZeroSum},
+        {Eigen::Array2d{0.0, nan}, Emrys::NumericError::NonFinite}
+    };
+    for (auto const & [logWeights, error] : cases)
+    {
+        auto rngSetup = std::mt19937_64{50};
+        auto const bad = Emrys::CategoricalParams<Mode>{Mode{}, logWeights};
+        auto filter = RbParticleFilter{
+            persistentChain(),
+            ConstantVelocity<Position, Velocity>{0.1},
+            makeHybridParticles(8, rngSetup, priorModes(), 3, bad)
+        };
+        auto const before = filter.state();
+        auto rng = std::mt19937_64{51};
+        auto const moved = filter.predict(rng, 1.0);
+        ASSERT_FALSE(moved);
+        EXPECT_EQ(moved.error(), error);
+        EXPECT_EQ(filter.state().particles().states(), before.particles().states());
+        for (Eigen::Index i = 0; i < before.size(); ++i)
+        {
+            if (i != 3)
+            {
+                EXPECT_EQ(distance(filter.state().conditional(i), before.conditional(i)), 0.0) << i;
+            }
+        }
+    }
+}
+
+// With a chain that leaves mode 1 for mode 0 and a state in mode 0 alone, mode 1 is a mode the chain
+// cannot reach: it keeps probability zero, is predicted from its own Gaussian, and the prediction
+// succeeds, as under the identity chain, which the two filters match, particle by particle.
+TEST(RbPredictions, AModeTheChainCannotReachIsPredictedFromItsOwnGaussian)
+{
+    auto const modes = Emrys::CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{1.0, 0.0});
+    auto rngSetup = std::mt19937_64{52};
+    auto const particles = makeHybridParticles(10, rngSetup, modes);
+    auto const motion = Emrys::byMode<Mode>(
+        Emrys::when<Steady>(ConstantVelocity<Position, Velocity>{0.01}),
+        Emrys::when<Maneuvering>(ConstantVelocity<Position, Velocity>{2.0})
+    );
+    auto const leaving = ContinuousTimeMarkovChain<Mode>::create(Eigen::Matrix2d{{0, 0}, {0.5, 0}}).value();
+    auto leaves = RbParticleFilter{leaving, motion, particles};
+    auto stays = RbParticleFilter{ContinuousTimeMarkovChain<Mode>{}, motion, particles};
+    auto leavesRng = std::mt19937_64{53};
+    auto staysRng = std::mt19937_64{53};
+    ASSERT_TRUE(leaves.predict(leavesRng, 1.0));
+    ASSERT_TRUE(stays.predict(staysRng, 1.0));
+    EXPECT_TRUE(leaves.state().particles().states().isApprox(stays.state().particles().states(), 1e-12));
+    for (Eigen::Index i = 0; i < leaves.state().size(); ++i)
+    {
+        auto const & hybrid = leaves.state().conditional(i);
+        EXPECT_EQ(hybrid.modes().logWeight(1), -std::numeric_limits<double>::infinity()) << i;
+        EXPECT_LE(distance(hybrid, stays.state().conditional(i)), 1e-12) << i;
+    }
+}
+
+namespace
+{
+
+constexpr Eigen::Index cellCount = 9;
+
+auto
+makeGrid()
+{
+    return Emrys::regularGrid<State, Position>(Eigen::Vector2d{-1.0, -1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3});
+}
+
+GaussianParams<Rest>
+initialRest()
+{
+    return {Rest{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}};
+}
+
+}  // namespace
+
+// Each cell's Gaussian after three steps with an uncertain input is a Kalman filter's on the rest with
+// the same input, under the shared covariance, which propagates every mean through the model with the
+// input, and under a covariance per cell.
+TEST(RbPredictions, CellsPredictWithAnInputAsAKalmanFilterPerCellDoes)
+{
+    auto const model = velocityDriven(0.05);
+    auto const check = [&](auto covariance) {
+        auto filter = RbPointMassFilter{model, makeGrid(), initialRest(), covariance};
+        auto kalman = KalmanFilter{model, initialRest()};
+        for (int k = 0; k < 3; ++k)
+        {
+            filter.predict(timeStep, makeAccelerometer());
+            kalman.predict(timeStep, makeAccelerometer());
+        }
+        for (Eigen::Index c = 0; c < cellCount; ++c)
+        {
+            EXPECT_TRUE(filter.state().conditional(c).mean().isApprox(kalman.state().mean(), 1e-12)) << c;
+            EXPECT_TRUE(
+                filter.state().conditional(c).covarianceLower().isApprox(kalman.state().covarianceLower(), 1e-12)
+            ) << c;
+        }
+    };
+    check(SharedCovariance{});
+    check(PerPointCovariance{});
+}
+
+// A fixed-step model over the rest takes the input as the continuous one does, and
+// predict(Steps{3}) is three calls of predict(), under both covariance forms.
+TEST(RbPredictions, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
+{
+    auto const model = velocityDriven(0.05);
+    auto const grid = makeGrid();
+    auto const check = [&](auto covariance) {
+        auto continuous = RbPointMassFilter{model, grid, initialRest(), covariance};
+        auto fixed = RbPointMassFilter{
+            Emrys::FixedStepModel{model, grid.restSpace(), timeStep},
+            grid,
+            initialRest(),
+            covariance
+        };
+        auto once = fixed;
+        for (int k = 0; k < 3; ++k)
+        {
+            continuous.predict(timeStep, makeAccelerometer());
+            once.predict(makeAccelerometer());
+        }
+        fixed.predict(Steps{3}, makeAccelerometer());
+        for (Eigen::Index c = 0; c < cellCount; ++c)
+        {
+            EXPECT_EQ(fixed.state().conditional(c).mean(), once.state().conditional(c).mean()) << c;
+            EXPECT_EQ(fixed.state().conditional(c).covarianceLower(), once.state().conditional(c).covarianceLower())
+                << c;
+            EXPECT_TRUE(fixed.state().conditional(c).mean().isApprox(continuous.state().conditional(c).mean(), 1e-12))
+                << c;
+        }
+    };
+    check(SharedCovariance{});
+    check(PerPointCovariance{});
+}
+
+// Under a switching model, each hybrid cell predicts with an uncertain input as an IMM filter does, and a
+// switching model of fixed-step models takes the same steps, one at a time and as Steps{3}.
+TEST(RbPredictions, HybridCellsPredictWithAnInputAsAnImmFilterDoes)
+{
+    auto const chain = persistentChain();
+    auto const motion =
+        Emrys::byMode<Mode>(Emrys::when<Steady>(velocityDriven(0.01)), Emrys::when<Maneuvering>(velocityDriven(2.0)));
+    auto const fixedMotion = Emrys::byMode<Mode>(
+        Emrys::when<Steady>(Emrys::FixedStepModel{velocityDriven(0.01), makeGrid().restSpace(), timeStep}),
+        Emrys::when<Maneuvering>(Emrys::FixedStepModel{velocityDriven(2.0), makeGrid().restSpace(), timeStep})
+    );
+    auto hybrid = Emrys::HybridGaussianParams<Rest, Mode>{priorModes(), initialRest()};
+    hybrid.setConditional(
+        1,
+        GaussianParams<Rest>{Rest{}, Eigen::Vector2d{-0.5, 1.5}, 3.0 * Eigen::Matrix2d::Identity()}
+    );
+    auto cells = RbPointMassFilter{chain, motion, makeGrid(), hybrid};
+    auto fixedCells = RbPointMassFilter{chain, fixedMotion, makeGrid(), hybrid};
+    auto stepped = fixedCells;
+    auto imm = Emrys::ImmFilter{chain, motion, hybrid};
+    for (int k = 0; k < 3; ++k)
+    {
+        cells.predict(timeStep, makeAccelerometer());
+        fixedCells.predict(makeAccelerometer());
+        imm.predict(timeStep, makeAccelerometer());
+    }
+    stepped.predict(Steps{3}, makeAccelerometer());
+    for (Eigen::Index c = 0; c < cellCount; ++c)
+    {
+        EXPECT_LE(distance(cells.state().conditional(c), imm.state()), 1e-12) << c;
+        EXPECT_LE(distance(fixedCells.state().conditional(c), imm.state()), 1e-12) << c;
+        EXPECT_EQ(distance(stepped.state().conditional(c), fixedCells.state().conditional(c)), 0.0) << c;
+    }
+}
+
+// setState() of a hybrid filter with another number of particles rebuilds the store of the posterior
+// hybrids at the new count: after it the filter predicts as one built on the new state does, particle
+// by particle and bitwise.
+TEST(RbPredictions, SetStateOfAHybridFilterTakesAnotherNumberOfParticles)
+{
+    auto rngSetup = std::mt19937_64{54};
+    auto const motion = Emrys::byMode<Mode>(
+        Emrys::when<Steady>(ConstantVelocity<Position, Velocity>{0.01}),
+        Emrys::when<Maneuvering>(ConstantVelocity<Position, Velocity>{2.0})
+    );
+    auto filter = RbParticleFilter{persistentChain(), motion, makeHybridParticles(10, rngSetup, priorModes())};
+    auto const replacement = makeHybridParticles(40, rngSetup, priorModes());
+    auto reference = RbParticleFilter{persistentChain(), motion, replacement};
+    auto rng = std::mt19937_64{55};
+    ASSERT_TRUE(filter.predict(rng, 1.0));
+    filter.setState(replacement);
+    ASSERT_EQ(filter.state().size(), 40);
+    auto filterRng = std::mt19937_64{56};
+    auto referenceRng = std::mt19937_64{56};
+    ASSERT_TRUE(filter.predict(filterRng, 1.0));
+    ASSERT_TRUE(reference.predict(referenceRng, 1.0));
+    EXPECT_EQ(filter.state().particles().states(), reference.state().particles().states());
+    for (Eigen::Index i = 0; i < 40; ++i)
+    {
+        EXPECT_EQ(distance(filter.state().conditional(i), reference.state().conditional(i)), 0.0) << i;
+    }
+}
