@@ -182,20 +182,52 @@ TEST(FitMixture, DuplicateParticlesLimitTheComponentCount)
 }
 
 // With one dimension a million times narrower than the other, the regularization floor scales per
-// dimension, so the narrow dimension's variance stays small rather than taking the wide one's
-// floor.
+// dimension: each component's variance in a dimension is at least regularization times the
+// source's variance in it, and where the components have no spread of their own, in three clusters
+// of identical points, it is exactly that, in the wide dimension and in the narrow one alike.
+// Removing the floor leaves the clusters singular, and a floor that leaked across dimensions gives
+// the narrow one the wide one's.
 TEST(FitMixture, FloorScalesWithEachDimension)
 {
-    // Dimensions a million times apart in scale: each component's floor follows its own dimension.
-    auto const truth = makeTrueMixture();
+    double const regularization = 1e-2;
+    auto const options = FitOptions<double>{.regularization = regularization};
+    // The source's variance of each dimension: its second moment less the square of its mean.
+    auto const varianceOf = [](Eigen::Matrix2Xd const & points, Eigen::ArrayXd const & weights) {
+        Eigen::Vector2d const mean = points * weights.matrix() / weights.sum();
+        Eigen::Vector2d const second = points.array().square().matrix() * weights.matrix() / weights.sum();
+        return Eigen::Vector2d{second - mean.array().square().matrix()};
+    };
+
+    // Three clusters of 20, 30, and 50 identical points, the second dimension a million times narrower.
+    Eigen::Matrix2Xd clusters{2, 100};
+    for (Eigen::Index i = 0; i < 100; ++i)
+    {
+        std::size_t const c = i < 20 ? 0 : i < 50 ? 1 : 2;
+        clusters.col(i) = Eigen::Vector2d{trueMeans[c](0), 1e-6 * trueMeans[c](1)};
+    }
     auto rng = std::mt19937_64{83};
-    Eigen::Matrix2Xd samples = Emrys::drawSamples(truth.toDensity().value(), 5000, rng);
-    samples.row(1) *= 1e-6;
-    auto const particles = Particles2{samples};
-    auto const fit = Emrys::fitMixture(particles, 3, rng, FitOptions<double>{.regularization = 1e-2});
+    auto const fit = Emrys::fitMixture(Particles2{clusters}, 3, rng, options);
     ASSERT_TRUE(fit.has_value());
+    ASSERT_EQ(fit->mixture.size(), 3);
+    Eigen::Vector2d const floor = regularization * varianceOf(clusters, Eigen::ArrayXd::Ones(100));
     for (auto const & component : fit->mixture)
     {
+        EXPECT_NEAR(component.component.covarianceLower()(0, 0), floor(0), 1e-9 * floor(0));
+        EXPECT_NEAR(component.component.covarianceLower()(1, 1), floor(1), 1e-9 * floor(1));
+    }
+
+    // Dimensions a million times apart in scale, sampled: no variance is below its dimension's floor,
+    // and the narrow dimension's stays near its own scale.
+    auto const truth = makeTrueMixture();
+    Eigen::Matrix2Xd samples = Emrys::drawSamples(truth.toDensity().value(), 5000, rng);
+    samples.row(1) *= 1e-6;
+    auto const sampledFit = Emrys::fitMixture(Particles2{samples}, 3, rng, options);
+    ASSERT_TRUE(sampledFit.has_value());
+    Eigen::Vector2d const sampledFloor = regularization * varianceOf(samples, Eigen::ArrayXd::Ones(5000));
+    for (auto const & component : sampledFit->mixture)
+    {
+        EXPECT_GE(component.component.covarianceLower()(0, 0), sampledFloor(0));
+        EXPECT_GE(component.component.covarianceLower()(1, 1), sampledFloor(1));
         EXPECT_LT(component.component.covarianceLower()(1, 1), 1e-10) << "floor leaked across dimensions";
     }
 }
