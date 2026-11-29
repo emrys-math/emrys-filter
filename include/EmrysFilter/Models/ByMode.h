@@ -481,7 +481,9 @@ private:
     static constexpr auto Table = [] {
         if constexpr (NamedAxis)
         {
-            auto table = std::array<std::size_t, std::size_t(Axis::Cardinality)>{};
+            // Sized by NamedAxis as well: MSVC forms the type in this branch for an axis sized at run
+            // time too, whose cardinality is Eigen::Dynamic, although the branch is discarded.
+            auto table = std::array<std::size_t, NamedAxis ? std::size_t(Axis::Cardinality) : 0>{};
             std::size_t other = Count;
             std::size_t i = 0;
             (

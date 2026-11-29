@@ -401,6 +401,9 @@ instead.
 
 ### Fixed
 
+- `byMode<Axis>(...)` over a mode axis sized at run time, such as `Finite<Eigen::Dynamic>`, compiles
+  with MSVC: it formed a `std::array` of the axis's cardinality, `Eigen::Dynamic`, in a branch for
+  axes with named values that the compiler should have discarded.
 - A `ParticleFilter`'s update by a batched measurement function without a mark of Jacobians,
   whose likelihood an uncertain input in `affineIn()` widens, allocates nothing after warm-up: the
   dual numbers it is differentiated in, a column per particle, came from the heap on every update,
