@@ -1723,6 +1723,237 @@ TEST(Smoothing, GaussianSmootherToleratesASemidefinitePrediction)
     expectGaussianHistoryMatchesPlainSmoother<Linear<2>, double>(F, Q, Rn, Eigen::Vector2d{0.5, 2.0}, P0, 1e-11);
 }
 
+// A window of one step, Lag{1}, holds the newest step, and its smoothed distribution is the fixed-interval
+// pass's last. Each full push() splices the list's only node onto itself and refills it, and the step in
+// it is the filtered distribution until smooth() runs again. smooth() of an empty history does nothing.
+TEST(Smoothing, HiddenMarkovWindowOfOneStepHoldsTheNewestStep)
+{
+    auto const hiddenChain = MarkovChain<Hidden>::create(hiddenTransitions).value();
+    auto const table = EmissionTable{Hidden{}, Seen{}, hiddenEmissions};
+    auto filter = HiddenMarkovFilter{hiddenChain, CategoricalParams<Hidden>::fromWeights(Hidden{}, hiddenInitial)};
+    auto full = CategoricalHistory<Hidden>{};
+    auto single = CategoricalHistory<Hidden>{Lag{1}};
+    auto const observations = std::array<Eigen::Index, 6>{0, 1, 1, 0, 0, 1};
+    for (std::size_t k = 0; k < observations.size(); ++k)
+    {
+        if (k > 0)
+        {
+            auto joint = filter.predictJoint();
+            full.push(joint);
+            single.push(std::move(joint));
+            // Before smooth(), the newest step's smoothed distribution is its filtered one, in a node
+            // that smooth() filled at an earlier step as in a new one.
+            EXPECT_TRUE((single.back().smoothed.logWeights() == single.back().joint.filtered.logWeights()).all());
+            EXPECT_EQ(single.size(), 1);
+        }
+        ASSERT_TRUE(filter.update(table.observe(observations[k])));
+        if (k > 0)
+        {
+            single.smooth(filter.state());
+        }
+    }
+    full.smooth(filter.state());
+    single.smooth(filter.state());
+    EXPECT_TRUE((single.back().smoothed.logWeights() == full.back().smoothed.logWeights()).all());
+    EXPECT_TRUE((single.back().joint.filtered.logWeights() == full.back().joint.filtered.logWeights()).all());
+
+    auto empty = CategoricalHistory<Hidden>{};
+    empty.smooth(filter.state());
+    EXPECT_TRUE(empty.empty());
+    EXPECT_EQ(mostProbableSequence(empty, filter.state()).values.size(), 1U);
+}
+
+// transitionPosterior() of a step in which one value has no probability before or after it: the value's
+// row and column are zero, the rest sums to one, and the row sums are smoothStep() and the column sums
+// the smoothed distribution at the end. Its smoothed probability there is zero, which the ratios take as
+// zero without reading the prediction's.
+TEST(Smoothing, HiddenMarkovTransitionPosteriorOfAValueWithoutProbability)
+{
+    using Triple = Finite<3>;
+    using Joint = Emrys::CategoricalPredictedJoint<Triple, double>;
+    auto const categorical = [](Eigen::Array3d const & weights) {
+        return CategoricalParams<Triple>::fromWeights(Triple{}, weights);
+    };
+    auto const transitions = Eigen::Matrix3d{{0.5, 0.5, 0.0}, {0.25, 0.75, 0.0}, {0.3, 0.3, 0.4}};
+    auto const filtered = Eigen::Array3d{0.5, 0.5, 0.0};
+    Eigen::Array3d const predicted = (transitions.transpose() * filtered.matrix()).array();
+    auto const joint = Joint{categorical(filtered), categorical(predicted), transitions};
+    auto const next = categorical(Eigen::Array3d{0.2, 0.8, 0.0});
+
+    auto const posterior = Emrys::transitionPosterior(joint, next);
+    EXPECT_NEAR(posterior.sum(), 1.0, 1e-14);
+    EXPECT_EQ(posterior.row(2).sum(), 0.0);
+    EXPECT_EQ(posterior.col(2).sum(), 0.0);
+    // xi_ij = f_i K_ij s_j / p_j with p = (0.375, 0.625, 0).
+    EXPECT_NEAR(posterior(0, 0), 0.5 * 0.5 * 0.2 / 0.375, 1e-14);
+    EXPECT_NEAR(posterior(1, 1), 0.5 * 0.75 * 0.8 / 0.625, 1e-14);
+    auto const smoothed = Emrys::smoothStep(joint, next);
+    Eigen::Array3d const rows = posterior.rowwise().sum().array();
+    EXPECT_TRUE(rows.isApprox(smoothed.logWeights().exp(), 1e-13));
+    Eigen::Array3d const columns = posterior.colwise().sum().transpose().array();
+    EXPECT_TRUE(columns.isApprox(Eigen::Array3d{0.2, 0.8, 0.0}, 1e-13));
+}
+
+// transitionPosterior() over the sub-stochastic step of a Markov-modulated Poisson process, whose
+// rows of the transitions sum to less than one: its entries still sum to one, its row sums are the
+// smoothed distribution at the step's start and its column sums the one at its end, at every step.
+TEST(Smoothing, ModulatedPoissonTransitionPosteriorsKeepTheirSums)
+{
+    struct Quiet
+    {};
+
+    struct Busy
+    {};
+
+    struct Regime : Emrys::Named<Quiet, Busy>
+    {};
+
+    auto const generator = Eigen::Matrix2d{{-0.4, 0.4}, {1.1, -1.1}};
+    auto const rates = Eigen::Array2d{0.5, 6.0};
+    auto const gaps = std::array<double, 5>{0.37, 1.12, 0.05, 2.4, 0.81};
+    auto filter = HiddenMarkovFilter{
+        ContinuousTimeMarkovChain<Regime>::create(generator).value(),
+        CategoricalParams<Regime>::fromWeights(Regime{}, Eigen::Vector2d{0.7, 0.3})
+    };
+    auto history = CategoricalHistory<Regime>{};
+    for (std::size_t k = 0; k < gaps.size(); ++k)
+    {
+        auto joint = filter.predictJoint(gaps[k], ArrivalInterval<Regime>{rates, k + 1 < gaps.size()});
+        ASSERT_TRUE(joint);
+        EXPECT_GT(std::abs(joint->transitions.row(0).sum() - 1.0), 0.01);
+        history.push(std::move(*joint));
+    }
+    history.smooth(filter.state());
+    // Walk the steps back, each against the distribution after it.
+    auto after = filter.state();
+    for (auto step = history.end(); step != history.begin();)
+    {
+        --step;
+        Eigen::Matrix2d const posterior = Emrys::transitionPosterior(step->joint, after);
+        EXPECT_NEAR(posterior.sum(), 1.0, 1e-13);
+        EXPECT_TRUE(
+            Eigen::Vector2d{posterior.rowwise().sum()}.isApprox(step->smoothed.logWeights().exp().matrix(), 1e-12)
+        );
+        EXPECT_TRUE(
+            Eigen::Vector2d{posterior.colwise().sum().transpose()}
+                .isApprox(after.toDensity().value().probabilities().matrix(), 1e-12)
+        );
+        after = step->smoothed;
+    }
+}
+
+namespace
+{
+
+// A resampler that picks the ancestors it is given, as many as the new set has.
+struct ListedAncestors
+{
+    std::vector<Eigen::Index> indices;
+
+    void
+    operator()(std::span<double const> /*weights*/, std::span<Eigen::Index> ancestors, auto & /*rng*/) const
+    {
+        std::ranges::copy(indices, ancestors.begin());
+    }
+};
+
+}  // namespace
+
+// Particles that were not resampled since the newest record trace by the identity: the lineage starts as
+// each latest particle's own index. Here the set is resampled once, before the second record, and
+// predicted again after it with no resample before smooth(); the newest step is the latest particles'
+// own states one prediction back, and the first is traced through the second's parents. With no
+// resample at all, every step is the latest particles' own history. Before smooth() each step's smoothed
+// set is its recorded one, also in the node a window of one step refills after a smooth().
+TEST(Smoothing, ParticleHistoryTracesParticlesThatWereNotResampled)
+{
+    auto rng = std::mt19937_64{1};
+    auto set = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
+    auto history = ParticleHistory<Line>{};
+    auto single = ParticleHistory<Line>{Lag{1}};
+    auto const record = [&] {
+        history.push(set);
+        single.push(set);
+        EXPECT_EQ(single.back().smoothed.states(), set.states());
+        EXPECT_TRUE((single.back().smoothed.logWeights() == set.logWeights()).all());
+    };
+    auto const predict = [&] {
+        set.setStates((set.states().array() + 10.0).matrix());
+    };
+    record();  // step 0: 0 1 2 3
+    predict();
+    EXPECT_TRUE(set.resample(rng, FixedAncestors{{2, 2, 0, 1}}));
+    record();  // step 1: 12 12 10 11
+    single.smooth(set);
+    predict();
+    set.setLogWeights(Eigen::Array4d{-1.0, -2.0, -3.0, -4.0});
+    history.smooth(set);
+    single.smooth(set);
+
+    ASSERT_EQ(history.size(), 2);
+    EXPECT_FALSE(history.front().resampled);
+    EXPECT_TRUE(history.back().resampled);
+    EXPECT_EQ(history.back().smoothed.states(), (Row4{12, 12, 10, 11}));
+    EXPECT_EQ(history.front().smoothed.states(), (Row4{2, 2, 0, 1}));
+    EXPECT_TRUE((history.back().smoothed.logWeights() == set.logWeights()).all());
+    ASSERT_EQ(single.size(), 1);
+    EXPECT_EQ(single.back().smoothed.states(), (Row4{12, 12, 10, 11}));
+
+    // The window's one node, refilled by the next record, holds that step's own set again.
+    single.push(set);
+    EXPECT_EQ(single.back().smoothed.states(), set.states());
+    EXPECT_FALSE(single.back().resampled);
+
+    // No resample at all after the first record.
+    auto never = ParticleHistory<Line>{};
+    auto fixed = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
+    never.push(fixed);
+    fixed.setStates((fixed.states().array() + 10.0).matrix());
+    never.push(fixed);
+    fixed.setStates((fixed.states().array() + 10.0).matrix());
+    never.smooth(fixed);
+    auto expected = std::array<Row4, 2>{Row4{0, 1, 2, 3}, Row4{10, 11, 12, 13}};
+    std::size_t k = 0;
+    for (auto const & step : never)
+    {
+        EXPECT_EQ(step.smoothed.states(), expected[k++]);
+    }
+
+    // Empty histories have nothing to smooth.
+    auto empty = ParticleHistory<Line>{};
+    empty.smooth(fixed);
+    EXPECT_TRUE(empty.empty());
+}
+
+// A resample to another particle count between records: step 1 has six particles from step 0's four, and
+// the latest set has two from step 1's six. The lineage is sized by the latest particles, the traced
+// states by their count, and each step's smoothed set takes the latest weights.
+TEST(Smoothing, ParticleHistoryTracesThroughResamplesToAnotherCount)
+{
+    auto rng = std::mt19937_64{1};
+    auto set = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
+    auto history = ParticleHistory<Line>{};
+    auto const predict = [&] {
+        set.setStates((set.states().array() + 10.0).matrix());
+    };
+    history.push(set);  // step 0: 0 1 2 3
+    predict();
+    EXPECT_TRUE(set.resample(rng, 6, ListedAncestors{{0, 0, 1, 2, 3, 3}}));
+    history.push(set);  // step 1: 10 10 11 12 13 13
+    predict();
+    EXPECT_TRUE(set.resample(rng, 2, ListedAncestors{{5, 1}}));  // latest: 23 20
+    set.setLogWeights(Eigen::Array2d{-1.0, -2.0});
+    history.smooth(set);
+
+    ASSERT_EQ(history.size(), 2);
+    EXPECT_EQ(history.front().particles.size(), 4);
+    EXPECT_EQ(history.back().particles.size(), 6);
+    EXPECT_EQ(history.back().smoothed.states(), (Eigen::Matrix<double, 1, 2>{13, 10}));
+    EXPECT_EQ(history.front().smoothed.states(), (Eigen::Matrix<double, 1, 2>{3, 0}));
+    EXPECT_TRUE((history.front().smoothed.logWeights() == set.logWeights()).all());
+    EXPECT_TRUE((history.back().smoothed.logWeights() == set.logWeights()).all());
+}
+
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
 // predictJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
 // and Viterbi over them match enumeration of the chain's value at each of the ten epochs (the
