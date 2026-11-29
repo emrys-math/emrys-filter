@@ -654,10 +654,11 @@ public:
      *
      * \returns each particle's log-likelihood and NIS, the total log-likelihood, and whether the
      * measurement was accepted (see RbParticleFilterUpdate), in arrays from the filter's
-     * allocator; or the WeightError of particle weights that cannot be normalized, or, if a
-     * particle's update failed, as one whose innovation covariance is not positive definite does,
-     * its error, either with the state unchanged (decisions.md [innovation-cholesky], [update-outcomes]),
-     * or with a hybrid per particle, which is updated where it is, with the particles before the
+     * allocator; or the WeightError of particle weights that cannot be normalized, or
+     * WeightError::NonFinite if the likelihood at a particle is NaN or +inf, with the state
+     * unchanged (decisions.md [update-outcomes]), or, if a particle's update failed, as one whose innovation covariance
+     * is not positive definite does, its error, either with the state unchanged (decisions.md [innovation-cholesky],
+     * [update-outcomes]), or with a hybrid per particle, which is updated where it is, with the particles before the
      * failed one updated and the weights as they were
      */
     template <internal::WeighsPointsOrModes M>
@@ -728,7 +729,7 @@ public:
                     measurement,
                     points
                 );
-                finish<false>(std::forward<P>(executionPolicy), result);
+                return finish<false>(std::forward<P>(executionPolicy), result);
             }
             else
             {
@@ -745,9 +746,8 @@ public:
                 {
                     return std::unexpected{updated.error()};
                 }
-                finish(std::forward<P>(executionPolicy), result);
+                return finish(std::forward<P>(executionPolicy), result);
             }
-            return {};
         }
     }
 
@@ -869,8 +869,7 @@ public:
             {
                 return std::unexpected{updated.error()};
             }
-            finish(std::forward<P>(executionPolicy), result);
-            return {};
+            return finish(std::forward<P>(executionPolicy), result);
         }
     }
 
@@ -1162,8 +1161,7 @@ private:
         {
             return updated;
         }
-        finish<false>(std::forward<P>(policy), result);
-        return {};
+        return finish<false>(std::forward<P>(policy), result);
     }
 
     /** Reserves the scratch for the particles' capacity, or their number if they have none. */
@@ -1286,9 +1284,11 @@ private:
      * swaps the posterior Gaussians in where \a Posterior says the update wrote them there, and
      * records the total in \a result. An update that changes no Gaussian, as a measurement weighted
      * by its own likelihood does, passes false, and the Gaussians stay where they are.
+     *
+     * \returns nothing, or WeightError::NonFinite if the likelihood is NaN or +inf, with the weights as they were
      */
     template <bool Posterior = true, typename P, typename ResultAllocator>
-    void
+    [[nodiscard]] std::expected<void, NumericError>
     finish(P && policy, RbParticleFilterUpdate<Scalar, ResultAllocator> & result)
     {
         auto & points = internal::PointLikelihoodsAccess::points(result);
@@ -1302,8 +1302,13 @@ private:
                 return m_state.reweight(std::forward<P>(policy), points.logLikelihoods());
             }
         }();
+        if (!accepted && logLikelihood != -Eigen::NumTraits<Scalar>::infinity())
+        {
+            return std::unexpected{WeightError::NonFinite};
+        }
         internal::UpdateAccess::logLikelihood(result) = logLikelihood;
         result.accepted = accepted;
+        return {};
     }
 
     /** The particles' steps: the model and the method, or under a switching model the IMM

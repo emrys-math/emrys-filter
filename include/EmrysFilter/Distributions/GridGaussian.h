@@ -1397,10 +1397,14 @@ private:
 
     /** Multiplies the probabilities by \a logLikelihoods, one per live cell, and swaps \a posterior
      * in as the cells' Gaussians, then removes the cells left with probability zero. If every cell
-     * has likelihood zero, nothing changes. The evidence is a reduction under \a policy; the
-     * removal is sequential. Under Sequential it allocates nothing once the cells have been as many.
+     * has likelihood zero, or the evidence is NaN or \f$ +\infty \f$, nothing changes. The
+     * evidence is a reduction under \a policy; the removal is sequential. Under Sequential it
+     * allocates nothing once the cells have been as many.
      *
-     * \returns the log-evidence, \f$ \log \sum_c P(c) \, p(z \mid c) \f$, and whether anything changed
+     * \returns the log-evidence, \f$ \log \sum_c P(c) \, p(z \mid c) \f$, and whether anything
+     * changed: false with \f$ -\infty \f$ for an observation no cell gives a density to, false with
+     * NaN or \f$ +\infty \f$ for one whose likelihood could not be computed, which the filter
+     * reports as WeightError::NonFinite
      */
     template <ExecutionPolicy P, typename Derived>
     [[nodiscard]] std::pair<Scalar, bool>

@@ -612,8 +612,9 @@ public:
      *
      * \returns the cells updated, each one's log-likelihood and NIS, the total log-likelihood, and
      * whether the measurement was accepted (see RbPointMassFilterUpdate), in storage from the
-     * filter's allocator; or, if a cell's update failed, as one whose innovation covariance is not
-     * positive definite does, its error (decisions.md [innovation-cholesky]), with the state
+     * filter's allocator; or WeightError::NonFinite if the likelihood at a cell is NaN or +inf,
+     * with the state unchanged (decisions.md [update-outcomes]), or, if a cell's update failed, as one whose innovation
+     * covariance is not positive definite does, its error (decisions.md [innovation-cholesky]), with the state
      * unchanged, or with a hybrid per cell, which is updated where it is, with the cells before the
      * failed one updated and the probabilities as they were [update-outcomes]
      */
@@ -681,7 +682,7 @@ public:
                     measurement,
                     points
                 );
-                finish<false>(std::forward<P>(executionPolicy), result);
+                return finish<false>(std::forward<P>(executionPolicy), result);
             }
             else
             {
@@ -698,9 +699,8 @@ public:
                 {
                     return std::unexpected{updated.error()};
                 }
-                finish(std::forward<P>(executionPolicy), result);
+                return finish(std::forward<P>(executionPolicy), result);
             }
-            return {};
         }
     }
 
@@ -820,8 +820,7 @@ public:
             {
                 return std::unexpected{updated.error()};
             }
-            finish(std::forward<P>(executionPolicy), result);
-            return {};
+            return finish(std::forward<P>(executionPolicy), result);
         }
     }
 
@@ -892,8 +891,7 @@ private:
         {
             return updated;
         }
-        finish<false>(std::forward<P>(policy), result);
-        return {};
+        return finish<false>(std::forward<P>(policy), result);
     }
 
     /** Moves each live cell's %Gaussian by \a predictCell, or under SharedCovariance, the most
@@ -937,9 +935,11 @@ private:
      * into it, under \a policy, swaps the posterior Gaussians in where \a Posterior says the update
      * wrote them there, and records the total in \a result. An update that wrote the cells where
      * they are, or changed none, passes false.
+     *
+     * \returns nothing, or WeightError::NonFinite if the likelihood is NaN or +inf, with the weights as they were
      */
     template <bool Posterior = true, typename P, typename ResultAllocator>
-    void
+    [[nodiscard]] std::expected<void, NumericError>
     finish(P && policy, RbPointMassFilterUpdate<Scalar, ResultAllocator> & result)
     {
         auto const cells = m_state.cells();
@@ -955,8 +955,13 @@ private:
                 return m_state.reweight(std::forward<P>(policy), points.logLikelihoods());
             }
         }();
+        if (!accepted && logLikelihood != -Eigen::NumTraits<Scalar>::infinity())
+        {
+            return std::unexpected{WeightError::NonFinite};
+        }
         internal::UpdateAccess::logLikelihood(result) = logLikelihood;
         result.accepted = accepted;
+        return {};
     }
 
     /** The cells' steps: the model and the method, or under a switching model the IMM recursion,

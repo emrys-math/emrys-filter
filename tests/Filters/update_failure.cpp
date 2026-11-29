@@ -7,10 +7,13 @@
 // conditional on a block in which every particle coincides returns the same error. A measurement
 // observed with roots::ridge() repairs an indefinite S instead, as
 // if its noise were larger by the ridge, and keeps the ridged S in its innovation, and one with a repair of
-// the user's own keeps that repair's S ([innovation-cholesky], [covariance-repair]). Headers under test:
+// the user's own keeps that repair's S ([innovation-cholesky], [covariance-repair]). A likelihood that is NaN or +inf
+// at a particle or a cell makes the update of ParticleFilter, RbParticleFilter, RbPointMassFilter, and PointMassFilter
+// return WeightError::NonFinite with the state unchanged ([update-outcomes]). Headers under test:
 // Models/Measurement.h, Models/Linearization.h, Models/FormSteps.h, Filters/KalmanFilter.h, Filters/MixtureFilter.h,
-// Filters/ImmFilter.h, Filters/RbUpdate.h, Filters/RbParticleFilter.h, Filters/RbPointMassFilter.h,
-// Distributions/ParticleSet.h.
+// Filters/ImmFilter.h, Filters/ParticleFilter.h, Filters/RbUpdate.h, Filters/RbParticleFilter.h,
+// Filters/RbPointMassFilter.h, Distributions/ParticleSet.h, Distributions/ParticleGaussian.h,
+// Distributions/GridGaussian.h.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -21,11 +24,13 @@
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
+#include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Filters/ImmFilter.h>
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/MixtureFilter.h>
+#include <EmrysFilter/Filters/ParticleFilter.h>
 #include <EmrysFilter/Filters/RbParticleFilter.h>
 #include <EmrysFilter/Filters/RbPointMassFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
@@ -704,4 +709,188 @@ TEST(UpdateFailure, AnImmRecursionGivenABlockReturnsTheErrorOfAFailingModeUpdate
     ASSERT_FALSE(gated);
     EXPECT_EQ(gated.error(), GaussianError::NotPositiveDefinite);
     EXPECT_TRUE(same(hybrid.conditional(0), known));
+}
+
+namespace
+{
+
+constexpr double notANumber = std::numeric_limits<double>::quiet_NaN();
+constexpr double infinite = std::numeric_limits<double>::infinity();
+
+// A fix of the position known only by its likelihood, whose logarithm is value at the position
+// where, exactly, and a unit Gaussian's exponent everywhere else.
+auto
+makeLikelihoodFix(Eigen::Vector2d const & where, double value)
+{
+    auto const likelihood =
+        Emrys::logLikelihood([where, value](auto const & in, auto const & x, auto const & observed) {
+            Eigen::Vector2d const position = Emrys::block<Position>(in, x);
+            return position == where ? value : -0.5 * (observed - position).squaredNorm();
+        });
+    return observe(Emrys::measurementModel(Emrys::reads(Emrys::path<Position>), likelihood), Eigen::Vector2d{0.5, 0.5});
+}
+
+// A fix of the velocity with unit noise whose function is NaN at the position where, exactly: the
+// Jacobian by the velocity is the identity there too, so S is positive definite, the residual at
+// that position is NaN, and so is its log-likelihood.
+auto
+makeVelocityFixThatIsNanAt(Eigen::Vector2d const & where)
+{
+    return observe(
+        methods::linearized(),
+        Emrys::measurementModel(
+            [where]<typename T>(auto const & in, auto const &, auto const & x) {
+                Eigen::Matrix<T, 2, 1> velocity = Emrys::block<Velocity>(in, x);
+                auto const position = Emrys::block<Position>(in, x);
+                if (position(0) == where(0) && position(1) == where(1))
+                {
+                    velocity(0) += notANumber;
+                }
+                return velocity;
+            },
+            Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+            additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()})
+        ),
+        Eigen::Vector2d{0.5, -0.5}
+    );
+}
+
+// A position that is no particle's and no cell's center, so that makeLikelihoodFix() there is
+// finite at every point.
+Eigen::Vector2d
+nowhere()
+{
+    return Eigen::Vector2d{1e9, 1e9};
+}
+
+// Whether two particle sets hold the same particles and weights, bit for bit.
+template <typename S>
+[[nodiscard]] bool
+sameParticles(S const & a, S const & b)
+{
+    return a.size() == b.size() && a.states() == b.states() && (a.logWeights() == b.logWeights()).all();
+}
+
+// Expects that filter's update with each of measurements returns WeightError::NonFinite and leaves
+// the state as it was by same(before, after).
+template <typename Filter, typename Same, typename... Measurements>
+void
+expectNonFinite(Filter & filter, Same const & same, Measurements const &... measurements)
+{
+    auto const before = filter.state();
+    auto const check = [&](auto const & measurement) {
+        auto const updated = filter.update(measurement);
+        ASSERT_FALSE(updated);
+        EXPECT_EQ(updated.error(), Emrys::WeightError::NonFinite);
+        EXPECT_TRUE(same(filter.state(), before));
+    };
+    (check(measurements), ...);
+}
+
+// Expects that resampling state, a particle set or a Rao-Blackwellized one whose particles are
+// particles, succeeds with every ancestor a particle's index.
+template <typename S, typename Particles>
+void
+expectResamples(S & state, Particles const & particles)
+{
+    auto rng = std::mt19937_64{23};
+    Eigen::Index const count = state.size();
+    ASSERT_TRUE(state.resample(rng));
+    ASSERT_EQ(Eigen::Index(particles.ancestors().size()), count);
+    for (Eigen::Index const ancestor : particles.ancestors())
+    {
+        EXPECT_GE(ancestor, 0);
+        EXPECT_LT(ancestor, count);
+    }
+    EXPECT_TRUE(state.logWeights().isFinite().all());
+}
+
+}  // namespace
+
+// A likelihood that is NaN or +inf at one particle is not the model's verdict on the observation
+// but a number that could not be computed: a particle filter's update returns
+// WeightError::NonFinite and leaves the particles and their weights as they were
+// ([update-outcomes]), where it once accepted the update and left NaN weights with a stored total
+// that called them normalized. So does a NaN in the model's function at one particle. The weights
+// are those of the update before, so the resample that follows is an ordinary one, with every
+// ancestor in range.
+TEST(UpdateFailure, AParticleFilterReturnsNonFiniteForALikelihoodThatIsNanOrInfinite)
+{
+    auto rng = std::mt19937_64{7};
+    auto const prior = makeUncertain();
+    Eigen::Matrix<double, 4, Eigen::Dynamic> const states = Emrys::drawSamples(prior.toDensity().value(), 8, rng);
+    auto filter = Emrys::ParticleFilter{makeModel(), ParticleSet<State>{states}};
+    ASSERT_TRUE(filter.update(makeLikelihoodFix(nowhere(), 0.0)));
+    Eigen::Vector2d const where = states.col(3).head(2);
+    expectNonFinite(
+        filter,
+        [](auto const & a, auto const & b) {
+            return sameParticles(a, b);
+        },
+        makeLikelihoodFix(where, notANumber),
+        makeLikelihoodFix(where, infinite),
+        makeVelocityFixThatIsNanAt(where)
+    );
+    expectResamples(filter.state(), filter.state());
+}
+
+// The same for a Rao-Blackwellized particle filter under either covariance form, which also keeps
+// each particle's Gaussian: the posterior Gaussians that the update by the function had written
+// are not swapped in.
+TEST(UpdateFailure, ARbParticleFilterReturnsNonFiniteForALikelihoodThatIsNanOrInfinite)
+{
+    auto const check = [](auto filter) {
+        ASSERT_TRUE(filter.update(makeLikelihoodFix(nowhere(), 0.0)));
+        Eigen::Vector2d const where = filter.state().particle(3);
+        expectNonFinite(
+            filter,
+            [](auto const & a, auto const & b) {
+                return sameState(a, b);
+            },
+            makeLikelihoodFix(where, notANumber),
+            makeLikelihoodFix(where, infinite),
+            makeVelocityFixThatIsNanAt(where)
+        );
+        expectResamples(filter.state(), filter.state().particles());
+    };
+    auto rng = std::mt19937_64{11};
+    check(RbParticleFilter{makeModel(), drawParticleGaussian<Position>(makeUncertain(), 8, rng)});
+    check(RbParticleFilter{makeModel(), drawParticleGaussian<Position, PerPointCovariance>(makeUncertain(), 8, rng)});
+}
+
+// The same for the point-mass filters, which once rejected such an update with a log-likelihood
+// that was not finite: a Rao-Blackwellized one under either covariance form keeps its cells, their
+// probabilities, and their Gaussians, and one over the whole state its cells and probabilities.
+TEST(UpdateFailure, APointMassFilterReturnsNonFiniteForALikelihoodThatIsNanOrInfinite)
+{
+    auto const same = [](auto const & a, auto const & b) {
+        return sameState(a, b);
+    };
+    auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-1.0, -1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3});
+    auto const velocity = GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{0.5, -0.5}, Eigen::Matrix2d::Identity()};
+    auto const check = [&](auto filter) {
+        ASSERT_TRUE(filter.update(makeLikelihoodFix(nowhere(), 0.0)));
+        Eigen::Vector2d const where = filter.state().center(3);
+        expectNonFinite(
+            filter,
+            same,
+            makeLikelihoodFix(where, notANumber),
+            makeLikelihoodFix(where, infinite),
+            makeVelocityFixThatIsNanAt(where)
+        );
+        EXPECT_EQ(filter.state().size(), 9);
+    };
+    check(RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity});
+    check(RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity, PerPointCovariance{}});
+
+    auto const whole =
+        regularGrid<Composite<Position>, Position>(Eigen::Vector2d{-1.0, -1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3});
+    auto const checkWhole = [&](auto filter) {
+        ASSERT_TRUE(filter.update(makeLikelihoodFix(nowhere(), 0.0)));
+        Eigen::Vector2d const where = filter.state().center(3);
+        expectNonFinite(filter, same, makeLikelihoodFix(where, notANumber), makeLikelihoodFix(where, infinite));
+        EXPECT_EQ(filter.state().size(), 9);
+    };
+    checkWhole(Emrys::PointMassFilter{whole});
+    checkWhole(Emrys::PointMassFilter{whole, PerPointCovariance{}});
 }

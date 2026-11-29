@@ -8,6 +8,14 @@ instead.
 
 ### Changed
 
+- An update of `ParticleFilter`, `RbParticleFilter`, `RbPointMassFilter`, and `PointMassFilter`
+  whose log-likelihood is NaN or +infinity at some particle or cell returns
+  `WeightError::NonFinite` with the state unchanged, as `HiddenMarkovFilter::update()` does. The
+  particle filters accepted such an update and left NaN weights that a later `logTotalWeight()`
+  took as normalized, and the point-mass filters rejected it with a log-likelihood that was not
+  finite. Check for the error where you tested `accepted` and `logLikelihood()` for these cases.
+  `ParticleGaussianParams::reweight()` and `GridGaussianParams::reweight()` return the evidence
+  and `false` for it, as before, and no longer assert that it is not NaN.
 - The license is now the Apache License 2.0 with LLVM Exceptions
   (`Apache-2.0 WITH LLVM-exception`), in place of MIT; 0.1.0 stays under MIT. It states that its
   grant is perpetual and irrevocable, and that a contribution is under the same license. The LLVM

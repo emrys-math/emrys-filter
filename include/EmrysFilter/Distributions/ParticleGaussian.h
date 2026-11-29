@@ -697,11 +697,13 @@ private:
      * \a posterior in as the particles' Gaussians. If every particle has likelihood zero, nothing
      * changes. The prior weights must define a distribution, as RbParticleFilter checks before an
      * update (decisions.md [update-outcomes]); weights that don't fail an assertion, and where it
-     * returns change nothing. The totals are reductions under \a policy; under Sequential it
-     * allocates nothing.
+     * returns change nothing. If the evidence is NaN or \f$ +\infty \f$ nothing changes either.
+     * The totals are reductions under \a policy; under Sequential it allocates nothing.
      *
      * \returns the log-evidence, \f$ \log \sum_i \hat w_i \, p(z \mid i) \f$ with normalized prior
-     * weights, and whether anything changed
+     * weights, and whether anything changed: false with \f$ -\infty \f$ for an observation no
+     * particle gives a density to, false with NaN or \f$ +\infty \f$ for one whose likelihood could
+     * not be computed, which the filter reports as WeightError::NonFinite
      */
     template <ExecutionPolicy P, typename Derived>
     [[nodiscard]] std::pair<Scalar, bool>
@@ -716,7 +718,8 @@ private:
      * logLikelihoods, posterior) does, and keeps the particles' Gaussians where they are: for an
      * update that changed none (decisions.md [update-outcomes]).
      *
-     * \returns the log-evidence and whether anything changed
+     * \returns the log-evidence and whether anything changed, as reweight(policy, logLikelihoods,
+     * posterior) does
      */
     template <ExecutionPolicy P, typename Derived>
     [[nodiscard]] std::pair<Scalar, bool>
@@ -742,8 +745,8 @@ private:
         auto const logWeights = m_particles.logWeights() - *logTotal + logLikelihoods.derived();
         // A NaN log-likelihood at any particle makes the evidence NaN.
         Scalar const logLikelihood = logSumExp(std::forward<P>(policy), logWeights);
-        EMRYS_FILTER_ASSERT(!isNaN(logLikelihood) && "the measurement's log-likelihood must not be NaN");
-        if (logLikelihood == -Eigen::NumTraits<Scalar>::infinity())
+        if (!(logLikelihood > -Eigen::NumTraits<Scalar>::infinity()
+              && logLikelihood < Eigen::NumTraits<Scalar>::infinity()))
         {
             return {logLikelihood, false};
         }

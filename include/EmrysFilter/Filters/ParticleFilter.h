@@ -482,7 +482,8 @@ public:
      *
      * \returns the observation's log-likelihood under the particles and whether it was accepted
      * (see ParticleFilterUpdate), or the WeightError of prior weights that fail to define a
-     * distribution, as weights set to zero by the caller do, with the state unchanged
+     * distribution, as weights set to zero by the caller do, or WeightError::NonFinite if the
+     * likelihood at some particle is NaN or \f$ +\infty \f$, with the state unchanged
      */
     template <internal::WeighsPoints M>
     [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
@@ -510,7 +511,10 @@ public:
         logWeights += m_state.logWeights() - *logTotal;
         // A NaN log-likelihood at any particle makes the evidence NaN.
         Scalar_ const logLikelihood = logSumExp(std::forward<P>(policy), logWeights);
-        EMRYS_FILTER_ASSERT(!isNaN(logLikelihood) && "the measurement's log-likelihood must not be NaN");
+        if (!(logLikelihood < Eigen::NumTraits<Scalar_>::infinity()))
+        {
+            return std::unexpected{WeightError::NonFinite};
+        }
         auto result = ParticleFilterUpdate<Scalar_>{};
         internal::UpdateAccess::logLikelihood(result) = logLikelihood;
         result.accepted = logLikelihood > -Eigen::NumTraits<Scalar_>::infinity();

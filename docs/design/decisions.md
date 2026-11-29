@@ -2860,12 +2860,12 @@ undo one.*
 state, on every part or on those its policy passed: `accepted`. Its policy *rejects* every part, or
 the model gives the observation *no density* under any part of nonzero weight: not `accepted`, the
 state as it was, and `logLikelihood()` finite over every part or $-\infty$. Or the number *cannot be
-computed*: a `NumericError` [innovation-cholesky], the state valid. An update decides each part from
+computed*: a `NumericError` [innovation-cholesky], the state valid; a likelihood over particles,
+cells, or discrete values that is NaN or $+\infty$ is `NonFinite`. An update decides each part from
 quantities sized by the measurement before it writes that part (a `Gate` on the NIS, in every form
 [gaussian-forms]) and writes the weights last, so a rejection copies nothing; after an error, parts
-updated in place before the failed one stay updated, with the weights as they were. A recursion
-whose update is not `accepted` has not written its state [filters-and-recursions]. `NisMonitor`
-counts rejected updates.
+updated in place stay updated, with the weights as they were. A recursion whose update is not
+`accepted` has not written its state [filters-and-recursions]. `NisMonitor` counts rejected updates.
 
 **Why.** A run's score is the sum of `logLikelihood()`. A rejected update still predicted the
 observation, so its log-likelihood is its score; skipping it would make the tightest gate the best
@@ -2873,11 +2873,11 @@ model. A copy to undo a failure would cost as much as the update, on every updat
 skips rejections hides a diverged filter behind its gate, and is low even for a consistent one.
 
 **Rejected.** An impossible observation as an error: it is the model's verdict on the data, not a
-failure to compute it. Rolling back a failed update of several parts: it needs a copy, or a second
-pass that keeps each part's gain. A `logLikelihood` field on some results: generic code needs one
-spelling. Undefined weights as a precondition: a caller's matrix that does not factorize is an
-error, and so are its weights. A `std::variant` or a class in place of one enumeration with two
-names: a comparison with an enumerator would not compile.
+failure to compute it, as a NaN or $+\infty$ likelihood is. Rolling back a failed update of several
+parts: it needs a copy, or a second pass that keeps each part's gain. A `logLikelihood` field on
+some results: generic code needs one spelling. Undefined weights as a precondition: a caller's
+matrix that does not factorize is an error, and so are its weights. A `std::variant` or a class in
+place of one enumeration with two names: a comparison with an enumerator would not compile.
 
 **Where.** `Core/NumericError.h`, `Filters/Recursion.h`, each filter's `update()`, the acceptors in
 `Models/FormSteps.h` and `Models/Reduction.h`; `tests/Filters/update_outcomes.cpp`.
