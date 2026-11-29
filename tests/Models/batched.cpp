@@ -1212,6 +1212,39 @@ TEST(Batched, BatchSizeIsKeptThroughPlacementAndComposition)
     EXPECT_EQ(Emrys::internal::batchSizeOf(mixed.function()), 300);
 }
 
+// A fixed-step model over a batched function moves the particles as the continuous model does over the
+// step, from the same draws, with the cached factor of the noise and the step's time passed to the one
+// call: one call under Sequential, one per chunk under another policy, and the particles are
+// Sequential's.
+TEST(Batched, ParticleFilterOfAFixedStepModelCallsTheBatchedFunctionLikeTheContinuousOne)
+{
+    auto continuous = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 13)};
+    auto rng = std::mt19937_64{17};
+    continuous.predict(rng, 0.5);
+    auto const check = [&](auto const & policy) {
+        auto filter =
+            Emrys::ParticleFilter{Emrys::FixedStepModel{batchedVelocityModel(), State{}, 0.5}, makeParticles(3000, 13)};
+        auto same = std::mt19937_64{17};
+        stepCalls = 0;
+        stepColumns = 0;
+        filter.predict(policy, same);
+        EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
+        EXPECT_EQ(stepColumns, 3000);
+        EXPECT_LT((filter.state().states() - continuous.state().states()).cwiseAbs().maxCoeff(), 1e-12);
+    };
+    {
+        auto filter =
+            Emrys::ParticleFilter{Emrys::FixedStepModel{batchedVelocityModel(), State{}, 0.5}, makeParticles(3000, 13)};
+        auto same = std::mt19937_64{17};
+        stepCalls = 0;
+        filter.predict(same);
+        EXPECT_EQ(stepCalls, 1);
+        EXPECT_LT((filter.state().states() - continuous.state().states()).cwiseAbs().maxCoeff(), 1e-12);
+    }
+    check(EmrysTest::ReversedPolicy{});
+    check(EmrysTest::ThreadsPolicy{});
+}
+
 // A batched process model with an uncertain input moves the particles as its per-point form does
 // from the same generator: each particle's draws, its noise and then its input, are taken in the
 // same order before the one call.
@@ -1227,4 +1260,37 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelAsPerPoint)
     byBatch.predict(second, 0.5, accelerometer);
     EXPECT_EQ(stepCalls, 1);
     EXPECT_LT((byBatch.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
+}
+
+// Under a policy other than Sequential, a batched model with an uncertain input, continuous or
+// fixed-step, draws each particle's noise and then its input as Sequential does and calls the function once
+// per chunk, so the particles are Sequential's bitwise.
+TEST(Batched, ParticleFilterDrawsInputsForABatchedModelUnderAPolicy)
+{
+    auto const accelerometer = accelerometerReading();
+    auto sequential = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
+    auto sequentialRng = std::mt19937_64{23};
+    sequential.predict(sequentialRng, 0.5, accelerometer);
+    auto fixedSequential =
+        Emrys::ParticleFilter{Emrys::FixedStepModel{batchedForcedModel(), State{}, 0.5}, makeParticles(3000, 19)};
+    auto fixedRng = std::mt19937_64{23};
+    fixedSequential.predict(fixedRng, accelerometer);
+    EXPECT_EQ(fixedSequential.state().states(), sequential.state().states());
+    auto const check = [&](auto const & policy) {
+        auto filter = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
+        auto rng = std::mt19937_64{23};
+        stepCalls = 0;
+        filter.predict(policy, rng, 0.5, accelerometer);
+        EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
+        EXPECT_EQ(filter.state().states(), sequential.state().states());
+        auto fixed =
+            Emrys::ParticleFilter{Emrys::FixedStepModel{batchedForcedModel(), State{}, 0.5}, makeParticles(3000, 19)};
+        auto fixedPolicyRng = std::mt19937_64{23};
+        stepCalls = 0;
+        fixed.predict(policy, fixedPolicyRng, accelerometer);
+        EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
+        EXPECT_EQ(fixed.state().states(), sequential.state().states());
+    };
+    check(EmrysTest::ReversedPolicy{});
+    check(EmrysTest::ThreadsPolicy{});
 }
