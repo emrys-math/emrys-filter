@@ -217,18 +217,20 @@ TEST(FitMixture, FloorScalesWithEachDimension)
     }
 
     // Dimensions a million times apart in scale, sampled: no variance is below its dimension's floor,
-    // and the narrow dimension's stays near its own scale.
+    // and the narrow dimension's stays below the source's variance in it, a millionth squared of the
+    // wide one's, where a floor that leaked across dimensions would put it near the wide one's.
     auto const truth = makeTrueMixture();
     Eigen::Matrix2Xd samples = Emrys::drawSamples(truth.toDensity().value(), 5000, rng);
     samples.row(1) *= 1e-6;
     auto const sampledFit = Emrys::fitMixture(Particles2{samples}, 3, rng, options);
     ASSERT_TRUE(sampledFit.has_value());
-    Eigen::Vector2d const sampledFloor = regularization * varianceOf(samples, Eigen::ArrayXd::Ones(5000));
+    Eigen::Vector2d const sampledVariance = varianceOf(samples, Eigen::ArrayXd::Ones(5000));
+    Eigen::Vector2d const sampledFloor = regularization * sampledVariance;
     for (auto const & component : sampledFit->mixture)
     {
         EXPECT_GE(component.component.covarianceLower()(0, 0), sampledFloor(0));
         EXPECT_GE(component.component.covarianceLower()(1, 1), sampledFloor(1));
-        EXPECT_LT(component.component.covarianceLower()(1, 1), 1e-10) << "floor leaked across dimensions";
+        EXPECT_LT(component.component.covarianceLower()(1, 1), sampledVariance(1)) << "floor leaked across dimensions";
     }
 }
 
