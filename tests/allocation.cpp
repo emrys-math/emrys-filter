@@ -671,3 +671,67 @@ TEST(Allocation, HiddenMarkovFilterAndSmootherStepWithoutAllocating)
     expectStepsAllocateNothing(step);
     EXPECT_EQ(window.size(), 5);
 }
+
+// A fixed-lag GaussianHistory over a bounded run-time-sized space and a CategoricalHistory over a bounded
+// run-time-sized value space keep each step inline in its node, so they allocate nothing once the window is
+// full, in recording and smoothing: the claim of their class documentation [allocation], [smoothing].
+TEST(Allocation, BoundedSpaceHistoriesAllocateNothingOnceFull)
+{
+    using Bounded = Emrys::Linear<Eigen::Dynamic, 4>;
+    using Moments = Emrys::GaussianParams<Bounded>;
+    using Joint = Emrys::PredictedJoint<Bounded>;
+    Eigen::VectorXd const mean = Eigen::VectorXd::LinSpaced(3, -1.0, 1.0);
+    Eigen::MatrixXd const cov = 2.0 * Eigen::MatrixXd::Identity(3, 3);
+    Eigen::MatrixXd const predictedCov = cov + 0.5 * Eigen::MatrixXd::Identity(3, 3);
+    Eigen::MatrixXd const cross = 0.9 * cov;
+    auto const joint =
+        Joint{Moments{Bounded{}, mean, cov}, Moments{Bounded{}, mean, predictedCov}, Joint::MatrixType{cross}};
+    auto const latest = Moments{Bounded{}, mean, 1.5 * Eigen::MatrixXd::Identity(3, 3)};
+    auto gaussian = GaussianHistory<Bounded>{Lag{4}};
+    auto const gaussianStep = [&](int) {
+        gaussian.push(joint);
+        gaussian.smooth(latest);
+    };
+    for (int k = 0; k < 4; ++k)
+    {
+        gaussianStep(k);
+    }
+    expectStepsAllocateNothing(gaussianStep);
+    EXPECT_EQ(gaussian.size(), 4);
+
+    using Space = Emrys::Finite<Eigen::Dynamic, 6>;
+    auto const space = Space{3};
+    auto const emissions = Eigen::MatrixXd{{0.9, 0.1}, {0.4, 0.6}, {0.15, 0.85}};
+    auto const table = Emrys::EmissionTable{space, Emrys::Finite<2>{}, emissions};
+    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8, space).value()};
+    auto categorical = Emrys::CategoricalHistory<Space>{Lag{5}};
+    auto const categoricalStep = [&](int k) {
+        categorical.push(hidden.predictJoint());
+        EXPECT_TRUE(hidden.update(table.observe(k % 2)));
+        categorical.smooth(hidden.state());
+    };
+    for (int k = 0; k < 5; ++k)
+    {
+        categoricalStep(k);
+    }
+    expectStepsAllocateNothing(categoricalStep);
+    EXPECT_EQ(categorical.size(), 5);
+}
+
+// mostProbableSequence() of a pmr history takes the sequence's values from the history's allocator.
+TEST(Allocation, MostProbableSequenceTakesItsValuesFromTheHistorysAllocator)
+{
+    using Space = Emrys::Finite<3>;
+    auto resource = std::pmr::monotonic_buffer_resource{};
+    auto const allocator = Pmr{&resource};
+    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8).value()};
+    auto history = Emrys::CategoricalHistory<Space, double, Pmr>{allocator};
+    for (int k = 0; k < 3; ++k)
+    {
+        history.push(hidden.predictJoint());
+    }
+    history.smooth(hidden.state());
+    auto const path = mostProbableSequence(history, hidden.state());
+    EXPECT_EQ(path.values.size(), 4U);
+    EXPECT_EQ(path.values.get_allocator(), allocator);
+}
