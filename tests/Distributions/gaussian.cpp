@@ -611,6 +611,46 @@ TEST(GaussianParams, ConstructedWithoutValuesIsZero)
     EXPECT_TRUE(Emrys::SqrtInfoGaussianParams<Linear<2>>{}.infoRoot().isZero());
 }
 
+// Copying or moving parameters carries over a valid factorization: the new object reads the same
+// cached log-determinant without factorizing, which internal::FactorizedGaussian does not do. A
+// copy of parameters never factorized has no factorization to carry, and factorizes on demand.
+TEST(GaussianParams, CopiesAndMovesCarryAValidFactorization)
+{
+    using MG = GaussianParams<Linear<2>>;
+    using Factorized = Emrys::internal::FactorizedGaussian;
+    Eigen::Matrix2d const cov{{2.0, 0.5}, {0.5, 1.0}};
+    auto const make = [&] {
+        return MG{Eigen::Vector2d{1.0, 2.0}, cov};
+    };
+    double const logDeterminant = std::log(cov.determinant());
+
+    auto source = make();
+    ASSERT_TRUE(source.factorize());
+    EXPECT_NEAR(Factorized::logDeterminant(source), logDeterminant, 1e-14);
+
+    auto const copied = MG{source};
+    EXPECT_EQ(Factorized::logDeterminant(copied), Factorized::logDeterminant(source));
+    auto assigned = make();
+    assigned = source;
+    EXPECT_EQ(Factorized::logDeterminant(assigned), Factorized::logDeterminant(source));
+    // The source keeps its own factorization after being copied.
+    EXPECT_NEAR(Factorized::logDeterminant(source), logDeterminant, 1e-14);
+
+    auto const moved = MG{std::move(source)};
+    EXPECT_NEAR(Factorized::logDeterminant(moved), logDeterminant, 1e-14);
+    auto moveAssigned = make();
+    auto other = make();
+    ASSERT_TRUE(other.factorize());
+    moveAssigned = std::move(other);
+    EXPECT_NEAR(Factorized::logDeterminant(moveAssigned), logDeterminant, 1e-14);
+
+    // The copies of one never factorized factorize when asked, to the same value.
+    auto const fresh = make();
+    auto copyOfFresh = MG{fresh};
+    ASSERT_TRUE(copyOfFresh.factorize());
+    EXPECT_NEAR(Factorized::logDeterminant(copyOfFresh), logDeterminant, 1e-14);
+}
+
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 
 class GaussianDeathTest : public ::testing::Test
@@ -693,6 +733,25 @@ TEST_F(GaussianDeathTest, ReadAfterMove)
         },
         "changed while a view"
     );
+}
+
+// A copy of parameters never factorized has no factorization to read, and neither has a factorized
+// set after it is moved from; internal::FactorizedGaussian asserts it.
+TEST_F(GaussianDeathTest, NoFactorizationIsCarriedFromAnUnfactorizedSource)
+{
+    using Factorized = Emrys::internal::FactorizedGaussian;
+    auto source = make();
+    EXPECT_DEATH(std::ignore = Factorized::logDeterminant(MG{source}), "must be factorized");
+    ASSERT_TRUE(source.factorize());
+#    ifndef __clang_analyzer__
+    EXPECT_DEATH(
+        {
+            [[maybe_unused]] auto stolen = MG{std::move(source)};
+            std::ignore = Factorized::logDeterminant(source);
+        },
+        "must be factorized"
+    );
+#    endif
 }
 
 #endif

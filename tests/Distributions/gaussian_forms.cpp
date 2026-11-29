@@ -545,6 +545,35 @@ TEST(GaussianForms, InfoFormsWithNoInfo)
     EXPECT_EQ(bad.mean().error(), GaussianError::NonFinite);
 }
 
+// A conversion to the form the argument already has: toGaussian(), toSqrt(), and toInfo() build their
+// result from the accessors, and match the argument; toSqrtInfo() of a SqrtInfoGaussianParams
+// returns a copy without reading any accessor, so a singular root gives no error there, where
+// toGaussian() and toSqrt() of the same argument report GaussianError::Singular.
+TEST(GaussianForms, ConversionToTheOwnFormMatchesTheArgument)
+{
+    auto const g = GaussianParams<Pose>{Eigen::Vector3d{1.0, 2.0, 3.0}, makeCov()};
+    auto const root = Emrys::toSqrt(g).value();
+    auto const info = Emrys::toInfo(g).value();
+    auto const rootInfo = Emrys::toSqrtInfo(g).value();
+
+    EXPECT_EQ(Emrys::toGaussian(g).value().covarianceLower(), g.covarianceLower());
+    EXPECT_TRUE(Emrys::toSqrt(root)->root().isApprox(root.root(), 1e-14));
+    EXPECT_TRUE(Emrys::toInfo(info)->precision()->isApprox(*info.precision(), 1e-14));
+    auto const same = Emrys::toSqrtInfo(rootInfo);
+    ASSERT_TRUE(same);
+    EXPECT_EQ(same->infoRoot(), rootInfo.infoRoot());
+    EXPECT_EQ(same->reference(), rootInfo.reference());
+
+    Eigen::Vector3d const reference = Eigen::Vector3d::Zero();
+    auto const singular =
+        SqrtInfoGaussianParams<Linear<3>>{reference, Eigen::Matrix3d::Zero(), Eigen::Vector3d::Zero()};
+    auto const unchanged = Emrys::toSqrtInfo(singular);
+    ASSERT_TRUE(unchanged);
+    EXPECT_TRUE(unchanged->infoRoot().isZero(0.0));
+    EXPECT_EQ(Emrys::toGaussian(singular).error(), GaussianError::Singular);
+    EXPECT_EQ(Emrys::toSqrt(singular).error(), GaussianError::Singular);
+}
+
 // Every conversion from a Gaussian and back gives the same Gaussian, on a space with a periodic
 // coordinate. The factors of the conversions are the unique ones with a positive diagonal: the
 // lower Cholesky factor of Σ for the square-root form and the upper Cholesky factor of Λ for the

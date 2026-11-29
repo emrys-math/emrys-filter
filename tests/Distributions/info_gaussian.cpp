@@ -19,6 +19,7 @@
 
 #include <array>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 using Emrys::Composite;
@@ -426,3 +427,48 @@ TEST(InfoGaussianParams, ConditionalMatchesTheCovarianceForm)
     EXPECT_TRUE(givenPosition.mean()->isApprox(expectedGivenPosition.mean(), 1e-12));
     EXPECT_TRUE(givenPosition.covariance()->isApprox(expectedGivenPosition.covarianceLower(), 1e-12));
 }
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+
+// Reading a density of information parameters that were moved from dies, as does one of parameters
+// assigned to by copy or by move, as GaussianDeathTest.ReadAfterMove shows for the covariance form
+// [view-stamp]; a factorization the parameters held does not keep the view valid.
+TEST(InfoGaussianDeathTest, ReadAfterMoveOrAssignment)
+{
+    auto const make = [] {
+        return InfoGaussianParams<Track>{mean4, Eigen::Matrix4d::Identity() * 2, Eigen::Vector4d::Zero()};
+    };
+    auto info = make();
+    ASSERT_TRUE(info.factorize());
+    auto const g = info.toDensity();
+    ASSERT_TRUE(g.has_value());
+    EXPECT_EQ(g->logPeak(), g->logPeak());
+    // clang-tidy, which defines __clang_analyzer__, would report the read after the move that the
+    // test makes on purpose.
+#    ifndef __clang_analyzer__
+    EXPECT_DEATH(
+        {
+            [[maybe_unused]] auto stolen = std::move(info);
+            std::ignore = g->logPeak();
+        },
+        "changed while a view"
+    );
+#    endif
+    EXPECT_DEATH(
+        {
+            info = make();
+            std::ignore = g->logPeak();
+        },
+        "changed while a view"
+    );
+    auto const other = make();
+    EXPECT_DEATH(
+        {
+            info = other;
+            std::ignore = g->logPeak();
+        },
+        "changed while a view"
+    );
+}
+
+#endif
