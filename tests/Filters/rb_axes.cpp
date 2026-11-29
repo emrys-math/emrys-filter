@@ -70,7 +70,7 @@ struct Mode : Emrys::Named<Steady, Maneuvering>
 {};
 
 using State = Composite<Position, Velocity>;
-using Whole = Composite<Position, Bias, Drift>;
+using FullState = Composite<Position, Bias, Drift>;
 using Rest = Composite<Bias, Drift>;
 
 template <typename Scalar>
@@ -179,7 +179,7 @@ template <typename Scalar, typename Covariance>
 auto
 makeGridFilter()
 {
-    auto const grid = Emrys::regularGrid<Whole, Position>(
+    auto const grid = Emrys::regularGrid<FullState, Position>(
         Eigen::Matrix<Scalar, 2, 1>{Scalar(-4), Scalar(-6)},
         Eigen::Matrix<Scalar, 2, 1>{Scalar(3), Scalar(4)},
         {4, 5}
@@ -355,7 +355,7 @@ TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
     };
     EXPECT_DEATH(particles.predict(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");
 
-    auto const grid = Emrys::regularGrid<Whole, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    auto const grid = Emrys::regularGrid<FullState, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
     auto cells = RbPointMassFilter{
         Emrys::FixedStepModel{ConstantVelocity<Bias, Drift>{0.01}, grid.restSpace(), 1.0},

@@ -60,7 +60,7 @@ using State = Composite<Position, Velocity>;
 using Rest = ParticleGaussianParams<State, Position>::RestSpace;
 using Vector1 = Eigen::Matrix<double, 1, 1>;
 
-constexpr double infinity = std::numeric_limits<double>::infinity();
+constexpr double inf = std::numeric_limits<double>::infinity();
 
 struct Steady
 {};
@@ -368,8 +368,8 @@ TEST(RbHybridUpdates, AGateThatRejectsEveryModeOfAParticleLeavesItsHybrid)
         filter.update(makeVelocityFixAt(where, 1.0, 1e3, 1.0, Eigen::Vector2d{1.0, 0.5}), reductions::gate(0.99));
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->accepted);
-    EXPECT_EQ(result->logLikelihoods()(2), -infinity);
-    EXPECT_EQ(filter.state().logWeight(2), -infinity);
+    EXPECT_EQ(result->logLikelihoods()(2), -inf);
+    EXPECT_EQ(filter.state().logWeight(2), -inf);
     EXPECT_TRUE(result->nis().isNaN()(2));
     for (Eigen::Index i = 0; i < before.size(); ++i)
     {
@@ -396,7 +396,7 @@ TEST(RbHybridUpdates, AGateThatRejectsEveryModeOfACellRemovesTheCell)
         filter.update(makeVelocityFixAt(where, 1.0, 1e3, 1.0, Eigen::Vector2d{1.0, 0.5}), reductions::gate(0.99));
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->accepted);
-    EXPECT_EQ(result->logLikelihoods()(3), -infinity);
+    EXPECT_EQ(result->logLikelihoods()(3), -inf);
     EXPECT_EQ(filter.state().size(), before.size() - 1);
     for (Eigen::Index i = 0; i < filter.state().size(); ++i)
     {
