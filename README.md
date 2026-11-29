@@ -153,6 +153,6 @@ A manif group can be wrapped as a `Space` and estimated with any filter here.
 
 The library is at 0.1.0. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
 
-The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
+To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 
 Apache License 2.0 with LLVM Exceptions ([LICENSE](LICENSE)). Copyright (c) 2026 Jay Moore.

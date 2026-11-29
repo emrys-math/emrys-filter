@@ -10,6 +10,10 @@ The library is under the Apache License 2.0 with LLVM Exceptions ([LICENSE](LICE
 
 Everyone who takes part in the project follows the organization's [Code of Conduct](https://github.com/emrys-math/.github/blob/main/CODE_OF_CONDUCT.md). It says which topics belong in the organization's spaces, the rules that discussion follows, and how to report a violation.
 
+## Reporting a bug
+
+Open a **Bug report** issue. The form asks for what happened, what you expected and why, a complete program that shows it, the library's commit or tag, and the compiler, standard library, Eigen version, and platform. Build the program in a Debug configuration first, so that `EMRYS_FILTER_ASSERT` runs: an assertion that names a wrong input is not a bug unless the input is right. A memory error or a call that never returns, caused by the values passed in, is a vulnerability, and is reported privately as [SECURITY.md](SECURITY.md) says.
+
 ## Proposing a feature
 
 Open a **Feature request** issue. The form asks for the need and for the literature: the paper, book, or thesis the feature would implement, cited by first author, year, title, and venue, with the section or equation numbers the code would follow. A preprint is fine. A method that has no reference yet can't go into the library, but it can go on the research page below.
