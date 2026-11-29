@@ -25,8 +25,8 @@ reference is hand-written code.
 | Ranging EKF, 12 or more anchors | 1.10–1.23 | 1.09–1.34 | 1.09–1.29 | 0.37–0.64 |
 | Attitude EKF, analytic Jacobians | 1.55 | 1.56 | 1.46 | 1.08 |
 | Attitude EKF, autodiff | 1.52 | 1.73 | 1.49 | 1.15 |
-| Particle filter, 2D | 1.06–1.10 | 1.30–1.47 | 1.02–1.08 | |
-| Particle filter, 3D | 1.04–1.10 | 1.28–1.55 | 1.07–1.15 | |
+| Particle filter, 2D | 1.06–1.10 | 1.30–1.41 | 1.02–1.08 | |
+| Particle filter, 3D | 1.04–1.10 | 1.28–1.41 | 1.07–1.15 | |
 
 The library costs more than the hand code in every case. Against hand code with Eigen's LLT, the
 ranging EKF takes 0.35 to 0.80 of the time. The attitude EKF takes more time than that hand code,
@@ -154,8 +154,8 @@ reference. Instructions are counted at 1000 particles.
 
 | Per particle and step | Hand code | EmrysFilter |
 |---|---|---|
-| 2D, Windows | 50–57 ns | 66–80 ns |
-| 3D, Windows | 68–71 ns | 89–109 ns |
+| 2D, Windows | 46–50 ns | 61–70 ns |
+| 3D, Windows | 66–71 ns | 85–100 ns |
 | 2D, Linux | 141–164 ns | 145–168 ns |
 | 3D, Linux | 210–217 ns | 225–248 ns |
 
@@ -167,6 +167,13 @@ the Windows ones.
 |---|---|---|---|---|
 | 2D | 833 | 900 | 885 | 913 |
 | 3D | 1,345 | 1,482 | 1,451 | 1,397 |
+
+The batched likelihood takes a batch of particles in one call, at most 65536 unless its function
+says otherwise with `batchSize(n)`. On Windows with Clang it takes 1.40 to 1.41 times the hand
+code's time at every count from a thousand particles to a million, in 2D and in 3D, against 1.34 to
+1.37 for the noise's likelihood at each particle; with MSVC 1.42 to 1.46, against 1.38 to 1.54.
+Before `82425bd` the batch was one call over every particle, whose input and output outgrew the
+cache: at a million particles it took 1.47 and 1.55 times with Clang.
 
 ## With MSVC
 
@@ -185,7 +192,7 @@ correctly. So the pairs against mherb/kalman and FrancoisCarouge/Kalman are not 
 | Ranging EKF, 12 or more anchors, `double`, and 2D with 16 in `float` | 1.15–1.25 | 0.45–0.81 |
 | Ranging EKF, 3D, 6, 12, and 24 anchors, `float` | 0.21–0.66 | 0.48–0.88 |
 | Attitude EKF, analytic and autodiff | 1.61, 1.25 | 1.20, 1.15 |
-| Particle filter, 2D and 3D | 1.34–1.57 | |
+| Particle filter, 2D and 3D | 1.35–1.54 | |
 
 The ratios below 1, in `float` at 3D, are MSVC's code for the hand code, not the library's. With
 6, 12, and 24 anchors the hand code's step takes 443, 1,461, and 5,534 ns, against 173, 448, and
@@ -383,5 +390,6 @@ Every number but the compile times was measured at `ab1b0b9` on 2026-11-27, but 
 again. The particle filter's instructions, the footprint, and the MSVC comparisons with the other
 libraries are of `68d4cfd` (2026-11-26), before `19019da`, `c679b0a`, and `ab1b0b9`. The particle
 filter's times on Linux are of `2829773`, whose particle steps are the same on both sides, but for
-the 3D rows at a million particles, which `9fa89d5` made comparable. The compile times are of
-2026-11-01.
+the 3D rows at a million particles, which `9fa89d5` made comparable. Its times and ratios on
+Windows, with Clang and with MSVC, are of `82425bd` (2026-11-28), one run each. The compile times
+are of 2026-11-01.

@@ -1075,10 +1075,6 @@ that costs, and is the test of the probability and covariance you choose.
 - The ensemble Kalman filter.
 - Built-in process models for a coordinated turn and for a gyroscope: the examples write these
   themselves.
-- Batched functions throughout. Every method takes a function marked `batched(f)`
-  (`Models/Batched.h`), which takes every point at once, but only the particle filter and the
-  Rao-Blackwellized reweighting call it once per set; the sigma-point transforms still call it
-  once per point.
 - Counter-based random numbers and a GPU backend. Every loop over a count already takes an
   execution policy.
 - Concepts with short compile errors for the model contracts, and `checkModel<Model, Space>()`.

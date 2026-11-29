@@ -72,39 +72,6 @@ Done when: 0.2.0 is published from its tag.
 
 Done when: the singular case is decided and passes its tests on all three compilers.
 
-## 18c. Batched functions — in progress
-
-[batched-functions]: a function marked `batched(f)` takes every point at once and writes one output
-`Y`, with Jacobians by block when its mark gives them, and the library calls it once per batch. It
-takes each of the function forms of [model-policies], `h(in, out, X, Y)` to `h(X, Y)` and a process
-model's with `dt` before `Y`, and a whole-state model's writes its Jacobian whole, `jacobian(Y, j)`
-[whole-state-models].
-
-Every call site takes a batched function and calls it once per batch: the particle filter's
-predict and update and the Rao-Blackwellized reweighting once per batch of at most the function's
-`batchSize(n)`, 65536 unless given, and of at most a chunk under a parallel policy
-(`internal::forEachBatch()`), so that the scratch holds one batch; the sigma-point
-transforms, the factored one, the iterated posterior linearization filter, the update given a block
-(`PinnedMeasurement`), and the Rao-Blackwellized prediction of hybrid particles once per point set,
-through `Transform::evaluateEach()` and the function objects the resolvers give; the likelihood
-widened by uncertain inputs once per batch; `on()`, `compose()` part by part, and `onEach()`
-once per repetition. `Linearized` and the iterated updates call `Batched::operator()`, a batch of
-one column, which is their final form. Where a method needs the Jacobian at every point,
-`internal::callBatchedWithJacobians()` takes it from the function's mark or by dual numbers over
-the batch. `tests/Models/batched.cpp` counts the calls and matches each against the per-point form;
-`tests/parallel.cpp` and `tests/allocation_particles.cpp` have their cases, and
-`BATCHED_NOT_GENERIC` the negative compile test.
-
-- [ ] Benchmark: publish the ranging particle filter's batched row at $10^4$ and $10^6$
-      particles, from a full run of the particle runner with Clang and with MSVC on Windows at the
-      commit that bounds the batch, and the ranges of the page's particle rows that the batched row
-      set. A run of 200 samples on Windows with Clang put it at 1.40 and 1.41 times the hand loop in
-      2D and 3D at $10^6$ in batches of 256 to 4096, against 1.46 and 1.55 in one call, and the
-      noise row at 1.34 and 1.36; the default of 65536 measured 1.42 and 1.41.
-
-Done when: every call site above takes a batched function, the tests pass on all three compilers,
-and the benchmark row is published.
-
 ## 18. Execution policies — in progress
 
 [execution-policies]; the loops and the reasoning are in parallelism.md. Every loop takes a policy.
@@ -1254,3 +1221,4 @@ resolve.
 | 17zv | `OrnsteinUhlenbeck<B, RevertingTo<M>>`, an Ornstein-Uhlenbeck block about a mean read from another block | [continuous-time-noise] |
 | 17zw | What 17zt left: constant items read in closed form and taken by a batched function, the blocks wanted passed on by the update given a block, a composition at a point, and `transform()`, and `onEach()` of a model that names `shared(path<Name>)` | [affine-coordinates], [returned-jacobians], [batched-functions] |
 | 17zu | Selections of a repeated block, `path<Landmarks>[k]`, `[Eigen::seqN(first, n)]`, or a list, in `reads()`, `writes()`, placements, compositions, the accessors, every distribution, and every filter | [repetition-selections], [selected-reads], [selected-writes], [composed-selections], [model-placement] |
+| 18c | Batched functions, `batched(f)` and `batchSize(n)`, called once per batch at every call site: the particle filter, the point-mass filter, the Rao-Blackwellized reweighting, the sigma-point transforms, the update given a block, `on()`, `compose()`, and `onEach()` | [batched-functions] |
