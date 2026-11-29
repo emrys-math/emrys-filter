@@ -746,6 +746,45 @@ TYPED_TEST(PruneRules, TheActionsSayWhetherTheyPruned)
     this->expectPruned(state, std::log(7.0 / 16.0), {1, 3});
 }
 
+// setWeights() on a grid pruned to cells 1 to 4 reads the weights of the live cells only: a weight
+// on a dead cell changes nothing, a live cell given weight zero is removed with its conditional
+// kept in step, the rest are normalized, and weights that give every live cell zero are refused
+// with the cells and weights as they were ([update-outcomes]).
+TEST(GridSetWeights, ReadsOnlyTheLiveCellsOfAPrunedGrid)
+{
+    auto state = GridStates::make();
+    static_cast<void>(state.pruneBelow(std::log(0.1)));
+    ASSERT_EQ(state.size(), 4);  // cells 1 to 4, of weights 5, 2, 4, 3
+
+    // Cell 3 becomes weightless, cells 0 and 5, which are dead, become heavy, and the live cells
+    // 1, 2, and 4 take 2, 1, and 1.
+    auto const weights = Eigen::Array<double, 6, 1>{50.0, 2.0, 1.0, 0.0, 1.0, 50.0};
+    ASSERT_TRUE(state.setWeights(CategoricalParams{state.grid().cells(), Eigen::ArrayXd{weights.log()}}));
+    ASSERT_EQ(state.size(), 3);
+    EXPECT_EQ(state.cell(0), 1);
+    EXPECT_EQ(state.cell(1), 2);
+    EXPECT_EQ(state.cell(2), 4);
+    EXPECT_EQ(GridStates::tag(state, 0), 1.0);
+    EXPECT_EQ(GridStates::tag(state, 1), 2.0);
+    EXPECT_EQ(GridStates::tag(state, 2), 4.0);
+    EXPECT_NEAR(state.logWeight(0), std::log(0.5), 1e-14);
+    EXPECT_NEAR(state.logWeight(1), std::log(0.25), 1e-14);
+    EXPECT_NEAR(state.logWeight(2), std::log(0.25), 1e-14);
+
+    // Every live cell given zero, however heavy the dead ones: refused, nothing changed.
+    auto const dead = Eigen::Array<double, 6, 1>{9.0, 0.0, 0.0, 9.0, 0.0, 9.0};
+    auto const refused = state.setWeights(CategoricalParams{state.grid().cells(), Eigen::ArrayXd{dead.log()}});
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), WeightError::ZeroSum);
+    ASSERT_EQ(state.size(), 3);
+    EXPECT_EQ(state.cell(0), 1);
+    EXPECT_EQ(state.cell(1), 2);
+    EXPECT_EQ(state.cell(2), 4);
+    EXPECT_NEAR(state.logWeight(0), std::log(0.5), 1e-14);
+    EXPECT_NEAR(state.logWeight(1), std::log(0.25), 1e-14);
+    EXPECT_NEAR(state.logWeight(2), std::log(0.25), 1e-14);
+}
+
 // The prunes of a mixture read only the weights, so a mixture of hybrids prunes too, and an empty
 // mixture stops each action with its error.
 TEST(Upkeep, PrunesApplyToAMixtureOfAnyComponent)
