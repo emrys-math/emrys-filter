@@ -41,6 +41,7 @@
 
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
+#include <Eigen/QR>
 #include <unsupported/Eigen/MatrixFunctions>
 
 #include <gtest/gtest.h>
@@ -1484,6 +1485,242 @@ TEST(Smoothing, MostProbableSequenceBreaksTiesToTheLowestValue)
     EXPECT_EQ(second.values[0], 0);
     EXPECT_EQ(second.values[1], 0);
     EXPECT_NEAR(second.logProbability, std::log(0.75 * 0.5), 1e-14);
+}
+
+namespace
+{
+
+// A linear-Gaussian record x' = F x + w, z = x + v run in plain Eigen, recording what a history
+// records at each prediction.
+template <typename Scalar>
+struct PlainChain
+{
+    using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
+    using Matrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+
+    std::vector<Vector> filteredMean;
+    std::vector<Matrix> filteredCov;
+    std::vector<Vector> predictedMean;
+    std::vector<Matrix> predictedCov;
+    std::vector<Matrix> cross;
+    Vector latestMean;
+    Matrix latestCov;
+};
+
+// Runs the record over \a steps predictions, with a fix of every coordinate before each.
+template <typename Scalar>
+PlainChain<Scalar>
+runPlainChain(
+    typename PlainChain<Scalar>::Matrix const & F,
+    typename PlainChain<Scalar>::Matrix const & Q,
+    typename PlainChain<Scalar>::Matrix const & Rn,
+    typename PlainChain<Scalar>::Vector m,
+    typename PlainChain<Scalar>::Matrix P,
+    int steps
+)
+{
+    using Vector = typename PlainChain<Scalar>::Vector;
+    using Matrix = typename PlainChain<Scalar>::Matrix;
+    Eigen::Index const n = m.size();
+    auto const update = [&](int k) {
+        Vector z{n};
+        for (Eigen::Index i = 0; i < n; ++i)
+        {
+            z(i) = Scalar(std::sin(0.7 * k + double(i)));
+        }
+        Matrix const gain = P * (P + Rn).inverse();
+        m += gain * (z - m);
+        P = ((Matrix::Identity(n, n) - gain) * P).eval();
+        P = (Scalar(0.5) * (P + P.transpose())).eval();
+    };
+    auto record = PlainChain<Scalar>{};
+    update(0);
+    for (int k = 1; k <= steps; ++k)
+    {
+        record.filteredMean.push_back(m);
+        record.filteredCov.push_back(P);
+        record.cross.push_back(P * F.transpose());
+        m = (F * m).eval();
+        P = (F * P * F.transpose() + Q).eval();
+        record.predictedMean.push_back(m);
+        record.predictedCov.push_back(P);
+        update(k);
+    }
+    record.latestMean = m;
+    record.latestCov = P;
+    return record;
+}
+
+template <typename A, typename B, typename Scalar>
+void
+expectNear(A const & actual, B const & expected, Scalar tolerance)
+{
+    EXPECT_LE((actual - expected).norm(), tolerance * (Scalar(1) + expected.norm())) << "actual\n"
+                                                                                     << actual << "\nexpected\n"
+                                                                                     << expected;
+}
+
+// A GaussianHistory over Space and Scalar, over the record given by the matrices, against the
+// Rauch-Tung-Striebel recursion in plain Eigen with a pseudo-inverse of each predicted covariance:
+// every step of the fixed-interval pass, the window of a fixed lag of three, and the one step of a
+// lag of one, which holds the newest step and smooths to the fixed-interval pass's last. Before
+// smooth() a step's smoothed Gaussian is the filtered one, also in a node that a full window
+// recycled after a smooth(); and smooth() of an empty history does nothing.
+template <typename Space, typename Scalar>
+void
+expectGaussianHistoryMatchesPlainSmoother(
+    typename PlainChain<Scalar>::Matrix const & F,
+    typename PlainChain<Scalar>::Matrix const & Q,
+    typename PlainChain<Scalar>::Matrix const & Rn,
+    typename PlainChain<Scalar>::Vector const & m0,
+    typename PlainChain<Scalar>::Matrix const & P0,
+    Scalar tolerance
+)
+{
+    using Params = GaussianParams<Space, Scalar>;
+    using Joint = PredictedJoint<Space, Scalar>;
+    using Vector = typename PlainChain<Scalar>::Vector;
+    using Matrix = typename PlainChain<Scalar>::Matrix;
+    constexpr int steps = 6;
+    auto const record = runPlainChain<Scalar>(F, Q, Rn, m0, P0, steps);
+    auto const joint = [&](int k) {
+        auto const i = std::size_t(k);
+        return Joint{
+            Params{Space{}, record.filteredMean[i], record.filteredCov[i]},
+            Params{Space{}, record.predictedMean[i], record.predictedCov[i]},
+            typename Joint::MatrixType{record.cross[i]}
+        };
+    };
+
+    std::vector<Vector> mean(steps);
+    std::vector<Matrix> cov(steps);
+    Vector nextMean = record.latestMean;
+    Matrix nextCov = record.latestCov;
+    for (int k = steps - 1; k >= 0; --k)
+    {
+        auto const i = std::size_t(k);
+        Matrix const gain = record.cross[i] * record.predictedCov[i].completeOrthogonalDecomposition().pseudoInverse();
+        mean[i] = record.filteredMean[i] + gain * (nextMean - record.predictedMean[i]);
+        cov[i] = record.filteredCov[i] + gain * (nextCov - record.predictedCov[i]) * gain.transpose();
+        nextMean = mean[i];
+        nextCov = cov[i];
+    }
+
+    auto const latest = Params{Space{}, record.latestMean, record.latestCov};
+    auto full = GaussianHistory<Space, Scalar>{};
+    auto window = GaussianHistory<Space, Scalar>{Lag{3}};
+    auto single = GaussianHistory<Space, Scalar>{Lag{1}};
+    for (int k = 0; k < steps; ++k)
+    {
+        full.push(joint(k));
+        window.push(joint(k));
+        single.push(joint(k));
+    }
+    // Before smooth(), each step's smoothed Gaussian is its filtered one.
+    for (auto const & step : window)
+    {
+        EXPECT_TRUE(step.smoothed.mean() == step.joint.filtered.mean());
+        EXPECT_TRUE(step.smoothed.covarianceLower() == step.joint.filtered.covarianceLower());
+    }
+    full.smooth(latest);
+    window.smooth(latest);
+    single.smooth(latest);
+
+    auto const expectStep = [&](auto const & step, int k) {
+        expectNear(Vector{step.smoothed.mean()}, mean[std::size_t(k)], tolerance);
+        Matrix const lower = step.smoothed.covarianceLower().template triangularView<Eigen::Lower>();
+        Matrix const symmetric = lower.template selfadjointView<Eigen::Lower>();
+        expectNear(symmetric, cov[std::size_t(k)], tolerance);
+        EXPECT_TRUE(step.smoothed.mean().allFinite());
+    };
+    ASSERT_EQ(full.size(), steps);
+    int k = 0;
+    for (auto const & step : full)
+    {
+        expectStep(step, k++);
+    }
+    ASSERT_EQ(window.size(), 3);
+    k = steps - 3;
+    for (auto const & step : window)
+    {
+        expectStep(step, k++);
+    }
+    ASSERT_EQ(single.size(), 1);
+    expectStep(single.front(), steps - 1);
+
+    // A full window reuses its oldest node, and the step in it is its filtered Gaussian again.
+    window.push(joint(0));
+    EXPECT_TRUE(window.back().smoothed.mean() == window.back().joint.filtered.mean());
+    EXPECT_TRUE(window.back().smoothed.covarianceLower() == window.back().joint.filtered.covarianceLower());
+    single.push(joint(0));
+    ASSERT_EQ(single.size(), 1);
+    EXPECT_TRUE(single.front().smoothed.mean() == single.front().joint.filtered.mean());
+
+    auto empty = GaussianHistory<Space, Scalar>{};
+    empty.smooth(latest);
+    EXPECT_TRUE(empty.empty());
+}
+
+template <typename Space_, typename Scalar_>
+struct HistoryAxis
+{
+    using Space = Space_;
+    using Scalar = Scalar_;
+};
+
+template <typename Axis>
+class GaussianHistoryAxes : public ::testing::Test
+{};
+
+using HistoryAxes = ::testing::Types<
+    HistoryAxis<Linear<3>, double>,
+    HistoryAxis<Linear<Eigen::Dynamic>, double>,
+    HistoryAxis<Linear<Eigen::Dynamic, 4>, double>,
+    HistoryAxis<Linear<3>, float>,
+    HistoryAxis<Linear<Eigen::Dynamic>, float>>;
+TYPED_TEST_SUITE(GaussianHistoryAxes, HistoryAxes);
+
+}  // namespace
+
+// The history and the backward step on a fixed, a dynamic, and a bounded linear space, and in float:
+// each space's smoothed Gaussians match the plain recursion.
+TYPED_TEST(GaussianHistoryAxes, MatchPlainEigenSmoothing)
+{
+    using Scalar = typename TypeParam::Scalar;
+    using Matrix = typename PlainChain<Scalar>::Matrix;
+    using Vector = typename PlainChain<Scalar>::Vector;
+    Matrix F = Matrix::Identity(3, 3);
+    F(0, 1) = Scalar(0.5);
+    F(1, 2) = Scalar(0.25);
+    Matrix const Q = Scalar(0.05) * Matrix::Identity(3, 3);
+    Matrix const Rn = Scalar(0.2) * Matrix::Identity(3, 3);
+    Vector const m0 = Vector::LinSpaced(3, Scalar(-1), Scalar(1));
+    Matrix const P0 = Scalar(2) * Matrix::Identity(3, 3);
+    expectGaussianHistoryMatchesPlainSmoother<typename TypeParam::Space, Scalar>(
+        F,
+        Q,
+        Rn,
+        m0,
+        P0,
+        std::is_same_v<Scalar, float> ? Scalar(2e-3) : Scalar(1e-11)
+    );
+}
+
+// A prediction whose covariance is singular: the second coordinate has no prior variance and no process
+// noise, so the predicted covariance is diag(p, 0). The history's gain, from an LDLT that leaves the zero
+// pivot out, is the pseudo-inverse's answer here, and the smoothed Gaussians are finite and match the
+// plain recursion with the pseudo-inverse; the second coordinate keeps its prior mean and no variance.
+TEST(Smoothing, GaussianSmootherToleratesASemidefinitePrediction)
+{
+    using Matrix = PlainChain<double>::Matrix;
+    Matrix F = Matrix::Identity(2, 2);
+    F(0, 1) = 0.5;
+    Matrix Q = Matrix::Zero(2, 2);
+    Q(0, 0) = 0.1;
+    Matrix P0 = Matrix::Zero(2, 2);
+    P0(0, 0) = 1.0;
+    Matrix const Rn = Matrix::Identity(2, 2);
+    expectGaussianHistoryMatchesPlainSmoother<Linear<2>, double>(F, Q, Rn, Eigen::Vector2d{0.5, 2.0}, P0, 1e-11);
 }
 
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
