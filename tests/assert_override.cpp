@@ -319,4 +319,33 @@ TEST(AssertOverride, ProductOfOverlappingFactorsFails)
     EXPECT_EQ(AssertOverride::failures, 1);
 }
 
+// A confidence outside (0, 1) fails in scaleToConfidence() and contains() of each form, besides
+// the failure of the chi-squared quantile they call, and where the assertion returns they return:
+// a covariance scaled by the quantile's limit, and a region of that limit.
+TEST(AssertOverride, ConfidenceOutsideTheUnitIntervalFailsAndReturns)
+{
+    auto const one = Eigen::Matrix<double, 1, 1>{1.0};
+    auto params = Emrys::GaussianParams<Position>{one, one};
+    auto const source = Emrys::GaussianParams<Position>{one, one};
+    auto const gaussian = source.toDensity();
+    ASSERT_TRUE(gaussian);
+    auto const root = Emrys::toSqrt(source);
+    ASSERT_TRUE(root);
+    auto const sqrt = root->toDensity();
+    ASSERT_TRUE(sqrt);
+
+    AssertOverride::failures = 0;
+    params.scaleToConfidence(1.0);
+    EXPECT_EQ(AssertOverride::failures, 2);
+    EXPECT_EQ(params.covarianceLower()(0, 0), std::numeric_limits<double>::infinity());
+
+    AssertOverride::failures = 0;
+    EXPECT_TRUE(gaussian->contains(one, 2.0));
+    EXPECT_EQ(AssertOverride::failures, 2);
+
+    AssertOverride::failures = 0;
+    EXPECT_TRUE(sqrt->contains(one, 2.0));
+    EXPECT_EQ(AssertOverride::failures, 2);
+}
+
 }  // namespace
