@@ -644,6 +644,32 @@ TEST(GaussianMixture, RemoveIf)
     expectWeights(mixture, {3.0, 4.0, 5.0});
 }
 
+// removeIf() takes a predicate of the entry's position and the entry as well: it sees each
+// entry's index in the mixture as it was before any removal, for the plain form and for the one
+// that returns the removed fraction of the weight.
+TEST(GaussianMixture, RemoveIfPassesTheEntrysPosition)
+{
+    auto mixture = makeWeighted({1.0, 5.0, 2.0, 4.0, 3.0});
+    auto const odd = [](Eigen::Index i, Mixture2::Entry const &) {
+        return i % 2 == 1;
+    };
+    auto copy = mixture;
+    copy.removeIf(odd);
+    expectWeights(copy, {1.0, 2.0, 3.0});
+
+    auto const removed = mixture.removeIf<true>(odd);
+    ASSERT_TRUE(removed.has_value());
+    EXPECT_NEAR(*removed, std::log(9.0 / 15.0), 1e-12);
+    expectWeights(mixture, {1.0, 2.0, 3.0});
+
+    // The position and the entry can both decide.
+    auto both = makeWeighted({1.0, 5.0, 2.0, 4.0, 3.0});
+    both.removeIf([](Eigen::Index i, Mixture2::Entry const & entry) {
+        return i >= 2 && entry.logWeight > std::log(2.5);
+    });
+    expectWeights(both, {1.0, 2.0, 5.0});
+}
+
 // removeIf<true>() on all-zero weights fails with ZeroSum and removes nothing, while the plain
 // removeIf() still removes.
 TEST(GaussianMixture, RemoveIfReturningWeightFailsWithoutRemoving)
