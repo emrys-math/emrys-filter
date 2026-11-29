@@ -5,6 +5,8 @@
 
 #include <EmrysFilter/EmrysFilter.h>
 
+#include "user_recursion.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -398,4 +400,146 @@ TEST(FilterUpkeep, EveryFilterTakesAnUpkeep)
     EXPECT_TRUE(info.maintain().has_value());
     EXPECT_TRUE(root.maintain().has_value());
     EXPECT_EQ(calls, 3);
+}
+
+// The Kalman filter takes an upkeep after a recursion of the user's own, and the information and square-root forms
+// after a method as well as without one, each deducing its type; maintain() runs the upkeep each holds. The
+// square-root information filter, whose constructor with an upkeep nothing else runs, does the same.
+TEST(FilterUpkeep, TheKalmanFamilyDeducesAnUpkeepAfterEachOfItsOtherArguments)
+{
+    using Inner = KalmanRecursion<Gaussian<State>, Model>;
+    using Fading = EmrysTest::FadingMemory<Inner>;
+    using Unscented = std::remove_cvref_t<decltype(methods::unscented())>;
+    int calls = 0;
+
+    auto custom = KalmanFilter{Fading{Inner{makeModel()}, 1.1}, makeInitial(), upkeep::repairCovariance()};
+    static_assert(std::is_same_v<decltype(custom)::RecursionType, Fading>);
+    static_assert(std::is_same_v<decltype(custom)::UpkeepType, upkeep::RepairCovariance<>>);
+    ASSERT_TRUE(custom.maintain());
+
+    auto info = InfoFilter{makeModel(), Emrys::toInfo(makeInitial()).value(), methods::unscented(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(info)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(info)::UpkeepType, Count>);
+    auto root =
+        Emrys::SqrtKalmanFilter{makeModel(), Emrys::toSqrt(makeInitial()).value(), methods::unscented(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(root)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(root)::UpkeepType, Count>);
+    auto rootInfo = Emrys::SqrtInfoFilter{makeModel(), Emrys::toSqrtInfo(makeInitial()).value(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(rootInfo)::UpkeepType, Count>);
+    static_assert(std::is_same_v<decltype(rootInfo)::MethodType, methods::Linearized>);
+    auto rootInfoByMethod = Emrys::SqrtInfoFilter{
+        makeModel(),
+        Emrys::toSqrtInfo(makeInitial()).value(),
+        methods::unscented(),
+        Count{&calls}
+    };
+    static_assert(std::is_same_v<decltype(rootInfoByMethod)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(rootInfoByMethod)::UpkeepType, Count>);
+
+    EXPECT_TRUE(info.maintain().has_value());
+    EXPECT_TRUE(root.maintain().has_value());
+    EXPECT_TRUE(rootInfo.maintain().has_value());
+    EXPECT_TRUE(rootInfoByMethod.maintain().has_value());
+    EXPECT_EQ(calls, 4);
+}
+
+// A mixture filter takes an upkeep after a recursion of the user's own, after a model alone, and after a switching
+// model given as a chain and its motion or as the SwitchingModel they make, with and without a method, and
+// the Gaussian spelling after a method; each deduces its type, and a switching model given whole deduces as
+// its two parts do.
+TEST(FilterUpkeep, AMixtureFilterDeducesAnUpkeepAfterEachOfItsOtherArguments)
+{
+    using Inner = KalmanRecursion<Gaussian<State>, Model>;
+    using Fading = EmrysTest::FadingMemory<Inner>;
+    using Unscented = std::remove_cvref_t<decltype(methods::unscented())>;
+
+    auto mixture = GaussianMixtureParams<State>{State{}};
+    mixture.add(std::log(0.8), Vector4{0, 0, 1, 0.5}, Matrix4::Identity());
+    mixture.add(std::log(0.2), Vector4{5, 5, 1, 0.5}, Matrix4::Identity());
+
+    auto custom = MixtureFilter{Fading{Inner{makeModel()}, 1.1}, mixture, upkeep::pruneToSize(1)};
+    static_assert(std::is_same_v<decltype(custom)::RecursionType, Fading>);
+    static_assert(std::is_same_v<decltype(custom)::UpkeepType, upkeep::PruneToSize>);
+    auto byModel = MixtureFilter{makeModel(), mixture, upkeep::pruneToSize(1)};
+    static_assert(std::is_same_v<decltype(byModel)::UpkeepType, upkeep::PruneToSize>);
+    static_assert(std::is_same_v<decltype(byModel)::MethodType, methods::Linearized>);
+    auto gaussian = GaussianMixtureFilter{makeModel(), mixture, methods::unscented(), upkeep::pruneToSize(1)};
+    static_assert(std::is_same_v<decltype(gaussian)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(gaussian)::UpkeepType, upkeep::PruneToSize>);
+    EXPECT_TRUE(custom.maintain().value());
+    EXPECT_TRUE(byModel.maintain().value());
+    EXPECT_TRUE(gaussian.maintain().value());
+    EXPECT_EQ(custom.state().size(), 1);
+    EXPECT_EQ(byModel.state().size(), 1);
+    EXPECT_EQ(gaussian.state().size(), 1);
+
+    auto const chain = ContinuousTimeMarkovChain<Regime>{};
+    auto const motion = byMode<Regime>(when<Slow>(makeModel(0.01)), when<Fast>(makeModel(4.0)));
+    auto hybrids = Emrys::MixtureParams<Emrys::HybridGaussian<State, Regime>>{State{}};
+    hybrids.add(std::log(0.5), makeHybrid(1.0));
+    hybrids.add(std::log(0.5), makeHybrid(0.995));
+
+    auto byParts = MixtureFilter{chain, motion, hybrids, methods::unscented()};
+    static_assert(std::is_same_v<decltype(byParts)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(byParts)::UpkeepType, upkeep::None>);
+    auto byPartsKept = MixtureFilter{chain, motion, hybrids, methods::unscented(), upkeep::floorModes(0.01)};
+    static_assert(std::is_same_v<decltype(byPartsKept)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(byPartsKept)::UpkeepType, upkeep::FloorModes<double>>);
+    auto const switching = Emrys::SwitchingModel{chain, motion};
+    auto whole = MixtureFilter{switching, hybrids};
+    static_assert(std::is_same_v<decltype(whole)::UpkeepType, upkeep::None>);
+    static_assert(std::is_same_v<decltype(whole)::MethodType, methods::Linearized>);
+    static_assert(
+        std::is_same_v<decltype(whole)::ModelType, decltype(MixtureFilter{chain, motion, hybrids})::ModelType>
+    );
+    auto wholeKept = MixtureFilter{switching, hybrids, upkeep::floorModes(0.01)};
+    static_assert(std::is_same_v<decltype(wholeKept)::UpkeepType, upkeep::FloorModes<double>>);
+    static_assert(std::is_same_v<decltype(wholeKept)::ModelType, decltype(whole)::ModelType>);
+    ASSERT_TRUE(byPartsKept.maintain());
+    ASSERT_TRUE(wholeKept.maintain());
+    EXPECT_NEAR(byPartsKept.state()[1].component.modes().toDensity().value().probability(1), 0.01, 1e-15);
+    EXPECT_NEAR(wholeKept.state()[1].component.modes().toDensity().value().probability(1), 0.01, 1e-15);
+}
+
+// The IMM filter deduces from a SwitchingModel given whole, with and without a method, and takes an upkeep after
+// it, after a method, and after a chain, a motion, and a method, each deducing its type; the model it holds is the
+// one its two parts make.
+TEST(FilterUpkeep, AnImmFilterDeducesFromASwitchingModelAndAnUpkeepAfterEachOfItsOtherArguments)
+{
+    using Unscented = std::remove_cvref_t<decltype(methods::unscented())>;
+    auto const chain = ContinuousTimeMarkovChain<Regime>{};
+    auto const motion = byMode<Regime>(when<Slow>(makeModel(0.01)), when<Fast>(makeModel(4.0)));
+    auto const switching = Emrys::SwitchingModel{chain, motion};
+    auto const hybrid = makeHybrid(0.9);
+    auto const floor = upkeep::floorModes(0.01);
+    using Floor = upkeep::FloorModes<double>;
+
+    auto const byParts = ImmFilter{chain, motion, hybrid};
+    auto whole = ImmFilter{switching, hybrid};
+    static_assert(std::is_same_v<decltype(whole)::ModelType, decltype(byParts)::ModelType>);
+    static_assert(std::is_same_v<decltype(whole)::MethodType, methods::Linearized>);
+    static_assert(std::is_same_v<decltype(whole)::UpkeepType, upkeep::None>);
+    auto wholeByMethod = ImmFilter{switching, hybrid, methods::unscented()};
+    static_assert(std::is_same_v<decltype(wholeByMethod)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(wholeByMethod)::UpkeepType, upkeep::None>);
+    auto wholeKept = ImmFilter{switching, hybrid, floor};
+    static_assert(std::is_same_v<decltype(wholeKept)::MethodType, methods::Linearized>);
+    static_assert(std::is_same_v<decltype(wholeKept)::UpkeepType, Floor>);
+    auto wholeKeptByMethod = ImmFilter{switching, hybrid, methods::unscented(), floor};
+    static_assert(std::is_same_v<decltype(wholeKeptByMethod)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(wholeKeptByMethod)::UpkeepType, Floor>);
+    auto byPartsKeptByMethod = ImmFilter{chain, motion, hybrid, methods::unscented(), floor};
+    static_assert(std::is_same_v<decltype(byPartsKeptByMethod)::MethodType, Unscented>);
+    static_assert(std::is_same_v<decltype(byPartsKeptByMethod)::UpkeepType, Floor>);
+
+    // The filter the primary guide deduces is the one the parts do, and runs a step as it does.
+    auto fromParts = ImmFilter{chain, motion, hybrid};
+    whole.predict(1.0);
+    fromParts.predict(1.0);
+    EXPECT_EQ(whole.state().modes().logWeights().matrix(), fromParts.state().modes().logWeights().matrix());
+    EXPECT_EQ(whole.state().conditional(0).mean(), fromParts.state().conditional(0).mean());
+    ASSERT_TRUE(wholeKept.maintain());
+    ASSERT_TRUE(wholeKeptByMethod.maintain());
+    ASSERT_TRUE(byPartsKeptByMethod.maintain());
+    EXPECT_TRUE(wholeKept.state().modes().toDensity().value().probability(1) >= 0.01 - 1e-15);
 }
