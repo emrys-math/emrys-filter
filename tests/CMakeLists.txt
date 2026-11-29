@@ -137,6 +137,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/transform_models.cpp
     Models/likelihood_mixture.cpp
     Models/batched_given.cpp
+    Models/float_scalar.cpp
     Models/computed_space.cpp
     Models/linear_measurement.cpp
     Models/per_measurement.cpp
