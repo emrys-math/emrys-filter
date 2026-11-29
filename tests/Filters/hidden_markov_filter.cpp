@@ -344,3 +344,83 @@ TEST(HiddenMarkovFilter, CountedArrivalsConvergeToTheExactFilter)
     EXPECT_LT(errors[1], 1.5e-4);
     EXPECT_GT(errors[0] / errors[1], 5.0);
 }
+
+// The ordinary step over an interval ending in an arrival the state makes impossible fails as the step that records
+// its joint does: predict(dt, interval) returns ZeroSum, and the state and the log-evidence are as they were. From
+// certain rain, an interval whose arrival rate is zero in rain and positive in dry weather, on a chain that never
+// leaves rain, has probability zero.
+TEST(HiddenMarkovFilter, AnImpossibleArrivalFailsThePredictionAndLeavesTheState)
+{
+    auto const still = ContinuousTimeMarkovChain<Weather>{};
+    auto filter =
+        HiddenMarkovFilter{still, CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0})};
+    auto const before = filter.state().logWeights();
+    auto const predicted = filter.predict(1.0, ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}});
+    ASSERT_FALSE(predicted);
+    EXPECT_EQ(predicted.error(), WeightError::ZeroSum);
+    EXPECT_TRUE(filter.state().logWeights().matrix() == before.matrix());
+    EXPECT_EQ(filter.state().toDensity().value().probability<Rain>(), 1.0);
+    EXPECT_EQ(filter.logEvidence(), 0.0);
+}
+
+// A filter over float chains follows the double filter to float rounding through predictions and updates, and a
+// continuous-time chain's, over intervals, which is where the log weights underflow sooner and the normalization at
+// each update is what keeps them in range.
+TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
+{
+    auto doubled = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
+    auto floated = HiddenMarkovFilter{MarkovChain<Weather, float>::persistent(0.7F).value()};
+    static_assert(std::is_same_v<decltype(floated)::Scalar, float>);
+    auto const table = EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2f{{0.9F, 0.1F}, {0.2F, 0.8F}}};
+    static_assert(std::is_same_v<decltype(table)::Scalar, float>);
+    for (Eigen::Index const z : {0, 0, 1, 0, 1, 1, 0, 0, 0, 1})
+    {
+        doubled.predict();
+        floated.predict();
+        auto const exact = doubled.update(umbrellaTable.observe(z));
+        auto const rounded = floated.update(table.observe(z));
+        ASSERT_TRUE(exact && rounded);
+        EXPECT_TRUE(rounded->accepted);
+        EXPECT_NEAR(rounded->logLikelihood(), exact->logLikelihood(), 1e-5);
+    }
+    EXPECT_NEAR(
+        floated.state().toDensity().value().probability<Rain>(),
+        doubled.state().toDensity().value().probability<Rain>(),
+        1e-5
+    );
+    EXPECT_NEAR(floated.logEvidence(), doubled.logEvidence(), 1e-4);
+
+    auto const rates = Eigen::Matrix2d{{-0.4, 0.4}, {1.1, -1.1}};
+    auto continuous = HiddenMarkovFilter{ContinuousTimeMarkovChain<Weather>::create(rates).value()};
+    auto continuousFloat =
+        HiddenMarkovFilter{ContinuousTimeMarkovChain<Weather, float>::create(rates.cast<float>()).value()};
+    static_assert(std::is_same_v<decltype(continuousFloat)::Scalar, float>);
+    for (double const dt : {0.5, 0.25, 2.0})
+    {
+        continuous.predict(dt);
+        continuousFloat.predict(float(dt));
+    }
+    ASSERT_TRUE(continuous.predict(0.5, ArrivalInterval<Weather>{Eigen::Array2d{0.5, 6.0}}));
+    ASSERT_TRUE(continuousFloat.predict(0.5F, ArrivalInterval<Weather, float>{Eigen::Array2f{0.5F, 6.0F}}));
+    EXPECT_NEAR(
+        continuousFloat.state().toDensity().value().probability<Rain>(),
+        continuous.state().toDensity().value().probability<Rain>(),
+        1e-5
+    );
+    EXPECT_NEAR(continuousFloat.logEvidence(), continuous.logEvidence(), 1e-4);
+}
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// A chain and a state on spaces of different cardinality fail the assertion at construction and at setState().
+TEST(HiddenMarkovFilterDeathTest, AChainAndAStateOfDifferentCardinalityFail)
+{
+    using Space = Finite<Eigen::Dynamic, 6>;
+    auto const chain = MarkovChain<Space>::persistent(0.8, Space{3}).value();
+    EXPECT_DEATH(
+        ((void)HiddenMarkovFilter{chain, CategoricalParams<Space>{Space{4}}}),
+        "the chain is on a different space"
+    );
+    auto filter = HiddenMarkovFilter{chain};
+    EXPECT_DEATH(filter.setState(CategoricalParams<Space>{Space{4}}), "the state is on a different space");
+}
+#endif
