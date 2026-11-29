@@ -15,6 +15,7 @@
 #include <random>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using Emrys::AmmFilter;
 using Emrys::byMode;
@@ -542,4 +543,92 @@ TEST(FilterUpkeep, AnImmFilterDeducesFromASwitchingModelAndAnUpkeepAfterEachOfIt
     ASSERT_TRUE(wholeKeptByMethod.maintain());
     ASSERT_TRUE(byPartsKeptByMethod.maintain());
     EXPECT_TRUE(wholeKept.state().modes().toDensity().value().probability(1) >= 0.01 - 1e-15);
+}
+
+// The Rao-Blackwellized particle filter takes its upkeep after a method, after a chain and a motion, and
+// after a chain, a motion, and a method; each guide deduces the upkeep, the method, and the covariance form
+// that the arguments give.
+TEST(FilterUpkeep, ARbParticleFilterTakesItsUpkeepAfterAMethodOrAChain)
+{
+    using Rest = Emrys::ParticleGaussianParams<State, Position>::RestSpace;
+    auto rng = std::mt19937_64{3};
+    auto const drawn = Emrys::drawParticleGaussian<Position, Emrys::PerPointCovariance>(makeInitial(), 4, rng);
+    auto hybrids = std::vector<HybridGaussianParams<Rest, Regime>>{};
+    for (Eigen::Index i = 0; i < drawn.size(); ++i)
+    {
+        hybrids.emplace_back(
+            CategoricalParams<Regime>::fromWeights(Regime{}, Eigen::Array2d{0.5, 0.5}),
+            drawn.conditional(i)
+        );
+    }
+    using Hybrids = Emrys::ParticleGaussianParams<
+        State,
+        Position,
+        Emrys::PerPointCovariance,
+        double,
+        Emrys::DefaultAllocator,
+        Emrys::HybridGaussian<Rest, Regime>>;
+    auto const switching = Hybrids{State{}, drawn.particles(), hybrids};
+    auto const chain = ContinuousTimeMarkovChain<Regime>{};
+    auto const motion = byMode<Regime>(when<Slow>(makeModel(0.01)), when<Fast>(makeModel(4.0)));
+    int calls = 0;
+
+    auto withMethod = RbParticleFilter{makeModel(), drawn, methods::unscented(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(withMethod)::UpkeepType, Count>);
+    static_assert(
+        std::is_same_v<decltype(withMethod)::MethodType, std::remove_cvref_t<decltype(methods::unscented())>>
+    );
+    auto withChain = RbParticleFilter{chain, motion, switching, Count{&calls}};
+    static_assert(std::is_same_v<decltype(withChain)::UpkeepType, Count>);
+    auto withChainAndMethod = RbParticleFilter{chain, motion, switching, methods::unscented(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(withChainAndMethod)::UpkeepType, Count>);
+    static_assert(
+        std::is_same_v<decltype(withChainAndMethod)::MethodType, std::remove_cvref_t<decltype(methods::unscented())>>
+    );
+    EXPECT_TRUE(withMethod.maintain().has_value());
+    EXPECT_TRUE(withChain.maintain().has_value());
+    EXPECT_TRUE(withChainAndMethod.maintain().has_value());
+    EXPECT_EQ(calls, 3);
+}
+
+// The point-mass filters take their upkeep after a covariance form on a whole-state grid, and the
+// Rao-Blackwellized one after a chain and a motion, with or without a covariance form and a method.
+TEST(FilterUpkeep, APointMassFilterTakesItsUpkeepAfterACovarianceFormOrAChain)
+{
+    using Whole = Composite<Position>;
+    auto const whole = Emrys::regularGrid<Whole, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    int calls = 0;
+    auto perCell = PointMassFilter{whole, Emrys::PerPointCovariance{}, Count{&calls}};
+    static_assert(std::is_same_v<
+                  decltype(perCell),
+                  PointMassFilter<std::remove_const_t<decltype(whole)>, Emrys::PerPointCovariance, Count>>);
+    auto shared = PointMassFilter{whole, SharedCovariance{}, Count{&calls}};
+    static_assert(
+        std::is_same_v<decltype(shared), PointMassFilter<std::remove_const_t<decltype(whole)>, SharedCovariance, Count>>
+    );
+
+    using Joint = Composite<Position, Bias, Drift>;
+    using Rest = Composite<Bias, Drift>;
+    auto const grid = Emrys::regularGrid<Joint, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    auto const rest = HybridGaussianParams<Rest, Regime>{
+        CategoricalParams<Regime>::fromWeights(Regime{}, Eigen::Array2d{0.5, 0.5}),
+        GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}}
+    };
+    auto const chain = ContinuousTimeMarkovChain<Regime>{};
+    auto const motion =
+        byMode<Regime>(when<Slow>(ConstantVelocity<Bias, Drift>{0.01}), when<Fast>(ConstantVelocity<Bias, Drift>{4.0}));
+    auto plain = RbPointMassFilter{chain, motion, grid, rest, Count{&calls}};
+    static_assert(std::is_same_v<decltype(plain)::UpkeepType, Count>);
+    auto covariance = RbPointMassFilter{chain, motion, grid, rest, Emrys::PerPointCovariance{}, Count{&calls}};
+    static_assert(std::is_same_v<decltype(covariance)::UpkeepType, Count>);
+    auto method =
+        RbPointMassFilter{chain, motion, grid, rest, Emrys::PerPointCovariance{}, methods::unscented(), Count{&calls}};
+    static_assert(std::is_same_v<decltype(method)::UpkeepType, Count>);
+    static_assert(std::is_same_v<decltype(method)::MethodType, std::remove_cvref_t<decltype(methods::unscented())>>);
+    EXPECT_TRUE(perCell.maintain().has_value());
+    EXPECT_TRUE(shared.maintain().has_value());
+    EXPECT_TRUE(plain.maintain().has_value());
+    EXPECT_TRUE(covariance.maintain().has_value());
+    EXPECT_TRUE(method.maintain().has_value());
+    EXPECT_EQ(calls, 5);
 }

@@ -1058,4 +1058,72 @@ TEST(Parallel, GaussianMixtureUpdateUnderAPolicyThatKeepsOnePerComponentMatchesS
     check(mixed, Emrys::reductions::gate(0.99));
 }
 
+// predict(policy, rng, Steps, inputs...) of a particle filter over a fixed-step model takes the steps one
+// at a time, each as the prediction under the policy, so under par, par_unseq, and the user's policies the
+// particles are Sequential's bitwise, with an uncertain input drawn for every step.
+TEST(Parallel, ParticleFilterStepsMatchSequential)
+{
+    auto const accelerometer =
+        GaussianParams<SpecificForce>{Eigen::Vector2d{0.3, -0.1}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
+    auto const model = Emrys::FixedStepModel{accelerometerDriven<Position, Velocity>(), State{}, 0.5};
+    auto sequential = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
+    auto sequentialRng = std::mt19937_64{29};
+    sequential.predict(sequentialRng, Emrys::Steps{3}, accelerometer);
+    auto const check = [&](auto const & policy) {
+        auto filter = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
+        auto rng = std::mt19937_64{29};
+        filter.predict(policy, rng, Emrys::Steps{3}, accelerometer);
+        expectSame(filter.state().states(), sequential.state().states());
+        EXPECT_EQ(rng(), std::mt19937_64{sequentialRng}());
+    };
+    check(std::execution::par);
+    check(std::execution::par_unseq);
+    check(EmrysTest::ThreadsPolicy{});
+    check(EmrysTest::ReversedPolicy{});
+}
+
+// A particle filter over a state with a block of landmarks of a run-time number, whose bound is 4, moves
+// its particles under par as under Sequential, from the same generator, and weighs them by a fix of the
+// position to the rounding of the evidence.
+TEST(Parallel, ParticleFilterOverABoundedRepeatedBlockMatchesSequential)
+{
+    struct Landmark : Linear<2>
+    {};
+
+    struct Landmarks : Emrys::Repeated<Landmark, 4>
+    {
+        using Repeated::Repeated;
+    };
+
+    using Map = Composite<Position, Landmarks>;
+    auto const space = Map{Position{}, Landmarks{Landmark{}, 3}};
+    auto const drift = Emrys::processModel(
+        []<typename T>(auto const & x, double dt) {
+            return Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, 8, 1>{(1.0 - 0.1 * dt) * x};
+        },
+        Emrys::reads(Emrys::path<Landmarks>),
+        Emrys::writes(Emrys::path<Landmarks>),
+        Emrys::continuousNoise(0.01)
+    );
+    auto const model = Emrys::compose(Emrys::RandomWalk<Position>{0.2}, drift);
+    auto setup = std::mt19937_64{3};
+    Eigen::MatrixXd const states = Eigen::MatrixXd::NullaryExpr(8, manyParticles, [&] {
+        return std::normal_distribution<double>{}(setup);
+    });
+    auto sequential = Emrys::ParticleFilter{model, ParticleSet<Map>{space, states}};
+    auto parallel = sequential;
+    auto first = std::mt19937_64{5};
+    auto second = std::mt19937_64{5};
+    sequential.predict(first, 1.0);
+    parallel.predict(std::execution::par, second, 1.0);
+    expectSame(parallel.state().states(), sequential.state().states());
+    auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
+    auto const update = sequential.update(fix);
+    auto const updateInParallel = parallel.update(std::execution::par, fix);
+    ASSERT_TRUE(update);
+    ASSERT_TRUE(updateInParallel);
+    EXPECT_NEAR(updateInParallel->logLikelihood(), update->logLikelihood(), 1e-12);
+    expectNear(parallel.state().logWeights(), sequential.state().logWeights(), 1e-12);
+}
+
 #endif  // EMRYS_FILTER_TEST_STANDARD_POLICIES

@@ -98,9 +98,11 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Filters/imm_filter.cpp
     Filters/amm_filter.cpp
     Filters/particle_filter.cpp
+    Filters/particle_axes.cpp
     Filters/rb_point_mass_filter.cpp
     Filters/rb_hybrid_updates.cpp
     Filters/rb_predictions.cpp
+    Filters/rb_axes.cpp
     Filters/rb_particle_filter.cpp
     Filters/hidden_markov_filter.cpp
     Filters/mixture_filter.cpp

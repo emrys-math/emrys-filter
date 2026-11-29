@@ -11,6 +11,7 @@
 #include <EmrysFilter/Distributions/Conditionals.h>
 #include <EmrysFilter/Distributions/Divergence.h>
 #include <EmrysFilter/Distributions/GridGaussian.h>
+#include <EmrysFilter/Distributions/Hybrid.h>
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
@@ -32,6 +33,7 @@
 #include <random>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using namespace EmrysTest::Allocation;
 
@@ -854,4 +856,98 @@ TEST(Allocation, CopiedRaoBlackwellizedStatesKeepTheirSourcesResource)
 {
     expectCopiedConditionalsKeepTheResource<SharedCovariance>();
     expectCopiedConditionalsKeepTheResource<PerPointCovariance>();
+}
+
+// A hybrid Rao-Blackwellized particle filter given a larger state whose allocator propagates on assignment
+// and differs from its own takes it by setState(), and the scratch of its switching model follows: the steps
+// after allocate nothing through the allocator it had.
+TEST(Allocation, HybridRbpFilterScratchFollowsAPropagatingAllocator)
+{
+    using Allocator = Propagating<std::byte>;
+    using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
+    using Hybrids = Emrys::ParticleGaussianParams<
+        State,
+        Position,
+        PerPointCovariance,
+        double,
+        Allocator,
+        Emrys::HybridGaussian<Rest, Maneuver, double, Allocator>>;
+    auto rng = std::mt19937_64{2};
+    auto const draw = [&](int id, Eigen::Index count) {
+        auto const drawn = Emrys::drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), count, rng);
+        auto hybrids = std::vector<Emrys::HybridGaussianParams<Rest, Maneuver, double, Allocator>>{};
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            hybrids.emplace_back(
+                Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.6, 0.4}),
+                drawn.conditional(i),
+                Allocator{id}
+            );
+        }
+        return Hybrids{
+            State{},
+            Emrys::ParticleSet<Position, double, Allocator>{Position{}, drawn.particles().states(), Allocator{id}},
+            hybrids
+        };
+    };
+    auto filter = RbParticleFilter{
+        Emrys::ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
+        Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeModel(0.01)), Emrys::when<Maneuvering>(makeModel(4.0))),
+        draw(1, particleCount)
+    };
+    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(0))));
+    filter.setState(draw(2, 2 * particleCount));
+    EXPECT_EQ(filter.get_allocator(), Allocator{2});
+    EXPECT_EQ(filter.state().size(), 2 * particleCount);
+    auto const before = propagatingAllocations;
+    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(1))));
+    ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
+    EXPECT_TRUE(upkeep::resample(rng)(filter.state()));
+    EXPECT_EQ(propagatingAllocations[1], before[1]);
+}
+
+// A hybrid Rao-Blackwellized point-mass filter given a state over a larger grid whose allocator propagates
+// takes it by setState(), and the scratch of its switching model follows: the steps after allocate nothing
+// through the allocator it had.
+TEST(Allocation, HybridRbpmFilterScratchFollowsAPropagatingAllocator)
+{
+    using Allocator = Propagating<std::byte>;
+    auto const makeGrid = [](int id, Eigen::Index side) {
+        return regularGrid<State, Position>(
+            Eigen::Vector2d{-4, -4},
+            Eigen::Vector2d{2, 2},
+            {side, side},
+            std::nullopt,
+            Allocator{id}
+        );
+    };
+    using Rest = typename decltype(makeGrid(1, 3))::RestSpace;
+    auto const hybridIn = [](int id) {
+        return Emrys::HybridGaussianParams<Rest, Maneuver, double, Allocator>{
+            Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.6, 0.4}),
+            GaussianParams<Rest>{Rest{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d::Identity()},
+            Allocator{id}
+        };
+    };
+    auto filter = RbPointMassFilter{
+        Emrys::ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
+        Emrys::byMode<Maneuver>(
+            Emrys::when<Cruise>(RandomWalk<Velocity>{0.01}),
+            Emrys::when<Maneuvering>(RandomWalk<Velocity>{0.5})
+        ),
+        makeGrid(1, 3),
+        hybridIn(1)
+    };
+    filter.predict(timeStep);
+    ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
+    filter.setState(typename decltype(filter)::StateType{makeGrid(2, 5), hybridIn(2)});
+    EXPECT_EQ(filter.get_allocator(), Allocator{2});
+    EXPECT_EQ(filter.state().size(), 25);
+    auto const before = propagatingAllocations;
+    filter.predict(timeStep);
+    ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
+    ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
+    EXPECT_EQ(propagatingAllocations[1], before[1]);
 }
