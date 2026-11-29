@@ -357,6 +357,65 @@ TEST(AssertOverride, ConfidenceOutsideTheUnitIntervalFailsAndReturns)
     EXPECT_EQ(AssertOverride::failures, 2);
 }
 
+// A fix of the position whose observation is not finite fails once, in internal::observedValue(), for NaN and for
+// infinity, and the update returns, with a NaN residual rather than a read of a missing value.
+TEST(AssertOverride, NonFiniteObservationFailsOnceAndTheUpdateReturns)
+{
+    auto const prior =
+        Emrys::GaussianParams<Position>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}};
+    auto const model = Emrys::measurementModel(
+        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
+        Emrys::additiveNoise(
+            Emrys::GaussianParams<Emrys::Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}}
+        )
+    );
+    AssertOverride::failures = 0;
+    auto const finite =
+        Emrys::update(prior, Emrys::observe(Emrys::methods::linearized(), model, Eigen::Matrix<double, 1, 1>{0.5}));
+    EXPECT_EQ(AssertOverride::failures, 0);
+    EXPECT_TRUE(finite);
+    for (double const bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    {
+        AssertOverride::failures = 0;
+        auto const updated =
+            Emrys::update(prior, Emrys::observe(Emrys::methods::linearized(), model, Eigen::Matrix<double, 1, 1>{bad}));
+        EXPECT_EQ(AssertOverride::failures, 1);
+        static_cast<void>(updated);
+    }
+}
+
+// A negative tolerance fails in methods::iterated() and again in each update's scale of the stopping rule, for the
+// linearized method and for a sigma-point method, and no step is within a negative scale, so the update ends at
+// maxIterations with converged false, as a tolerance of zero does on a function that does not settle.
+TEST(AssertOverride, NegativeIterationToleranceFailsAndTheUpdateEndsAtTheCap)
+{
+    auto const prior =
+        Emrys::GaussianParams<Position>{Eigen::Matrix<double, 1, 1>{1.0}, Eigen::Matrix<double, 1, 1>{1.0}};
+    auto const square = Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{x(0) * x(0)};
+        },
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(
+            Emrys::GaussianParams<Emrys::Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{0.5}}
+        )
+    );
+    auto const z = Eigen::Matrix<double, 1, 1>{4.0};
+    auto const check = [&](auto const & inner) {
+        AssertOverride::failures = 0;
+        auto const method = Emrys::methods::iterated(inner, {.tolerance = -1.0, .maxIterations = 4});
+        EXPECT_EQ(AssertOverride::failures, 1);
+        AssertOverride::failures = 0;
+        auto const updated = Emrys::update(prior, Emrys::observe(method, square, z));
+        EXPECT_GE(AssertOverride::failures, 1);
+        ASSERT_TRUE(updated);
+        EXPECT_EQ(updated->branches.front().iterations, 4U);
+        EXPECT_FALSE(updated->branches.front().converged);
+    };
+    check(Emrys::methods::linearized());
+    check(Emrys::methods::unscented());
+}
+
 // A negative weight fails in when<Value>(...).weight(), once for a temporary and once for a named alternative, and a
 // weight of zero fails nothing. An update that reads the weights as the noise's mixture, whose log is NaN for the
 // negative one, returns the WeightError of weights that cannot be normalized and does not read their total as a
