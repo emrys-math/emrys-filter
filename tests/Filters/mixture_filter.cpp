@@ -1,7 +1,8 @@
 // MixtureFilter over hybrid components, a mixture of interacting multiple model filters (step 15c;
 // [component-first], [filters-and-recursions]): the recursion a hybrid component names, one component equals the IMM
 // filter, two components equal two IMMs run apart with weights updated by their likelihoods, noise by mode axis reaches
-// each IMM's Markov outlier axis, and a gate drops a component and rejects the measurement when none survives.
+// each IMM's Markov outlier axis, a measurement per value of a mode axis updates each IMM's modes by it, and a gate
+// drops a component and rejects the measurement when none survives.
 // Square-root components ([gaussian-forms]) run the same filter: a mixture of them, and a mixture of square-root
 // hybrids, track the covariance form's to rounding.
 // Expected values come from ImmFilter itself, which tests/Filters/imm_filter.cpp checks against a hand computation.
@@ -188,6 +189,27 @@ makeRobustFix(Eigen::Vector2d const & z)
     );
 }
 
+// A fix through a function of its own, not a matrix: the position offset by bias, with noise scale
+// times R.
+auto
+makeBiasedFix(Eigen::Vector2d const & z, Eigen::Vector2d const & bias, double scale)
+{
+    return observe(
+        Emrys::methods::linearized(),
+        Emrys::measurementModel(
+            [bias](auto const & in, auto const &, auto const & x) {
+                auto y = Eigen::Matrix<ScalarOf<decltype(x)>, 2, 1>{Emrys::block<Position>(in, x)};
+                y(0) += bias(0);
+                y(1) += bias(1);
+                return y;
+            },
+            Emrys::reads(Emrys::path<Position>),
+            additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), scale * R})
+        ),
+        z
+    );
+}
+
 // The fixes a run takes, in order: five cycles that drift along x, the third an outlier.
 std::vector<Eigen::Vector2d>
 fixes()
@@ -319,6 +341,79 @@ TEST(MixtureFilter, TwoHybridComponentsAreTwoImmsWeightedByTheirLikelihoods)
             EXPECT_NEAR(entry.logWeight, logWeights[i], 1e-12) << "component " << i;
             expectSameHybrid(entry.component, imms[i].state(), 1e-12);
             ++i;
+        }
+    }
+}
+
+// A measurement per value of a mode axis, byMode<Sensor>() of two fixes of different model types,
+// updates each hybrid component as it updates an IMM filter: each component's state and likelihood
+// are its IMM's, and the weights follow the likelihoods. This is the last call of the class
+// comment's example, which did not compile while emptyUpdate() took a Measurement alone. Refilling
+// one result, made empty by emptyUpdate() with room for both components, gives the same state.
+TEST(MixtureFilter, UpdatesEachHybridByTheMeasurementItsModesSelect)
+{
+    auto const priors = std::vector<std::pair<double, Vector4>>{
+        {0.3, Vector4{0.0, 0.0, 1.0, 0.0}},
+        {0.7, Vector4{0.5, -0.5, 0.8, 0.1}}
+    };
+    auto mixture = MixtureFilter{makeChain(), makeMotion(), makeMixture(priors)};
+    auto refilled = mixture;
+    auto imms = std::vector<ImmFilter<Gaussian<State>, Model>>{};
+    auto logWeights = std::vector<double>{};
+    for (auto const & [weight, mean] : priors)
+    {
+        imms.emplace_back(makeChain(), makeMotion(), makeHybrid(mean));
+        logWeights.push_back(std::log(weight));
+    }
+
+    Eigen::Vector2d const bias{3.0, -1.0};
+    auto const switchingFix = [&](Eigen::Vector2d const & z) {
+        return byMode<Sensor>(when<Inlier>(makeFix(z)), when<Outlier>(makeBiasedFix(z, bias, 4.0)));
+    };
+    using Switching = decltype(switchingFix(fixes().front()));
+    auto result = refilled.emptyUpdate<Switching>();
+    static_assert(std::is_same_v<decltype(result), decltype(mixture)::ResultType<Switching>>);
+    static_assert(std::is_same_v<decltype(refilled.emptyUpdate<Switching const &>()), decltype(result)>);
+    EXPECT_TRUE(result.components.empty());
+    EXPECT_GE(result.components.capacity(), 2u);
+
+    for (auto const & z : fixes())
+    {
+        mixture.predict(timeStep);
+        refilled.predict(timeStep);
+        auto const update = mixture.update(switchingFix(z));
+        ASSERT_TRUE(update);
+        EXPECT_TRUE(update->accepted);
+        ASSERT_EQ(update->components.size(), imms.size());
+
+        double evidence = 0;
+        for (std::size_t i = 0; i < imms.size(); ++i)
+        {
+            imms[i].predict(timeStep);
+            auto const single = imms[i].update(switchingFix(z));
+            ASSERT_TRUE(single);
+            EXPECT_NEAR(update->components[i].logLikelihood(), single->logLikelihood(), 1e-12);
+            evidence += std::exp(logWeights[i] + single->logLikelihood());
+            logWeights[i] += single->logLikelihood();
+        }
+        EXPECT_NEAR(update->logLikelihood(), std::log(evidence), 1e-12);
+        for (auto & logWeight : logWeights)
+        {
+            logWeight -= std::log(evidence);
+        }
+
+        ASSERT_TRUE(refilled.update(switchingFix(z), reductions::collapse(), result));
+        EXPECT_EQ(result.logLikelihood(), update->logLikelihood());
+        ASSERT_EQ(result.components.size(), imms.size());
+        for (Eigen::Index i = 0; i < mixture.state().size(); ++i)
+        {
+            EXPECT_NEAR(mixture.state()[i].logWeight, logWeights[std::size_t(i)], 1e-12) << "component " << i;
+            expectSameHybrid(mixture.state()[i].component, imms[std::size_t(i)].state(), 1e-12);
+            EXPECT_EQ(refilled.state()[i].logWeight, mixture.state()[i].logWeight);
+            EXPECT_EQ(
+                refilled.state()[i].component.conditional(0).mean(),
+                mixture.state()[i].component.conditional(0).mean()
+            );
         }
     }
 }

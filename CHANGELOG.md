@@ -398,6 +398,10 @@ instead.
   interval, and `HiddenMarkovFilter` keep a log-weight whose weight is far below the largest, below
   the range of `double`: a value at -900 beside one at 0 became -infinity in one step, even through
   the identity chain. Each moved log-weight is now a log-sum-exp of the log-weights that reach it.
+- A `MixtureFilter` of hybrid components updates by a measurement per value of a mode axis,
+  `bank.update(byMode<Sensor>(when<Inlier>(fix), when<Outlier>(biasedFix)))`, as its documentation
+  shows: the call did not compile, since `MixtureFilter::emptyUpdate<M>()`, which `update()` calls,
+  took a single measurement alone. `emptyUpdate<M>()` takes a `ByMode` of measurements too.
 - The factored unscented transform of a bounded input affine in many coordinates compiles: it held
   the Jacobians of every sigma point on the stack at their largest, which over a repeated block of
   at most four 4-coordinate repetitions passed Eigen's limit. It holds them on the heap where they

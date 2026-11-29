@@ -735,11 +735,11 @@ public:
     }
 
     /** \returns an empty ResultType for update(measurement, policy, result) with a measurement of
-     * type \a M, \c const and references aside, from the state's allocator, with room for an
-     * update of every component the state now holds
+     * type \a M, \c const and references aside, a Measurement or, for hybrid components, a ByMode of
+     * them, from the state's allocator, with room for an update of every component the state now
+     * holds
      */
-    template <typename M>
-        requires Measurement<M>
+    template <internal::ModeMeasurement M>
     [[nodiscard]] ResultType<std::remove_cvref_t<M>>
     emptyUpdate() const
     {
