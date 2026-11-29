@@ -197,6 +197,56 @@ TEST(Component, AHybridsDensityViewIsChecked)
     EXPECT_TRUE(repaired.toDensity(Emrys::roots::ridge()));
 }
 
+// A mode of probability zero (log-weight -inf) adds nothing to a hybrid's log-density: with all the
+// weight on one mode it is that mode's log-density, finite where the other mode's component, which
+// is far away, would give a value near -inf.
+TEST(Component, AHybridsLogDensitySkipsAModeOfProbabilityZero)
+{
+    auto const still = makeGaussian(0.0, 0.0, 1.0);
+    auto const moving = makeGaussian(2.0, 1.0, 2.0);
+    auto const stillOnly = HybridState{
+        CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{1.0, 0.0}),
+        std::vector<GaussianParams<Space>>{still, moving}
+    };
+    ASSERT_EQ(stillOnly.modes().logWeight(1), -std::numeric_limits<double>::infinity());
+    auto const density = stillOnly.toDensity();
+    ASSERT_TRUE(density);
+    auto const stillDensity = still.toDensity();
+    ASSERT_TRUE(stillDensity);
+    for (auto const & x : points)
+    {
+        EXPECT_NEAR(density->logDensity(x), stillDensity->logDensity(x), 1e-12);
+        EXPECT_NEAR(density->density(x), stillDensity->density(x), 1e-15);
+    }
+}
+
+// toDensity(repair) of a hybrid whose first mode is repairable and whose second is not fails with
+// the second's error and leaves the first mode's covariance as it was, as factorize(repair) tries
+// every repair before it keeps one; with the second repairable it keeps both repairs.
+TEST(Component, AHybridsRepairedDensityRollsBackWhenALaterModeFails)
+{
+    auto const indefinite = Eigen::Matrix2d{{1.0, 2.0}, {2.0, 1.0}};
+    auto const repairable = GaussianParams<Space>{Eigen::Vector2d::Zero(), indefinite};
+    auto const lowerOf = [](GaussianParams<Space> const & g) {
+        return Eigen::Matrix2d{g.covarianceLower().triangularView<Eigen::Lower>()};
+    };
+    auto zero = GaussianParams<Space>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    zero.setCovariance(Eigen::Matrix2d::Zero());
+    auto hybrid = HybridState{
+        CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{0.5, 0.5}),
+        std::vector<GaussianParams<Space>>{repairable, zero}
+    };
+    auto const failed = hybrid.toDensity(Emrys::roots::ridge());
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), Emrys::GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(lowerOf(hybrid.conditional(0)), lowerOf(repairable));
+    EXPECT_TRUE(hybrid.conditional(1).covarianceLower().isZero(0));
+
+    hybrid.setConditional(1, makeGaussian(1.0, 0.0, 1.0));
+    ASSERT_TRUE(hybrid.toDensity(Emrys::roots::ridge()));
+    EXPECT_NE(lowerOf(hybrid.conditional(0)), lowerOf(repairable));
+}
+
 // A hybrid's mode weights need not sum to one, as a mixture's need not: weights of 3 and 7 give
 // the density of probabilities 0.3 and 0.7. Weights that fail to define a distribution are
 // reported by factorize(), with a ridge repair too, and by a mixture's toDensity() as the hybrid's
