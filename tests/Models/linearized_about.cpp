@@ -422,3 +422,61 @@ TEST(LinearizedAbout, KalmanFilterUpdateIsTheFreeUpdate)
     expectSameGaussian(reused.state(), filter.state(), 0.0);
     EXPECT_EQ(result.branches.front().logWeight, report->branches.front().logWeight);
 }
+
+// A KalmanFilter's update about a reference under mixture noise, whose branches are as many as the noise's components,
+// reduces the free update's branches by its policy: Collapse matches the moments of the branches by hand, and Select
+// keeps the branch of the greatest weight. The update into a reused result, which holds the branches between calls, is
+// the same update and leaves the same result as the returning one.
+TEST(LinearizedAbout, KalmanFilterUpdateWithMixtureNoiseReducesTheFreeBranches)
+{
+    GaussianParams<State> const prior = makePoorPrior();
+    auto noise = GaussianMixtureParams<RangeBearingSpace>{RangeBearingSpace{}};
+    noise.add(std::log(0.8), Eigen::Vector2d::Zero(), rangeBearingNoise);
+    noise.add(std::log(0.2), Eigen::Vector2d{0.5, 0.0}, 25.0 * rangeBearingNoise);
+    auto const measurement = observe(methods::linearized(), makeRangeBearingModel(noise), rangeAndBearing);
+    auto const about = linearizedAbout(nearTarget);
+    auto const free = Emrys::update(prior, measurement, about);
+    ASSERT_TRUE(free);
+    ASSERT_EQ(free->branches.size(), 2u);
+
+    auto const normalizer = std::log(std::exp(free->branches[0].logWeight) + std::exp(free->branches[1].logWeight));
+    Vector4 mean = Vector4::Zero();
+    for (auto const & branch : free->branches)
+    {
+        mean += std::exp(branch.logWeight - normalizer) * branch.posterior.mean();
+    }
+    Matrix4 covariance = Matrix4::Zero();
+    for (auto const & branch : free->branches)
+    {
+        Vector4 const offset = branch.posterior.mean() - mean;
+        covariance += std::exp(branch.logWeight - normalizer)
+                    * (Matrix4{branch.posterior.covarianceLower()} + offset * offset.transpose());
+    }
+
+    auto collapsing = KalmanFilter{makeModel(), prior};
+    auto const collapsed = collapsing.update(measurement, about);
+    ASSERT_TRUE(collapsed);
+    EXPECT_TRUE(collapsed->accepted);
+    EXPECT_LE((collapsing.state().mean() - mean).norm(), 1e-12);
+    EXPECT_LE((Matrix4{collapsing.state().covarianceLower()} - covariance).norm(), 1e-12);
+    EXPECT_EQ(collapsed->branches.size(), 2u);
+    EXPECT_NEAR(collapsed->logLikelihood(), free->logLikelihood(), 1e-14);
+
+    auto selecting = KalmanFilter{makeModel(), prior};
+    ASSERT_TRUE(selecting.update(measurement, about, Emrys::reductions::select()));
+    auto const heavier = free->branches[0].logWeight >= free->branches[1].logWeight ? 0u : 1u;
+    expectSameGaussian(selecting.state(), free->branches[heavier].posterior, 1e-14);
+
+    auto reused = KalmanFilter{makeModel(), prior};
+    auto result = *collapsed;
+    result.branches.front().logWeight = 1.0;
+    ASSERT_TRUE(reused.update(measurement, about, Emrys::reductions::collapse(), result));
+    expectSameGaussian(reused.state(), collapsing.state(), 0.0);
+    ASSERT_EQ(result.branches.size(), 2u);
+    for (std::size_t k = 0; k < 2; ++k)
+    {
+        EXPECT_EQ(result.branches[k].logWeight, collapsed->branches[k].logWeight);
+        EXPECT_EQ(result.branches[k].nis(), collapsed->branches[k].nis());
+    }
+    EXPECT_EQ(result.logLikelihood(), collapsed->logLikelihood());
+}

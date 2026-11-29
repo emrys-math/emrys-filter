@@ -987,3 +987,64 @@ TEST(KalmanFilter, PoliciesMeetReductionPolicy)
     static_assert(!Emrys::ReductionPolicy<reductions::Gate<decltype(ownBranchesOnly)>, Measured, Component>);
     SUCCEED();
 }
+
+// A policy of the user's own is not Collapse, Select, or a Gate over one, so an update with one branch does not take
+// the in-place path but reduces its branch out of place, through the policy (KalmanRecursion::updateAbout()). A policy
+// that returns its component keeps it, and the update is the Collapse one, with the log-likelihood and NIS of the
+// branch; a policy that returns nothing rejects the measurement, and the state keeps its prior. A fix with no noise of
+// a velocity the prior knows exactly has a zero innovation covariance, and fails with NotPositiveDefinite through this
+// path as through the in-place one, with the state unchanged.
+TEST(KalmanFilter, AOneBranchUpdateTakesAPolicyOfTheUsersOwn)
+{
+    using Component = GaussianParams<State>;
+    auto const fix = makeFix(Eigen::Vector2d{1.2, 0.4}, methods::linearized());
+    auto const keepComponent = [](auto const & branches) {
+        return std::optional<Component>{branches[0].posterior};
+    };
+    auto const keepNothing = [](auto const &) {
+        return std::optional<Component>{};
+    };
+    static_assert(!Emrys::internal::isOneBranchInPlacePolicy<decltype(keepComponent)>);
+
+    auto reference = KalmanFilter{makeModel(), makeInitial()};
+    auto const collapsed = reference.update(fix);
+    ASSERT_TRUE(collapsed);
+
+    auto kept = KalmanFilter{makeModel(), makeInitial()};
+    auto const keptUpdate = kept.update(fix, keepComponent);
+    ASSERT_TRUE(keptUpdate);
+    EXPECT_TRUE(keptUpdate->accepted);
+    EXPECT_EQ(kept.state().mean(), reference.state().mean());
+    EXPECT_EQ(kept.state().covarianceLower(), reference.state().covarianceLower());
+    EXPECT_EQ(keptUpdate->logLikelihood(), collapsed->logLikelihood());
+    EXPECT_EQ(keptUpdate->branches[0].nis(), collapsed->branches[0].nis());
+
+    auto rejecting = KalmanFilter{makeModel(), makeInitial()};
+    auto const rejected = rejecting.update(fix, keepNothing);
+    ASSERT_TRUE(rejected);
+    EXPECT_FALSE(rejected->accepted);
+    EXPECT_EQ(rejecting.state().mean(), makeInitial().mean());
+    EXPECT_EQ(rejecting.state().covarianceLower(), makeInitial().covarianceLower());
+
+    // Zero S: a noiseless fix of the velocity the prior knows exactly.
+    auto const variances = Vector4{4.0, 4.0, 0.0, 0.0};
+    auto const known = Component{State{}, Vector4{1.0, 2.0, 0.5, -0.5}, Matrix4{variances.asDiagonal()}};
+    auto const velocity = [](auto const & in, auto const &, auto const & x) {
+        return Emrys::block<Velocity>(in, x);
+    };
+    auto const noiseless = observe(
+        methods::linearized(),
+        Emrys::measurementModel(
+            velocity,
+            Emrys::reads(Emrys::path<Velocity>),
+            additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Zero()})
+        ),
+        Eigen::Vector2d{0.5, -0.5}
+    );
+    auto failing = KalmanFilter{makeModel(), known};
+    auto const failed = failing.update(noiseless, keepComponent);
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), Emrys::GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(failing.state().mean(), known.mean());
+    EXPECT_EQ(failing.state().covarianceLower(), known.covarianceLower());
+}
