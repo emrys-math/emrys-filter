@@ -33,6 +33,7 @@ Read the index, then the decisions your change touches.
 | [forwarded-matrices](#forwarded-matrices) | A function that stores a matrix argument forwards it; one that reads it takes `MatrixBase const &` |
 | [embedded-builds](#embedded-builds) | The library builds warning-free, without exceptions, and for Cortex-M |
 | [value-preconditions](#value-preconditions) | No floating-point value reaches undefined behavior or a loop that does not end, whether or not an assertion checks it |
+| [fallible-steps](#fallible-steps) | A step returns a `std::expected` exactly when it can fail on valid inputs, and generic code tells the two apart at compile time |
 | [borrowed-intermediates](#borrowed-intermediates) | Inside a step, intermediates are borrowed; what a step returns is owned or written in place |
 | [own-cholesky](#own-cholesky) | A Cholesky factorization is the library's own type, which factorizes a small fixed-size matrix itself, without square roots, and leaves any other to Eigen |
 | [execution-policies](#execution-policies) | A loop over a count takes an execution policy as its first argument, `execution::sequential` by default |
@@ -256,6 +257,35 @@ error: a check per element in the inner loops, where a propagated NaN is harmles
 
 **Where.** `SECURITY.md`; `Core/Resampling.h`, whose cumulative walk is bounded by the last
 positive weight rather than by the weights' sum.
+
+### fallible-steps
+
+*A step returns a `std::expected` exactly when it can fail on valid inputs, and generic code tells
+the two apart at compile time.*
+
+**Rule.** A function, step, or recursion returns `std::expected<T, NumericError>` when some valid
+input makes its result uncomputable, and returns `T` or `void` otherwise. Where that depends on a
+template argument, as on a component's form, the return type is `auto` and follows it: a
+covariance `Gaussian`'s prediction returns `void`, a square-root form's returns a `std::expected`,
+and a filter's step returns what its recursion's does. A recursion of the user's own may return
+either [filters-and-recursions]. Code that calls a step of either kind chooses at compile time,
+through `internal::isExpected` or `std::is_void_v` on the call's type, never by the state's form or
+other knowledge of which kind it is, so a step that cannot fail costs no check at run time.
+
+**Why.** A filter's steps run in the inner loop of a control program. A `std::expected` from a step
+that cannot fail is a branch the caller pays at every call to test for something that never
+happens, and a return value a reader must handle to no end. The type that says a step can fail is
+also its documentation: a caller sees from it alone what to check. Choosing by the call's type
+rather than by the form keeps generic code right for a recursion the library does not know, whose
+failure the form would not predict.
+
+**Rejected.** A `std::expected` from every step, for one shape: the check costs at every call, and
+it says a step can fail that cannot. Exceptions: the library builds without them [embedded-builds].
+Choosing by the state's form in generic code: `KalmanFilter::predict(Steps{n})` did until #30, and discarded
+the error of a user's recursion over a covariance form that could fail.
+
+**Where.** `Core/NumericError.h` (`internal::isExpected`), `Filters/Recursion.h`, the `auto`
+steps of `Filters/ImmFilter.h`, `Filters/MixtureFilter.h`, and `Filters/KalmanFilter.h`.
 
 ### borrowed-intermediates
 
@@ -1172,7 +1202,7 @@ factorization is cached. A failure is a `GaussianError`, never a silent repair. 
 one linearization [linearization-forms] in its own way; a prior with no information in a direction
 gives an innovation of infinite covariance. The square-root form is a component [component-first]
 and an `UncertainInput` by its `root()`; the information forms, with no moments for a flat prior,
-are neither. A step returns a `std::expected` exactly when it can fail on valid inputs.
+are neither; a step of each returns as [fallible-steps] says.
 
 **Why.** Each form has one operation that is free and one that can fail, and they rotate (a flat
 prior is impossible as a covariance and $\Lambda = 0$ as information), so the choice belongs to the
