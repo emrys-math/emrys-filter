@@ -595,6 +595,70 @@ TEST(Allocation, GaussianMixtureSmoothingStepsWithinItsResource)
     expectGaussianMixtureSmoothingWithinItsResource(FixedStepModel{makeModel(), State{}, timeStep});
 }
 
+namespace
+{
+
+// A block of three coordinates, known at run time and at most four.
+struct Marks : Linear<Eigen::Dynamic, 4>
+{
+    using Linear::Linear;
+};
+
+using Bounded = Composite<Position, Marks>;
+
+}  // namespace
+
+// A Gaussian mixture filter over a state with a block of run-time size, bounded, recording each step through one kept
+// joint into a fixed-lag GaussianMixtureHistory and smoothing the window after each update, asks neither the heap nor
+// the resource for memory once the window is full: the claim of internal::smoothMixtureStep() that a bounded space
+// allocates nothing once its scratch has held as many pairs. The filter keeps both branches of each of three
+// components under mixture noise and merges the six that result to three, so a merged component has two parents in
+// the lineage and the backward step pairs more children with parents than there are components.
+TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
+{
+    static constexpr Eigen::Index lag = 4;
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto prior = GaussianMixtureParams<Bounded, double, Pmr>{Bounded{Position{}, Marks{3}}, Capacity{6}, allocator};
+    Eigen::VectorXd mean = Eigen::VectorXd::LinSpaced(5, 0.0, 4.0);
+    Eigen::MatrixXd cov = Eigen::MatrixXd::Identity(5, 5);
+    cov.diagonal() += Eigen::VectorXd::LinSpaced(5, 1.0, 2.0);
+    prior.add(std::log(0.5), mean, cov);
+    prior.add(std::log(0.3), Eigen::VectorXd{mean.array() + 1.0}, cov);
+    prior.add(std::log(0.2), Eigen::VectorXd{mean.array() - 1.0}, Eigen::MatrixXd{2.0 * cov});
+    auto const motion = compose(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Marks>{});
+    auto filter = GaussianMixtureFilter{motion, std::move(prior)};
+
+    auto z = Eigen::Vector2d{};
+    auto const fix = makeMixtureFix(z);
+    auto result = filter.template emptyUpdate<decltype(fix)>();
+    using Joint = GaussianMixturePredictedJoint<Bounded, double, Pmr>;
+    auto joint = Joint{
+        typename Joint::LogWeightsType(allocator),
+        typename Joint::JointsType(allocator),
+        typename Joint::LineageType(allocator)
+    };
+    auto window = GaussianMixtureHistory<Bounded, double, Pmr>{Lag{lag}, allocator};
+    auto const step = [&](int k) {
+        z = fixAt(k);
+        predictJointOverTheStep(filter, joint);
+        window.push(joint);
+        ASSERT_TRUE(filter.update(fix, reductions::keep(), result));
+        while (filter.state().size() > 3)
+        {
+            static_cast<void>(filter.state().merge(0, 1));
+        }
+        window.smooth(filter.state());
+    };
+    for (int k = 0; k < lag; ++k)
+    {
+        step(k);
+    }
+    expectStepsAllocateNothing(step, &resource);
+    EXPECT_EQ(window.size(), lag);
+    EXPECT_EQ(window.back().smoothed.size(), 3);
+}
+
 // An IMM recording each step through one kept joint into a fixed-lag HybridGaussianHistory over a
 // pmr resource, and smoothing the window after each update, asks neither the heap nor the
 // resource for memory once the window is full, with fixed-step models too; the history's joints
