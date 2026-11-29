@@ -685,3 +685,11 @@ TEST(MixtureSmoothingDeathTest, HistoryRefusesALineageThatDoesNotFollow)
     EXPECT_DEATH(history.push(filter.predictJoint(timeStep)), "the lineage must start");
 }
 #endif
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// A fixed-lag history keeps at least one step, so a lag of zero is refused.
+TEST(MixtureSmoothingDeathTest, HistoryRefusesALagOfZero)
+{
+    EXPECT_DEATH(GaussianMixtureHistory<State>{Lag{0}}, "keeps at least one step");
+}
+#endif

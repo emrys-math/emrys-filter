@@ -2441,3 +2441,36 @@ TEST(Smoothing, AnEmptyHistoryHasNothingToSmooth)
     EXPECT_EQ(path.values[0], 1);
     EXPECT_NEAR(path.logProbability, std::log(0.5), 1e-15);
 }
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// A fixed-lag history keeps at least one step, so a lag of zero is refused by every history.
+TEST(SmoothingDeathTest, AHistoryRefusesALagOfZero)
+{
+    EXPECT_DEATH(GaussianHistory<State>{Lag{0}}, "keeps at least one step");
+    EXPECT_DEATH(CategoricalHistory<Hidden>{Lag{0}}, "keeps at least one step");
+    EXPECT_DEATH((HybridGaussianHistory<State, Maneuver>{Lag{0}}), "keeps at least one step");
+    EXPECT_DEATH(ParticleHistory<Line>{Lag{0}}, "keeps at least one step");
+}
+
+// A record whose resample count is below the one before, as when a copy of a resampled set follows
+// the set, is refused. A particle count that differs from the record before, or from the one the
+// history smooths to, without a resample between, is refused too.
+TEST(SmoothingDeathTest, ParticleHistoryRefusesACountThatChangesWithoutAResample)
+{
+    auto rng = std::mt19937_64{1};
+    auto set = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
+    ASSERT_TRUE(set.resample(rng));
+    auto history = ParticleHistory<Line>{};
+    history.push(set);
+    ParticleSet<Line> const copy = set;
+    ASSERT_EQ(copy.resampleCount(), 0);
+    EXPECT_DEATH(history.push(copy), "at most one resample");
+
+    auto never = ParticleHistory<Line>{};
+    auto const four = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
+    never.push(four);
+    auto const fewer = ParticleSet<Line>{Line{}, Eigen::Matrix<double, 1, 3>{0, 1, 2}};
+    EXPECT_DEATH(never.push(fewer), "must be those of the step before");
+    EXPECT_DEATH(never.smooth(fewer), "must be those of the newest step");
+}
+#endif
