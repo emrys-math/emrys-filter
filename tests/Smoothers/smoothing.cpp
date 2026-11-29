@@ -44,7 +44,7 @@
 #include <Eigen/QR>
 #include <unsupported/Eigen/MatrixFunctions>
 
-#include "../Spaces/unit_quaternion.h"
+#include "Spaces/unit_quaternion.h"
 
 #include <gtest/gtest.h>
 
