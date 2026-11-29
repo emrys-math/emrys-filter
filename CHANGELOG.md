@@ -21,6 +21,9 @@ instead.
   run-time value to tune to the function, larger where a call has a fixed cost such as a lock or a
   device's dispatch, and smaller where a point's input and output are large. `on()` keeps it, and a
   composition takes the smallest of its parts'.
+- The documentation of `KalmanFilter` states that its scalar is `float` or `double`: an
+  `Eigen::AutoDiffScalar` is not one it runs over.
+
 - `shared(path<Name>)` in `affineIn()`: the input `Name`, in which the function is affine with a
   Jacobian that is the same at every point of a call, such as one that depends on a sure input or
   on a process model's step. A function marked `writesJacobians()` is asked for it at the first

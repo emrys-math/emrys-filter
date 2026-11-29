@@ -536,6 +536,10 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  * InfoFilter, and SqrtInfoFilter spell space first; see KalmanRecursion for
  * what changes in the steps.
  *
+ * The scalar is `float` or `double`. The filter is not run over an Eigen::AutoDiffScalar, which
+ * the densities of Distributions/ admit but whose steps do not compile. A space of unbounded run-time
+ * size, such as a Repeated block with no bound, is an axis of the filter and is tested.
+ *
  * \tparam Component_  the state's type (see Component), a Gaussian over the state space (see
  *                     \ref Spaces), or a form of the %Gaussian (see GaussianForm)
  * \tparam Model_      the process model, a ProcessModel or a FixedStepModel, which
