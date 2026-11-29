@@ -179,3 +179,38 @@ TEST(UpdateOutcomes, AMixtureRejectsAFixThatOnlyAComponentOfWeightZeroAccepts)
     EXPECT_TRUE(filter.state().begin()->component.mean() == makeInitial().mean());
     EXPECT_TRUE(filter.state().begin()->component.covarianceLower() == makeInitial().covarianceLower());
 }
+
+// The same prior as above under a gate over Keep, whose route builds the posterior apart from the state: the component
+// of weight zero keeps its branch, so the posterior is not empty, but its weights cannot be normalized, and the
+// measurement is rejected with the state as it was, both components marked rejected, and the posterior indices naming
+// each prior component where it was [update-outcomes].
+TEST(UpdateOutcomes, AMixtureRejectsAFixThatOnlyAComponentOfWeightZeroKeepsAnyBranchOf)
+{
+    auto prior = GaussianMixtureParams<State>{State{}};
+    prior.add(0.0, Vector4{0.0, 0.0, 1.0, 0.5}, makeInitial().covarianceLower());
+    prior.add(-std::numeric_limits<double>::infinity(), Vector4{40.0, 0.5, 1.0, 0.5}, makeInitial().covarianceLower());
+    auto filter = GaussianMixtureFilter{makeModel(), prior};
+    auto const fix = makeFix(Eigen::Vector2d{40.0, 0.5});
+    auto alone = KalmanFilter{makeModel(), makeInitial()};
+    auto const expected = alone.update(fix);
+    ASSERT_TRUE(expected);
+
+    auto const updated = filter.update(fix, reductions::gate(0.99, reductions::keep()));
+    ASSERT_TRUE(updated);
+    EXPECT_FALSE(updated->accepted);
+    ASSERT_EQ(updated->components.size(), 2u);
+    EXPECT_FALSE(updated->components[0].accepted);
+    EXPECT_FALSE(updated->components[1].accepted);
+    EXPECT_NEAR(updated->logLikelihood(), expected->logLikelihood(), 1e-12);
+    ASSERT_EQ(filter.state().size(), 2);
+    EXPECT_EQ(filter.state()[0].logWeight, 0.0);
+    EXPECT_EQ(filter.state()[1].logWeight, -std::numeric_limits<double>::infinity());
+    EXPECT_TRUE(filter.state()[0].component.mean() == prior[0].component.mean());
+    EXPECT_TRUE(filter.state()[1].component.mean() == prior[1].component.mean());
+    EXPECT_TRUE(filter.state()[0].component.covarianceLower() == prior[0].component.covarianceLower());
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        ASSERT_EQ(updated->posteriorIndices(i).size(), 1u);
+        EXPECT_EQ(updated->posteriorIndices(i).front(), i);
+    }
+}
