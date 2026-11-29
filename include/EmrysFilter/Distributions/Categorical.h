@@ -233,10 +233,12 @@ categoricalConditional(Rest rest, ValueLocation const & location, Values const &
     return CategoricalParams<Rest, Scalar>{std::move(rest), selected};
 }
 
-/** \returns the log-weights \a logWeights moved by \a kernel, \f$ \log (K^T e^{\ell}) \f$,
- * computed with the largest log-weight factored out, so that weights far below one neither
- * underflow nor lose their ratios. A NaN or \f$ +\infty \f$ log-weight stays in the result, for
- * the check that reads it.
+/** \returns the log-weights \a logWeights moved by \a kernel, \f$ \log (K^T e^{\ell}) \f$, each
+ * as a log-sum-exp of the log-weights that reach it, \f$ \log \sum_i K_{ij} e^{\ell_i} \f$ with
+ * the largest of them factored out, so that a log-weight far below the others neither underflows
+ * nor loses its ratio to them, even where its weight is below the range of the scalar. A value no
+ * weight reaches has log-weight \f$ -\infty \f$. A NaN or \f$ +\infty \f$ log-weight stays in the
+ * result, for the check that reads it.
  */
 template <typename Scalar, typename Array, typename Kernel>
 [[nodiscard]] Array
@@ -244,10 +246,39 @@ movedLogWeights(Array const & logWeights, Kernel const & kernel)
 {
     // Every discrete space has a value, so there is a largest log-weight.
     Scalar const largest = logWeights.maxCoeff();
-    Scalar const shift = isFinite(largest) ? largest : Scalar(0);
-    Array const weights = (logWeights - shift).exp();
-    Array moved = multiply(kernel.transpose(), weights.matrix()).array();
-    return moved.log() + shift;
+    if (!isFinite(largest))
+    {
+        Array const weights = logWeights.exp();
+        Array moved = multiply(kernel.transpose(), weights.matrix()).array();
+        return moved.log();
+    }
+    Scalar const none = -Eigen::NumTraits<Scalar>::infinity();
+    Array moved = Array::Constant(logWeights.size(), none);
+    for (Eigen::Index j = 0; j < logWeights.size(); ++j)
+    {
+        Scalar top = none;
+        for (Eigen::Index i = 0; i < logWeights.size(); ++i)
+        {
+            if (kernel(i, j) > Scalar(0) && logWeights(i) > top)
+            {
+                top = logWeights(i);
+            }
+        }
+        if (top == none)
+        {
+            continue;
+        }
+        Scalar sum = 0;
+        for (Eigen::Index i = 0; i < logWeights.size(); ++i)
+        {
+            if (kernel(i, j) > Scalar(0))
+            {
+                sum += Scalar(kernel(i, j)) * Eigen::numext::exp(Scalar(logWeights(i) - top));
+            }
+        }
+        moved(j) = top + Eigen::numext::log(sum);
+    }
+    return moved;
 }
 
 }  // namespace internal

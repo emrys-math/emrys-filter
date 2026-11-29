@@ -396,6 +396,28 @@ TEST(MarkovChain, PredictsOneStep)
     EXPECT_TRUE(probabilitiesOf(predict(outlier, memoryless)).isApprox(Eigen::Array2d{0.9, 0.1}));
 }
 
+// predict() keeps a log-weight far below the largest: a value at -900 when another is at 0 has a
+// probability below the double range, but its log-weight stays what the chain makes of it, here
+// unchanged by the identity chain and, for a value that only itself reaches, moved by its own row.
+TEST(MarkovChain, PredictKeepsLogWeightsFarBelowTheLargest)
+{
+    auto const p = CategoricalParams<Maneuver>{Maneuver{}, Eigen::Array2d{0.0, -900.0}};
+    auto const identity = predict(p, MarkovChain<Maneuver>{});
+    EXPECT_NEAR(identity.logWeights()(0), 0.0, 1e-14);
+    EXPECT_NEAR(identity.logWeights()(1), -900.0, 1e-12);
+
+    // Value 0 never leaves, and value 1 stays or moves with equal probability, so the weight of
+    // value 1 is half of its own.
+    auto const absorbing = MarkovChain<Maneuver>::create(Eigen::Matrix2d{{1.0, 0.0}, {0.5, 0.5}}).value();
+    auto const moved = predict(p, absorbing);
+    EXPECT_NEAR(moved.logWeights()(0), std::log(1.0 + 0.5 * std::exp(-900.0)), 1e-14);
+    EXPECT_NEAR(moved.logWeights()(1), std::log(0.5) - 900.0, 1e-12);
+
+    // A value no weight reaches has log-weight minus infinity.
+    auto const swap = MarkovChain<Maneuver>::create(Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}).value();
+    EXPECT_EQ(predict(p, swap).logWeights()(1), -inf);
+}
+
 // An rvalue transition matrix of the stored type is moved in (same data pointer), another scalar is
 // cast, and an lvalue is copied [forwarded-matrices].
 TEST(MarkovChain, MovesRvalueTransitions)
