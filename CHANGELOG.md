@@ -398,6 +398,10 @@ instead.
   interval, and `HiddenMarkovFilter` keep a log-weight whose weight is far below the largest, below
   the range of `double`: a value at -900 beside one at 0 became -infinity in one step, even through
   the identity chain. Each moved log-weight is now a log-sum-exp of the log-weights that reach it.
+- `KalmanFilter::predict(Steps{n}, inputs...)` returns what the recursion's `predict()` returns, as
+  `predict(inputs...)` does, whenever that is a `std::expected`: it chose by the state's form, so a
+  recursion of the user's own over a fixed-step model, whose `predict()` returns an error, had the
+  error discarded and the call returned nothing. It stops at the first step that reports an error.
 - A `MixtureFilter` of hybrid components updates by a measurement per value of a mode axis,
   `bank.update(byMode<Sensor>(when<Inlier>(fix), when<Outlier>(biasedFix)))`, as its documentation
   shows: the call did not compile, since `MixtureFilter::emptyUpdate<M>()`, which `update()` calls,

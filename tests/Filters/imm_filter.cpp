@@ -29,6 +29,7 @@
 #include <sstream>
 #include <algorithm>
 #include <cmath>
+#include <expected>
 #include <cstddef>
 #include <numbers>
 #include <random>
@@ -568,6 +569,100 @@ TEST(ImmFilter, UserRecursionRunsTheSteps)
             1e-12
         );
     }
+}
+
+// A recursion of the user's own over the hybrid runs fixed-step models' steps and records a joint, and its predict()
+// may return a std::expected (Recursion.h). FadingModes, whose predict() returns nothing, advances by a count as that
+// many calls do. Guarded over an ImmRecursion (tests/user_recursion.h) here refuses a step that takes a mode's first
+// variance past a limit: predict() returns its error, and predict(Steps{n}) stops at the first step refused, with the
+// state as the steps before it left it. predictJoint() returns the recursion's joint, here the plain IMM's.
+TEST(ImmFilter, UserRecursionRunsFixedStepModelsAndRecordsAJoint)
+{
+    using Emrys::FixedStepModel;
+    using Emrys::Steps;
+
+    auto const chain = ContinuousTimeMarkovChain<Maneuver>::persistent(0.1);
+    auto const motion = byMode<Maneuver>(
+        when<Cruise>(FixedStepModel{makeModel(quiet), State{}, timeStep}),
+        when<Maneuvering>(FixedStepModel{makeModel(agile), State{}, timeStep})
+    );
+    auto const switching = SwitchingModel{chain, motion};
+    using Model = std::remove_const_t<decltype(switching)>;
+    using Inner = Emrys::ImmRecursion<Gaussian<State>, Model>;
+    using StateType = Inner::StateType;
+    auto const initial = HybridParams{
+        CategoricalParams<Maneuver>::fromWeights(0.7, 0.3),
+        std::vector{
+            makeGaussian(Vector4{0, 0, 1, 0}, Vector4{4, 4, 1, 1}),
+            makeGaussian(Vector4{0.5, 0, 1, 0.2}, Vector4{2, 3, 1, 2})
+        }
+    };
+    auto const expectSame = [](auto const & filter, auto const & expected) {
+        EXPECT_EQ(filter.state().modes().logWeights().matrix(), expected.state().modes().logWeights().matrix());
+        for (Eigen::Index m = 0; m < 2; ++m)
+        {
+            EXPECT_EQ(filter.state().conditional(m).mean(), expected.state().conditional(m).mean());
+            EXPECT_EQ(
+                filter.state().conditional(m).covarianceLower(),
+                expected.state().conditional(m).covarianceLower()
+            );
+        }
+    };
+
+    constexpr double alpha = 1.1;
+    auto fading = ImmFilter{EmrysTest::FadingModes{Inner{switching}, alpha}, initial};
+    auto counted = fading;
+    static_assert(std::is_void_v<decltype(fading.predict())>);
+    static_assert(std::is_void_v<decltype(fading.predict(Steps{3}))>);
+    for (int k = 0; k < 3; ++k)
+    {
+        fading.predict();
+    }
+    counted.predict(Steps{3});
+    expectSame(counted, fading);
+
+    // The largest first variance among the modes after each of the plain IMM's steps: the guard
+    // accepts the first two steps and refuses the third.
+    auto plain = ImmFilter{chain, motion, initial};
+    auto twoSteps = plain;
+    twoSteps.predict(Steps{2});
+    auto largest = std::vector<double>{};
+    for (int k = 0; k < 3; ++k)
+    {
+        plain.predict();
+        largest.push_back(
+            std::max(
+                plain.state().conditional(0).covarianceLower()(0, 0),
+                plain.state().conditional(1).covarianceLower()(0, 0)
+            )
+        );
+    }
+    double const limit = (largest[1] + largest[2]) / 2;
+    auto const withinLimit = [limit](StateType const & predicted) {
+        return predicted.conditional(0).covarianceLower()(0, 0) < limit
+            && predicted.conditional(1).covarianceLower()(0, 0) < limit;
+    };
+    auto guarded = ImmFilter{EmrysTest::Guarded{Inner{switching}, withinLimit}, initial};
+    static_assert(std::is_same_v<decltype(guarded.predict()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(guarded.predict(Steps{2})), std::expected<void, Emrys::GaussianError>>);
+    auto const refused = guarded.predict(Steps{5});
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), Emrys::GaussianError::NotPositiveDefinite);
+    expectSame(guarded, twoSteps);
+    EXPECT_FALSE(guarded.predict());
+    expectSame(guarded, twoSteps);
+
+    auto const joint = guarded.predictJoint();
+    auto const expected = twoSteps.predictJoint();
+    static_assert(std::is_same_v<decltype(joint), decltype(expected)>);
+    EXPECT_EQ(joint.transitions, expected.transitions);
+    ASSERT_EQ(joint.joints.size(), 2u);
+    for (std::size_t m = 0; m < 2; ++m)
+    {
+        EXPECT_EQ(joint.joints[m].predicted.mean(), expected.joints[m].predicted.mean());
+        EXPECT_EQ(joint.joints[m].cross, expected.joints[m].cross);
+    }
+    expectSame(guarded, twoSteps);
 }
 
 // Over four modes (maneuver times sensor state), predict() matches the hand IMM mixing by the chain

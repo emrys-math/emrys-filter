@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <expected>
 #include <cstddef>
 #include <numbers>
 #include <random>
@@ -835,4 +836,101 @@ TEST(GaussianMixtureFilter, UserRecursionRunsOnEachComponent)
         EXPECT_DOUBLE_EQ(faded.logWeight, expected.logWeight);
         EXPECT_LT((faded.component.mean() - expected.component.mean()).norm(), 1e-12);
     }
+}
+
+// A recursion of the user's own runs a fixed-step model's steps on each component and records their joints, and its
+// predict() may return a std::expected (Recursion.h). Guarded (tests/user_recursion.h) here refuses a step that takes
+// a component's first variance past a limit. Of two components, the wider is refused at once: predict() returns the
+// error, that component keeps its prior, and the other moves, as MixtureFilter::predict() documents; and
+// predict(Steps{n}) stops at the first step that reports an error, so the other component moves once more, not n times.
+// FadingMemory, whose predict() returns nothing, advances by a count as that many calls do. predictJoint(), over a
+// fixed step and over a time step, records the recursion's joints, here the plain filter's.
+TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
+{
+    using Emrys::FixedStepModel;
+    using Emrys::Steps;
+
+    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
+    using Model = std::remove_const_t<decltype(model)>;
+    using Inner = Emrys::KalmanRecursion<Emrys::Gaussian<State>, Model>;
+    auto const narrow = makeGaussian(Vector4{0, 0, 1, 0});
+    auto const wide = GaussianParams<State>{State{}, Vector4{10, 0, -1, 0}, Matrix4{4 * initialVariances.asDiagonal()}};
+    auto initial = GaussianMixtureParams<State>{State{}};
+    initial.add(std::log(0.25), narrow);
+    initial.add(std::log(0.75), wide);
+
+    // The narrow component's first variance is 5.03 after one step, 8.27 after two, and 13.9 after
+    // three; the wide one's is 20.03 after one.
+    auto const withinLimit = [](GaussianParams<State> const & predicted) {
+        return predicted.covarianceLower()(0, 0) < 10.0;
+    };
+    auto filter = Emrys::MixtureFilter{EmrysTest::Guarded{Inner{model}, withinLimit}, initial};
+    static_assert(std::is_same_v<decltype(filter.predict()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(filter.predict(Steps{3})), std::expected<void, Emrys::GaussianError>>);
+    auto alone = KalmanFilter{model, narrow};
+
+    auto const first = filter.predict();
+    alone.predict();
+    ASSERT_FALSE(first);
+    EXPECT_EQ(first.error(), Emrys::GaussianError::NotPositiveDefinite);
+    ASSERT_EQ(filter.state().size(), 2);
+    EXPECT_EQ(filter.state()[0].component.mean(), alone.state().mean());
+    EXPECT_EQ(filter.state()[0].component.covarianceLower(), alone.state().covarianceLower());
+    EXPECT_EQ(filter.state()[1].component.mean(), wide.mean());
+    EXPECT_EQ(filter.state()[1].component.covarianceLower(), wide.covarianceLower());
+    EXPECT_EQ(filter.state()[0].logWeight, std::log(0.25));
+    EXPECT_EQ(filter.state()[1].logWeight, std::log(0.75));
+
+    EXPECT_FALSE(filter.predict(Steps{3}));
+    alone.predict();
+    EXPECT_EQ(filter.state()[0].component.mean(), alone.state().mean());
+    EXPECT_EQ(filter.state()[0].component.covarianceLower(), alone.state().covarianceLower());
+    EXPECT_EQ(filter.state()[1].component.covarianceLower(), wide.covarianceLower());
+
+    // With every step accepted, the count is taken whole and the result holds no error.
+    auto const always = [](GaussianParams<State> const &) {
+        return true;
+    };
+    auto accepting = Emrys::MixtureFilter{EmrysTest::Guarded{Inner{model}, always}, initial};
+    auto plain = GaussianMixtureFilter{model, initial};
+    EXPECT_TRUE(accepting.predict(Steps{2}));
+    plain.predict(Steps{2});
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(accepting.state()[i].component.mean(), plain.state()[i].component.mean());
+        EXPECT_EQ(accepting.state()[i].component.covarianceLower(), plain.state()[i].component.covarianceLower());
+    }
+
+    constexpr double alpha = 1.1;
+    auto fading = Emrys::MixtureFilter{EmrysTest::FadingMemory{Inner{model}, alpha}, initial};
+    auto counted = fading;
+    static_assert(std::is_void_v<decltype(fading.predict(Steps{2}))>);
+    fading.predict();
+    fading.predict();
+    counted.predict(Steps{2});
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(counted.state()[i].component.covarianceLower(), fading.state()[i].component.covarianceLower());
+    }
+
+    auto const expectSameJoints = [](auto const & joint, auto const & expected) {
+        ASSERT_EQ(joint.joints.size(), expected.joints.size());
+        for (std::size_t i = 0; i < joint.joints.size(); ++i)
+        {
+            EXPECT_EQ(joint.logWeights[i], expected.logWeights[i]);
+            EXPECT_EQ(joint.joints[i].filtered.mean(), expected.joints[i].filtered.mean());
+            EXPECT_EQ(joint.joints[i].predicted.mean(), expected.joints[i].predicted.mean());
+            EXPECT_EQ(joint.joints[i].predicted.covarianceLower(), expected.joints[i].predicted.covarianceLower());
+            EXPECT_EQ(joint.joints[i].cross, expected.joints[i].cross);
+        }
+    };
+    expectSameJoints(accepting.predictJoint(), plain.predictJoint());
+    EXPECT_EQ(accepting.state()[1].component.covarianceLower(), plain.state()[1].component.covarianceLower());
+
+    using Timed = Emrys::KalmanRecursion<Emrys::Gaussian<State>, decltype(makeModel())>;
+    auto timed = Emrys::MixtureFilter{EmrysTest::Guarded{Timed{makeModel()}, always}, initial};
+    auto timedPlain = GaussianMixtureFilter{makeModel(), initial};
+    expectSameJoints(timed.predictJoint(timeStep), timedPlain.predictJoint(timeStep));
+    EXPECT_EQ(timed.state()[1].component.covarianceLower(), timedPlain.state()[1].component.covarianceLower());
+    EXPECT_TRUE(timed.predict(timeStep));
 }

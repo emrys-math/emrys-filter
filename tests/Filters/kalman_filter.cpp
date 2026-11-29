@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <expected>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -858,6 +859,89 @@ TEST(KalmanFilter, UserRecursionRunsTheSteps)
     EXPECT_DOUBLE_EQ(updated->logLikelihood(), reference->logLikelihood());
     EXPECT_LT((filter.state().mean() - plain.state().mean()).norm(), 1e-12);
     EXPECT_LT((filter.state().covarianceLower() - plain.state().covarianceLower()).norm(), 1e-12);
+}
+
+// A recursion of the user's own runs a fixed-step model's steps and records a joint, and its predict() may return
+// nothing or a std::expected (Recursion.h). FadingMemory, whose predict() returns nothing, predicts over a
+// FixedStepModel by predict() and by predict(Steps{n}), which is n calls of it. Guarded (tests/user_recursion.h), whose
+// predict() returns a std::expected, has it returned by both: predict(Steps{n}) stops at the first step the guard
+// refuses, with the state as the steps before it left it, and returns the error, which a filter that chose its return
+// by the state's form discarded. predictJoint(), over a time step and over a fixed step, returns the recursion's joint,
+// here the plain filter's.
+TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
+{
+    using Emrys::FixedStepModel;
+    using Emrys::Steps;
+
+    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
+    using Model = std::remove_const_t<decltype(model)>;
+    using Inner = Emrys::KalmanRecursion<Gaussian<State>, Model>;
+
+    constexpr double alpha = 1.1;
+    auto fading = KalmanFilter{EmrysTest::FadingMemory{Inner{model}, alpha}, makeInitial()};
+    auto counted = fading;
+    auto plain = KalmanFilter{model, makeInitial()};
+    static_assert(std::is_void_v<decltype(fading.predict())>);
+    static_assert(std::is_void_v<decltype(fading.predict(Steps{3}))>);
+    // The variance of the first position coordinate after each plain step, which the guard below reads.
+    auto variances = std::vector<double>{};
+    auto unfaded = plain;
+    for (int k = 0; k < 3; ++k)
+    {
+        fading.predict();
+        plain.predict();
+        plain.state().setCovariance(alpha * alpha * plain.state().covarianceLower());
+        unfaded.predict();
+        variances.push_back(unfaded.state().covarianceLower()(0, 0));
+    }
+    counted.predict(Steps{3});
+    EXPECT_EQ(counted.state().mean(), fading.state().mean());
+    EXPECT_EQ(counted.state().covarianceLower(), fading.state().covarianceLower());
+    EXPECT_LT((fading.state().mean() - plain.state().mean()).norm(), 1e-12);
+    EXPECT_LT((fading.state().covarianceLower() - plain.state().covarianceLower()).norm(), 1e-12);
+
+    // The guard accepts the first two steps and refuses the third.
+    double const limit = (variances[1] + variances[2]) / 2;
+    auto const withinLimit = [limit](GaussianParams<State> const & predicted) {
+        return predicted.covarianceLower()(0, 0) < limit;
+    };
+    auto guarded = KalmanFilter{EmrysTest::Guarded{Inner{model}, withinLimit}, makeInitial()};
+    static_assert(std::is_same_v<decltype(guarded.predict()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(guarded.predict(Steps{2})), std::expected<void, Emrys::GaussianError>>);
+    auto twoSteps = KalmanFilter{model, makeInitial()};
+    twoSteps.predict(Steps{2});
+    auto accepted = guarded;
+    EXPECT_TRUE(accepted.predict(Steps{2}));
+    EXPECT_EQ(accepted.state().covarianceLower(), twoSteps.state().covarianceLower());
+    auto const refused = guarded.predict(Steps{5});
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), Emrys::GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(guarded.state().mean(), twoSteps.state().mean());
+    EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
+    EXPECT_FALSE(guarded.predict());
+    EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
+
+    // The joint over a fixed step, from the state the guard stopped at, and over a time step.
+    auto const joint = guarded.predictJoint();
+    auto const expected = twoSteps.predictJoint();
+    static_assert(std::is_same_v<decltype(joint), decltype(expected)>);
+    EXPECT_EQ(joint.filtered.mean(), expected.filtered.mean());
+    EXPECT_EQ(joint.predicted.covarianceLower(), expected.predicted.covarianceLower());
+    EXPECT_EQ(joint.cross, expected.cross);
+    EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
+
+    using Timed = Emrys::KalmanRecursion<Gaussian<State>, decltype(makeModel())>;
+    auto const always = [](GaussianParams<State> const &) {
+        return true;
+    };
+    auto timed = KalmanFilter{EmrysTest::Guarded{Timed{makeModel()}, always}, makeInitial()};
+    auto timedPlain = KalmanFilter{makeModel(), makeInitial()};
+    auto const timedJoint = timed.predictJoint(timeStep);
+    auto const timedExpected = timedPlain.predictJoint(timeStep);
+    EXPECT_EQ(timedJoint.predicted.mean(), timedExpected.predicted.mean());
+    EXPECT_EQ(timedJoint.cross, timedExpected.cross);
+    EXPECT_EQ(timed.state().covarianceLower(), timedPlain.state().covarianceLower());
+    EXPECT_TRUE(timed.predict(timeStep));
 }
 
 // The policies meet ReductionPolicy, the contract the recursion's update() requires of its policy: Collapse, Select,

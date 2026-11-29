@@ -6,11 +6,15 @@
 // interface alone, with nothing of the library's specialized, so it runs inside a KalmanFilter and on each component
 // of a MixtureFilter [filters-and-recursions], [user-extension-points]. usage.md, "Writing a recursion", shows it.
 // FadingModes does the same to each mode of a hybrid over an ImmRecursion, for tests/Filters/imm_filter.cpp, and runs
-// inside an ImmFilter.
+// inside an ImmFilter. Guarded wraps either with a check of the caller's on each predicted state, so that its
+// predict() returns a std::expected where the inner recursion's returns nothing, the other result Recursion allows,
+// and passes predictJoint() through.
 
+#include <EmrysFilter/Core/NumericError.h>
 #include <EmrysFilter/Filters/Recursion.h>
 #include <EmrysFilter/Models/Measurement.h>
 
+#include <expected>
 #include <utility>
 
 namespace EmrysTest
@@ -175,6 +179,92 @@ private:
 
     Inner m_inner;
     Scalar m_alpha;
+};
+
+// The recursion Inner, whose predict() returns nothing, with a guard on each prediction: the step is
+// taken on a copy, and when accepts(predicted) is false predict() returns NotPositiveDefinite and
+// leaves the state as it was, as a recursion that reports a step it could not take does. The steps
+// are not const, so that Inner may be an ImmRecursion, which writes its scratch. predictJoint() is the
+// inner recursion's, with no guard, since it returns the joint and not a std::expected.
+template <Emrys::Recursion Inner, typename Accepts>
+class Guarded
+{
+public:
+
+    using Scalar = typename Inner::Scalar;
+    using SpaceType = typename Inner::SpaceType;
+    using StateType = typename Inner::StateType;
+    using ModelType = typename Inner::ModelType;
+    using MethodType = typename Inner::MethodType;
+    static constexpr bool Reentrant = Inner::Reentrant;
+
+    template <typename M>
+    using UpdateType = typename Inner::template UpdateType<M>;
+
+    template <typename M>
+    using ResultType = typename Inner::template ResultType<M>;
+
+    Guarded(Inner inner, Accepts accepts)
+        : m_inner{std::move(inner)}
+        , m_accepts{std::move(accepts)}
+    {}
+
+    [[nodiscard]] ModelType const &
+    model() const
+    {
+        return m_inner.model();
+    }
+
+    [[nodiscard]] MethodType const &
+    method() const
+    {
+        return m_inner.method();
+    }
+
+    // Predicts a copy as the inner recursion does, and keeps it if the guard accepts it. The step and
+    // inputs, if any, are passed through.
+    template <typename... Args>
+    [[nodiscard]] std::expected<void, Emrys::GaussianError>
+    predict(StateType & state, Args const &... args)
+    {
+        StateType predicted = state;
+        m_inner.predict(predicted, args...);
+        if (!m_accepts(predicted))
+        {
+            return std::unexpected{Emrys::GaussianError::NotPositiveDefinite};
+        }
+        state = std::move(predicted);
+        return {};
+    }
+
+    // The inner recursion's joint, which moves the state as its predict() does.
+    template <typename... Args>
+    [[nodiscard]] auto
+    predictJoint(StateType & state, Args const &... args)
+    {
+        return m_inner.predictJoint(state, args...);
+    }
+
+    // Updates as the inner recursion does, for a measurement or a switching measurement.
+    template <typename M, typename Policy>
+    [[nodiscard]] auto
+    update(StateType & state, M const & measurement, Policy const & policy)
+    {
+        return m_inner.update(state, measurement, policy);
+    }
+
+    // The update into a result, which the inner recursion refills.
+    template <typename M, typename Policy, typename Result>
+    [[nodiscard]] auto
+    update(StateType & state, M const & measurement, Policy const & policy, Result & result)
+    {
+        return m_inner.update(state, measurement, policy, result);
+    }
+
+private:
+
+    Inner m_inner;
+    Accepts m_accepts;
 };
 
 }  // namespace EmrysTest

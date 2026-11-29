@@ -706,8 +706,9 @@ public:
     /** Moves the state forward by \a steps of the fixed-step model, as that many calls of
      * predict(inputs...) do, with \a inputs at every step.
      *
-     * \returns as predict(inputs...) does; for a form, the first step the form could not take,
-     *          which leaves the state as that step left it
+     * \returns as predict(inputs...) does; where that is a \c std::expected, as a form's is and a
+     *          recursion of the user's own may be (see Recursion), the error of the first step that
+     *          could not be taken, which leaves the state as that step left it, with no step taken after it
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
@@ -715,9 +716,16 @@ public:
     predict(Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
-        if constexpr (IsForm)
+        using Result = decltype(m_recursion.predict(m_state, inputs...));
+        if constexpr (std::is_void_v<Result>)
         {
-            using Result = decltype(m_recursion.predict(m_state, inputs...));
+            for (Eigen::Index i = 0; i < steps.count; ++i)
+            {
+                m_recursion.predict(m_state, inputs...);
+            }
+        }
+        else
+        {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
                 if (Result result = m_recursion.predict(m_state, inputs...); !result)
@@ -726,13 +734,6 @@ public:
                 }
             }
             return Result{};
-        }
-        else
-        {
-            for (Eigen::Index i = 0; i < steps.count; ++i)
-            {
-                m_recursion.predict(m_state, inputs...);
-            }
         }
     }
 
