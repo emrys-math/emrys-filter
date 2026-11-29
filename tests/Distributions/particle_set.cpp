@@ -20,6 +20,7 @@
 #include <variant>
 #include <vector>
 
+#include "Spaces/unit_quaternion.h"
 #include "user_policies.h"
 
 using Emrys::Linear;
@@ -270,6 +271,48 @@ TEST(ParticleSet, WeightErrors)
     EXPECT_EQ(set.moments().error(), WeightError::NonFinite);
     set.setLogWeight(0, inf);
     EXPECT_EQ(set.moments().error(), WeightError::NonFinite);
+}
+
+// A point of zero weight is left out of a tangent-space mean and of the covariance about it, wherever
+// its value lies and wherever it sits in the set: on a circle a point opposite the others, and on
+// unit quaternions an orientation half a turn from them, would otherwise move the mean and fill the
+// covariance. The moments of the set equal those of the set without the point.
+TEST(ParticleSet, ZeroWeightPointsLeaveANonEuclideanMeanAndCovarianceAlone)
+{
+    // Gives the states with column  zero at zero weight the moments of the states without it.
+    auto const expectLeftOut = [](auto const & space, Eigen::MatrixXd const & states, Eigen::Index zero) {
+        using Space = std::remove_cvref_t<decltype(space)>;
+        auto logWeights = Eigen::ArrayXd{Eigen::ArrayXd::Zero(states.cols())};
+        logWeights(zero) = -inf;
+        auto without = Eigen::MatrixXd{states.rows(), states.cols() - 1};
+        Eigen::Index out = 0;
+        for (Eigen::Index i = 0; i < states.cols(); ++i)
+        {
+            if (i != zero)
+            {
+                without.col(out++) = states.col(i);
+            }
+        }
+        auto const set = ParticleSet<Space>{space, states, logWeights}.moments().value();
+        auto const reference = ParticleSet<Space>{space, without}.moments().value();
+        EXPECT_LE(Emrys::minus(space, set.mean(), reference.mean()).cwiseAbs().maxCoeff(), 1e-14);
+        EXPECT_LE((set.covarianceLower() - reference.covarianceLower()).cwiseAbs().maxCoeff(), 1e-14);
+        // The two points kept are 0.2 apart, so no coordinate of the covariance nears the opposite point's.
+        EXPECT_LT(set.covarianceLower().cwiseAbs().maxCoeff(), 0.1);
+    };
+
+    auto const angles = Eigen::MatrixXd{{3.0, 0.1, -0.1}};
+    expectLeftOut(Emrys::RadiansPi<>{}, angles, 0);
+    auto const reversed = Eigen::MatrixXd{{0.1, -0.1, 3.0}};
+    expectLeftOut(Emrys::RadiansPi<>{}, reversed, 2);
+
+    auto attitudes = Eigen::MatrixXd{4, 3};
+    attitudes.col(0) = EmrysTest::exponential(Eigen::Vector3d{3.0, 0.0, 0.0});
+    attitudes.col(1) = EmrysTest::exponential(Eigen::Vector3d{0.1, 0.0, 0.0});
+    attitudes.col(2) = EmrysTest::exponential(Eigen::Vector3d{-0.1, 0.0, 0.0});
+    expectLeftOut(Emrys::UnitQuaternion{}, attitudes, 0);
+    attitudes.col(0).swap(attitudes.col(2));
+    expectLeftOut(Emrys::UnitQuaternion{}, attitudes, 2);
 }
 
 // A resample that fails on the weights leaves the states as they were.
