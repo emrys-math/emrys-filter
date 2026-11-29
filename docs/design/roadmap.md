@@ -45,9 +45,6 @@ Each piece lands by its own pull request, and the release waits for all of them.
       finds it should (decided 2026-11-27). Then what the review's section 12 lists as missing, the
       decisions it names, and the `land` and `pr` checks, with GCC and MSVC first, since neither has
       compiled its tests.
-- [ ] The smoothers of 14b on the branch `smoothers` (fixed-point, two-filter, iterated, and
-      backward simulation), if its rebase onto `dev` goes cleanly. Its pull request is part of
-      #22; the review's questions and the smoothers left stay there.
 - [ ] The work of the test reviews, where it is ready: Distributions (#8), Models (#9), Filters
       (#30), and Smoothers (#31), each a pull request stacked on the one before. Core (#5) is done,
       the chi-squared CDF and quantile corrected with it, and Spaces (#6), with `UnitQuaternion`
@@ -201,7 +198,7 @@ on all three compilers.
 ## 17zh. Transition densities — not started
 
 A process model's $\log p(x_{k+1} \mid x_k)$, the prerequisite of the particle proposals and moves
-of 17zi and of the particle smoother of 14b. For additive noise it is the Gaussian density of
+of 17zi, and the density that backward simulation (14b) is given in place of the caller's. For additive noise it is the Gaussian density of
 $x_{k+1} \boxminus f(x_k)$ under $Q$ [tangent-gaussians].
 
 - [ ] A singular $Q$, the usual case (noise that drives the velocity and not the position), makes
@@ -422,10 +419,9 @@ Done when: the three pass their tests on all three compilers.
 
 ## 14b. More smoothers — in progress
 
-The fixed-point, two-filter, and iterated smoothers and backward simulation are on branch
-`smoothers`, tested with Clang and MSVC; the `pr` checks are owed. Backward simulation takes the transition
-log-density as the caller's callable, so 17zh's `TransitionDensity` is passed in as a lambda
-when it lands.
+[smoothing]: the fixed-point, two-filter, and iterated smoothers and backward simulation are done.
+Backward simulation takes the transition log-density as the caller's callable, so 17zh's density is
+passed to it as a lambda. What is left is part of #22, with smoothing.md's open questions.
 
 - [ ] Smoothers for the Rao-Blackwellized and grid filters, and smoothing a mixture of IMMs. A
       point-mass filter's cells exchange no probability, so its smoother is the final cell

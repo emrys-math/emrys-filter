@@ -67,12 +67,12 @@ These are in decisions.md [smoothing] and are taken as given here.
   under its mean approximation, from a prediction of each mode's filtered Gaussian through every
   mode's model (Q4); the **mixture smoother is the merging-based smoother of Rahmathullah,
   Svensson, and Svensson (2014)** over a lineage the mixture keeps; the **particle smoother is
-  ancestor tracing**, told of resamples by `ParticleSet::resampleCount()`; the **hidden Markov
+  ancestor tracing**, told of resamples by `ParticleSet::resampleCount()`, or since roadmap 14b
+  backward simulation with the caller's transition density (Q11); the **hidden Markov
   smoother** is the same backward equation on a finite set, with Viterbi as a free function
   [emissions].
-- **Deferred:** particle smoothing by backward simulation (it needs a transition density no
-  process model exposes), the Rao-Blackwellized smoothers, and smoothing a mixture of IMMs. All
-  three are open questions in decisions.md.
+- **Deferred:** the Rao-Blackwellized smoothers and smoothing a mixture of IMMs, both open
+  questions (Q7, Q10).
 
 ## 1. The record: `predictJoint()`
 
