@@ -1453,6 +1453,39 @@ TEST(Smoothing, HiddenMarkovBackwardStepKeepsAValueImprobableBeyondTheScalarsRan
     expectTheBackwardStepKeepsAnImprobableValue<float>(-100.0f, 1e-5f);
 }
 
+// Ties go to the lowest value, as mostProbableSequence() documents, in each of its two maximizations.
+// Over one step with uniform transitions: with equal filtered weights at the start, the values at the
+// end tie over their predecessors, and the best predecessor is value 0; with unequal ones at the
+// start and equal ones at the end, the final values tie and the sequence ends at value 0. The
+// log-probability of each is worked out by hand.
+TEST(Smoothing, MostProbableSequenceBreaksTiesToTheLowestValue)
+{
+    using Pair = Finite<2>;
+    using Joint = Emrys::CategoricalPredictedJoint<Pair, double>;
+    auto const categorical = [](double first, double second) {
+        return CategoricalParams<Pair>::fromWeights(Pair{}, Eigen::Array2d{first, second});
+    };
+    auto const uniform = Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}};
+
+    // The predecessors tie, the final values do not: the posterior of the end is 0.8 and 0.2.
+    auto inner = CategoricalHistory<Pair>{};
+    inner.push(Joint{categorical(0.5, 0.5), categorical(0.5, 0.5), uniform});
+    auto const first = mostProbableSequence(inner, categorical(0.8, 0.2));
+    ASSERT_EQ(first.values.size(), 2U);
+    EXPECT_EQ(first.values[0], 0);
+    EXPECT_EQ(first.values[1], 0);
+    EXPECT_NEAR(first.logProbability, std::log(0.5 * 0.5 * (0.8 / 0.5)), 1e-14);
+
+    // The final values tie, the predecessors do not: the start is 0.75 and 0.25.
+    auto final = CategoricalHistory<Pair>{};
+    final.push(Joint{categorical(0.75, 0.25), categorical(0.5, 0.5), uniform});
+    auto const second = mostProbableSequence(final, categorical(0.5, 0.5));
+    ASSERT_EQ(second.values.size(), 2U);
+    EXPECT_EQ(second.values[0], 0);
+    EXPECT_EQ(second.values[1], 0);
+    EXPECT_NEAR(second.logProbability, std::log(0.75 * 0.5), 1e-14);
+}
+
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
 // predictJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
 // and Viterbi over them match enumeration of the chain's value at each of the ten epochs (the

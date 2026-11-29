@@ -592,4 +592,143 @@ TEST(AssertOverride, MixtureSmootherReturnsFromALatestMixtureWithoutATotalWeight
     }
 }
 
+struct Cruise
+{};
+
+struct Maneuvering
+{};
+
+struct Maneuver : Emrys::Named<Cruise, Maneuvering>
+{};
+
+// An IMM filter over two modes whose chain, the default one, never leaves a mode: a mode that starts
+// with no probability is never entered, and its predicted probability stays zero.
+auto
+makeNeverEnteringFilter(Eigen::Vector2d const & start)
+{
+    using State = Emrys::Composite<Position, Velocity>;
+    auto const initial = Emrys::GaussianParams<State>{State{}, Eigen::Vector2d{0.0, 1.0}, Eigen::Matrix2d::Identity()};
+    return Emrys::ImmFilter{
+        Emrys::ContinuousTimeMarkovChain<Maneuver>{},
+        Emrys::byMode<Maneuver>(
+            Emrys::when<Cruise>(Emrys::ConstantVelocity<Position, Velocity>{0.01}),
+            Emrys::when<Maneuvering>(Emrys::ConstantVelocity<Position, Velocity>{4.0})
+        ),
+        Emrys::HybridParams{Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, start), initial}
+    };
+}
+
+// A hybrid history's backward step from a latest state whose mode weights have no total fails the
+// assertion on the total at the step's end, and, since nothing at the end then came from a mode at
+// the start, the one on the smoothed mode weights, once each at each of two steps
+// [value-preconditions]; smooth() returns with each step's smoothed state set. Both modes have
+// probability at the start, so the assertion on a mode the prediction rules out does not fail.
+TEST(AssertOverride, HybridSmootherReturnsFromALatestStateWithoutAModeTotal)
+{
+    double const zero = -std::numeric_limits<double>::infinity();
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    for (auto const & logWeights : {Eigen::Array2d{nan, 0.0}, Eigen::Array2d{zero, zero}})
+    {
+        auto filter = makeNeverEnteringFilter(Eigen::Vector2d{0.7, 0.3});
+        auto history = Emrys::HybridGaussianHistory<Emrys::Composite<Position, Velocity>, Maneuver>{};
+        history.push(filter.predictJoint(1.0));
+        history.push(filter.predictJoint(1.0));
+        filter.state().setModes(Emrys::CategoricalParams<Maneuver>{Maneuver{}, logWeights});
+        AssertOverride::failures = 0;
+        history.smooth(filter.state());
+        EXPECT_EQ(AssertOverride::failures, 4);
+        for (auto const & step : history)
+        {
+            EXPECT_EQ(step.smoothed.size(), 2);
+        }
+    }
+}
+
+// A latest state that gives a mode probability although the prediction rules the mode out, which no
+// run of the IMM filter does, fails the assertion at the newest step. The mode is skipped, so smooth()
+// returns with the other mode's smoothed state set and no value from the infinite difference; the mode
+// then has no smoothed probability at the step before, which fails nothing.
+TEST(AssertOverride, HybridSmootherSkipsAModeThePredictionRulesOut)
+{
+    auto filter = makeNeverEnteringFilter(Eigen::Vector2d{1.0, 0.0});
+    auto history = Emrys::HybridGaussianHistory<Emrys::Composite<Position, Velocity>, Maneuver>{};
+    history.push(filter.predictJoint(1.0));
+    history.push(filter.predictJoint(1.0));
+    filter.state().setModes(
+        Emrys::CategoricalParams<Maneuver>{Maneuver{}, Eigen::Array2d{std::log(0.5), std::log(0.5)}}
+    );
+    AssertOverride::failures = 0;
+    history.smooth(filter.state());
+    EXPECT_EQ(AssertOverride::failures, 1);
+    for (auto const & step : history)
+    {
+        EXPECT_TRUE(step.smoothed.conditional(0).mean().allFinite());
+        EXPECT_EQ(step.smoothed.modes().logWeights()(1), -std::numeric_limits<double>::infinity());
+    }
+}
+
+struct Pair : Emrys::Finite<2>
+{};
+
+// The three weight assertions of a categorical history's backward step each have a test: a latest
+// distribution with a NaN weight, one with every weight zero, and one that gives probability to a
+// value the prediction rules out (neither value moves to value 1). The first two fail the
+// assertion on the total and the one that the smoothed weights normalize; the third fails the one
+// on the ruled-out value. Each time smooth() returns with the step's smoothed distribution set.
+TEST(AssertOverride, CategoricalSmootherReturnsFromALatestDistributionItCannotUse)
+{
+    double const zero = -std::numeric_limits<double>::infinity();
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    using Params = Emrys::CategoricalParams<Pair>;
+
+    struct Case
+    {
+        Eigen::Array2d logWeights;
+        bool ruledOut;  // whether the prediction rules out value 1
+        int expected;
+    };
+
+    auto const cases = std::array{Case{{nan, 0.0}, false, 2}, Case{{zero, zero}, false, 2}, Case{{0.0, 0.0}, true, 1}};
+    for (auto const & [logWeights, ruledOut, expected] : cases)
+    {
+        auto history = Emrys::CategoricalHistory<Pair>{};
+        history.push(
+            Emrys::CategoricalPredictedJoint<Pair, double>{
+                Params::fromWeights(Pair{}, Eigen::Array2d{0.4, 0.6}),
+                Params::fromWeights(Pair{}, ruledOut ? Eigen::Array2d{1.0, 0.0} : Eigen::Array2d{0.5, 0.5}),
+                ruledOut ? Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}} : Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}}
+            }
+        );
+        AssertOverride::failures = 0;
+        history.smooth(Params{Pair{}, logWeights});
+        EXPECT_EQ(AssertOverride::failures, expected);
+        EXPECT_EQ(history.front().smoothed.logWeights().size(), 2);
+    }
+}
+
+// mostProbableSequence() of NaN weights returns values in range: the history's filtered weights and
+// the latest distribution's are NaN, and a NaN is greater than nothing, so each scan keeps its first
+// entry [value-preconditions].
+TEST(AssertOverride, MostProbableSequenceStaysInRangeOnNaNWeights)
+{
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    using Params = Emrys::CategoricalParams<Pair>;
+    auto const bad = Params{Pair{}, Eigen::Array2d{nan, nan}};
+    auto history = Emrys::CategoricalHistory<Pair>{};
+    for (int k = 0; k < 3; ++k)
+    {
+        history.push(Emrys::CategoricalPredictedJoint<Pair, double>{bad, bad, Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}}});
+    }
+    for (auto const & latest : {bad, Params{Pair{}, Eigen::Array2d{0.0, 0.0}}})
+    {
+        auto const path = Emrys::mostProbableSequence(history, latest);
+        ASSERT_EQ(path.values.size(), 4U);
+        for (auto const value : path.values)
+        {
+            EXPECT_GE(value, 0);
+            EXPECT_LT(value, 2);
+        }
+    }
+}
+
 }  // namespace

@@ -441,6 +441,10 @@ mostProbableSequence(
     for (auto step = history.begin(); step != history.end(); ++step, ++k)
     {
         auto const following = std::next(step);
+        EMRYS_FILTER_ASSERT(
+            step->joint.filtered.space() == latest.space() && step->joint.predicted.space() == latest.space()
+            && "the history and the latest distribution are on different spaces"
+        );
         auto const filtered =
             internal::logProbabilitiesOf(following == history.end() ? latest : following->joint.filtered);
         auto const predicted = internal::logProbabilitiesOf(step->joint.predicted);

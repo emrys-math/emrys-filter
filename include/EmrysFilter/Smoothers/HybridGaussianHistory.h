@@ -49,6 +49,9 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         && smoothed.size() == count
         && "the joint, its gains, the next state, and the smoothed state must have one Gaussian per mode"
     );
+    EMRYS_FILTER_ASSERT(
+        next.modes().logTotalWeight() && "the smoothed modes at the step's end must have valid weights"
+    );
     auto const & pi = joint.transitions;
     auto const logFiltered = logProbabilitiesOf(joint.modes);
     auto const logNext = logProbabilitiesOf(next.modes());
@@ -123,6 +126,10 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
     logBackward.resize(count);
     for (Eigen::Index i = 0; i < count; ++i)
     {
+        EMRYS_FILTER_ASSERT(
+            (logNext(i) == minusInfinity || logPredicted(i) != minusInfinity)
+            && "a mode the prediction rules out has smoothed probability"
+        );
         if (logNext(i) == minusInfinity || logPredicted(i) == minusInfinity)
         {
             continue;
