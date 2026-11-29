@@ -20,9 +20,11 @@
 #include <cmath>
 #include <execution>
 #include <functional>
+#include <memory_resource>
 #include <numbers>
 #include <random>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 #if EMRYS_FILTER_TEST_STANDARD_POLICIES
@@ -970,6 +972,90 @@ TEST(Parallel, MonteCarloDivergencesMatchSequential)
         Emrys::jensenShannon(method, *p, *q, first),
         Emrys::jensenShannon(std::execution::par, method, *p, *q, second)
     );
+}
+
+// A Gaussian mixture filter updated under a policy that keeps one component per component (Collapse, Select, or a
+// Gate) updates each component as a for-each into slots and then reweights in order
+// (MixtureFilter::updateComponents()), so the state, the evidence, and each component's update are Sequential's
+// exactly, with noise of one Gaussian and with a mixture, returned and written into a result from emptyUpdate(), and
+// over a pmr mixture, whose result holds its slots' update type with the state's allocator.
+TEST(Parallel, GaussianMixtureUpdateUnderAPolicyThatKeepsOnePerComponentMatchesSequential)
+{
+    auto rng = std::mt19937_64{71};
+    auto normal = std::normal_distribution<double>{};
+    auto prior = GaussianMixtureParams<State>{State{}};
+    for (int k = 0; k < 30; ++k)
+    {
+        prior.add(
+            normal(rng),
+            Vector4{5 * normal(rng), 5 * normal(rng), normal(rng), normal(rng)},
+            makeInitial().covarianceLower()
+        );
+    }
+    auto const expectSameUpdates = [&](auto const & expected, auto const & actual) {
+        EXPECT_EQ(actual.accepted, expected.accepted);
+        EXPECT_EQ(actual.logLikelihood(), expected.logLikelihood());
+        ASSERT_EQ(actual.components.size(), expected.components.size());
+        for (std::size_t k = 0; k < expected.components.size(); ++k)
+        {
+            EXPECT_EQ(actual.components[k].accepted, expected.components[k].accepted);
+            EXPECT_EQ(actual.components[k].logLikelihood(), expected.components[k].logLikelihood());
+        }
+        for (Index k = 0; k < prior.size(); ++k)
+        {
+            EXPECT_TRUE(std::ranges::equal(actual.posteriorIndices(k), expected.posteriorIndices(k)));
+        }
+    };
+    auto const expectSameStates = [&](auto const & expected, auto const & actual) {
+        ASSERT_EQ(actual.size(), expected.size());
+        for (Index k = 0; k < expected.size(); ++k)
+        {
+            EXPECT_EQ(actual[k].logWeight, expected[k].logWeight);
+            expectSame(actual[k].component.mean(), expected[k].component.mean());
+            expectSame(actual[k].component.covarianceLower(), expected[k].component.covarianceLower());
+        }
+    };
+    auto const check = [&](auto const & fix, auto const & policy) {
+        auto sequential = Emrys::GaussianMixtureFilter{makeModel(), prior};
+        auto parallel = sequential;
+        auto const expected = sequential.update(fix, policy);
+        auto const actual = parallel.update(std::execution::par, fix, policy);
+        ASSERT_TRUE(expected);
+        ASSERT_TRUE(actual);
+        expectSameUpdates(*expected, *actual);
+        expectSameStates(sequential.state(), parallel.state());
+
+        auto into = Emrys::GaussianMixtureFilter{makeModel(), prior};
+        auto result = into.template emptyUpdate<std::remove_cvref_t<decltype(fix)>>();
+        ASSERT_TRUE(into.update(std::execution::par, fix, policy, result));
+        expectSameUpdates(*expected, result);
+        expectSameStates(sequential.state(), into.state());
+
+        // The slots hold the recursion's update type, and a pmr state's result the same type with its allocator.
+        auto resource = std::pmr::monotonic_buffer_resource{};
+        auto pmrPrior = GaussianMixtureParams<State, double, std::pmr::polymorphic_allocator<>>{
+            Emrys::Capacity{prior.size()},
+            std::pmr::polymorphic_allocator<>{&resource}
+        };
+        for (auto const & entry : prior)
+        {
+            pmrPrior.add(entry.logWeight, entry.component.mean(), entry.component.covarianceLower());
+        }
+        auto pmrFilter = Emrys::GaussianMixtureFilter{makeModel(), std::move(pmrPrior)};
+        auto pmrResult = pmrFilter.template emptyUpdate<std::remove_cvref_t<decltype(fix)>>();
+        EXPECT_EQ(pmrResult.get_allocator(), pmrFilter.get_allocator());
+        ASSERT_TRUE(pmrFilter.update(std::execution::par, fix, policy, pmrResult));
+        expectSameUpdates(*expected, pmrResult);
+        expectSameStates(sequential.state(), pmrFilter.state());
+    };
+    auto const plain = makeFix(Eigen::Vector2d{1.0, -1.0});
+    auto const mixed = makeMixtureFix(Eigen::Vector2d{1.0, -1.0});
+    check(plain, Emrys::reductions::collapse());
+    check(plain, Emrys::reductions::select());
+    check(plain, Emrys::reductions::gate(0.99));
+    check(mixed, Emrys::reductions::collapse());
+    check(mixed, Emrys::reductions::select());
+    check(mixed, Emrys::reductions::gate(0.99));
 }
 
 #endif  // EMRYS_FILTER_TEST_STANDARD_POLICIES

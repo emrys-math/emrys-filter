@@ -40,6 +40,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <type_traits>
 
 #include "user_axes.h"
 #include "user_policies.h"
@@ -630,4 +631,45 @@ TEST(UpdateFailure, TheRidgeRepairsASharedInnovation)
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error(), GaussianError::NotPositiveDefinite);
     EXPECT_TRUE(repaired.update(makeRidgedFix(methods::linearized())));
+}
+
+// A mixture filter updated under a parallel policy with Collapse, which keeps one component per component, fails the
+// step when a component's update fails, with noise of one Gaussian, whose update is a fixed array of branches, and with
+// a mixture of noise, whose update the result holds in slots of the state's allocator. The weights are as they were.
+TEST(UpdateFailure, AMixtureFilterFailsUnderAParallelPolicyThatKeepsOnePerComponent)
+{
+    auto prior = GaussianMixtureParams<State>{State{}};
+    prior.add(std::log(0.25), makeKnownVelocity().mean(), makeKnownVelocity().covarianceLower());
+    prior.add(std::log(0.75), Vector4{1.0, 2.0, 0.5, -0.5}, Matrix4{Vector4{4.0, 4.0, 1.0, 1.0}.asDiagonal()});
+    auto noise = GaussianMixtureParams<Linear<2>>{2};
+    noise.add(std::log(0.9), Eigen::Vector2d::Zero(), Eigen::Matrix2d::Zero());
+    noise.add(std::log(0.1), Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity());
+    auto const mixed = observe(
+        methods::linearized(),
+        Emrys::measurementModel(
+            Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+            additiveNoise(std::move(noise))
+        ),
+        Eigen::Vector2d{0.5, -0.5}
+    );
+    auto const plain = makeVelocityFix(methods::linearized(), 0.0);
+
+    auto const expectFails = [&](auto const & fix) {
+        auto filter = GaussianMixtureFilter{makeModel(), prior};
+        EXPECT_EQ(filter.update(EmrysTest::ThreadsPolicy{}, fix).error(), GaussianError::NotPositiveDefinite);
+        EXPECT_EQ(
+            filter.update(EmrysTest::ThreadsPolicy{}, fix, Emrys::reductions::select()).error(),
+            GaussianError::NotPositiveDefinite
+        );
+        auto result = filter.template emptyUpdate<std::remove_cvref_t<decltype(fix)>>();
+        EXPECT_EQ(
+            filter.update(EmrysTest::ThreadsPolicy{}, fix, Emrys::reductions::collapse(), result).error(),
+            GaussianError::NotPositiveDefinite
+        );
+        ASSERT_EQ(filter.state().size(), 2);
+        EXPECT_EQ(filter.state()[0].logWeight, prior[0].logWeight);
+        EXPECT_EQ(filter.state()[1].logWeight, prior[1].logWeight);
+    };
+    expectFails(plain);
+    expectFails(mixed);
 }

@@ -398,6 +398,12 @@ instead.
   interval, and `HiddenMarkovFilter` keep a log-weight whose weight is far below the largest, below
   the range of `double`: a value at -900 beside one at 0 became -infinity in one step, even through
   the identity chain. Each moved log-weight is now a log-sum-exp of the log-weights that reach it.
+- A mixture filter over a pmr mixture, or any state whose allocator differs from `std::allocator`, updates under
+  a parallel execution policy and a policy that keeps one component per component (`collapse()`,
+  `select()`, a `gate()` over them), with noise whose branches are counted at run time: the call did not
+  compile, since it moved each component's update, made with the default allocator, into a result that holds
+  the state's. Each component now updates into the result's own slot, as the sequential update does, and the
+  result keeps its storage between calls under a policy too.
 - `KalmanFilter::predict(Steps{n}, inputs...)` returns what the recursion's `predict()` returns, as
   `predict(inputs...)` does, whenever that is a `std::expected`: it chose by the state's form, so a
   recursion of the user's own over a fixed-step model, whose `predict()` returns an error, had the

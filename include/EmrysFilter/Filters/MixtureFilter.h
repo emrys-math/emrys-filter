@@ -1027,6 +1027,36 @@ private:
                 return std::unexpected{*failure};
             }
         }
+        else if constexpr (internal::EmptyFromAllocator<Update, Allocator_>)
+        {
+            // Each component updates into the slot of the result that holds the state's allocator,
+            // as the sequential path does, so that the result keeps its storage between calls and
+            // no update of another allocator is moved into it.
+            Eigen::Index const held = std::min(Eigen::Index(result.components.size()), count);
+            result.components.erase(result.components.begin() + held, result.components.end());
+            for (Eigen::Index i = held; i < count; ++i)
+            {
+                result.components.push_back(internal::emptyUpdate<Update>(get_allocator()));
+            }
+            auto failures = internal::bufferOf<std::optional<NumericError>>(get_allocator());
+            failures.resize(std::size_t(count));
+            m_state.forEach(std::forward<P>(executionPolicy), [&](auto & entry) {
+                auto const updated = entry.updateComponent([&](ComponentType & component) {
+                    return updateInto(component, result.components[std::size_t(entry.index())]);
+                });
+                if (!updated)
+                {
+                    failures[std::size_t(entry.index())] = updated.error();
+                }
+            });
+            for (auto const & failure : failures)
+            {
+                if (failure)
+                {
+                    return std::unexpected{*failure};
+                }
+            }
+        }
         else
         {
             using Updated = std::remove_cvref_t<decltype(updateNew(std::declval<ComponentType &>()))>;
