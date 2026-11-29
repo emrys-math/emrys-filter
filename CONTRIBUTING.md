@@ -8,7 +8,7 @@ The library is under the Apache License 2.0 with LLVM Exceptions ([LICENSE](LICE
 
 ## Conduct
 
-Everyone who takes part in the project follows the [Code of Conduct](CODE_OF_CONDUCT.md). It says which topics belong in the project's spaces, the rules that discussion follows, and how to report a violation.
+Everyone who takes part in the project follows the organization's [Code of Conduct](https://github.com/emrys-math/.github/blob/main/CODE_OF_CONDUCT.md). It says which topics belong in the organization's spaces, the rules that discussion follows, and how to report a violation.
 
 ## Proposing a feature
 
