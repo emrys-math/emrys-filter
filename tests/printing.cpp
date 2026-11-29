@@ -7,9 +7,12 @@
 
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Distributions/Categorical.h>
+#include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Fitting.h>
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/GridGaussian.h>
+#include <EmrysFilter/Distributions/Hybrid.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
@@ -17,11 +20,18 @@
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
 #include <EmrysFilter/Distributions/StudentT.h>
 #include <EmrysFilter/Distributions/Uniform.h>
+#include <EmrysFilter/Filters/AmmFilter.h>
+#include <EmrysFilter/Filters/HiddenMarkovFilter.h>
+#include <EmrysFilter/Filters/ImmFilter.h>
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
+#include <EmrysFilter/Filters/MixtureFilter.h>
 #include <EmrysFilter/Filters/ParticleFilter.h>
+#include <EmrysFilter/Filters/RbPointMassFilter.h>
+#include <EmrysFilter/Filters/SqrtInfoFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
@@ -393,4 +403,84 @@ TEST(Printing, FiltersNameThemselvesAndNestTheirState)
 
     auto const particleFilter = Emrys::ParticleFilter{model, ParticleSet<State>{State{}, Eigen::Matrix4d::Identity()}};
     EXPECT_EQ(printed(particleFilter), "particle filter\n" + nested(particleFilter.state()));
+}
+
+namespace
+{
+
+struct Slow
+{};
+
+struct Fast
+{};
+
+struct Regime : Emrys::Named<Slow, Fast>
+{};
+
+struct Bias : Linear<1>
+{};
+
+struct Drift : Linear<1>
+{};
+
+}  // namespace
+
+// Each filter of the layers above the Kalman family names itself first, and nests its state's description a level
+// under its name, through operator<< and std::format alike: the square-root information filter, a mixture filter and
+// its Gaussian spelling, which prints its own name, not the base's, the IMM filter and the AMM filter, which derives
+// from it, the hidden Markov filter, the Rao-Blackwellized point-mass filter, and the point-mass filter, which is its
+// alias and prints its name.
+TEST(Printing, EveryOtherFilterNamesItselfAndNestsItsState)
+{
+    auto const nested = [](auto const & state) {
+        auto stream = std::ostringstream{};
+        Emrys::internal::describe(stream, state, Emrys::internal::Indent{1});
+        return stream.str();
+    };
+    auto const expectNamed = [&](auto const & filter, std::string const & name) {
+        EXPECT_EQ(printed(filter), name + "\n" + nested(filter.state()));
+        EXPECT_EQ(std::format("{}", filter), printed(filter));
+        EXPECT_EQ(printed(filter).substr(0, name.size() + 1), name + "\n");
+    };
+    auto const model = ConstantVelocity<Position, Velocity>{0.1};
+    auto const initial = GaussianParams<State>{State{}, Eigen::Vector4d{0, 0, 1, 0}, Eigen::Matrix4d::Identity()};
+
+    auto const rootInfo = Emrys::toSqrtInfo(initial);
+    ASSERT_TRUE(rootInfo);
+    expectNamed(Emrys::SqrtInfoFilter{model, rootInfo.value()}, "square-root information filter");
+
+    auto mixture = GaussianMixtureParams<State>{State{}};
+    mixture.add(std::log(0.5), initial.mean(), initial.covarianceLower());
+    mixture.add(std::log(0.5), Eigen::Vector4d{1, 1, 0, 0}, initial.covarianceLower());
+    expectNamed(Emrys::MixtureFilter{model, mixture}, "mixture filter");
+    expectNamed(Emrys::GaussianMixtureFilter{model, mixture}, "Gaussian mixture filter");
+
+    auto const slowOrFast = Emrys::byMode<Regime>(
+        Emrys::when<Slow>(ConstantVelocity<Position, Velocity>{0.01}),
+        Emrys::when<Fast>(ConstantVelocity<Position, Velocity>{4.0})
+    );
+    auto const hybrid =
+        Emrys::HybridGaussianParams<State, Regime>{CategoricalParams<Regime>::fromWeights(0.5, 0.5), initial};
+    expectNamed(
+        Emrys::ImmFilter{Emrys::ContinuousTimeMarkovChain<Regime>{}, slowOrFast, hybrid},
+        "interacting multiple model filter"
+    );
+    expectNamed(Emrys::AmmFilter{slowOrFast, hybrid}, "autonomous multiple model filter");
+
+    expectNamed(
+        Emrys::HiddenMarkovFilter{Emrys::MarkovChain<Regime>::persistent(0.9).value(), CategoricalParams<Regime>{}},
+        "hidden Markov filter"
+    );
+
+    using Whole = Composite<Position, Bias, Drift>;
+    using Rest = Composite<Bias, Drift>;
+    auto const grid = Emrys::regularGrid<Whole, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
+    expectNamed(
+        Emrys::RbPointMassFilter{ConstantVelocity<Bias, Drift>{0.01}, grid, rest},
+        "Rao-Blackwellized point-mass filter"
+    );
+    auto const wholeGrid =
+        Emrys::regularGrid<Composite<Position>, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    expectNamed(Emrys::PointMassFilter{wholeGrid}, "Rao-Blackwellized point-mass filter");
 }
