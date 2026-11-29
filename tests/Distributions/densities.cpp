@@ -217,6 +217,34 @@ TEST(Gamma, LogDensityMatchesTheFormula)
     EXPECT_NEAR(integral, 1.0, 1e-6);
 }
 
+// A scalar shape with a vector of scales broadcasts the shape to every coordinate, as the reverse
+// mix does. At the origin a shape below one gives +infinity, since the density diverges there as
+// x^(k-1) with k - 1 negative, the shape one the finite value 1 / scale, and a shape above one
+// minus infinity; the sign of the power term's logarithm decides it coordinate by coordinate.
+TEST(Gamma, LogDensityAtTheOriginFollowsTheShape)
+{
+    auto const below = Gamma<Linear<2>>::create(0.5, Eigen::Vector2d{1.0, 2.0}).value();
+    EXPECT_EQ(below.shape(), Eigen::Vector2d(0.5, 0.5));
+    EXPECT_EQ(below.scale(), Eigen::Vector2d(1.0, 2.0));
+    EXPECT_EQ(below.logDensity(Eigen::Vector2d::Zero()), inf);
+    EXPECT_EQ(below.density(Eigen::Vector2d::Zero()), inf);
+    // Away from the origin it is finite: (k-1) log x - x / scale, less log Gamma(k) + k log scale.
+    double const logNormalizer = std::lgamma(0.5) * 2.0 + 0.5 * std::log(2.0);
+    EXPECT_NEAR(below.logDensity(Eigen::Vector2d{1.0, 1.0}), -1.0 / 1.0 - 1.0 / 2.0 - logNormalizer, 1e-14);
+
+    auto const unit = Gamma<Linear<2>>::create(1.0, Eigen::Vector2d{1.0, 2.0}).value();
+    EXPECT_NEAR(unit.logDensity(Eigen::Vector2d::Zero()), -std::log(2.0), 1e-15);
+
+    auto const above = Gamma<Linear<2>>::create(2.0, Eigen::Vector2d{1.0, 2.0}).value();
+    EXPECT_EQ(above.logDensity(Eigen::Vector2d::Zero()), -inf);
+    EXPECT_EQ(above.density(Eigen::Vector2d::Zero()), 0.0);
+
+    // One coordinate at the origin with a shape below one and the other off it.
+    auto const mixed = Gamma<Linear<2>>::create(Eigen::Vector2d{0.5, 2.0}, 1.0).value();
+    EXPECT_EQ(mixed.logDensity(Eigen::Vector2d{0.0, 1.0}), inf);
+    EXPECT_EQ(mixed.logDensity(Eigen::Vector2d{1.0, 0.0}), -inf);
+}
+
 // exponential(mean) and chiSquared(k) are the gamma special cases, with the exponential's density
 // and both distributions' moments.
 TEST(Gamma, ExponentialAndChiSquared)
@@ -332,6 +360,14 @@ TEST(StudentT, CreateChecksTheScaleAndTheDegreesOfFreedom)
     EXPECT_EQ(create(identity, -3.0).error(), StudentTError::NotPositiveDegreesOfFreedom);
     EXPECT_EQ(create(identity, inf).error(), StudentTError::NonFiniteDegreesOfFreedom);
     EXPECT_EQ(create(indefinite, NAN).error(), StudentTError::NonFiniteDegreesOfFreedom);
+
+    // From a Gaussian's mean and covariance, the same checks apply and its space is kept.
+    auto const fromGaussian = [](auto const & scale, double dof) {
+        return StudentT<Linear<2>>::create(Emrys::GaussianParams<Linear<2>>{Eigen::Vector2d{1.0, 2.0}, scale}, dof);
+    };
+    EXPECT_EQ(fromGaussian(identity, 4.0).value().location(), Eigen::Vector2d(1.0, 2.0));
+    EXPECT_EQ(fromGaussian(indefinite, 4.0).error(), StudentTError::NotPositiveDefinite);
+    EXPECT_EQ(fromGaussian(identity, 0.0).error(), StudentTError::NotPositiveDegreesOfFreedom);
 }
 
 // 100,000 samples carry the density's own log-density and have the mean and the covariance nu / (nu
@@ -492,6 +528,20 @@ TEST(StudentT, ConditionalIsTheJointOverTheMarginal)
     auto const gaussianConditional = gaussian.conditional<Given>(v);
     EXPECT_TRUE(conditional->scale().isApprox(gaussianConditional.covarianceLower() * (4.0 + 12.25) / 5.0));
     EXPECT_TRUE(conditional->location().isApprox(gaussianConditional.mean()));
+}
+
+// conditioned() reports a conditional scale that is not finite: the scale is stretched by
+// (nu + delta^2) / (nu + given dimension), and a given value far from the location in a scale of 1e200
+// stretches it past the range of double. It is the failure of conditioned() that a test can reach: the
+// given block of a scale that factorized has no pivot that fails to be positive but by rounding.
+TEST(StudentT, ConditionalReportsAScaleThatOverflows)
+{
+    auto const sigma = Eigen::Matrix3d{Eigen::Vector3d::Constant(1e200).asDiagonal()};
+    auto const t = StudentT<Ordered>::create(Eigen::Vector3d::Zero(), sigma, 4.0);
+    ASSERT_TRUE(t.has_value());
+    using Given = TagPath<Lead, Second>;
+    EXPECT_TRUE(t->conditional<Given>(Eigen::Matrix<double, 1, 1>{1.0}));
+    EXPECT_EQ(t->conditional<Given>(Eigen::Matrix<double, 1, 1>{1e200}).error(), StudentTError::NonFiniteScale);
 }
 
 // Conditioning on a top-level block gives a Student-t over the remaining block, equal to the joint
