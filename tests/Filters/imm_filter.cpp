@@ -1601,3 +1601,75 @@ TEST(HybridGaussian, PrintsEachModeNested)
         collapsed.substr(collapsed.find('\n'), collapsed.find("\n  mode") - collapsed.find('\n'));
     EXPECT_EQ(text.substr(text.find('\n'), moments.size()), moments);
 }
+
+// A fix that a mode of probability one rejects and only a mode of probability zero accepts has no density under the
+// modes that could hold it: the update is rejected, no mode is marked accepted, and the state is as it was
+// [update-outcomes]. The mode that accepts is vague and the one that rejects is confident, as in
+// RejectedModesLoseTheirProbability, but the vague one starts at probability zero.
+TEST(ImmFilter, AnUpdateOnlyAModeOfProbabilityZeroAcceptsIsRejected)
+{
+    auto const chain = ContinuousTimeMarkovChain<Maneuver>::persistent(0.1);
+    auto const conditionals = std::vector<GaussianParams<State>>{
+        makeGaussian(Vector4::Zero(), Vector4{0.5, 0.5, 0.1, 0.1}),
+        makeGaussian(Vector4::Zero(), Vector4{400, 400, 1, 1})
+    };
+    auto filter = ImmFilter{
+        chain,
+        makeMotion(),
+        HybridParams{CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Array2d{1.0, 0.0}), conditionals}
+    };
+    auto const before = filter.state();
+
+    auto const update = filter.update(makeFix(Eigen::Vector2d{30, 0}), reductions::gate(0.997));
+    ASSERT_TRUE(update);
+    EXPECT_FALSE(update->accepted);
+    EXPECT_FALSE(update->modes[0].accepted);
+    EXPECT_FALSE(update->modes[1].accepted);
+    EXPECT_TRUE((filter.state().modes().logWeights() == before.modes().logWeights()).all());
+    for (Eigen::Index m = 0; m < 2; ++m)
+    {
+        EXPECT_EQ(filter.state().conditional(m).mean(), before.conditional(m).mean());
+        EXPECT_EQ(filter.state().conditional(m).covarianceLower(), before.conditional(m).covarianceLower());
+    }
+}
+
+// An IMM filter holds the prediction method of its modes' models that carry none of their own, and returns it.
+TEST(ImmFilter, ReturnsItsMethod)
+{
+    auto const initial = HybridParams{
+        CategoricalParams<Maneuver>{},
+        std::vector<GaussianParams<State>>{
+            makeGaussian(Vector4::Zero(), Vector4::Ones()),
+            makeGaussian(Vector4::Zero(), Vector4::Ones())
+        }
+    };
+    auto const chain = ContinuousTimeMarkovChain<Maneuver>::persistent(0.1);
+    auto const plain = ImmFilter{chain, makeMotion(), initial};
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain.method())>, methods::Linearized>);
+    auto const unscented = ImmFilter{chain, makeMotion(), initial, methods::unscented<0.5>()};
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(unscented.method())>, methods::Unscented<0.5>>);
+    EXPECT_EQ(unscented.method().alpha, 0.5);
+}
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// A negative count of steps fails the assertion.
+TEST(ImmFilterDeathTest, ANegativeNumberOfStepsFails)
+{
+    using Emrys::FixedStepModel;
+    auto filter = ImmFilter{
+        ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
+        byMode<Maneuver>(
+            when<Cruise>(FixedStepModel{makeModel(quiet), State{}, timeStep}),
+            when<Maneuvering>(FixedStepModel{makeModel(agile), State{}, timeStep})
+        ),
+        HybridParams{
+            CategoricalParams<Maneuver>{},
+            std::vector<GaussianParams<State>>{
+                makeGaussian(Vector4::Zero(), Vector4::Ones()),
+                makeGaussian(Vector4::Zero(), Vector4::Ones())
+            }
+        }
+    };
+    EXPECT_DEATH(filter.predict(Emrys::Steps{-1}), "the number of steps must be nonnegative");
+}
+#endif

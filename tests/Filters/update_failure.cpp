@@ -673,3 +673,35 @@ TEST(UpdateFailure, AMixtureFilterFailsUnderAParallelPolicyThatKeepsOnePerCompon
     expectFails(plain);
     expectFails(mixed);
 }
+
+// An IMM recursion given a block returns the error of a mode whose conditional update fails when the update is the
+// value-returning overload, as the overload into a result does, and the hybrid is as it was. The mode's Gaussian over
+// the rest knows the velocity exactly and the fix has no noise of it.
+TEST(UpdateFailure, AnImmRecursionGivenABlockReturnsTheErrorOfAFailingModeUpdate)
+{
+    struct Only
+    {};
+
+    struct Single : Named<Only>
+    {};
+
+    auto const switching = Emrys::SwitchingModel{ContinuousTimeMarkovChain<Single>{}, RandomWalk<Velocity>{0.01}};
+    auto recursion =
+        Emrys::ImmRecursion<Emrys::Gaussian<Velocity>, std::remove_const_t<decltype(switching)>>{switching};
+    auto const known = GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{0.5, -0.5}, Eigen::Matrix2d::Zero()};
+    auto hybrid = HybridParams{CategoricalParams<Single>{}, known};
+    auto const position = Eigen::Vector2d{1.0, 2.0};
+    auto const fix = makeVelocityFix(methods::linearized(), 0.0);
+
+    auto const updated = recursion.update(hybrid, fix, Emrys::given<Position>(State{}, position));
+    ASSERT_FALSE(updated);
+    EXPECT_EQ(updated.error(), GaussianError::NotPositiveDefinite);
+    EXPECT_TRUE(same(hybrid.conditional(0), known));
+    EXPECT_EQ(hybrid.modes().toDensity().value().probability(0), 1.0);
+
+    auto const gated =
+        recursion.update(hybrid, fix, Emrys::given<Position>(State{}, position), Emrys::reductions::collapse());
+    ASSERT_FALSE(gated);
+    EXPECT_EQ(gated.error(), GaussianError::NotPositiveDefinite);
+    EXPECT_TRUE(same(hybrid.conditional(0), known));
+}
