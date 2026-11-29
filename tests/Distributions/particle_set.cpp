@@ -279,7 +279,7 @@ TEST(ParticleSet, WeightErrors)
 // covariance. The moments of the set equal those of the set without the point.
 TEST(ParticleSet, ZeroWeightPointsLeaveANonEuclideanMeanAndCovarianceAlone)
 {
-    // Gives the states with column  zero at zero weight the moments of the states without it.
+    // Expects the moments of the states with column `zero` at zero weight to equal those of the states without it.
     auto const expectLeftOut = [](auto const & space, Eigen::MatrixXd const & states, Eigen::Index zero) {
         using Space = std::remove_cvref_t<decltype(space)>;
         auto logWeights = Eigen::ArrayXd{Eigen::ArrayXd::Zero(states.cols())};
