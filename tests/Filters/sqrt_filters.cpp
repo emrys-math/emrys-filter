@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 
 #include "Filters/form_filters.h"
+#include "user_policies.h"
 
 #include <Eigen/LU>
 
@@ -623,4 +624,102 @@ TEST(SqrtFilters, AFixedStepModelPredictsByTheJacobianItsFunctionReturns)
         ASSERT_TRUE(kalman.update(direction) && fixedKalman.update(direction));
         ASSERT_TRUE(differentiated.update(direction) && info.update(direction));
     }
+}
+
+namespace
+{
+
+// A model that doubles its value at every step, with no noise, so that the sigma points' deviations double and
+// the predicted covariance is four times the prior's.
+auto
+doubling()
+{
+    return Emrys::processModel(
+        []<typename T>(auto const & in, auto const & out, auto const & x, double) {
+            auto y = Emrys::zeros<T>(out);
+            Emrys::block<Level>(out, y) = T(2) * Emrys::block<Level>(in, x);
+            return y;
+        },
+        Emrys::reads(path<Level>),
+        Emrys::writes(path<Level>),
+        Emrys::continuousNoise(Emrys::on<Level>(0.0))
+    );
+}
+
+// The mixture of two components, the second known exactly: its predicted covariance is zero, which an unscented step
+// with a negative center weight cannot factor, while the first's is positive definite.
+auto
+rootsWithAKnownOne()
+{
+    auto roots = Emrys::MixtureParams<Emrys::SqrtGaussian<Held>>{Held{}};
+    roots.add(std::log(0.4), SqrtGaussianParams<Held>{Vector1{1.0}, Vector1{std::sqrt(2.0)}});
+    roots.add(std::log(0.6), SqrtGaussianParams<Held>{Vector1{3.0}, Vector1{0.0}});
+    return roots;
+}
+
+}  // namespace
+
+// A mixture of square-root components is the one whose prediction can report an error, as its recursion's predict()
+// does: a component that cannot take the step keeps its prior while the others move, under Sequential and under a
+// policy that runs the components on several threads, the error returned being the one a component reported. Over a
+// fixed-step model predict(Steps{n}) stops at the first step that reports an error, so the first component has moved
+// once, not n times, under each policy; where every step succeeds it takes the n steps, as n calls do.
+TEST(SqrtFilters, AMixtureOfRootsPredictsEachComponentAndStopsAtAnError)
+{
+    auto const method = methods::unscented<0.5, 0.0>();
+    auto const expectMovedOnce = [](auto const & filter, int steps) {
+        // The known component keeps its prior; the other has taken the given number of doubling steps.
+        EXPECT_EQ(filter.state()[1].component.mean(), Vector1{3.0});
+        EXPECT_EQ(filter.state()[1].component.root(), Vector1{0.0});
+        EXPECT_NEAR(filter.state()[0].component.mean()(0), std::pow(2.0, steps), 1e-12);
+        EXPECT_NEAR(std::abs(filter.state()[0].component.root()(0, 0)), std::pow(2.0, steps) * std::sqrt(2.0), 1e-12);
+        EXPECT_EQ(filter.state()[0].logWeight, std::log(0.4));
+        EXPECT_EQ(filter.state()[1].logWeight, std::log(0.6));
+    };
+
+    auto sequential = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
+    EXPECT_EQ(sequential.predict(1.0).error(), GaussianError::NotPositiveDefinite);
+    expectMovedOnce(sequential, 1);
+
+    auto threaded = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
+    EXPECT_EQ(threaded.predict(EmrysTest::ThreadsPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    expectMovedOnce(threaded, 1);
+
+    auto reversed = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
+    EXPECT_EQ(reversed.predict(EmrysTest::ReversedPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    expectMovedOnce(reversed, 1);
+
+    auto const fixed = FixedStepModel{doubling(), Held{}, 1.0, method};
+    auto counted = Emrys::MixtureFilter{fixed, rootsWithAKnownOne()};
+    EXPECT_EQ(counted.predict(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
+    expectMovedOnce(counted, 1);
+    auto countedThreaded = Emrys::MixtureFilter{fixed, rootsWithAKnownOne()};
+    EXPECT_EQ(
+        countedThreaded.predict(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}).error(),
+        GaussianError::NotPositiveDefinite
+    );
+    expectMovedOnce(countedThreaded, 1);
+
+    // Where every step succeeds the count is taken whole, and the result holds no error.
+    auto roots = Emrys::MixtureParams<Emrys::SqrtGaussian<Held>>{Held{}};
+    roots.add(std::log(0.4), SqrtGaussianParams<Held>{Vector1{1.0}, Vector1{std::sqrt(2.0)}});
+    roots.add(std::log(0.6), SqrtGaussianParams<Held>{Vector1{3.0}, Vector1{1.0}});
+    auto taken = Emrys::MixtureFilter{fixed, roots};
+    ASSERT_TRUE(taken.predict(Emrys::Steps{3}));
+    auto once = Emrys::MixtureFilter{fixed, roots};
+    for (int k = 0; k < 3; ++k)
+    {
+        ASSERT_TRUE(once.predict());
+    }
+    auto threadedSteps = Emrys::MixtureFilter{fixed, roots};
+    ASSERT_TRUE(threadedSteps.predict(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}));
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(taken.state()[i].component.mean(), once.state()[i].component.mean());
+        EXPECT_EQ(taken.state()[i].component.root(), once.state()[i].component.root());
+        EXPECT_EQ(threadedSteps.state()[i].component.mean(), once.state()[i].component.mean());
+        EXPECT_EQ(threadedSteps.state()[i].component.root(), once.state()[i].component.root());
+    }
+    EXPECT_NEAR(taken.state()[0].component.mean()(0), 8.0, 1e-12);
+    EXPECT_NEAR(std::abs(taken.state()[1].component.root()(0, 0)), 8.0, 1e-12);
 }
