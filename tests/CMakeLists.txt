@@ -92,6 +92,7 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
     Filters/sqrt_filters.cpp
+    Filters/filter_axes.cpp
     Filters/precise_input_noise.cpp
     Filters/gaussian_mixture_filter.cpp
     Filters/imm_filter.cpp
