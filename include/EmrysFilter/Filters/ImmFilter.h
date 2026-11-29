@@ -355,10 +355,10 @@ struct GivenComponent
         , value{given}
     {}
 
-    /** A copy of \a other, resolved against its own measurement and space. */
-    GivenComponent(GivenComponent const & other)
-        : GivenComponent{other.measurement, other.space, other.value, other.selection}
-    {}
+    /** Not copyable: \a pinned refers to this object's own measurement, space, and selection, and the filter passes
+     * the component by reference.
+     */
+    GivenComponent(GivenComponent const &) = delete;
 
     One measurement;                                     ///< the measurement with the mode's noise component
     Space space;                                         ///< the whole state space

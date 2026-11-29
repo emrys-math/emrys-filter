@@ -56,6 +56,8 @@ UNREACHABLE = {
         'the library calls propagate() with the inputs of the process model it resolved, or none',
     ('ProcessModel.h', 'the step takes one vector per uncertain input'):
         'the library calls gatherColumn() with one vector per input of the process model it resolved',
+    ('ImmFilter.h', 'GivenComponent(GivenComponent const &)'):
+        'GivenComponent is an internal type that the filter builds in place and passes by reference',
     ('TransformArgs.h', 'a function with more than one uncertain input must return a tuple of Jacobian blocks'):
         'transform() and the models split a Jacobian over the whole input into a block per uncertain input',
 }
