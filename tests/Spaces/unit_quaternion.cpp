@@ -246,7 +246,7 @@ TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
 // rotation vector of norm π.
 TEST(UnitQuaternion, HalfTurnHasOneValueAndOneRotationVector)
 {
-    for (Eigen::Vector3d const halfTurnAxis :
+    for (Eigen::Vector3d const & halfTurnAxis :
          {Eigen::Vector3d{0.0, 0.6, 0.8},
           Eigen::Vector3d{0.0, -0.6, 0.8},
           Eigen::Vector3d{0.0, 0.0, -1.0},
