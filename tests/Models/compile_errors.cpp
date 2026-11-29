@@ -1208,6 +1208,16 @@ squareRootWithoutMethod()
 }
 #endif
 
+#if defined(SQUARE_ROOT_PREDICT_ITERATED)  // static_assert: Transform.h: Iterated is a measurement update's method
+[[maybe_unused]] void
+squareRootPredictIterated()
+{
+    auto state = Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()};
+    [[maybe_unused]] auto const predicted =
+        Emrys::internal::predictInPlace(methods::iterated(), state, makeModel(), 1.0);
+}
+#endif
+
 #if defined(READS_NO_STATE_BLOCK)  // static_assert: ResolvedReads.h: a model reads at least one block of the state
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
