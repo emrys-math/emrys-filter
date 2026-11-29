@@ -527,7 +527,6 @@ TEST(Parallel, BackwardSimulationMatchesSequential)
 {
     ParticleSet<State> set = makeParticles(manyParticles, 37);
     auto sequential = Emrys::ParticleHistory<State>{};
-    auto rng = std::mt19937_64{41};
     for (int k = 0; k < 4; ++k)
     {
         sequential.push(set);
