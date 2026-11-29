@@ -459,6 +459,21 @@ their Gaussians over the rest. Its allocator is the grid's. Only live cells are 
 whose probability becomes zero (by a gate, by a prune, or by `setWeights()`) is removed,
 since nothing passes probability between cells and so nothing could revive it.
 
+> **Q28.** A cell holds a covariance-form `GaussianParams` or a hybrid of them, and nothing else: a
+> `static_assert` in `GridGaussianParams` refuses a `SqrtGaussianParams`, and so does the one in
+> `ParticleGaussianParams` (§9). Neither decisions.md, this guide, nor the roadmap records why,
+> and the sources run a Kalman filter per point, of which the square-root filter is one way to
+> compute, so the literature does not exclude it. The likely cause is order: the square-root form
+> became a component [component-first] after these states were written, and reached the mixture
+> and IMM filters but not these two. What it would take: `PerPointCovariance` cells are each their
+> own filter, so a square-root cell needs only the recursion the square-root `KalmanFilter`
+> already has; `SharedCovariance`'s one transform and its update over every point
+> (`updateGivenShared`) are written for a covariance, so they would need a square-root form of
+> their own, or the root form allowed only with `PerPointCovariance`. A hybrid cell of square-root
+> Gaussians follows the square-root IMM. Either way, `predict()` would then return what its
+> steps do [fallible-steps], `void` for a covariance and a `std::expected` for a root. Allow
+> square-root cells and particles, and under which covariance forms, or record why not?
+
 A live cell has two addresses: its *position* $i$ among the live cells, and its *flat index* in
 the grid's cells. Positions change whenever cells are removed or split; flat indices change only
 when the grid is subdivided.
@@ -905,8 +920,8 @@ refused by a `static_assert`, "a point-mass filter over the whole state takes no
 
 `ParticleGaussianParams<Space, Path, Covariance = SharedCovariance, Scalar = double, Allocator =
 DefaultAllocator>` holds a `ParticleSet` over the block named by `Path`, and for each particle a
-Gaussian over the rest. It is the marginalized particle representation of
-[Doucet et al. (2000)](../reference/bibliography.md#doucet2000) and
+Gaussian over the rest, a covariance-form one, as a cell's is (Q28). It is the marginalized
+particle representation of [Doucet et al. (2000)](../reference/bibliography.md#doucet2000) and
 [Schön, Gustafsson, and Nordlund (2005)](../reference/bibliography.md#schon2005). It is built two
 ways:
 
@@ -1425,3 +1440,6 @@ shared by every point would be the natural one.
     particle.~~ *Decided [rb-particle-filter]: under a `SwitchingModel` each particle holds a
     `HybridGaussian`, and the prediction draws from the mixture over the modes and reweights them by
     the draw (§9).*
+28. Square-root cells and particles: `GridGaussianParams` and `ParticleGaussianParams` refuse a
+    `SqrtGaussianParams`, with no recorded reason; allow it, under which covariance forms, or
+    record why not? (§5, §9)
