@@ -44,6 +44,8 @@
 #include <Eigen/QR>
 #include <unsupported/Eigen/MatrixFunctions>
 
+#include "../Spaces/unit_quaternion.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -57,6 +59,7 @@
 #include <random>
 #include <set>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -2059,6 +2062,284 @@ TEST(Smoothing, HybridWindowOfOneStepAndDefaultAllocatedCopies)
     auto empty = HybridGaussianHistory<State, Maneuver>{Lag{1}};
     empty.smooth(filter.state());
     EXPECT_TRUE(empty.empty());
+}
+
+namespace
+{
+
+struct Wet
+{};
+
+struct Dry
+{};
+
+struct Weather : Named<Wet, Dry>
+{};
+
+struct Hot
+{};
+
+struct Cold
+{};
+
+struct Temperature : Named<Hot, Cold>
+{};
+
+using Climate = Emrys::DiscreteProduct<Weather, Temperature>;
+
+// A hidden space of four values, with the scalar, and whether its cardinality is known at run time.
+template <typename Space_, typename Scalar_, bool Runtime_>
+struct CategoricalAxis
+{
+    using Space = Space_;
+    using Scalar = Scalar_;
+
+    static Space
+    space()
+    {
+        if constexpr (Runtime_)
+        {
+            return Space{4};
+        }
+        else
+        {
+            return Space{};
+        }
+    }
+};
+
+template <typename Axis>
+class CategoricalHistoryAxes : public ::testing::Test
+{};
+
+using CategoricalAxes = ::testing::Types<
+    CategoricalAxis<Finite<4>, double, false>,
+    CategoricalAxis<Finite<Eigen::Dynamic>, double, true>,
+    CategoricalAxis<Finite<Eigen::Dynamic, 6>, double, true>,
+    CategoricalAxis<Climate, double, false>,
+    CategoricalAxis<Finite<4>, float, false>,
+    CategoricalAxis<Finite<Eigen::Dynamic>, float, true>>;
+TYPED_TEST_SUITE(CategoricalHistoryAxes, CategoricalAxes);
+
+}  // namespace
+
+// The history, its smoothed distributions, and mostProbableSequence() over a fixed, a run-time, a
+// bounded, and a product space of four values, and in float: the smoothed distributions match the
+// forward-backward recursion in plain Eigen over the chain's matrix, and the most probable sequence
+// matches enumeration of the 1024 sequences.
+TYPED_TEST(CategoricalHistoryAxes, MatchPlainEigenSmoothing)
+{
+    using Space = typename TypeParam::Space;
+    using Scalar = typename TypeParam::Scalar;
+    using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
+    using Matrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+    auto const hidden = TypeParam::space();
+    auto const transitionChain = MarkovChain<Space, Scalar>::persistent(Scalar(0.7), hidden).value();
+    Eigen::Matrix<double, 4, 2> emissionValues;
+    emissionValues << 0.9, 0.1, 0.4, 0.6, 0.15, 0.85, 0.5, 0.5;
+    Matrix const emission = emissionValues.template cast<Scalar>();
+    auto const table = EmissionTable{hidden, Finite<2>{}, Matrix{emission}};
+    Eigen::Array<double, 4, 1> initialValues;
+    initialValues << 0.4, 0.3, 0.2, 0.1;
+    Eigen::Array<Scalar, Eigen::Dynamic, 1> const initialWeights = initialValues.template cast<Scalar>();
+    auto filter =
+        HiddenMarkovFilter{transitionChain, CategoricalParams<Space, Scalar>::fromWeights(hidden, initialWeights)};
+    auto history = CategoricalHistory<Space, Scalar>{};
+    auto const observations = std::array<Eigen::Index, 5>{0, 1, 1, 0, 1};
+    for (std::size_t k = 0; k < observations.size(); ++k)
+    {
+        if (k > 0)
+        {
+            history.push(filter.predictJoint());
+        }
+        ASSERT_TRUE(filter.update(table.observe(observations[k])));
+    }
+    history.smooth(filter.state());
+    auto const path = mostProbableSequence(history, filter.state());
+
+    Matrix const transitions = transitionChain.matrix();
+    auto const normalized = [](Vector v) {
+        return Vector{v / v.sum()};
+    };
+    auto alphas = std::vector<Vector>{};
+    alphas.push_back(normalized(Vector{initialWeights.matrix().cwiseProduct(emission.col(observations[0]))}));
+    for (std::size_t k = 1; k < observations.size(); ++k)
+    {
+        alphas.push_back(
+            normalized(Vector{(transitions.transpose() * alphas.back()).cwiseProduct(emission.col(observations[k]))})
+        );
+    }
+    auto betas = std::vector<Vector>(observations.size(), Vector::Ones(4));
+    for (std::size_t k = observations.size() - 1; k > 0; --k)
+    {
+        betas[k - 1] = normalized(Vector{transitions * emission.col(observations[k]).cwiseProduct(betas[k])});
+    }
+    Scalar const tolerance = std::is_same_v<Scalar, float> ? Scalar(1e-5) : Scalar(1e-13);
+    ASSERT_EQ(history.size(), 4);
+    std::size_t k = 0;
+    for (auto const & step : history)
+    {
+        Vector const expected = normalized(Vector{alphas[k].cwiseProduct(betas[k])});
+        Vector const got = step.smoothed.logWeights().exp().matrix();
+        EXPECT_LT((got - expected).norm(), tolerance) << "step " << k;
+        ++k;
+    }
+    Vector const latest = filter.state().toDensity().value().probabilities().matrix();
+    EXPECT_LT((latest - alphas.back()).norm(), tolerance);
+
+    // Enumeration of the sequences, in double.
+    Eigen::MatrixXd const p = transitions.template cast<double>();
+    Eigen::MatrixXd const e = emission.template cast<double>();
+    Eigen::VectorXd const w0 = initialWeights.matrix().template cast<double>();
+    double total = 0;
+    double best = 0;
+    auto argmax = std::array<Eigen::Index, 5>{};
+    for (int code = 0; code < 1024; ++code)
+    {
+        auto x = std::array<Eigen::Index, 5>{};
+        int rest = code;
+        for (std::size_t s = 5; s > 0; --s)
+        {
+            x[s - 1] = rest % 4;
+            rest /= 4;
+        }
+        double joint = w0(x[0]) * e(x[0], observations[0]);
+        for (std::size_t s = 1; s < 5; ++s)
+        {
+            joint *= p(x[s - 1], x[s]) * e(x[s], observations[s]);
+        }
+        total += joint;
+        if (joint > best)
+        {
+            best = joint;
+            argmax = x;
+        }
+    }
+    ASSERT_EQ(path.values.size(), 5U);
+    for (std::size_t s = 0; s < 5; ++s)
+    {
+        EXPECT_EQ(path.values[s], argmax[s]) << "step " << s;
+    }
+    double const pathTolerance = std::is_same_v<Scalar, float> ? 1e-4 : 1e-12;
+    EXPECT_NEAR(double(path.logProbability), std::log(best / total), pathTolerance);
+}
+
+namespace
+{
+
+// A resampler that picks the ancestors it is given, of any scalar, as many as the new set has.
+struct GivenAncestors
+{
+    std::vector<Eigen::Index> indices;
+
+    void
+    operator()(auto const & /*weights*/, std::span<Eigen::Index> ancestors, auto & /*rng*/) const
+    {
+        std::ranges::copy(indices, ancestors.begin());
+    }
+};
+
+// A space for the particle history, its scalar, and the value of particle j at record s: distinct for
+// every pair.
+template <typename Space_, typename Scalar_>
+struct ParticleAxis
+{
+    using Space = Space_;
+    using Scalar = Scalar_;
+    using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
+
+    static Space
+    space()
+    {
+        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion>)
+        {
+            return Space{};
+        }
+        else if constexpr (Emrys::valueDimensionAtCompileTime<Space> == Eigen::Dynamic)
+        {
+            return Space{2};
+        }
+        else
+        {
+            return Space{};
+        }
+    }
+
+    static Vector
+    value(int s, int j)
+    {
+        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion>)
+        {
+            double const t = 4.0 * s + j;
+            return EmrysTest::exponential(Eigen::Vector3d{0.1 * t + 0.05, 0.02 * (s + 1), -0.03 * j})
+                .template cast<Scalar>();
+        }
+        else
+        {
+            return Vector{{Scalar(10 * s + j), Scalar(-(10 * s + j))}};
+        }
+    }
+};
+
+template <typename Axis>
+class ParticleHistoryAxes : public ::testing::Test
+{};
+
+using ParticleAxes = ::testing::Types<
+    ParticleAxis<Linear<2>, float>,
+    ParticleAxis<Linear<Eigen::Dynamic>, double>,
+    ParticleAxis<Linear<Eigen::Dynamic>, float>,
+    ParticleAxis<EmrysTest::UnitQuaternion, double>>;
+TYPED_TEST_SUITE(ParticleHistoryAxes, ParticleAxes);
+
+}  // namespace
+
+// The genealogy of ParticleTrajectoriesFollowTheirGenealogy over a linear space of run-time size, over
+// float, and over a quaternion, whose value dimension is four and difference dimension three: the
+// history gathers value columns, so each smoothed state is the recorded state of the particle's
+// ancestor, bit for bit, and each step takes the latest weights.
+TYPED_TEST(ParticleHistoryAxes, TraceTheirGenealogy)
+{
+    using Axis = TypeParam;
+    using Scalar = typename Axis::Scalar;
+    using Space = typename Axis::Space;
+    auto const space = Axis::space();
+    auto const states = [&](int s) {
+        auto result = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>{Axis::value(s, 0).size(), 4};
+        for (int j = 0; j < 4; ++j)
+        {
+            result.col(j) = Axis::value(s, j);
+        }
+        return result;
+    };
+    auto rng = std::mt19937_64{1};
+    auto set = ParticleSet<Space, Scalar>{space, states(0)};
+    auto history = ParticleHistory<Space, Scalar>{};
+    history.push(set);
+    EXPECT_TRUE(set.resample(rng, GivenAncestors{{2, 2, 0, 1}}));
+    set.setStates(states(1));
+    history.push(set);
+    set.setStates(states(2));
+    history.push(set);
+    EXPECT_TRUE(set.resample(rng, GivenAncestors{{3, 3, 3, 0}}));
+    set.setLogWeights(Eigen::Array<Scalar, 4, 1>{Scalar(-1), Scalar(-2), Scalar(-3), Scalar(-4)});
+    history.smooth(set);
+
+    // Latest particle i came from record 2's particle {3, 3, 3, 0}[i], which is record 1's with no resample
+    // between them, which is record 0's particle {2, 2, 0, 1} of that.
+    auto const lineage = std::array<std::array<int, 4>, 3>{{{1, 1, 1, 2}, {3, 3, 3, 0}, {3, 3, 3, 0}}};
+    ASSERT_EQ(history.size(), 3);
+    int s = 0;
+    for (auto const & step : history)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            EXPECT_TRUE(step.smoothed.states().col(i) == Axis::value(s, lineage[std::size_t(s)][std::size_t(i)]))
+                << "step " << s << " particle " << i;
+        }
+        EXPECT_TRUE((step.smoothed.logWeights() == set.logWeights()).all());
+        ++s;
+    }
 }
 
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
