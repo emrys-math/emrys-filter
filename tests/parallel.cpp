@@ -245,6 +245,41 @@ TEST(Parallel, ParticleSetReductionsMatchSequential)
     check(makePoses(manyParticles, 5));
 }
 
+// The moments of particles in a one-dimensional space, whose covariance has one row and so takes
+// the branch of the weighted covariance that does not update a rank, agree with Sequential under par
+// to rounding, in a linear space and in a periodic one with headings that straddle the seam.
+TEST(Parallel, OneDimensionalParticleSetMomentsMatchSequential)
+{
+    auto rng = std::mt19937_64{17};
+    auto normal = std::normal_distribution<double>{};
+    auto const check = [&](auto const & space, auto const & draw) {
+        using Space = std::remove_cvref_t<decltype(space)>;
+        auto states = Eigen::Matrix<double, 1, Eigen::Dynamic>{1, manyParticles};
+        auto logWeights = Eigen::ArrayXd{manyParticles};
+        for (Index i = 0; i < manyParticles; ++i)
+        {
+            states(0, i) = draw();
+            logWeights(i) = normal(rng);
+        }
+        auto const particles = ParticleSet<Space>{space, states, logWeights};
+        auto const moments = particles.moments().value();
+        auto const parallel = particles.moments(std::execution::par).value();
+        ASSERT_EQ(parallel.covarianceLower().rows(), 1);
+        EXPECT_GT(parallel.covarianceLower()(0, 0), 0.0);
+        expectNear(parallel.mean(), moments.mean(), 1e-12);
+        expectNear(parallel.covarianceLower(), moments.covarianceLower(), 1e-12);
+        auto const again = particles.moments(std::execution::par_unseq).value();
+        expectSame(again.mean(), parallel.mean());
+        expectSame(again.covarianceLower(), parallel.covarianceLower());
+    };
+    check(Linear<1>{}, [&] {
+        return 2.0 + 1.5 * normal(rng);
+    });
+    check(Heading{}, [&] {
+        return std::numbers::pi - 0.1 + 0.2 * normal(rng);
+    });
+}
+
 // logSumExp() without a policy is Sequential's, bitwise, in its array and its callable form, and
 // under par and par_unseq it agrees to rounding and is the same from run to run. The inputs span
 // forty nats, so the sum depends on rescaling as the maximum moves.
