@@ -133,6 +133,10 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/measurement_model.cpp
     Models/whole_state_models.cpp
     Models/placement.cpp
+    Models/placement_jacobians.cpp
+    Models/transform_models.cpp
+    Models/likelihood_mixture.cpp
+    Models/batched_given.cpp
     Models/computed_space.cpp
     Models/linear_measurement.cpp
     Models/per_measurement.cpp
