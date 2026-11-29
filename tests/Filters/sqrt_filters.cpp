@@ -723,3 +723,88 @@ TEST(SqrtFilters, AMixtureOfRootsPredictsEachComponentAndStopsAtAnError)
     EXPECT_NEAR(taken.state()[0].component.mean()(0), 8.0, 1e-12);
     EXPECT_NEAR(std::abs(taken.state()[1].component.root()(0, 0)), 8.0, 1e-12);
 }
+
+namespace
+{
+
+struct Calm
+{};
+
+struct Rough
+{};
+
+struct Pace : Emrys::Named<Calm, Rough>
+{};
+
+}  // namespace
+
+// An IMM filter of fixed-step models over square-root components predicts as the covariance form does, by predict() and
+// by predict(Steps{3}), which equals three calls; the square-root form's prediction returns its error, so that the
+// count stops at the first step that reports one, and the filter keeps what that step left, as one call does.
+TEST(SqrtFilters, AnImmOfFixedStepModelsPredictsRootsAsCovariancesAndStopsAtAnError)
+{
+    auto const chain = Emrys::ContinuousTimeMarkovChain<Pace>::persistent(0.2);
+    auto const motion = Emrys::byMode<Pace>(
+        Emrys::when<Calm>(FixedStepModel{makeModel(0.01), State{}, timeStep}),
+        Emrys::when<Rough>(FixedStepModel{makeModel(4.0), State{}, timeStep})
+    );
+    auto const probabilities = Emrys::CategoricalParams<Pace>::fromWeights(Pace{}, Eigen::Array2d{0.7, 0.3});
+    auto const calm = makeInitial();
+    auto const rough =
+        GaussianParams<State>{State{}, Vector4{1.0, -1.0, 0.0, 2.0}, Matrix4{2.0 * calm.covarianceLower()}};
+    auto const covariances = std::vector<GaussianParams<State>>{calm, rough};
+    auto const roots = std::vector<SqrtGaussianParams<State>>{toSqrt(calm).value(), toSqrt(rough).value()};
+
+    auto const expectSame = [](auto const & root, auto const & covariance) {
+        EXPECT_NEAR(
+            (root.state().modes().toDensity().value().probabilities()
+             - covariance.state().modes().toDensity().value().probabilities())
+                .abs()
+                .maxCoeff(),
+            0.0,
+            1e-12
+        );
+        for (Eigen::Index m = 0; m < 2; ++m)
+        {
+            expectSameState(root.state().conditional(m), toGaussian(covariance.state().conditional(m)).value(), 1e-10);
+        }
+    };
+
+    auto covariance = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, covariances}};
+    auto root = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, roots}};
+    static_assert(
+        std::is_same_v<std::remove_cvref_t<decltype(root.state().conditional(0))>, SqrtGaussianParams<State>>
+    );
+    covariance.predict();
+    ASSERT_TRUE(root.predict());
+    expectSame(root, covariance);
+
+    auto counted = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, roots}};
+    ASSERT_TRUE(counted.predict(Emrys::Steps{3}));
+    auto once = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, roots}};
+    for (int k = 0; k < 3; ++k)
+    {
+        ASSERT_TRUE(once.predict());
+    }
+    EXPECT_EQ(counted.state().modes().logWeights().matrix(), once.state().modes().logWeights().matrix());
+    for (Eigen::Index m = 0; m < 2; ++m)
+    {
+        EXPECT_EQ(counted.state().conditional(m).mean(), once.state().conditional(m).mean());
+        EXPECT_EQ(counted.state().conditional(m).root(), once.state().conditional(m).root());
+    }
+    ASSERT_TRUE(root.predict(Emrys::Steps{0}));
+
+    // A mode known exactly cannot take a step of the unscented method with a negative center weight: the count returns
+    // the error of the first step, and the state is the one a single call leaves.
+    auto const method = methods::unscented<0.5, 0.0>();
+    auto const doubled = FixedStepModel{doubling(), Held{}, 1.0, method};
+    auto const known = SqrtGaussianParams<Held>{Vector1{3.0}, Vector1{0.0}};
+    auto const hybrid =
+        Emrys::HybridParams<Emrys::SqrtGaussian<Held>, Single>{Emrys::CategoricalParams<Single>{}, known};
+    auto failing = Emrys::ImmFilter{Emrys::ContinuousTimeMarkovChain<Single>{}, doubled, hybrid};
+    auto single = Emrys::ImmFilter{Emrys::ContinuousTimeMarkovChain<Single>{}, doubled, hybrid};
+    EXPECT_EQ(failing.predict(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(single.predict().error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(failing.state().conditional(0).mean(), single.state().conditional(0).mean());
+    EXPECT_EQ(failing.state().conditional(0).root(), single.state().conditional(0).root());
+}
