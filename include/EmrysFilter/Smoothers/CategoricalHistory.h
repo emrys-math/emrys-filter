@@ -18,7 +18,6 @@
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
-#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
@@ -32,60 +31,42 @@ namespace Emrys
 namespace internal
 {
 
-/** The largest of \f$ \log s_j - \log \hat p_j \f$ over the values \f$ j \f$ that \a smoothedNext
- * gives any probability, the scale smoothingRatios() divides by.
+/** \returns \f$ \log s_j - \log \hat p_j \f$ for each value \f$ j \f$ at the end of \a joint's step,
+ * with \f$ s \f$ the \a smoothedNext distribution and \f$ \hat p \f$ the prediction: the logarithm
+ * of the ratio that smoothStep() and transitionPosterior() weigh each transition into \f$ j \f$
+ * by, and \f$ -\infty \f$ where \f$ s_j \f$ is zero. A value the prediction rules out has no
+ * transition into it, so it is given \f$ -\infty \f$ too, after the assertion that \f$ s_j \f$ is
+ * zero there.
  */
 template <typename Space, typename Scalar>
-[[nodiscard]] Scalar
-smoothingRatioScale(
+[[nodiscard]] typename CategoricalParams<Space, Scalar>::ArrayType
+logSmoothingRatios(
     CategoricalPredictedJoint<Space, Scalar> const & joint,
     CategoricalParams<Space, Scalar> const & smoothedNext
 )
 {
+    EMRYS_FILTER_ASSERT(joint.filtered.space() == smoothedNext.space() && "the distributions are on different spaces");
     EMRYS_FILTER_ASSERT(
         smoothedNext.logTotalWeight() && "the smoothed distribution at the step's end must have valid weights"
     );
     Scalar const minusInfinity = -Eigen::NumTraits<Scalar>::infinity();
     auto const logNext = logProbabilitiesOf(smoothedNext);
     auto const logPredicted = logProbabilitiesOf(joint.predicted);
-    Scalar scale = minusInfinity;
+    auto logRatios = typename CategoricalParams<Space, Scalar>::ArrayType{};
+    logRatios.resize(logNext.size());
     for (Eigen::Index j = 0; j < logNext.size(); ++j)
     {
-        if (logNext(j) != minusInfinity)
+        if (logNext(j) == minusInfinity)
         {
-            EMRYS_FILTER_ASSERT(
-                logPredicted(j) != minusInfinity && "a value the prediction rules out has smoothed probability"
-            );
-            scale = Eigen::numext::maxi(scale, Scalar(logNext(j) - logPredicted(j)));
+            logRatios(j) = minusInfinity;
+            continue;
         }
+        EMRYS_FILTER_ASSERT(
+            logPredicted(j) != minusInfinity && "a value the prediction rules out has smoothed probability"
+        );
+        logRatios(j) = logPredicted(j) == minusInfinity ? minusInfinity : Scalar(logNext(j) - logPredicted(j));
     }
-    return scale;
-}
-
-/** \returns \f$ s_j / \hat p_j \f$ for each value \f$ j \f$ at the end of \a joint's step, divided by
- * \f$ e \f$ to the smoothingRatioScale(), with \f$ s \f$ the \a smoothedNext distribution: zero
- * where \f$ s_j \f$ is, and at most one.
- */
-template <typename Space, typename Scalar>
-[[nodiscard]] typename CategoricalParams<Space, Scalar>::ArrayType
-smoothingRatios(
-    CategoricalPredictedJoint<Space, Scalar> const & joint,
-    CategoricalParams<Space, Scalar> const & smoothedNext
-)
-{
-    EMRYS_FILTER_ASSERT(joint.filtered.space() == smoothedNext.space() && "the distributions are on different spaces");
-    Scalar const minusInfinity = -Eigen::NumTraits<Scalar>::infinity();
-    Scalar const scale = smoothingRatioScale(joint, smoothedNext);
-    auto const logNext = logProbabilitiesOf(smoothedNext);
-    auto const logPredicted = logProbabilitiesOf(joint.predicted);
-    auto ratios = typename CategoricalParams<Space, Scalar>::ArrayType{};
-    ratios.resize(logNext.size());
-    for (Eigen::Index j = 0; j < logNext.size(); ++j)
-    {
-        ratios(j) =
-            logNext(j) == minusInfinity ? Scalar(0) : Eigen::numext::exp(Scalar(logNext(j) - logPredicted(j) - scale));
-    }
-    return ratios;
+    return logRatios;
 }
 
 }  // namespace internal
@@ -102,10 +83,11 @@ smoothingRatios(
  * \f$ \gamma \f$ of the forward-backward algorithm (\ref Rabiner1989 "Rabiner (1989)", §III-A)
  * in the form that needs only the filtered distributions and no likelihoods, as smoothStep() does
  * for a %Gaussian, rather than Rabiner's product of forward and backward variables. The two are
- * the same, since \f$ s_j / \hat p_j \f$ is the backward variable, normalized. The ratio is taken
- * in logs and scaled by its largest entry, so a value improbable beyond a \c double's range at
- * either end still divides correctly. \a smoothedNext must have valid weights, and give no
- * probability to a value the prediction rules out.
+ * the same, since \f$ s_j / \hat p_j \f$ is the backward variable, normalized. Every term is kept
+ * as its logarithm, \f$ \log K_{ij} + \log s_j - \log \hat p_j \f$, and the sum over \f$ j \f$ is
+ * a log-sum-exp, so a value improbable beyond a \c double's range at either end keeps its share.
+ * \a smoothedNext must have valid weights, and give no probability to a value the prediction rules
+ * out.
  *
  * \sa CategoricalHistory, transitionPosterior()
  */
@@ -117,9 +99,20 @@ smoothStep(
 )
 {
     using ArrayType = typename CategoricalParams<Space, Scalar>::ArrayType;
-    ArrayType const ratios = internal::smoothingRatios(joint, smoothedNext);
-    ArrayType const logSmoothed = internal::logProbabilitiesOf(joint.filtered)
-                                + internal::multiply(joint.transitions, ratios.matrix()).array().log();
+    ArrayType const logRatios = internal::logSmoothingRatios(joint, smoothedNext);
+    auto const logFiltered = internal::logProbabilitiesOf(joint.filtered);
+    Eigen::Index const count = logRatios.size();
+    auto logSmoothed = ArrayType{};
+    logSmoothed.resize(count);
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        auto sum = LogSumExp<Scalar>{};
+        for (Eigen::Index j = 0; j < count; ++j)
+        {
+            sum.add(Scalar(Eigen::numext::log(joint.transitions(i, j)) + logRatios(j)));
+        }
+        logSmoothed(i) = logFiltered(i) + sum.value();
+    }
     auto smoothed = CategoricalParams<Space, Scalar>{joint.filtered.space(), logSmoothed};
     // A value with probability at the end was predicted from one with probability at the start.
     [[maybe_unused]] auto const normalized = smoothed.normalize();
@@ -137,8 +130,10 @@ smoothStep(
  * terms of the forward and backward variables, here of the filtered and smoothed distributions as
  * smoothStep() takes them. Summed over a history they are the expected transition counts that the
  * Baum-Welch re-estimation of a chain consumes; the re-estimation itself is model identification,
- * outside the library (decisions.md [analysis-project]). \a smoothedNext must meet smoothStep()'s
- * conditions.
+ * outside the library (decisions.md [analysis-project]). Each entry is formed as its logarithm,
+ * as smoothStep()'s terms are, and exponentiated less the largest, so an entry is zero only where
+ * the transition is impossible or its probability is below the scalar's range. \a smoothedNext
+ * must meet smoothStep()'s conditions.
  */
 template <typename Space, typename Scalar>
 [[nodiscard]] typename CategoricalPredictedJoint<Space, Scalar>::MatrixType
@@ -148,10 +143,21 @@ transitionPosterior(
 )
 {
     using ArrayType = typename CategoricalParams<Space, Scalar>::ArrayType;
-    ArrayType const ratios = internal::smoothingRatios(joint, smoothedNext);
-    ArrayType const filtered = internal::logProbabilitiesOf(joint.filtered).exp();
-    typename CategoricalPredictedJoint<Space, Scalar>::MatrixType posterior =
-        filtered.matrix().asDiagonal() * joint.transitions * ratios.matrix().asDiagonal();
+    ArrayType const logRatios = internal::logSmoothingRatios(joint, smoothedNext);
+    auto const logFiltered = internal::logProbabilitiesOf(joint.filtered);
+    Eigen::Index const count = logRatios.size();
+    auto posterior = typename CategoricalPredictedJoint<Space, Scalar>::MatrixType{};
+    posterior.resize(count, count);
+    Scalar largest = -Eigen::NumTraits<Scalar>::infinity();
+    for (Eigen::Index j = 0; j < count; ++j)
+    {
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            posterior(i, j) = logFiltered(i) + Eigen::numext::log(joint.transitions(i, j)) + logRatios(j);
+            largest = Eigen::numext::maxi(largest, posterior(i, j));
+        }
+    }
+    posterior = (posterior.array() - largest).exp().matrix();
     posterior /= posterior.sum();
     return posterior;
 }

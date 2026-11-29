@@ -1381,6 +1381,78 @@ TEST(Smoothing, HiddenMarkovFixedLagMatchesFixedIntervalOverTheWindow)
     EXPECT_EQ(mostProbableSequence(window, filter.state()).values.size(), 4U);
 }
 
+namespace
+{
+
+// The backward step over one joint written by hand, with a value that the filtered distribution
+// gives e^far, for a far below the logarithm of the scalar's smallest normal number. The filter's
+// own prediction can't make such a joint: it exponentiates its weights about the largest, which
+// gives that value none.
+template <typename Scalar>
+void
+expectTheBackwardStepKeepsAnImprobableValue(Scalar far, Scalar tolerance)
+{
+    using Pair = Finite<2>;
+    using Array2 = Eigen::Array<Scalar, 2, 1>;
+    using Matrix2 = Eigen::Matrix<Scalar, 2, 2>;
+    using Joint = Emrys::CategoricalPredictedJoint<Pair, Scalar>;
+    auto const categorical = [](Scalar first, Scalar second) {
+        return CategoricalParams<Pair, Scalar>{Pair{}, Array2{first, second}};
+    };
+    Scalar const logHalf = std::log(Scalar(0.5));
+
+    // Value 0 at the start has e^far and moves to either value; value 1 moves to value 0 alone. The
+    // prediction K^T f is 1 and 0.5 e^far, and the smoothed distribution at the end is 0.5 and 0.5,
+    // so value 1 at the end, which only value 0 reaches, is as likely as value 0. With every term
+    // in logs, xi_01 = f_0 K_01 s_1 / p_1 = 0.5, xi_10 = f_1 K_10 s_0 / p_0 = 0.5, xi_00 =
+    // 0.25 e^far, and xi_11 = 0: the smoothed distribution at the start is 0.5 and 0.5. Dividing
+    // every ratio s_j / p_j by the largest, e^-far, left value 1's row with nothing.
+    auto const reached = Joint{
+        categorical(far, Scalar(0)),
+        categorical(Scalar(0), logHalf + far),
+        Matrix2{{Scalar(0.5), Scalar(0.5)}, {Scalar(1), Scalar(0)}}
+    };
+    auto const even = categorical(logHalf, logHalf);
+    auto const smoothed = Emrys::smoothStep(reached, even);
+    EXPECT_NEAR(smoothed.logWeights()(0), logHalf, tolerance);
+    EXPECT_NEAR(smoothed.logWeights()(1), logHalf, tolerance);
+    Matrix2 const posterior = Emrys::transitionPosterior(reached, even);
+    EXPECT_TRUE(posterior.isApprox(Matrix2{{Scalar(0), Scalar(0.5)}, {Scalar(0.5), Scalar(0)}}, tolerance));
+
+    // A value improbable at both ends of the step: value 1 has e^far at the start and stays with
+    // probability 0.7, the prediction gives it 0.7 e^far, and an update leaves it 0.7 e^(far - 5).
+    // Its smoothed probability at the start is f_1 (K_10 s_0 / p_0 + K_11 s_1 / p_1) =
+    // e^far (0.3 + 0.7 e^-5), which no probability in the scalar holds and its logarithm does.
+    Scalar const logStay = std::log(Scalar(0.7));
+    auto const stayed = Joint{
+        categorical(Scalar(0), far),
+        categorical(Scalar(0), logStay + far),
+        Matrix2{{Scalar(1), Scalar(0)}, {Scalar(0.3), Scalar(0.7)}}
+    };
+    auto const unlikely = categorical(Scalar(0), logStay + far - Scalar(5));
+    auto const improbable = Emrys::smoothStep(stayed, unlikely);
+    EXPECT_NEAR(improbable.logWeights()(0), Scalar(0), tolerance);
+    EXPECT_NEAR(
+        improbable.logWeights()(1),
+        far + std::log(Scalar(0.3) + Scalar(0.7) * std::exp(Scalar(-5))),
+        -far * tolerance
+    );
+    Matrix2 const certain = Emrys::transitionPosterior(stayed, unlikely);
+    EXPECT_TRUE(certain.isApprox(Matrix2{{Scalar(1), Scalar(0)}, {Scalar(0), Scalar(0)}}, tolerance));
+}
+
+}  // namespace
+
+// smoothStep() and transitionPosterior() keep a value improbable beyond the scalar's range, in
+// double at e^-900 and in float at e^-100, where they once returned a smoothed distribution of 1
+// and 0 for one of 0.5 and 0.5, and a transition posterior of NaN. The expected values are worked
+// out by hand in the function's comments; the tolerance is rounding over a few terms.
+TEST(Smoothing, HiddenMarkovBackwardStepKeepsAValueImprobableBeyondTheScalarsRange)
+{
+    expectTheBackwardStepKeepsAnImprobableValue<double>(-900.0, 1e-13);
+    expectTheBackwardStepKeepsAnImprobableValue<float>(-100.0f, 1e-5f);
+}
+
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
 // predictJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
 // and Viterbi over them match enumeration of the chain's value at each of the ten epochs (the
