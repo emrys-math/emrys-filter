@@ -51,7 +51,7 @@ namespace internal
  * function (decisions.md [likelihood-measurements]): the %Gaussian's log-density, or for a mixture
  * the log of the weighted sum of its components', each widened by \a omega; NaN where \a omega is
  * not finite, as at a point where the function's Jacobian is not, since the linearization that
- * widens the density is not defined there
+ * widens the density is not defined there, and NaN for a mixture whose weights cannot be normalized
  */
 template <typename Scalar, typename Noise, typename Residual, typename Omega>
 [[nodiscard]] Scalar
@@ -80,6 +80,10 @@ widenedLogDensity(Noise const & noise, Residual const & residual, Omega const & 
     {
         auto const total = noise.logTotalWeight();
         EMRYS_FILTER_ASSERT(total && "the noise mixture's weights must be valid");
+        if (!total)
+        {
+            return Eigen::NumTraits<Scalar>::quiet_NaN();
+        }
         auto sum = LogSumExp<Scalar>{};
         for (auto const & entry : noise)
         {

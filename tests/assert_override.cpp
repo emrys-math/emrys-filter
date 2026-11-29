@@ -127,6 +127,15 @@ struct Position : Emrys::Linear<1>
 struct Velocity : Emrys::Linear<1>
 {};
 
+struct Inlier
+{};
+
+struct Outlier
+{};
+
+struct Sensor : Emrys::Named<Inlier, Outlier>
+{};
+
 // A negative step fails where it enters, as a number or as a duration, and a step of zero fails
 // nothing: internal::toScalarTime() asserts it for every entry point that takes a step
 // [time-steps]. The override returns, so the prediction goes on with the negative step, and the step,
@@ -346,6 +355,52 @@ TEST(AssertOverride, ConfidenceOutsideTheUnitIntervalFailsAndReturns)
     AssertOverride::failures = 0;
     EXPECT_TRUE(sqrt->contains(one, 2.0));
     EXPECT_EQ(AssertOverride::failures, 2);
+}
+
+// A negative weight fails in when<Value>(...).weight(), once for a temporary and once for a named alternative, and a
+// weight of zero fails nothing. An update that reads the weights as the noise's mixture, whose log is NaN for the
+// negative one, returns the WeightError of weights that cannot be normalized and does not read their total as a
+// value.
+TEST(AssertOverride, NegativeAlternativeWeightFailsAndTheUpdateReturns)
+{
+    using Noise = Emrys::GaussianParams<Emrys::Linear<1>>;
+    auto const noise = Noise{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}};
+    AssertOverride::failures = 0;
+    std::ignore = Emrys::when<Inlier>(noise).weight(0.0);
+    EXPECT_EQ(AssertOverride::failures, 0);
+    std::ignore = Emrys::when<Inlier>(noise).weight(-0.1);
+    EXPECT_EQ(AssertOverride::failures, 1);
+    auto const named = Emrys::when<Inlier>(noise);
+    std::ignore = named.weight(-0.1);
+    EXPECT_EQ(AssertOverride::failures, 2);
+
+    AssertOverride::failures = 0;
+    auto const model = Emrys::measurementModel(
+        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
+        Emrys::additiveNoise(
+            Emrys::byMode<Sensor>(Emrys::when<Inlier>(noise).weight(-0.1), Emrys::when<Outlier>(noise).weight(1.1))
+        )
+    );
+    EXPECT_EQ(AssertOverride::failures, 1);
+    auto mixture = Emrys::GaussianMixtureParams<Position>{Position{}};
+    mixture.add(0.0, Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0});
+    auto filter = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
+    auto const result =
+        filter.update(Emrys::observe(Emrys::methods::linearized(), model, Eigen::Matrix<double, 1, 1>{0.5}));
+    EXPECT_FALSE(result);
+
+    // The same noise through the free update(), by the linearized and the iterated methods, which condition each
+    // component of a mixture in its own place in Models/Measurement.h.
+    auto const gaussian =
+        Emrys::GaussianParams<Position>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}};
+    auto const z = Eigen::Matrix<double, 1, 1>{0.5};
+    auto const linearized = Emrys::update(gaussian, Emrys::observe(Emrys::methods::linearized(), model, z));
+    ASSERT_FALSE(linearized);
+    EXPECT_EQ(linearized.error(), Emrys::WeightError::NonFinite);
+    auto const iterated =
+        Emrys::update(gaussian, Emrys::observe(Emrys::methods::iterated(Emrys::methods::linearized()), model, z));
+    ASSERT_FALSE(iterated);
+    EXPECT_EQ(iterated.error(), Emrys::WeightError::NonFinite);
 }
 
 }  // namespace

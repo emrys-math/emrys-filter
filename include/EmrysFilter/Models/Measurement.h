@@ -171,9 +171,12 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                 typename decltype(updateInto<true>(prior, std::declval<One const &>(), NewPosteriors{}))::value_type;
             using MeasurementSpace = typename Single::MeasurementSpaceType;
             auto const total = noise.logTotalWeight();
-            EMRYS_FILTER_ASSERT(total && "the noise mixture's weights must be valid");
             decltype(auto) result = mixtureUpdateFor<Space, MeasurementSpace, Scalar>(sink);
             using Outcome = MixtureOutcome<Sink, std::remove_cvref_t<decltype(result)>>;
+            if (!total)
+            {
+                return Outcome{std::unexpected{total.error()}};
+            }
             result.branches.reserve(std::size_t(noise.size()));
             auto evidence = LogSumExp<Scalar>{};
             Eigen::Index k = 0;
@@ -580,9 +583,12 @@ conditionOnPrediction(
     {
         auto const & noise = resolved.noise().distribution();
         auto const total = noise.logTotalWeight();
-        EMRYS_FILTER_ASSERT(total && "the noise mixture's weights must be valid");
         decltype(auto) result = mixtureUpdateFor<Space, MeasurementSpace, Scalar>(sink);
         using Outcome = MixtureOutcome<std::remove_cvref_t<Sink>, std::remove_cvref_t<decltype(result)>>;
+        if (!total)
+        {
+            return Outcome{std::unexpected{total.error()}};
+        }
         result.branches.reserve(std::size_t(noise.size()));
         auto evidence = LogSumExp<Scalar>{};
         Eigen::Index k = 0;

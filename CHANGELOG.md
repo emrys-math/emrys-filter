@@ -446,6 +446,10 @@ instead.
   largest finite value is infinity, which the bracket's doubling reached too soon for degrees of
   freedom above half of it. Cumulative NIS and NEES monitors over long runs, and gates on
   measurements of many dimensions, are what reach such degrees of freedom.
+- An update, or the log-likelihood of a measurement model, whose additive noise is a mixture with
+  weights that cannot be normalized, such as the negative weight of `when<Value>(...).weight(...)`,
+  read the mixture's total weight as a value although it was an error, which is undefined. An
+  update returns the `NumericError` and the log-likelihood is NaN.
 
 ## [0.1.0] - 2026-11-13
 
