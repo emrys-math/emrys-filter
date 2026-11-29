@@ -20,6 +20,17 @@
 namespace
 {
 
+//  x, read through a volatile so that the compiler cannot fold a call on it. GCC folds a libm
+// call on a constant with MPFR, correctly rounded, which glibc's erfc at run time may miss by an
+// ulp, so a test that compares two calls passes each the same run-time argument.
+template <typename T>
+T
+atRunTime(T x)
+{
+    T volatile held = x;
+    return held;
+}
+
 // A scalar that is not floating point and whose NumTraits literal is itself, as a multiprecision
 // type's is. It carries a long double and counts the calls of its own atan and lgamma, so a test
 // can tell that the library computed through them, and has a log for log2Pi().
@@ -233,19 +244,22 @@ TEST(Math, LogOnePlusCarriesDerivatives)
 // expression of Duals converting to a Dual first.
 TEST(Math, ErfcOfInEachScalarKind)
 {
-    EXPECT_EQ(Emrys::erfcOf<double>(20.0), std::erfc(20.0));
-    EXPECT_EQ(Emrys::erfcOf<float>(-1.5f), std::erfc(-1.5f));
-    EXPECT_EQ(Emrys::erfcOf<long double>(0.5L), std::erfc(0.5L));
+    double const large = atRunTime(20.0);
+    float const negative = atRunTime(-1.5f);
+    long double const half = atRunTime(0.5L);
+    EXPECT_EQ(Emrys::erfcOf<double>(large), std::erfc(large));
+    EXPECT_EQ(Emrys::erfcOf<float>(negative), std::erfc(negative));
+    EXPECT_EQ(Emrys::erfcOf<long double>(half), std::erfc(half));
 
     erfcCalls = 0;
-    EXPECT_EQ(Emrys::erfcOf<Extended>(Extended{0.5L}).value, std::erfc(0.5L));
+    EXPECT_EQ(Emrys::erfcOf<Extended>(Extended{half}).value, std::erfc(half));
     EXPECT_EQ(erfcCalls, 1);
 
-    auto const x = Dual{0.25, Eigen::Vector2d{1.0, 0.0}};
-    auto const y = Dual{0.5, Eigen::Vector2d{0.0, 2.0}};
+    auto const x = Dual{atRunTime(0.25), Eigen::Vector2d{1.0, 0.0}};
+    auto const y = Dual{atRunTime(0.5), Eigen::Vector2d{0.0, 2.0}};
     Dual const value = Emrys::erfcOf<Dual>(x + y);
     double const slope = -2 / std::sqrt(std::numbers::pi) * std::exp(-0.75 * 0.75);
-    EXPECT_EQ(value.value(), std::erfc(0.75));
+    EXPECT_EQ(value.value(), std::erfc(atRunTime(0.75)));
     EXPECT_NEAR(value.derivatives()(0), slope, 1e-16);
     EXPECT_NEAR(value.derivatives()(1), 2 * slope, 1e-16);
 }
