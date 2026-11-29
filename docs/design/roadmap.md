@@ -48,12 +48,11 @@ Each piece lands by its own pull request, and the release waits for all of them.
 - [ ] The smoothers of 14b on the branch `smoothers` (fixed-point, two-filter, iterated, and
       backward simulation), if its rebase onto `dev` goes cleanly. Its pull request is part of
       #22; the review's questions and the smoothers left stay there.
-- [ ] The branch `test-review` (#5 and #6, the chi-squared CDF and quantile corrected, and
-      `UnitQuaternion` at a half turn), if its work is finished.
-- [ ] The work of the test reviews, where it is ready: Core (#5), Spaces (#6), Distributions (#8),
-      Models (#9), Filters (#30), and Smoothers (#31). Not all of it need be in 0.2.0, but #31's
-      first item is a fix, not a test: `internal::smoothMixtureStep()` reads a failed total weight
-      without checking it when assertions are off.
+- [ ] The work of the test reviews, where it is ready: Spaces (#6), Distributions (#8), Models (#9),
+      Filters (#30), and Smoothers (#31), each a pull request stacked on the one before. Core (#5)
+      is done, the chi-squared CDF and quantile corrected with it. Not all of it need be in 0.2.0,
+      but #31's first item is a fix, not a test: `internal::smoothMixtureStep()` reads a failed
+      total weight without checking it when assertions are off.
 - [ ] The OpenSSF Best Practices badge (Launch, below), which waits for this release.
 - [ ] The release: version 0.2.0 in `CMakeLists.txt`, `CITATION.cff`, the vcpkg port, the Conan
       recipe and its CI job, and the `GIT_TAG` in the README, `docs/usage.md`, and
