@@ -316,6 +316,54 @@ TEST(AssertOverride, RbParticleFilterReturnsTheErrorOfWeightsThatCannotBeNormali
     EXPECT_EQ(filter.state().logWeights()(0), zero);
 }
 
+// A component whose mean holds a NaN has a log-likelihood that is NaN while its innovation covariance stays positive
+// definite, so its update reports no error. MixtureFilter::update() keeps the assertion that an accepted component
+// keeps a nonzero weight, and a build without assertions returns: under Collapse the update is accepted, the NaN
+// component's weight is NaN and the evidence is NaN, and the weights of the others are as the reweighting left them,
+// not normalized; the next update returns the WeightError of those weights, and the mixture can still be predicted.
+// Under Keep the branch of the NaN component fails the posterior's normalization, so the measurement is rejected with
+// the weights and components as they were. The two routes differ, and neither is undefined.
+TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAndKeep)
+{
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    using Vector1 = Eigen::Matrix<double, 1, 1>;
+    auto mixture = Emrys::GaussianMixtureParams<Position>{Position{}};
+    mixture.add(std::log(0.5), Vector1{0.0}, Vector1{1.0});
+    mixture.add(std::log(0.5), Vector1{nan}, Vector1{1.0});
+
+    auto collapsing = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
+    AssertOverride::failures = 0;
+    auto const collapsed = collapsing.update(positionFix());
+    EXPECT_EQ(AssertOverride::failures, 1);
+    ASSERT_TRUE(collapsed);
+    EXPECT_TRUE(collapsed->accepted);
+    EXPECT_TRUE(std::isnan(collapsed->logLikelihood()));
+    ASSERT_EQ(collapsing.state().size(), 2);
+    EXPECT_TRUE(std::isfinite(collapsing.state()[0].logWeight));
+    EXPECT_TRUE(std::isnan(collapsing.state()[1].logWeight));
+    AssertOverride::failures = 0;
+    auto const again = collapsing.update(positionFix());
+    ASSERT_FALSE(again);
+    EXPECT_EQ(again.error(), Emrys::WeightError::NonFinite);
+    EXPECT_EQ(AssertOverride::failures, 0);
+    collapsing.predict(1.0);
+    EXPECT_EQ(collapsing.state().size(), 2);
+
+    auto keeping = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
+    AssertOverride::failures = 0;
+    auto const kept = keeping.update(positionFix(), Emrys::reductions::keep());
+    EXPECT_EQ(AssertOverride::failures, 0);
+    ASSERT_TRUE(kept);
+    EXPECT_FALSE(kept->accepted);
+    EXPECT_FALSE(kept->components[0].accepted);
+    EXPECT_FALSE(kept->components[1].accepted);
+    ASSERT_EQ(keeping.state().size(), 2);
+    EXPECT_EQ(keeping.state()[0].logWeight, std::log(0.5));
+    EXPECT_EQ(keeping.state()[1].logWeight, std::log(0.5));
+    EXPECT_EQ(keeping.state()[0].component.mean(), Vector1{0.0});
+    EXPECT_TRUE(std::isnan(keeping.state()[1].component.mean()(0)));
+}
+
 // Two factors over the same block fail the product's partition, though their dimensions add up to
 // the space's.
 TEST(AssertOverride, ProductOfOverlappingFactorsFails)

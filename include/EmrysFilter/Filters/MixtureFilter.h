@@ -635,6 +635,14 @@ public:
      * observation's log-likelihood counts every branch. Components the recursion rejects are
      * dropped; if it rejects them all, the state is unchanged.
      *
+     * The components' parameters must be finite: a NaN in a component's mean gives its update a
+     * log-likelihood of NaN while its innovation covariance stays positive definite, so no error
+     * is returned for it. Under Collapse or Select that is an assertion, and a build without
+     * assertions accepts the update with a NaN weight on that component and a NaN log-likelihood,
+     * and the next update returns the WeightError of those weights; under Keep the posterior's
+     * weights cannot be normalized, so the measurement is rejected with the state as it was.
+     * Both return and terminate (tests/assert_override.cpp).
+     *
      * \returns each component's update before reduction, the observation's log-likelihood under
      * the mixture, and whether the measurement was accepted (see MixtureFilterUpdate), with the
      * components from the state's allocator; or the WeightError of prior weights that cannot be
