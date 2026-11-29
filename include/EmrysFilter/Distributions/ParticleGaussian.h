@@ -446,7 +446,7 @@ public:
     mostProbable() const
     {
         Eigen::Index best = 0;
-        logWeights().maxCoeff(&best);
+        static_cast<void>(internal::maxCoeffAndIndex(logWeights(), best));
         return best;
     }
 

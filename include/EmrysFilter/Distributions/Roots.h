@@ -157,7 +157,7 @@ fixColumnSigns(Matrix & root)
     for (Eigen::Index j = 0; j < root.cols(); ++j)
     {
         Eigen::Index largest = 0;
-        root.col(j).cwiseAbs().maxCoeff(&largest);
+        static_cast<void>(internal::maxCoeffAndIndex(root.col(j).cwiseAbs(), largest));
         if (root(largest, j) < typename Matrix::Scalar(0))
         {
             root.col(j) *= typename Matrix::Scalar(-1);

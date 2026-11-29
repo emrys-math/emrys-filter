@@ -496,7 +496,7 @@ updateHybridsGiven(
         likelihoods.logLikelihoodData[std::size_t(i)] = oneResult.logLikelihood();
         // The NIS of the most probable mode after the update, and of its most probable branch.
         Eigen::Index mode = 0;
-        hybrid.modes().logWeights().maxCoeff(&mode);
+        static_cast<void>(internal::maxCoeffAndIndex(hybrid.modes().logWeights(), mode));
         auto const & branches = oneResult.modes[std::size_t(mode)].branches;
         std::size_t best = 0;
         for (std::size_t k = 1; k < branches.size(); ++k)

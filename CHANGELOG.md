@@ -483,6 +483,10 @@ instead.
   the predicted probability by the largest, which left the other values nothing when that ratio was
   near `e^900`, so a smoothed distribution of 0.5 and 0.5 came out 1 and 0 and a transition
   posterior came out NaN. Each term is now formed as a logarithm.
+- The most probable value of a weighted distribution (`mostProbable()` of a grid or particle
+  distribution, the best sequence of `mostProbableSequence()`, and the heaviest particle of a
+  mixed update) is found by a scan that keeps its index in range for a NaN weight, where Eigen's
+  `maxCoeff(&index)` leaves the result undefined; the first of equal weights is still the one taken.
 - **Security:** `GaussianMixtureHistory::smooth()` to a latest mixture whose weights have no total,
   one with a NaN or `+inf` log-weight or with every weight zero, in a build with `NDEBUG` no longer
   reads the value of a `std::expected` that holds an error, which was undefined. Every component of

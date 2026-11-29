@@ -300,3 +300,45 @@ TEST(Math, FinitenessOfAnAutoDiffScalarIsItsValues)
     matrix(1, 1) = nan;
     EXPECT_FALSE(Emrys::allFinite(matrix));
 }
+
+// maxCoeffAndIndex() returns the first of equal largest entries, and an index in range for NaN
+// entries, where Eigen's maxCoeff(&index) is undefined.
+TEST(Math, MaxCoeffAndIndexReturnsTheFirstLargestEntryAndStaysInRange)
+{
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    Eigen::Index index = -1;
+
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{1.0, 3.0, 2.0}, index), 3.0);
+    EXPECT_EQ(index, 1);
+
+    // A tie goes to the lowest index.
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector4d{2.0, 5.0, 5.0, 5.0}, index), 5.0);
+    EXPECT_EQ(index, 1);
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector2d{4.0, 4.0}, index), 4.0);
+    EXPECT_EQ(index, 0);
+
+    // A single entry.
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Matrix<double, 1, 1>{7.0}, index), 7.0);
+    EXPECT_EQ(index, 0);
+
+    // A NaN after the first entry is passed over.
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{1.0, nan, 3.0}, index), 3.0);
+    EXPECT_EQ(index, 2);
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{1.0, 2.0, nan}, index), 2.0);
+    EXPECT_EQ(index, 1);
+
+    // A first entry that is NaN stays, and the index is in range.
+    EXPECT_TRUE(std::isnan(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{nan, 1.0, 2.0}, index)));
+    EXPECT_EQ(index, 0);
+
+    // Every entry NaN: the first, a NaN.
+    EXPECT_TRUE(std::isnan(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{nan, nan, nan}, index)));
+    EXPECT_EQ(index, 0);
+
+    // An expression, and negative infinity.
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{-inf, -inf, -inf}, index), -inf);
+    EXPECT_EQ(index, 0);
+    EXPECT_EQ(Emrys::internal::maxCoeffAndIndex(Eigen::Vector3d{1.0, -4.0, 3.0}.cwiseAbs(), index), 4.0);
+    EXPECT_EQ(index, 1);
+}

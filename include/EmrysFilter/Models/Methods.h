@@ -620,7 +620,7 @@ struct GaussHermite
             weights(k) = weight;
         }
         Eigen::Index reference = 0;
-        weights.maxCoeff(&reference);
+        static_cast<void>(internal::maxCoeffAndIndex(weights, reference));
         return reference;
     }
 };

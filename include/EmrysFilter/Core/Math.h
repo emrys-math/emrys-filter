@@ -409,6 +409,30 @@ allFinite(Eigen::DenseBase<Derived> const & x)
 namespace internal
 {
 
+/** \returns the largest entry of the nonempty vector \a vector, and sets \a index to the first entry
+ * that holds it. The scan starts at the first entry and takes another only when it is greater, so the
+ * index stays in range whatever the entries are, which <tt>maxCoeff(&index)</tt> leaves undefined
+ * for a NaN. A NaN entry is never greater than anything, so it is never taken, and a first entry
+ * that is NaN is never replaced: a vector of NaNs returns the first, at index 0.
+ */
+template <typename Vector>
+[[nodiscard]] auto
+maxCoeffAndIndex(Vector const & vector, Eigen::Index & index)
+{
+    EMRYS_FILTER_ASSERT(vector.size() > 0 && "there is no largest entry of an empty vector");
+    auto best = vector(0);
+    index = 0;
+    for (Eigen::Index j = 1; j < vector.size(); ++j)
+    {
+        if (vector(j) > best)
+        {
+            best = vector(j);
+            index = j;
+        }
+    }
+    return best;
+}
+
 /** \returns the count \a count, such as a dimension or a number of particles, as a \a Scalar.
  *
  * In place of <tt>Scalar(count)</tt>, which for an \c AutoDiffScalar converts the integer to

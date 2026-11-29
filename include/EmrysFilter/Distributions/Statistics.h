@@ -13,6 +13,7 @@
 
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Spaces/Space.h>
 
@@ -298,7 +299,8 @@ weightedMomentsIn(
                 count,
                 [&](Eigen::Index begin, Eigen::Index length) {
                     Eigen::Index index = 0;
-                    Scalar const logWeight = logWeights.derived().segment(begin, length).maxCoeff(&index);
+                    Scalar const logWeight =
+                        internal::maxCoeffAndIndex(logWeights.derived().segment(begin, length), index);
                     return Heaviest{logWeight, begin + index};
                 },
                 [](Heaviest const & a, Heaviest const & b) {

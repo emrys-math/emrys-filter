@@ -470,7 +470,7 @@ mostProbableSequence(
     };
     result.values.resize(steps + 1);
     Eigen::Index value = 0;
-    result.logProbability = delta.maxCoeff(&value);
+    result.logProbability = internal::maxCoeffAndIndex(delta, value);
     result.values[steps] = value;
     for (std::size_t s = steps; s > 0; --s)
     {
