@@ -25,7 +25,6 @@ using Emrys::ChainError;
 using Emrys::DiscreteProduct;
 using Emrys::DiscreteSpace;
 using Emrys::Finite;
-using Emrys::Linear;
 using Emrys::MarkovChain;
 using Emrys::Named;
 using Emrys::TagPath;

@@ -19,7 +19,6 @@ using Emrys::affineIn;
 using Emrys::Composite;
 using Emrys::ConstantVelocity;
 using Emrys::EmissionTable;
-using Emrys::Finite;
 using Emrys::GaussianError;
 using Emrys::GaussianParams;
 using Emrys::Linear;

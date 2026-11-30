@@ -243,7 +243,7 @@ struct UnboundedProblem
 
     Map space = Map{Position{}, Landmarks{Landmark{}, 3}};
 
-    GaussianParams<Map>
+    [[nodiscard]] GaussianParams<Map>
     prior() const
     {
         Eigen::VectorXd mean = Eigen::VectorXd::Zero(8);

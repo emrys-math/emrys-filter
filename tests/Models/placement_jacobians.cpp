@@ -33,7 +33,6 @@ using Emrys::on;
 using Emrys::onEach;
 using Emrys::outputSpace;
 using Emrys::path;
-using Emrys::processModel;
 using Emrys::reads;
 using Emrys::Repeated;
 using Emrys::ScalarOf;

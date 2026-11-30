@@ -15,8 +15,10 @@
 #include <Eigen/LU>
 #include <unsupported/Eigen/AutoDiff>
 
+#include <algorithm>
+#include <bit>
 #include <complex>
-#include <cstring>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 
@@ -106,6 +108,12 @@ TEST(Cholesky, UsesOnlyTheLowerTriangle)
     ASSERT_TRUE(whole.isPositiveDefinite());
     Matrix const expected = whole.lower();
     Transposed const expectedSolution = whole.transposedSolve<Transposed>(b);
+    auto const bits = [](double x) {
+        return std::bit_cast<std::uint64_t>(x);
+    };
+    auto const sameBits = [&](auto const & x, auto const & y) {
+        return std::ranges::equal(x.reshaped(), y.reshaped(), {}, bits, bits);
+    };
 
     for (double const above : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max(), 3.0})
     {
@@ -116,12 +124,10 @@ TEST(Cholesky, UsesOnlyTheLowerTriangle)
 
         ASSERT_TRUE(cholesky.isPositiveDefinite()) << "with " << above << " above the diagonal";
         Matrix const factor = cholesky.lower();
-        EXPECT_EQ(std::memcmp(factor.data(), expected.data(), sizeof(double) * 36), 0)
-            << "with " << above << " above the diagonal";
+        EXPECT_TRUE(sameBits(factor, expected)) << "with " << above << " above the diagonal";
         EXPECT_EQ(cholesky.logDeterminant(), whole.logDeterminant()) << "with " << above << " above the diagonal";
         Transposed const solution = cholesky.transposedSolve<Transposed>(b);
-        EXPECT_EQ(std::memcmp(solution.data(), expectedSolution.data(), sizeof(double) * 18), 0)
-            << "with " << above << " above the diagonal";
+        EXPECT_TRUE(sameBits(solution, expectedSolution)) << "with " << above << " above the diagonal";
     }
 }
 

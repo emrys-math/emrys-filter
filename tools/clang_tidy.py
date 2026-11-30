@@ -7,8 +7,9 @@ the build directory, which the static analyzer makes when a path that starts in 
 Eigen's, is left out, and so are
 the negative compile tests' files, which without a case compile only what their cases share. The
 build needs only to be configured: its compile_commands.json is read, and the module map arguments
-that CMake adds, which name files the build writes, are dropped. Prints each finding and a count by
-check; exit status 1 when there is one. With --shard K/N, only every Nth unit from the Kth of
+that CMake adds, which name files the build writes, are dropped. Prints each finding, with the
+notes clang-tidy gives for it, such as the path the static analyzer took or the fields it found
+uninitialized, and a count by check; exit status 1 when there is one. With --shard K/N, only every Nth unit from the Kth of
 those analyzed, in the order of their paths, so that N runs together analyze each unit once.
 
     python tools/clang_tidy.py build/clang
@@ -30,6 +31,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANALYZED = ('tests/', 'examples/', 'benchmarks/')
 MODULE_MAP = re.compile(r'\s@\S+\.modmap')
 DIAGNOSTIC = re.compile(r'^(.+?):(\d+):(\d+): (warning|error): (.*) \[([\w.,-]+)\]$')
+NOTE = re.compile(r'^(.+?):(\d+):(\d+): note: (.*)$')
+NOTES_SHOWN = 20
 
 
 def relative(path):
@@ -104,21 +107,34 @@ def main():
         for count, (path, result, seconds) in enumerate(pool.map(analyze, kept), 1):
             print(f'[{count}/{len(kept)}] {path} ({seconds:.0f} s)', flush=True)
             reported = False
+            notes = None
             for line in result.stdout.splitlines():
                 match = DIAGNOSTIC.match(line)
                 if not match:
+                    note = NOTE.match(line)
+                    if note and notes is not None and note.group(4) != message:
+                        noted = relative(note.group(1)) or pathlib.Path(note.group(1)).name
+                        notes.append(f'{noted}:{note.group(2)}:{note.group(3)}: {note.group(4)}')
                     continue
                 reported = True
+                notes = None
+                message = match.group(5)
                 where = relative(match.group(1))
                 if where is None or (fetched is not None and where.startswith(fetched)):
                     continue
                 key = (where, int(match.group(2)), int(match.group(3)), match.group(6))
-                findings.setdefault(key, match.group(5))
+                if key not in findings:
+                    notes = []
+                    findings[key] = (match.group(5), notes)
             if result.returncode != 0 and not reported:
                 failed.append((path, (result.stderr.strip() or 'no output').splitlines()[-3:]))
 
-    for (where, line, column, check), message in sorted(findings.items()):
+    for (where, line, column, check), (message, notes) in sorted(findings.items()):
         print(f'{where}:{line}:{column}: {message} [{check}]')
+        for note in notes[:NOTES_SHOWN]:
+            print(f'    note: {note}')
+        if len(notes) > NOTES_SHOWN:
+            print(f'    ... and {len(notes) - NOTES_SHOWN} more notes')
     for path, tail in failed:
         print(f'{path}: clang-tidy failed: {" / ".join(tail)}')
     counts = collections.Counter(check for *_, check in findings)

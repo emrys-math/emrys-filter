@@ -149,15 +149,19 @@ expectConsiderPosterior(
 TEST(Consider, IsAnArgumentOfObserve)
 {
     auto const model = makeRangeModel(rangeNoise);
-    auto const full = observe(methods::linearized(), model, Vector1{5.1});
-    auto const considered = observe(methods::linearized(), model, Vector1{5.1}, consider(path<Bias>));
-    auto const both =
-        observe(methods::linearized(), model, Vector1{5.1}, updates::joseph(), consider(path<Bias>, Drift{}));
-    static_assert(std::is_same_v<decltype(full)::ConsiderType, Emrys::Consider<>>);
-    static_assert(std::is_same_v<decltype(considered)::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>>>);
-    static_assert(
-        std::is_same_v<decltype(both)::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>, Emrys::TagPath<Drift>>>
-    );
+    using Full = std::remove_cvref_t<decltype(observe(methods::linearized(), model, Vector1{5.1}))>;
+    using Considered =
+        std::remove_cvref_t<decltype(observe(methods::linearized(), model, Vector1{5.1}, consider(path<Bias>)))>;
+    using Both = std::remove_cvref_t<decltype(observe(
+        methods::linearized(),
+        model,
+        Vector1{5.1},
+        updates::joseph(),
+        consider(path<Bias>, Drift{})
+    ))>;
+    static_assert(std::is_same_v<Full::ConsiderType, Emrys::Consider<>>);
+    static_assert(std::is_same_v<Considered::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>>>);
+    static_assert(std::is_same_v<Both::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>, Emrys::TagPath<Drift>>>);
     static_assert(std::is_same_v<decltype(both)::FormType, updates::Joseph>);
     static_assert(!Emrys::internal::hasConsider<decltype(full)>);
     static_assert(Emrys::internal::hasConsider<decltype(considered)>);

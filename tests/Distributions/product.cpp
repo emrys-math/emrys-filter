@@ -413,8 +413,8 @@ TEST(Product, MarginalOfWholeFactorsIsTheirProduct)
 TEST(Product, ConditionalOnAWholeFactorDropsIt)
 {
     auto const prior = makeVehiclePrior();
-    auto const rest = prior.conditional<Speed>(Eigen::Matrix<double, 1, 1>{3.0});
-    static_assert(std::is_same_v<decltype(rest), Product<Pose, double, GaussianParams<Place>, Uniform<Heading>> const>);
+    using Rest = std::remove_cvref_t<decltype(prior.conditional<Speed>(Eigen::Matrix<double, 1, 1>{3.0}))>;
+    static_assert(std::is_same_v<Rest, Product<Pose, double, GaussianParams<Place>, Uniform<Heading>>>);
     auto const heading = prior.conditional<TagPath<Pose, Place>>(Eigen::Vector2d{1.0, 2.0});
     static_assert(std::is_same_v<
                   std::remove_const_t<decltype(heading)>,

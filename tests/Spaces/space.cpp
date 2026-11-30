@@ -999,8 +999,8 @@ TEST(SpaceConcept, UserWrittenSpaceWorksInADistribution)
         1e-12
     );
 
-    auto const bearing = g.marginal<Bearing>().copy();
-    static_assert(std::is_same_v<decltype(bearing)::SpaceType, Bearing>);
+    using BearingMarginal = std::remove_cvref_t<decltype(g.marginal<Bearing>().copy())>;
+    static_assert(std::is_same_v<BearingMarginal::SpaceType, Bearing>);
 
     // A conditional that leaves only the user's space returns it, normalizing as it does.
     auto given = g.conditional<Plane>(Eigen::Vector2d{0.0, 0.0});

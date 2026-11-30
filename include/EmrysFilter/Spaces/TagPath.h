@@ -605,8 +605,8 @@ struct HeldOf<X>
 template <typename X, typename Path, typename Selection = NoSelection>
 struct OnPath
 {
-    X value;              ///< the factor or matrix placed
-    Selection selection;  ///< the repetitions it is placed on
+    X value;                ///< the factor or matrix placed
+    Selection selection{};  ///< the repetitions it is placed on
 };
 
 /** \a value placed on the block that the path \a Path names, in a space not yet known (see on()). */
@@ -622,8 +622,8 @@ struct OnPath<X, Path, NoSelection>
 template <typename X, typename Path, typename Selection = NoSelection>
 struct OnEach
 {
-    X value;              ///< the factor or matrix of one repetition
-    Selection selection;  ///< the repetitions it is placed on
+    X value;                ///< the factor or matrix of one repetition
+    Selection selection{};  ///< the repetitions it is placed on
 };
 
 /** \a value placed on every repetition of the repeated block that the path \a Path names, or of

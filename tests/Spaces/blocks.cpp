@@ -309,8 +309,8 @@ TEST(Blocks, RepeatedBlockInsideATag)
     auto const fromType = idx<Campaign, TagPath<Theater, Fleet>>(1);
     EXPECT_EQ(fromType.first(), 5);
     EXPECT_EQ(fromType.size(), 3);
-    auto const vehicle = Emrys::internal::pathElementSubspace<TagPath<Theater, Fleet>>(campaign);
-    static_assert(std::is_same_v<decltype(vehicle), Vehicle const>);
+    using Element = decltype(Emrys::internal::pathElementSubspace<TagPath<Theater, Fleet>>(campaign));
+    static_assert(std::is_same_v<std::remove_cvref_t<Element>, Vehicle>);
     auto const run = idx<TagPath<Theater, Fleet>>(campaign, Eigen::seqN(1, 2));
     EXPECT_EQ(run.first(), 5);
     EXPECT_EQ(run.size(), 6);

@@ -652,11 +652,11 @@ TEST(ParticleSetDeathTest, ChangeSetInsideCallback)
 // Reading a KernelDensity of a set that was moved from dies.
 TEST(ParticleSetDeathTest, ReadAfterMove)
 {
-    auto set = makeWeighted({1.0, 2.0});
-    auto const kde = set.toDensity(Eigen::Matrix2d::Identity());
     // clang-tidy, which defines __clang_analyzer__, would report the read after the move that the
     // test makes on purpose, at the read's line in the header.
 #    ifndef __clang_analyzer__
+    auto set = makeWeighted({1.0, 2.0});
+    auto const kde = set.toDensity(Eigen::Matrix2d::Identity());
     EXPECT_DEATH(
         {
             auto stolen = std::move(set);

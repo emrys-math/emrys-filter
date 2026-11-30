@@ -226,9 +226,9 @@ TEST(SelectedWrites, ItemsNamesAndSelections)
     static_assert(std::is_same_v<decltype(several)::OutputSpace, Composite<Fleet, First>>);
     EXPECT_EQ(several.selection<0>(), (Eigen::Matrix<Eigen::Index, 2, 1>{2, 0}));
     EXPECT_EQ(several.selection<1>(), 1);
-    auto const renamed = writes(on<Vehicle>(path<Second>));
-    static_assert(std::is_same_v<decltype(renamed)::OutputSpace, Composite<Vehicle>>);
-    static_assert(!decltype(renamed)::Selected && decltype(several)::Selected);
+    using Renamed = std::remove_cvref_t<decltype(writes(on<Vehicle>(path<Second>)))>;
+    static_assert(std::is_same_v<Renamed::OutputSpace, Composite<Vehicle>>);
+    static_assert(!Renamed::Selected && decltype(several)::Selected);
 }
 
 // One part writes the vehicle at repetition 1 and another the list of the rest: the composition
