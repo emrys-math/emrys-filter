@@ -14,7 +14,7 @@ cmake --install <build directory> --prefix <prefix>
 which installs the headers and the CMake package, and, when it fetched Eigen, Eigen's headers and package beside them. Then find it, and link the target `EmrysFilter::EmrysFilter`:
 
 ```cmake
-find_package(EmrysFilter 0.1 CONFIG REQUIRED)
+find_package(EmrysFilter 0.2 CONFIG REQUIRED)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
 
@@ -24,8 +24,8 @@ configuring with `-DCMAKE_PREFIX_PATH=<prefix>` unless the prefix is one CMake s
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG v0.1.0
-  FIND_PACKAGE_ARGS 0.1 CONFIG)
+  GIT_TAG v0.2.0
+  FIND_PACKAGE_ARGS 0.2 CONFIG)
 FetchContent_MakeAvailable(EmrysFilter)
 ```
 

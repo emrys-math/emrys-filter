@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 type: software
 title: EmrysFilter
-version: 0.1.0
-date-released: 2026-11-13
+version: 0.2.0
+date-released: 2026-11-30
 abstract: >-
   A header-only C++23 library for sequential Bayesian estimation, built on Eigen. It implements
   the Kalman filter with its square-root and information forms, the Gaussian mixture,

@@ -1,6 +1,6 @@
 # EmrysFilter
 
-[![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml?query=branch%3Adev+event%3Apush) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424)
+[![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml?query=branch%3Adev+event%3Apush) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17308/badge)](https://www.bestpractices.dev/projects/17308)
 
 **State estimation in C++23 on Eigen 5. One design from the Kalman filter to the Rao-Blackwellized particle filter, on vectors, angles, quaternions, and discrete modes. Header-only, allocation-free on bounded states, parallel by policy, and every algorithm cited to the paper it implements.**
 
@@ -120,7 +120,7 @@ A C++23 compiler and Eigen 5.0. Eigen 5 is required, not the 3.4 that Linux dist
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG        v0.1.0)
+  GIT_TAG        v0.2.0)
 FetchContent_MakeAvailable(EmrysFilter)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
@@ -151,7 +151,7 @@ A manif group can be wrapped as a `Space` and estimated with any filter here.
 
 ## Status, contributing, and citing
 
-The library is at 0.1.0. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
+The library is at 0.2.0. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
 
 To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 

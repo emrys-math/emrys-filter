@@ -10,15 +10,15 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-# An EmrysFilter 0.1 installed where find_package looks, or under CMAKE_PREFIX_PATH, comes first;
+# An EmrysFilter 0.2 installed where find_package looks, or under CMAKE_PREFIX_PATH, comes first;
 # without one, the library is fetched. To build against a local checkout instead, configure with
 # -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -DFETCHCONTENT_SOURCE_DIR_EMRYSFILTER=<checkout>.
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG v0.1.0
+  GIT_TAG v0.2.0
   GIT_SHALLOW TRUE
-  FIND_PACKAGE_ARGS 0.1 CONFIG
+  FIND_PACKAGE_ARGS 0.2 CONFIG
 )
 FetchContent_MakeAvailable(EmrysFilter)
 

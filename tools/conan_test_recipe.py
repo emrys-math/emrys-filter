@@ -3,7 +3,7 @@
 The recipe downloads the release tag's archive, and the tag does not exist until the launch. The
 copy's source() takes the files git tracks in this checkout instead, with their working-tree
 contents; everything else in the recipe is unchanged. Usage: conan_test_recipe.py <output
-directory>, then `conan create <output directory>/all --version 0.1.0`.
+directory>, then `conan create <output directory>/all --version 0.2.0`.
 """
 import pathlib
 import re

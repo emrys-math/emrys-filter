@@ -496,7 +496,7 @@ jobs:
         run: |
           python3 tools/conan_test_recipe.py "$RUNNER_TEMP/recipe"
           conan profile detect --force
-          conan create "$RUNNER_TEMP/recipe/all" --version 0.1.0 \
+          conan create "$RUNNER_TEMP/recipe/all" --version 0.2.0 \
             -pr:h "$RUNNER_TEMP/profile" -pr:b "$RUNNER_TEMP/profile" --build=missing
 
   layers:

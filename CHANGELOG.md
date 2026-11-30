@@ -4,6 +4,8 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Changed
 
 - An update of `ParticleFilter`, `RbParticleFilter`, `RbPointMassFilter`, and `PointMassFilter` whose log-likelihood is NaN or +infinity at some particle or cell returns `WeightError::NonFinite` with the state unchanged, as `HiddenMarkovFilter::update()` does. The particle filters accepted such an update and left NaN weights that a later `logTotalWeight()` took as normalized, and the point-mass filters rejected it with a log-likelihood that was not finite. Check for the error where you tested `accepted` and `logLikelihood()` for these cases. `ParticleGaussianParams::reweight()` and `GridGaussianParams::reweight()` return the evidence and `false` for it, as before, and no longer assert that it is not NaN.
@@ -142,5 +144,6 @@ The first release: a header-only C++23 library on Eigen 5.0 for sequential Bayes
 - [docs/usage.md](docs/usage.md), "What is not built yet", lists what is missing.
 - The design reviews in [docs/guide/](docs/guide/) hold open questions whose answers may break code in a later 0.x release, among them the hidden Markov filter's argument order and emissions, the particle and Rao-Blackwellized filters, and the smoothers' value sequences.
 
-[Unreleased]: https://github.com/emrys-math/emrys-filter/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/emrys-math/emrys-filter/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/emrys-math/emrys-filter/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/emrys-math/emrys-filter/releases/tag/v0.1.0
