@@ -344,6 +344,9 @@ choosesEachAxisOnce()
 template <typename Space, typename P, typename One, typename Value, typename Selection = NoSelection>
 struct GivenComponent
 {
+    // NOLINTBEGIN(clang-analyzer-optin.cplusplus.UninitializedObject): the analyzer reports every
+    // field of pinned uninitialized, its reference members among them, which no constructor can
+    // leave unbound: it loses what PinnedMeasurement's constructor sets.
     /** \a one, resolved against \a whole, the state space, with the block named by \a P, or the
      * repetitions \a selected selects, given as \a given.
      */
@@ -354,6 +357,7 @@ struct GivenComponent
         , pinned{space, measurement, selection}
         , value{given}
     {}
+    // NOLINTEND(clang-analyzer-optin.cplusplus.UninitializedObject)
 
     /** Not copyable: \a pinned refers to this object's own measurement, space, and selection, and the filter passes
      * the component by reference.

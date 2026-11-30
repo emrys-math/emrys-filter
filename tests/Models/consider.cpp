@@ -162,9 +162,9 @@ TEST(Consider, IsAnArgumentOfObserve)
     static_assert(std::is_same_v<Full::ConsiderType, Emrys::Consider<>>);
     static_assert(std::is_same_v<Considered::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>>>);
     static_assert(std::is_same_v<Both::ConsiderType, Emrys::Consider<Emrys::TagPath<Bias>, Emrys::TagPath<Drift>>>);
-    static_assert(std::is_same_v<decltype(both)::FormType, updates::Joseph>);
-    static_assert(!Emrys::internal::hasConsider<decltype(full)>);
-    static_assert(Emrys::internal::hasConsider<decltype(considered)>);
+    static_assert(std::is_same_v<Both::FormType, updates::Joseph>);
+    static_assert(!Emrys::internal::hasConsider<Full>);
+    static_assert(Emrys::internal::hasConsider<Considered>);
 }
 
 // Under each method and each covariance update form, considering the bias the model reads keeps the
