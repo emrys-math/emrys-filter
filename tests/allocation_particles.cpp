@@ -33,7 +33,6 @@
 #include <cstddef>
 #include <functional>
 #include <memory_resource>
-#include <new>
 #include <optional>
 #include <random>
 #include <span>
@@ -289,9 +288,12 @@ private:
     void
     do_deallocate(void * p, std::size_t bytes, std::size_t alignment) override
     {
+        // With no room to keep it, the block goes back upstream, and the next request of its class
+        // asks upstream again, which the test counts.
         if (m_count == m_free.size())
         {
-            throw std::bad_alloc{};
+            m_upstream->deallocate(p, sizeClass(bytes), alignment);
+            return;
         }
         m_free[m_count++] = Block{p, sizeClass(bytes), alignment};
     }
