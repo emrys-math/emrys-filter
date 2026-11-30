@@ -14,7 +14,7 @@ Header-only C++23 state estimation library on Eigen 5.0, by Emrys Applied Mathem
 - `roadmap.md` is the handoff between sessions, and changes in the commit with the code: a finished item is deleted, a finished step becomes a row of its Done table, and a paused step keeps only what the next session needs to continue. History goes in the commit message.
 - Design reviews of each area live in `docs/guide/`. [docs/guide/README.md](docs/guide/README.md) lists them, their scope, and how to write one. An open design question goes in the review for its area, as a numbered question.
 - `dev` is the public branch, and its history is never rewritten: no rebase, amend, or force-push of a commit already on it. `next` reaches `dev` by fast-forward only, and a mistake on `dev` is fixed by a new commit. Only the user decides to rewrite `dev`.
-- `main` points at the latest release, and moves from release to release by fast-forward along `dev`, never by its own commits. It points now at `8321b87`, the commit after the 0.1.0 tag, which adds the DOI that Zenodo minted for 0.1.0.
+- `main` points at the latest release, and moves from release to release by fast-forward along `dev`, never by its own commits. It points now at `791e000`, the commit the 0.2.0 tag names.
 
 ## Build and test
 

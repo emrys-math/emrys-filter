@@ -6,7 +6,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO emrys-math/emrys-filter
     REF "v${VERSION}"
-    SHA512 0
+    SHA512 5030340192d8d88318905c7a7558ef8afef794c46d831a7304f382f5bd814ecabd9314d2819d5d91e4ba5e4bc3a3e42208b15b6a3d11e33ed63e3c2c31f66229
     HEAD_REF main
 )
 
