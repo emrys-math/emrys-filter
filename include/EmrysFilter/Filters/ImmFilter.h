@@ -357,6 +357,7 @@ struct GivenComponent
         , pinned{space, measurement, selection}
         , value{given}
     {}
+
     // NOLINTEND(clang-analyzer-optin.cplusplus.UninitializedObject)
 
     /** Not copyable: \a pinned refers to this object's own measurement, space, and selection, and the filter passes
