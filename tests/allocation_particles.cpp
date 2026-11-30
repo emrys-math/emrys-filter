@@ -26,11 +26,17 @@
 #include "allocation.h"
 #include "user_policies.h"
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <memory_resource>
+#include <new>
 #include <optional>
 #include <random>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -223,6 +229,84 @@ TEST(Allocation, ParticleFilterSetStateFollowsTheAllocator)
 namespace
 {
 
+// A memory resource that keeps each block given back and hands it out again for a request of its
+// size class, a power of two, as a pool does, and asks \a upstream only when it holds none of that
+// class. Unlike the standard library's pools, it reuses every block whatever the library: Apple's
+// libc++ sent two blocks a step upstream from an unsynchronized_pool_resource that libstdc++,
+// LLVM's libc++, and Microsoft's library reused.
+class ReusingResource : public std::pmr::memory_resource
+{
+public:
+
+    explicit ReusingResource(std::pmr::memory_resource * upstream)
+        : m_upstream{upstream}
+    {}
+
+    ReusingResource(ReusingResource const &) = delete;
+    ReusingResource &
+    operator=(ReusingResource const &) = delete;
+
+    ~ReusingResource() override
+    {
+        for (Block const & block : std::span{m_free.data(), m_count})
+        {
+            m_upstream->deallocate(block.p, block.bytes, block.alignment);
+        }
+    }
+
+private:
+
+    struct Block
+    {
+        void * p = nullptr;
+        std::size_t bytes = 0;
+        std::size_t alignment = 0;
+    };
+
+    static std::size_t
+    sizeClass(std::size_t bytes)
+    {
+        return std::bit_ceil(std::max<std::size_t>(bytes, 64));
+    }
+
+    void *
+    do_allocate(std::size_t bytes, std::size_t alignment) override
+    {
+        std::size_t const size = sizeClass(bytes);
+        auto const free = std::span{m_free.data(), m_count};
+        auto const found = std::ranges::find_if(free, [&](Block const & block) {
+            return block.bytes == size && block.alignment == alignment;
+        });
+        if (found == free.end())
+        {
+            return m_upstream->allocate(size, alignment);
+        }
+        void * const p = found->p;
+        *found = m_free[--m_count];
+        return p;
+    }
+
+    void
+    do_deallocate(void * p, std::size_t bytes, std::size_t alignment) override
+    {
+        if (m_count == m_free.size())
+        {
+            throw std::bad_alloc{};
+        }
+        m_free[m_count++] = Block{p, sizeClass(bytes), alignment};
+    }
+
+    [[nodiscard]] bool
+    do_is_equal(std::pmr::memory_resource const & other) const noexcept override
+    {
+        return this == &other;
+    }
+
+    std::pmr::memory_resource * m_upstream;
+    std::array<Block, 64> m_free{};
+    std::size_t m_count = 0;
+};
+
 // A policy of the user's own that brings its memory: it visits the indices in reverse on the
 // calling thread, and its get_allocator() hands out pmr memory, which the library's primitives
 // take their scratch from under it [execution-policies].
@@ -247,15 +331,8 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyStaysOffTheHeap)
 {
     constexpr Eigen::Index count = 3 * Emrys::internal::chunkSize + 5;
     auto resource = CountingResource{arenaBytes};
-    // The pool takes a chunk of several blocks from upstream at once, however max_blocks_per_chunk
-    // is set: for moments()'s deviations, four doubles per particle, libstdc++ and libc++ each take
-    // about 2 MiB, past arenaBytes.
-    auto scratch = CountingResource{16 * arenaBytes};
-    // Pools well past the biggest scratch, a few doubles per particle, so that the pool reuses
-    // every block whatever the standard library's default largest block. libc++ pools blocks below
-    // the largest only loosely: at 64 KiB it sent a 24 KiB scratch upstream every step.
-    auto const options = std::pmr::pool_options{.max_blocks_per_chunk = 0, .largest_required_pool_block = 1 << 20};
-    auto pool = std::pmr::unsynchronized_pool_resource{options, &scratch};
+    auto scratch = CountingResource{arenaBytes};
+    auto pool = ReusingResource{&scratch};
     auto const policy = PolicyWithMemory{{}, &pool};
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
