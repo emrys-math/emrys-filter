@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using Emrys::additiveNoise;
@@ -148,13 +149,14 @@ expectConsiderPosterior(
 // considers none is the full update.
 TEST(Consider, IsAnArgumentOfObserve)
 {
-    auto const model = makeRangeModel(rangeNoise);
-    using Full = std::remove_cvref_t<decltype(observe(methods::linearized(), model, Vector1{5.1}))>;
-    using Considered =
-        std::remove_cvref_t<decltype(observe(methods::linearized(), model, Vector1{5.1}, consider(path<Bias>)))>;
+    using Model = decltype(makeRangeModel(rangeNoise));
+    using Full =
+        std::remove_cvref_t<decltype(observe(methods::linearized(), std::declval<Model const &>(), Vector1{5.1}))>;
+    using Considered = std::remove_cvref_t<
+        decltype(observe(methods::linearized(), std::declval<Model const &>(), Vector1{5.1}, consider(path<Bias>)))>;
     using Both = std::remove_cvref_t<decltype(observe(
         methods::linearized(),
-        model,
+        std::declval<Model const &>(),
         Vector1{5.1},
         updates::joseph(),
         consider(path<Bias>, Drift{})
