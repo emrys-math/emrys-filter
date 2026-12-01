@@ -1,6 +1,6 @@
 # Header map
 
-The headers live in `include/EmrysFilter/` in six layers. A header includes only its own layer and the ones before it, and CI checks that.
+The headers live in `include/EmrysFilter/` in layers. A header includes only its own layer and the ones before it, and CI checks that.
 
 | Layer | Holds | Headers |
 |---|---|---|

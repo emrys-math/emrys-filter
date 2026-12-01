@@ -1,6 +1,6 @@
 # Choosing a filter
 
-"Which filter?" in [usage.md](usage.md) asks six questions and gives each one's default answer. This page is the reasoning behind the other answers. Read the section for a question whose default doesn't hold, and "Choosing a representation" at the end when the posterior can't be one Gaussian. The questions are independent of one another: how nonlinear the process model is and how nonlinear each measurement is are separate questions with the same ladder of answers, and the library keeps them separate, since the prediction method is the filter's and each measurement names its own. How far the posterior is from one Gaussian decides what represents the state. How the noise is distributed, whether the motion changes regime, and whether the arithmetic can be trusted are three more.
+"Which filter?" in [usage.md](usage.md) asks its questions and gives each one's default answer. This page is the reasoning behind the other answers. Read the section for a question whose default doesn't hold, and "Choosing a representation" at the end when the posterior can't be one Gaussian. The questions are independent of one another: how nonlinear the process model is and how nonlinear each measurement is are separate questions with the same ladder of answers, and the library keeps them separate, since the prediction method is the filter's and each measurement names its own. How far the posterior is from one Gaussian decides what represents the state. How the noise is distributed, whether the motion changes regime, and whether the arithmetic can be trusted are three more.
 
 Every filter of the Kalman family replaces the output of a nonlinear function by a Gaussian with an approximation of its moments, which describes it only while the function is nearly affine across the distribution's spread. Each step down the ladder below either approximates the moments better or stops forcing one Gaussian.
 
@@ -66,7 +66,7 @@ A model's uncertain parameter, such as a sensor's bias or scale factor, can be h
 
 - **Estimate it**, as a block of the state with its calibration uncertainty as its prior, when the measurements observe it and the model of how it changes is right. This is the default.
 - **Consider it**, with `Emrys::consider()` in the measurements that should not move it, when it is observed so weakly, or modeled so roughly, that estimating it would let it absorb other errors, or when its value must stay the calibrated one. The filter stays consistent: its covariance carries the parameter's effect, so it is larger than the estimating filter's.
-- **Leave it out** only when its effect is small against the noise. Otherwise the filter is overconfident: in [consider_bias.cpp](../examples/consider_bias.cpp), leaving out a gyroscope's bias gives an average NEES about 60 times the consistent one.
+- **Leave it out** only when its effect is small against the noise. Otherwise the filter is overconfident: in [consider_bias.cpp](../examples/consider_bias.cpp), leaving out a gyroscope's bias gives an average NEES many times the consistent one, which the program prints.
 
 ## After the run
 

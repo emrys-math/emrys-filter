@@ -20,7 +20,7 @@ Report privately:
 - A call that never returns, or that allocates more than the sizes the program chose, because of such a value.
 - Undefined behavior, including a data race under an execution policy, that a call meeting every documented precondition reaches.
 - A crash on an input for which the documentation promises a `std::expected` error.
-- A build or install that fetches, runs, or writes something other than what it declares: the CMake build, which fetches Eigen 5.0.1 checked against its SHA-256 when it finds no Eigen; the vcpkg port in `packaging/vcpkg/`; and the Conan recipe in `packaging/conan/`.
+- A build or install that fetches, runs, or writes something other than what it declares: the CMake build, which fetches the Eigen release the top-level CMakeLists.txt names, checked against its SHA-256, when it finds no Eigen; the vcpkg port in `packaging/vcpkg/`; and the Conan recipe in `packaging/conan/`.
 - Text in an agent skill under `skills/`, installed by `emrys_filter_add_skills_target`, that would lead a user's coding agent to run a command, fetch content, or send data for any purpose other than building and checking the user's estimator. A coding agent with shell access follows a skill as instructions, so the skills are held to the same standard as the code.
 
 Report as a public issue, with the bug report form:
@@ -32,6 +32,6 @@ Not in scope:
 
 - Defects in Eigen, the compiler, or the standard library; report them to their projects.
 - Behavior of code the program supplies to the library: its models, sensors, policies, and allocators.
-- Code that runs only in the library's own development: the tests, `benchmarks/`, `tools/`, and the CI workflows, which run only when a maintainer dispatches them.
+- Code that runs only in the library's own development: the tests, `benchmarks/`, `tools/`, and the CI workflows in `.github/workflows/`.
 - Predictable random draws. The library draws from the generator the program passes in, through the standard distributions, and nothing it computes is secret; its sampling is not for making anything that must be.
 - Timing differences. The library makes no constant-time claim.

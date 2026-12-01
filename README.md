@@ -80,7 +80,7 @@ auto const updated = filter.update(observe(methods::linearized(), radar, z));
 
 ## How it fits together
 
-Four layers, each built on the ones before it.
+The layers a user works with, each built on the ones before it:
 
 - **Spaces** say what a state is made of: a `Composite` of named blocks, each a vector, an angle, a unit quaternion, a repeated block such as a growing map, or a discrete mode.
 - **Distributions** put probability on a space: the Gaussian in four forms, mixtures, particle sets, grids, categoricals, and hybrids of a discrete mode and a continuous state.
@@ -91,7 +91,7 @@ Four layers, each built on the ones before it.
 
 - **One design, every representation.** A filter's state is any distribution over any space, so the estimators are combinations, not special cases: a mixture of IMM filters, a particle filter whose particles each carry a Gaussian, a grid of Kalman filters. Marginals, conditionals, smoothing, and printing are written once and work on all of them.
 - **States on manifolds.** A space knows how to add a difference to a value and how to subtract two values, so a residual across an angle wraps, and a quaternion's covariance is three by three. Code names a block (`marginal<Position>()`) and never indexes it.
-- **Efficient and embedded-friendly.** Nothing sized by a bounded space allocates, and the tests build with `EIGEN_RUNTIME_NO_MALLOC` to check it for every filter's steps. The library throws nothing, reports failure through `std::expected`, and builds with `-fno-exceptions -fno-rtti` and for Cortex-M. The scalar is a template parameter, so a `float` filter computes in `float` throughout. On the ranging benchmark, a `KalmanFilter` step takes 1.10 to 1.91 times the instructions of a hand-written Eigen EKF ([the benchmark results](docs/benchmarks.md)).
+- **Efficient and embedded-friendly.** Nothing sized by a bounded space allocates, and the tests build with `EIGEN_RUNTIME_NO_MALLOC` to check it for every filter's steps. The library throws nothing, reports failure through `std::expected`, and builds with `-fno-exceptions -fno-rtti` and for Cortex-M. The scalar is a template parameter, so a `float` filter computes in `float` throughout. [The benchmark results](docs/benchmarks.md) compare a `KalmanFilter` step on the ranging problem with a hand-written Eigen EKF, by instructions and by time.
 - **Parallel by policy.** Every loop over particles, mixture components, or grid cells takes an execution policy: `std::execution::par`, or a type of your own that wraps a thread pool.
 - **Cited, documented, tested.** Every algorithm cites the paper it implements, and the library invents none. The tests run under GCC, Clang, MSVC, and the sanitizers. Every update returns its innovation and its NIS, so `simulate()` and the consistency monitors say whether an estimator works, without a plot.
 - **Ready for a coding agent.** [AGENTS.md](AGENTS.md) routes an agent to the right page, the examples are programs to copy, and a skill in [skills/](skills/) takes an agent in your own project through building an estimator and checking it.
@@ -125,7 +125,7 @@ FetchContent_MakeAvailable(EmrysFilter)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
 
-One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. A program the size of the examples compiles in 5 to 25 seconds. To start a project, copy [examples/consumer/](examples/consumer/). [docs/usage.md](docs/usage.md#getting-it) covers an installed copy, `find_package`, older compilers, and microcontrollers.
+One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. [docs/benchmarks.md](docs/benchmarks.md) gives the compile time of a program the size of the examples. To start a project, copy [examples/consumer/](examples/consumer/). [docs/usage.md](docs/usage.md#getting-it) covers an installed copy, `find_package`, older compilers, and microcontrollers.
 
 ## Documentation
 

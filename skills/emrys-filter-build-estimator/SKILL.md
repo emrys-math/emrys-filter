@@ -8,7 +8,7 @@ metadata:
 
 # Building an estimator with EmrysFilter
 
-This skill was installed with EmrysFilter @EMRYS_FILTER_VERSION@, and its files describe that version. This file is the procedure. The facts about the library are in [references/usage.md](references/usage.md), about 970 lines: read it once before writing code. [references/choosing.md](references/choosing.md) is the reasoning behind the choice of filter, read only when step 2 sends you there. The programs in [examples/](examples/) are complete estimators, each with the check of step 5.
+This skill was installed with EmrysFilter @EMRYS_FILTER_VERSION@, and its files describe that version. This file is the procedure. The facts about the library are in [references/usage.md](references/usage.md): read it once before writing code. [references/choosing.md](references/choosing.md) is the reasoning behind the choice of filter, read only when step 2 sends you there. The programs in [examples/](examples/) are complete estimators, each with the check of step 5.
 
 ## 1. Write the problem down
 

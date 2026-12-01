@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-Nothing has been decided in this review itself. Changes made elsewhere settled Q6 [likelihood-measurements], Q8 [allocation], and Q12. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+Nothing has been decided in this review itself. Changes made elsewhere have settled some questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `predict(rng, dt, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -319,7 +319,7 @@ Multinomial's variances are the binomial $M \hat w_i (1 - \hat w_i)$. Systematic
 - `ParticleSet::resample()` and the `ParticleSet` class comment say repeated resampling at a steady size doesn't allocate, and that now holds of all four: the systematic and stratified resamplers need no storage, and the multinomial and residual ones take `resample()`'s scratch as `ResamplerWithScratch` (§6), where their three-argument forms allocate. `Allocation.EveryResamplerStaysWithinTheResource` checks all five configurations of the table.
 - The resamplers require `std::floating_point` weights, while `ParticleSet` accepts any `RealScalar`, including autodiff types. A set with an autodiff scalar can't resample, and since `internal::fillStandardNormal()` requires a floating-point scalar too (a `static_assert`), a filter over one can't predict either.
 
-> **Q8.** *Decided [allocation]: scratch from the set.* ~~Make the resamplers allocation-free, so the claim in `resample()` holds whichever is passed?~~ A resampler that needs storage takes it as `r(weights, ancestors, rng, scratch)`, and `resample()` passes scratch it keeps, so all four resample within the set's resource; [allocation] names `ResamplerWithScratch` as the way a function object passed in is given scratch. The multinomial resampler still sorts its $M$ uniforms, in that scratch; generating them in order by exponential spacings, or step 18b's resamplers that need no sort, would remove the $O(M \log M)$, and are beyond 0.1.
+> **Q8.** *Decided [allocation]: scratch from the set.* ~~Make the resamplers allocation-free, so the claim in `resample()` holds whichever is passed?~~ A resampler that needs storage takes it as `r(weights, ancestors, rng, scratch)`, and `resample()` passes scratch it keeps, so all four resample within the set's resource; [allocation] names `ResamplerWithScratch` as the way a function object passed in is given scratch. The multinomial resampler still sorts its $M$ uniforms, in that scratch; generating them in order by exponential spacings, or step 18b's resamplers that need no sort, would remove the $O(M \log M)$.
 
 > **Q9.** Should the residual resampler's default remainder be systematic rather than multinomial? It gives the lowest variance of the five above, and `resamplers::Residual<>` is what a user who asks for "residual" will get. Multinomial remainder is the textbook definition (Liu and Chen), which is the case for keeping it.
 
@@ -386,7 +386,7 @@ Nothing tests a particle filter with a non-`double` scalar, a prediction with a 
 | an input that the model does not read | compile | static assertion failed: the call was given an input the model does not read ([prediction-inputs], Q15) |
 | a `GaussianMixtureParams` as an input | compile | the same assertion as a plain vector, being neither uncertain nor sure (Q15, Q2) |
 | an empty initial set | run, debug | assertion: the initial particle set must have a particle |
-| weights all $-\infty$ through `state()` | run | debug: assertion; release: rejected, `logLikelihood` NaN (Q12) |
+| weights all $-\infty$ through `state()` | run | `update()` returns its `WeightError` (Q12) |
 | a 40-sigma outlier with Gaussian noise | never | accepted; ESS 1 (Q4) |
 | a negative weight to `resamplers::Residual` | run, debug | `Sequential`: assertion "weights must be nonnegative"; under a policy, none, and a race on the ancestors (Q16) |
 
@@ -417,7 +417,7 @@ parallel.update(std::execution::par, fix(z))->logLikelihood();  // -3.6480451776
 
 On 2026-10-27 the two log-likelihoods differed in the last digit under Clang, on 2026-11-04 they printed the same digits from a setup this document did not record, and GCC's differed by 1.78e-15; from the setup above they differ in the last digit again. Nothing promises more than rounding.
 
-Under Clang with the MSVC STL the loops run on threads. w64devkit's GCC has no TBB and runs them on one, so locally only the MSVC library tests real threads (CLAUDE.md).
+Under Clang with the MSVC STL the loops run on threads. libstdc++ without TBB runs them on one; AGENTS.md says which builds run them on threads.
 
 The resamplers run under a policy as `r(policy, weights, ancestors, rng)`, which is the `ResamplerUnder` concept; `ParticleSet::resample(policy, ...)` calls a resampler that way if it can and as a plain `Resampler` otherwise. The draws stay sequential; the cumulative sum becomes a scan under the policy and each ancestor a binary search into it. That sum is the one collective operation [Murray, Lee, and Jacob (2016)](../reference/bibliography.md#murray2016) find these resamplers need in parallel; the code takes that observation and none of their own resamplers, which the roadmap leaves to step 18b. The ancestors are Sequential's but for rounding at the boundaries between particles, except that the multinomial resampler under a parallel policy no longer sorts its uniforms, so its ancestors come in the order of its draws, the same draw of ancestors in another order. The scan and the multinomial resampler's uniforms allocate, which [execution-policies] allows away from `Sequential`.
 

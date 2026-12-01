@@ -12,7 +12,7 @@ The code is the least portable thing in the repository. These are the most porta
 2. **The design reviews**, in [guide/](guide/README.md), one per area still under review. Each walks through its area with compiled examples and records what was questioned and what was decided. A finished review is deleted, and its explanation moves to the module pages of the reference and its reasons to the decisions.
 3. **The bibliography**, in [reference/bibliography.md](reference/bibliography.md). The library implements published algorithms and nothing of its own, and every algorithm cites its source, with a sentence on what the code takes from it and where it departs. Implement from the paper and the note together, not from the C++ alone.
 4. **The tests**, in `tests/`, as a conformance suite. Every test says before it where its expected values come from: a closed form, a hand computation, or a reference written in plain Eigen. Those values do not depend on the language, so a port can carry the cases over one for one and check the same numbers to the same tolerances.
-5. **The headers**, in layer order. The library is six layers, each using only the ones before it [layered-headers]: `Core/`, `Spaces/`, `Distributions/`, `Models/`, `Filters/`, `Smoothers/`. Port them in that order. Inside a layer, each header opens with a comment saying what it holds, the decisions it implements, and what to read next.
+5. **The headers**, in layer order. The library is in layers, each using only the ones before it [layered-headers]: `Core/`, `Spaces/`, `Distributions/`, `Models/`, `Filters/`, `Smoothers/`. Port them in that order. Inside a layer, each header opens with a comment saying what it holds, the decisions it implements, and what to read next.
 
 A port that follows this order has something that runs and passes tests at the end of each layer: the spaces' arithmetic, then the Gaussian and its forms, then transforms and updates, then the first filter (`KalmanFilter`), then the others.
 
@@ -31,7 +31,7 @@ The second row needs a sentence each:
 - **[filters-and-recursions], [component-first], [params-and-density], the spelling of types.** The order of type parameters (the space first, the scalar last, then the allocator; the component first for types that hold one per element) is C++. The split between a distribution's parameters (`GaussianParams`) and its density (`Gaussian`) is the design: parameters can be invalid and are changed step by step, and a density is valid and evaluates.
 - **[allocation], allocation.** The intent is that a step allocates nothing sized by a state whose size is bounded, and that scratch sized by a count is owned and reused. Keep that where the language can (Rust, Julia, C#, Zig); in a language with a garbage collector, keep only the reuse of scratch.
 - **[index-names], [params-and-density], names.** Names are written in full, except for a closed list of words that are always abbreviated: `Params`, `Sqrt`, `Info`, `Rb`, `Imm`, `Amm`, `Ess`, and the index functions `idx()` and `diffIdx()`. Map them to the language's case conventions and keep the list closed: `log_density`, `sqrt_info_gaussian`, `diff_idx` in Python and Rust; `logDensity`, `SqrtInfoGaussian` in Java, Kotlin, and C#.
-- **[layered-headers], layers.** Keep the six layers and the rule that a layer uses only the ones before it.
+- **[layered-headers], layers.** Keep the layers and the rule that a layer uses only the ones before it.
 - **[embedded-builds], no exceptions.** Every operation that can fail returns a value that holds a result or a specific error, and the library throws nothing of its own. Use the language's result type, or its convention where it has none (see Python).
 - **[checked-factories], construction that can fail.** A distribution built from values a user computes at run time (`Gamma`, `Uniform`, `StudentT`) is made by a factory that checks them and returns a result, never by a constructor that asserts. Use the language's fallible constructor.
 - **[borrowed-intermediates], borrowed intermediates.** Inside one step, matrices are referred to rather than copied. It matters only where copies cost something the language lets you avoid.
@@ -145,11 +145,11 @@ when (val stats = filter.update(rangeAt(z))) {
 
 ## C++20
 
-**Cost: small, and mechanical.** The library uses one thing from C++23, and nothing else: `std::expected` and `std::unexpected`, in 40 headers, with `transform()` on an expected and `std::unexpect`. It used `std::forward_like` too, and no longer does: `Core/Forwarding.h` spells its own `internal::forwardLike()`, since libstdc++ 14.2 deduces the standard one's return type in a way Clang 21 rejects, and that one is C++20.
+**Cost: small, and mechanical.** The library uses one thing from C++23, and nothing else: `std::expected` and `std::unexpected`, throughout the headers, with `transform()` on an expected and `std::unexpect`. It used `std::forward_like` too, and no longer does: `Core/Forwarding.h` spells its own `internal::forwardLike()`, since libstdc++ 14.2 deduces the standard one's return type in a way Clang 21 rejects, and that one is C++20.
 
 Replace `std::expected` with an implementation that runs on C++20 and has `transform()`, such as [tl::expected](https://github.com/TartanLlama/expected).
 
-We checked this on 2026-10-31, when `std::forward_like` still needed replacing too: with both replaced, `EmrysFilter.h` and the tests of the Kalman, IMM, Rao-Blackwellized particle, and update-failure filters compiled as C++20 with Clang 21. We compiled them; we did not run them, and the check has not been repeated since. Eigen 5.0 needs only C++14. The standard library must have `<format>`, since `Core/Print.h` specializes `std::formatter`, unless printing is left out with `EMRYS_FILTER_NO_IO` (which Eigen's `EIGEN_NO_IO` implies).
+We checked this on 2026-10-31, when `std::forward_like` still needed replacing too: with both replaced, `EmrysFilter.h` and the tests of the Kalman, IMM, Rao-Blackwellized particle, and update-failure filters compiled as C++20 with Clang 21. We compiled them; we did not run them. Eigen 5.0 needs only C++14. The standard library must have `<format>`, since `Core/Print.h` specializes `std::formatter`, unless printing is left out with `EMRYS_FILTER_NO_IO` (which Eigen's `EIGEN_NO_IO` implies).
 
 ## C++17
 

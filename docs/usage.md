@@ -36,7 +36,7 @@ clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> \
   -o estimator estimator.cpp
 ```
 
-Including everything costs about three seconds and 300 MB of compiler memory, and a program the size of the examples compiles in 5 to 25 seconds in under a gigabyte. The library's own tests are far heavier, since each instantiates many filters; a user's program is not.
+[The benchmark results](https://github.com/emrys-math/emrys-filter/blob/dev/docs/benchmarks.md) give the compile time of `EmrysFilter.h` alone and of programs the size of the examples. The library's own tests are far heavier, since each instantiates many filters; a user's program is not.
 
 To start a new project, copy the directory `examples/consumer/` from the repository. Its `CMakeLists.txt` finds or fetches the library, builds `main.cpp` in Debug with GCC's and Clang's template errors cut to their ends, and adds the target that installs the skills below.
 

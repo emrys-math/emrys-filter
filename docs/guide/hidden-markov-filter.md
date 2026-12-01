@@ -2,7 +2,7 @@
 
 Review notes on the hidden Markov model filter: the row of the Filters module page's table with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the prediction observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
 
-Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/smoothing.cpp` (four), `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`. Roadmap step 15.
+Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/smoothing.cpp`, `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`. Roadmap step 15.
 
 Other documents own the pieces this one uses. `CategoricalParams` and `Categorical` are `Distributions/Categorical.h`'s [categorical-params], the discrete spaces (`Named`, `Finite`, `DiscreteProduct`) are `Spaces/Discrete.h`'s, and `MarkovChain`, with its persistent and Kronecker-product constructions, is `Distributions/Categorical.h`'s. The smoother over a `CategoricalHistory` belongs to smoothing.md, and how a `TimeStep` converts to a scalar [time-steps] to `Core/Time.h`. This document says what the filter does with them.
 
@@ -412,6 +412,6 @@ The Clang messages name `internal::IsContinuousTimeChain`, an internal name, whe
 5. **Q5.** The arrival emissions copy their rates into every measurement, allocating on an unbounded space; borrow them as the table does? (§3)
 6. **Q6.** `persistent()` takes a probability of staying on `MarkovChain` and a rate of leaving on `ContinuousTimeMarkovChain`; rename one? (§4)
 7. ~~**Q7.** `SwitchingModel` takes no continuous-time chain; after 0.1, and document the workaround in the IMM review? (§4)~~ *Decided [switching-models]: models stepped by `predict(dt)` take a `ContinuousTimeMarkovChain`.*
-8. **Q8.** `simulate()` draws a chain's next value; the emission models have no draw of their observation; add one after 0.1? (§8)
+8. **Q8.** `simulate()` draws a chain's next value; the emission models have no draw of their observation; add one? (§8)
 9. ~~**Q9.** GCC 14 `-Wmaybe-uninitialized` in `Categorical::fromLogWeights()` through the arrival step and the smoother. (§8)~~ *Settled: no longer reproduces as of 2026-11-04.*
 10. **Q10.** Doxygen comment formatting in `Models/Emission.h`'s arrival `predict()` and `arrivalKernel()`. (§8)

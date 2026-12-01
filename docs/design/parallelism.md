@@ -17,7 +17,7 @@ Every loop over a run-time count of elements, in the headers today. "Shape" is t
 
 | Where | Loop | Shape | Count | Notes |
 | --- | --- | --- | --- | --- |
-| `ParticleFilter::moveParticles()` | draw noise, draw inputs, propagate, `plus` per particle | for-each | particles | the draws are inside the loop today; the RBPF draws its normals first and so can go parallel as it stands |
+| `ParticleFilter::moveParticles()` | draw noise, draw inputs, propagate, `plus` per particle | for-each | particles | the draws are made before the loop, as the RBPF's are ("Random numbers in parallel") |
 | `ParticleFilter::update()` | `fillLogLikelihoods()`, add prior weights, log-sum-exp, renormalize | for-each, reduce, for-each | particles | the density is factorized once before the loop already |
 | `ParticleSet::resample()` | exp the weights, cumulative sum and inversion, gather by ancestors, reset weights | for-each, scan + search, gather, fill | particles | the four resamplers all invert a cumulative sum; multinomial sorts its uniforms, which a binary search per draw avoids |
 | `ParticleSet::forEach()` | the caller's body per particle | for-each | particles | parallel only when the body is independent per particle, which the policy argument states |

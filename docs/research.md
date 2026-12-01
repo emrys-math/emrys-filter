@@ -54,7 +54,7 @@ Entries come from three places: a design decision that defers something for lack
 
 **Starting points.** Piché, Särkkä, and Hartikainen (2012), MLSP; Agamennoni, Nieto, and Nebot (2012), *IEEE Trans. Signal Process.* 60(10); Roth, Özkan, and Gustafsson (2013), ICASSP; Huang, Zhang, Li, Wu, and Chambers (2017), *IEEE Trans. Aerosp. Electron. Syst.*
 
-**Hooks.** `AdditiveNoise` in `Models/Sensor.h`, `update()` in `Models/Measurement.h`, `StudentT` in `Distributions/StudentT.h`, the injected-outlier tests in `tests/Filters/kalman_filter.cpp`.
+**Hooks.** `AdditiveNoise` in `Models/Policies.h`, `update()` in `Models/Measurement.h`, `StudentT` in `Distributions/StudentT.h`, the injected-outlier tests in `tests/Filters/kalman_filter.cpp`.
 
 ## 6. Splitting a mixture component by nonlinearity
 
@@ -92,7 +92,7 @@ Entries come from three places: a design decision that defers something for lack
 
 **Starting points.** Godsill, Doucet, and West (2004), *JASA* 99(465); Lindsten and Schön (2013), *Foundations and Trends in Machine Learning* 6(1); Lindsten, Bunch, Särkkä, Schön, and Godsill (2016), *IEEE J. Sel. Topics Signal Process.* 10(2); Särkkä, Bunch, and Godsill (2012).
 
-**Hooks.** `ParticleSet::ancestors()`, `ProcessModel`'s `propagate()` and `noise(dt)`, the particle smoother of roadmap step 14.
+**Hooks.** `ParticleSet::ancestors()`, `ProcessModel`'s `propagate()` and `noise(dt)`, `ParticleHistory::smoothByBackwardSimulation()`.
 
 ## 9. Checkpointed smoothing from recorded updates
 
@@ -132,11 +132,11 @@ Entries come from three places: a design decision that defers something for lack
 
 **Starting points.** Girard, Rasmussen, Quiñonero-Candela, and Murray-Smith (2003), NIPS 15, and Quiñonero-Candela, Girard, and Rasmussen (2003), Technical University of Denmark report, for the Gaussian process moments; Ko and Fox (2009), *Autonomous Robots* 27(1), and Deisenroth, Huber, and Hanebeck (2009), ICML, for filters built on them; Frey and Hinton (1999), *Neural Computation* 11(1), Gast and Roth (2018), CVPR, and Wu, Nowozin, Meeds, Lakshminarayanan, Turner, and Hernández-Lobato (2019), ICLR, for moment propagation through network layers; Bar-Shalom, Li, and Kirubarajan (2001), §5.4, for the consistency tests.
 
-**Hooks.** `transform()` and its methods in `Models/Transform.h` and `Models/Methods.h`, `writesJacobians()`, `OutputWithCross`, `InputNoise`, the uncertain inputs of `predict()`, `NisMonitor` in `Models/Consistency.h` and the NEES check the roadmap plans beside it, and the examples planned under Documentation in the roadmap.
+**Hooks.** `transform()` and its methods in `Models/Transform.h` and `Models/Methods.h`, `writesJacobians()`, `OutputWithCross`, `InputNoise`, the uncertain inputs of `predict()`, `NisMonitor` and `NeesMonitor` in `Models/Consistency.h`, and the examples planned under Documentation in the roadmap.
 
 ## Needs without a research question
 
-Some gaps are implementation, with the literature already settled; they belong on the roadmap, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001); the information filter and square-root filters (roadmap steps 16 and 17); an inverse regularized incomplete gamma for Eigen; several resizable blocks in one space.
+Some gaps are implementation, with the literature already settled; they belong on the roadmap, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001); an inverse regularized incomplete gamma for Eigen.
 
 ## Resolved
 
