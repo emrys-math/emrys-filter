@@ -579,7 +579,9 @@ public:
     {
         InputVector<Scalar> result = InputVector<Scalar>::Zero(m_inputSize);
         forEachUncertain([&]<std::size_t I>(auto const & input) {
-            result.segment(m_offsets[I], input.valueDimension()) = input.mean();
+            // Through noalias(): the mean of blocks read from a state is an indexed view, which Eigen
+            // evaluates into a matrix of no bound first when assigned with = (internal::Evaluated).
+            result.segment(m_offsets[I], input.valueDimension()).noalias() = input.mean();
         });
         return result;
     }

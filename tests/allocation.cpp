@@ -221,6 +221,28 @@ TEST(Allocation, KalmanFilterStepsWithoutAllocatingUnderEachPointSet)
     check(Emrys::methods::gaussHermite<3>());
 }
 
+// On a bounded state, a user's own process model and a user's measurement that reads the bounded
+// block, both lambdas, step a KalmanFilter without allocating, under every method and iterated
+// (issue #42). The measurement's read of the block is a selection by a run-time index list, which
+// Eigen evaluates into a temporary of no bound when it is assigned with =, so the joint input's mean,
+// the iterated update's step of the blocks read, and a space's plus() of a selection each took
+// one from the heap.
+TEST(Allocation, AUsersModelsOverABoundedBlockStepWithoutAllocating)
+{
+    auto const check = [](auto const & method) {
+        auto filter = KalmanFilter{makeDriftModel(), makeBoundedInitial()};
+        expectStepsAllocateNothing([&](int k) {
+            filter.predict(timeStep);
+            EXPECT_TRUE(filter.update(makeOffsetFix(fixAt(k), method)));
+        });
+    };
+    check(methods::linearized());
+    check(methods::unscented());
+    check(Emrys::methods::cubature());
+    check(Emrys::methods::iterated(methods::linearized(), {.tolerance = 0.0, .maxIterations = 4}));
+    check(Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4}));
+}
+
 // A KalmanFilter recording each step in a fixed-lag GaussianHistory and smoothing over the window
 // after each update, under Linearized and Unscented and with a fixed-step model, allocates nothing
 // once the window is full: a full window reuses its oldest node [allocation], [smoothing].

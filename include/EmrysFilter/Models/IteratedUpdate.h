@@ -636,7 +636,9 @@ iteratedUpdate(
         }
         converged = withinScale(*next, delta, scale);
         delta = *next;
-        readStep = delta(reads.differenceIndices());
+        // Through noalias(), since Eigen evaluates an indexed view assigned with = into a matrix
+        // of no bound first (internal::Evaluated).
+        readStep.noalias() = delta(reads.differenceIndices());
     }
     return atIterate(finish);
 }

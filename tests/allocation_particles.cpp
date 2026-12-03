@@ -710,6 +710,36 @@ TEST(Allocation, RbpFilterStepsWithinItsResource)
     expectRbpFilterStepsWithinItsResource<PerPointCovariance>(fixedStep);
 }
 
+// An RbParticleFilter whose Gaussian part is a bounded block, under both covariance forms, moves its
+// particles without allocating (issue #42): each particle's draw conditions the rest on the position
+// by a selection of the rest's rows, and plus() on that selection evaluated it into a temporary of
+// no bound.
+TEST(Allocation, RbpFilterOverABoundedRestStepsWithoutAllocating)
+{
+    auto const check = [](auto const & covariance) {
+        auto rng = std::mt19937_64{3};
+        auto state = Emrys::drawParticleGaussian<Position>(makeBoundedInitial(), particleCount, rng, covariance);
+        state.setCapacity(particleCount);
+        auto filter = RbParticleFilter{makeDriftModel(), std::move(state)};
+        auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
+        auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
+        expectStepsAllocateNothing([&](int k) {
+            filter.predict(rng, timeStep);
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(covariance)>, SharedCovariance>)
+            {
+                EXPECT_TRUE(filter.update(makeOffsetFix(fixAt(k)), result));
+            }
+            else
+            {
+                EXPECT_TRUE(filter.update(makeOffsetFix(fixAt(k)), Emrys::reductions::collapse(), result));
+            }
+            static_cast<void>(resampling(filter.state()));
+        });
+    };
+    check(SharedCovariance{});
+    check(PerPointCovariance{});
+}
+
 // The three prunes of a particle filter's state and of a Rao-Blackwellized particle filter's, with
 // a set capacity, allocate nothing after warm-up, each round followed by a resample back to the
 // capacity: the order of the weights takes the set's scratch, and the Rao-Blackwellized state's

@@ -156,6 +156,30 @@ TEST(Allocation, FormFiltersStepWithoutAllocating)
     checkAll(FixedStepModel{makeModel(), State{}, timeStep, methods::unscented()}, methods::unscented());
 }
 
+// The three filters over the forms step without allocating on a bounded state too, with a user's
+// process model and a user's measurement that reads the bounded block, linearized and iterated over
+// Cubature (issue #42): the iterated update moves the blocks read by a selection of the step.
+TEST(Allocation, FormFiltersStepOverABoundedBlockWithoutAllocating)
+{
+    auto const check = [](auto & filter, auto const & method) {
+        expectStepsAllocateNothing([&](int k) {
+            use(filter.predict(timeStep).has_value());
+            auto const updated = filter.update(makeOffsetFix(fixAt(k), method));
+            use(updated.has_value());
+        });
+    };
+    auto const checkAll = [&](auto const & method) {
+        auto root = SqrtKalmanFilter{makeDriftModel(), Emrys::toSqrt(makeBoundedInitial()).value()};
+        check(root, method);
+        auto info = InfoFilter{makeDriftModel(), Emrys::toInfo(makeBoundedInitial()).value()};
+        check(info, method);
+        auto rootInfo = SqrtInfoFilter{makeDriftModel(), Emrys::toSqrtInfo(makeBoundedInitial()).value()};
+        check(rootInfo, method);
+    };
+    checkAll(methods::linearized());
+    checkAll(Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4}));
+}
+
 namespace
 {
 

@@ -488,9 +488,79 @@ withColumns(Eigen::MatrixBase<Derived> const & m, Eigen::Index cols)
     }
 }
 
+/** Whether \a Indices is every row or column of what an `Eigen::IndexedView` indexes
+ * (`Eigen::placeholders::all`).
+ */
+template <typename Indices>
+inline constexpr bool isAllRange = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <Eigen::Index Size>
+inline constexpr bool isAllRange<Eigen::internal::AllRange<Size>> = true;
+
+/// \endcond
+
+/** \returns the largest number of indices that \a Indices can hold, an index list of an
+ * `Eigen::IndexedView` over at most \a NestedMax rows or columns, or `Eigen::Dynamic` where nothing
+ * bounds it: the size of a list that has one at compile time, the bound of an Eigen vector of
+ * indices, and for every row or column (isAllRange) the bound of what is indexed.
+ */
+template <typename Indices, int NestedMax>
+[[nodiscard]] consteval int
+maxIndexCount()
+{
+    int const size = int(Eigen::internal::IndexedViewHelper<Indices>::SizeAtCompileTime);
+    if (size != Eigen::Dynamic)
+    {
+        return size;
+    }
+    if constexpr (requires { Indices::MaxSizeAtCompileTime; })
+    {
+        return int(Indices::MaxSizeAtCompileTime);
+    }
+    else
+    {
+        return isAllRange<Indices> ? NestedMax : Eigen::Dynamic;
+    }
+}
+
+/** The plain matrix that holds the value of the expression \a Derived, as the type of Evaluated. */
+template <typename Derived>
+struct EvaluatedOf
+{
+    using type = typename Derived::PlainObject;  ///< Eigen's plain matrix, bounded as the expression is
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Xpr, typename Rows, typename Cols>
+struct EvaluatedOf<Eigen::IndexedView<Xpr, Rows, Cols>>
+{
+    using type = MatrixOf<
+        typename Xpr::Scalar,
+        Eigen::IndexedView<Xpr, Rows, Cols>::RowsAtCompileTime,
+        Eigen::IndexedView<Xpr, Rows, Cols>::ColsAtCompileTime,
+        maxIndexCount<Rows, Xpr::MaxRowsAtCompileTime>(),
+        maxIndexCount<Cols, Xpr::MaxColsAtCompileTime>()>;  ///< bounded by the index lists
+};
+
+/// \endcond
+
+/** The plain matrix that holds the value of the expression \a Derived: Eigen's own,
+ * `Derived::PlainObject`, but for a matrix indexed by lists of run-time size, `x(rows, cols)`.
+ * Eigen gives such an `Eigen::IndexedView` no bound, since it sets its largest sizes to its sizes at
+ * compile time, so its plain matrix comes from the heap however small the lists' own bounds; here
+ * it takes them (maxIndexCount). An indexed view's value is therefore taken by constructing an
+ * Evaluated, or another bounded matrix, from it, never by `eval()` and never by assigning it with
+ * `=`, which Eigen evaluates into that unbounded matrix first: assign it through `noalias()`
+ * (decisions.md [allocation]). A view nested in another expression, such as `2 * x(rows)`, is not
+ * seen.
+ */
+template <typename Derived>
+using Evaluated = typename EvaluatedOf<std::remove_cvref_t<Derived>>::type;
+
 /** \returns \a m itself where its coefficients are in memory (a plain matrix, a map, or a block of
- * one), and otherwise \a m evaluated into a plain matrix: what a space's plus() or minus() reads
- * by block or by column without recomputing an expression such as a product.
+ * one), and otherwise \a m evaluated into a plain matrix (Evaluated): what a space's plus() or
+ * minus() reads by block or by column without recomputing an expression such as a product.
  */
 template <typename Derived>
 [[nodiscard]] decltype(auto)
@@ -502,7 +572,8 @@ inMemory(Eigen::MatrixBase<Derived> const & m)
     }
     else
     {
-        return m.eval();
+        Evaluated<Derived> result = m.derived();
+        return result;
     }
 }
 

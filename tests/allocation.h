@@ -148,6 +148,67 @@ makeMixtureFix(Eigen::Vector2d const & z, Method const & method = {})
     );
 }
 
+// A block of three coordinates, known at run time and at most four, beside the position: a state
+// that is bounded but not fixed.
+struct Offsets : Linear<Eigen::Dynamic, 4>
+{
+    using Linear::Linear;
+};
+
+using BoundedState = Composite<Position, Offsets>;
+
+inline GaussianParams<BoundedState>
+makeBoundedInitial()
+{
+    Eigen::VectorXd const mean = Eigen::VectorXd::LinSpaced(5, 0.0, 0.4);
+    Eigen::MatrixXd cov = Eigen::MatrixXd::Identity(5, 5);
+    cov.diagonal() += Eigen::VectorXd::LinSpaced(5, 1.0, 2.0);
+    cov(0, 3) = cov(3, 0) = 0.3;
+    return {BoundedState{Position{}, Offsets{3}}, mean, cov};
+}
+
+// The position and the offsets moving as a user's own model, a lambda: the position drifts by the
+// first two offsets each unit of time.
+inline auto
+makeDriftModel()
+{
+    return Emrys::processModel(
+        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(out);
+            Emrys::block<Position>(out, y) =
+                Emrys::block<Position>(in, x) + dt * Emrys::block<Offsets>(in, x).template head<2>();
+            Emrys::block<Offsets>(out, y) = Emrys::block<Offsets>(in, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Offsets>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Offsets>),
+        Emrys::continuousNoise(Emrys::on<Position>(0.1), Emrys::on<Offsets>(0.01))
+    );
+}
+
+// A user's measurement of the position shifted by the offsets, mildly nonlinear in the third, which
+// reads the bounded block: its read is a selection of the state by a run-time index list.
+template <typename Method = methods::Linearized>
+auto
+makeOffsetFix(Eigen::Vector2d const & z, Method const & method = {})
+{
+    return observe(
+        method,
+        Emrys::measurementModel(
+            []<typename T>(auto const & in, auto const &, auto const & x) {
+                auto const offsets = Emrys::block<Offsets>(in, x);
+                Eigen::Matrix<T, 2, 1> y = Emrys::block<Position>(in, x) + offsets.template head<2>();
+                y(0) += T(0.01) * offsets(2) * offsets(2);
+                return y;
+            },
+            Emrys::reads(Emrys::path<Position>, Emrys::path<Offsets>),
+            Emrys::outputSpace(Linear<2>{}),
+            additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
+        ),
+        z
+    );
+}
+
 // A target moving at the initial velocity, seen at step k.
 inline Eigen::Vector2d
 fixAt(int k)
