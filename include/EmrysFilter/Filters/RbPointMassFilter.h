@@ -770,6 +770,8 @@ public:
             "filter "
             "whose points each hold one, under a switching model"
         );
+        // A gate's threshold is computed once here, not once per cell.
+        auto const & reducing = internal::withThresholdsFor<Scalar>(policy, measurement, m_state.grid().space());
         if constexpr (Switching && internal::dependsOnMode<M>)
         {
             // Each mode's measurement holds its own noise component, so the recursion resolves it.
@@ -783,7 +785,7 @@ public:
                         cell,
                         measurement,
                         GivenBlock<SpaceType, PathType, Value>{m_state.grid().space(), pinned},
-                        policy,
+                        reducing,
                         cellResult
                     );
                 },
@@ -800,7 +802,7 @@ public:
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, SpaceType, typename Grid_::PathType>(get_allocator(), modeCount()),
                 [&](auto & cell, auto const & pinned, auto & cellResult) {
-                    return m_steps.updateGiven(cell, f, pinned, policy, cellResult);
+                    return m_steps.updateGiven(cell, f, pinned, reducing, cellResult);
                 },
                 result
             );
@@ -812,7 +814,7 @@ public:
                 m_state.points(),
                 m_state.m_conditionals,
                 measurement,
-                policy,
+                reducing,
                 internal::PointLikelihoodsAccess::points(result),
                 m_posterior
             );

@@ -720,15 +720,26 @@ public:
         MixtureFilterUpdate<typename ResultType<M>::ComponentUpdateType, Scalar, ResultAllocator> & result
     )
     {
+        // A gate's threshold is computed once here, not once per component.
+        auto const & reducing = [&]() -> decltype(auto) {
+            if constexpr (isGaussian<ComponentType>)
+            {
+                return internal::withThresholdsFor<Scalar>(policy, measurement, m_state.space());
+            }
+            else
+            {
+                return policy;
+            }
+        }();
         if constexpr (keepsBranches<M, Policy>())
         {
-            return updateBranches(std::forward<P>(executionPolicy), measurement, policy, result);
+            return updateBranches(std::forward<P>(executionPolicy), measurement, reducing, result);
         }
         else
         {
             // The reweighting reads each component's likelihood, so the recursion computes it
             // from the gain's factorization (decisions.md [innovation-statistics]).
-            auto const reading = internal::WithStatistics<Policy>{policy};
+            auto const reading = internal::WithStatistics<std::remove_cvref_t<decltype(reducing)>>{reducing};
             return updateComponents(
                 std::forward<P>(executionPolicy),
                 result,

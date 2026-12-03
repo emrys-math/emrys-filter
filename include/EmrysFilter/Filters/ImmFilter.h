@@ -244,6 +244,28 @@ inline constexpr bool hasModeNoise = !std::is_void_v<typename MeasurementModeAxi
 template <typename M>
 inline constexpr bool dependsOnMode = hasModeNoise<M> || isByModePart<M>;
 
+/** \a policy as withThresholds() makes it for an update by \a measurement of a state in \a space, the
+ * innovation's coordinates those of the measurement's space: what a filter that reduces each of
+ * several components, modes, or points reduces them with, so that a Gate given a probability computes
+ * its quantile once per update and not once per reduction. A measurement that depends on the mode
+ * leaves \a policy as it is, each mode's measurement resolved apart.
+ */
+template <RealScalar Scalar, typename Policy, typename M, typename Space>
+[[nodiscard]] decltype(auto)
+withThresholdsFor(Policy const & policy, M const & measurement, Space const & space)
+{
+    if constexpr (isGate<Policy> && Measurement<M> && !dependsOnMode<M>)
+    {
+        return withThresholds<Scalar>(policy, [&] {
+            return Emrys::differenceDimension(resolveMeasurement(measurement, space).space());
+        });
+    }
+    else
+    {
+        return policy;
+    }
+}
+
 /** The %Gaussian, one per value of the mode axis, of the measurement \a M with noise by mode axis. */
 template <typename M>
 using ModeNoiseComponent = std::remove_cvref_t<decltype(std::declval<M const &>()
@@ -755,7 +777,9 @@ public:
     )
     {
         static_assert(checkModeMeasurement<M>());
-        return updateModes(state, policy, result, [&](Eigen::Index m, auto const & updateMode) {
+        // A gate's threshold is computed once here, not once per mode.
+        auto const & reducing = internal::withThresholdsFor<Scalar>(policy, measurement, state.space());
+        return updateModes(state, reducing, result, [&](Eigen::Index m, auto const & updateMode) {
             return forMode(state, measurement, m, [&](auto const & resolved, Eigen::Index component) {
                 return updateMode(resolved, component);
             });

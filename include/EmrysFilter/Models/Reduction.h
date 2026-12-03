@@ -69,6 +69,8 @@ using BranchScalarOf = decltype(BranchOf<R>::logWeight);
 template <typename R>
 using PosteriorOf = decltype(BranchOf<R>::posterior);
 
+struct GateAccess;
+
 /** \returns the log of the summed weights of \a branches: zero for every branch of an update */
 template <BranchRange R>
 [[nodiscard]] BranchScalarOf<R>
@@ -424,9 +426,11 @@ namespace reductions
  * \c double either.
  *
  * A gate given a probability computes its quantile on every update, an iteration that costs many
- * times a small Kalman update, and the gate keeps no result between calls. Where the innovation's
- * dimension is known and the filter runs at a high rate, compute the threshold once and give it
- * as a NisThreshold, which costs a comparison per branch:
+ * times a small Kalman update, and the gate keeps no result between calls. A filter that reduces
+ * several components, modes, or points computes it once per update for them all, but for a
+ * measurement that depends on the mode, which it computes once per reduction. Where the
+ * innovation's dimension is known and the filter runs at a high rate, compute the threshold once
+ * and give it as a NisThreshold, which costs a comparison per branch:
  * \code
  * auto const gate = reductions::gate(NisThreshold{chiSquaredQuantile<double>(0.99, 2)});  // 9.21
  * auto const tested = filter.update(fix(z), gate);
@@ -552,6 +556,8 @@ public:
     static constexpr std::size_t InlinePassing = 32;
 
 private:
+
+    friend struct internal::GateAccess;
 
     /** \returns the allocator of \a branches, or the default one for a range that has none */
     template <typename Branches>
@@ -730,6 +736,54 @@ template <typename Policy>
 inline constexpr bool policyReadsStatistics<WithStatistics<Policy>> = true;
 
 /// \endcond
+
+/** Reads what a Gate holds, for withThresholds(). */
+struct GateAccess
+{
+    /** \returns whether \a gate was given a probability, rather than a NisThreshold */
+    template <typename Inner, typename Scalar>
+    [[nodiscard]] static bool
+    givenProbability(reductions::Gate<Inner, Scalar> const & gate)
+    {
+        return gate.m_probability.has_value();
+    }
+};
+
+/** Whether \a Policy is a Gate. */
+template <typename Policy>
+inline constexpr bool isGate = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Inner, typename Scalar>
+inline constexpr bool isGate<reductions::Gate<Inner, Scalar>> = true;
+
+/// \endcond
+
+/** \a policy for an update whose branches' innovations all have the number of coordinates that
+ * \a dimension() returns, with its quantile computed once: a Gate becomes the Gate in \a Scalar, the
+ * update's, given the threshold that Gate::operator() would compute for each reduction, bit for bit,
+ * so that a filter that reduces each of several components, modes, or points computes the quantile
+ * once per update. \a dimension is called only for a Gate given a probability. Any other policy is
+ * \a policy itself.
+ */
+template <RealScalar Scalar, typename Policy, typename Dimension>
+[[nodiscard]] decltype(auto)
+withThresholds(Policy const & policy, Dimension const & dimension)
+{
+    if constexpr (isGate<Policy>)
+    {
+        using Inner = std::remove_cvref_t<decltype(policy.inner())>;
+        Eigen::Index const coordinates = GateAccess::givenProbability(policy) ? Eigen::Index(dimension()) : 0;
+        return reductions::Gate<Inner, Scalar>{
+            NisThreshold<Scalar>{policy.template threshold<Scalar>(coordinates)},
+            policy.inner()
+        };
+    }
+    else
+    {
+        return policy;
+    }
+}
 
 /** Whether \a Policy is Collapse, with or without WithStatistics around it: the policy under which
  * an update of one branch is the new state, conditioned in place (decisions.md [borrowed-intermediates]).

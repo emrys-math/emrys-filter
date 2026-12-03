@@ -506,6 +506,58 @@ TEST(GaussianMixtureFilter, CarriesAnAmbiguityUntilAMeasurementResolvesIt)
     EXPECT_LT((resolved.mean().head<2>() - truth.head<2>()).norm(), 1.0);
 }
 
+// A filter that reduces several components reduces them by a gate given its threshold, computed once
+// per update for the measurement's coordinates in the update's scalar: the threshold the gate given a
+// probability computes for each reduction, bit for bit, and the same update. A gate given a threshold
+// keeps it without the measurement's dimension, and any other policy is passed as it is
+// [reduction-policies].
+TEST(GaussianMixtureFilter, AGatesThresholdIsComputedOncePerUpdate)
+{
+    namespace internal = Emrys::internal;
+    int calls = 0;
+    auto const twoCoordinates = [&] {
+        ++calls;
+        return Eigen::Index{2};
+    };
+    auto const fromProbability =
+        internal::withThresholds<float>(reductions::gate(0.99, reductions::select()), twoCoordinates);
+    static_assert(std::is_same_v<decltype(fromProbability), reductions::Gate<reductions::Select, float> const>);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(fromProbability.threshold(0), reductions::gate(0.99).threshold<float>(2));
+    auto const fromThreshold =
+        internal::withThresholds<double>(reductions::gate(Emrys::NisThreshold{4.0f}), twoCoordinates);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(fromThreshold.threshold(0), 4.0);
+    auto const collapse = reductions::collapse();
+    EXPECT_EQ(&internal::withThresholds<double>(collapse, twoCoordinates), &collapse);
+    EXPECT_EQ(calls, 1);
+
+    // The dimension is the measurement's, two coordinates of the four-coordinate state.
+    auto const fix = makeFix(Eigen::Vector2d{0.5, -0.5}, methods::linearized());
+    auto const space = makeGaussian(Vector4::Zero()).space();
+    EXPECT_EQ(
+        internal::withThresholdsFor<double>(reductions::gate(0.997), fix, space).threshold(0),
+        reductions::gate(0.997).threshold(2)
+    );
+
+    // The filter's update under the gate is the update under the gate given that threshold.
+    auto const means = std::array<Vector4, 2>{Vector4{0, 0, 0, 0}, Vector4{6, 0, 0, 0}};
+    auto byProbability = GaussianMixtureFilter{makeModel(), makeMixture({{0.5, means[0]}, {0.5, means[1]}})};
+    auto byThreshold = byProbability;
+    auto const gated = byProbability.update(fix, reductions::gate(0.997));
+    auto const thresholded =
+        byThreshold.update(fix, reductions::gate(Emrys::NisThreshold{reductions::gate(0.997).threshold(2)}));
+    ASSERT_TRUE(gated);
+    ASSERT_TRUE(thresholded);
+    EXPECT_EQ(gated->components[1].accepted, thresholded->components[1].accepted);
+    ASSERT_EQ(byProbability.state().size(), byThreshold.state().size());
+    for (std::ptrdiff_t i = 0; i < byProbability.state().size(); ++i)
+    {
+        EXPECT_EQ(byProbability.state()[i].logWeight, byThreshold.state()[i].logWeight);
+        EXPECT_EQ(byProbability.state()[i].component.mean(), byThreshold.state()[i].component.mean());
+    }
+}
+
 // Under a Gate, a fix near one component drops the other and leaves a one-component state equal to
 // the Kalman update; a fix far from both is rejected and leaves the prior; and a gate around Keep
 // keeps each component's passing noise branches.

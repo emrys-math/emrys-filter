@@ -823,6 +823,8 @@ public:
         {
             return std::unexpected{total.error()};
         }
+        // A gate's threshold is computed once here, not once per particle.
+        auto const & reducing = internal::withThresholdsFor<Scalar>(policy, measurement, m_state.space());
         if constexpr (Switching && internal::dependsOnMode<M>)
         {
             // Each mode's measurement holds its own noise component, so the recursion resolves it.
@@ -835,7 +837,7 @@ public:
                         hybrid,
                         measurement,
                         GivenBlock<Space_, Path_, Value>{m_state.space(), pinned},
-                        policy,
+                        reducing,
                         one
                     );
                 },
@@ -849,7 +851,7 @@ public:
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),
                 [&](auto & hybrid, auto const & pinned, auto & one) {
-                    return m_steps.updateGiven(hybrid, f, pinned, policy, one);
+                    return m_steps.updateGiven(hybrid, f, pinned, reducing, one);
                 },
                 result
             );
@@ -861,7 +863,7 @@ public:
                 m_state.points(),
                 m_state.m_conditionals,
                 measurement,
-                policy,
+                reducing,
                 internal::PointLikelihoodsAccess::points(result),
                 m_posterior
             );

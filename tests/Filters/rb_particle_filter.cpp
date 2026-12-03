@@ -802,12 +802,15 @@ TEST(ParticleGaussian, RoughenMovesTheParticlesAndKeepsTheirGaussians)
 }
 
 // Under a Gate, particles whose innovation fails get log-likelihood and log-weight minus infinity
-// while the rest are updated, and a fix no particle can explain is rejected and changes nothing.
+// while the rest are updated, the same as under the gate given its threshold for the fix's two
+// coordinates, which the filter computes once for every particle; and a fix no particle can explain
+// is rejected and changes nothing.
 TEST(RbParticleFilter, AGateZeroesTheParticlesAMeasurementContradicts)
 {
     auto rng = std::mt19937_64{10};
     auto filter =
         RbParticleFilter{makeModel(), drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), 400, rng)};
+    auto byThreshold = filter;
     // A fix 4 m off the prior mean: the particles near it pass the gate, the far ones don't.
     auto const result = filter.update(makeFix(Eigen::Vector2d{4, 0}), reductions::gate(0.99));
     ASSERT_TRUE(result);
@@ -816,6 +819,13 @@ TEST(RbParticleFilter, AGateZeroesTheParticlesAMeasurementContradicts)
     EXPECT_GT(rejected, 0);
     EXPECT_LT(rejected, 400);
     EXPECT_EQ((filter.state().logWeights() == -std::numeric_limits<double>::infinity()).count(), rejected);
+    auto const thresholded = byThreshold.update(
+        makeFix(Eigen::Vector2d{4, 0}),
+        reductions::gate(Emrys::NisThreshold{Emrys::chiSquaredQuantile<double>(0.99, 2)})
+    );
+    ASSERT_TRUE(thresholded);
+    EXPECT_TRUE((thresholded->logLikelihoods() == result->logLikelihoods()).all());
+    EXPECT_TRUE((byThreshold.state().logWeights() == filter.state().logWeights()).all());
 
     // A fix no particle can explain is rejected and changes nothing.
     auto const before = filter.state();
