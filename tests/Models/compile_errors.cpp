@@ -1087,6 +1087,10 @@ squareRootOtherScalar()
 [[maybe_unused]] auto const monitor = Emrys::NeesMonitor<Emrys::Cumulative, 5>{};
 #endif
 
+#if defined(WHITENESS_NO_LAGS)  // static_assert: Consistency.h: a whiteness test runs over at least one lag
+[[maybe_unused]] auto const monitor = Emrys::WhitenessMonitor<Emrys::Linear<2>, 0>{};
+#endif
+
 // Measurement models and their observations.
 
 #if defined(OBSERVATION_OF_NO_MODEL)  // static_assert: MeasurementModel.h: an observation is of a model

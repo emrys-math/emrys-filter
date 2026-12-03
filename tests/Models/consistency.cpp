@@ -1,7 +1,9 @@
-// NisMonitor, nees(), and NeesMonitor of Models/Consistency.h (step 2b and the Agent-friendly use
-// section of the roadmap): the monitors' sliding window and bounds, and the NEES against a
-// plain-Eigen Mahalanobis distance, across a periodic seam, and for every form of the Gaussian.
-// The chi-squared CDF and quantile they read are tested in tests/Core/chi_squared.cpp.
+// NisMonitor, nees(), NeesMonitor, and WhitenessMonitor of Models/Consistency.h (step 2b, step 17zr,
+// and the Agent-friendly use section of the roadmap): the monitors' sliding window and bounds, the
+// NEES against a plain-Eigen Mahalanobis distance, across a periodic seam, and for every form of the
+// Gaussian, and the autocorrelation of whitened innovations against plain Eigen. The whiteness test's
+// rate over Monte Carlo runs is in tests/Filters/kalman_filter.cpp. The chi-squared CDF and quantile
+// they read are tested in tests/Core/chi_squared.cpp.
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -19,6 +21,7 @@
 #include <numbers>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using Emrys::chiSquaredQuantile;
 using Emrys::NisMonitor;
@@ -360,4 +363,175 @@ TEST(NeesMonitor, AddsEachEstimateWithItsDimension)
     monitor.add(truth, estimate);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
     EXPECT_EQ(monitor.degreesOfFreedom(), 6);
+}
+
+namespace
+{
+
+/** Six innovations in two coordinates, each with its own covariance. */
+std::vector<Emrys::Innovation<Emrys::Linear<2>>>
+makeInnovations()
+{
+    auto innovations = std::vector<Emrys::Innovation<Emrys::Linear<2>>>{};
+    for (int k = 0; k < 6; ++k)
+    {
+        double const t = double(k);
+        auto const residual = Eigen::Vector2d{std::sin(1.0 + 2.0 * t), std::cos(0.5 + 3.0 * t)};
+        auto const cov = Eigen::Matrix2d{{1.0 + 0.2 * t, 0.3}, {0.3, 2.0 - 0.1 * t}};
+        innovations.emplace_back(residual, cov);
+    }
+    return innovations;
+}
+
+}  // namespace
+
+// The monitor's autocorrelation at each lag is that of the innovations whitened by the Cholesky
+// factors of their covariances, computed here in plain Eigen; the per-lag bound is z / sqrt(N_l)
+// with z^2 the chi-squared quantile of one degree of freedom; the statistic is the sum of
+// N_l rho_l^2 and its bound the chi-squared quantile with a degree of freedom per lag; and reset()
+// forgets every innovation.
+TEST(WhitenessMonitor, IsTheAutocorrelationOfTheWhitenedInnovations)
+{
+    auto const innovations = makeInnovations();
+    auto whitened = std::vector<Eigen::Vector2d>{};
+    for (auto const & innovation : innovations)
+    {
+        Eigen::Matrix2d const lower = innovation.covarianceLower().llt().matrixL();
+        whitened.push_back(lower.triangularView<Eigen::Lower>().solve(innovation.residual()));
+    }
+    auto const byHand = [&](std::size_t lag) {
+        double products = 0;
+        double earlier = 0;
+        double later = 0;
+        for (std::size_t k = lag; k < whitened.size(); ++k)
+        {
+            products += whitened[k - lag].dot(whitened[k]);
+            earlier += whitened[k - lag].squaredNorm();
+            later += whitened[k].squaredNorm();
+        }
+        return products / std::sqrt(earlier * later);
+    };
+
+    auto monitor = Emrys::WhitenessMonitor<Emrys::Linear<2>, 3>{};
+    EXPECT_EQ(monitor.autocorrelation(1).error(), Emrys::NumericError::Empty);
+    EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::Empty);
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        monitor.add(innovations[k]);
+    }
+    // Three innovations give pairs at lags 1 and 2 but none at lag 3.
+    EXPECT_TRUE(monitor.autocorrelation(2));
+    EXPECT_EQ(monitor.autocorrelation(3).error(), Emrys::NumericError::Empty);
+    EXPECT_EQ(monitor.statistic().error(), Emrys::NumericError::Empty);
+    for (std::size_t k = 3; k < innovations.size(); ++k)
+    {
+        monitor.add(innovations[k]);
+    }
+    EXPECT_EQ(monitor.count(), 6);
+
+    double statistic = 0;
+    for (Eigen::Index lag = 1; lag <= 3; ++lag)
+    {
+        double const rho = byHand(std::size_t(lag));
+        double const pairs = double((6 - lag) * 2);
+        EXPECT_NEAR(monitor.autocorrelation(lag).value(), rho, 1e-14);
+        EXPECT_NEAR(
+            monitor.autocorrelationBound(lag, 0.95).value(),
+            std::sqrt(chiSquaredQuantile<double>(0.95, 1) / pairs),
+            1e-14
+        );
+        statistic += pairs * rho * rho;
+    }
+    EXPECT_NEAR(monitor.statistic().value(), statistic, 1e-13);
+    EXPECT_NEAR(monitor.bound(0.99), chiSquaredQuantile<double>(0.99, 3), 1e-14);
+    auto const expected = statistic > monitor.bound(0.99) ? Emrys::Whiteness::Correlated : Emrys::Whiteness::White;
+    EXPECT_EQ(monitor.verdict(0.99), expected);
+
+    monitor.reset();
+    EXPECT_EQ(monitor.count(), 0);
+    EXPECT_EQ(monitor.autocorrelation(1).error(), Emrys::NumericError::Empty);
+}
+
+// A sequence that repeats its innovation is perfectly correlated, rho = 1 at every lag, and one that
+// alternates its sign has rho = -1 at lag 1: both are Correlated. In one coordinate, whose ring of
+// innovations is a single row.
+TEST(WhitenessMonitor, FindsARepeatedInnovationCorrelated)
+{
+    auto const check = [](double sign) {
+        auto monitor = Emrys::WhitenessMonitor<Emrys::Linear<1>, 2>{};
+        for (int k = 0; k < 20; ++k)
+        {
+            double const value = k % 2 == 0 ? 1.0 : sign;
+            monitor.add(
+                Emrys::Innovation<Emrys::Linear<1>>{
+                    Eigen::Matrix<double, 1, 1>{value},
+                    Eigen::Matrix<double, 1, 1>{4.0}
+                }
+            );
+        }
+        EXPECT_NEAR(monitor.autocorrelation(1).value(), sign, 1e-15);
+        EXPECT_NEAR(monitor.autocorrelation(2).value(), 1.0, 1e-15);
+        EXPECT_EQ(monitor.verdict(0.999), Emrys::Whiteness::Correlated);
+    };
+    check(1.0);
+    check(-1.0);
+}
+
+// An innovation whose covariance doesn't factorize is added as NaN, which leaves the monitor with
+// no autocorrelation or verdict until reset(), while the bounds, which read no innovation, remain.
+TEST(WhitenessMonitor, NonFiniteUntilReset)
+{
+    auto monitor = Emrys::WhitenessMonitor<Emrys::Linear<2>, 1>{};
+    for (auto const & innovation : makeInnovations())
+    {
+        monitor.add(innovation);
+    }
+    EXPECT_TRUE(monitor.verdict(0.99));
+    monitor.add(Emrys::Innovation<Emrys::Linear<2>>{Eigen::Vector2d{1, 0}, Eigen::Matrix2d{{1, 2}, {2, 1}}});
+    for (auto const & innovation : makeInnovations())
+    {
+        monitor.add(innovation);
+    }
+    EXPECT_EQ(monitor.autocorrelation(1).error(), Emrys::NumericError::NonFinite);
+    EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::NonFinite);
+    EXPECT_TRUE(monitor.autocorrelationBound(1, 0.99));
+    monitor.reset();
+    for (auto const & innovation : makeInnovations())
+    {
+        monitor.add(innovation);
+    }
+    EXPECT_TRUE(monitor.verdict(0.99));
+}
+
+// A monitor in float computes in float, and one over a resizable space sizes its innovations by the
+// space it is given.
+TEST(WhitenessMonitor, InFloatAndOverAResizableSpace)
+{
+    auto monitor = Emrys::WhitenessMonitor<Emrys::Linear<1>, 1, float>{};
+    static_assert(std::is_same_v<decltype(monitor.statistic()), std::expected<float, Emrys::NumericError>>);
+    monitor.add(
+        Emrys::Innovation<Emrys::Linear<1>, float>{Eigen::Matrix<float, 1, 1>{1.0f}, Eigen::Matrix<float, 1, 1>{1.0f}}
+    );
+    monitor.add(
+        Emrys::Innovation<Emrys::Linear<1>, float>{Eigen::Matrix<float, 1, 1>{-2.0f}, Eigen::Matrix<float, 1, 1>{4.0f}}
+    );
+    EXPECT_NEAR(monitor.autocorrelation(1).value(), -1.0f, 1e-6f);
+
+    struct Ranges : Emrys::Repeated<Emrys::Linear<1>, 4>
+    {
+        using Repeated::Repeated;
+    };
+
+    auto const space = Ranges{Emrys::Linear<1>{}, 3};
+    auto resizable = Emrys::WhitenessMonitor<Ranges, 1>{space};
+    Eigen::VectorXd const residual = Eigen::VectorXd::LinSpaced(3, 1.0, 2.0);
+    Eigen::MatrixXd const cov = Eigen::MatrixXd::Identity(3, 3);
+    resizable.add(Emrys::Innovation<Ranges>{residual, cov});
+    resizable.add(Emrys::Innovation<Ranges>{residual, cov});
+    EXPECT_NEAR(resizable.autocorrelation(1).value(), 1.0, 1e-15);
+    EXPECT_NEAR(
+        resizable.autocorrelationBound(1, 0.95).value(),
+        std::sqrt(chiSquaredQuantile<double>(0.95, 1) / 3.0),
+        1e-14
+    );
 }

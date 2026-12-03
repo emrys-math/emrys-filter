@@ -4,7 +4,8 @@
  * Consistency checks (decisions.md [composed-features]): NisMonitor, a windowed chi-squared test on the
  * normalized innovation squared of a filter's updates, and nees() with NeesMonitor, the same test
  * on the normalized estimation error squared against a true state, which a simulation knows (see
- * simulate()). Both are fed by the caller. Read \ref Filters next.
+ * simulate()); and WhitenessMonitor, a test of whether a run's innovations are correlated in time.
+ * All are fed by the caller. Read \ref Filters next.
  */
 
 #include <algorithm>
@@ -17,12 +18,14 @@
 
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/ChiSquared.h>
+#include <EmrysFilter/Core/Cholesky.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/NumericError.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 #include <EmrysFilter/Distributions/GaussianForm.h>
+#include <EmrysFilter/Models/Linearization.h>
 #include <EmrysFilter/Models/Measurement.h>
 
 namespace Emrys
@@ -711,6 +714,278 @@ public:
         add(value ? Scalar(*value) : std::numeric_limits<Scalar>::quiet_NaN(),
             differenceDimension(internal::pathChoiceSubspace<Path>(estimate.space(), repetitions)));
     }
+};
+
+/** \ingroup Filters
+ * The verdict of a WhitenessMonitor's verdict(): whether the innovations' autocorrelations over
+ * its lags lie within the bound a white sequence stays within at a probability \f$ p \f$. A
+ * consistent filter's are found Correlated with probability \f$ 1 - p \f$.
+ */
+enum class Whiteness
+{
+    White,       ///< the statistic lies within the bound
+    Correlated,  ///< the statistic lies above it: the innovations are correlated in time
+};
+
+/** \ingroup Filters
+ * \brief A test of whether a run's innovations are white: uncorrelated from one update to the next.
+ *
+ * A consistent filter's innovations are independent in time, and each one whitened by its
+ * covariance, \f$ e_k = L_k^{-1} r_k \f$ with \f$ S_k = L_k L_k^T \f$, is standard normal in the
+ * measurement's \f$ m \f$ difference coordinates. The normalized sample autocorrelation of the
+ * whitened innovations at lag \f$ l \f$, over the \f$ n \f$ added,
+ * \f[
+ *   \rho_l = \frac{\sum_{k=l+1}^{n} e_{k-l}^T e_k}
+ *                 {\sqrt{\sum_{k=l+1}^{n} |e_{k-l}|^2 \; \sum_{k=l+1}^{n} |e_k|^2}},
+ * \f]
+ * is then near zero: its numerator is a sum of \f$ N_l = (n - l) m \f$ uncorrelated products of
+ * unit variance, and each factor under the root is near \f$ N_l \f$, so for a long run \f$ \rho_l \f$
+ * is normal with mean zero and variance \f$ 1 / N_l \f$, and the lags' numerators are uncorrelated
+ * with each other. autocorrelation() returns \f$ \rho_l \f$, and autocorrelationBound() the bound on
+ * \f$ |\rho_l| \f$ that holds with a probability, lag by lag. verdict() tests all the lags at once
+ * by the sum \f$ Q = \sum_{l=1}^{L} N_l \rho_l^2 \f$, which is then chi-squared with \f$ L \f$
+ * degrees of freedom, against its one-sided bound() at a probability: a consistent filter is found
+ * Correlated with the probability left over.
+ *
+ * A filter whose process noise is set too small trusts its prediction too much, so each update
+ * corrects only part of its error and leaves the rest to the next: its innovations are correlated
+ * from step to step, and the test finds them so where the NIS of the same run may pass, since the
+ * innovation covariance it reports can still match the innovations' spread. Whitening by each
+ * update's own \f$ S_k \f$ lets the test take a run whose covariances change from step to step, and
+ * weights every coordinate alike.
+ *
+ * The monitor is fed by the caller, as NisMonitor is, with the updates of one measurement in
+ * \a Space, in order: each is added whether or not its policy accepted it (see NisMonitor), and a
+ * run that interleaves several measurements keeps a monitor for each. \a Lags, the number of lags
+ * tested, is fixed at compile time, so the monitor keeps the last \a Lags whitened innovations and
+ * three sums per lag, and allocates nothing for a bounded \a Space. It runs over every update
+ * since construction or reset(), as a Cumulative NisMonitor does: the test of a whole run.
+ *
+ * \code
+ * auto monitor = WhitenessMonitor<Fix, 5>{};
+ * if (auto const updated = filter.update(fix)) { monitor.add(*updated); }
+ * if (monitor.verdict(0.99) == Whiteness::Correlated) { ... }
+ * \endcode
+ *
+ * The chi-squared law of \f$ Q \f$ is a limit over a long run: with too few updates against
+ * \a Lags, a white run is found Correlated more often than \f$ 1 - p \f$ says. verdict() fails with
+ * Empty until every lag has a pair, \f$ n > L \f$, and with NonFinite once an innovation whose
+ * covariance doesn't factorize has been added, until reset().
+ *
+ * The test of each lag is the whiteness test of
+ * \ref BarShalom2001 "Bar-Shalom, Li, and Kirubarajan (2001)", as given in
+ * \ref Seago2010 "Seago and Vallado (2010)", equation (15) and the text after it: the time-average
+ * sample autocorrelation, which subtracts no mean, and its variance \f$ 1 / (n - l) \f$ for a white
+ * series. They test the scalar residuals of one measurement type, each divided by the root of its
+ * variance; here a vector innovation is whitened by the Cholesky factor of its covariance and the
+ * products are summed over its coordinates, which gives the count \f$ N_l = (n - l) m \f$. They
+ * report that the test finds correlation less readily than tests of the semi-variogram do. For the
+ * lags together they name the Ljung-Box test and give no formula: \f$ Q \f$ is the sum of the
+ * [Box-Pierce test](https://en.wikipedia.org/wiki/Ljung%E2%80%93Box_test) with each lag's own
+ * count, and its law is derived above.
+ *
+ * \sa NisMonitor, NeesMonitor
+ */
+template <Space S, int Lags, typename Scalar = double>
+class WhitenessMonitor
+{
+    static_assert(Lags > 0, "a whiteness test runs over at least one lag");
+
+    using Rows = DifferenceSpace<S>;  ///< the space of a whitened innovation
+
+    /// the last Lags whitened innovations, one per column
+    using Ring =
+        internal::MatrixOf<Scalar, valueDimensionAtCompileTime<Rows>, Lags, maxValueDimensionAtCompileTime<Rows>, Lags>;
+
+    using Sums = Eigen::Array<Scalar, Lags, 1>;  ///< a sum per lag
+
+public:
+
+    /** A monitor of the innovations of a measurement in a space that is default-constructible. */
+    WhitenessMonitor()
+        requires std::is_default_constructible_v<S>
+        : WhitenessMonitor(S{})
+    {}
+
+    /** A monitor of the innovations of a measurement in \a space. */
+    explicit WhitenessMonitor(S const & space)
+    {
+        m_ring.resize(differenceDimension(space), Lags);
+        reset();
+    }
+
+    /** Adds the innovation \a innovation: whitened by the Cholesky factor of its covariance, or NaN
+     * if the covariance doesn't factorize, so that autocorrelation() and verdict() fail with
+     * NonFinite until reset().
+     */
+    void
+    add(Innovation<S, Scalar> const & innovation)
+    {
+        using Matrix = typename Innovation<S, Scalar>::MatrixType;
+        EMRYS_FILTER_ASSERT(
+            innovation.differenceDimension() == m_ring.rows() && "the innovation must be in the monitor's space"
+        );
+        auto const cholesky = CholeskyFactorization<Matrix>{innovation.covarianceLower()};
+        DifferenceVector<S, Scalar> whitened = innovation.residual();
+        if (cholesky.isPositiveDefinite())
+        {
+            cholesky.whitenInPlace(whitened);
+        }
+        else
+        {
+            whitened.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+        }
+        Scalar const squared = whitened.squaredNorm();
+        Eigen::Index const pairs = std::min<Eigen::Index>(m_count, Lags);
+        for (Eigen::Index lag = 1; lag <= pairs; ++lag)
+        {
+            auto const earlier = m_ring.col((m_next - lag + Lags) % Lags);
+            m_products(lag - 1) += earlier.dot(whitened);
+            m_earlier(lag - 1) += earlier.squaredNorm();
+            m_later(lag - 1) += squared;
+        }
+        m_ring.col(m_next) = whitened;
+        m_next = (m_next + 1) % Lags;
+        ++m_count;
+    }
+
+    /** Adds an update with a single branch, as from %Gaussian noise: a MeasurementUpdate, or the
+     * FilterUpdate a filter returns, accepted or not. With several branches, pass the innovation
+     * of the one to test, <tt>add(update.branches[i].innovation)</tt>.
+     */
+    template <typename Update>
+        requires requires(Update const & update, WhitenessMonitor & monitor) {
+            monitor.add(update.branches.front().innovation);
+        }
+    void
+    add(Update const & update)
+    {
+        EMRYS_FILTER_ASSERT(
+            update.branches.size() == 1 && "with several branches, pass the innovation to test with add(innovation)"
+        );
+        add(update.branches.front().innovation);
+    }
+
+    /** Forgets every innovation added. */
+    void
+    reset()
+    {
+        m_ring.setZero();
+        m_products.setZero();
+        m_earlier.setZero();
+        m_later.setZero();
+        m_count = 0;
+        m_next = 0;
+    }
+
+    /** \returns the number of innovations added */
+    [[nodiscard]] Eigen::Index
+    count() const
+    {
+        return m_count;
+    }
+
+    /** \returns the normalized sample autocorrelation \f$ \rho_l \f$ of the whitened innovations at
+     * the lag \a lag, from 1 to \a Lags; or Empty of NumericError if no two innovations are
+     * \a lag apart, or NonFinite if one added was NaN or every one is zero
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    autocorrelation(Eigen::Index lag) const
+    {
+        EMRYS_FILTER_ASSERT(lag >= 1 && lag <= Lags && "the lag must be one the monitor keeps");
+        if (m_count <= lag)
+        {
+            return std::unexpected{NumericError::Empty};
+        }
+        Scalar const value = m_products(lag - 1) / Eigen::numext::sqrt(Scalar(m_earlier(lag - 1) * m_later(lag - 1)));
+        if (!isFinite(value))
+        {
+            return std::unexpected{NumericError::NonFinite};
+        }
+        return value;
+    }
+
+    /** \returns the bound on \f$ |\rho_l| \f$ at the lag \a lag that the autocorrelation of white
+     * innovations stays within with probability \a probability, \f$ z / \sqrt{N_l} \f$ with
+     * \f$ z \f$ the normal quantile at \f$ (1 + p) / 2 \f$; or Empty of NumericError if no two
+     * innovations are \a lag apart
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    autocorrelationBound(Eigen::Index lag, Scalar probability) const
+    {
+        EMRYS_FILTER_ASSERT(lag >= 1 && lag <= Lags && "the lag must be one the monitor keeps");
+        if (m_count <= lag)
+        {
+            return std::unexpected{NumericError::Empty};
+        }
+        // z^2 is chi-squared with one degree of freedom.
+        Scalar const squared = chiSquaredQuantile<Scalar>(probability, Scalar(1));
+        return Eigen::numext::sqrt(Scalar(squared / pairCount(lag)));
+    }
+
+    /** \returns the statistic \f$ Q = \sum_{l=1}^{L} N_l \rho_l^2 \f$, chi-squared with \a Lags
+     * degrees of freedom for white innovations; or Empty of NumericError until every lag has a
+     * pair, or NonFinite as autocorrelation() fails with it
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    statistic() const
+    {
+        if (m_count <= Lags)
+        {
+            return std::unexpected{NumericError::Empty};
+        }
+        Scalar total = 0;
+        for (Eigen::Index lag = 1; lag <= Lags; ++lag)
+        {
+            auto const rho = autocorrelation(lag);
+            if (!rho)
+            {
+                return std::unexpected{rho.error()};
+            }
+            total += pairCount(lag) * *rho * *rho;
+        }
+        return total;
+    }
+
+    /** \returns the bound on statistic() that white innovations stay within with probability
+     * \a probability: the chi-squared quantile at \a probability with \a Lags degrees of freedom
+     */
+    [[nodiscard]] Scalar
+    bound(Scalar probability) const
+    {
+        return chiSquaredQuantile<Scalar>(probability, Scalar(Lags));
+    }
+
+    /** \returns where statistic() lies against bound() at \a probability, as a Whiteness; or the
+     * NumericError of statistic(). The verdict is no \c bool, as NisMonitor's isn't, so that
+     * <tt>!monitor.verdict(p)</tt> can't be read as a test of whiteness.
+     */
+    [[nodiscard]] std::expected<Whiteness, NumericError>
+    verdict(Scalar probability) const
+    {
+        auto const value = statistic();
+        if (!value)
+        {
+            return std::unexpected{value.error()};
+        }
+        return *value > bound(probability) ? Whiteness::Correlated : Whiteness::White;
+    }
+
+private:
+
+    /** \returns \f$ N_l \f$, the number of products summed at the lag \a lag */
+    [[nodiscard]] Scalar
+    pairCount(Eigen::Index lag) const
+    {
+        return internal::scalarFromCount<Scalar>((m_count - lag) * m_ring.rows());
+    }
+
+    Ring m_ring{};             ///< the last Lags whitened innovations
+    Sums m_products{};         ///< per lag, the sum of e_{k-l}^T e_k
+    Sums m_earlier{};          ///< per lag, the sum of |e_{k-l}|^2
+    Sums m_later{};            ///< per lag, the sum of |e_k|^2
+    Eigen::Index m_count = 0;  ///< the number of innovations added
+    Eigen::Index m_next = 0;   ///< the column of m_ring the next innovation goes to
 };
 
 }  // namespace Emrys

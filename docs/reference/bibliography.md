@@ -32,7 +32,7 @@ D. Barber. Expectation correction for smoothed inference in switching linear dyn
 Y. Bar-Shalom and E. Tse. Tracking in a cluttered environment with probabilistic data association. *Automatica*, 11(5):451–460, 1975. [doi:10.1016/0005-1098(75)90021-7](https://doi.org/10.1016/0005-1098%2875%2990021-7). No free copy found.
 
 \anchor BarShalom2001
-Y. Bar-Shalom, X. R. Li, and T. Kirubarajan. *Estimation with Applications to Tracking and Navigation: Theory, Algorithms and Software*. Wiley, 2001. [doi:10.1002/0471221279](https://doi.org/10.1002/0471221279). **Not read.** The comments that cite it take their numbers from \ref Chen2023 "Chen et al. (2023)" (NIS and NEES), \ref Hashimzade2024 "Hashimzade et al. (2024)" (IMM), \ref BarShalom1975 "Bar-Shalom and Tse (1975)" (gating), and [Discretization](https://en.wikipedia.org/wiki/Discretization#Discretization_of_linear_state_space_models). No free copy found.
+Y. Bar-Shalom, X. R. Li, and T. Kirubarajan. *Estimation with Applications to Tracking and Navigation: Theory, Algorithms and Software*. Wiley, 2001. [doi:10.1002/0471221279](https://doi.org/10.1002/0471221279). **Not read.** The comments that cite it take their numbers from \ref Chen2023 "Chen et al. (2023)" (NIS and NEES), \ref Seago2010 "Seago and Vallado (2010)" (the whiteness test), \ref Hashimzade2024 "Hashimzade et al. (2024)" (IMM), \ref BarShalom1975 "Bar-Shalom and Tse (1975)" (gating), and [Discretization](https://en.wikipedia.org/wiki/Discretization#Discretization_of_linear_state_space_models). No free copy found.
 
 \anchor Bell1993
 B. M. Bell and F. W. Cathey. The iterated Kalman filter update as a Gauss-Newton method. *IEEE Transactions on Automatic Control*, 38(2):294–297, 1993. [doi:10.1109/9.250476](https://doi.org/10.1109/9.250476). **Not read.** Described in J. Huai and X. Gao, A quick guide for the iterated extended Kalman filter on manifolds, [arXiv:2307.09237](https://arxiv.org/abs/2307.09237), §II and Algorithm 1. No free copy found.
@@ -228,6 +228,9 @@ S. F. Schmidt. Application of state-space methods to navigation problems. In C. 
 
 \anchor Schon2005
 T. Schön, F. Gustafsson, and P.-J. Nordlund. Marginalized particle filters for mixed linear/nonlinear state-space models. *IEEE Transactions on Signal Processing*, 53(7):2279–2289, 2005. [doi:10.1109/tsp.2005.849151](https://doi.org/10.1109/tsp.2005.849151). Free: [preprint, archived](https://web.archive.org/web/20251013223643/https://people.isy.liu.se/rt/schon/Publications/SchonGN2004.pdf).
+
+\anchor Seago2010
+J. H. Seago and D. A. Vallado. Goodness-of-fit tests for sequential orbit determination. Paper AAS 10-149, AAS/AIAA Space Flight Mechanics Meeting, San Diego, 2010. No DOI. Equation (15) is the time-average sample autocorrelation of a filter's residuals, each divided by the root of its variance, and the text after it gives the variance of the estimate for a white series; they credit the test to \ref BarShalom2001 "Bar-Shalom et al. (2001)". Free: [PDF, the copy of the authors' employer](https://www.agi.com/getmedia/46a6e586-04c6-4696-9b3a-c2238b28dd18/Goodness-of-Fit-Tests-for-Sequential-Orbit-Determination.pdf?ext=.pdf).
 
 \anchor Silverman1986
 B. W. Silverman. *Density Estimation for Statistics and Data Analysis*. Chapman and Hall, 1986. [doi:10.1201/9781315140919](https://doi.org/10.1201/9781315140919). The DOI is the electronic edition of 2018. **Not read.** Described in [Multivariate kernel density estimation](https://en.wikipedia.org/wiki/Multivariate_kernel_density_estimation#Rule_of_thumb), with a diagonal bandwidth where the library takes the data's covariance. No free copy found.

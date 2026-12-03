@@ -216,14 +216,6 @@ Done when: the three pass their tests on all three compilers.
 
 Done when: each passes its test on all three compilers.
 
-## 17zr. Innovation whiteness test — not started
-
-The third consistency test beside the NIS and the NEES [innovation-statistics]: whether a run's innovations are correlated in time (Bar-Shalom, Li, and Kirubarajan 2001, ch. 5), which a mistuned filter can show while its NIS passes.
-
-- [ ] The normalized sample autocorrelation of the innovations at lags 1 to $L$, with its acceptance region, beside `NeesMonitor`. Test: over Monte Carlo runs of a correctly tuned filter it accepts at its stated rate; with $Q$ too small it rejects.
-
-Done when: it passes its test on all three compilers.
-
 ## 16c. Fusion rules, out-of-sequence updates, and consensus — not started
 
 The distributed-fusion operations that are pure functions of the library's types [distributed-fusion]; the node bookkeeping is the tracker's.
@@ -501,6 +493,7 @@ Finished steps, kept so that the step numbers the headers, tests, and documents 
 | 17zt | Constant items `on<Name>(H)` and `offset()` in `affineIn()`, models without a function in place of the matrix forms, functions that write their Jacobians by block (`writesJacobians()`, `BatchedOutput`'s free functions), `shared(path<Name>)`, and compositions that forward their parts' Jacobians in a batch | [affine-coordinates], [returned-jacobians], [linear-sensors], [whole-state-models], [transform-policies], [batched-functions], [fixed-step-models] |
 | 17zv | `OrnsteinUhlenbeck<B, RevertingTo<M>>`, an Ornstein-Uhlenbeck block about a mean read from another block | [continuous-time-noise] |
 | 17zw | What 17zt left: constant items read in closed form and taken by a batched function, the blocks wanted passed on by the update given a block, a composition at a point, and `transform()`, and `onEach()` of a model that names `shared(path<Name>)` | [affine-coordinates], [returned-jacobians], [batched-functions] |
+| 17zr | `WhitenessMonitor`, the autocorrelation of a run's whitened innovations at lags 1 to $L$ and its chi-squared test | [innovation-statistics], [printing-and-simulation] |
 | 17zu | Selections of a repeated block, `path<Landmarks>[k]`, `[Eigen::seqN(first, n)]`, or a list, in `reads()`, `writes()`, placements, compositions, the accessors, every distribution, and every filter | [repetition-selections], [selected-reads], [selected-writes], [composed-selections], [model-placement] |
 | 18 | Execution policies: every loop over a count takes a policy as its first argument, `execution::sequential` by default | [execution-policies] |
 | 18c | Batched functions, `batched(f)` and `batchSize(n)`, called once per batch at every call site: the particle filter, the point-mass filter, the Rao-Blackwellized reweighting, the sigma-point transforms, the update given a block, `on()`, `blockwise()`, and `onEach()` | [batched-functions] |

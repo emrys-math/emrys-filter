@@ -1,11 +1,12 @@
-// KalmanFilter (step 2, 2b, 13d; [reduction-policies], [templated-measurements], [filters-and-recursions],
+// KalmanFilter (step 2, 2b, 13d, 17zr; [reduction-policies], [templated-measurements], [filters-and-recursions],
 // [composed-features], [fixed-step-models], [borrowed-intermediates], [upkeep]): deduction and accessors, predict and
 // update match the closed form under every method, a fixed-step model fixes the step and the method, the in-place steps
 // read only the covariance's lower triangle, upkeep repairs its covariance, measurements of different types and methods
 // through one filter, Collapse
 // matches the moment-matched mixture of the branches (including across a periodic seam), mixture noise and gates reject
 // injected outliers, Gate per noise component, NisMonitor flags mistuned measurement noise, and NeesMonitor flags
-// mistuned process noise on a target drawn by simulate().
+// mistuned process noise on a target drawn by simulate(), and WhitenessMonitor accepts at its rate and finds too small
+// a process noise.
 
 #include <EmrysFilter/Models/Consistency.h>
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -819,6 +820,52 @@ TEST(NeesMonitor, FlagsMistunedProcessNoise)
     EXPECT_EQ(monitors[0].verdict(0.999), Emrys::Consistency::Consistent) << monitors[0].average().value();
     EXPECT_EQ(monitors[1].verdict(0.999), Emrys::Consistency::Overconfident);
     EXPECT_EQ(monitors[2].verdict(0.999), Emrys::Consistency::Underconfident);
+}
+
+// Over 400 independent runs of 100 steps, the whiteness test over lags 1 to 5 at 0.95 (roadmap step
+// 17zr) finds the innovations of the filter assuming the model's process noise White in about 95% of
+// the runs, and those of one assuming 1% of it Correlated in nearly every run. The runs are drawn as
+// in FlagsMistunedProcessNoise. For a test that accepts with probability 0.95, the count of 400 that
+// it accepts has a standard deviation of 4.4, and the band is four of them on each side of 380. With
+// this seed under Clang and libstdc++, 376 runs were White and the mistuned filter was Correlated in
+// all 400; both counts are printed on failure.
+TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
+{
+    auto rng = std::mt19937_64{31};
+    auto const model = makeModel();
+    auto const fixNoise = GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), R};
+    auto const fixDensity = fixNoise.toDensity().value();
+    auto const initial = makeInitial();
+    auto const scales = std::array<double, 2>{1.0, 0.01};
+    auto white = std::array<int, 2>{};
+    int const runs = 400;
+    for (int run = 0; run < runs; ++run)
+    {
+        auto filters = std::vector<KalmanFilter<Gaussian<State>, decltype(makeModel())>>{};
+        auto monitors = std::array<Emrys::WhitenessMonitor<Linear<2>, 5>, 2>{};
+        for (double const scale : scales)
+        {
+            filters.emplace_back(ConstantVelocity<Position, Velocity>{scale * accelDensity}, initial);
+        }
+        Vector4 truth = Emrys::drawSamples(initial.toDensity().value(), 1, rng);
+        for (int step = 0; step < 100; ++step)
+        {
+            truth = Emrys::simulate(State{}, truth, model, rng, timeStep);
+            Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
+            for (std::size_t i = 0; i < 2; ++i)
+            {
+                filters[i].predict(timeStep);
+                monitors[i].add(filters[i].update(makeFix(z, methods::linearized())).value());
+            }
+        }
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            white[i] += monitors[i].verdict(0.95).value() == Emrys::Whiteness::White ? 1 : 0;
+        }
+    }
+    EXPECT_GE(white[0], 363) << white[0] << " of " << runs << " white, " << runs - white[1] << " mistuned correlated";
+    EXPECT_LE(white[0], 397) << white[0] << " of " << runs << " white";
+    EXPECT_LE(white[1], 4) << runs - white[1] << " of " << runs << " mistuned runs correlated";
 }
 
 // A recursion of the user's own, FadingMemory over a KalmanRecursion (tests/user_recursion.h), meets Recursion by its
