@@ -442,6 +442,31 @@ symmetricFromLower(Eigen::MatrixBase<Derived> const & matrix)
     }
 }
 
+/** Makes the square \a matrix symmetric in place, \f$ (A + A^T) / 2 \f$: each pair of elements
+ * across the diagonal is averaged once and written to both, and the diagonal is left as it is. The
+ * result is bitwise that of `matrix = (0.5 * (matrix + matrix.transpose())).eval()`, since
+ * \f$ a + b = b + a \f$ exactly and \f$ (d + d) / 2 = d \f$, but with no temporary of the matrix
+ * and half the arithmetic; only a diagonal element so large that \f$ d + d \f$ overflows differs,
+ * kept here where the expression gives infinity.
+ */
+template <typename Derived>
+void
+symmetrize(Eigen::MatrixBase<Derived> & matrix)
+{
+    using Scalar = typename Derived::Scalar;
+    EMRYS_FILTER_ASSERT(matrix.rows() == matrix.cols() && "only a square matrix is made symmetric");
+    Eigen::Index const n = matrix.rows();
+    for (Eigen::Index j = 0; j < n; ++j)
+    {
+        for (Eigen::Index i = j + 1; i < n; ++i)
+        {
+            Scalar const average = Scalar(Scalar(0.5) * Scalar(matrix.coeff(i, j) + matrix.coeff(j, i)));
+            matrix.coeffRef(i, j) = average;
+            matrix.coeffRef(j, i) = average;
+        }
+    }
+}
+
 /** \returns a lazy expression for the block of the symmetric matrix whose lower
  * triangle is \a matrix, at rows \a rows and columns \a cols. Only lower-triangle
  * entries of \a matrix are read, whatever order the indices are in. The expression

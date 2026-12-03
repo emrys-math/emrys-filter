@@ -894,7 +894,7 @@ public:
                     return OutputMatrix{multiply(result.jacobian, cross)};
                 }
             }();
-            cov = (Scalar(0.5) * (cov + cov.transpose())).eval();
+            internal::symmetrize(cov);
             return GaussianParams<OutputSpace, Scalar>{m_outputSpace, result.mean, std::move(cov)};
         }
         else
@@ -906,7 +906,7 @@ public:
             Index const offset = m_differenceOffsets[position];
             Index const rows = argInput(std::get<position>(m_args)).differenceDimension();
             auto const symmetric = [](OutputMatrix & a) {
-                a = (Scalar(0.5) * (a + a.transpose())).eval();
+                internal::symmetrize(a);
             };
             // N: each other input's share, from its own columns of J or rows of Psi.
             OutputMatrix inputs = OutputMatrix::Zero(m, m);

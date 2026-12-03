@@ -1362,44 +1362,81 @@ ReadLinearization(Jacobian, Indices const &, Error) -> ReadLinearization<Jacobia
 
 /** \returns \f$ N \f$ of a linear method's prediction of \a resolved, whose joint Jacobian over the
  * Transform \a problem is \a jacobian, as a \a Matrix: \f$ \sum_k J_k C_k J_k^T \f$ over the call's
- * uncertain inputs, which follow the blocks read among the problem's inputs, and zero without them
+ * uncertain inputs, which follow the blocks read among the problem's inputs, and zero without them.
+ * \a covariances are the \f$ C_k \f$, symmetric, as symmetricInputCovariances() makes them.
  */
-template <typename Matrix, typename R, typename Problem, typename Jacobian>
+template <typename Matrix, typename R, typename Problem, typename Jacobian, typename Covariances>
 [[nodiscard]] Matrix
-inputsCovariance(R const & resolved, Problem const & problem, Jacobian const & jacobian)
+inputsCovariance(
+    R const & /*resolved*/,
+    Problem const & problem,
+    Jacobian const & jacobian,
+    Covariances const & covariances
+)
 {
     using Scalar = typename Matrix::Scalar;
     Eigen::Index const m = jacobian.rows();
     Matrix result = Matrix::Zero(m, m);
-    auto const inputs = resolved.inputs();
     [&]<std::size_t... P>(std::index_sequence<P...>) {
         [[maybe_unused]] auto const add = [&]<std::size_t K>(std::integral_constant<std::size_t, K>) {
-            auto const & input = inputOf(std::get<K>(inputs));
-            using Input = std::remove_cvref_t<decltype(input)>;
-            using NoiseMatrix = MatrixOf<
-                Scalar,
-                Input::DifferenceDimensionAtCompileTime,
-                Input::DifferenceDimensionAtCompileTime,
-                Input::MaxDifferenceDimensionAtCompileTime,
-                Input::MaxDifferenceDimensionAtCompileTime>;
+            auto const & cov = std::get<K>(covariances);
+            using Cov = std::remove_cvref_t<decltype(cov)>;
             using InputJacobian = MatrixOf<
                 Scalar,
                 Matrix::RowsAtCompileTime,
-                Input::DifferenceDimensionAtCompileTime,
+                Cov::RowsAtCompileTime,
                 Matrix::MaxRowsAtCompileTime,
-                Input::MaxDifferenceDimensionAtCompileTime>;
-            Eigen::Index const d = input.differenceDimension();
-            InputJacobian const block = jacobian.middleCols(problem.differenceOffset(K + 1), d);
-            NoiseMatrix const cov = symmetricFromLower<NoiseMatrix>(covarianceLowerOf(input));
+                Cov::MaxRowsAtCompileTime>;
+            InputJacobian const block = jacobian.middleCols(problem.differenceOffset(K + 1), cov.rows());
             result.noalias() += multiply(multiply(block, cov), block.transpose());
         };
         (add(std::integral_constant<std::size_t, P>{}), ...);
     }(std::make_index_sequence<R::InputCount>{});
     if constexpr (R::InputCount > 0)
     {
-        result = (Scalar(0.5) * (result + result.transpose())).eval();
+        internal::symmetrize(result);
     }
     return result;
+}
+
+/** \returns the covariance of each of the call's uncertain inputs of \a resolved, made symmetric
+ * from its lower triangle, in \a Scalar, as a tuple in their order: what inputsCovariance() carries
+ * through the Jacobian, made once for a caller that carries it at many points.
+ */
+template <typename Scalar, typename R>
+[[nodiscard]] auto
+symmetricInputCovariances(R const & resolved)
+{
+    return std::apply(
+        [](auto const &... argument) {
+            // Unused where the call has no uncertain inputs.
+            [[maybe_unused]] auto const symmetricOf = [](auto const & input) {
+                using Input = std::remove_cvref_t<decltype(input)>;
+                using Cov = MatrixOf<
+                    Scalar,
+                    Input::DifferenceDimensionAtCompileTime,
+                    Input::DifferenceDimensionAtCompileTime,
+                    Input::MaxDifferenceDimensionAtCompileTime,
+                    Input::MaxDifferenceDimensionAtCompileTime>;
+                return symmetricFromLower<Cov>(covarianceLowerOf(input));
+            };
+            return std::tuple{symmetricOf(inputOf(argument))...};
+        },
+        resolved.inputs()
+    );
+}
+
+/** inputsCovariance() with the inputs' symmetric covariances made here. */
+template <typename Matrix, typename R, typename Problem, typename Jacobian>
+[[nodiscard]] Matrix
+inputsCovariance(R const & resolved, Problem const & problem, Jacobian const & jacobian)
+{
+    return inputsCovariance<Matrix>(
+        resolved,
+        problem,
+        jacobian,
+        symmetricInputCovariances<typename Matrix::Scalar>(resolved)
+    );
 }
 
 /** Whether the block that the path \a P names lies in none of the blocks \a Qs name but itself. */

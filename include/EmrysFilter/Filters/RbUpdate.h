@@ -255,7 +255,8 @@ updateGivenShared(
             y.space(),
             Emrys::plus(y.space(), f.valueAt(conditionals.mean(i), points.center(i)), noise.mean())
         );
-        Scalar const nis = residual.dot(cholesky.solve(residual));
+        // One forward substitution, |L^-1 r|^2, where a solve and a dot product take two and more.
+        Scalar const nis = cholesky.inverseQuadraticForm(residual);
         result.nisData[std::size_t(i)] = nis;
         result.logLikelihoodData[std::size_t(i)] = logNormalizer - Scalar(0.5) * nis;
         if constexpr (!NothingLeft)
@@ -269,23 +270,36 @@ updateGivenShared(
         // linearization error of the measurement before it, N + Omega from the prediction's parts.
         using Form = std::remove_cvref_t<decltype(resolved.covarianceUpdate())>;
         using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedCovariance())>;
-        CovMatrix symmetric = prior.covarianceLower();
-        symmetric.template triangularView<Eigen::StrictlyUpper>() = symmetric.transpose();
-        posterior.sharedCovariance() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
-            if constexpr (std::is_same_v<Form, updates::Joseph>)
+        if constexpr (std::is_same_v<Form, updates::Standard> || std::is_same_v<Form, updates::Symmetric>)
+        {
+            // The forms that subtract from the prior do it where the posterior is kept.
+            auto & shared = posterior.sharedCovariance();
+            shared = prior.covarianceLower();
+            shared.template triangularView<Eigen::StrictlyUpper>() = shared.transpose();
+            if constexpr (std::is_same_v<Form, updates::Standard>)
             {
+                shared.noalias() -= multiply(gain, cross.transpose());
+            }
+            else
+            {
+                subtractSymmetricTerm(shared, gain, s);
+                internal::symmetrize(shared);
+            }
+        }
+        else
+        {
+            // updates::Joseph reads the symmetric prior while it forms the posterior.
+            CovMatrix symmetric = prior.covarianceLower();
+            symmetric.template triangularView<Eigen::StrictlyUpper>() = symmetric.transpose();
+            posterior.sharedCovariance() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
                 auto linearization = statisticalLinearization(predicted);
                 using Linearization = decltype(linearization);
                 return JosephTerms<typename Linearization::JacobianMatrix, InnovationMatrix>{
                     std::move(linearization.jacobian),
                     InnovationMatrix{linearization.errorCov + noise.covarianceLower()}
                 };
-            }
-            else
-            {
-                return std::tuple<>{};
-            }
-        });
+            });
+        }
     }
     return {};
 }

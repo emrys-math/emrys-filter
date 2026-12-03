@@ -291,6 +291,8 @@ fillLogLikelihoods(
             Dual * const duals = R::DifferentiatesBatches
                                    ? alignedBatchDuals<Scalar, typename R::In>(scratch.data() + scalars, dualBytes)
                                    : nullptr;
+            // The inputs' covariances are the same at every point, so they are made symmetric once.
+            auto const covariances = symmetricInputCovariances<Scalar>(resolved);
             forEachBatch(
                 std::forward<P>(policy),
                 count,
@@ -317,29 +319,21 @@ fillLogLikelihoods(
                         Omega omega = Omega::Zero(m, m);
                         Eigen::Index offset = j * w;
                         std::apply(
-                            [&](auto const &... argument) {
+                            [&](auto const &... covariance) {
                                 (
-                                    [&](auto const & input) {
-                                        using Input = std::remove_cvref_t<decltype(input)>;
-                                        using Cov = MatrixOf<
-                                            Scalar,
-                                            Input::DifferenceDimensionAtCompileTime,
-                                            Input::DifferenceDimensionAtCompileTime,
-                                            Input::MaxDifferenceDimensionAtCompileTime,
-                                            Input::MaxDifferenceDimensionAtCompileTime>;
-                                        Eigen::Index const d = input.differenceDimension();
-                                        auto const block =
-                                            middleColsOf<Input::DifferenceDimensionAtCompileTime>(jacobians, offset, d);
-                                        Cov const cov = symmetricFromLower<Cov>(covarianceLowerOf(input));
+                                    [&](auto const & cov) {
+                                        using Cov = std::remove_cvref_t<decltype(cov)>;
+                                        Eigen::Index const d = cov.rows();
+                                        auto const block = middleColsOf<Cov::RowsAtCompileTime>(jacobians, offset, d);
                                         omega.noalias() += multiply(multiply(block, cov), block.transpose());
                                         offset += d;
-                                    }(inputOf(argument)),
+                                    }(covariance),
                                     ...
                                 );
                             },
-                            inputs
+                            covariances
                         );
-                        omega = (Scalar(0.5) * (omega + omega.transpose())).eval();
+                        internal::symmetrize(omega);
                         result(begin + j) = widenedLogDensity<Scalar>(
                             resolved.noise().distribution(),
                             observedResidual<Scalar>(resolved, space_, y.col(j)),
@@ -357,6 +351,8 @@ fillLogLikelihoods(
             using Reads = typename R::Reads;
             using ReadPoint = PointInput<typename Reads::JointSpace, Scalar>;
             auto const f = ResolvedFunction{resolved};
+            // The inputs' covariances are the same at every point, so they are made symmetric once.
+            auto const covariances = symmetricInputCovariances<Scalar>(resolved);
             forEachIndex(std::forward<P>(policy), states.cols(), [&](Eigen::Index j) {
                 auto const read =
                     ReadPoint{reads.space(), typename ReadPoint::VectorType{states.col(j)(reads.indices())}};
@@ -368,7 +364,8 @@ fillLogLikelihoods(
                     [&](auto const & problem, auto const & linearized) {
                         using Problem = std::remove_cvref_t<decltype(problem)>;
                         using Omega = typename Problem::OutputMatrix;
-                        Omega const omega = inputsCovariance<Omega>(resolved, problem, linearized.jacobian);
+                        Omega const omega =
+                            inputsCovariance<Omega>(resolved, problem, linearized.jacobian, covariances);
                         return widenedLogDensity<Scalar>(
                             resolved.noise().distribution(),
                             observedResidual<Scalar>(resolved, space_, linearized.mean),

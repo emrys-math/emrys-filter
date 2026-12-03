@@ -566,7 +566,7 @@ iteratedUpdate(
                 InnovationMatrix::MaxRowsAtCompileTime>;
             spreadCov.noalias() -=
                 multiply(internal::transposedSolve<ReadCross>(cholesky, readCross.transpose()), readCross.transpose());
-            spreadCov = (Scalar(0.5) * (spreadCov + spreadCov.transpose())).eval();
+            internal::symmetrize(spreadCov);
             if constexpr (Considers)
             {
                 // The considered blocks the model reads keep their covariance with each other.

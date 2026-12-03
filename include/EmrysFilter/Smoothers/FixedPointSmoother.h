@@ -160,7 +160,7 @@ private:
         offset.noalias() += internal::multiply(m_chain, correction);
         cov.noalias() +=
             internal::multiply(internal::multiply(m_chain, filteredCov - predictedCov), m_chain.transpose());
-        cov = (Scalar_(0.5) * (cov + cov.transpose())).eval();
+        internal::symmetrize(cov);
     }
 
     GaussianType m_fixed;      ///< \f$ p(x_j \mid z_{1:j}) \f$ as given

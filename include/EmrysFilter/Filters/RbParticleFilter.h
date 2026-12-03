@@ -1243,7 +1243,8 @@ private:
                     restColumns.transpose()
                 );
                 typename WholeMoments::MatrixType cov = internal::multiply(restColumns, cross);
-                cov = (Scalar_(0.5) * (cov + cov.transpose()) + noise).eval();
+                internal::symmetrize(cov);
+                cov += noise;
                 return {space, std::move(mean), std::move(cov)};
             }
             else

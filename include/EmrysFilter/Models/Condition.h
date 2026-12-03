@@ -223,6 +223,19 @@ posteriorCov(
     return Matrix{cov - multiply(gain, cross.transpose())};
 }
 
+/** Subtracts \f$ K \Sigma_{yy} K^T \f$ from \a cov, with \a gain \f$ K \f$ and \a outputCov the
+ * innovation covariance \f$ \Sigma_{yy} \f$, of which only the lower triangle is read: the term
+ * that updates::Symmetric takes away.
+ */
+template <typename Matrix, typename Gain, typename OutputCov>
+void
+subtractSymmetricTerm(Matrix & cov, Gain const & gain, OutputCov const & outputCov)
+{
+    OutputCov const symmetric = outputCov.template selfadjointView<Eigen::Lower>();
+    Gain const weighted = multiply(gain, symmetric);
+    cov.noalias() -= multiply(weighted, gain.transpose());
+}
+
 /** \returns the posterior covariance of the updates::Symmetric, \f$ P - K \Sigma_{yy} K^T \f$, made
  * symmetric, with \a outputCov the innovation covariance \f$ \Sigma_{yy} \f$, of which only the
  * lower triangle is read.
@@ -238,10 +251,10 @@ posteriorCov(
     Linearize const & /*linearize*/
 )
 {
-    using Scalar = typename Matrix::Scalar;
-    OutputCov const symmetric = outputCov.template selfadjointView<Eigen::Lower>();
-    Matrix result = cov - multiply(multiply(gain, symmetric), gain.transpose());
-    return Matrix{Scalar(0.5) * (result + result.transpose())};
+    Matrix result = cov;
+    subtractSymmetricTerm(result, gain, outputCov);
+    internal::symmetrize(result);
+    return result;
 }
 
 /** \returns the posterior covariance of the updates::Joseph,
@@ -262,7 +275,6 @@ posteriorCov(
     Linearize const & linearize
 )
 {
-    using Scalar = typename Matrix::Scalar;
     auto const terms = linearize();
     Matrix result = multiply(multiply(gain, terms.noise), gain.transpose());
     if constexpr (requires { terms.root; })
@@ -275,7 +287,8 @@ posteriorCov(
         Matrix const factor = Matrix::Identity(cov.rows(), cov.cols()) - multiply(gain, terms.jacobian);
         result.noalias() += multiply(multiply(factor, cov), factor.transpose());
     }
-    return Matrix{Scalar(0.5) * (result + result.transpose())};
+    internal::symmetrize(result);
+    return result;
 }
 
 /** A capacity of ConsideredRows that nothing bounds, whose rows a std::vector holds. */
@@ -511,6 +524,19 @@ kalmanConditionInPlace(
         {
             cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
             cov.noalias() -= multiply(gain, cross.transpose());
+        }
+        else if constexpr (std::is_same_v<Form, updates::Symmetric>)
+        {
+            // In place, as the standard form is: no copy of the prior and no second matrix.
+            cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
+            subtractSymmetricTerm(cov, gain, outputCov);
+            internal::symmetrize(cov);
+        }
+        else if constexpr (requires { linearize().root; })
+        {
+            // The root form of updates::Joseph reads the root and Psi, never the prior covariance,
+            // so it is passed as it is, without the symmetric copy the other form multiplies by.
+            cov = posteriorCov(form, cov, gain, cross, outputCov, linearize);
         }
         else
         {

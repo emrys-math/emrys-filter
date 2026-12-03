@@ -4526,7 +4526,7 @@ predictAbout(
     Matrix const cov = symmetricFromLower<Matrix>(covarianceLowerOf(prior));
     typename Result::CrossMatrix cross = multiply(cov, linearization.jacobian.transpose());
     Matrix explained = multiply(linearization.jacobian, cross);
-    explained = (Scalar(0.5) * (explained + explained.transpose())).eval();
+    internal::symmetrize(explained);
     // The process noise is one more input the step does not explain.
     Matrix others = linearization.inputs + symmetricFromLower<Matrix>(noise);
     return Result{
@@ -5256,7 +5256,7 @@ predictByTransition(Prior const & prior, FixedStepModel<Space_, Model_, Method_,
     // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
     MatrixType cross = multiply(symmetricFromLower<MatrixType>(covarianceLowerOf(prior)), f.transpose());
     MatrixType explained = multiply(f, cross);
-    explained = (Scalar_(0.5) * (explained + explained.transpose())).eval();
+    internal::symmetrize(explained);
     Eigen::Index const n = explained.rows();
     // The process noise is one more input the transition does not explain.
     return OutputWithCross<Space_, Space_, JacobianForm, Scalar_>{

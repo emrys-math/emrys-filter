@@ -270,26 +270,29 @@ linearizeByAutoDiff(Problem const & problem)
     {
         result.mean(r) = y(r).value();
     }
-    auto const deviation = [&] {
-        if constexpr (HasMinus<OutputSpace>)
+    auto const readDerivatives = [&](auto const & deviation) {
+        EMRYS_FILTER_ASSERT(deviation.size() == result.jacobian.rows());
+        for (Eigen::Index r = 0; r < deviation.size(); ++r)
         {
-            return typename Problem::template OutputDifferenceVector<Dual>{
-                Emrys::minus(problem.outputSpace(), y, result.mean.template cast<Dual>())
-            };
+            // An output that does not depend on the inputs may carry no derivatives at all.
+            if (deviation(r).derivatives().size() > 0)
+            {
+                result.jacobian.row(r) = deviation(r).derivatives().transpose();
+            }
         }
-        else
-        {
-            return y;
-        }
-    }();
-    EMRYS_FILTER_ASSERT(deviation.size() == result.jacobian.rows());
-    for (Eigen::Index r = 0; r < deviation.size(); ++r)
+    };
+    // Read from y itself where the output space has no minus(), rather than from a copy of it.
+    if constexpr (HasMinus<OutputSpace>)
     {
-        // An output that does not depend on the inputs may carry no derivatives at all.
-        if (deviation(r).derivatives().size() > 0)
-        {
-            result.jacobian.row(r) = deviation(r).derivatives().transpose();
-        }
+        readDerivatives(
+            typename Problem::template OutputDifferenceVector<Dual>{
+                Emrys::minus(problem.outputSpace(), y, result.mean.template cast<Dual>())
+            }
+        );
+    }
+    else
+    {
+        readDerivatives(y);
     }
     normalizeLinearization(problem, result);
     return result;
@@ -494,7 +497,7 @@ sigmaMoments(
         // A product over no points has an inner size of zero, which MSVC's Eigen refuses to block.
         unexplained.noalias() += (Scalar(2) * weights.point) * multiply(residual, residual.transpose());
     }
-    unexplained = (Scalar(0.5) * (unexplained + unexplained.transpose())).eval();
+    internal::symmetrize(unexplained);
     return Result{
         std::move(mean),
         std::move(whitened),
@@ -787,7 +790,7 @@ pointMoments(
     OutputDeviations residuals = deviations;
     residuals.noalias() -= multiply(whitened.transpose(), points);
     typename Problem::OutputMatrix unexplained = multiply(residuals * weights.asDiagonal(), residuals.transpose());
-    unexplained = (Scalar(0.5) * (unexplained + unexplained.transpose())).eval();
+    internal::symmetrize(unexplained);
     return PointMoments<Problem, OutputDeviations, Whitened>{
         std::move(mean),
         std::move(whitened),
@@ -976,29 +979,32 @@ valueWithAffineJacobian(Problem const & problem, X const & x, Affine const & aff
         {
             value(r) = y(r).value();
         }
-        auto const deviation = [&] {
-            if constexpr (HasMinus<OutputSpace>)
+        auto const readDerivatives = [&](auto const & deviation) {
+            for (Index r = 0; r < deviation.size(); ++r)
             {
-                return typename Problem::template OutputDifferenceVector<Dual>{
-                    Emrys::minus(problem.outputSpace(), y, value.template cast<Dual>())
-                };
+                // An output that does not depend on the affine coordinates may carry no derivatives.
+                if (deviation(r).derivatives().size() > 0)
+                {
+                    columns.row(r) = deviation(r).derivatives().transpose();
+                }
+                else
+                {
+                    columns.row(r).setZero();
+                }
             }
-            else
-            {
-                return y;
-            }
-        }();
-        for (Index r = 0; r < deviation.size(); ++r)
+        };
+        // Read from y itself where the output space has no minus(), rather than from a copy of it.
+        if constexpr (HasMinus<OutputSpace>)
         {
-            // An output that does not depend on the affine coordinates may carry no derivatives.
-            if (deviation(r).derivatives().size() > 0)
-            {
-                columns.row(r) = deviation(r).derivatives().transpose();
-            }
-            else
-            {
-                columns.row(r).setZero();
-            }
+            readDerivatives(
+                typename Problem::template OutputDifferenceVector<Dual>{
+                    Emrys::minus(problem.outputSpace(), y, value.template cast<Dual>())
+                }
+            );
+        }
+        else
+        {
+            readDerivatives(y);
         }
         return value;
     }
@@ -1145,7 +1151,7 @@ transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Pr
             restRoot = rootValue(axesOf(method.points).root(lowerSymmetricBlock(cov, rest, rest)));
         }
     }
-    conditional = (Scalar(0.5) * (conditional + conditional.transpose())).eval();
+    internal::symmetrize(conditional);
     // L_c, the root of P_a|n, which spreads x_a given x_n as the rest's root spreads x_n.
     AffineMatrix conditionalRoot = AffineMatrix::Zero(l, l);
     if constexpr (AffineSize != 0)
@@ -1379,7 +1385,7 @@ transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Pr
         }
     }
     OutputMatrix unexplained = pointOmega + affineOmega;
-    unexplained = (Scalar(0.5) * (unexplained + unexplained.transpose())).eval();
+    internal::symmetrize(unexplained);
     return {std::move(mean), std::move(root), std::move(whitened), std::move(unexplained)};
 }
 
@@ -1618,7 +1624,7 @@ linearizeAbout(
             typename Problem::CrossMatrix const cross =
                 multiply(problem.covarianceLower(), linearized.jacobian.transpose());
             typename Result::ErrorMatrix inputs = multiply(linearized.jacobian, cross);
-            inputs = (Scalar(0.5) * (inputs + inputs.transpose())).eval();
+            internal::symmetrize(inputs);
             Eigen::Index const m = inputs.rows();
             return Result{
                 problem.outputSpace(),
@@ -1678,7 +1684,7 @@ transformAbout(
     Covariance const cov = symmetricFromLower<Covariance>(covarianceLowerOf(input));
     Cross cross = multiply(cov, linearization.jacobian.transpose());
     typename Output::MatrixType explained = multiply(linearization.jacobian, cross);
-    explained = (Scalar(0.5) * (explained + explained.transpose())).eval();
+    internal::symmetrize(explained);
     if constexpr (ArgTraits<X>::hasCross)
     {
         return OutputWithCross<InputSpace, OutputSpace, JacobianForm, Scalar>{

@@ -4,6 +4,10 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [Unreleased]
 
+### Changed
+
+- Steps do less work, with the same results but for rounding in places: a covariance made symmetric is averaged in place rather than through a copy; `updates::Symmetric` updates the covariance in place, as `updates::Standard` does, and `updates::Joseph` makes no copy of a prior covariance it does not read; the information form's innovation covariance is formed from the root of the prior covariance, without the covariance itself; the Rao-Blackwellized particle filter's NIS takes one triangular solve per particle, where it took a full solve; a particle filter's likelihood makes the uncertain inputs' covariances symmetric once per update rather than once per particle; and normalizing weights takes one pass over them fewer.
+
 ### Fixed
 
 - A measurement that reads a block whose size is set at run time and bounded, such as `Linear<Eigen::Dynamic, 4>`, no longer allocates on the heap in an update, so a filter over such a state steps without allocating, as one over fixed-size blocks does, under every method and in every Gaussian form. The update, the iterated update, and the Rao-Blackwellized particle filter's prediction each copied the blocks read into a temporary of no bound.

@@ -28,6 +28,11 @@
 namespace Emrys
 {
 
+namespace internal
+{
+struct LogSumExpAccess;
+}  // namespace internal
+
 /** \ingroup Core
  * Streaming log-sum-exp: accumulates \f$ \log \sum_i e^{x_i} \f$ without overflow.
  * Inputs of -inf contribute nothing; an empty sum is -inf.
@@ -88,12 +93,7 @@ public:
             {
                 return;
             }
-            auto range = LogSumExp{};
-            range.m_max = max;
-            // Each +inf input is the new maximum, so each counts one relative to it.
-            range.m_sum = max == Eigen::NumTraits<Scalar>::infinity() ? Scalar((xs == max).count())
-                                                                      : Scalar((xs - max).exp().sum());
-            add(range);
+            add(ofRange(xs, max));
         }
         else
         {
@@ -139,6 +139,23 @@ public:
     }
 
 private:
+
+    friend struct internal::LogSumExpAccess;
+
+    /** \returns the sum of the elements of \a xs, whose largest, NaN propagated, is \a max, above
+     * -inf: their exponentials relative to it, in one pass.
+     */
+    template <typename Derived>
+    [[nodiscard]] static LogSumExp
+    ofRange(Eigen::ArrayBase<Derived> const & xs, Scalar max)
+    {
+        auto range = LogSumExp{};
+        range.m_max = max;
+        // Each +inf input is the new maximum, so each counts one relative to it.
+        range.m_sum =
+            max == Eigen::NumTraits<Scalar>::infinity() ? Scalar((xs == max).count()) : Scalar((xs - max).exp().sum());
+        return range;
+    }
 
     Scalar m_max = -Eigen::NumTraits<Scalar>::infinity();  ///< the largest input so far, \f$ m \f$
     Scalar m_sum = 0;                                      ///< \f$ \sum_i e^{x_i - m} \f$
@@ -220,6 +237,18 @@ logSumExp(Eigen::ArrayBase<Derived> const & logs)
 namespace internal
 {
 
+/** What logTotalWeight() reads of a LogSumExp: the sum of a range whose maximum it has found. */
+struct LogSumExpAccess
+{
+    /** \returns the sum of \a xs, whose largest element, NaN propagated, is \a max, above -inf */
+    template <typename Scalar, typename Derived>
+    [[nodiscard]] static LogSumExp<Scalar>
+    ofRange(Eigen::ArrayBase<Derived> const & xs, Scalar max)
+    {
+        return LogSumExp<Scalar>::ofRange(xs, max);
+    }
+};
+
 template <typename Scalar, ExecutionPolicy P>
 [[nodiscard]] std::expected<Scalar, WeightError>
 logTotalWeight(P && policy, std::span<Scalar const> logWeights);
@@ -290,11 +319,13 @@ logTotalWeight(P && policy, std::span<Scalar const> logWeights)
             if constexpr (std::floating_point<Scalar>)
             {
                 auto const map = Eigen::Map<Eigen::Array<Scalar, Eigen::Dynamic, 1> const>{weights.data(), length};
-                // NaN and +inf are the weights that are not below +inf.
-                range.nonFinite = !(map < Eigen::NumTraits<Scalar>::infinity()).all();
-                if (!range.nonFinite)
+                // The largest weight, NaN propagated, is NaN or +inf exactly where some weight is, so
+                // the one pass that finds it both checks the range and scales its sum.
+                Scalar const max = map.template maxCoeff<Eigen::PropagateNaN>();
+                range.nonFinite = !(max < Eigen::NumTraits<Scalar>::infinity());
+                if (!range.nonFinite && max != -Eigen::NumTraits<Scalar>::infinity())
                 {
-                    range.sum.add(map);
+                    range.sum = LogSumExpAccess::ofRange(map, max);
                 }
             }
             else

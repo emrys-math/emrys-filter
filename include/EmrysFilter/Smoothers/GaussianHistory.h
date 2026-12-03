@@ -96,7 +96,7 @@ smoothStep(
     typename GaussianType::VectorType mean = Emrys::plus(space, joint.filtered.mean(), step);
     MatrixType cov = joint.filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
     cov.noalias() += internal::multiply(internal::multiply(gain, nextCov - predictedCov), gain.transpose());
-    cov = (Scalar_(0.5) * (cov + cov.transpose())).eval();
+    internal::symmetrize(cov);
     internal::resetCovarianceAt(space, joint.filtered.mean(), step, mean, cov);
     return {space, std::move(mean), std::move(cov)};
 }
@@ -183,17 +183,17 @@ backwardInfoStep(PredictedJoint<Space_, Scalar_> const & joint, InfoGaussianPara
     // A^T = P_{k|k}^{-1} C_k, and the noise the linearization leaves, P_{k+1|k} - C_k^T A^T.
     MatrixType const transitionTransposed = Eigen::LDLT<MatrixType>{filteredCov}.solve(joint.cross);
     MatrixType noise = predictedCov - internal::multiply(joint.cross.transpose(), transitionTransposed);
-    noise = (Scalar_(0.5) * (noise + noise.transpose())).eval();
+    internal::symmetrize(noise);
     MatrixType const precision = next.infoMatrix().template selfadjointView<Eigen::Lower>();
     MatrixType widened = internal::multiply(precision, noise);
     widened.diagonal().array() += Scalar_(1);
     auto const lu = Eigen::PartialPivLU<MatrixType>{widened};
     MatrixType marginal = lu.solve(precision);
-    marginal = (Scalar_(0.5) * (marginal + marginal.transpose())).eval();
+    internal::symmetrize(marginal);
     DifferenceVectorType const vector = lu.solve(next.infoVector());
     MatrixType info =
         internal::multiply(internal::multiply(transitionTransposed, marginal), transitionTransposed.transpose());
-    info = (Scalar_(0.5) * (info + info.transpose())).eval();
+    internal::symmetrize(info);
     DifferenceVectorType infoVector = internal::multiply(transitionTransposed, vector);
     return {joint.filtered.space(), joint.filtered.mean(), std::move(info), std::move(infoVector)};
 }

@@ -387,8 +387,8 @@ private:
     [[nodiscard]] static MatrixType
     symmetric(MatrixType matrix)
     {
-        MatrixType result = Scalar_(0.5) * (matrix + matrix.transpose());
-        return result;
+        internal::symmetrize(matrix);
+        return matrix;
     }
 
     /** Asserts that \a truths has a column per true state, each a value in the space. */

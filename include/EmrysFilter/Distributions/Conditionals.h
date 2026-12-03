@@ -915,7 +915,7 @@ pinnedConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & co
     auto gain = transposedSolve<GainMatrix>(ldlt, pinnedRest);
     RestMatrix restCov = cov(rest, rest);
     restCov -= multiply(gain, pinnedRest);
-    restCov = (Scalar(0.5) * (restCov + restCov.transpose())).eval();
+    internal::symmetrize(restCov);
     return PinnedConditioning{defaultRoot(pinned), std::move(gain), std::move(restCov)};
 }
 

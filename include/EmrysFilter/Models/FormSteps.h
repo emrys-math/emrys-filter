@@ -248,7 +248,7 @@ assembleLinearization(
         result.predicted = Emrys::plus(measurementSpace, predicted, noise.mean());
         result.noise = omega + symmetricFromLower<NoiseMatrix>(noise.covarianceLower());
     }
-    result.noise = (Scalar(0.5) * (result.noise + result.noise.transpose())).eval();
+    internal::symmetrize(result.noise);
     observeLinearization<Scalar>(resolved, result);
     return result;
 }
@@ -1074,8 +1074,9 @@ updateInPlace(
  * \f$ \Lambda \leftarrow \Lambda + H^T S_0^{-1} H \f$ and
  * \f$ \eta \leftarrow \eta + H^T S_0^{-1} r \f$, the extended information filter's update
  * (\ref Mutambara1998 "Mutambara (1998)"), exact and independent of the order the measurements
- * arrive in. With \a covariance the prior's covariance at the reference, the
- * innovation's covariance is \f$ H \Sigma H^T + S_0 \f$; without one, as a prior with no
+ * arrive in. With \a covarianceRoot a root \f$ L \f$ of the prior's covariance at the reference, the
+ * innovation's covariance is \f$ (H L)(H L)^T + S_0 \f$, which needs no \f$ \Sigma = L L^T \f$ formed,
+ * as foldIntoSqrtInfo() forms it; without one, as a prior with no
  * information has none, it is infinite (infiniteCovariance()), and its NIS zero. \a accept, an
  * acceptor (see AcceptEvery), is asked on the NIS before \a state is written (decisions.md
  * [update-outcomes]), which then factors \f$ H \Sigma H^T + S_0 \f$.
@@ -1088,7 +1089,7 @@ template <typename Space, typename Scalar, typename MeasurementSpace, typename A
 foldIntoInfo(
     InfoGaussianParams<Space, Scalar> & state,
     MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
-    std::optional<typename InfoGaussianParams<Space, Scalar>::MatrixType> const & covariance,
+    std::optional<typename InfoGaussianParams<Space, Scalar>::MatrixType> const & covarianceRoot,
     Accept const & accept = {}
 )
 {
@@ -1108,7 +1109,7 @@ foldIntoInfo(
     vector.noalias() = multiply(linearization.jacobian.transpose(), cholesky.solve(linearization.residual));
 
     auto innovation = [&] {
-        if (!covariance)
+        if (!covarianceRoot)
         {
             // The statistics of an infinite covariance, stated rather than computed from it.
             return Innovation<MeasurementSpace, Scalar>{
@@ -1117,9 +1118,9 @@ foldIntoInfo(
                 InnovationStatistics<Scalar>{Scalar(0), std::numeric_limits<Scalar>::infinity()}
             };
         }
+        typename Lin::JacobianMatrix const scaled = multiply(linearization.jacobian, *covarianceRoot);
         InnovationMatrix innovationCov = linearization.noise;
-        innovationCov.noalias() +=
-            multiply(multiply(linearization.jacobian, *covariance), linearization.jacobian.transpose());
+        innovationCov.noalias() += multiply(scaled, scaled.transpose());
         return Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov)};
     }();
     if constexpr (acceptsByNis<Accept>)
@@ -1188,7 +1189,6 @@ updateInPlace(
     {
         return Result{std::unexpected{mean.error()}};
     }
-    auto covariance = std::optional<typename Form::MatrixType>{};
     auto root = std::optional<typename Form::MatrixType>{};
     if (mean)
     {
@@ -1199,39 +1199,41 @@ updateInPlace(
             return Result{std::unexpected{factor.error()}};
         }
         root = std::move(*factor);
-        covariance = multiply(*root, root->transpose());
     }
     if constexpr (isLinearizedAbout<Reference>)
     {
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.reference(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoInfo(state, linearization, covariance, accept);
+                return foldIntoInfo(state, linearization, root, accept);
             }
         );
     }
     else if constexpr (isIterated<Method>)
     {
-        if constexpr (!isLinearMethod<std::remove_cvref_t<decltype(measurement.method().method)>>)
+        // The iteration reads the covariance itself; the fold reads only its root.
+        auto covariance = std::optional<typename Form::MatrixType>{};
+        if (root)
         {
-            if (!covariance)
-            {
-                return Result{std::unexpected{GaussianError::Singular}};
-            }
+            covariance = multiply(*root, root->transpose());
+        }
+        else if constexpr (!isLinearMethod<std::remove_cvref_t<decltype(measurement.method().method)>>)
+        {
+            return Result{std::unexpected{GaussianError::Singular}};
         }
         auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.reference(), covariance, resolved);
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoInfo(state, iterated->linearization, covariance, accept), *iterated);
+        return withIterations(foldIntoInfo(state, iterated->linearization, root, accept), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {
         return foldIntoInfo(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.reference(), resolved),
-            covariance,
+            root,
             accept
         );
     }
@@ -1245,7 +1247,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.reference(), *root), resolved),
             [&](auto const & linearization) {
-                return foldIntoInfo(state, linearization, covariance, accept);
+                return foldIntoInfo(state, linearization, root, accept);
             }
         );
     }
@@ -1610,7 +1612,7 @@ predictRootWithNoise(
                     MatrixType cov = symmetricFromLower<MatrixType>(noise);
                     cov.noalias() += multiply(spread, spread.transpose());
                     cov.noalias() -= multiply(center, center.transpose());
-                    cov = (Scalar(0.5) * (cov + cov.transpose())).eval();
+                    internal::symmetrize(cov);
                     auto const cholesky = CholeskyFactorization<MatrixType>{cov};
                     if (!cholesky.isPositiveDefinite())
                     {
