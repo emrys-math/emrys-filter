@@ -7,6 +7,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 ### Added
 
 - The ranging EKF's cycles per step on a NUCLEO-F446RE (Cortex-M4F) and a NUCLEO-F767ZI (Cortex-M7), beside the hand-written Eigen EKF's and TinyEKF's, in MinSizeRel and in Release, on [the results page](docs/benchmarks.md). `benchmarks/cortex_m/` runs its programs on the boards through OpenOCD with `-DEMRYS_CORTEX_M_TARGET=nucleo`, and under QEMU as before by default.
+- [docs/usage.md](docs/usage.md) advises compiling the code that steps a filter with `-O2` or `-O3` on a microcontroller, not `-Os`, at which a step takes several times the cycles, and shows how to set it for those source files alone in CMake.
 
 ### Changed
 

@@ -42,6 +42,12 @@ To start a new project, copy the directory `examples/consumer/` from the reposit
 
 On a microcontroller, the library builds with `-fno-exceptions -fno-rtti`, and a filter over fixed-size spaces never touches the heap. One setting is Eigen's: Eigen puts its small scratch buffers on the stack with `alloca` only on platforms it recognizes, and on the heap elsewhere. newlib, the C library of the Arm GNU toolchain, declares `alloca` only outside strict ISO mode, so with `-std=c++23` define `EIGEN_ALLOCA=__builtin_alloca`. Otherwise a solve over a block whose size is known only at run time allocates. A temporary that could be larger than `EIGEN_STACK_ALLOCATION_LIMIT` bytes goes on the heap, as Eigen's own do, such as the factored sigma-point transform's Jacobians over a large bounded block; define the limit larger to keep such a temporary on the stack. The repository's `benchmarks/cortex_m/` builds the ranging filter this way for the Cortex-M4F and M7. Its startup code fails any program that allocates, and it runs the filter under QEMU or on a Nucleo board.
 
+Compile the code that steps a filter with `-O2` or `-O3`, not `-Os`, even where the rest of a firmware image is built for size. The library, like Eigen beneath it, is written for a compiler that inlines its small functions, and at `-Os` GCC inlines few of them: on the Cortex-M4F and M7 a step at `-Os` takes several times the cycles it takes at `-O3`, in exchange for less code. [The benchmark results](https://github.com/emrys-math/emrys-filter/blob/dev/docs/benchmarks.md) give both. In CMake, the option can be set on the source files that step the filter alone, so the rest of the image stays small:
+
+```cmake
+set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS -O2)
+```
+
 ## Skills for a coding agent
 
 The directory `skills/` holds skills for a coding agent, in the open [Agent Skills](https://agentskills.io) format. `emrys-filter-build-estimator` takes an agent through building an estimator and checking it in simulation. Install them from your `CMakeLists.txt`, so that they match the version you build against:
