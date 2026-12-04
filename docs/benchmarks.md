@@ -156,39 +156,39 @@ The ranging EKF at 3D with 6 anchors in `float` with the analytic Jacobian, buil
 
 | `.text` less the simulator's | Cortex-M4F | Cortex-M7 |
 |---|---:|---:|
-| EmrysFilter | 20,784 B | 20,616 B |
+| EmrysFilter | 13,784 B | 13,696 B |
 | Hand code | 7,400 B | 7,200 B |
 | TinyEKF | 2,256 B | 2,040 B |
 
-The library's EKF takes 2.8 to 2.9 times the hand-written Eigen EKF's code and 9.2 to 10.1 times TinyEKF's, whose every product is a loop over arrays. None adds `.data`; the library adds 16 bytes of `.bss`. The largest stack frame is the one that holds the filter: 7,736 bytes for the library on the M4F, 5,152 for the hand code, and 6,712 for TinyEKF, against the simulator's 4,376. Their cycles per step are in the next section.
+The library's EKF takes 1.86 to 1.90 times the hand-written Eigen EKF's code and 6.1 to 6.7 times TinyEKF's, whose every product is a loop over arrays. None adds `.data`; the library adds 4 bytes of `.bss`. The largest stack frame is the one that holds the filter: 7,424 bytes for the library on the M4F, 5,152 for the hand code, and 6,712 for TinyEKF, against the simulator's 4,376. Their cycles per step are in the next section.
 
 ## Cycles per step on Cortex-M
 
-The ranging EKF at 2D with 4 anchors and at 3D with 6, in `float` with the analytic Jacobian, each implementation stepped over the same 200 simulated steps on a NUCLEO-F446RE (Cortex-M4F at 180 MHz, 5 flash wait states, the flash's ART cache and prefetch on) and a NUCLEO-F767ZI (Cortex-M7 at 216 MHz, 7 flash wait states, the core's L1 caches on, data and stack in DTCM). A step is a prediction and an update, timed by the core's cycle counter. Each cell is the median cycles of a step, and in parentheses its ratio to the hand code's median. The least step of a run is within 3% of its median, and the most within 4% on the M4F and up to 1.7 times the median on the M7, in Release. Every estimate ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the tests `cortex_m.cycles.m4` and `cortex_m.cycles.m7`).
+The ranging EKF at 2D with 4 anchors and at 3D with 6, in `float` with the analytic Jacobian, each implementation stepped over the same 200 simulated steps on a NUCLEO-F446RE (Cortex-M4F at 180 MHz, 5 flash wait states, the flash's ART cache and prefetch on) and a NUCLEO-F767ZI (Cortex-M7 at 216 MHz, 7 flash wait states, the core's L1 caches on, data and stack in DTCM). A step is a prediction and an update, timed by the core's cycle counter. Each implementation is a program of its own, so that the code GCC makes of one, and where it puts it, does not depend on the others. Each cell is the median cycles of a step, and in parentheses its ratio to the hand code's median. The least step of a run is within 1% of its median, and the most within 4% on the M4F and up to 1.6 times the median on the M7, in Release. Every estimate ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `cycles` target).
 
 In MinSizeRel (`-Os`):
 
 | Case | Implementation | Cortex-M4F | Cortex-M7 |
 |---|---|---:|---:|
-| 2D, 4 anchors | Hand code | 16,890 | 11,558 |
-| 2D, 4 anchors | EmrysFilter | 27,735 (1.64) | 19,012 (1.64) |
-| 2D, 4 anchors | TinyEKF | 14,725 (0.87) | 8,702 (0.75) |
-| 3D, 6 anchors | Hand code | 43,965 | 32,059 |
-| 3D, 6 anchors | EmrysFilter | 69,258 (1.58) | 47,881 (1.49) |
-| 3D, 6 anchors | TinyEKF | 40,779 (0.93) | 21,931 (0.68) |
+| 2D, 4 anchors | Hand code | 16,703 | 11,089 |
+| 2D, 4 anchors | EmrysFilter | 28,219 (1.69) | 17,728 (1.60) |
+| 2D, 4 anchors | TinyEKF | 14,748 (0.88) | 8,305 (0.75) |
+| 3D, 6 anchors | Hand code | 45,058 | 30,928 |
+| 3D, 6 anchors | EmrysFilter | 69,593 (1.54) | 45,477 (1.47) |
+| 3D, 6 anchors | TinyEKF | 40,787 (0.91) | 21,052 (0.68) |
 
 In Release (`-O3`):
 
 | Case | Implementation | Cortex-M4F | Cortex-M7 |
 |---|---|---:|---:|
-| 2D, 4 anchors | Hand code | 1,691 | 1,300 |
-| 2D, 4 anchors | EmrysFilter | 3,390 (2.00) | 2,227 (1.71) |
-| 2D, 4 anchors | TinyEKF | 3,792 (2.24) | 2,713 (2.09) |
-| 3D, 6 anchors | Hand code | 10,039 | 6,019 |
-| 3D, 6 anchors | EmrysFilter | 14,592 (1.45) | 9,266 (1.54) |
-| 3D, 6 anchors | TinyEKF | 25,128 (2.50) | 15,305 (2.54) |
+| 2D, 4 anchors | Hand code | 1,694 | 1,308 |
+| 2D, 4 anchors | EmrysFilter | 3,242 (1.91) | 1,947 (1.49) |
+| 2D, 4 anchors | TinyEKF | 3,782 (2.23) | 2,730 (2.09) |
+| 3D, 6 anchors | Hand code | 9,821 | 5,896 |
+| 3D, 6 anchors | EmrysFilter | 14,110 (1.44) | 7,934 (1.35) |
+| 3D, 6 anchors | TinyEKF | 25,132 (2.56) | 14,610 (2.48) |
 
-The optimization level decides the ranking. At `-Os` GCC inlines little of Eigen, and the hand code's step takes 4.4 to 10 times its cycles at `-O3`, the library's 4.7 to 8.5 times, and TinyEKF's, whose every product is a loop over arrays, 1.4 to 3.9 times; so at `-Os` TinyEKF is the fastest of the three, and at `-O3` the slowest. In Release the library's step takes 1.45 to 2.00 times the hand code's, at or above its ratios on x86-64 in the summary. At 3D with 6 anchors in Release, a step takes 81 µs on the M4F and 43 µs on the M7; in MinSizeRel, 385 µs and 222 µs.
+The optimization level decides the ranking. At `-Os` GCC inlines little of Eigen, and the hand code's step takes 4.6 to 9.9 times its cycles at `-O3`, the library's 4.9 to 9.1 times, and TinyEKF's, whose every product is a loop over arrays, 1.4 to 3.9 times; so at `-Os` TinyEKF is the fastest of the three, and at `-O3` the slowest. In Release the library's step takes 1.35 to 1.91 times the hand code's, within the range of its ratios on x86-64 in the summary but for the M4F at 2D with 4 anchors, 1.91 against at most 1.86. At 3D with 6 anchors in Release, a step takes 78 µs on the M4F and 37 µs on the M7; in MinSizeRel, 387 µs and 211 µs.
 
 ## Compile time
 
@@ -306,4 +306,4 @@ The largest distance over the timed run, relative to the size of the mean and of
 - **Cycles on Cortex-M:** a NUCLEO-F446RE and a NUCLEO-F767ZI with ST-LINK firmware V2J49M36, the Arm GNU toolchain 15.3.Rel2 (GCC 15.3.1) under Windows 11, and OpenOCD 0.12.0.
 - **Compile time:** an Intel Raptor Lake processor under Windows 11, with Clang 21.1.0, GCC 14.2.0 (w64devkit), and MSVC 19.50.
 
-Every number but the compile times was measured at `ab1b0b9` on 2026-11-27, but those not measured again. The particle filter's instructions and the MSVC comparisons with the other libraries are of `68d4cfd` (2026-11-26), before `19019da`, `c679b0a`, and `ab1b0b9`. The particle filter's times on Linux are of `2829773`, whose particle steps are the same on both sides, but for the 3D rows at a million particles, which `9fa89d5` made comparable. Its times and ratios on Windows, with Clang and with MSVC, are of `82425bd` (2026-11-28), one run each. The compile times are of 2026-11-01. The footprint and the cycles on Cortex-M are of `f18b9e07` (2026-12-03).
+Every number but the compile times was measured at `ab1b0b9` on 2026-11-27, but those not measured again. The particle filter's instructions and the MSVC comparisons with the other libraries are of `68d4cfd` (2026-11-26), before `19019da`, `c679b0a`, and `ab1b0b9`. The particle filter's times on Linux are of `2829773`, whose particle steps are the same on both sides, but for the 3D rows at a million particles, which `9fa89d5` made comparable. Its times and ratios on Windows, with Clang and with MSVC, are of `82425bd` (2026-11-28), one run each. The compile times are of 2026-11-01. The footprint and the cycles on Cortex-M are of `821797ca` (2026-12-04).
