@@ -13,14 +13,15 @@
 # CI's), or nucleo, a NUCLEO-F446RE for the M4F and a NUCLEO-F767ZI for the M7, each flashed and
 # run through its ST-LINK by OpenOCD, which serves the programs' semihosting. With two boards on
 # one computer, EMRYS_CORTEX_M_M4_SERIAL and EMRYS_CORTEX_M_M7_SERIAL name each one's ST-LINK by its
-# serial number, which `openocd -f interface/stlink.cfg -c init` prints. The cycles are the output
-# of the test cortex_m.cycles.<core>:
+# serial number, which `openocd -f interface/stlink.cfg -c init` prints. Each filter's cycles are
+# a program of its own, the test cortex_m.cycles.<filter>.<core>, and the cycles target runs them
+# and prints a table per board:
 #
 #   cmake -S benchmarks/cortex_m -B build/cortex-m-nucleo -G Ninja -DEMRYS_CORTEX_M_TARGET=nucleo
 #     -DEMRYS_CORTEX_M_M4_SERIAL=... -DEMRYS_CORTEX_M_M7_SERIAL=...
 #   cmake --build build/cortex-m-nucleo
 #   ctest --test-dir build/cortex-m-nucleo --output-on-failure
-#   ctest --test-dir build/cortex-m-nucleo -R cycles --verbose
+#   cmake --build build/cortex-m-nucleo --target cycles
 cmake_minimum_required(VERSION 3.28)
 
 if(NOT CMAKE_TOOLCHAIN_FILE)
@@ -148,6 +149,7 @@ set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf)
 
 set(footprint_arguments)
 set(footprint_targets)
+set(cycles_targets)
 foreach(core IN LISTS EMRYS_CORES)
   emrys_cortex_m_program(ranging_${core} ${core} cortex_m.ranging.${core} ranging.cpp startup.cpp)
   foreach(index RANGE 3)
@@ -162,12 +164,33 @@ foreach(core IN LISTS EMRYS_CORES)
       ${core} ${name} $<TARGET_FILE:${target}> ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir)
     list(APPEND footprint_targets ${target})
   endforeach()
-  # The cycles of a step, on a board only, since QEMU does not model the cycle counter.
+  # The cycles of a step, on a board only, since QEMU does not model the cycle counter: a program
+  # per filter, by the value of CYCLES_FILTER that cycles.cpp reads, numbered as the footprint's.
   if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
-    emrys_cortex_m_program(cycles_${core} ${core} cortex_m.cycles.${core} cycles.cpp startup.cpp)
-    target_include_directories(cycles_${core} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+    foreach(index RANGE 1 3)
+      list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
+      set(target cycles_${name}_${core})
+      emrys_cortex_m_program(${target} ${core} cortex_m.cycles.${name}.${core} cycles.cpp startup.cpp)
+      target_compile_definitions(${target} PRIVATE CYCLES_FILTER=${index})
+      if(name STREQUAL "tinyekf")
+        target_include_directories(${target} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+      endif()
+      list(APPEND cycles_targets ${target})
+    endforeach()
   endif()
 endforeach()
+
+# The cycles of a step per board, as Markdown tables with each median over the hand code's: runs
+# the cycles tests one at a time and merges their rows.
+if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo" AND EMRYS_RUNNER)
+  add_custom_target(cycles
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/cycles.py ${CMAKE_CTEST_COMMAND}
+      ${CMAKE_CURRENT_BINARY_DIR} ${EMRYS_CORES}
+    DEPENDS ${cycles_targets}
+    USES_TERMINAL
+    VERBATIM
+  )
+endif()
 
 # Code size and stack use per core and program, as Markdown tables.
 add_custom_target(footprint
