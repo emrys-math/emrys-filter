@@ -781,7 +781,8 @@ steadyStateOf(
     );
     static_assert(
         isLinearFunction<typename Sensor::FunctionType>,
-        "steadyState() takes a linear measurement model, given its matrix as measurementModel(H, ...), whose "
+        "steadyState() takes a linear measurement model, affineIn() alone, as measurementModel(affineIn(H), noise), "
+        "whose "
         "Jacobian is the same at every state"
     );
     auto const observed = modelWith(std::cref(sensor));
@@ -837,10 +838,9 @@ steadyStateOf(
  * noise on some coordinate gives SteadyStateError::NotPositiveDefinite.
  *
  * The model must fix its transition: a fixed-step model, from fixedStep() or a FixedStepModel over \a space, that
- * is affine in everything it reads and returns its Jacobian, as the built-in models and a model given its matrix
- * are (see FixedStepModel::CachesTransition). The sensor must be a model given its matrix, with additive
- * %Gaussian noise of one component. Both are checked at compile time. Several sensors observed in the same cycle
- * are one model, by compose().
+ * is affine in everything it reads and returns its Jacobian, as the built-in models and a model of affineIn() alone
+ * are (see FixedStepModel::CachesTransition). The sensor must be a model of affineIn() alone, with additive
+ * %Gaussian noise of one component. Both are checked at compile time.
  *
  * The start decides two cases. A block that no process noise reaches, such as a Constant one, starts with no
  * variance and keeps none, so its rows of the gain are zero: the limit of a Kalman filter on it from any prior,
@@ -888,7 +888,7 @@ steadyState(
  *
  * \code
  * auto const motion = fixedStep(ConstantVelocity<Position, Velocity>{q}, dt);
- * auto const radar = measurementModel(Eigen::Matrix2d::Identity(), reads(path<Position>), additiveNoise(R));
+ * auto const radar = measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(R));
  * auto const steady = steadyState<State>(motion, radar);
  * if (steady)
  * {
@@ -926,7 +926,7 @@ steadyState(Model const & model, Sensor const & sensor, SteadyStateOptions<Scala
  * It takes the four matrices, not the models: Eigen's expressions are not \c constexpr, so neither are the
  * models' functions, and a matrix that is a constant is given by its coefficients, as above, not by an expression
  * such as <tt>Eigen::Matrix4d::Identity()</tt>. The two spaces are named, since the library does not infer a
- * space from a size; a measurement model given its matrix without outputSpace() measures in
+ * space from a size; a measurement model of affineIn() alone without outputSpace() measures in
  * <tt>Linear<m></tt>, and the result has the type steadyState() returns for it. The recursion is steadyState()'s,
  * run on the coefficients, with the square root and the logarithm of the factorization by newtonSqrt() and
  * seriesLog(), so the two agree to rounding.

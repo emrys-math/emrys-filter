@@ -20,7 +20,7 @@ using State = Composite<Position, Velocity>;
 double const dt = 0.5;
 Eigen::Matrix2d const R{{0.8, 0.3}, {0.3, 1.5}};
 auto const motion = fixedStep(ConstantVelocity<Position, Velocity>{0.4}, dt);
-auto const radar = measurementModel(Eigen::Matrix2d::Identity(), reads(path<Position>), additiveNoise(R));
+auto const radar = measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(R));
 ```
 
 ## Decisions so far
@@ -44,7 +44,7 @@ These are in decisions.md and taken as given:
 - **[update-outcomes]: an update reports `accepted` and `logLikelihood()`, and a rejection writes nothing.** The filter follows it where the gain has its innovation covariance, and departs from it where it has none (Q2).
 - **[method-per-measurement], [sensors]: what an update does with a model is an argument of `observe()`.** A gain takes the method's place there.
 - **[fixed-step-models]: a fixed step is a model**, and a filter given one has `predict()` with no step. The filter takes `fixedStep(model, dt)` but does not bind it to a `FixedStepModel` (Q7).
-- **[linear-sensors]: a linear measurement is a model given its matrix.** `steadyState()` takes only such a model.
+- **[linear-sensors]: a linear measurement is a model without a function, `affineIn()` alone.** `steadyState()` takes only such a model.
 - **[published-algorithms-only]: every algorithm cites its source.** Three of this step's sources are cited from descriptions and were not read (§9).
 
 ## 1. Differences from the Kalman filter
@@ -123,13 +123,13 @@ The test `SteadyState.EqualsTheKalmanFilterOnceItHasConverged` runs a `KalmanFil
 
 On a scalar random walk observed directly, the steady state has a closed form, which the test `SteadyState.EqualsTheScalarRiccatiSolution` checks to $10^{-12}$: the predicted variance solves $p^2 - q p - q r = 0$, and the gain is $p / (p + r)$.
 
-What the function accepts is checked at compile time (§7): a process model over a fixed step whose transition the step fixes, which is `FixedStepModel::CachesTransition`, true for the built-in models and a model given its matrix; and a measurement model given its matrix, with additive Gaussian noise of one component. Two sensors observed in the same cycle are one model, by `compose()`.
+What the function accepts is checked at compile time (§7): a process model over a fixed step whose transition the step fixes, which is `FixedStepModel::CachesTransition`, true for the built-in models and a model of `affineIn()` alone; and a measurement model of `affineIn()` alone, with additive Gaussian noise of one component. Two sensors observed in the same cycle would be one model, by `blockwise()`, which needs each to name its output with `writes()`; no test has run `steadyState()` on one.
 
 Two cases have no gain worth fixing, and the function says so in two ways.
 
 ```cpp
 // A position that only its velocity's measurement constrains: its variance grows at every step.
-auto const doppler = measurementModel(Eigen::Matrix2d::Identity(), reads(path<Velocity>), additiveNoise(R));
+auto const doppler = measurementModel(affineIn(on<Velocity>(Eigen::Matrix2d::Identity())), additiveNoise(R));
 auto const unbounded = steadyState<State>(motion, doppler);
 // unbounded.has_value(): false; unbounded.error() == SteadyStateError::NotConverged
 
@@ -164,7 +164,7 @@ The test `SteadyState.AtCompileTimeEqualsAtRunTime` compares it with `steadyStat
 What the function is, and why:
 
 - **It takes the four matrices, not the models.** Eigen 5's fixed-size `Matrix` can be built from coefficients, copied, and indexed in a constant expression, but none of its expressions can: `Zero()`, `Identity()`, `+`, `*`, and `LLT` are not `constexpr`, so neither are the models' functions. A caller writes each matrix by its coefficients, and $Q$ of a built-in block from its formula, as above for `ConstantVelocity` (Q15).
-- **Both spaces are named,** since the library does not infer a space from a size. A sensor given its matrix without `outputSpace()` measures in `Linear<m>`, so with `Linear<2>` the result has the type `steadyState()` returns for the radar; the test checks that.
+- **Both spaces are named,** since the library does not infer a space from a size. A sensor of `affineIn()` alone without `outputSpace()` measures in `Linear<m>`, so with `Linear<2>` the result has the type `steadyState()` returns for the radar; the test checks that.
 - **One recursion serves both functions.** `internal::steadyStateDoubling()` is written once over a set of operations: Eigen's expressions for `steadyState()`, and loops over the coefficients for this function. The loops are `constexpr`, not `consteval`, because MSVC does not let a `constexpr` template become `consteval` by calling one (P2564, C++23; error C7595), where Clang and GCC do. The test `CoefficientOperationsAgreeWithEigensAtRunTime` runs the loops at run time against the expressions, failures included. That also keeps them in the coverage: Clang's coverage records a function that only the compiler evaluated as one that never ran.
 - **The square root and the logarithm are the library's own,** `internal::newtonSqrt()` and `internal::seriesLog()` in `Core/Math.h`. `std::sqrt` and `std::log` are not `constexpr` in C++23, and no library tested makes them so at C++26 either: `__cpp_lib_constexpr_cmath` is defined by none of libstdc++, libc++, and MSVC's library, GCC evaluates them as an extension, and MSVC's library does not make even `std::fabs` `constexpr`, which C++23 requires. `compileTimeSqrt()` now calls `newtonSqrt()`.
 - **A gain holds its factor as a matrix.** `internal::FactorizedInnovation` held an `Eigen::LLT`, which is not a literal type; it now holds the Cholesky factor as a plain matrix, a flag, and the log-determinant, so a factorization the compiler computed is a constant like the gain. `fixedGain(K)` is `constexpr` too, so a gain given as a constant matrix is a constant (`FixedGainFilter.AGainOfAConstantMatrixIsAConstant`). `fixedGain(K, S)` is not, since it factorizes $S$ with Eigen (Q16).
@@ -242,7 +242,7 @@ auto const rows = fixedGain(Rows{on<Position>(0.5 * Eigen::Matrix2d::Identity())
                                  on<Velocity>(0.2 * Eigen::Matrix2d::Identity())});
 ```
 
-`fixedGain(K)` checks the matrix against the state's space and the measurement's when an update applies it: a row per difference coordinate of the state, a column per coordinate of the residual. `Rows` gives the gain as `Columns` gives a linear model's matrix, a matrix per block placed with `on<Block>()`. A block that is not named is not corrected, so one gain serves every state that has the blocks it names; the test `AnAlphaBetaGainCorrectsThePositionAndTheVelocity` applies a gain over a position and a velocity to a state that also holds a bias, which stays as it was.
+`fixedGain(K)` checks the matrix against the state's space and the measurement's when an update applies it: a row per difference coordinate of the state, a column per coordinate of the residual. `Rows` gives the gain as `affineIn()` gives a linear model's matrix, a matrix per block placed with `on<Block>()`. A block that is not named is not corrected, so one gain serves every state that has the blocks it names; the test `AnAlphaBetaGainCorrectsThePositionAndTheVelocity` applies a gain over a position and a velocity to a state that also holds a bias, which stays as it was.
 
 Such a gain has no innovation covariance, and its update returns a `FixedGainUpdate`, a struct with `accepted`, always true, and `residual`. It is not in a `std::expected`, since nothing in it can fail, and it has no `logLikelihood()`.
 
@@ -340,8 +340,8 @@ struct Compass : RadiansPi<1> {};
 using Turning = Composite<Heading, TurnRate>;
 
 auto const turning = fixedStep(ConstantVelocity<Heading, TurnRate>{0.01}, dt);
-auto const compass = measurementModel(Eigen::Matrix<double, 1, 1>{1.0}, reads(path<Heading>),
-                                      outputSpace(Compass{}), additiveNoise(Eigen::Matrix<double, 1, 1>{0.01}));
+auto const compass = measurementModel(affineIn(on<Heading>(Eigen::Matrix<double, 1, 1>{1.0})), outputSpace(Compass{}),
+                                      additiveNoise(Eigen::Matrix<double, 1, 1>{0.01}));
 auto const steady = steadyState<Turning>(turning, compass);
 // steady->gain().gain(): 0.568659 0.464403
 
@@ -351,7 +351,7 @@ auto const updated = filter.update(observe(std::cref(steady->gain()), compass, r
 // residual: 0.2, across the seam; heading after the update: -3.07786, in [-pi, pi)
 ```
 
-Neither step of the filter needs a linear model. The prediction is the process model's function at the estimate, and the update evaluates the measurement model's function there, moved by the mean of its additive noise. With a gain that does not depend on the state, on models that do, it is the constant-gain extended Kalman filter of [Safonov and Athans (1978)](../reference/bibliography.md#safonov1978), whose abstract was read and whose paper was not. `steadyState()` does not compute a gain for such a model. A caller who wants one linearizes the models at an operating point and gives `steadyState()` the matrices, as `processModel(F, additiveNoise(Q))` and `measurementModel(H, additiveNoise(R))`. No test runs the filter on a nonlinear model yet.
+Neither step of the filter needs a linear model. The prediction is the process model's function at the estimate, and the update evaluates the measurement model's function there, moved by the mean of its additive noise. With a gain that does not depend on the state, on models that do, it is the constant-gain extended Kalman filter of [Safonov and Athans (1978)](../reference/bibliography.md#safonov1978), whose abstract was read and whose paper was not. `steadyState()` does not compute a gain for such a model. A caller who wants one linearizes the models at an operating point and gives `steadyState()` the matrices, as `fixedStep(processModel(affineIn(F), additiveNoise(Q)), dt)` and `measurementModel(affineIn(H), additiveNoise(R))`. No test runs the filter on a nonlinear model yet.
 
 ## 7. What misuse looks like
 
@@ -382,7 +382,7 @@ EmrysFilter/Models/SteadyState.h:309:9: error: static assertion failed due to re
 ```
 
 ```text
-EmrysFilter/Models/SteadyState.h:200:9: error: static assertion failed due to requirement 'internal::isLinearFunction<(anonymous namespace)::(lambda at ...)>': steadyState() takes a linear measurement model, given its matrix as measurementModel(H, ...), whose Jacobian is the same at every state
+EmrysFilter/Models/SteadyState.h:200:9: error: static assertion failed due to requirement 'internal::isLinearFunction<(anonymous namespace)::(lambda at ...)>': steadyState() takes a linear measurement model, affineIn() alone, as measurementModel(affineIn(H), noise), whose Jacobian is the same at every state
 ```
 
 The others, each with a case: a fixed step whose transition is not cached, as under a sigma-point method; mixture noise, in `steadyState()` and in the filter's update; a policy other than `Collapse`, `Select`, or a `Gate` over one; `consider()` in a fixed-gain measurement, where the gain's rows already say what is corrected; a model known by its likelihood alone; and alpha-beta blocks of different sizes.

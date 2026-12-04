@@ -109,7 +109,7 @@ steppedTime([[maybe_unused]] Model const & model)
  *
  * \code
  * auto const motion = fixedStep(ConstantVelocity<Position, Velocity>{q}, dt);
- * auto const radar = measurementModel(Eigen::Matrix2d::Identity(), reads(path<Position>), additiveNoise(R));
+ * auto const radar = measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(R));
  * auto const steady = steadyState<State>(motion, radar);  // a std::expected
  * auto filter = FixedGainFilter{motion, State{}, mean};
  * filter.predict();

@@ -2455,8 +2455,7 @@ struct Cells : Emrys::Finite<2>
 makeLinearFix(auto noise)
 {
     return Emrys::measurementModel(
-        Eigen::Matrix2d::Identity().eval(),
-        Emrys::reads(Emrys::path<Position>),
+        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
         Emrys::additiveNoise(std::move(noise))
     );
 }

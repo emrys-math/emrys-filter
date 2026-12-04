@@ -44,8 +44,8 @@ inline constexpr bool isRowsBlock<OnPath<M, Path>>{true};
 }  // namespace internal
 
 /** \ingroup Models
- * \brief A gain by its rows: a matrix per block of the state corrected, each placed by tag path with on(), as Columns
- * gives a linear measurement model's matrix by its columns.
+ * \brief A gain by its rows: a matrix per block of the state corrected, each placed by tag path with on(), as
+ * affineIn() gives a linear measurement model's matrix by its columns.
  *
  * The correction of block \f$ b \f$ is \f$ K_b r \f$ for the residual \f$ r \f$, so each matrix has a row per
  * difference coordinate of its block and a column per coordinate of the residual. A block that is not named is not

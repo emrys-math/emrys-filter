@@ -71,8 +71,7 @@ auto
 makeRadar()
 {
     return Emrys::measurementModel(
-        Eigen::Matrix2d::Identity(),
-        Emrys::reads(Emrys::path<Position>),
+        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
         Emrys::additiveNoise(radarNoise())
     );
 }
@@ -253,7 +252,7 @@ TEST(FixedGainFilter, AnIndefiniteInnovationCovarianceIsAnError)
 TEST(FixedGainFilter, AnAlphaBetaGainCorrectsThePositionAndTheVelocity)
 {
     auto const motion = Emrys::fixedStep(
-        Emrys::compose(ConstantVelocity<Position, Velocity>{0.4}, Emrys::RandomWalk<Bias>{0.01}),
+        Emrys::blockwise(ConstantVelocity<Position, Velocity>{0.4}, Emrys::RandomWalk<Bias>{0.01}),
         timeStep
     );
     auto const radar = makeRadar();
@@ -299,9 +298,9 @@ TEST(FixedGainFilter, AnAlphaBetaFilterOfATrackingIndexHasTheSteadyStateError)
     Eigen::Matrix2d const f{{1.0, timeStep}, {0.0, 1.0}};
     Eigen::Vector2d const gamma{timeStep * timeStep / 2.0, timeStep};
     Eigen::Matrix2d const q = sigmaW * sigmaW * gamma * gamma.transpose();
-    auto const motion = Emrys::fixedStep(Emrys::processModel(f, Emrys::additiveNoise(q)), timeStep);
+    auto const motion = Emrys::fixedStep(Emrys::processModel(Emrys::affineIn(f), Emrys::additiveNoise(q)), timeStep);
     auto const sensor = Emrys::measurementModel(
-        Eigen::Matrix<double, 1, 2>{{1.0, 0.0}},
+        Emrys::affineIn(Eigen::Matrix<double, 1, 2>{{1.0, 0.0}}),
         Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{sigmaV * sigmaV})
     );
     auto const steady = Emrys::steadyState<Track>(motion, sensor);
@@ -333,8 +332,8 @@ TEST(FixedGainFilter, FormsTheResidualInTheMeasurementSpace)
 {
     auto const turning = Emrys::fixedStep(ConstantVelocity<Heading, TurnRate>{0.01}, timeStep);
     auto const compass = Emrys::measurementModel(
-        Eigen::Matrix<double, 1, 1>{1.0},
-        Emrys::reads(Emrys::path<Heading>),
+        Emrys::affineIn(Emrys::on<Heading>(Eigen::Matrix<double, 1, 1>{1.0})),
+
         Emrys::outputSpace(Compass{}),
         Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{0.01})
     );
@@ -397,8 +396,7 @@ TEST(FixedGainFilter, InFloat)
 {
     auto const motion = Emrys::fixedStep(ConstantVelocity<Position, Velocity, float>{0.4F}, float(timeStep));
     auto const radar = Emrys::measurementModel(
-        Eigen::Matrix2f::Identity(),
-        Emrys::reads(Emrys::path<Position>),
+        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2f::Identity())),
         Emrys::additiveNoise(radarNoise().cast<float>().eval())
     );
     auto const steady = Emrys::steadyState<State, float>(motion, radar);
