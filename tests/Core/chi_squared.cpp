@@ -40,6 +40,40 @@ TEST(ChiSquared, MatchesClosedForms)
     EXPECT_NEAR(chiSquaredQuantile<double>(0.05, 10), 3.9402991361190605, 1e-11);
 }
 
+// With two degrees of freedom the CDF and the quantile are the exponential's closed forms, bit for
+// bit, in double and in float. Far down the lower tail the CDF is x / 2 - x^2 / 8 to well past a
+// double's precision, and it matches that to 1e-15 relative, where the incomplete gamma function's
+// series was 3.5e-14 off at 1e-300; above it the two agree to that tolerance. The CDF of the quantile
+// returns the probability to 1e-15 relative from 1e-300 to near 1, and the edges are those of every
+// other degree of freedom.
+TEST(ChiSquared, TwoDegreesOfFreedomTakeTheClosedForm)
+{
+    for (double const x : {1e-300, 1e-12})
+    {
+        EXPECT_EQ(chiSquaredCdf<double>(x, 2), -std::expm1(-x / 2)) << x;
+        double const series = x / 2 - x * x / 8;
+        EXPECT_NEAR(chiSquaredCdf<double>(x, 2), series, 1e-15 * series) << x;
+    }
+    for (double const x : {0.01, 0.5, 2.0, 7.5, 30.0, 700.0})
+    {
+        EXPECT_EQ(chiSquaredCdf<double>(x, 2), -std::expm1(-x / 2)) << x;
+        double const general = Emrys::internal::regularizedGammaP<double>(1, x / 2);
+        EXPECT_NEAR(chiSquaredCdf<double>(x, 2), general, 1e-15 * general) << x;
+    }
+    for (double const p : {1e-300, 1e-6, 0.01, 0.5, 0.95, 0.997, 1 - 1e-12})
+    {
+        double const quantile = chiSquaredQuantile<double>(p, 2);
+        EXPECT_EQ(quantile, -2 * std::log1p(-p)) << p;
+        EXPECT_NEAR(chiSquaredCdf<double>(quantile, 2), p, 1e-15 * p) << p;
+    }
+    EXPECT_EQ(chiSquaredCdf<float>(3.0f, 2.0f), -std::expm1(-1.5f));
+    EXPECT_EQ(chiSquaredQuantile<float>(0.997f, 2.0f), -2.0f * std::log1p(-0.997f));
+    EXPECT_EQ(chiSquaredCdf<double>(0, 2), 0.0);
+    EXPECT_EQ(chiSquaredCdf<double>(-1, 2), 0.0);
+    EXPECT_EQ(chiSquaredCdf<double>(std::numeric_limits<double>::infinity(), 2), 1.0);
+    EXPECT_TRUE(std::isnan(chiSquaredCdf<double>(std::numeric_limits<double>::quiet_NaN(), 2)));
+}
+
 // Across fractional, small, and large degrees of freedom and tail probabilities down to 1e-6, the
 // CDF of the quantile returns the probability to 1e-12.
 TEST(ChiSquared, QuantileInvertsTheCdf)

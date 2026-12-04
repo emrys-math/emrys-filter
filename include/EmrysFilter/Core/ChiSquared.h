@@ -10,6 +10,8 @@
  * asymptotic expansion. Read Triangularization.h next.
  */
 
+#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <iterator>
 #include <limits>
@@ -517,12 +519,24 @@ regularizedGammaP(std::type_identity_t<Scalar> const & a, std::type_identity_t<S
  * the derivative in \a x is the chi-squared density, to the precision of the series or the
  * continued fraction. It is 0 at zero and below, 1 at infinity, and NaN at NaN. Where asserts are
  * off, degrees of freedom that are not positive give NaN, and infinite ones 0 below infinity.
+ *
+ * With two degrees of freedom, as a two-dimensional innovation has, the distribution is the
+ * exponential with mean 2, and a floating-point \a Scalar takes its closed form,
+ * \f$ 1 - e^{-x/2} \f$, computed as <tt>-expm1(-x / 2)</tt>.
  */
 template <typename Scalar>
 [[nodiscard]] Scalar
 chiSquaredCdf(std::type_identity_t<Scalar> const & x, std::type_identity_t<Scalar> const & dof)
 {
     EMRYS_FILTER_ASSERT(dof > Scalar(0) && "the degrees of freedom must be positive");
+    if constexpr (std::floating_point<Scalar>)
+    {
+        // Zero and below, and NaN, take the general path's edges.
+        if (dof == Scalar(2) && x > Scalar(0))
+        {
+            return -std::expm1(-x / Scalar(2));
+        }
+    }
     return internal::regularizedGammaP<Scalar>(dof / Scalar(2), x / Scalar(2));
 }
 
@@ -538,6 +552,9 @@ chiSquaredCdf(std::type_identity_t<Scalar> const & x, std::type_identity_t<Scala
  * bracketed from below by squaring a ratio and bisected geometrically, so that it takes as few
  * steps as one near one; a quantile below the smallest normal \a Scalar comes out at most that.
  * \a Scalar is not deduced, as for chiSquaredCdf().
+ *
+ * With two degrees of freedom a floating-point \a Scalar takes the closed form,
+ * <tt>-2 log1p(-probability)</tt>, a logarithm in place of the iteration.
  *
  * A probability outside (0, 1) is a programmer error. Where asserts are off it still returns,
  * as the limits do: zero for a probability of zero or less, infinity for one or more, and NaN for
@@ -562,6 +579,13 @@ chiSquaredQuantile(std::type_identity_t<Scalar> const & probability, std::type_i
     if (probability >= Scalar(1) || !(dof < infinity))
     {
         return infinity;
+    }
+    if constexpr (std::floating_point<Scalar>)
+    {
+        if (dof == Scalar(2))
+        {
+            return Scalar(-2) * std::log1p(-probability);
+        }
     }
     Scalar const epsilon = Scalar(Eigen::NumTraits<Scalar>::epsilon());
     Scalar const largest = Scalar(Eigen::NumTraits<Scalar>::highest());
