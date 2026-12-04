@@ -1,13 +1,26 @@
 # The Cortex-M build [embedded-builds]: the ranging benchmark's float tests for the Cortex-M4F and
-# the Cortex-M7, with no heap, no exceptions, and no RTTI, run under QEMU, and the code size and
-# stack use of one ranging EKF by each implementation, EmrysFilter, the hand-written Eigen EKF, and
-# TinyEKF, beside the simulator they share (claim 6). A project of its own, built with the Arm GNU
-# toolchain (arm-none-eabi.cmake):
+# the Cortex-M7, with no heap, no exceptions, and no RTTI, run under QEMU or on a board, the code
+# size and stack use of one ranging EKF by each implementation, EmrysFilter, the hand-written Eigen
+# EKF, and TinyEKF, beside the simulator they share, and on a board the cycles of a step of each
+# (claim 6). A project of its own, built with the Arm GNU toolchain (arm-none-eabi.cmake):
 #
 #   cmake -S benchmarks/cortex_m -B build/cortex-m -G Ninja
 #   cmake --build build/cortex-m
 #   ctest --test-dir build/cortex-m --output-on-failure
 #   cmake --build build/cortex-m --target footprint
+#
+# EMRYS_CORTEX_M_TARGET picks where the programs run: mps2, QEMU's MPS2 machines (the default, and
+# CI's), or nucleo, a NUCLEO-F446RE for the M4F and a NUCLEO-F767ZI for the M7, each flashed and
+# run through its ST-LINK by OpenOCD, which serves the programs' semihosting. With two boards on
+# one computer, EMRYS_CORTEX_M_M4_SERIAL and EMRYS_CORTEX_M_M7_SERIAL name each one's ST-LINK by its
+# serial number, which `openocd -f interface/stlink.cfg -c init` prints. The cycles are the output
+# of the test cortex_m.cycles.<core>:
+#
+#   cmake -S benchmarks/cortex_m -B build/cortex-m-nucleo -G Ninja -DEMRYS_CORTEX_M_TARGET=nucleo
+#     -DEMRYS_CORTEX_M_M4_SERIAL=... -DEMRYS_CORTEX_M_M7_SERIAL=...
+#   cmake --build build/cortex-m-nucleo
+#   ctest --test-dir build/cortex-m-nucleo --output-on-failure
+#   ctest --test-dir build/cortex-m-nucleo -R cycles --verbose
 cmake_minimum_required(VERSION 3.28)
 
 if(NOT CMAKE_TOOLCHAIN_FILE)
@@ -28,17 +41,36 @@ set(EMRYS_FILTER_BUILD_TESTS OFF)
 set(EMRYS_FILTER_INSTALL OFF)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. EmrysFilter EXCLUDE_FROM_ALL)
 
-find_program(EMRYS_QEMU qemu-system-arm)
+set(EMRYS_CORTEX_M_TARGET mps2 CACHE STRING "Where the programs run: mps2 (QEMU) or nucleo (the boards)")
+set_property(CACHE EMRYS_CORTEX_M_TARGET PROPERTY STRINGS mps2 nucleo)
+set(EMRYS_CORTEX_M_M4_SERIAL "" CACHE STRING "The serial number of the NUCLEO-F446RE's ST-LINK")
+set(EMRYS_CORTEX_M_M7_SERIAL "" CACHE STRING "The serial number of the NUCLEO-F767ZI's ST-LINK")
+if(EMRYS_CORTEX_M_TARGET STREQUAL "mps2")
+  find_program(EMRYS_RUNNER qemu-system-arm)
+elseif(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
+  find_program(EMRYS_RUNNER openocd)
+else()
+  message(FATAL_ERROR "EMRYS_CORTEX_M_TARGET is mps2 or nucleo, not ${EMRYS_CORTEX_M_TARGET}")
+endif()
 find_program(EMRYS_ARM_SIZE arm-none-eabi-size REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# Each core: its compiler flags, then the QEMU machine that has it. The M4F's FPU is single
-# precision, so double runs in software there; the M7's is double precision.
+# Each core: its compiler flags, the QEMU machine that has it, and the board that has it, with
+# OpenOCD's configuration of its chip and its ST-LINK's serial. The M4F's FPU is single precision,
+# so double runs in software there; the M7's is double precision.
 set(EMRYS_CORES m4 m7)
 set(EMRYS_m4_FLAGS -mcpu=cortex-m4 -mfpu=fpv4-sp-d16)
 set(EMRYS_m4_MACHINE mps2-an386)
+set(EMRYS_m4_BOARD nucleo_f446re)
+set(EMRYS_m4_OPENOCD_TARGET target/stm32f4x.cfg)
+set(EMRYS_m4_SERIAL "${EMRYS_CORTEX_M_M4_SERIAL}")
+set(EMRYS_m4_TCL_PORT 6661)
 set(EMRYS_m7_FLAGS -mcpu=cortex-m7 -mfpu=fpv5-d16)
 set(EMRYS_m7_MACHINE mps2-an500)
+set(EMRYS_m7_BOARD nucleo_f767zi)
+set(EMRYS_m7_OPENOCD_TARGET target/stm32f7x.cfg)
+set(EMRYS_m7_SERIAL "${EMRYS_CORTEX_M_M7_SERIAL}")
+set(EMRYS_m7_TCL_PORT 6662)
 
 # TinyEKF, the EKF a user on a microcontroller would otherwise pick, fetched at the commit the
 # desktop benchmarks fetch (benchmarks/CMakeLists.txt). Its one header comes in as a system include,
@@ -53,10 +85,16 @@ FetchContent_MakeAvailable(tinyekf)
 enable_testing()
 
 # The program target for the core core from the sources that follow, with no heap, exceptions, or
-# RTTI, and its test under QEMU, named test, when QEMU is found.
+# RTTI, linked for EMRYS_CORTEX_M_TARGET, and its test there, named test, when QEMU or OpenOCD is
+# found. A board's tests take a lock on it, so that ctest runs one program on it at a time.
 function(emrys_cortex_m_program target core test)
   set(flags ${EMRYS_${core}_FLAGS} -mthumb -mfloat-abi=hard)
-  add_executable(${target} ${ARGN})
+  if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
+    set(board ${EMRYS_${core}_BOARD})
+  else()
+    set(board mps2)
+  endif()
+  add_executable(${target} ${ARGN} board_${board}.cpp)
   set_target_properties(${target} PROPERTIES SUFFIX .elf)
   target_link_libraries(${target} PRIVATE EmrysFilter::EmrysFilter)
   # Eigen puts small scratch buffers on the stack with alloca where it knows the platform has it,
@@ -69,18 +107,40 @@ function(emrys_cortex_m_program target core test)
     -Wall -Wextra -Wpedantic -Werror -Wno-psabi
   )
   # No startup files: startup.cpp is the startup, and its _sbrk fails any program that allocates.
+  # The target's memory map includes sections.ld, found in this directory by -L.
   target_link_options(${target} PRIVATE
-    ${flags} -nostartfiles --specs=nano.specs -T ${CMAKE_CURRENT_SOURCE_DIR}/link.ld
+    ${flags} -nostartfiles --specs=nano.specs -L ${CMAKE_CURRENT_SOURCE_DIR}
+    -T ${CMAKE_CURRENT_SOURCE_DIR}/${board}.ld
     -Wl,--gc-sections -Wl,-Map=$<TARGET_FILE_DIR:${target}>/${target}.map
   )
-  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/link.ld)
-  if(EMRYS_QEMU)
+  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/${board}.ld ${CMAKE_CURRENT_SOURCE_DIR}/sections.ld)
+  if(NOT EMRYS_RUNNER)
+    return()
+  endif()
+  if(board STREQUAL "mps2")
     add_test(NAME ${test}
-      COMMAND ${EMRYS_QEMU} -machine ${EMRYS_${core}_MACHINE} -nographic -monitor none -serial none
+      COMMAND ${EMRYS_RUNNER} -machine ${EMRYS_${core}_MACHINE} -nographic -monitor none -serial none
         -semihosting-config enable=on,target=native -kernel $<TARGET_FILE:${target}>
     )
-    set_tests_properties(${test} PROPERTIES TIMEOUT 900)
+  else()
+    # OpenOCD writes the program to flash, enables semihosting, and resets the chip to run it, and
+    # exits with the status the program's SYS_EXIT reports. Each board's OpenOCD opens one port of
+    # its own, so that two boards' tests can run at once: with none, OpenOCD's wait for a connection
+    # fails on Windows.
+    set(serial)
+    if(EMRYS_${core}_SERIAL)
+      set(serial -c "adapter serial ${EMRYS_${core}_SERIAL}")
+    endif()
+    add_test(NAME ${test}
+      COMMAND ${EMRYS_RUNNER} -d1 -f interface/stlink.cfg ${serial} -f ${EMRYS_${core}_OPENOCD_TARGET}
+        -c "gdb_port disabled" -c "telnet_port disabled" -c "tcl_port ${EMRYS_${core}_TCL_PORT}" -c init -c "reset halt"
+        -c "flash write_image erase $<TARGET_FILE:${target}>" -c "verify_image $<TARGET_FILE:${target}>"
+        -c "arm semihosting enable" -c "reset run"
+    )
+    set_tests_properties(${test} PROPERTIES RESOURCE_LOCK ${board})
   endif()
+  set_tests_properties(${test} PROPERTIES TIMEOUT 900)
 endfunction()
 
 # The footprint programs, by the value of FOOTPRINT_FILTER that footprint.cpp reads.
@@ -102,6 +162,11 @@ foreach(core IN LISTS EMRYS_CORES)
       ${core} ${name} $<TARGET_FILE:${target}> ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir)
     list(APPEND footprint_targets ${target})
   endforeach()
+  # The cycles of a step, on a board only, since QEMU does not model the cycle counter.
+  if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
+    emrys_cortex_m_program(cycles_${core} ${core} cortex_m.cycles.${core} cycles.cpp startup.cpp)
+    target_include_directories(cycles_${core} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+  endif()
 endforeach()
 
 # Code size and stack use per core and program, as Markdown tables.

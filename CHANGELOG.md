@@ -4,6 +4,10 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [Unreleased]
 
+### Added
+
+- The ranging EKF's cycles per step on a NUCLEO-F446RE (Cortex-M4F) and a NUCLEO-F767ZI (Cortex-M7), beside the hand-written Eigen EKF's and TinyEKF's, in MinSizeRel and in Release, on [the results page](docs/benchmarks.md). `benchmarks/cortex_m/` runs its programs on the boards through OpenOCD with `-DEMRYS_CORTEX_M_TARGET=nucleo`, and under QEMU as before by default.
+
 ### Changed
 
 - With two degrees of freedom, `chiSquaredCdf` and `chiSquaredQuantile` in `float` or `double` compute the exponential distribution's closed forms, `-expm1(-x / 2)` and `-2 log1p(-p)`, where they computed the incomplete gamma function and iterated on it. A gate on a two-dimensional measurement computes its threshold in a logarithm. Results differ from before by rounding, and far down the lower tail are more accurate: at `x = 1e-300` the CDF was 3.5e-14 off, relative, and is now exact to rounding.

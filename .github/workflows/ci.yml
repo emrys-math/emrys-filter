@@ -286,8 +286,10 @@ jobs:
         run: cmake --workflow --preset apple-clang
 
   # The Cortex-M build [embedded-builds]: the ranging tests in float for the Cortex-M4F and M7, run
-  # under QEMU, and the code size and stack use, which go to the run's summary. Ubuntu 26.04 has
-  # the Arm GNU toolchain 14 and QEMU 10 as packages; 24.04's toolchain is GCC 13, below the floor.
+  # under QEMU, and the code size and stack use, which go to the run's summary; then the same
+  # programs and the cycle counts linked for the Nucleo boards, which checks that they build and fit,
+  # with no board to run them on. Ubuntu 26.04 has the Arm GNU toolchain 14 and QEMU 10 as packages;
+  # 24.04's toolchain is GCC 13, below the floor.
   cortex-m:
     name: cortex-m (QEMU)
     needs: plan
@@ -318,6 +320,11 @@ jobs:
 
       - name: Report code size and stack use
         run: cmake --build build/cortex-m --target footprint | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build for the Nucleo boards
+        run: |
+          cmake -S benchmarks/cortex_m -B build/cortex-m-nucleo -G Ninja -DEMRYS_CORTEX_M_TARGET=nucleo
+          cmake --build build/cortex-m-nucleo
 
   # The build and its negative compile tests run side by side, as on Linux. The Windows runners'
   # processors differ, and the same job took 76 minutes on one and 89 on another on 2026-11-16, so
