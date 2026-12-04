@@ -138,7 +138,13 @@ private:
 
     using RangeMatrix = Eigen::Matrix<Scalar, AnchorCount, AnchorCount>;
     using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
-    using StepModel = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, Scalar>;
+    // The square-root form reads the factor of the noise, and the covariance form nothing.
+    using StepModel = Emrys::FixedStepModel<
+        State,
+        Model,
+        Emrys::methods::Linearized,
+        Scalar,
+        isSqrt(Kind) ? Emrys::StepCaches::NoiseRoot : Emrys::StepCaches::None>;
     using Filter = std::conditional_t<
         isSqrt(Kind),
         Emrys::SqrtKalmanFilter<State, StepModel, Emrys::methods::Linearized, Scalar>,

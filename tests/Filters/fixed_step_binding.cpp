@@ -24,6 +24,7 @@ using Emrys::KalmanFilter;
 using Emrys::Linear;
 using Emrys::MarkovChain;
 using Emrys::Named;
+using Emrys::StepCaches;
 using Emrys::SwitchingModel;
 using Emrys::when;
 
@@ -156,8 +157,16 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
                   FixedStepModel<State, decltype(makeModel<float>()), methods::Linearized, float>>);
     EXPECT_EQ(single.model().timeStep(), 0.1f);
 
+    // Each filter keeps the caches its form reads, and no others: the covariance and information
+    // forms none, the square-root form the factor of the noise, and the square-root information
+    // form that and the inverse of the transition.
+    static_assert(std::is_same_v<decltype(bound)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(!decltype(bound)::ModelType::HoldsNoiseRoot && !decltype(bound)::ModelType::HoldsTransitionInverse);
+
     auto root = Emrys::SqrtKalmanFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toSqrt(makeInitial()).value()};
-    static_assert(std::is_same_v<decltype(root)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(std::is_same_v<
+                  decltype(root)::ModelType,
+                  FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
     EXPECT_TRUE(root.predict());
 
     auto info = Emrys::InfoFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toInfo(makeInitial()).value()};
@@ -166,8 +175,26 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
 
     auto rootInfo =
         Emrys::SqrtInfoFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toSqrtInfo(makeInitial()).value()};
-    static_assert(std::is_same_v<decltype(rootInfo)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(std::is_same_v<
+                  decltype(rootInfo)::ModelType,
+                  FixedStepModel<
+                      State,
+                      Motion,
+                      methods::Linearized,
+                      double,
+                      StepCaches::NoiseRoot | StepCaches::TransitionInverse>>);
     EXPECT_TRUE(rootInfo.predict());
+
+    // A model built by hand, which holds no caches, converts to the one a filter keeps, the caches
+    // computed as binding computes them.
+    auto rootByHand =
+        Emrys::SqrtKalmanFilter{FixedStepModel{makeModel(), State{}, timeStep}, Emrys::toSqrt(makeInitial()).value()};
+    static_assert(std::is_same_v<decltype(rootByHand), decltype(root)>);
+    EXPECT_EQ(rootByHand.model().noiseRoot(), root.model().noiseRoot());
+    auto rootInfoByHand =
+        Emrys::SqrtInfoFilter{FixedStepModel{makeModel(), State{}, timeStep}, Emrys::toSqrtInfo(makeInitial()).value()};
+    static_assert(std::is_same_v<decltype(rootInfoByHand), decltype(rootInfo)>);
+    EXPECT_EQ(rootInfoByHand.model().transitionInverse(), rootInfo.model().transitionInverse());
 }
 
 // The Gaussian mixture filter binds the step to its components' space.
@@ -233,7 +260,9 @@ TEST(FixedStepBinding, ParticleFiltersBindTheStepToTheSpaceTheyMove)
     auto const initial = makeInitial();
     auto const particles = Emrys::ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 50, rng)};
     auto particleFilter = Emrys::ParticleFilter{Emrys::fixedStep(makeModel(), timeStep), particles};
-    static_assert(std::is_same_v<decltype(particleFilter)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(std::is_same_v<
+                  decltype(particleFilter)::ModelType,
+                  FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
     particleFilter.predict(rng);
 
     auto const split = Emrys::drawParticleGaussian<Position>(initial, 50, rng);

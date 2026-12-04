@@ -166,7 +166,8 @@ AmmFilter(Motion, HybridParams<C, ModeSpace, Allocator>, Method = {}) -> AmmFilt
     internal::BoundStep<
         SwitchingModel<ModeSpace, typename C::Scalar, Motion>,
         typename Params<C>::SpaceType,
-        typename Params<C>::Scalar>,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator>;
 
@@ -177,7 +178,8 @@ AmmFilter(Motion, HybridParams<C, ModeSpace, Allocator>, U) -> AmmFilter<
     internal::BoundStep<
         SwitchingModel<ModeSpace, typename C::Scalar, Motion>,
         typename Params<C>::SpaceType,
-        typename Params<C>::Scalar>,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     DefaultMethodFor<SwitchingModel<ModeSpace, typename C::Scalar, Motion>>,
     Allocator,
     U>;
@@ -188,7 +190,8 @@ AmmFilter(Motion, HybridParams<C, ModeSpace, Allocator>, Method, U) -> AmmFilter
     internal::BoundStep<
         SwitchingModel<ModeSpace, typename C::Scalar, Motion>,
         typename Params<C>::SpaceType,
-        typename Params<C>::Scalar>,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator,
     U>;

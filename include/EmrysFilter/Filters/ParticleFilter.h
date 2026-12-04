@@ -380,37 +380,45 @@ public:
     predict(P && policy, G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        auto const & space = m_state.space();
-        auto const call = internal::modelWith(std::cref(m_model.model()), inputs...);
-        auto const resolved = internal::resolveProcess(call, space);
-        std::apply(
-            [&](auto const &... uncertain) {
-                if constexpr (std::remove_cvref_t<decltype(resolved)>::BatchedFunction)
-                {
-                    moveInBatches(
-                        std::forward<P>(policy),
-                        rng,
-                        m_model.noiseRoot(),
-                        resolved,
-                        m_model.timeStep(),
-                        internal::inputOf(uncertain)...
-                    );
-                }
-                else
-                {
-                    moveParticles(
-                        std::forward<P>(policy),
-                        rng,
-                        m_model.noiseRoot(),
-                        [&](auto const & x, auto const &... in) {
-                            return resolved.propagateValue(x, m_model.timeStep(), in...);
-                        },
-                        internal::inputOf(uncertain)...
-                    );
-                }
-            },
-            resolved.inputs()
+        static_assert(
+            Model_::HoldsNoiseRoot,
+            "a particle filter's fixed-step model keeps the factor of its noise: give the filter fixedStep(model, dt), "
+            "or name its model with StepCaches::NoiseRoot"
         );
+        if constexpr (Model_::HoldsNoiseRoot)
+        {
+            auto const & space = m_state.space();
+            auto const call = internal::modelWith(std::cref(m_model.model()), inputs...);
+            auto const resolved = internal::resolveProcess(call, space);
+            std::apply(
+                [&](auto const &... uncertain) {
+                    if constexpr (std::remove_cvref_t<decltype(resolved)>::BatchedFunction)
+                    {
+                        moveInBatches(
+                            std::forward<P>(policy),
+                            rng,
+                            m_model.noiseRoot(),
+                            resolved,
+                            m_model.timeStep(),
+                            internal::inputOf(uncertain)...
+                        );
+                    }
+                    else
+                    {
+                        moveParticles(
+                            std::forward<P>(policy),
+                            rng,
+                            m_model.noiseRoot(),
+                            [&](auto const & x, auto const &... in) {
+                                return resolved.propagateValue(x, m_model.timeStep(), in...);
+                            },
+                            internal::inputOf(uncertain)...
+                        );
+                    }
+                },
+                resolved.inputs()
+            );
+        }
     }
 
     /** Moves each particle forward by \a steps of the fixed-step model, as that many calls of
@@ -689,11 +697,11 @@ private:
 /// \cond DEDUCTION_GUIDES
 template <typename Space, typename Model, typename Scalar, typename Allocator>
 ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>)
-    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar>, Scalar, Allocator>;
+    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar, StepCaches::NoiseRoot>, Scalar, Allocator>;
 
 template <typename Space, typename Model, typename Scalar, typename Allocator, typename U>
 ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>, U)
-    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar>, Scalar, Allocator, U>;
+    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar, StepCaches::NoiseRoot>, Scalar, Allocator, U>;
 /// \endcond
 
 }  // namespace Emrys

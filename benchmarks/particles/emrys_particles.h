@@ -141,7 +141,9 @@ private:
 
     using RangeMatrix = Eigen::Matrix<double, AnchorCount, AnchorCount>;
     using Motion = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>>;
-    using Model = Emrys::FixedStepModel<State, Motion>;
+    /// The fixed step, with the factor of its noise, which the particle filter adds the noise through.
+    using Model =
+        Emrys::FixedStepModel<State, Motion, Emrys::methods::Linearized, double, Emrys::StepCaches::NoiseRoot>;
     using Filter = Emrys::ParticleFilter<State, Model>;
 
     /// The particle set from \a initial, with its capacity set so that the steps allocate nothing.

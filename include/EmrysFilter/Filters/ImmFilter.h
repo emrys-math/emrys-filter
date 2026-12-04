@@ -1911,7 +1911,11 @@ template <
     requires(!Recursion<Model> && !internal::UpkeepArgument<Method>)
 ImmFilter(Model, HybridParams<C, ModeSpace, Allocator>, Method = {}) -> ImmFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator>;
 
@@ -1928,8 +1932,11 @@ template <
     )
 ImmFilter(Chain, Motion, HybridParams<C, ModeSpace, Allocator>, Method = {}) -> ImmFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator>;
 
@@ -1942,12 +1949,20 @@ template <Component C, typename Model, typename Allocator, typename ModeSpace, t
     requires(!Recursion<Model> && internal::UpkeepArgument<U>)
 ImmFilter(Model, HybridParams<C, ModeSpace, Allocator>, U) -> ImmFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     DefaultMethodFor<Model>,
     Allocator,
     ImmRecursion<
         C,
-        internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+        internal::BoundStep<
+            Model,
+            typename Params<C>::SpaceType,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         DefaultMethodFor<Model>,
         Allocator>,
     U>;
@@ -1959,8 +1974,11 @@ template <Component C, typename Chain, typename Motion, typename Allocator, type
     )
 ImmFilter(Chain, Motion, HybridParams<C, ModeSpace, Allocator>, U) -> ImmFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
     Allocator,
     ImmRecursion<
@@ -1968,7 +1986,8 @@ ImmFilter(Chain, Motion, HybridParams<C, ModeSpace, Allocator>, U) -> ImmFilter<
         internal::BoundStep<
             internal::SwitchingModelOf<Chain, Motion>,
             typename Params<C>::SpaceType,
-            typename Params<C>::Scalar>,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
         Allocator>,
     U>;
@@ -1977,12 +1996,20 @@ template <Component C, typename Model, typename Method, typename Allocator, type
     requires(!Recursion<Model>)
 ImmFilter(Model, HybridParams<C, ModeSpace, Allocator>, Method, U) -> ImmFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator,
     ImmRecursion<
         C,
-        internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+        internal::BoundStep<
+            Model,
+            typename Params<C>::SpaceType,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         Method,
         Allocator>,
     U>;
@@ -1998,8 +2025,11 @@ template <
     requires(internal::isModeChain<Chain> && (!Recursion<internal::SwitchingModelOf<Chain, Motion>>))
 ImmFilter(Chain, Motion, HybridParams<C, ModeSpace, Allocator>, Method, U) -> ImmFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator,
     ImmRecursion<
@@ -2007,7 +2037,8 @@ ImmFilter(Chain, Motion, HybridParams<C, ModeSpace, Allocator>, Method, U) -> Im
         internal::BoundStep<
             internal::SwitchingModelOf<Chain, Motion>,
             typename Params<C>::SpaceType,
-            typename Params<C>::Scalar>,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         Method,
         Allocator>,
     U>;

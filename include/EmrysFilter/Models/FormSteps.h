@@ -1656,9 +1656,16 @@ predictInPlace(
     );
 }
 
+/** The square-root form's fixed-step prediction reads the model's factor of the noise, which a
+ * filter in that form keeps (decisions.md [fixed-step-models]).
+ */
+template <typename Space, typename Scalar>
+inline constexpr StepCaches stepCachesRead<SqrtGaussianParams<Space, Scalar>> = StepCaches::NoiseRoot;
+
 /** predict() of the square-root form \a state into itself over \a model's fixed step with
- * \a inputs: by the cached transition and noise where the model caches them and there are no
- * inputs, and otherwise by the model's method over its step (see predictRootWithNoise()).
+ * \a inputs: by the cached transition and the factor of the noise where the model caches them and
+ * there are no inputs, and otherwise by the model's method over its step (see
+ * predictRootWithNoise()).
  */
 template <
     typename Space,
@@ -1667,21 +1674,30 @@ template <
     typename Model_,
     typename Method_,
     typename Scalar_,
+    StepCaches Caches_,
     typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
 predictInPlace(
     SqrtGaussianParams<Space, Scalar> & state,
-    FixedStepModel<Space_, Model_, Method_, Scalar_> const & model,
+    FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
 )
 {
-    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_>;
+    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
     internal::assertPartitions(model, state.space());
     if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
     {
-        propagateRoot(state, model.transition(), model.noiseRoot(), model.propagate(state.space(), state.mean()));
+        static_assert(
+            Model::HoldsNoiseRoot,
+            "a square-root filter's fixed-step model keeps the factor of its noise: "
+            "give the filter fixedStep(model, dt), or name its model with StepCaches::NoiseRoot"
+        );
+        if constexpr (Model::HoldsNoiseRoot)
+        {
+            propagateRoot(state, model.transition(), model.noiseRoot(), model.propagate(state.space(), state.mean()));
+        }
         return {};
     }
     else
@@ -1738,11 +1754,12 @@ template <
     typename Model_,
     typename Method_,
     typename Scalar_,
+    StepCaches Caches_,
     typename... Inputs>
 [[nodiscard]] std::expected<void, GaussianError>
 predictInPlace(
     InfoGaussianParams<Space, Scalar> & state,
-    FixedStepModel<Space_, Model_, Method_, Scalar_> const & model,
+    FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Inputs const &... inputs
 )
 {
@@ -1978,10 +1995,18 @@ predictInPlace(
     );
 }
 
+/** The square-root information form's fixed-step prediction reads the model's factor of the
+ * noise and its inverse of the transition, which a filter in that form keeps (decisions.md
+ * [fixed-step-models]).
+ */
+template <typename Space, typename Scalar>
+inline constexpr StepCaches stepCachesRead<SqrtInfoGaussianParams<Space, Scalar>> =
+    StepCaches::NoiseRoot | StepCaches::TransitionInverse;
+
 /** predict() of the square-root information form \a state into itself over \a model's fixed
- * step with \a inputs: by the cached transition and noise where the model caches them and there
- * are no inputs, and otherwise by the model's method over its step (see
- * predictRootInfoWithNoise()).
+ * step with \a inputs: by the inverse of the cached transition and the factor of the noise where
+ * the model caches them and there are no inputs, and otherwise by the model's method over its step
+ * (see predictRootInfoWithNoise()).
  */
 template <
     typename Space,
@@ -1990,39 +2015,53 @@ template <
     typename Model_,
     typename Method_,
     typename Scalar_,
+    StepCaches Caches_,
     typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
 predictInPlace(
     SqrtInfoGaussianParams<Space, Scalar> & state,
-    FixedStepModel<Space_, Model_, Method_, Scalar_> const & model,
+    FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
 )
 {
-    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_>;
+    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
     internal::assertPartitions(model, state.space());
     if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
     {
-        using VectorType = typename SqrtInfoGaussianParams<Space, Scalar>::VectorType;
-        auto const mean = state.mean();
-        if (mean)
+        static_assert(
+            Model::HoldsNoiseRoot && Model::HoldsTransitionInverse,
+            "a square-root information filter's fixed-step model keeps the factor of its noise and the inverse of "
+            "its transition: give the filter fixedStep(model, dt), or name its model with "
+            "StepCaches::NoiseRoot | StepCaches::TransitionInverse"
+        );
+        if constexpr (Model::HoldsNoiseRoot && Model::HoldsTransitionInverse)
         {
-            state.setReference(*mean);
+            using VectorType = typename SqrtInfoGaussianParams<Space, Scalar>::VectorType;
+            auto const mean = state.mean();
+            if (mean)
+            {
+                state.setReference(*mean);
+            }
+            else if (mean.error() != GaussianError::Singular)
+            {
+                return std::unexpected{mean.error()};
+            }
+            VectorType propagated = model.propagate(state.space(), state.reference());
+            normalizeValues(state.space(), propagated);
+            // The fixed step keeps its transition's inverse and its noise's root [fixed-step-models].
+            if (!model.transitionInverse())
+            {
+                return std::unexpected{GaussianError::Singular};
+            }
+            propagateRootInfoByInverse(state, *(model.transitionInverse()), model.noiseRoot(), std::move(propagated));
+            return {};
         }
-        else if (mean.error() != GaussianError::Singular)
+        else
         {
-            return std::unexpected{mean.error()};
+            return {};
         }
-        VectorType propagated = model.propagate(state.space(), state.reference());
-        normalizeValues(state.space(), propagated);
-        // The fixed step keeps its transition's inverse and its noise's root [fixed-step-models].
-        if (!model.transitionInverse())
-        {
-            return std::unexpected{GaussianError::Singular};
-        }
-        propagateRootInfoByInverse(state, *(model.transitionInverse()), model.noiseRoot(), std::move(propagated));
-        return {};
     }
     else
     {

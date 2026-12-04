@@ -1326,7 +1326,11 @@ template <Component C, typename Model, typename Method = DefaultMethodFor<Model>
     requires(!Recursion<Model> && !internal::UpkeepArgument<Method>)
 MixtureFilter(Model, MixtureParams<C, Allocator>, Method = {}) -> MixtureFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator>;
 
@@ -1342,8 +1346,11 @@ template <
     )
 MixtureFilter(Chain, Motion, MixtureParams<C, Allocator>, Method = {}) -> MixtureFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator>;
 
@@ -1355,12 +1362,20 @@ template <Component C, typename Model, typename Allocator, typename U>
     requires(!Recursion<Model> && internal::UpkeepArgument<U>)
 MixtureFilter(Model, MixtureParams<C, Allocator>, U) -> MixtureFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     DefaultMethodFor<Model>,
     Allocator,
     internal::RecursionForType<
         C,
-        internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+        internal::BoundStep<
+            Model,
+            typename Params<C>::SpaceType,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         DefaultMethodFor<Model>,
         Allocator>,
     U>;
@@ -1372,8 +1387,11 @@ template <Component C, typename Chain, typename Motion, typename Allocator, type
     )
 MixtureFilter(Chain, Motion, MixtureParams<C, Allocator>, U) -> MixtureFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
     Allocator,
     internal::RecursionForType<
@@ -1381,7 +1399,8 @@ MixtureFilter(Chain, Motion, MixtureParams<C, Allocator>, U) -> MixtureFilter<
         internal::BoundStep<
             internal::SwitchingModelOf<Chain, Motion>,
             typename Params<C>::SpaceType,
-            typename Params<C>::Scalar>,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
         Allocator>,
     U>;
@@ -1390,12 +1409,20 @@ template <Component C, typename Model, typename Method, typename Allocator, type
     requires(!Recursion<Model>)
 MixtureFilter(Model, MixtureParams<C, Allocator>, Method, U) -> MixtureFilter<
     C,
-    internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        Model,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator,
     internal::RecursionForType<
         C,
-        internal::BoundStep<Model, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+        internal::BoundStep<
+            Model,
+            typename Params<C>::SpaceType,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         Method,
         Allocator>,
     U>;
@@ -1404,8 +1431,11 @@ template <Component C, typename Chain, typename Motion, typename Method, typenam
     requires(internal::isModeChain<Chain> && (!Recursion<internal::SwitchingModelOf<Chain, Motion>>))
 MixtureFilter(Chain, Motion, MixtureParams<C, Allocator>, Method, U) -> MixtureFilter<
     C,
-    internal::
-        BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Params<C>::SpaceType, typename Params<C>::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Params<C>::SpaceType,
+        typename Params<C>::Scalar,
+        internal::stepCachesFor<Params<C>>()>,
     Method,
     Allocator,
     internal::RecursionForType<
@@ -1413,7 +1443,8 @@ MixtureFilter(Chain, Motion, MixtureParams<C, Allocator>, Method, U) -> MixtureF
         internal::BoundStep<
             internal::SwitchingModelOf<Chain, Motion>,
             typename Params<C>::SpaceType,
-            typename Params<C>::Scalar>,
+            typename Params<C>::Scalar,
+            internal::stepCachesFor<Params<C>>()>,
         Method,
         Allocator>,
     U>;

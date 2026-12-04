@@ -100,17 +100,28 @@ public:
 // One guide with a defaulted method, its parameters in the class's order.
 template <typename Space, typename Model, typename Method = DefaultMethodFor<Model>, typename Scalar>
     requires(!internal::UpkeepArgument<Method>)
-SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, Method = {})
-    -> SqrtKalmanFilter<Space, internal::BoundStep<Model, Space, Scalar>, Method, Scalar>;
+SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, Method = {}) -> SqrtKalmanFilter<
+    Space,
+    internal::BoundStep<Model, Space, Scalar, internal::stepCachesFor<SqrtGaussianParams<Space, Scalar>>()>,
+    Method,
+    Scalar>;
 
 template <typename Space, typename Model, typename Scalar, typename U>
     requires internal::UpkeepArgument<U>
-SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, U)
-    -> SqrtKalmanFilter<Space, internal::BoundStep<Model, Space, Scalar>, DefaultMethodFor<Model>, Scalar, U>;
+SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, U) -> SqrtKalmanFilter<
+    Space,
+    internal::BoundStep<Model, Space, Scalar, internal::stepCachesFor<SqrtGaussianParams<Space, Scalar>>()>,
+    DefaultMethodFor<Model>,
+    Scalar,
+    U>;
 
 template <typename Space, typename Model, typename Method, typename Scalar, typename U>
-SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, Method, U)
-    -> SqrtKalmanFilter<Space, internal::BoundStep<Model, Space, Scalar>, Method, Scalar, U>;
+SqrtKalmanFilter(Model, SqrtGaussianParams<Space, Scalar>, Method, U) -> SqrtKalmanFilter<
+    Space,
+    internal::BoundStep<Model, Space, Scalar, internal::stepCachesFor<SqrtGaussianParams<Space, Scalar>>()>,
+    Method,
+    Scalar,
+    U>;
 /// \endcond
 
 }  // namespace Emrys

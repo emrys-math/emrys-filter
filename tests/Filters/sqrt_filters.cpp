@@ -447,9 +447,8 @@ TEST(SqrtFilters, PredictionsThroughASingularTransitionFail)
 
     auto rootInfo = SqrtInfoFilter{noisy, toSqrtInfo(prior).value()};
     EXPECT_EQ(rootInfo.predict(1.0).error(), GaussianError::Singular);
-    auto const fixed = FixedStepModel{noisy, Held{}, 1.0};
-    EXPECT_FALSE(fixed.transitionInverse());
-    auto fixedRootInfo = SqrtInfoFilter{fixed, toSqrtInfo(prior).value()};
+    auto fixedRootInfo = SqrtInfoFilter{FixedStepModel{noisy, Held{}, 1.0}, toSqrtInfo(prior).value()};
+    EXPECT_FALSE(fixedRootInfo.model().transitionInverse());
     EXPECT_EQ(fixedRootInfo.predict().error(), GaussianError::Singular);
 
     auto info = InfoFilter{exact, toInfo(prior).value(), methods::unscented()};

@@ -858,7 +858,7 @@ template <typename P, typename Model>
     requires KalmanState<Density<P>> && (!Recursion<Model>)
 KalmanFilter(Model, P) -> KalmanFilter<
     Density<P>,
-    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar>,
+    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar, internal::stepCachesFor<P>()>,
     DefaultMethodFor<Model>>;
 
 template <typename P, Recursion R>
@@ -870,11 +870,11 @@ template <typename P, typename Model, typename X>
     requires KalmanState<Density<P>> && (!Recursion<Model>)
 KalmanFilter(Model, P, X) -> KalmanFilter<
     Density<P>,
-    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar>,
+    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar, internal::stepCachesFor<P>()>,
     internal::MethodArgumentFor<Model, X>,
     KalmanRecursion<
         Density<P>,
-        internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar>,
+        internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar, internal::stepCachesFor<P>()>,
         internal::MethodArgumentFor<Model, X>>,
     internal::UpkeepArgumentFor<X>>;
 
@@ -882,9 +882,12 @@ template <typename P, typename Model, typename Method, typename U>
     requires KalmanState<Density<P>>
 KalmanFilter(Model, P, Method, U) -> KalmanFilter<
     Density<P>,
-    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar>,
+    internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar, internal::stepCachesFor<P>()>,
     Method,
-    KalmanRecursion<Density<P>, internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar>, Method>,
+    KalmanRecursion<
+        Density<P>,
+        internal::BoundStep<Model, typename P::SpaceType, typename P::Scalar, internal::stepCachesFor<P>()>,
+        Method>,
     U>;
 
 template <typename P, Recursion R, typename U>

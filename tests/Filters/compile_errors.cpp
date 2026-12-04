@@ -730,4 +730,42 @@ rbLikelihoodConsider()
 }
 #endif
 
+
+// A filter whose fixed-step model type is named by hand without the caches its form reads: a
+// filter deduced from fixedStep() or from a FixedStepModel keeps them [fixed-step-models].
+#if defined(SQRT_FIXED_STEP_WITHOUT_ROOT)  // static_assert: FormSteps.h: a square-root filter's fixed-step model
+[[maybe_unused]] void
+sqrtFixedStepWithoutRoot()
+{
+    auto filter = Emrys::SqrtKalmanFilter<State, Fixed>{
+        Fixed{makeModel(), State{}, 1.0},
+        Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+    };
+    [[maybe_unused]] auto const predicted = filter.predict();
+}
+#endif
+
+#if defined(SQRT_INFO_FIXED_STEP_WITHOUT_INVERSE)  // static_assert: FormSteps.h: a square-root information filter's
+[[maybe_unused]] void
+sqrtInfoFixedStepWithoutInverse()
+{
+    using Root = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, double, Emrys::StepCaches::NoiseRoot>;
+    auto filter =
+        Emrys::SqrtInfoFilter<State, Root>{Root{makeModel(), State{}, 1.0}, Emrys::toSqrtInfo(makeInitial()).value()};
+    [[maybe_unused]] auto const predicted = filter.predict();
+}
+#endif
+
+#if defined(PARTICLE_FIXED_STEP_WITHOUT_ROOT)  // static_assert: ParticleFilter.h: a particle filter's fixed-step model
+[[maybe_unused]] void
+particleFixedStepWithoutRoot()
+{
+    auto filter = Emrys::ParticleFilter<State, Fixed>{
+        Fixed{makeModel(), State{}, 1.0},
+        Emrys::ParticleSet<State>{State{}, Eigen::Matrix<double, 4, 3>::Zero()}
+    };
+    filter.predict(rng);
+}
+#endif
+
 }  // namespace

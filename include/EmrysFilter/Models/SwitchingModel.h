@@ -304,19 +304,28 @@ servesEveryValue(Motion const & motion, ModeSpace const & modeSpace)
     }
 }
 
-/** The motion \a Motion with each process model bound to \a Space and \a Scalar (see BoundStep). */
-template <typename Motion, typename Space, typename Scalar>
+/** The motion \a Motion with each process model bound to \a Space and \a Scalar with the caches
+ * \a Needs (see BoundStep).
+ */
+template <typename Motion, typename Space, typename Scalar, StepCaches Needs = StepCaches::None>
 struct BoundMotionOf
 {
-    using type = BoundStep<Motion, Space, Scalar>;  ///< the model, bound
+    using type = BoundStep<Motion, Space, Scalar, Needs>;  ///< the model, bound
 };
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename P, typename... Values, typename... Parts, typename... Weights, typename Space, typename Scalar>
-struct BoundMotionOf<ByMode<P, When<Values, Parts, Weights>...>, Space, Scalar>
+template <
+    typename P,
+    typename... Values,
+    typename... Parts,
+    typename... Weights,
+    typename Space,
+    typename Scalar,
+    StepCaches Needs>
+struct BoundMotionOf<ByMode<P, When<Values, Parts, Weights>...>, Space, Scalar, Needs>
 {
     /// each alternative's models, bound
-    using type = ByMode<P, When<Values, typename BoundMotionOf<Parts, Space, Scalar>::type, Weights>...>;
+    using type = ByMode<P, When<Values, typename BoundMotionOf<Parts, Space, Scalar, Needs>::type, Weights>...>;
 };
 
 /// \endcond
@@ -682,12 +691,14 @@ predictionMethod(SwitchingModel<ModeSpace_, Scalar_, Motion_> const &, ModelsMet
     return method;
 }
 
-/** A SwitchingModel's filter over \a Space and \a Scalar binds each of its models. */
-template <typename ModeSpace_, typename Scalar_, typename Motion_, typename Space, typename Scalar>
-struct BoundStepOf<SwitchingModel<ModeSpace_, Scalar_, Motion_>, Space, Scalar>
+/** A SwitchingModel's filter over \a Space and \a Scalar binds each of its models, with the caches
+ * \a Needs.
+ */
+template <typename ModeSpace_, typename Scalar_, typename Motion_, typename Space, typename Scalar, StepCaches Needs>
+struct BoundStepOf<SwitchingModel<ModeSpace_, Scalar_, Motion_>, Space, Scalar, Needs>
 {
     /// the model
-    using type = SwitchingModel<ModeSpace_, Scalar_, typename BoundMotionOf<Motion_, Space, Scalar>::type>;
+    using type = SwitchingModel<ModeSpace_, Scalar_, typename BoundMotionOf<Motion_, Space, Scalar, Needs>::type>;
 };
 
 /** A filter predicts a SwitchingModel by any method, which serves the modes that carry none of their
