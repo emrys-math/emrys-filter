@@ -146,15 +146,19 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     COMMAND emrys_filter_attitude_benchmark
     COMMAND emrys_filter_particles_benchmark
   )
-  # The ranging filters against mherb/kalman's, each filter kind's cases in a translation unit of
-  # its own (ranging/mherb_benchmark.h says why).
+  # The ranging filters against mherb/kalman's, each filter kind's cases in each scalar in a
+  # translation unit of their own (ranging/mherb_benchmark.h says why).
   if(EMRYS_FILTER_BENCHMARK_MHERB)
     add_executable(emrys_filter_mherb_benchmark
       ranging/mherb_benchmark.cpp
-      ranging/mherb_benchmark_ekf.cpp
-      ranging/mherb_benchmark_sqrt_ekf.cpp
-      ranging/mherb_benchmark_ukf.cpp
-      ranging/mherb_benchmark_sqrt_ukf.cpp
+      ranging/mherb_benchmark_ekf_double.cpp
+      ranging/mherb_benchmark_ekf_float.cpp
+      ranging/mherb_benchmark_sqrt_ekf_double.cpp
+      ranging/mherb_benchmark_sqrt_ekf_float.cpp
+      ranging/mherb_benchmark_ukf_double.cpp
+      ranging/mherb_benchmark_ukf_float.cpp
+      ranging/mherb_benchmark_sqrt_ukf_double.cpp
+      ranging/mherb_benchmark_sqrt_ukf_float.cpp
     )
     target_link_libraries(emrys_filter_mherb_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_mherb_kalman)
     target_compile_options(emrys_filter_mherb_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})

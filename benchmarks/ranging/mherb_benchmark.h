@@ -1,19 +1,23 @@
 #pragma once
 
 // The cases of the ranging benchmark against mherb/kalman, which mherb_benchmark.cpp runs and
-// prints in order. Their definitions are in mherb_benchmark_cases.h, and each filter kind's are
-// instantiated in a translation unit of its own, mherb_benchmark_<kind>.cpp, over the six cases
-// below and both scalars: a pair of filters has fixed-size Eigen types of its own, which GCC
-// inlines and unrolls at -O3, and one unit of all of them took GCC several times as long to compile
-// as any other unit of the project.
+// prints in order. Their definitions are in mherb_benchmark_cases.h, and each filter kind's in each
+// scalar are instantiated in a translation unit of their own, mherb_benchmark_<kind>_<scalar>.cpp,
+// over the six cases below. A pair of filters has fixed-size Eigen types of its own, which GCC
+// inlines and unrolls at -O3, and the memory GCC takes to compile a unit grows with the filters it
+// instantiates: one unit of all of them took GCC 14 15 GB, nearly all a CI runner has. So each
+// filter is instantiated in one unit alone, and the tables that compare two filters compare their
+// runs, which each unit returns in double, rather than the filters themselves.
 //
 // The cases are 2D with 4, 8, and 16 anchors and 3D with 6, 12, and 24, as in benchmark.cpp.
 
 #include "../harness.h"
-#include "distance.h"
 #include "scenario.h"
 
+#include <Eigen/Core>
+
 #include <cstddef>
+#include <vector>
 
 namespace Ranging::Mherb
 {
@@ -25,29 +29,32 @@ constexpr std::size_t TrajectoryLength = 1000;
 /// scalar, and the mark of a pair that does not agree.
 constexpr int LabelWidth = 27;
 
-/// Benchmarks the filter \a Kind of both libraries at a dimension and anchor count, in double and
-/// in float, and prints a row of the timing table for each. Reports that a pair disagrees, or that
-/// those of a marked pair are further apart than disagreementBound, and returns false. With
-/// options.count, it runs only the comparison pass of each pair.
-template <int D, int A, FilterKind Kind>
+/// A filter's estimate after each step of the simulated run, in double: its mean, and its
+/// covariance as distance() takes it (covarianceOf()).
+struct Run
+{
+    std::vector<Eigen::VectorXd> means;        ///< one per step
+    std::vector<Eigen::MatrixXd> covariances;  ///< one per step
+};
+
+/// Benchmarks the filter \a Kind of both libraries in \a Scalar at a dimension and anchor count,
+/// and prints its row of the timing table, marked if the pair is one that does not agree. Reports
+/// that the filters disagree, or that those of a marked pair are further apart than
+/// disagreementBound, and returns false. With options.count, it runs only the comparison pass.
+template <int D, int A, FilterKind Kind, typename Scalar>
 [[nodiscard]] bool
-benchmarkKind(Benchmark::Options const & options);
+benchmarkCase(Benchmark::Options const & options);
 
-/// Prints the row of the float table for one case: the largest distance of each library's float EKF
-/// from the double EmrysFilter EKF over the run.
-template <int D, int A>
-void
-floatRow();
+/// The run of EmrysFilter's filter \a Kind in \a Scalar over the simulated run of a dimension and
+/// anchor count.
+template <int D, int A, FilterKind Kind, typename Scalar>
+[[nodiscard]] Run
+emrysRun();
 
-/// The largest distance between the two libraries' filters \a Kind over the run, in double.
-template <int D, int A, FilterKind Kind>
-[[nodiscard]] Distance
-largestDifference();
-
-/// Prints the row of a float UKF table for one case: the largest distance of each library's float
-/// filter \a Kind from its own double one over the run.
-template <int D, int A, FilterKind Kind>
-void
-floatUnscentedRow();
+/// The run of mherb/kalman's filter \a Kind in \a Scalar over the simulated run of a dimension and
+/// anchor count.
+template <int D, int A, FilterKind Kind, typename Scalar>
+[[nodiscard]] Run
+mherbRun();
 
 }  // namespace Ranging::Mherb

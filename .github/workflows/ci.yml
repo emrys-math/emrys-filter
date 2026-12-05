@@ -173,10 +173,8 @@ jobs:
           - job: ${{ !fromJSON(needs.plan.outputs.run).release && 'clang-release' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).release && 'gcc-release' || '' }}
     env:
-      # Two heavy template translation units at a time fit in the runner's memory, but gcc-release,
-      # whose -O3 benchmark and compile-cost units are the heaviest, lost its runner twice on
-      # 2026-11-30 with two at a time, so it compiles one.
-      CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.job == 'gcc-release' && 1 || 2 }}
+      # Two heavy template translation units at a time fit in the runner's memory.
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
       PRESET: ${{ matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
       COMPILER: ${{ startsWith(matrix.job, 'gcc') && 'g++' || 'clang++' }}
     steps:

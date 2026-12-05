@@ -22,54 +22,116 @@
 //
 //     valgrind --tool=callgrind --toggle-collect='*runSteps*' emrys_filter_mherb_benchmark --count
 //
-// The cases are mherb_benchmark.h's, each filter kind's in a translation unit of its own; this one
-// only runs them, in the order of the tables.
+// The cases are mherb_benchmark.h's, each filter kind's in each scalar in a translation unit of
+// their own; this one runs them in the order of the tables, and computes the three tables'
+// distances from the runs they return.
 
 #include "../harness.h"
+#include "distance.h"
 #include "mherb_benchmark.h"
 #include "scenario.h"
 
+#include <cstddef>
 #include <cstdio>
 
 namespace
 {
 
 using Benchmark::Options;
+using Ranging::Distance;
 using Ranging::FilterKind;
+using Ranging::Mherb::emrysRun;
 using Ranging::Mherb::LabelWidth;
+using Ranging::Mherb::mherbRun;
+using Ranging::Mherb::Run;
 using Ranging::Mherb::TrajectoryLength;
 
 /// The width of the other tables' first column: the dimension and the anchor count.
 constexpr int CaseWidth = 8;
+
+/// Benchmarks the filter \a Kind at a dimension and anchor count, in double and in float.
+template <int D, int A, FilterKind Kind>
+[[nodiscard]] bool
+benchmarkKind(Options const & options)
+{
+    bool const inDouble = Ranging::Mherb::benchmarkCase<D, A, Kind, double>(options);
+    bool const inFloat = Ranging::Mherb::benchmarkCase<D, A, Kind, float>(options);
+    return inDouble && inFloat;
+}
 
 /// Benchmarks every pair at a dimension and anchor count.
 template <int D, int A>
 [[nodiscard]] bool
 benchmarkSize(Options const & options)
 {
-    bool const ekf = Ranging::Mherb::benchmarkKind<D, A, FilterKind::Ekf>(options);
-    bool const sqrtEkf = Ranging::Mherb::benchmarkKind<D, A, FilterKind::SqrtEkf>(options);
-    bool const ukf = Ranging::Mherb::benchmarkKind<D, A, FilterKind::Ukf>(options);
-    bool const sqrtUkf = Ranging::Mherb::benchmarkKind<D, A, FilterKind::SqrtUkf>(options);
+    bool const ekf = benchmarkKind<D, A, FilterKind::Ekf>(options);
+    bool const sqrtEkf = benchmarkKind<D, A, FilterKind::SqrtEkf>(options);
+    bool const ukf = benchmarkKind<D, A, FilterKind::Ukf>(options);
+    bool const sqrtUkf = benchmarkKind<D, A, FilterKind::SqrtUkf>(options);
     return ekf && sqrtEkf && ukf && sqrtUkf;
 }
 
+/// The largest distance of \a run from \a reference over the steps of the run.
+[[nodiscard]] Distance
+largestDistance(Run const & run, Run const & reference)
+{
+    auto worst = Distance{0, 0};
+    for (std::size_t k = 0; k < run.means.size(); ++k)
+    {
+        worst = Ranging::largerOf(
+            worst,
+            Ranging::distance(run.means[k], run.covariances[k], reference.means[k], reference.covariances[k])
+        );
+    }
+    return worst;
+}
+
+/// Prints a row of a table of distances: the dimension, the anchor count, and the distances
+/// \a first and \a second.
+template <int D, int A>
+void
+printDistanceRow(Distance const & first, Distance const & second)
+{
+    std::printf("%dD %3d    %10.2e %10.2e    %10.2e %10.2e\n", D, A, first.mean, first.cov, second.mean, second.cov);
+    std::fflush(stdout);
+}
+
+/// Prints the row of the float table for one case: the largest distance of each library's float EKF
+/// from the double EmrysFilter EKF over the run.
+template <int D, int A>
+void
+floatRow()
+{
+    Run const reference = emrysRun<D, A, FilterKind::Ekf, double>();
+    printDistanceRow<D, A>(
+        largestDistance(emrysRun<D, A, FilterKind::Ekf, float>(), reference),
+        largestDistance(mherbRun<D, A, FilterKind::Ekf, float>(), reference)
+    );
+}
+
 /// Prints the row of the UKF table for one case: the largest distance between the two libraries'
-/// UKFs, in each form.
+/// UKFs in double, in each form, relative to EmrysFilter's.
 template <int D, int A>
 void
 unscentedRow()
 {
-    Ranging::Distance const ukf = Ranging::Mherb::largestDifference<D, A, FilterKind::Ukf>();
-    Ranging::Distance const sqrtUkf = Ranging::Mherb::largestDifference<D, A, FilterKind::SqrtUkf>();
-    std::printf("%dD %3d    %10.2e %10.2e    %10.2e %10.2e\n", D, A, ukf.mean, ukf.cov, sqrtUkf.mean, sqrtUkf.cov);
-    std::fflush(stdout);
+    printDistanceRow<D, A>(
+        largestDistance(mherbRun<D, A, FilterKind::Ukf, double>(), emrysRun<D, A, FilterKind::Ukf, double>()),
+        largestDistance(mherbRun<D, A, FilterKind::SqrtUkf, double>(), emrysRun<D, A, FilterKind::SqrtUkf, double>())
+    );
 }
 
-/// Prints the float UKF table of the filter \a Kind, headed by \a name.
-template <FilterKind Kind>
+/// Prints the row of a float UKF table for one case: the largest distance of each library's float
+/// filter \a Kind from its own double one over the run.
+template <int D, int A, FilterKind Kind>
 void
-printFloatUnscentedTable(char const * name);
+floatUnscentedRow()
+{
+    printDistanceRow<D, A>(
+        largestDistance(emrysRun<D, A, Kind, float>(), emrysRun<D, A, Kind, double>()),
+        largestDistance(mherbRun<D, A, Kind, float>(), mherbRun<D, A, Kind, double>())
+    );
+}
 
 /// Prints the headings of a table of distances whose two column pairs are headed \a first and
 /// \a second.
@@ -80,6 +142,7 @@ printDistanceColumns(char const * first, char const * second)
     std::printf("%-*s    %10s %10s    %10s %10s\n", CaseWidth, "case", "mean", "covariance", "mean", "covariance");
 }
 
+/// Prints the float UKF table of the filter \a Kind, headed by \a name.
 template <FilterKind Kind>
 void
 printFloatUnscentedTable(char const * name)
@@ -92,12 +155,12 @@ printFloatUnscentedTable(char const * name)
     );
     std::printf("relative to the size of that one's mean and covariance.\n\n");
     printDistanceColumns("EmrysFilter", "mherb/kalman");
-    Ranging::Mherb::floatUnscentedRow<2, 4, Kind>();
-    Ranging::Mherb::floatUnscentedRow<2, 8, Kind>();
-    Ranging::Mherb::floatUnscentedRow<2, 16, Kind>();
-    Ranging::Mherb::floatUnscentedRow<3, 6, Kind>();
-    Ranging::Mherb::floatUnscentedRow<3, 12, Kind>();
-    Ranging::Mherb::floatUnscentedRow<3, 24, Kind>();
+    floatUnscentedRow<2, 4, Kind>();
+    floatUnscentedRow<2, 8, Kind>();
+    floatUnscentedRow<2, 16, Kind>();
+    floatUnscentedRow<3, 6, Kind>();
+    floatUnscentedRow<3, 12, Kind>();
+    floatUnscentedRow<3, 24, Kind>();
 }
 
 }  // namespace
@@ -138,12 +201,12 @@ main(int argc, char ** argv)
     );
     std::printf("relative to the size of its mean and of its covariance.\n\n");
     printDistanceColumns("EmrysFilter", "mherb/kalman");
-    Ranging::Mherb::floatRow<2, 4>();
-    Ranging::Mherb::floatRow<2, 8>();
-    Ranging::Mherb::floatRow<2, 16>();
-    Ranging::Mherb::floatRow<3, 6>();
-    Ranging::Mherb::floatRow<3, 12>();
-    Ranging::Mherb::floatRow<3, 24>();
+    floatRow<2, 4>();
+    floatRow<2, 8>();
+    floatRow<2, 16>();
+    floatRow<3, 6>();
+    floatRow<3, 12>();
+    floatRow<3, 24>();
 
     std::printf("\nThe UKFs: the largest distance between the two libraries' filters over %zu ", TrajectoryLength);
     std::printf("steps, in double, relative to the size of EmrysFilter's mean and covariance.\n");

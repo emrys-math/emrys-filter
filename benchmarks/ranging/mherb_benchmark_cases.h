@@ -1,7 +1,8 @@
 #pragma once
 
-// The definitions of the cases that mherb_benchmark.h declares, for the translation units that
-// instantiate them, one per filter kind; mherb_benchmark.cpp says what each case computes.
+// The definitions of the cases and runs that mherb_benchmark.h declares, for the translation
+// units that instantiate them, one per filter kind and scalar; mherb_benchmark.cpp says what each
+// case computes.
 
 #include "../harness.h"
 #include "distance.h"
@@ -40,11 +41,8 @@ nameOf(FilterKind kind)
     return "";
 }
 
-/// Benchmarks one case and prints its row, marked if the pair is one that does not agree. Reports
-/// that the filters disagree, or that those of a marked pair are further apart than
-/// disagreementBound, and returns false.
 template <int D, int A, FilterKind Kind, typename Scalar>
-[[nodiscard]] bool
+bool
 benchmarkCase(Benchmark::Options const & options)
 {
     using EmrysFilter = EmrysRangingKind<D, A, Kind, Scalar>;
@@ -116,107 +114,42 @@ benchmarkCase(Benchmark::Options const & options)
     return true;
 }
 
-template <int D, int A, FilterKind Kind>
-bool
-benchmarkKind(Benchmark::Options const & options)
+/// The run of \a Filter, built from the scenario, over \a ranges.
+template <typename Filter, typename ScenarioType, typename Ranges>
+[[nodiscard]] Run
+runOf(ScenarioType const & scenario, Ranges const & ranges)
 {
-    bool const inDouble = benchmarkCase<D, A, Kind, double>(options);
-    bool const inFloat = benchmarkCase<D, A, Kind, float>(options);
-    return inDouble && inFloat;
-}
-
-template <int D, int A>
-void
-floatRow()
-{
-    auto const scenario = makeScenario<D, A>();
-    auto const run = simulate(scenario, static_cast<int>(TrajectoryLength), 1);
-    auto const floatRanges = rangesIn<float>(run);
-    auto const mherbRanges = MherbRanging<D, A, FilterKind::Ekf, float>::rangesOf(floatRanges);
-    auto reference = EmrysRangingKind<D, A, FilterKind::Ekf>{scenario};
-    auto emrys = EmrysRangingKind<D, A, FilterKind::Ekf, float>{scenario};
-    auto mherb = MherbRanging<D, A, FilterKind::Ekf, float>{scenario};
-    auto worstEmrys = Distance{0, 0};
-    auto worstMherb = Distance{0, 0};
+    auto filter = Filter{scenario};
+    auto run = Run{};
+    run.means.reserve(TrajectoryLength);
+    run.covariances.reserve(TrajectoryLength);
     for (std::size_t k = 0; k < TrajectoryLength; ++k)
     {
-        reference.predict();
-        emrys.predict();
-        mherb.predict();
-        reference.update(run.ranges[k]);
-        emrys.update(floatRanges[k]);
-        mherb.update(mherbRanges[k]);
-        auto const refCov = reference.covarianceLower();
-        worstEmrys = largerOf(worstEmrys, distance(emrys.mean(), emrys.covarianceLower(), reference.mean(), refCov));
-        worstMherb = largerOf(worstMherb, distance(mherb.mean(), mherb.covariance(), reference.mean(), refCov));
+        filter.predict();
+        filter.update(ranges[k]);
+        run.means.push_back(filter.mean().template cast<double>());
+        run.covariances.push_back(covarianceOf(filter).template cast<double>());
     }
-    std::printf(
-        "%dD %3d    %10.2e %10.2e    %10.2e %10.2e\n",
-        D,
-        A,
-        worstEmrys.mean,
-        worstEmrys.cov,
-        worstMherb.mean,
-        worstMherb.cov
-    );
-    std::fflush(stdout);
+    return run;
 }
 
-template <int D, int A, FilterKind Kind>
-Distance
-largestDifference()
+template <int D, int A, FilterKind Kind, typename Scalar>
+Run
+emrysRun()
 {
     auto const scenario = makeScenario<D, A>();
-    auto const ranges = rangesIn<double>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
-    auto const mherbRanges = MherbRanging<D, A, Kind>::rangesOf(ranges);
-    auto emrys = EmrysRangingKind<D, A, Kind>{scenario};
-    auto mherb = MherbRanging<D, A, Kind>{scenario};
-    auto worst = Distance{0, 0};
-    for (std::size_t k = 0; k < TrajectoryLength; ++k)
-    {
-        emrys.predict();
-        mherb.predict();
-        emrys.update(ranges[k]);
-        mherb.update(mherbRanges[k]);
-        worst = largerOf(worst, distance(mherb.mean(), mherb.covariance(), emrys.mean(), emrys.covarianceLower()));
-    }
-    return worst;
+    auto const ranges = rangesIn<Scalar>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
+    return runOf<EmrysRangingKind<D, A, Kind, Scalar>>(scenario, ranges);
 }
 
-template <int D, int A, FilterKind Kind>
-void
-floatUnscentedRow()
+template <int D, int A, FilterKind Kind, typename Scalar>
+Run
+mherbRun()
 {
+    using MherbFilter = MherbRanging<D, A, Kind, Scalar>;
     auto const scenario = makeScenario<D, A>();
-    auto const run = simulate(scenario, static_cast<int>(TrajectoryLength), 1);
-    auto const floatRanges = rangesIn<float>(run);
-    auto const mherbRanges = MherbRanging<D, A, Kind>::rangesOf(rangesIn<double>(run));
-    auto const mherbFloatRanges = MherbRanging<D, A, Kind, float>::rangesOf(floatRanges);
-    // The step of a filter that takes its ranges from \a ranges.
-    auto const stepBy = [](auto const & ranges) {
-        return [&ranges](auto & filter, std::size_t k) {
-            filter.predict();
-            filter.update(ranges[k]);
-        };
-    };
-    auto emrys = EmrysRangingKind<D, A, Kind, float>{scenario};
-    auto emrysDouble = EmrysRangingKind<D, A, Kind>{scenario};
-    Distance const ofEmrys =
-        largestDistance(emrys, stepBy(floatRanges), emrysDouble, stepBy(run.ranges), TrajectoryLength);
-    auto mherb = MherbRanging<D, A, Kind, float>{scenario};
-    auto mherbDouble = MherbRanging<D, A, Kind>{scenario};
-    Distance const ofMherb =
-        largestDistance(mherb, stepBy(mherbFloatRanges), mherbDouble, stepBy(mherbRanges), TrajectoryLength);
-    std::printf(
-        "%dD %3d    %10.2e %10.2e    %10.2e %10.2e\n",
-        D,
-        A,
-        ofEmrys.mean,
-        ofEmrys.cov,
-        ofMherb.mean,
-        ofMherb.cov
-    );
-    std::fflush(stdout);
+    auto const ranges = rangesIn<Scalar>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
+    return runOf<MherbFilter>(scenario, MherbFilter::rangesOf(ranges));
 }
 
 }  // namespace Ranging::Mherb
