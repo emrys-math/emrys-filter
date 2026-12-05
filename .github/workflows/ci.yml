@@ -135,7 +135,9 @@ jobs:
   # catch what the views' stamp check cannot: an owner destroyed or reallocated under a view, and
   # the Eigen maps and expressions over an owner (decisions.md [view-stamp]). Its test preset turns off
   # ASan's alloc_dealloc_mismatch, since the allocation tests replace operator new and delete with
-  # malloc and free to count the heap. `gcc-no-exceptions` builds everything with -fno-exceptions
+  # malloc and free to count the heap. Its build took 80 minutes on one runner (2026-12-04), so it
+  # runs as four jobs, `clang-sanitize-<shard>`, each building and testing one shard of the tests
+  # (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), as the MSVC jobs do. `gcc-no-exceptions` builds everything with -fno-exceptions
   # -fno-rtti [embedded-builds]; `clang-libcxx` builds with LLVM's library, as macOS does, but
   # without TBB, which is built against libstdc++; `gcc-arm64` runs the gcc preset on an Arm runner,
   # where Eigen takes its NEON paths; `clang-release` and `gcc-release` build the benchmark runners and
@@ -159,14 +161,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [gcc, gcc-compile-errors, clang, clang-compile-errors, clang-sanitize, gcc-no-exceptions,
-              clang-libcxx, gcc-arm64, clang-release, gcc-release]
+        job: [gcc, gcc-compile-errors, clang, clang-compile-errors, clang-sanitize-models,
+              clang-sanitize-distributions, clang-sanitize-filters, clang-sanitize-programs,
+              gcc-no-exceptions, clang-libcxx, gcc-arm64, clang-release, gcc-release]
         exclude:
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-compile-errors' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang-compile-errors' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-models' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-distributions' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-filters' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-programs' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_no_exceptions && 'gcc-no-exceptions' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_libcxx && 'clang-libcxx' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_arm64 && 'gcc-arm64' || '' }}
@@ -175,7 +181,10 @@ jobs:
     env:
       # Two heavy template translation units at a time fit in the runner's memory.
       CMAKE_BUILD_PARALLEL_LEVEL: 2
-      PRESET: ${{ matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
+      PRESET: >-
+        ${{ startsWith(matrix.job, 'clang-sanitize-') && 'clang-sanitize'
+        || matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
+      JOB: ${{ matrix.job }}
       COMPILER: ${{ startsWith(matrix.job, 'gcc') && 'g++' || 'clang++' }}
     steps:
       - uses: actions/checkout@v4
@@ -204,8 +213,13 @@ jobs:
       - name: Show compiler
         run: $COMPILER --version
 
+      # A sanitizer shard configures with its shard first; the workflow's own configure keeps it.
       - name: Build and test
-        run: cmake --workflow --preset "$PRESET"
+        run: |
+          if [ "$PRESET" = clang-sanitize ]; then
+            cmake --preset clang-sanitize "-DEMRYS_FILTER_TEST_SHARD=${JOB#clang-sanitize-}"
+          fi
+          cmake --workflow --preset "$PRESET"
 
   # Clang's source-based coverage of the headers by the tests, the benchmarks' agreement tests, and
   # the examples [coverage]. tools/coverage.py runs them, puts the table by layer in the run's
@@ -328,9 +342,10 @@ jobs:
   # processors differ, and the same job took 76 minutes on one and 89 on another on 2026-11-16, so
   # the job names the processor it ran on. One runner compiles three test translation units at once
   # (below), and the whole build and test took 81 minutes on 2026-11-25, so the build is split in
-  # three shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own: `models`,
-  # the tests of tests/Models/, the most to compile; `library`, the rest of tests/; and `programs`,
-  # the benchmarks' tests and the examples, the least to compile and the longest to run.
+  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own: `models`, the
+  # tests of tests/Models/; `distributions` and `filters`, the rest of tests/, which took 52 minutes
+  # as one shard on 2026-12-04; and `programs`, the benchmarks' tests and the examples, the least to
+  # compile and the longest to run.
   msvc:
     name: ${{ matrix.job }} (Windows)
     needs: plan
@@ -340,7 +355,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [msvc-models, msvc-library, msvc-programs, msvc-compile-errors]
+        job: [msvc-models, msvc-distributions, msvc-filters, msvc-programs, msvc-compile-errors]
     steps:
       - uses: actions/checkout@v4
 

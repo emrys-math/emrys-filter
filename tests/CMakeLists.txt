@@ -18,9 +18,10 @@ include(GoogleTest)
 # must link it; without TBB it runs them on one thread. MSVC's are built in.
 find_package(TBB QUIET)
 
-# The unit tests, as two programs: those of tests/Models/, the heaviest to compile, and the rest,
-# so that a test shard builds one (EMRYS_FILTER_TEST_SHARD). Test support shared between
-# files, such as the unit quaternion space in Spaces/, is in headers beside the tests.
+# The unit tests, as three programs: those of tests/Models/, the heaviest to compile; those of
+# tests/Filters/ and tests/Smoothers/; and the rest, so that a test shard builds one
+# (EMRYS_FILTER_TEST_SHARD). Test support shared between files, such as the unit quaternion space in
+# Spaces/, is in headers beside the tests.
 function(emrys_filter_unit_tests target)
   add_executable(${target} ${ARGN})
   target_link_libraries(${target} PRIVATE
@@ -37,7 +38,7 @@ function(emrys_filter_unit_tests target)
   gtest_discover_tests(${target})
 endfunction()
 
-if(EMRYS_FILTER_TEST_SHARD_library)
+if(EMRYS_FILTER_TEST_SHARD_distributions)
   emrys_filter_unit_tests(emrys_filter_tests
     smoke.cpp
     unequal_dimensions_distributions.cpp
@@ -88,6 +89,11 @@ if(EMRYS_FILTER_TEST_SHARD_library)
     Distributions/component.cpp
     Distributions/gaussian_forms.cpp
     Distributions/info_gaussian.cpp
+  )
+endif()
+
+if(EMRYS_FILTER_TEST_SHARD_filters)
+  emrys_filter_unit_tests(emrys_filter_filter_tests
     Filters/kalman_filter.cpp
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
@@ -161,7 +167,7 @@ endif()
 
 # The allocation tests forbid Eigen's heap at run time, which needs EIGEN_RUNTIME_NO_MALLOC in
 # every translation unit of the target, and replace the global operator new, so they have their own.
-if(EMRYS_FILTER_TEST_SHARD_library)
+if(EMRYS_FILTER_TEST_SHARD_distributions)
   add_executable(emrys_filter_allocation_tests
     allocation.cpp
     allocation_forms.cpp
@@ -183,7 +189,7 @@ endif()
 
 # An EMRYS_FILTER_ASSERT override changes the body of every inline function that asserts, which a
 # program's translation units must agree on, so the test that defines one is a program of its own.
-if(EMRYS_FILTER_TEST_SHARD_library)
+if(EMRYS_FILTER_TEST_SHARD_distributions)
   add_executable(emrys_filter_assert_override_tests
     assert_override.cpp
   )

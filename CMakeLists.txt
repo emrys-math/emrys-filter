@@ -137,17 +137,19 @@ set(EMRYS_FILTER_WARNINGS
 )
 
 # --- Test shards ------------------------------------------------------------
-# CI splits the MSVC test build across runners, since one Windows runner compiles three test
-# translation units at once and took 80 minutes over them all. EMRYS_FILTER_TEST_SHARD builds and
-# registers one part: `models`, the tests of tests/Models/; `library`, the rest of tests/; or
-# `programs`, the benchmarks' tests, the examples, and the skills' install. Empty, the default,
+# CI splits the MSVC and clang-sanitize test builds across runners, since one runner compiles two
+# or three test translation units at once and took over an hour over them all. EMRYS_FILTER_TEST_SHARD
+# builds and registers one part: `models`, the tests of tests/Models/; `distributions`, the tests
+# of tests/Core/, tests/Spaces/, and tests/Distributions/, those at the top of tests/, and the
+# allocation and assertion programs; `filters`, the tests of tests/Filters/ and tests/Smoothers/;
+# or `programs`, the benchmarks' tests, the examples, and the skills' install. Empty, the default,
 # builds every part. The negative compile tests are in no part, since their workflows build them.
-set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING "The part of the tests to build: models, library, programs, or empty for all")
-set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" models library programs)
-if(NOT EMRYS_FILTER_TEST_SHARD MATCHES "^(|models|library|programs)$")
-  message(FATAL_ERROR "EMRYS_FILTER_TEST_SHARD is '${EMRYS_FILTER_TEST_SHARD}': give models, library, programs, or nothing")
+set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING "The part of the tests to build: models, distributions, filters, programs, or empty for all")
+set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" models distributions filters programs)
+if(NOT EMRYS_FILTER_TEST_SHARD MATCHES "^(|models|distributions|filters|programs)$")
+  message(FATAL_ERROR "EMRYS_FILTER_TEST_SHARD is '${EMRYS_FILTER_TEST_SHARD}': give models, distributions, filters, programs, or nothing")
 endif()
-foreach(part IN ITEMS models library programs)
+foreach(part IN ITEMS models distributions filters programs)
   if(EMRYS_FILTER_TEST_SHARD STREQUAL "" OR EMRYS_FILTER_TEST_SHARD STREQUAL part)
     set(EMRYS_FILTER_TEST_SHARD_${part} ON)
   else()
