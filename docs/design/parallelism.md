@@ -138,7 +138,7 @@ Cheap experiments that would change the plan, in the order to run them. Step 19 
 
 ## Steps
 
-Roadmap steps 18 (execution policies), 18b (counter-based random numbers), and 19 (GPU backend) hold the checklists and the "done when" criteria. Step 18's decisions are [execution-policies]. When step 18b starts: the caller's counter-based generator, `std::philox4x32` where it exists, with the standard distributions, and no engine or transform of the library's own. When step 19 starts: Thrust as the first device backend, shared memory as its precondition, and the device-callable Cholesky in `Core/`. The bibliography gains Salmon et al. (2011) and Murray, Lee, and Jacob (2016) when the first comment cites them.
+Step 18 (execution policies) is done, and its decisions are [execution-policies]. Roadmap steps 18b (counter-based random numbers) and 19 (GPU backend) hold the checklists and the "done when" criteria. When step 18b starts: the caller's counter-based generator, `std::philox4x32` where it exists, with the standard distributions, and no engine or transform of the library's own. When step 19 starts: Thrust as the first device backend, shared memory as its precondition, and the device-callable Cholesky in `Core/`. The bibliography gains Salmon et al. (2011) and Murray, Lee, and Jacob (2016) when the first comment cites them.
 
 ## Open questions
 

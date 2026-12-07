@@ -20,15 +20,6 @@ The advertised launch (Launch, below) waits for every step in this file but step
 
 Done when: the singular case is decided and passes its tests on all three compilers.
 
-## 18. Execution policies — in progress
-
-[execution-policies]; the loops and the reasoning are in parallelism.md. Every loop takes a policy.
-
-- [ ] Benchmark [benchmarks]: thread scaling of the ranging particle filter (`benchmarks/particles/`) at $10^3$ to $10^6$ particles, as the ratio to `Sequential`. Under `Sequential` it is 1.04 to 1.07 times the hand loop's instructions. Whether beluga joins the sweep as a library counterpart is decided here (design/benchmarks.md, section 3).
-- [ ] `Gaussian::logDensity()` recognizing a diagonal or scalar covariance: with an isotropic $R$, the triangular solve costs 45 instructions per particle more than a closed form.
-
-Done when: the scaling curve is published.
-
 ## 18b. Counter-based random numbers — deferred
 
 Deferred past the advertised launch (decided 2026-11-21). The step need not bring a generator of its own: C++26 standardizes `std::philox4x32`, so the work waits for a standard library that has it.
@@ -508,4 +499,5 @@ Finished steps, kept so that the step numbers the headers, tests, and documents 
 | 17zv | `OrnsteinUhlenbeck<B, RevertingTo<M>>`, an Ornstein-Uhlenbeck block about a mean read from another block | [continuous-time-noise] |
 | 17zw | What 17zt left: constant items read in closed form and taken by a batched function, the blocks wanted passed on by the update given a block, a composition at a point, and `transform()`, and `onEach()` of a model that names `shared(path<Name>)` | [affine-coordinates], [returned-jacobians], [batched-functions] |
 | 17zu | Selections of a repeated block, `path<Landmarks>[k]`, `[Eigen::seqN(first, n)]`, or a list, in `reads()`, `writes()`, placements, compositions, the accessors, every distribution, and every filter | [repetition-selections], [selected-reads], [selected-writes], [composed-selections], [model-placement] |
+| 18 | Execution policies: every loop over a count takes a policy as its first argument, `execution::sequential` by default | [execution-policies] |
 | 18c | Batched functions, `batched(f)` and `batchSize(n)`, called once per batch at every call site: the particle filter, the point-mass filter, the Rao-Blackwellized reweighting, the sigma-point transforms, the update given a block, `on()`, `blockwise()`, and `onEach()` | [batched-functions] |
