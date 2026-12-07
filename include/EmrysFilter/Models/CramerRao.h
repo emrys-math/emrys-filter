@@ -93,9 +93,15 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
  * this takes it at \f$ f(x_k) \f$, which is the same on Linear and agrees to first order in the
  * noise elsewhere, the order of the paper's own truncation.
  *
- * The process noise \f$ Q \f$ must be positive definite: a noiseless block, such as a Constant
- * one, makes the transition density singular, which is Section IV of the paper and not supported
- * yet. A model's inputs are the true ones, as simulate() takes them. The measurements are a
+ * A noiseless block, such as a Constant one, or noise that drives only some coordinates, makes
+ * \f$ Q \f$ singular and the transition density with it, so the recursion above, which inverts
+ * \f$ Q \f$, does not apply. For a model that gives its transition matrix \f$ F \f$ (an affine
+ * model with no inputs), predict() then takes the covariance form of
+ * \ref Bergman1999 "Bergman (1999)", Theorem 4.6, \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$,
+ * which inverts \f$ J \f$ and never \f$ Q \f$, so the information must already have an inverse
+ * (covariance()). Any other model with a singular \f$ Q \f$ is refused: a noiseless block that
+ * the state reaches nonlinearly has only the limit of Tichavský et al., Section IV, eq. (79). A
+ * model's inputs are the true ones, as simulate() takes them. The measurements are a
  * measurement model's (see measurementModel()), with no observation, since the bound averages
  * over the measurements the model would draw. Its noise must be additive and %Gaussian
  * (AdditiveNoise of a Gaussian), with \f$ R \f$ positive definite.
@@ -176,7 +182,8 @@ public:
      * \f$ Q^{-1} - Q^{-1} F (F^T Q^{-1} F)^{-1} F^T Q^{-1} = 0 \f$, which rounding leaves at about
      * \f$ \epsilon \f$ times the terms subtracted, and that is no information. So the bound keeps
      * the size \f$ s_i \f$ of the terms that formed coordinate \f$ i \f$ of \f$ J \f$, the
-     * diagonal of \f$ Q^{-1} \f$ after a prediction, with that of each update's
+     * diagonal of \f$ Q^{-1} \f$ after a prediction (of \f$ J \f$ itself after one through a
+     * singular \f$ Q \f$, where nothing cancels), with that of each update's
      * \f$ \mathrm{E}[H^T R^{-1} H] \f$ added, and a direction is unknown unless
      * \f$ J - \tau\, \mathrm{diag}(s) \f$ is positive definite, \f$ \tau = 8 n \epsilon \f$ for
      * \f$ n \f$ coordinates: \f$ J \f$'s least eigenvalue, with each coordinate scaled by its
@@ -208,11 +215,14 @@ public:
      * \a model with the true inputs \a inputs, from the true states \a truths, a column each:
      * \f$ J \leftarrow Q^{-1} - Q^{-1} \bar F (J + D^{11})^{-1} \bar F^T Q^{-1} \f$, with \a model's
      * Jacobian \f$ F \f$ at each column. A model that gives its transition matrix is not
-     * differentiated, and its truths are not read.
+     * differentiated, and its truths are not read; where its \f$ Q \f$ is singular the step is
+     * \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$, \ref Bergman1999 "Bergman (1999)",
+     * Theorem 4.6.
      *
      * \returns nothing, or GaussianError::NotPositiveDefinite where \f$ Q \f$ is not positive
-     *          definite, and GaussianError::Singular where \f$ J + D^{11} \f$ has no inverse; the
-     *          bound is then unchanged
+     *          definite and the model gives no transition matrix, and GaussianError::Singular
+     *          where \f$ J + D^{11} \f$ has no inverse, or, through a singular \f$ Q \f$, where
+     *          \f$ J \f$ or \f$ F J^{-1} F^T + Q \f$ has none; the bound is then unchanged
      */
     template <ProcessModel Model, typename Truths, typename... Inputs>
         requires(!ExecutionPolicy<Model>)
@@ -253,10 +263,15 @@ public:
         auto const resolved = internal::resolveProcess(call, m_space);
         using R = std::remove_cvref_t<decltype(resolved)>;
         auto const noise = internal::symmetricFromLower<MatrixType>(resolved.template noise<Scalar_>(step));
+        auto const noiseCholesky = CholeskyFactorization<MatrixType>{noise};
         if constexpr (R::Affine && R::ReturnsJacobian && R::InputCount == 0)
         {
             MatrixType const transition = resolved.template transition<Scalar_>(step);
-            return predictFrom(noise, [&](auto const & whiten) {
+            if (!noiseCholesky.isPositiveDefinite())
+            {
+                return predictCovariance(noise, transition);
+            }
+            return predictFrom(noiseCholesky, [&](auto const & whiten) {
                 internal::InfoSums<MatrixType> sums{whiten(transition), MatrixType{}, true};
                 sums.second.noalias() = internal::multiply(sums.first.transpose(), sums.first);
                 return sums;
@@ -264,6 +279,10 @@ public:
         }
         else
         {
+            if (!noiseCholesky.isPositiveDefinite())
+            {
+                return std::unexpected{GaussianError::NotPositiveDefinite};
+            }
             assertTruths(truths);
             auto const f = [&](auto const & x) {
                 return resolved.propagate(x, step);
@@ -271,7 +290,7 @@ public:
             using Input = internal::PointInput<Space_, Scalar_>;
             using Problem = internal::Transform<decltype(f) const, Space_, Input>;
             Eigen::Index const count = truths.cols();
-            return predictFrom(noise, [&](auto const & whiten) {
+            return predictFrom(noiseCholesky, [&](auto const & whiten) {
                 return averageOver(
                     std::forward<P>(policy),
                     count,
@@ -438,8 +457,36 @@ private:
         return symmetric(std::move(result));
     }
 
-    /** The prediction from the process noise \a noise and \a average(whiten), with \a whiten(A)
-     * the whitening \f$ L^{-1} A \f$ by the Cholesky factor \f$ L L^T = Q \f$, which gives the
+    /** The prediction through the transition matrix \a transition, \f$ F \f$, with the process
+     * noise \a noise, \f$ Q \f$, positive semidefinite and singular, by the covariance form of
+     * \ref Bergman1999 "Bergman (1999)", Theorem 4.6: \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$.
+     * \f$ J^{-1} \f$ is covariance()'s, so a direction whose information is only rounding is
+     * refused here as there. Nothing cancels in forming the result, so the size of its terms is
+     * its own diagonal.
+     */
+    [[nodiscard]] std::expected<void, GaussianError>
+    predictCovariance(MatrixType const & noise, MatrixType const & transition)
+    {
+        auto const prior = covariance();
+        if (!prior.has_value())
+        {
+            return std::unexpected{prior.error()};
+        }
+        MatrixType const spread = internal::multiply(transition, *prior);
+        MatrixType predicted = noise;
+        predicted.noalias() += internal::multiply(spread, transition.transpose());
+        auto const cholesky = CholeskyFactorization<MatrixType>{symmetric(std::move(predicted))};
+        if (!cholesky.isPositiveDefinite())
+        {
+            return std::unexpected{GaussianError::Singular};
+        }
+        m_info = inverseOf(cholesky);
+        m_scale = m_info.diagonal();
+        return {};
+    }
+
+    /** The prediction from the factor \a noiseCholesky of the process noise and \a average(whiten),
+     * with \a whiten(A) the whitening \f$ L^{-1} A \f$ by the Cholesky factor \f$ L L^T = Q \f$, which gives the
      * whitened mean Jacobian \f$ \bar W = L^{-1} \bar F \f$ and \f$ D^{11} \f$:
      * \f$ J \leftarrow Q^{-1} - Q^{-1} \bar F (J + D^{11})^{-1} \bar F^T Q^{-1}
      *     = L^{-T} (I - V^T V) L^{-1} \f$, \f$ V = C^{-1} \bar W^T \f$ for the Cholesky factor
@@ -448,13 +495,8 @@ private:
      */
     template <typename Average>
     [[nodiscard]] std::expected<void, GaussianError>
-    predictFrom(MatrixType const & noise, Average const & average)
+    predictFrom(CholeskyFactorization<MatrixType> const & noiseCholesky, Average const & average)
     {
-        auto const noiseCholesky = CholeskyFactorization<MatrixType>{noise};
-        if (!noiseCholesky.isPositiveDefinite())
-        {
-            return std::unexpected{GaussianError::NotPositiveDefinite};
-        }
         auto const whiten = [&](MatrixType const & a) {
             MatrixType result = a;
             noiseCholesky.whitenInPlace(result);

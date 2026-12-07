@@ -3,8 +3,10 @@
 // (2024). For an affine model it is the Kalman filter's covariance; for one truth measured without
 // noise it is an extended Kalman filter's covariance with the filter on the truth, on a Linear state
 // and on one with a unit quaternion; over several truths it averages the Jacobian products before
-// it inverts, as the paper's expectations do; a fixed-step model steps it as its model does; and a
-// singular Q, R, or prior is refused. The evidence for roadmap step 17g and decisions.md [cramer-rao-bound].
+// it inverts, as the paper's expectations do; a fixed-step model steps it as its model does; through
+// a singular Q an affine model takes the covariance form of Bergman (1999), Theorem 4.6, and is the
+// Kalman filter's covariance again; and a singular Q without a transition matrix, a singular R, or
+// a singular prior is refused. The evidence for roadmap step 17g and decisions.md [cramer-rao-bound].
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/CramerRao.h>
@@ -49,6 +51,10 @@ struct Velocity : Linear<2>
 {};
 
 using State = Composite<Position, Velocity>;
+
+// A sensor's constant bias.
+struct Bias : Linear<2>
+{};
 
 using Vector4 = Eigen::Matrix<double, 4, 1>;
 using Matrix4 = Eigen::Matrix<double, 4, 4>;
@@ -386,9 +392,76 @@ TEST(PosteriorCramerRaoBound, TellsRoundingFromInfo)
     }
 }
 
-// What Proposition 1 needs is refused, and the bound is left as it was: a noiseless block makes Q
-// singular (Section IV of the paper, not supported yet), a measurement noise of zero makes R
-// singular, and a prior covariance with no inverse has no information matrix. From no
+// A constant bias beside a constant-velocity target, both seen in one position fix: the bias block
+// has no noise, so Q is singular, and the prediction is Bergman (1999), Theorem 4.6,
+// J = (F J^-1 F^T + Q)^-1, which the Kalman filter's covariance equals at every step, as for a
+// positive definite Q. The first step is also checked by hand in plain Eigen.
+TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
+{
+    using Biased = Composite<Position, Velocity, Bias>;
+    using Vector6 = Eigen::Matrix<double, 6, 1>;
+    using Matrix6 = Eigen::Matrix<double, 6, 6>;
+    auto const variances = Vector6{4.0, 4.0, 1.0, 1.0, 0.5, 0.5};
+    auto const initial = GaussianParams<Biased>{Biased{}, Vector6::Zero(), Matrix6{variances.asDiagonal()}};
+    auto const model = blockwise(makeModel(), Constant<Bias>{});
+    Matrix6 const noise = FixedStepModel{model, Biased{}, 1.0}.noise();
+    ASSERT_EQ(noise.bottomRows<2>(), (Eigen::Matrix<double, 2, 6>::Zero()));
+    auto const fix = measurementModel(
+        affineIn(on<Position>(Eigen::Matrix2d::Identity()), on<Bias>(Eigen::Matrix2d::Identity())),
+        additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), fixNoise})
+    );
+    auto filter = KalmanFilter{model, initial};
+    auto bound = PosteriorCramerRaoBound<Biased>::create(initial).value();
+    Vector6 const truth = initial.mean();
+    for (int k = 0; k < 10; ++k)
+    {
+        filter.predict(1.0);
+        ASSERT_TRUE(bound.predict(model, truth, 1.0).has_value());
+        if (k == 0)
+        {
+            Matrix6 f = Matrix6::Identity();
+            f.block<2, 2>(0, 2) = Eigen::Matrix2d::Identity();
+            Matrix6 const predicted = f * initial.covarianceLower() * f.transpose() + noise;
+            EXPECT_TRUE(bound.info().isApprox(predicted.inverse(), 1e-12));
+        }
+        auto const z = observe(methods::linearized(), fix, Eigen::Vector2d{double(k), 0.5 * k});
+        ASSERT_TRUE(filter.update(z).value().accepted);
+        ASSERT_TRUE(bound.update(truth, fix).has_value());
+        EXPECT_TRUE(boundCovariance(bound).isApprox(filter.state().covarianceLower(), 1e-10)) << "step " << k;
+    }
+}
+
+// Through a singular Q the prediction inverts J, so it needs information in every direction: from
+// none it is refused and the bound is left as it was. A model with no noise at all and the identity
+// transition leaves J as it was. A model that gives no transition matrix has only Tichavsky et al.'s
+// limit for a singular Q (Section IV, eq. (79)) and is refused.
+TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
+{
+    Vector4 const truth = Vector4::Zero();
+    auto const noiseless = blockwise(Constant<Position>{}, Constant<Velocity>{});
+    auto bound = PosteriorCramerRaoBound<State>::create(makeInitial(truth)).value();
+    Matrix4 const before = bound.info();
+    ASSERT_TRUE(bound.predict(noiseless, truth, 1.0).has_value());
+    EXPECT_TRUE(bound.info().isApprox(before, 1e-14));
+
+    auto blind = PosteriorCramerRaoBound<State>{State{}, Matrix4::Zero()};
+    EXPECT_EQ(blind.predict(noiseless, truth, 1.0).error(), GaussianError::Singular);
+    EXPECT_EQ(blind.info(), Matrix4::Zero());
+
+    auto drag = PosteriorCramerRaoBound<CubicState>{CubicState{}, Eigen::Matrix2d::Identity()};
+    auto const still = Emrys::processModel(
+        [](auto const &, auto const &, auto const & x, auto) {
+            return x;
+        },
+        reads(path<Cubic>),
+        Emrys::writes(path<Cubic>)
+    );
+    EXPECT_EQ(drag.predict(still, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(drag.info(), Eigen::Matrix2d::Identity());
+}
+
+// What Proposition 1 needs is refused, and the bound is left as it was: a measurement noise of zero
+// makes R singular, and a prior covariance with no inverse has no information matrix. From no
 // information, a transition with no inverse leaves J + F^T Q^-1 F singular: the drag's Jacobian
 // 1 - 3 rate dt x^2 is zero at x = 1 with rate dt = 1/3.
 TEST(PosteriorCramerRaoBound, RefusesASingularNoiseOrPrior)
@@ -397,9 +470,6 @@ TEST(PosteriorCramerRaoBound, RefusesASingularNoiseOrPrior)
     auto bound = PosteriorCramerRaoBound<State>::create(initial).value();
     Matrix4 const before = bound.info();
     Vector4 const truth = Vector4::Zero();
-    auto const noiseless = blockwise(Constant<Position>{}, Constant<Velocity>{});
-    EXPECT_EQ(bound.predict(noiseless, truth, 1.0).error(), GaussianError::NotPositiveDefinite);
-    EXPECT_EQ(bound.info(), before);
 
     auto const exact = measurementModel(
         affineIn(on<Position>(Eigen::Matrix2d::Identity())),

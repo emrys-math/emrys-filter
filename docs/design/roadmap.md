@@ -14,11 +14,14 @@ The advertised launch (Launch, below) waits for every step in this file but step
 
 ## 17g. Posterior Cramér-Rao bound — in progress
 
-[cramer-rao-bound]: the recursion and its tests are done.
+[cramer-rao-bound]: the recursion and its tests are done, and a singular $Q$ under a model that gives its transition matrix takes Bergman (1999), Theorem 4.6. The rest of the singular case is issue #60, which gives the sources read and the open choices:
 
-- [ ] A singular $Q$ (a noiseless block): Section IV of Tichavský, Muravchik, and Nehorai (1998), decided with 17zh's singular $Q$.
+- [ ] A linear noiseless block beside a nonlinear noisy one: Tichavský, Muravchik, and Nehorai (1998), Proposition 2, and how a model gives its split.
+- [ ] A noiseless block the state reaches nonlinearly, which has only the paper's limit, eq. (79): refuse it, or offer the limit as an explicit approximation.
+- [ ] Whether to offer Bergman's parametric bound (Theorems 4.3 and 4.4), which takes any singular $Q$ along one truth.
+- [ ] Read Šimandl, Královec, and Tichavský (2001) before deciding the three above.
 
-Done when: the singular case is decided and passes its tests on all three compilers.
+Done when: each item is built and passes its tests on all three compilers, or is refused with its reason in [cramer-rao-bound].
 
 ## 18b. Counter-based random numbers — deferred
 
@@ -90,7 +93,7 @@ Done when: the decision on $Q$ is recorded, and the estimators and robust update
 
 A process model's $\log p(x_{k+1} \mid x_k)$, the prerequisite of the particle proposals and moves of 17zi, and the density that backward simulation (14b) is given in place of the caller's. For additive noise it is the Gaussian density of $x_{k+1} \boxminus f(x_k)$ under $Q$ [tangent-gaussians].
 
-- [ ] A singular $Q$, the usual case (noise that drives the velocity and not the position), makes the density degenerate: define it on the subspace the noise reaches, with the rest a constraint, decided together with 17g's singular $Q$.
+- [ ] A singular $Q$, the usual case (noise that drives the velocity and not the position), makes the density degenerate: define it on the subspace the noise reaches, with the rest a constraint. That construction is the library's own: the Cramér-Rao bound's sources (17g, issue #60) need no density there, so it needs a source of its own [published-algorithms-only] or is marked a departure.
 - [ ] A model with an uncertain input through its function [prediction-inputs] has no closed-form density: refuse it with a message, or let the model give its own, decided when written.
 - [ ] Tests: on a linear Gaussian model it equals the closed form; with a singular $Q$ it is finite exactly on the reachable set; on a unit quaternion block it uses the tangent density.
 
