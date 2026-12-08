@@ -426,7 +426,7 @@ public:
     }
 
     /** \returns the model's own \f$ \log p(z \mid x) \f$ at the whole state \a state, from its
-     * logLikelihood() policy, <tt>g(in, x, z)</tt>, with each uncertain input at its mean
+     * logLikelihood() policy, <tt>g(inSpace, x, z)</tt>, with each uncertain input at its mean
      */
     template <typename State>
     [[nodiscard]] auto
@@ -473,7 +473,7 @@ public:
     }
 
     /** \returns a draw of the observation at the whole state \a state from \a rng, by the model's
-     * sample() policy, <tt>g(in, x, rng)</tt>, with the uncertain inputs at the vectors \a inputs,
+     * sample() policy, <tt>g(inSpace, x, rng)</tt>, with the uncertain inputs at the vectors \a inputs,
      * one per input, or at their means when none is given
      */
     template <typename State, typename G, typename... Inputs>
@@ -667,7 +667,7 @@ public:
 
     /** Writes the model's own \f$ \log p(z \mid x_j) \f$ into \a result, a row with an entry per
      * column \f$ x_j \f$ of \a x, the inputs of a batch, by one call of its batched
-     * logLikelihood(), <tt>g(in, X, z, Y)</tt> (decisions.md [batched-functions]).
+     * logLikelihood(), <tt>g(inSpace, X, z, Y)</tt> (decisions.md [batched-functions]).
      */
     template <typename X, typename Result>
     void

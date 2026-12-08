@@ -63,9 +63,9 @@ auto
 makeRangeBearingWithInputNoise(Eigen::Vector2d const & z, Method const & method)
 {
     auto const rangeBearing = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
-            auto const w = block<RangeBearingNoise>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
+            auto const w = block<RangeBearingNoise>(inSpace, x);
             return Eigen::Matrix<T, 2, 1>{
                 Eigen::numext::sqrt(T(p.squaredNorm())) + w(0),
                 Eigen::numext::atan2(T(p(1)), T(p(0))) + w(1)

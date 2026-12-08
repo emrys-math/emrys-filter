@@ -114,9 +114,9 @@ auto
 makeRange(double z, Eigen::Vector2d const & beacon, Method const & method = {}, Args const &... args)
 {
     auto const range = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(in, x)(0)};
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         additiveNoise(rangeNoise())
@@ -129,8 +129,8 @@ auto
 makeRangeAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p)
 {
     auto const range = Emrys::measurementModel(
-        [r = (p - beacon).norm()]<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{T(r) + Emrys::block<Bias>(in, x)(0)};
+        [r = (p - beacon).norm()]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{T(r) + Emrys::block<Bias>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Bias>),
         additiveNoise(rangeNoise())
@@ -220,12 +220,12 @@ TEST(RbPointMassFilter, UpdateGivenABlockTakesAReturnedJacobian)
     double const z = 55.0;
     auto const returningRange = Emrys::measurementModel(
         Emrys::writesJacobians(
-            [beacon = beacons[0]](auto const & in, auto const &, Eigen::Vector3d const & x, auto & output) {
-                Eigen::Vector2d const d = Emrys::block<Position>(in, x) - beacon;
+            [beacon = beacons[0]](auto const & inSpace, auto const &, Eigen::Vector3d const & x, auto & output) {
+                Eigen::Vector2d const d = Emrys::block<Position>(inSpace, x) - beacon;
                 double const r = d.norm();
                 Eigen::RowVector3d jacobian;
                 jacobian << d.transpose() / r, 1.0;
-                Emrys::value(output) = Vector1{r + Emrys::block<Bias>(in, x)(0)};
+                Emrys::value(output) = Vector1{r + Emrys::block<Bias>(inSpace, x)(0)};
                 if (Emrys::wantsJacobians(output))
                 {
                     Emrys::jacobian(output) = jacobian;
@@ -547,10 +547,10 @@ TEST(RbPointMassFilter, PerPointCovariancesFollowACellDependentJacobian)
         double const z = (1 + scale) * (truth - beacons[b]).norm() + std::sqrt(rangeVariance) * normal(rng);
         filter.predict(timeStep);
         auto const scaledRange = Emrys::measurementModel(
-            [beacon = beacons[b]]<typename T>(auto const & in, auto const &, auto const & x) {
+            [beacon = beacons[b]]<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 return Eigen::Matrix<T, 1, 1>{
-                    (T(1) + Emrys::block<Scale>(in, x)(0))
-                    * Eigen::numext::sqrt(T((Emrys::block<Position>(in, x) - beacon.cast<T>()).squaredNorm()))
+                    (T(1) + Emrys::block<Scale>(inSpace, x)(0))
+                    * Eigen::numext::sqrt(T((Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).squaredNorm()))
                 };
             },
             Emrys::reads(Emrys::path<Position>, Emrys::path<Scale>),
@@ -840,8 +840,8 @@ auto
 makePositionRange(double z, Eigen::Vector2d const & beacon)
 {
     auto const range = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm()))};
         },
         Emrys::reads(Emrys::path<Position>),
@@ -959,8 +959,8 @@ TEST(PointMassFilter, CoversPeriodicAndLinearCoordinates)
     double const heading = pi - 0.02;
     // The heading is measured in a periodic space, which wraps the residual.
     auto const motion = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Heading>(in, x)(0), Emrys::block<Speed>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Heading>(inSpace, x)(0), Emrys::block<Speed>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Heading>, Emrys::path<Speed>),
         Emrys::outputSpace(Motion{}),
@@ -1050,8 +1050,10 @@ struct QuantizedRange
         return observe(
             Emrys::measurementModel(
                 Emrys::reads(Emrys::path<Position>),
-                Emrys::logLikelihood([beacon = beacon](auto const & in, auto const & x, auto const & observed) {
-                    return triangleGaussianLogDensity(observed(0) - (Emrys::block<Position>(in, x) - beacon).norm());
+                Emrys::logLikelihood([beacon = beacon](auto const & inSpace, auto const & x, auto const & observed) {
+                    return triangleGaussianLogDensity(
+                        observed(0) - (Emrys::block<Position>(inSpace, x) - beacon).norm()
+                    );
                 })
             ),
             Vector1{z}
@@ -1303,9 +1305,9 @@ auto
 makeDelayedRange(double z, Eigen::Vector2d const & beacon)
 {
     auto const range = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(in, x)(0)};
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         delayedNoise()
@@ -1317,8 +1319,8 @@ auto
 makeDelayedRangeAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p)
 {
     auto const range = Emrys::measurementModel(
-        [r = (p - beacon).norm()]<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{T(r) + Emrys::block<Bias>(in, x)(0)};
+        [r = (p - beacon).norm()]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{T(r) + Emrys::block<Bias>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Bias>),
         delayedNoise()

@@ -61,8 +61,8 @@ main()
         Emrys::ValueVector<Position>{10, 70}
     };
     auto const ranges = Emrys::measurementModel(
-        [beacons]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const position = Emrys::block<Position>(in, x);
+        [beacons]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const position = Emrys::block<Position>(inSpace, x);
             auto result = Emrys::ValueVector<Ranges, T>{};
             for (int b = 0; b < 3; ++b)
             {

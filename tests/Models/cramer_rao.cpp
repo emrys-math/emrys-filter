@@ -98,8 +98,8 @@ auto
 makeRangeModel(Eigen::Vector2d const & anchor)
 {
     return measurementModel(
-        [anchor]<typename T>(auto const & in, auto const &, auto const & x) {
-            Eigen::Matrix<T, 2, 1> const offset = block<P>(in, x) - anchor.cast<T>();
+        [anchor]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Eigen::Matrix<T, 2, 1> const offset = block<P>(inSpace, x) - anchor.cast<T>();
             return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(offset.squaredNorm()))};
         },
         reads(path<P>),
@@ -274,8 +274,8 @@ TEST(PosteriorCramerRaoBound, IsInTheTangentSpaceOfAUnitQuaternion)
         {
             Eigen::Vector3d const observed = rotate(truth.head<4>(), axis);
             auto const direction = measurementModel(
-                [axis]<typename T>(auto const & in, auto const &, auto const & x) {
-                    return rotate(Eigen::Matrix<T, 4, 1>{block<Orientation>(in, x)}, axis).eval();
+                [axis]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                    return rotate(Eigen::Matrix<T, 4, 1>{block<Orientation>(inSpace, x)}, axis).eval();
                 },
                 reads(path<Orientation>),
                 additiveNoise(

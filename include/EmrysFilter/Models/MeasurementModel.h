@@ -139,13 +139,13 @@ struct CountFrom
  * reads, what it writes, and what it is affine in, and its noise (decisions.md [model-policies]).
  *
  * measurementModel() builds one; a user never spells the type. The function is called as
- * <tt>h(in, out, x)</tt>, <tt>h(in, x)</tt>, or <tt>h(x)</tt>, whichever it takes, with \a in the
- * instance of the input space that reads() defines, or the state's space without reads(), \a out the
- * instance of the output space, and \a x a vector in \a in, which it reads with
- * <tt>block<Name>(in, x)</tt>; it returns a vector in \a out, which it may fill block by block from
- * <tt>zeros<T>(out)</tt>, either generic in its scalar or with its Jacobian beside it
+ * <tt>h(inSpace, outSpace, x)</tt>, <tt>h(inSpace, x)</tt>, or <tt>h(x)</tt>, whichever it takes, with \a inSpace the
+ * instance of the input space that reads() defines, or the state's space without reads(), \a outSpace the
+ * instance of the output space, and \a x a vector in \a inSpace, which it reads with
+ * <tt>block<Name>(inSpace, x)</tt>; it returns a vector in \a outSpace, which it may fill block by block from
+ * <tt>zeros<T>(outSpace)</tt>, either generic in its scalar or with its Jacobian beside it
  * (writesJacobians(), decisions.md [returned-jacobians]). A function generic in its scalar may take it
- * as its one template parameter, <tt>[]\<typename T\>(auto const & in, auto const & out, auto const &
+ * as its one template parameter, <tt>[]\<typename T\>(auto const & inSpace, auto const & outSpace, auto const &
  * x)</tt>, which the call supplies (decisions.md [function-scalars]). A model with a likelihood alone
  * (logLikelihood()) and no function serves the filters that weight points.
  *
@@ -267,12 +267,12 @@ public:
         return m_matrix.rows();
     }
 
-    /** \returns \f$ H x \f$ for \a x, a vector in the input space \a in, with \f$ H \f$ as its
-     * Jacobian; the blocks of \a in must add their values, as a Linear or Periodic one does
+    /** \returns \f$ H x \f$ for \a x, a vector in the input space \a inSpace, with \f$ H \f$ as its
+     * Jacobian; the blocks of \a inSpace must add their values, as a Linear or Periodic one does
      */
     template <typename In, typename Out, typename X>
     [[nodiscard]] auto
-    operator()([[maybe_unused]] In const & in, Out const &, X const & x) const
+    operator()([[maybe_unused]] In const & inSpace, Out const &, X const & x) const
     {
         static_assert(
             blocksAddValues<In>,
@@ -604,12 +604,12 @@ public:
         return m_columns.rows();
     }
 
-    /** \returns \f$ H x \f$ for \a x, a vector in the input space \a in, into the output space
-     * \a out, with \f$ H \f$ over the input as its Jacobian
+    /** \returns \f$ H x \f$ for \a x, a vector in the input space \a inSpace, into the output space
+     * \a outSpace, with \f$ H \f$ over the input as its Jacobian
      */
     template <typename In, typename Out, typename X>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x) const
     {
         static_assert(
             blocksAddValues<In>,
@@ -627,9 +627,9 @@ public:
         Eigen::Index const count = [&] {
             if constexpr (Columns<Placed...>::Repeats)
             {
-                Eigen::Index const repetitions = valueDimension(out) / rows;
+                Eigen::Index const repetitions = valueDimension(outSpace) / rows;
                 EMRYS_FILTER_ASSERT(
-                    repetitions * rows == valueDimension(out)
+                    repetitions * rows == valueDimension(outSpace)
                     && "a linear model's matrices have a row per coordinate of one repetition of the measurement"
                 );
                 return repetitions;
@@ -639,16 +639,16 @@ public:
                 return Eigen::Index{1};
             }
         }();
-        Jacobian jacobian = Jacobian::Zero(count * rows, valueDimension(in));
+        Jacobian jacobian = Jacobian::Zero(count * rows, valueDimension(inSpace));
         Eigen::Index column = 0;
         std::apply(
             [&](auto const &... placed) {
-                (place(placed, in, count, column, jacobian), ...);
+                (place(placed, inSpace, count, column, jacobian), ...);
             },
             m_columns.placed()
         );
         EMRYS_FILTER_ASSERT(
-            column == valueDimension(in)
+            column == valueDimension(inSpace)
             && "a linear model's matrices must have a column per coordinate of the blocks they read"
         );
         Value value = jacobian.template cast<T>() * x;
@@ -657,19 +657,19 @@ public:
 
 private:
 
-    /** Writes the columns of \a placed, a matrix on a block of the input \a in, into \a jacobian
+    /** Writes the columns of \a placed, a matrix on a block of the input \a inSpace, into \a jacobian
      * from column \a column on, over \a count repetitions of the measurement, and moves \a column
      * past them.
      */
     template <typename P, typename In, typename Jacobian>
     static void
-    place(P const & placed, In const & in, Eigen::Index count, Eigen::Index & column, Jacobian & jacobian)
+    place(P const & placed, In const & inSpace, Eigen::Index count, Eigen::Index & column, Jacobian & jacobian)
     {
         using C = ColumnsOf<P>;
         using Name = typename C::Item::NameType;
         auto const & matrix = placed.value;
         Eigen::Index const rows = matrix.rows();
-        Eigen::Index const width = valueDimension(pathSubspace<Name>(in));
+        Eigen::Index const width = valueDimension(pathSubspace<Name>(inSpace));
         if constexpr (C::Each)
         {
             using Block = PathSubspaceType<In, Name>;
@@ -964,8 +964,9 @@ checkMeasurementFunction()
     constexpr int Arity = CallArityOf<F>::value;
     static_assert(
         Arity < 0 || (Arity >= 1 && Arity <= 3),
-        "a measurement model's function takes one to three arguments, h(x), h(in, x), or h(in, out, x), with in the "
-        "input space, out the output space, and x a vector in the input space"
+        "a measurement model's function takes one to three arguments, h(x), h(inSpace, x), or "
+        "h(inSpace, outSpace, x), with inSpace the input space, outSpace the output space, and x a vector in "
+        "the input space"
     );
     static_assert(
         !Set::template has<PolicyKind::sample>,
@@ -990,7 +991,7 @@ checkMeasurementFunction()
  * \returns the measurement model whose function is \a function, with \a policies, each a call such
  * as reads(), writes(), affineIn(), additiveNoise(), logLikelihood(), or outputSpace(), in any order
  * and each at most once (decisions.md [model-policies]). The function takes <tt>h(x)</tt>,
- * <tt>h(in, x)</tt>, or <tt>h(in, out, x)</tt>, told apart by the count of its arguments. A model
+ * <tt>h(inSpace, x)</tt>, or <tt>h(inSpace, outSpace, x)</tt>, told apart by the count of its arguments. A model
  * reads what reads() names; a model without reads() reads the whole state of the filter it is given
  * to, its input space the state's (decisions.md [whole-state-models]), and is not composed or placed.
  * The output space is outputSpace()'s, else the Composite of writes(), else the space of the one
@@ -1004,9 +1005,9 @@ checkMeasurementFunction()
  *
  * \code
  * auto const range = measurementModel(
- *     []<typename T>(auto const & in, auto const & out, auto const & x) {
- *       auto const d = minus<Position>(block<Position>(in, x), block<SensorPosition>(in, x));
- *       return T{(1 + block<ScaleNoise>(in, x)(0)) * d.norm()};
+ *     []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+ *       auto const d = minus<Position>(block<Position>(inSpace, x), block<SensorPosition>(inSpace, x));
+ *       return T{(1 + block<ScaleNoise>(inSpace, x)(0)) * d.norm()};
  *     },
  *     reads(on<SensorPosition>(path<Ownship, Position>), path<Target, Position>, path<ScaleNoise>),
  *     writes(path<Range>),

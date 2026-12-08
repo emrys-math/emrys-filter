@@ -805,8 +805,8 @@ struct MarksScenario
         return observe(
             Emrys::methods::linearized(),
             Emrys::measurementModel(
-                []<typename T>(auto const & in, auto const & x) {
-                    auto const b = Emrys::block<Block>(in, x);
+                []<typename T>(auto const & inSpace, auto const & x) {
+                    auto const b = Emrys::block<Block>(inSpace, x);
                     return Eigen::Matrix<T, 2, 1>{b(0) + T(0.5) * b(2), b(1) - T(0.25) * b(2)};
                 },
                 Emrys::reads(Emrys::path<Block>),

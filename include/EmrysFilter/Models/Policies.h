@@ -279,7 +279,7 @@ inline constexpr bool sameLeaf = std::derived_from<Name, Block> || std::derived_
  * of an input of the call, under a name (decisions.md [model-policies]).
  *
  * The model's input space is the Composite of the items' names, in the order given, and the
- * function reads its input vector with <tt>block<Name>(in, x)</tt>. An item is a path value,
+ * function reads its input vector with <tt>block<Name>(inSpace, x)</tt>. An item is a path value,
  * <tt>path<Ownship, Position></tt> or a bare tag's value, read under its last tag, or
  * <tt>on<Name>(path<...>)</tt>, read under \a Name, so that two items whose paths end in one tag
  * can be told apart. A path of one tag that the state lacks names an input of the call, given as an
@@ -419,7 +419,7 @@ struct WritesAs
  * a model reads.
  *
  * The output space is the Composite of the items' names, in the order given, and the function
- * fills its result with <tt>block<Name>(out, y)</tt>. One repetition, <tt>path<Fleet>[k]</tt>, is
+ * fills its result with <tt>block<Name>(outSpace, y)</tt>. One repetition, <tt>path<Fleet>[k]</tt>, is
  * written under the repetition's tag, as the block that is repeated, and a sequence or a list of
  * them under the repeated block's own tag, as that block with their count. writes() of whole blocks
  * under their own tags is a Writes, which holds nothing.
@@ -1382,7 +1382,7 @@ namespace internal
 {
 
 /** A built-in process model's noise over a step, as its own closed form gives it: a function
- * <tt>g(out, dt)</tt> of the output space instance and the step, returning \f$ Q \f$ over the
+ * <tt>g(outSpace, dt)</tt> of the output space instance and the step, returning \f$ Q \f$ over the
  * output's differences, where continuousNoise() would give only \f$ Q_c \, \Delta t \f$. Internal:
  * the built-in models carry one, and processModel() builds none.
  *
@@ -1391,7 +1391,7 @@ namespace internal
 template <typename G>
 struct DiscreteNoise
 {
-    G function;  ///< \f$ Q \f$ over the step, as <tt>g(out, dt)</tt>
+    G function;  ///< \f$ Q \f$ over the step, as <tt>g(outSpace, dt)</tt>
 };
 
 /** Whether \a T is a model, a measurement or a process model: what observe(), predict(), and the
@@ -1406,7 +1406,7 @@ inline constexpr bool isModel = requires { requires std::remove_cvref_t<T>::IsMo
 /** \ingroup Models
  * \brief A measurement model's own \f$ \log p(z \mid x) \f$ at a state point, as logLikelihood()
  * declares it, for the filters that weight points (decisions.md [likelihood-measurements],
- * [model-policies]): a function <tt>g(in, x, z)</tt> of the model's input space instance, its
+ * [model-policies]): a function <tt>g(inSpace, x, z)</tt> of the model's input space instance, its
  * input vector, and the observation.
  *
  * \tparam G  the function
@@ -1416,11 +1416,11 @@ inline constexpr bool isModel = requires { requires std::remove_cvref_t<T>::IsMo
 template <typename G>
 struct LogLikelihood
 {
-    G function;  ///< \f$ \log p(z \mid x) \f$ as <tt>g(in, x, z)</tt>
+    G function;  ///< \f$ \log p(z \mid x) \f$ as <tt>g(inSpace, x, z)</tt>
 };
 
 /** \ingroup Models
- * \returns the logLikelihood() policy of \a function, <tt>g(in, x, z)</tt> (see LogLikelihood):
+ * \returns the logLikelihood() policy of \a function, <tt>g(inSpace, x, z)</tt> (see LogLikelihood):
  * what a particle or grid filter weights by when the model's noise is not additive, or is not
  * %Gaussian
  */
@@ -1435,7 +1435,7 @@ logLikelihood(G && function)
 /** \ingroup Models
  * \brief A draw of the observation that a measurement model known by its likelihood alone makes of
  * a state, as sample() declares it, for simulate() (decisions.md [likelihood-measurements],
- * [model-policies]): a function <tt>g(in, x, rng)</tt> of the model's input space instance, its
+ * [model-policies]): a function <tt>g(inSpace, x, rng)</tt> of the model's input space instance, its
  * input vector, and the caller's generator, returning the observation.
  *
  * \tparam G  the function
@@ -1445,11 +1445,11 @@ logLikelihood(G && function)
 template <typename G>
 struct Sample
 {
-    G function;  ///< a draw of \f$ z \sim p(z \mid x) \f$ as <tt>g(in, x, rng)</tt>
+    G function;  ///< a draw of \f$ z \sim p(z \mid x) \f$ as <tt>g(inSpace, x, rng)</tt>
 };
 
 /** \ingroup Models
- * \returns the sample() policy of \a function, <tt>g(in, x, rng)</tt> (see Sample): what simulate()
+ * \returns the sample() policy of \a function, <tt>g(inSpace, x, rng)</tt> (see Sample): what simulate()
  * draws an observation by for a model known by its likelihood alone, whose logLikelihood() it must
  * agree with
  */

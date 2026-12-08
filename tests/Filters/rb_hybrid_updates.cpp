@@ -164,10 +164,10 @@ auto
 makeRateFix(double z, Eigen::Vector2d const & beacon, Noise noise)
 {
     auto const rate = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{
-                d.dot(Emrys::block<Velocity>(in, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
+                d.dot(Emrys::block<Velocity>(inSpace, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -183,10 +183,10 @@ auto
 makeShiftedRateFix(double z, Eigen::Vector2d const & beacon, double offset, Noise noise)
 {
     auto const rate = Emrys::measurementModel(
-        [beacon, offset]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon, offset]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{
-                d.dot(Emrys::block<Velocity>(in, x)) / Eigen::numext::sqrt(T(d.squaredNorm())) + T(offset)
+                d.dot(Emrys::block<Velocity>(inSpace, x)) / Eigen::numext::sqrt(T(d.squaredNorm())) + T(offset)
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -223,8 +223,9 @@ auto
 makeRateAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p, Noise noise)
 {
     auto const rate = Emrys::measurementModel(
-        [u = ((p - beacon) / (p - beacon).norm()).eval()]<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{u.cast<T>().dot(Emrys::block<Velocity>(in, x))};
+        [u = ((p - beacon) / (p - beacon).norm())
+                 .eval()]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{u.cast<T>().dot(Emrys::block<Velocity>(inSpace, x))};
         },
         Emrys::reads(Emrys::path<Velocity>),
         std::move(noise)
@@ -240,9 +241,9 @@ makeVelocityFixAt(Eigen::Vector2d const & where, double gain, double shift, doub
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            [where, gain, shift]<typename T>(auto const & in, auto const &, auto const & x) {
-                Eigen::Matrix<T, 2, 1> const position = Emrys::block<Position>(in, x);
-                Eigen::Matrix<T, 2, 1> const velocity = Emrys::block<Velocity>(in, x);
+            [where, gain, shift]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                Eigen::Matrix<T, 2, 1> const position = Emrys::block<Position>(inSpace, x);
+                Eigen::Matrix<T, 2, 1> const velocity = Emrys::block<Velocity>(inSpace, x);
                 bool const here = position(0) == where(0) && position(1) == where(1);
                 Eigen::Matrix<T, 2, 1> result = (here ? T(gain) : T(1)) * velocity;
                 result.array() += here ? T(shift) : T(0);

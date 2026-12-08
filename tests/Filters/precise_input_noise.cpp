@@ -60,8 +60,10 @@ auto
 makeFix(Method const & method)
 {
     auto const fix = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{Emrys::block<Position>(in, x)(0) + Emrys::block<FixNoise>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{
+                Emrys::block<Position>(inSpace, x)(0) + Emrys::block<FixNoise>(inSpace, x)(0)
+            };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<FixNoise>)
     );

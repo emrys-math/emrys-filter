@@ -54,10 +54,10 @@ inline constexpr bool outputHasBlock = [] {
     }
 }();
 
-/** Adds the part \a part of an offset() to \a delta, a difference of the output \a out */
+/** Adds the part \a part of an offset() to \a delta, a difference of the output \a outSpace */
 template <typename T, typename Out, typename Delta, typename Part>
 void
-addOffsetPart(Out const & out, Delta & delta, Part const & part)
+addOffsetPart(Out const & outSpace, Delta & delta, Part const & part)
 {
     if constexpr (isConstantItem<Part>)
     {
@@ -66,7 +66,7 @@ addOffsetPart(Out const & out, Delta & delta, Part const & part)
             outputHasBlock<Out, Block>,
             "offset(on<Block>(c)) places its part on a block of the model's output, so the output names Block"
         );
-        BlockRows const rows = differenceBlockRows<Block>(out);
+        BlockRows const rows = differenceBlockRows<Block>(outSpace);
         EMRYS_FILTER_ASSERT(
             part.value.size() == rows.size && "a part of offset() has a coordinate per difference of its block"
         );
@@ -81,14 +81,14 @@ addOffsetPart(Out const & out, Delta & delta, Part const & part)
     }
 }
 
-/** Adds the offset() \a offset to \a delta, a difference of the output \a out */
+/** Adds the offset() \a offset to \a delta, a difference of the output \a outSpace */
 template <typename T, typename Out, typename Delta, typename... Parts>
 void
-addOffset(Out const & out, Delta & delta, AffineOffset<Parts...> const & offset)
+addOffset(Out const & outSpace, Delta & delta, AffineOffset<Parts...> const & offset)
 {
     std::apply(
         [&](auto const &... parts) {
-            (addOffsetPart<T>(out, delta, parts), ...);
+            (addOffsetPart<T>(outSpace, delta, parts), ...);
         },
         offset.parts
     );
@@ -194,20 +194,20 @@ public:
         return m_function;
     }
 
-    /** \returns the function's value at \a x, a vector in the input space \a in, with the constant
-     * part added in the output space \a out, and its Jacobian with the constant columns where the
+    /** \returns the function's value at \a x, a vector in the input space \a inSpace, with the constant
+     * part added in the output space \a outSpace, and its Jacobian with the constant columns where the
      * function returns one; \a rest is a process model's step
      */
     template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, Rest &&... rest) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires(MatrixExpression<X> && !endsWithBatchedOutput<Rest...>)
     {
-        return withWanted(EveryBlock{}, in, out, x, std::forward<Rest>(rest)...);
+        return withWanted(EveryBlock{}, inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
 
     /** Writes into the BatchedOutput last among \a rest, \a y, the function at a batch \a x, a column
-     * per point in the input space \a in, into the output space \a out, with the rest of \a rest, a
+     * per point in the input space \a inSpace, into the output space \a outSpace, with the rest of \a rest, a
      * process model's step, before it: the function given called once over its own blocks of the
      * columns, asked for the Jacobians of those of its blocks \a y wants where it writes them, the
      * constant part added to each column, and the constant columns written where \a y wants them
@@ -215,25 +215,25 @@ public:
      */
     template <typename In, typename Out, typename X, typename... Rest>
     void
-    operator()(In const & in, Out const & out, X const & x, Rest &&... rest) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires(TakesBatches && endsWithBatchedOutput<Rest...>)
     {
         checkOutput<Out>();
         auto const arguments = std::forward_as_tuple(rest...);
         auto & y = std::get<sizeof...(Rest) - 1>(arguments);
         [&]<std::size_t... S>(std::index_sequence<S...>) {
-            batch(in, out, x, y, std::get<S>(arguments)...);
+            batch(inSpace, outSpace, x, y, std::get<S>(arguments)...);
         }(std::make_index_sequence<sizeof...(Rest) - 1>{});
     }
 
     /** \returns operator()() with the function given marked writesJacobians() asked for the Jacobian
-     * of the blocks \a wanted says alone, one flag per block of the input \a in, by name, or every
+     * of the blocks \a wanted says alone, one flag per block of the input \a inSpace, by name, or every
      * block's for EveryBlock; the constant columns are written whatever \a wanted says, since they
      * cost nothing to compute
      */
     template <typename Wanted, typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    withWanted(Wanted const & wanted, In const & in, Out const & out, X const & x, Rest &&... rest) const
+    withWanted(Wanted const & wanted, In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires MatrixExpression<X>
     {
         checkOutput<Out>();
@@ -244,18 +244,18 @@ public:
             // The map is the constant part alone, its value the offset moved by H x, its Jacobian the
             // matrices, so nothing is differentiated.
             using Scalar = std::conditional_t<std::is_floating_point_v<T>, T, double>;
-            Value const zero = Value::Zero(valueDimension(out));
-            Value value = plus(out, zero, constantPart<T>(in, out, x));
-            return withJacobian(std::move(value), constantJacobian<Scalar>(in, out));
+            Value const zero = Value::Zero(valueDimension(outSpace));
+            Value value = plus(outSpace, zero, constantPart<T>(inSpace, outSpace, x));
+            return withJacobian(std::move(value), constantJacobian<Scalar>(inSpace, outSpace));
         }
         else
         {
-            InnerIn const inner = innerOf(in, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
-            auto const innerX = gatherInner<T>(in, inner, x, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+            InnerIn const inner = innerOf(inSpace, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+            auto const innerX = gatherInner<T>(inSpace, inner, x, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
             auto const returned = [&] {
                 if constexpr (std::is_same_v<Wanted, EveryBlock>)
                 {
-                    return callForm(m_function, inner, out, innerX, std::forward<Rest>(rest)...);
+                    return callForm(m_function, inner, outSpace, innerX, std::forward<Rest>(rest)...);
                 }
                 else
                 {
@@ -263,13 +263,13 @@ public:
                         m_function,
                         partWanted<InnerIn, In>(wanted),
                         inner,
-                        out,
+                        outSpace,
                         innerX,
                         std::forward<Rest>(rest)...
                     );
                 }
             }();
-            return withFunction<T, Value>(in, inner, out, x, returned);
+            return withFunction<T, Value>(inSpace, inner, outSpace, x, returned);
         }
     }
 
@@ -278,7 +278,7 @@ public:
      */
     template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    valueAt(In const & in, Out const & out, X const & x, Rest &&... rest) const
+    valueAt(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires MatrixExpression<X>
     {
         checkOutput<Out>();
@@ -286,18 +286,18 @@ public:
         using Value = typename Moments<Out, T>::VectorType;
         if constexpr (std::is_same_v<F, NoAffineFunction>)
         {
-            Value const zero = Value::Zero(valueDimension(out));
-            Value value = plus(out, zero, constantPart<T>(in, out, x));
+            Value const zero = Value::Zero(valueDimension(outSpace));
+            Value value = plus(outSpace, zero, constantPart<T>(inSpace, outSpace, x));
             return value;
         }
         else
         {
-            InnerIn const inner = innerOf(in, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
-            auto const innerX = gatherInner<T>(in, inner, x, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+            InnerIn const inner = innerOf(inSpace, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+            auto const innerX = gatherInner<T>(inSpace, inner, x, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
             Value value = plus(
-                out,
-                vectorReturned(callValueForm(m_function, inner, out, innerX, std::forward<Rest>(rest)...)),
-                constantPart<T>(in, out, x)
+                outSpace,
+                vectorReturned(callValueForm(m_function, inner, outSpace, innerX, std::forward<Rest>(rest)...)),
+                constantPart<T>(inSpace, outSpace, x)
             );
             return value;
         }
@@ -310,7 +310,7 @@ private:
      */
     template <typename In, typename Out, typename X, typename Y, typename... Step>
     void
-    batch(In const & in, Out const & out, X const & x, Y & y, Step const &... step) const
+    batch(In const & inSpace, Out const & outSpace, X const & x, Y & y, Step const &... step) const
     {
         using T = typename X::Scalar;
         using InnerX = MatrixOf<
@@ -320,26 +320,26 @@ private:
             maxValueDimensionAtCompileTime<InnerIn>,
             X::MaxColsAtCompileTime>;
         using Value = typename Moments<Out, T>::VectorType;
-        InnerIn const inner = innerOf(in, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+        InnerIn const inner = innerOf(inSpace, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
         Eigen::Index const count = x.cols();
         auto innerX = InnerX{};
         innerX.resize(valueDimension(inner), count);
         for (Eigen::Index j = 0; j < count; ++j)
         {
-            innerX.col(j) = gatherInner<T>(in, inner, x.col(j), static_cast<CompositeBlocks<InnerIn> *>(nullptr));
+            innerX.col(j) = gatherInner<T>(inSpace, inner, x.col(j), static_cast<CompositeBlocks<InnerIn> *>(nullptr));
         }
         auto & values = Emrys::values(y);
         if constexpr (std::is_same_v<MarkType, NoJacobians>)
         {
-            callBatched(m_function, inner, out, innerX, values, step...);
+            callBatched(m_function, inner, outSpace, innerX, values, step...);
         }
         else
         {
-            forwardJacobians(inner, out, innerX, y, step...);
+            forwardJacobians(inner, outSpace, innerX, y, step...);
         }
         for (Eigen::Index j = 0; j < count; ++j)
         {
-            values.col(j) = plus(out, Value{values.col(j)}, constantPart<T>(in, out, x.col(j)));
+            values.col(j) = plus(outSpace, Value{values.col(j)}, constantPart<T>(inSpace, outSpace, x.col(j)));
         }
     }
 
@@ -350,7 +350,13 @@ private:
      */
     template <typename Out, typename InnerX, typename Y, typename... Step>
     void
-    forwardJacobians(InnerIn const & inner, Out const & out, InnerX const & innerX, Y & y, Step const &... step) const
+    forwardJacobians(
+        InnerIn const & inner,
+        Out const & outSpace,
+        InnerX const & innerX,
+        Y & y,
+        Step const &... step
+    ) const
     {
         using T = typename InnerX::Scalar;
         using InnerBlocks = InputBlocks<InnerIn>;
@@ -374,9 +380,9 @@ private:
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             Eigen::Dynamic>;
         auto pj = PJ{};
-        pj.resize(differenceDimension(out), w * count);
+        pj.resize(differenceDimension(outSpace), w * count);
         auto & values = Emrys::values(y);
-        callBatchedWithJacobians(m_function, inner, out, innerX, wanted, shared, values, pj, step...);
+        callBatchedWithJacobians(m_function, inner, outSpace, innerX, wanted, shared, values, pj, step...);
         [&]<std::size_t... B>(std::index_sequence<B...>) {
             (
                 [&] {
@@ -451,63 +457,69 @@ private:
      */
     template <typename T, typename Value, typename In, typename Out, typename X, typename Returned>
     [[nodiscard]] auto
-    withFunction(In const & in, InnerIn const & inner, Out const & out, X const & x, Returned const & returned) const
+    withFunction(
+        In const & inSpace,
+        InnerIn const & inner,
+        Out const & outSpace,
+        X const & x,
+        Returned const & returned
+    ) const
     {
-        auto const delta = constantPart<T>(in, out, x);
+        auto const delta = constantPart<T>(inSpace, outSpace, x);
         if constexpr (isWithJacobian<std::remove_cvref_t<decltype(returned)>>)
         {
-            Value value = plus(out, returned.value, delta);
-            return withJacobian(std::move(value), jacobianOf(in, inner, out, returned.jacobian));
+            Value value = plus(outSpace, returned.value, delta);
+            return withJacobian(std::move(value), jacobianOf(inSpace, inner, outSpace, returned.jacobian));
         }
         else
         {
-            Value value = plus(out, returned, delta);
+            Value value = plus(outSpace, returned, delta);
             return value;
         }
     }
 
-    /** \returns the instance of \a InnerIn whose blocks are those of \a in with the same names */
+    /** \returns the instance of \a InnerIn whose blocks are those of \a inSpace with the same names */
     template <typename... Names, typename In>
     [[nodiscard]] static InnerIn
-    innerOf(In const & in, std::tuple<Names...> *)
+    innerOf(In const & inSpace, std::tuple<Names...> *)
     {
-        return InnerIn{pathBlock<Names>(in)...};
+        return InnerIn{pathBlock<Names>(inSpace)...};
     }
 
-    /** \returns the function's own input: the blocks of \a x, in \a in, that \a inner names */
+    /** \returns the function's own input: the blocks of \a x, in \a inSpace, that \a inner names */
     template <typename T, typename... Names, typename In, typename X>
     [[nodiscard]] static typename Moments<InnerIn, T>::VectorType
-    gatherInner(In const & in, InnerIn const & inner, X const & x, std::tuple<Names...> *)
+    gatherInner(In const & inSpace, InnerIn const & inner, X const & x, std::tuple<Names...> *)
     {
         typename Moments<InnerIn, T>::VectorType result(valueDimension(inner));
         ((result.middleRows(blockRows<Names>(inner).start, blockRows<Names>(inner).size) =
-              x.middleRows(blockRows<Names>(in).start, blockRows<Names>(in).size)),
+              x.middleRows(blockRows<Names>(inSpace).start, blockRows<Names>(inSpace).size)),
          ...);
         return result;
     }
 
-    /** \returns \f$ \sum_k H_k x_k + c \f$, a difference of the output \a out, in \a T */
+    /** \returns \f$ \sum_k H_k x_k + c \f$, a difference of the output \a outSpace, in \a T */
     template <typename T, typename In, typename Out, typename X>
     [[nodiscard]] auto
-    constantPart(In const & in, Out const & out, X const & x) const
+    constantPart(In const & inSpace, Out const & outSpace, X const & x) const
     {
         using Difference = typename Moments<DifferenceSpace<Out>, T>::VectorType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Difference delta = Difference::Zero(n);
         std::apply(
             [&](auto const &... constants) {
-                (addConstant<T>(in, out, x, delta, constants), ...);
+                (addConstant<T>(inSpace, outSpace, x, delta, constants), ...);
             },
             m_constants
         );
-        addOffset<T>(out, delta, m_offset);
+        addOffset<T>(outSpace, delta, m_offset);
         return delta;
     }
 
-    /** Adds \f$ H x \f$ of the constant item \a constant to \a delta, a difference of the output \a out */
+    /** Adds \f$ H x \f$ of the constant item \a constant to \a delta, a difference of the output \a outSpace */
     template <typename T, typename In, typename Out, typename X, typename Delta, typename Constant>
     static void
-    addConstant(In const & in, Out const & out, X const & x, Delta & delta, Constant const & constant)
+    addConstant(In const & inSpace, Out const & outSpace, X const & x, Delta & delta, Constant const & constant)
     {
         using Name = ConstantName<Constant>;
         using H = typename OnPathParts<Constant>::Value;
@@ -520,8 +532,8 @@ private:
             "the matrix of on<Name>(H) in affineIn() has a row per difference of the output and a column per "
             "difference of the input it names"
         );
-        [[maybe_unused]] Eigen::Index const n = differenceDimension(out);
-        BlockRows const rows = blockRows<Name>(in);
+        [[maybe_unused]] Eigen::Index const n = differenceDimension(outSpace);
+        BlockRows const rows = blockRows<Name>(inSpace);
         EMRYS_FILTER_ASSERT(
             constant.value.rows() == n && constant.value.cols() == rows.size
             && "the matrix of on<Name>(H) has a row per difference of the output and a column per one of its input"
@@ -529,12 +541,12 @@ private:
         delta.noalias() += constant.value.template cast<T>() * x.middleRows(rows.start, rows.size);
     }
 
-    /** \returns the Jacobian over the input \a in: the function's \a jacobian, over \a inner, in its
+    /** \returns the Jacobian over the input \a inSpace: the function's \a jacobian, over \a inner, in its
      * blocks' columns, and each constant item's matrix in its input's
      */
     template <typename In, typename Out, typename J>
     [[nodiscard]] auto
-    jacobianOf(In const & in, InnerIn const & inner, Out const & out, J const & jacobian) const
+    jacobianOf(In const & inSpace, InnerIn const & inner, Out const & outSpace, J const & jacobian) const
     {
         using Scalar = typename J::Scalar;
         using Matrix = MatrixOf<
@@ -543,21 +555,21 @@ private:
             valueDimensionAtCompileTime<DifferenceSpace<In>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-        Matrix result = constantJacobian<Scalar>(in, out);
+        Matrix result = constantJacobian<Scalar>(inSpace, outSpace);
         [&]<typename... Names>(std::tuple<Names...> *) {
-            ((result.middleCols(differenceBlockRows<Names>(in).start, differenceBlockRows<Names>(in).size) =
+            ((result.middleCols(differenceBlockRows<Names>(inSpace).start, differenceBlockRows<Names>(inSpace).size) =
                   jacobian.middleCols(differenceBlockRows<Names>(inner).start, differenceBlockRows<Names>(inner).size)),
              ...);
         }(static_cast<CompositeBlocks<InnerIn> *>(nullptr));
         return result;
     }
 
-    /** \returns the Jacobian over the input \a in of the constant part alone, in \a Scalar: each
+    /** \returns the Jacobian over the input \a inSpace of the constant part alone, in \a Scalar: each
      * constant item's matrix in its input's columns, zero elsewhere
      */
     template <typename Scalar, typename In, typename Out>
     [[nodiscard]] auto
-    constantJacobian(In const & in, Out const & out) const
+    constantJacobian(In const & inSpace, Out const & outSpace) const
     {
         using Matrix = MatrixOf<
             Scalar,
@@ -565,12 +577,12 @@ private:
             valueDimensionAtCompileTime<DifferenceSpace<In>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-        Matrix result = Matrix::Zero(differenceDimension(out), differenceDimension(in));
+        Matrix result = Matrix::Zero(differenceDimension(outSpace), differenceDimension(inSpace));
         std::apply(
             [&](auto const &... constants) {
                 ((result.middleCols(
-                      differenceBlockRows<ConstantName<std::remove_cvref_t<decltype(constants)>>>(in).start,
-                      differenceBlockRows<ConstantName<std::remove_cvref_t<decltype(constants)>>>(in).size
+                      differenceBlockRows<ConstantName<std::remove_cvref_t<decltype(constants)>>>(inSpace).start,
+                      differenceBlockRows<ConstantName<std::remove_cvref_t<decltype(constants)>>>(inSpace).size
                   ) = constants.value.template cast<Scalar>()),
                  ...);
             },

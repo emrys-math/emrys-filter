@@ -1325,7 +1325,7 @@ differenceBlockByPaths(RowSpace const & rowSpace, ColumnSpace const & columnSpac
  * \returns the block named by the path \a Path (a tag or a TagPath) of \a x, an Eigen vector of
  * values in \a space, or a matrix whose columns are such values: Eigen's block of its rows, with as
  * many rows at compile time as the block's type fixes, so that it indexes as a hand-written segment
- * does, and writable where \a x is (<tt>block<Position>(out, y) = ...</tt>). The rows of \a x are
+ * does, and writable where \a x is (<tt>block<Position>(outSpace, y) = ...</tt>). The rows of \a x are
  * checked against \a space, at compile time where both are fixed: which space a vector is in is
  * never inferred from its size (decisions.md [tag-addressing]). The path must not continue inside a
  * Repeated block, whose repetitions block(space, x, element) reaches one at a time; a temporary
@@ -1440,7 +1440,7 @@ diffBlock(M && m)
 
 /** \ingroup Spaces
  * \returns a zero Eigen vector of \a Scalar with the value dimension of \a space: the vector a
- * function fills block by block, <tt>auto y = zeros<T>(out); block<Position>(out, y) = ...;</tt>,
+ * function fills block by block, <tt>auto y = zeros<T>(outSpace); block<Position>(outSpace, y) = ...;</tt>,
  * with \c T the scalar the function is called in (decisions.md [function-scalars]), so that a
  * function differentiated automatically builds its result in dual numbers. It is zero rather than
  * uninitialized, so that a coordinate the function leaves unwritten reads as zero and no compiler

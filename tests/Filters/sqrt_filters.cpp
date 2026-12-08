@@ -634,9 +634,9 @@ auto
 doubling()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double) {
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Level>(out, y) = T(2) * Emrys::block<Level>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Level>(outSpace, y) = T(2) * Emrys::block<Level>(inSpace, x);
             return y;
         },
         Emrys::reads(path<Level>),

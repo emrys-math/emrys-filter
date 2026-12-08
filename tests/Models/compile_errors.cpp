@@ -114,8 +114,8 @@ auto const readPosition = []<typename T>(auto const & x) {
     return Eigen::Matrix<T, 2, 1>{x};
 };
 
-auto const sum = []<typename T>(auto const & in, auto const & x) {
-    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x) + Emrys::block<Offset>(in, x)};
+auto const sum = []<typename T>(auto const & inSpace, auto const & x) {
+    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x) + Emrys::block<Offset>(inSpace, x)};
 };
 
 [[maybe_unused]] Emrys::GaussianParams<Position>
@@ -150,8 +150,8 @@ makeWholeFix()
 makeFixOfOne()
 {
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Fixes>[1]),
         Emrys::additiveNoise(makeNoise())
@@ -162,8 +162,8 @@ makeFixOfOne()
 makeStepOfOne()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const &, auto const & x, auto) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, auto) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Fixes>[1]),
         Emrys::writes(Emrys::path<Offset>)
@@ -184,22 +184,22 @@ makeStepFromFixes(auto const & item)
 }
 
 // A measurement model's function: the position of its input, and the position plus the offset it reads from the call.
-auto const positionOf = []<typename T>(auto const & in, auto const &, auto const & x) {
-    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+auto const positionOf = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
 };
 
-auto const offsetPosition = []<typename T>(auto const & in, auto const &, auto const & x) {
-    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x) + Emrys::block<Offset>(in, x)};
+auto const offsetPosition = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x) + Emrys::block<Offset>(inSpace, x)};
 };
 
-// A likelihood of the position alone, g(in, x, z).
-auto const laplace = [](auto const & in, auto const & x, auto const & z) {
-    return -(z - Emrys::block<Position>(in, x)).norm();
+// A likelihood of the position alone, g(inSpace, x, z).
+auto const laplace = [](auto const & inSpace, auto const & x, auto const & z) {
+    return -(z - Emrys::block<Position>(inSpace, x)).norm();
 };
 
-// A draw of the position itself, g(in, x, rng).
-[[maybe_unused]] auto const drawPosition = [](auto const & in, auto const & x, auto &) {
-    return Emrys::block<Position>(in, x).eval();
+// A draw of the position itself, g(inSpace, x, rng).
+[[maybe_unused]] auto const drawPosition = [](auto const & inSpace, auto const & x, auto &) {
+    return Emrys::block<Position>(inSpace, x).eval();
 };
 
 [[maybe_unused]] auto
@@ -499,8 +499,8 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
     Emrys::blockwise(
         Emrys::Constant<Position>{},
         Emrys::processModel(
-            []<typename T>(auto const & in, auto const &, auto const & x, auto) {
-                return Eigen::Matrix<T, 2, 1>{Emrys::block<Velocity>(in, x)};
+            []<typename T>(auto const & inSpace, auto const &, auto const & x, auto) {
+                return Eigen::Matrix<T, 2, 1>{Emrys::block<Velocity>(inSpace, x)};
             },
             Emrys::reads(Emrys::path<Velocity>),
             Emrys::writes(Emrys::path<Velocity>),
@@ -622,8 +622,8 @@ updatedBy(Model const & model)
     Emrys::blockwise(
         Emrys::Constant<Velocity>{},
         Emrys::processModel(
-            []<typename T>(auto const & in, auto const &, auto const & x, auto) {
-                return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+            []<typename T>(auto const & inSpace, auto const &, auto const & x, auto) {
+                return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
             },
             Emrys::reads(Emrys::path<Position>),
             Emrys::writes(Emrys::path<Position>),
@@ -699,8 +699,8 @@ updatedBy(Model const & model)
 #if defined(POINT_JACOBIAN_NOT_READ)  // static_assert: PointOutput.h: jacobian<Name>(y) names a block of the
 [[maybe_unused]] auto const pointUpdate = updatedBy(
     Emrys::measurementModel(
-        Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & y) {
-            Emrys::value(y) = Emrys::block<Position>(in, x);
+        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            Emrys::value(y) = Emrys::block<Position>(inSpace, x);
             Emrys::jacobian<Velocity>(y).setZero();
         }),
         Emrys::reads(Emrys::path<Position>),
@@ -712,8 +712,8 @@ updatedBy(Model const & model)
 #if defined(POINT_WANTS_NOT_READ)  // static_assert: PointOutput.h: wantsJacobian<Name>(y) names a block of the
 [[maybe_unused]] auto const pointUpdate = updatedBy(
     Emrys::measurementModel(
-        Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & y) {
-            Emrys::value(y) = Emrys::block<Position>(in, x);
+        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            Emrys::value(y) = Emrys::block<Position>(inSpace, x);
             [[maybe_unused]] bool const wanted = Emrys::wantsJacobian<Velocity>(y);
         }),
         Emrys::reads(Emrys::path<Position>),
@@ -730,8 +730,8 @@ updatedBy(Model const & model)
 #if defined(POINT_WITHOUT_OUTPUT_SPACE)  // static_assert: PointOutput.h: whose space the model names before the call
 [[maybe_unused]] auto const transformed = Emrys::transform(
     methods::linearized(),
-    Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & y) {
-        Emrys::value(y) = Emrys::block<Position>(in, x);
+    Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        Emrys::value(y) = Emrys::block<Position>(inSpace, x);
     }),
     Emrys::reads(Emrys::path<Position>),
     makePosition()
@@ -759,8 +759,8 @@ updatedBy(Model const & model)
 #endif
 
 // A process model's function of the position alone, the identity.
-[[maybe_unused]] auto const holdPosition = []<typename T>(auto const & in, auto const &, auto const & x, auto) {
-    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+[[maybe_unused]] auto const holdPosition = []<typename T>(auto const & inSpace, auto const &, auto const & x, auto) {
+    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
 };
 
 #if defined(PROCESS_MODEL_WITHOUT_READS)  // static_assert: ProcessModel.h: a process model that writes blocks with
@@ -836,8 +836,8 @@ updatedBy(Model const & model)
 #if defined(EACH_RENAMED_SELECTION)  // static_assert: Placement.h: onEach<Path>(model, on<Name>(path<Tag>)) renames
 [[maybe_unused]] auto const placed = Emrys::onEach<Fixes>(
     Emrys::processModel(
-        []<typename T>(auto const & in, auto const &, auto const & x, auto) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(in, x) + Emrys::block<Offset>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, auto) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Fix>(inSpace, x) + Emrys::block<Offset>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Fix>, Emrys::on<Offset>(Emrys::path<Fixes>[1])),
         Emrys::writes(Emrys::path<Fix>)
@@ -858,7 +858,8 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(FUNCTION_IN_NO_FORM)  // static_assert: Methods.h: a model's function takes h(x), h(in, x), or h(in, out, x)
+#if defined(FUNCTION_IN_NO_FORM)  // static_assert: Methods.h: a model's function takes h(x), h(inSpace, x), or
+                                  // h(inSpace, outSpace, x)
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
     Emrys::observe(
@@ -1228,8 +1229,8 @@ squareRootPredictIterated()
     Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const &, auto const & x) {
-                return Eigen::Matrix<T, 2, 1>{Emrys::block<Offset>(in, x)};
+            []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                return Eigen::Matrix<T, 2, 1>{Emrys::block<Offset>(inSpace, x)};
             },
             Emrys::reads(Emrys::path<Offset>)
         ),
@@ -1270,8 +1271,8 @@ squareRootPredictIterated()
     Emrys::observe(
         Emrys::methods::unscented(),
         Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const &, auto const & x) {
-                auto const p = Emrys::block<Position>(in, x);
+            []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                auto const p = Emrys::block<Position>(inSpace, x);
                 return Eigen::Matrix<T, 2, 2>{p * p.transpose()};
             },
             Emrys::reads(Emrys::path<Position>)
@@ -1289,8 +1290,8 @@ squareRootPredictIterated()
     Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            [](auto const & in, auto const &, auto const & x) {
-                return Emrys::block<Position>(in, x).norm() + Emrys::block<Position>(in, x)(0);
+            [](auto const & inSpace, auto const &, auto const & x) {
+                return Emrys::block<Position>(inSpace, x).norm() + Emrys::block<Position>(inSpace, x)(0);
             },
             Emrys::reads(Emrys::path<Position>),
             Emrys::additiveNoise(
@@ -1311,8 +1312,8 @@ squareRootPredictIterated()
     Emrys::observe(
         Emrys::methods::unscented(),
         Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const &, auto const & x) {
-                return Eigen::Matrix<T, Eigen::Dynamic, 1>{Emrys::block<Position>(in, x)};
+            []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                return Eigen::Matrix<T, Eigen::Dynamic, 1>{Emrys::block<Position>(inSpace, x)};
             },
             Emrys::reads(Emrys::path<Position>)
         ),
@@ -1472,8 +1473,8 @@ squareRootRepair()
 
 // A generic function in no form whose output space comes from its result fails at the update with
 // callForm()'s message, not with one about the output space (Q10).
-#if defined(FUNCTION_IN_NO_FORM_INFERRED)  // static_assert: Methods.h: a model's function takes h(x), h(in, x), or
-                                           // h(in, out, x)
+#if defined(FUNCTION_IN_NO_FORM_INFERRED)  // static_assert: Methods.h: a model's function takes h(x), h(inSpace, x), or
+                                           // h(inSpace, outSpace, x)
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
     Emrys::observe(
@@ -1952,10 +1953,11 @@ struct OtherPosition : Emrys::Linear<2>
 pushed()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + dt * Emrys::block<Force>(in, x);
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + dt * Emrys::block<Force>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Force>),
@@ -1969,8 +1971,8 @@ template <typename Out>
 scalarOf(auto... policies)
 {
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{Emrys::block<Position>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{Emrys::block<Position>(inSpace, x).norm()};
         },
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Out>),
@@ -2012,10 +2014,11 @@ scalarOf(auto... policies)
 
 #if defined(EACH_RESIZABLE_INPUT)  // static_assert: Placement.h: onEach<Path>(model) repeats a model whose input and
 [[maybe_unused]] auto const model = Emrys::onEach<Fleet>(Emrys::processModel(
-    []<typename T>(auto const & in, auto const & out, auto const & x, double) {
-        auto y = Emrys::zeros<T>(out);
-        Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + Emrys::block<Many>(in, x).template head<2>();
-        Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x);
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+        auto y = Emrys::zeros<T>(outSpace);
+        Emrys::block<Position>(outSpace, y) =
+            Emrys::block<Position>(inSpace, x) + Emrys::block<Many>(inSpace, x).template head<2>();
+        Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x);
         return y;
     },
     Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Many>),
@@ -2158,8 +2161,8 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #if defined(COMPOSE_WHOLE_NOISE)  // static_assert: Placement.h: a part of a composition whose additiveNoise() covers
 [[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::measurementModel(
-        [](auto const & in, auto const &, auto const & x) {
-            return Emrys::block<Position>(in, x).eval();
+        [](auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::block<Position>(inSpace, x).eval();
         },
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Range>, Emrys::path<Bearing>),
@@ -2347,8 +2350,8 @@ givenBlockConsider()
     auto const position = Eigen::Vector2d::Zero().eval();
     auto const velocity = Emrys::GaussianParams<Velocity>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
     auto const velocityOf = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x) + Emrys::block<Velocity>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x) + Emrys::block<Velocity>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::additiveNoise(makeNoise())

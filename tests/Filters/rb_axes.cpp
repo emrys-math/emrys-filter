@@ -114,9 +114,9 @@ auto
 makeRange(Scalar z)
 {
     auto const range = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - Eigen::Matrix<T, 2, 1>{T(-40), T(-30)}).eval();
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - Eigen::Matrix<T, 2, 1>{T(-40), T(-30)}).eval();
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + Emrys::block<Bias>(inSpace, x)(0)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         additiveNoise(

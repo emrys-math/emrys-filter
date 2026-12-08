@@ -85,9 +85,9 @@ auto
 makeRangeModel(Noise noise)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Matrix<T, 1, 1>{
-                Eigen::numext::sqrt(T(block<Position>(in, x).squaredNorm())) + block<Bias>(in, x)(0)
+                Eigen::numext::sqrt(T(block<Position>(inSpace, x).squaredNorm())) + block<Bias>(inSpace, x)(0)
             };
         },
         reads(path<Position>, path<Bias>),
@@ -321,8 +321,8 @@ TEST(Consider, TheResetOfAUnitQuaternionLeavesTheConsideredBlock)
     GaussianParams<ud::Pose> const prior = ud::pose();
     Eigen::Vector3d const body = Eigen::Vector3d::UnitX();
     auto const model = measurementModel(
-        [body]<typename T>(auto const & in, auto const &, auto const & x) {
-            return EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{block<ud::Orientation>(in, x)}, body).eval();
+        [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{block<ud::Orientation>(inSpace, x)}, body).eval();
         },
         reads(path<ud::Orientation>),
         additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 0.001 * Eigen::Matrix3d::Identity()})

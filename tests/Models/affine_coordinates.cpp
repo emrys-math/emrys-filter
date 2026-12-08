@@ -64,9 +64,9 @@ using Bilinear = Composite<Scale, Value, Product>;
 [[nodiscard]] auto
 productModels()
 {
-    auto const f = []<typename T>(auto const & in, auto const & out, auto const & x, double) {
-        auto y = zeros<T>(out);
-        block<Product>(out, y) = block<Scale>(in, x)(0) * block<Value>(in, x);
+    auto const f = []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+        auto y = zeros<T>(outSpace);
+        block<Product>(outSpace, y) = block<Scale>(inSpace, x)(0) * block<Value>(inSpace, x);
         return y;
     };
     return std::tuple{
@@ -142,9 +142,10 @@ scaledNoiseModel()
 {
     return blockwise(
         processModel(
-            []<typename T>(auto const & in, auto const & out, auto const & x, double) {
-                auto y = zeros<T>(out);
-                block<Position>(out, y) = block<Position>(in, x) + block<Scale>(in, x)(0) * block<Noise>(in, x);
+            []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+                auto y = zeros<T>(outSpace);
+                block<Position>(outSpace, y) =
+                    block<Position>(inSpace, x) + block<Scale>(inSpace, x)(0) * block<Noise>(inSpace, x);
                 return y;
             },
             reads(path<Position>, path<Scale>, path<Noise>),
@@ -184,9 +185,10 @@ TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
 // affineIn(), bitwise.
 TEST(AffineCoordinates, ASureInputIsNotFactored)
 {
-    auto const f = []<typename T>(auto const & in, auto const & out, auto const & x, double) {
-        auto y = zeros<T>(out);
-        block<Position>(out, y) = block<Position>(in, x) + block<Scale>(in, x)(0) * block<Noise>(in, x);
+    auto const f = []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+        auto y = zeros<T>(outSpace);
+        block<Position>(outSpace, y) =
+            block<Position>(inSpace, x) + block<Scale>(inSpace, x)(0) * block<Noise>(inSpace, x);
         return y;
     };
     auto const withName = blockwise(
@@ -279,13 +281,13 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
 {
     int calls = 0;
     auto const byAutoDiff = processModel(
-        [&calls]<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+        [&calls]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
             ++calls;
-            auto y = zeros<T>(out);
-            auto const theta = block<Heading>(in, x)(0);
-            block<Planar>(out, y) = block<Planar>(in, x) + dt * turned(block<Velocity>(in, x), theta);
-            block<Velocity>(out, y) = block<Velocity>(in, x);
-            block<Heading>(out, y) = block<Heading>(in, x);
+            auto y = zeros<T>(outSpace);
+            auto const theta = block<Heading>(inSpace, x)(0);
+            block<Planar>(outSpace, y) = block<Planar>(inSpace, x) + dt * turned(block<Velocity>(inSpace, x), theta);
+            block<Velocity>(outSpace, y) = block<Velocity>(inSpace, x);
+            block<Heading>(outSpace, y) = block<Heading>(inSpace, x);
             return y;
         },
         reads(path<Planar>, path<Velocity>, path<Heading>),
@@ -293,40 +295,44 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
         affineIn(path<Planar>, path<Velocity>)
     );
     auto const byReturned = processModel(
-        Emrys::writesJacobians([&calls](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
-            ++calls;
-            Eigen::Matrix<double, 5, 1> y;
-            double const theta = block<Heading>(in, x)(0);
-            Eigen::Vector2d const v = block<Velocity>(in, x);
-            y.head<2>() = block<Planar>(in, x) + dt * turned(v, theta);
-            y.segment<2>(2) = v;
-            y(4) = theta;
-            Eigen::Matrix<double, 5, 5> j = Eigen::Matrix<double, 5, 5>::Identity();
-            j.topRows<2>() = positionJacobian(v, theta, dt);
-            static_cast<void>(out);
-            Emrys::value(output) = y;
-            if (Emrys::wantsJacobians(output))
-            {
-                Emrys::jacobian(output) = j;
+        Emrys::writesJacobians(
+            [&calls](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
+                ++calls;
+                Eigen::Matrix<double, 5, 1> y;
+                double const theta = block<Heading>(inSpace, x)(0);
+                Eigen::Vector2d const v = block<Velocity>(inSpace, x);
+                y.head<2>() = block<Planar>(inSpace, x) + dt * turned(v, theta);
+                y.segment<2>(2) = v;
+                y(4) = theta;
+                Eigen::Matrix<double, 5, 5> j = Eigen::Matrix<double, 5, 5>::Identity();
+                j.topRows<2>() = positionJacobian(v, theta, dt);
+                static_cast<void>(outSpace);
+                Emrys::value(output) = y;
+                if (Emrys::wantsJacobians(output))
+                {
+                    Emrys::jacobian(output) = j;
+                }
             }
-        }),
+        ),
         reads(path<Planar>, path<Velocity>, path<Heading>),
         writes(path<Planar>, path<Velocity>, path<Heading>),
         affineIn(path<Planar>, path<Velocity>)
     );
     auto const byParts = blockwise(
         processModel(
-            Emrys::writesJacobians([&calls](auto const & in, auto const &, auto const & x, double dt, auto & output) {
-                ++calls;
-                double const theta = block<Heading>(in, x)(0);
-                Eigen::Vector2d const v = block<Velocity>(in, x);
-                Eigen::Vector2d const y = block<Planar>(in, x) + dt * turned(v, theta);
-                Emrys::value(output) = y;
-                if (Emrys::wantsJacobians(output))
-                {
-                    Emrys::jacobian(output) = positionJacobian(v, theta, dt);
+            Emrys::writesJacobians(
+                [&calls](auto const & inSpace, auto const &, auto const & x, double dt, auto & output) {
+                    ++calls;
+                    double const theta = block<Heading>(inSpace, x)(0);
+                    Eigen::Vector2d const v = block<Velocity>(inSpace, x);
+                    Eigen::Vector2d const y = block<Planar>(inSpace, x) + dt * turned(v, theta);
+                    Emrys::value(output) = y;
+                    if (Emrys::wantsJacobians(output))
+                    {
+                        Emrys::jacobian(output) = positionJacobian(v, theta, dt);
+                    }
                 }
-            }),
+            ),
             reads(path<Planar>, path<Velocity>, path<Heading>),
             writes(path<Planar>),
             affineIn(path<Planar>, path<Velocity>)
@@ -375,16 +381,16 @@ TEST(AffineCoordinates, AnAffineNoiseInputMatchesAdditiveNoise)
 {
     double const r = 0.04;
     auto const throughFunction = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Planar>(in, x).norm() + block<RangeNoise>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Planar>(inSpace, x).norm() + block<RangeNoise>(inSpace, x)(0)};
         },
         reads(path<Planar>, path<RangeNoise>),
         writes(path<Range>),
         affineIn(path<RangeNoise>)
     );
     auto const additive = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Planar>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Planar>(inSpace, x).norm()};
         },
         reads(path<Planar>),
         writes(path<Range>),
@@ -517,10 +523,10 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
     int constantCalls = 0;
     int wholeCalls = 0;
     auto const constant = measurementModel(
-        [&]<typename T>(auto const & in, auto const &, auto const & x) {
-            static_assert(std::is_same_v<std::remove_cvref_t<decltype(in)>, Composite<Place>>);
+        [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            static_assert(std::is_same_v<std::remove_cvref_t<decltype(inSpace)>, Composite<Place>>);
             ++constantCalls;
-            return reading<T>(block<Place>(in, x));
+            return reading<T>(block<Place>(inSpace, x));
         },
         reads(path<Place>),
         affineIn(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
@@ -528,9 +534,10 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
         additiveNoise(readingNoise())
     );
     auto const whole = measurementModel(
-        [&]<typename T>(auto const & in, auto const &, auto const & x) {
+        [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             ++wholeCalls;
-            Eigen::Vector<T, 3> y = reading<T>(block<Place>(in, x)) + leanColumns().cast<T>() * block<Lean>(in, x);
+            Eigen::Vector<T, 3> y =
+                reading<T>(block<Place>(inSpace, x)) + leanColumns().cast<T>() * block<Lean>(inSpace, x);
             y.template head<2>() += seenOffset.cast<T>();
             y.template tail<1>() += levelOffset.cast<T>();
             return y;
@@ -556,11 +563,11 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
 
     // The function returns its Jacobian over the place; the model adds H in the lean's columns.
     auto const returning = measurementModel(
-        Emrys::writesJacobians([]<typename T>(auto const & in, auto const &, auto const & x, auto & output) {
-            Emrys::value(output) = reading<T>(block<Place>(in, x));
+        Emrys::writesJacobians([]<typename T>(auto const & inSpace, auto const &, auto const & x, auto & output) {
+            Emrys::value(output) = reading<T>(block<Place>(inSpace, x));
             if (Emrys::wantsJacobians(output))
             {
-                Emrys::jacobian(output) = readingJacobian<double>(block<Place>(in, x));
+                Emrys::jacobian(output) = readingJacobian<double>(block<Place>(inSpace, x));
             }
         }),
         reads(path<Place>),
@@ -574,8 +581,8 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
 // offset(c) of the whole output gives the same model as the offset by block.
 TEST(ConstantItems, AWholeOffsetIsTheOffsetByBlock)
 {
-    auto const f = []<typename T>(auto const & in, auto const &, auto const & x) {
-        return reading<T>(block<Place>(in, x));
+    auto const f = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return reading<T>(block<Place>(inSpace, x));
     };
     Eigen::Vector3d const c{seenOffset(0), seenOffset(1), levelOffset(0)};
     auto const byBlock = measurementModel(
@@ -610,11 +617,11 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
     int wholeCalls = 0;
     auto const constant = Emrys::blockwise(
         processModel(
-            [&]<typename T>(auto const & in, auto const & out, auto const & x, double) {
+            [&]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
                 ++constantCalls;
-                auto y = zeros<T>(out);
-                auto const place = block<Place>(in, x);
-                block<Place>(out, y) = place + T(0.05) * place.cwiseProduct(place);
+                auto y = zeros<T>(outSpace);
+                auto const place = block<Place>(inSpace, x);
+                block<Place>(outSpace, y) = place + T(0.05) * place.cwiseProduct(place);
                 return y;
             },
             reads(path<Place>),
@@ -627,12 +634,12 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
     );
     auto const whole = Emrys::blockwise(
         processModel(
-            [&]<typename T>(auto const & in, auto const & out, auto const & x, double) {
+            [&]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
                 ++wholeCalls;
-                auto y = zeros<T>(out);
-                auto const place = block<Place>(in, x);
-                block<Place>(out, y) =
-                    place + T(0.05) * place.cwiseProduct(place) + driftColumns.cast<T>() * block<Drift>(in, x);
+                auto y = zeros<T>(outSpace);
+                auto const place = block<Place>(inSpace, x);
+                block<Place>(outSpace, y) =
+                    place + T(0.05) * place.cwiseProduct(place) + driftColumns.cast<T>() * block<Drift>(inSpace, x);
                 return y;
             },
             reads(path<Place>, path<Drift>),
@@ -663,8 +670,8 @@ TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
     Eigen::Vector3d const c{seenOffset(0), seenOffset(1), levelOffset(0)};
     auto const constant = Emrys::transform(
         TypeParam{},
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return reading<T>(block<Place>(in, x));
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return reading<T>(block<Place>(inSpace, x));
         },
         reads(path<Place>),
         affineIn(on<Lean>(leanColumns()), offset(c)),
@@ -674,9 +681,9 @@ TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
     );
     auto const whole = Emrys::transform(
         TypeParam{},
-        [c]<typename T>(auto const & in, auto const &, auto const & x) {
+        [c]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Vector<T, 3>{
-                reading<T>(block<Place>(in, x)) + leanColumns().cast<T>() * block<Lean>(in, x) + c.cast<T>()
+                reading<T>(block<Place>(inSpace, x)) + leanColumns().cast<T>() * block<Lean>(inSpace, x) + c.cast<T>()
             };
         },
         reads(path<Place>, path<Lean>),
@@ -718,9 +725,9 @@ TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
         additiveNoise(readingNoise())
     );
     auto const function = measurementModel(
-        Emrys::writesJacobians([]<typename T>(auto const & in, auto const &, auto const & x, auto & output) {
+        Emrys::writesJacobians([]<typename T>(auto const & inSpace, auto const &, auto const & x, auto & output) {
             Eigen::Vector<T, 3> y =
-                placeColumns().cast<T>() * block<Place>(in, x) + leanColumns().cast<T>() * block<Lean>(in, x);
+                placeColumns().cast<T>() * block<Place>(inSpace, x) + leanColumns().cast<T>() * block<Lean>(inSpace, x);
             y.template head<2>() += seenOffset.cast<T>();
             y.template tail<1>() += levelOffset.cast<T>();
             Eigen::Matrix<double, 3, 4> jacobian;
@@ -837,10 +844,10 @@ auto
 productMeasurement(Asked & asked, Policies const &... policies)
 {
     return measurementModel(
-        Emrys::writesJacobians([&asked](auto const & in, auto const &, auto const & x, auto & y) {
+        Emrys::writesJacobians([&asked](auto const & inSpace, auto const &, auto const & x, auto & y) {
             ++asked.calls;
-            double const s = block<Scale>(in, x)(0);
-            double const v = block<Value>(in, x)(0);
+            double const s = block<Scale>(inSpace, x)(0);
+            double const v = block<Value>(inSpace, x)(0);
             Emrys::value(y) = Eigen::Matrix<double, 1, 1>{s * v};
             if (Emrys::wantsJacobian<Scale>(y))
             {
@@ -896,8 +903,8 @@ TEST(AffineCoordinates, AFunctionIsAskedForTheJacobiansTheMethodReads)
     // The factored update is the exact one for a model affine in the value given the scale, and agrees
     // with the same function unmarked, differentiated in the value.
     auto const unmarked = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & state) {
-            return Eigen::Matrix<T, 1, 1>{block<Scale>(in, state)(0) * block<Value>(in, state)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & state) {
+            return Eigen::Matrix<T, 1, 1>{block<Scale>(inSpace, state)(0) * block<Value>(inSpace, state)(0)};
         },
         reads(path<Scale>, path<Value>),
         affineIn(path<Value>),
@@ -925,8 +932,8 @@ TEST(AffineCoordinates, AnUpdateGivenABlockAsksForTheBlocksConditionedOn)
     Eigen::Matrix<double, 1, 1> const known{2.0};
     auto const scale = GaussianParams<Scale>{known, Eigen::Matrix<double, 1, 1>{0.3}};
     auto const unmarked = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & state) {
-            return Eigen::Matrix<T, 1, 1>{block<Scale>(in, state)(0) * block<Value>(in, state)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & state) {
+            return Eigen::Matrix<T, 1, 1>{block<Scale>(inSpace, state)(0) * block<Value>(inSpace, state)(0)};
         },
         reads(path<Scale>, path<Value>),
         outputSpace(Linear<1>{}),
@@ -988,8 +995,8 @@ TEST(AffineCoordinates, TransformAsksForTheJacobiansTheMethodReads)
     EXPECT_EQ(unfactored.scale, 0);
 
     auto const unmarked = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & state) {
-            return Eigen::Matrix<T, 1, 1>{block<Scale>(in, state)(0) * block<Value>(in, state)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & state) {
+            return Eigen::Matrix<T, 1, 1>{block<Scale>(inSpace, state)(0) * block<Value>(inSpace, state)(0)};
         },
         reads(path<Scale>, path<Value>),
         affineIn(path<Value>),
@@ -1012,10 +1019,10 @@ TEST(AffineCoordinates, ASharedJacobianIsAskedForOncePerCall)
     Eigen::Matrix<double, 1, 1> const z{1.4};
     auto const model = [](Asked & asked, auto const & affine) {
         return measurementModel(
-            Emrys::writesJacobians([&asked](auto const & in, auto const &, auto const & x, auto & y) {
+            Emrys::writesJacobians([&asked](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 ++asked.calls;
-                double const s = block<Scale>(in, x)(0);
-                double const v = block<Value>(in, x)(0);
+                double const s = block<Scale>(inSpace, x)(0);
+                double const v = block<Value>(inSpace, x)(0);
                 Emrys::value(y) = Eigen::Matrix<double, 1, 1>{s + v * v * v};
                 if (Emrys::wantsJacobian<Scale>(y))
                 {
@@ -1102,9 +1109,9 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
     auto const whole = Emrys::transform(
         methods::unscented(),
         measurementModel(
-            [h]<typename T>(auto const & in, auto const &, auto const & x) {
+            [h]<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 return Eigen::Matrix<T, 1, 1>{
-                    block<Scale>(in, x)(0) * block<Value>(in, x)(0) + h(0) * block<Tilt>(in, x)(0)
+                    block<Scale>(inSpace, x)(0) * block<Value>(inSpace, x)(0) + h(0) * block<Tilt>(inSpace, x)(0)
                 };
             },
             reads(path<Scale>, path<Value>, path<Tilt>),
@@ -1130,10 +1137,10 @@ TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)
     Asked asked;
     auto const model = blockwise(
         processModel(
-            Emrys::writesJacobians([&asked](auto const & in, auto const &, auto const & x, double, auto & y) {
+            Emrys::writesJacobians([&asked](auto const & inSpace, auto const &, auto const & x, double, auto & y) {
                 ++asked.calls;
-                double const s = block<Scale>(in, x)(0);
-                double const v = block<Value>(in, x)(0);
+                double const s = block<Scale>(inSpace, x)(0);
+                double const v = block<Value>(inSpace, x)(0);
                 Emrys::value(y) = Eigen::Matrix<double, 1, 1>{s * v};
                 if (Emrys::wantsJacobian<Scale>(y))
                 {

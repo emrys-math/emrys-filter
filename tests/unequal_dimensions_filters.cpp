@@ -87,8 +87,8 @@ TEST(UnequalDimensions, KalmanFilterPredictsAndUpdatesAnAttitude)
     Eigen::Vector3d const observed = rotate(multiply(turned, exponential(Eigen::Vector3d{0.0, 0.05, 0.05})), forward);
     Eigen::Matrix3d const noise = 0.001 * Eigen::Matrix3d::Identity();
     auto const directionModel = Emrys::measurementModel(
-        [&]<typename T>(auto const & in, auto const &, auto const & x) {
-            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(in, x)}, forward).eval();
+        [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(inSpace, x)}, forward).eval();
         },
         Emrys::reads(Emrys::path<Orientation>),
         Emrys::additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), noise})
@@ -165,8 +165,8 @@ TEST(UnequalDimensions, KalmanSmootherStepsInTheTangentSpace)
     auto const direction = [&](Eigen::Vector3d const & body) {
         Eigen::Vector3d const observed = rotate(truth, body);
         auto const model = Emrys::measurementModel(
-            [body]<typename T>(auto const & in, auto const &, auto const & x) {
-                return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(in, x)}, body).eval();
+            [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(inSpace, x)}, body).eval();
             },
             Emrys::reads(Emrys::path<Orientation>),
             Emrys::additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), noise})
@@ -257,8 +257,8 @@ directionFix(int k, Noise noise)
     Quaternion<double> const truth = multiply(turned, exponential(Eigen::Vector3d{0.1, -0.05, 0.08} * (0.5 * k)));
     Eigen::Vector3d const body = k % 2 == 0 ? Eigen::Vector3d{Eigen::Vector3d::UnitX()} : Eigen::Vector3d::UnitZ();
     auto const model = Emrys::measurementModel(
-        [body]<typename T>(auto const & in, auto const &, auto const & x) {
-            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(in, x)}, body).eval();
+        [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Orientation>(inSpace, x)}, body).eval();
         },
         Emrys::reads(Emrys::path<Orientation>),
         Emrys::additiveNoise(std::move(noise))

@@ -76,10 +76,10 @@ main()
     // 0.5 m^2 a second on each axis.
     auto const velocity = Emrys::DifferenceVector<Position>{3.0, 1.0};
     auto const motion = Emrys::processModel(
-        [velocity]<typename T>(auto const & in, auto const & out, auto const & x, double step) {
-            auto y = Emrys::zeros<T>(out);
+        [velocity]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double step) {
+            auto y = Emrys::zeros<T>(outSpace);
             Emrys::DifferenceVector<Position, T> const travel = T(step) * velocity.cast<T>();
-            Emrys::block<Position>(out, y) = Emrys::plus<Position>(Emrys::block<Position>(in, x), travel);
+            Emrys::block<Position>(outSpace, y) = Emrys::plus<Position>(Emrys::block<Position>(inSpace, x), travel);
             return y;
         },
         Emrys::reads(Emrys::path<Position>),
@@ -93,9 +93,9 @@ main()
     int lookups = 0;
     double const elevationVariance = 1.0;
     auto const elevation = Emrys::measurementModel(
-        Emrys::batched([&terrain, &lookups](auto const & in, auto const &, auto const & X, auto & Y) {
+        Emrys::batched([&terrain, &lookups](auto const & inSpace, auto const &, auto const & X, auto & Y) {
             ++lookups;
-            auto const position = Emrys::block<Position>(in, X);
+            auto const position = Emrys::block<Position>(inSpace, X);
             for (Eigen::Index j = 0; j < X.cols(); ++j)
             {
                 Emrys::values(Y)(0, j) = terrain.height(position.col(j));

@@ -49,9 +49,9 @@ auto
 shiftedRange()
 {
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto y = Emrys::zeros<T>(out);
-            y(0) = Eigen::numext::sqrt(T(block<Position>(in, x).squaredNorm())) + block<Velocity>(in, x)(0);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            y(0) = Eigen::numext::sqrt(T(block<Position>(inSpace, x).squaredNorm())) + block<Velocity>(inSpace, x)(0);
             return y;
         },
         reads(path<Position>, path<Velocity>),
@@ -64,12 +64,12 @@ auto
 batchedShiftedRange()
 {
     return Emrys::measurementModel(
-        Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
+        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             ++rangeCalls;
             rangeColumns += int(x.cols());
-            auto const p = block<Position>(in, x);
-            auto const v = block<Velocity>(in, x);
+            auto const p = block<Position>(inSpace, x);
+            auto const v = block<Velocity>(inSpace, x);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm())) + v(0, j);

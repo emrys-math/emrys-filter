@@ -100,12 +100,12 @@ auto
 accelerometerDriven(double density)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
-            Emrys::block<Position>(out, y) =
-                Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x) + T(dt * dt / 2) * a;
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(inSpace, x);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x) + T(dt * dt / 2) * a;
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
@@ -119,10 +119,10 @@ auto
 velocityDriven(double density)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<Velocity>, Emrys::path<SpecificForce>),

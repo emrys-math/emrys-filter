@@ -142,8 +142,8 @@ template <typename Method = methods::Linearized>
 auto
 makeFix(Eigen::Vector2d const & z, Method const & method = {})
 {
-    auto const position = [](auto const & in, auto const &, auto const & x) {
-        return Emrys::block<Position>(in, x);
+    auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+        return Emrys::block<Position>(inSpace, x);
     };
     return observe(
         method,
@@ -2357,8 +2357,8 @@ struct ThreeModes
     static auto
     fix(int k)
     {
-        auto const position = [](auto const & in, auto const &, auto const & x) {
-            return Emrys::block<Position>(in, x);
+        auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::block<Position>(inSpace, x);
         };
         return observe(
             methods::linearized(),

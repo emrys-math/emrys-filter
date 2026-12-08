@@ -39,11 +39,11 @@ using State = Emrys::Composite<Heading, Bias>;
 gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's white noise, rad^2/s
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(in, x), Emrys::block<Bias>(in, x));
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x));
             Emrys::DifferenceVector<Heading, T> const turn = rate * dt;
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Heading>(out, y) = Emrys::plus<Heading>(Emrys::block<Heading>(in, x), turn);
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
             return y;
         },
         Emrys::reads(Emrys::path<Heading>, Emrys::path<Bias>, Emrys::path<Gyro>),
@@ -57,10 +57,10 @@ gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's whi
 unbiasedIntegration(double noiseDensity)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            Emrys::DifferenceVector<Heading, T> const turn = Emrys::block<Gyro>(in, x) * dt;
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Heading>(out, y) = Emrys::plus<Heading>(Emrys::block<Heading>(in, x), turn);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            Emrys::DifferenceVector<Heading, T> const turn = Emrys::block<Gyro>(inSpace, x) * dt;
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
             return y;
         },
         Emrys::reads(Emrys::path<Heading>, Emrys::path<Gyro>),
@@ -77,8 +77,8 @@ compassModel()
 {
     double const fixVariance = 0.0025;
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Emrys::ValueVector<Heading, T>{Emrys::block<Heading>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::ValueVector<Heading, T>{Emrys::block<Heading>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Heading>),
         Emrys::writes(Emrys::path<Heading>),

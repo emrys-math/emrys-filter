@@ -131,11 +131,11 @@ taggedPrior()
 }
 
 // The range and the bearing from the vehicle to the landmark read under the name Landmark.
-auto const sighting = []<typename T>(auto const & in, auto const & x) {
-    Eigen::Vector<T, 2> const d = block<Landmark>(in, x) - block<Position>(in, x);
+auto const sighting = []<typename T>(auto const & inSpace, auto const & x) {
+    Eigen::Vector<T, 2> const d = block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
     return Eigen::Vector<T, 2>{
         T(Eigen::numext::sqrt(T(d.squaredNorm()))),
-        T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(in, x)(0))
+        T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))
     };
 };
 
@@ -262,16 +262,16 @@ TEST(SelectedReads, OneRepetitionIsItsTaggedBlock)
 TEST(SelectedReads, OneRepetitionSpreadsOverWhatItReads)
 {
     int calls = 0;
-    auto const counted = [&calls]<typename T>(auto const & in, auto const & x) {
+    auto const counted = [&calls]<typename T>(auto const & inSpace, auto const & x) {
         ++calls;
-        return sighting.template operator()<T>(in, x);
+        return sighting.template operator()<T>(inSpace, x);
     };
-    auto const countedWhole = [&calls]<typename T>(auto const & in, auto const & x) {
+    auto const countedWhole = [&calls]<typename T>(auto const & inSpace, auto const & x) {
         ++calls;
-        Eigen::Vector<T, 2> const d = block<Landmarks>(in, x, 1) - block<Position>(in, x);
+        Eigen::Vector<T, 2> const d = block<Landmarks>(inSpace, x, 1) - block<Position>(inSpace, x);
         return Eigen::Vector<T, 2>{
             T(Eigen::numext::sqrt(T(d.squaredNorm()))),
-            T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(in, x)(0))
+            T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))
         };
     };
     auto const selected = measurementModel(
@@ -366,12 +366,12 @@ TEST(SelectedReads, ANameBoundsTheCount)
 // sighting's offset is affine in the landmark given the vehicle.
 TEST(SelectedReads, AffineInFactorsASelectionOut)
 {
-    auto const offset = []<typename T>(auto const & in, auto const & x) {
-        T const heading = block<Heading>(in, x)(0);
+    auto const offset = []<typename T>(auto const & inSpace, auto const & x) {
+        T const heading = block<Heading>(inSpace, x)(0);
         Eigen::Matrix<T, 2, 2> rotation;
         rotation << Eigen::numext::cos(heading), Eigen::numext::sin(heading), -Eigen::numext::sin(heading),
             Eigen::numext::cos(heading);
-        return Eigen::Vector<T, 2>{rotation * (block<Landmark>(in, x) - block<Position>(in, x))};
+        return Eigen::Vector<T, 2>{rotation * (block<Landmark>(inSpace, x) - block<Position>(inSpace, x))};
     };
     Eigen::Matrix2d const noise = 0.01 * Eigen::Matrix2d::Identity();
     Eigen::Vector2d const observed{-2.0, 7.5};

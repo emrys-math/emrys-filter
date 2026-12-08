@@ -110,8 +110,8 @@ template <typename Method, typename Noise>
 auto
 makeFix(Eigen::Vector2d const & z, Method const & method, Noise noise)
 {
-    auto const position = [](auto const & in, auto const &, auto const & x) {
-        return Emrys::block<Position>(in, x);
+    auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+        return Emrys::block<Position>(inSpace, x);
     };
     return observe(
         method,
@@ -133,8 +133,8 @@ auto
 makeRange(double z, Method const & method)
 {
     auto const range = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(Emrys::block<Position>(in, x).squaredNorm()))};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(Emrys::block<Position>(inSpace, x).squaredNorm()))};
         },
         Emrys::reads(Emrys::path<Position>),
         additiveNoise(GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.04}})

@@ -1558,16 +1558,16 @@ predictRootWithNoise(
                         NMax,
                         sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
                     Stacked stacked(n, problem.inputDifferenceSize() + n);
-                    problem.forEachUncertain([&]<std::size_t I>(auto const & in) {
-                        Eigen::Index const d = in.differenceDimension();
+                    problem.forEachUncertain([&]<std::size_t I>(auto const & inSpace) {
+                        Eigen::Index const d = inSpace.differenceDimension();
                         Eigen::Index const offset = problem.differenceOffset(I);
-                        using In = std::remove_cvref_t<decltype(in)>;
+                        using In = std::remove_cvref_t<decltype(inSpace)>;
                         auto const block =
                             middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
                         if constexpr (I == 0)
                         {
                             stacked.middleCols(offset, d).noalias() =
-                                multiply(block, asTriangular<Eigen::Lower>(in.root()));
+                                multiply(block, asTriangular<Eigen::Lower>(inSpace.root()));
                         }
                         else
                         {
@@ -1578,7 +1578,7 @@ predictRootWithNoise(
                                 In::MaxDifferenceDimensionAtCompileTime,
                                 In::MaxDifferenceDimensionAtCompileTime>;
                             stacked.middleCols(offset, d).noalias() =
-                                multiply(block, defaultRoot(symmetricFromLower<Cov>(covarianceLowerOf(in))));
+                                multiply(block, defaultRoot(symmetricFromLower<Cov>(covarianceLowerOf(inSpace))));
                         }
                     });
                     stacked.rightCols(n) = noiseRoot;
@@ -1926,24 +1926,24 @@ predictRootInfoWithNoise(
                     auto const problem = Problem{f, space, point, inputs...};
                     auto const linearized = linearizeAt(method, problem);
                     MatrixType const transition = linearized.jacobian.middleCols(problem.differenceOffset(0), n);
-                    problem.forEachUncertain([&]<std::size_t I>(auto const & in) {
+                    problem.forEachUncertain([&]<std::size_t I>(auto const & inSpace) {
                         if constexpr (I != 0)
                         {
-                            using In = std::remove_cvref_t<decltype(in)>;
+                            using In = std::remove_cvref_t<decltype(inSpace)>;
                             using Cov = MatrixOf<
                                 Scalar,
                                 In::DifferenceDimensionAtCompileTime,
                                 In::DifferenceDimensionAtCompileTime,
                                 In::MaxDifferenceDimensionAtCompileTime,
                                 In::MaxDifferenceDimensionAtCompileTime>;
-                            Eigen::Index const d = in.differenceDimension();
+                            Eigen::Index const d = inSpace.differenceDimension();
                             auto const block = middleColsOf<In::DifferenceDimensionAtCompileTime>(
                                 linearized.jacobian,
                                 problem.differenceOffset(I),
                                 d
                             );
                             total.noalias() += multiply(
-                                multiply(block, symmetricFromLower<Cov>(covarianceLowerOf(in))),
+                                multiply(block, symmetricFromLower<Cov>(covarianceLowerOf(inSpace))),
                                 block.transpose()
                             );
                         }

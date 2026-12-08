@@ -81,8 +81,8 @@ auto
 makeBiasedSensor()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{block<Position>(in, x)(0) + block<Bias>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{block<Position>(inSpace, x)(0) + block<Bias>(inSpace, x)(0)};
         },
         reads(path<Position>, path<Bias>),
         additiveNoise(readingNoise)
@@ -93,8 +93,8 @@ auto
 makeUnbiasedSensor()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{block<Position>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{block<Position>(inSpace, x)};
         },
         reads(path<Position>),
         additiveNoise(readingNoise)

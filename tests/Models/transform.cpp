@@ -110,10 +110,11 @@ Eigen::Matrix4d const F{{1.0, 0.0, 0.5, 0.0}, {0.0, 1.0, 0.0, 0.5}, {0.0, 0.0, 1
 
 Eigen::Matrix<double, 4, 2> const G{{0.125, 0.0}, {0.0, 0.125}, {0.5, 0.0}, {0.0, 0.5}};
 
-// The step reads the state, the noise, and the control by tag, f(in, x).
-auto const process = []<typename T>(auto const & in, auto const & x) {
+// The step reads the state, the noise, and the control by tag, f(inSpace, x).
+auto const process = []<typename T>(auto const & inSpace, auto const & x) {
     return Eigen::Matrix<T, 4, 1>{
-        F * Emrys::block<State>(in, x) + G * Emrys::block<ProcessNoise>(in, x) + Emrys::block<Control>(in, x)
+        F * Emrys::block<State>(inSpace, x) + G * Emrys::block<ProcessNoise>(inSpace, x)
+        + Emrys::block<Control>(inSpace, x)
     };
 };
 
@@ -294,12 +295,12 @@ TEST(Transform, AutoDiffMatchesAReturnedJacobian)
 {
     // Range and bearing to the state's position from an uncertain sensor position, which is not kept.
     // The test calls it too, so it deduces its scalar rather than taking it as a template parameter.
-    auto const rangeBearing = [](auto const & in, auto const & x) {
+    auto const rangeBearing = [](auto const & inSpace, auto const & x) {
         using T = ScalarOf<decltype(x)>;
         using std::atan2;
         using std::sqrt;
         Eigen::Matrix<T, 2, 1> const d =
-            Emrys::block<State>(in, x).template head<2>() - Emrys::block<SensorPosition>(in, x);
+            Emrys::block<State>(inSpace, x).template head<2>() - Emrys::block<SensorPosition>(inSpace, x);
         return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), atan2(d(1), d(0))};
     };
     auto const jacobian = [](Eigen::Vector4d const & x, Eigen::Vector2d const & sensor) {
@@ -317,13 +318,13 @@ TEST(Transform, AutoDiffMatchesAReturnedJacobian)
         0.04 * Eigen::Matrix2d::Identity()
     };
     auto const withJacobian =
-        Emrys::writesJacobians([&](auto const & in, Eigen::Matrix<double, 6, 1> const & joint, auto & output) {
-            Eigen::Vector4d const state = Emrys::block<State>(in, joint);
-            Eigen::Vector2d const position = Emrys::block<SensorPosition>(in, joint);
+        Emrys::writesJacobians([&](auto const & inSpace, Eigen::Matrix<double, 6, 1> const & joint, auto & output) {
+            Eigen::Vector4d const state = Emrys::block<State>(inSpace, joint);
+            Eigen::Vector2d const position = Emrys::block<SensorPosition>(inSpace, joint);
             auto const [jx, js] = jacobian(state, position);
             Eigen::Matrix<double, 2, 6> whole;
             whole << jx, js;
-            Emrys::value(output) = rangeBearing(in, joint);
+            Emrys::value(output) = rangeBearing(inSpace, joint);
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = whole;
@@ -458,8 +459,8 @@ TEST(Transform, CrossWithAnyArgument)
 
     auto const a = GaussianParams<A>{A{}, Eigen::Vector2d::Zero(), noiseCov()};
     auto const b = GaussianParams<B>{B{}, Eigen::Vector2d{1.0, 2.0}, 3.0 * Eigen::Matrix2d::Identity()};
-    auto const sum = []<typename T>(auto const & in, auto const & x) {
-        return Eigen::Matrix<T, 2, 1>{Emrys::block<A>(in, x) + Emrys::block<B>(in, x)};
+    auto const sum = []<typename T>(auto const & inSpace, auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Emrys::block<A>(inSpace, x) + Emrys::block<B>(inSpace, x)};
     };
     auto const predicted =
         Emrys::transform(Emrys::methods::linearized(), sum, reads(path<A>, path<B>), a, withCross(b));
@@ -514,8 +515,8 @@ TEST(Transform, MeasurementModelPredictsAsATransform)
     auto const z = Eigen::Vector2d{1.4, -1.5};
     auto const whole = Emrys::measurementModel(fix, additiveNoise(makeFixNoise()));
     auto const tagged = Emrys::measurementModel(
-        [](auto const & in, auto const & state) {
-            return Emrys::block<Position>(in, state).eval();
+        [](auto const & inSpace, auto const & state) {
+            return Emrys::block<Position>(inSpace, state).eval();
         },
         reads(path<Position>),
         additiveNoise(makeFixNoise())
@@ -545,8 +546,8 @@ TEST(Transform, AffineInAndAdditiveNoiseMatchObserve)
     auto const rangeNoise =
         GaussianParams<Range>{Range{}, Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{0.09}};
     auto const range = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & state) {
-            return T{(1 + Emrys::block<ScaleNoise>(in, state)(0)) * Emrys::block<Position>(in, state).norm()};
+        []<typename T>(auto const & inSpace, auto const & state) {
+            return T{(1 + Emrys::block<ScaleNoise>(inSpace, state)(0)) * Emrys::block<Position>(inSpace, state).norm()};
         },
         reads(path<Position>, path<ScaleNoise>),
         affineIn(path<ScaleNoise>),

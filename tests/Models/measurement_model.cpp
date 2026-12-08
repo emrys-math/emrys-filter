@@ -79,20 +79,21 @@ makePrior()
 
 // The range to the origin, a scalar function of Position, returned as the input's scalar: an
 // expression of automatic-differentiation scalars would refer to the function's temporaries.
-constexpr auto range = []<typename T>(auto const & in, auto const &, auto const & x) {
-    return T{block<Position>(in, x).norm()};
+constexpr auto range = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+    return T{block<Position>(inSpace, x).norm()};
 };
 
 // The range with its Jacobian over the input, Position alone.
-auto const rangeWithJacobian = Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & output) {
-    auto const p = block<Position>(in, x);
-    Eigen::Matrix<double, 1, 2> const jacobian = p.transpose() / p.norm();
-    Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
-    if (Emrys::wantsJacobians(output))
-    {
-        Emrys::jacobian(output) = jacobian;
-    }
-});
+auto const rangeWithJacobian =
+    Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
+        auto const p = block<Position>(inSpace, x);
+        Eigen::Matrix<double, 1, 2> const jacobian = p.transpose() / p.norm();
+        Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
+        if (Emrys::wantsJacobians(output))
+        {
+            Emrys::jacobian(output) = jacobian;
+        }
+    });
 
 [[nodiscard]] GaussianParams<Linear<1>>
 rangeNoise(double variance = 0.25)
@@ -181,14 +182,14 @@ TEST(MeasurementModel, AReturnedJacobianMatchesAutoDiff)
     EXPECT_NEAR(a->branches.front().posterior.mean()(4), prior.mean()(4), 1e-15);
 }
 
-// writes() names the output's block, and the function fills it by name in zeros<T>(out).
+// writes() names the output's block, and the function fills it by name in zeros<T>(outSpace).
 TEST(MeasurementModel, WritesNamesTheOutput)
 {
     auto const prior = makePrior();
     auto const named = measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto y = Emrys::zeros<T>(out);
-            block<Range>(out, y) = Eigen::Matrix<T, 1, 1>{block<Position>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            block<Range>(outSpace, y) = Eigen::Matrix<T, 1, 1>{block<Position>(inSpace, x).norm()};
             return y;
         },
         reads(path<Position>),
@@ -210,8 +211,8 @@ TEST(MeasurementModel, InputsAreNamedByTag)
 {
     auto const prior = makePrior();
     auto const scaled = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm() + block<ScaleNoise>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm() + block<ScaleNoise>(inSpace, x)(0)};
         },
         reads(path<Position>, path<ScaleNoise>),
         affineIn(path<ScaleNoise>)
@@ -256,8 +257,8 @@ TEST(MeasurementModel, ReadsRenameABlockByItsName)
 
     using Pair = Composite<Ownship, Target>;
     auto const relative = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{(block<Position>(in, x) - block<SensorPosition>(in, x)).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{(block<Position>(inSpace, x) - block<SensorPosition>(inSpace, x)).norm()};
         },
         reads(on<SensorPosition>(path<Ownship, Position>), path<Target, Position>),
         additiveNoise(rangeNoise(0.01))
@@ -281,10 +282,10 @@ TEST(MeasurementModel, ReadsRenameABlockByItsName)
 TEST(MeasurementModel, TheInputSpaceIsTheCompositeOfTheNames)
 {
     auto const model = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            using In = std::remove_cvref_t<decltype(in)>;
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            using In = std::remove_cvref_t<decltype(inSpace)>;
             static_assert(std::is_same_v<In, Composite<Bias, Position>>);
-            return T{block<Position>(in, x).norm() + block<Bias>(in, x)(0)};
+            return T{block<Position>(inSpace, x).norm() + block<Bias>(inSpace, x)(0)};
         },
         reads(path<Bias>, path<Position>),
         additiveNoise(rangeNoise())
@@ -314,8 +315,8 @@ TEST(MeasurementModel, TheLikelihoodAtAPoint)
     // The same density written as the model's own likelihood, a function of the input, the point, and z.
     auto const own = measurementModel(
         reads(path<Position>),
-        logLikelihood([](auto const & in, auto const & x, auto const & observed) {
-            double const residual = observed(0) - block<Position>(in, x).norm();
+        logLikelihood([](auto const & inSpace, auto const & x, auto const & observed) {
+            double const residual = observed(0) - block<Position>(inSpace, x).norm();
             return -0.5 * (std::log(2 * std::numbers::pi) + std::log(0.25) + residual * residual / 0.25);
         })
     );
@@ -323,8 +324,8 @@ TEST(MeasurementModel, TheLikelihoodAtAPoint)
     EXPECT_LT((byOwn - direct).abs().maxCoeff(), 1e-12);
     // Noise through the function, affine, with no additive noise: the same density.
     auto const scaled = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm() + block<ScaleNoise>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm() + block<ScaleNoise>(inSpace, x)(0)};
         },
         reads(path<Position>, path<ScaleNoise>),
         affineIn(path<ScaleNoise>),
@@ -347,8 +348,8 @@ TEST(MeasurementModel, TheLikelihoodIsNaNWhereTheWideningIsNot)
     points.col(0) << 0.0, 0.0, 0.0, 0.0, 0.0;
     points.col(1) << 3.0, 4.0, 0.0, 0.0, 0.0;
     auto const offsetRange = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{(block<Position>(in, x) + block<Offset>(in, x)).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{(block<Position>(inSpace, x) + block<Offset>(inSpace, x)).norm()};
         },
         reads(path<Position>, path<Offset>),
         affineIn(path<Offset>),
@@ -377,8 +378,8 @@ TEST(MeasurementModel, SimulateDrawsTheMeasurement)
     EXPECT_LT(std::abs(drawn(0) - 5.0), 5.0);
     // A sure input reaches the function as given, and the sure gravity shifts the draw by itself.
     auto const shifted = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm() + block<Gravity>(in, x)(1)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm() + block<Gravity>(inSpace, x)(1)};
         },
         reads(path<Position>, path<Gravity>),
         additiveNoise(rangeNoise())

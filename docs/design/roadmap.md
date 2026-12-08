@@ -248,15 +248,15 @@ Not decided whether to build. A process model whose function returns the step ov
 
 ```cpp
 Emrys::processModel(
-    Emrys::increment([]<typename T>(auto const & in, auto const &, auto const & x, double dt) {
-        return (Emrys::less<Gyro>(Emrys::block<Gyro>(in, x), Emrys::block<Bias>(in, x)) * dt).eval();
+    Emrys::increment([]<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+        return (Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x)) * dt).eval();
     }),
     Emrys::reads(Emrys::path<Heading>, Emrys::path<Bias>, Emrys::path<Gyro>),
     Emrys::writes(Emrys::path<Heading>),
     Emrys::continuousNoise(Emrys::on<Heading>(noiseDensity)));
 ```
 
-What it needs: every written block is also read; a zero difference vector to fill, beside `zeros<T>(out)`; and a returned Jacobian of the step chained through ⊞ by the blocks' Jacobians, as [covariance-reset] does. `increment` is a placeholder name. A model whose new value is not a step from the old one keeps the present form. It breaks nothing, but is decided before the launch, since if it is built the examples use it.
+What it needs: every written block is also read; a zero difference vector to fill, beside `zeros<T>(outSpace)`; and a returned Jacobian of the step chained through ⊞ by the blocks' Jacobians, as [covariance-reset] does. `increment` is a placeholder name. A model whose new value is not a step from the old one keeps the present form. It breaks nothing, but is decided before the launch, since if it is built the examples use it.
 
 Done when: decided, and if built, the examples whose models are steps (`consider_bias.cpp`, `attitude.cpp`, `unicycle.cpp`) use it, and a test shows a step model predicts as its value form does under every method.
 

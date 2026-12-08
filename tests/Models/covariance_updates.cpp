@@ -65,8 +65,8 @@ template <typename... Form>
 auto
 makeFix(Eigen::Vector2d const & z, GaussianParams<Linear<2>> noise, Form const &... form)
 {
-    auto const position = [](auto const & in, auto const &, auto const & x) {
-        return block<Position>(in, x);
+    auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+        return block<Position>(inSpace, x);
     };
     return observe(
         methods::linearized(),
@@ -83,8 +83,8 @@ auto
 makeRange(double z, Noise noise, Form const &... form)
 {
     auto const range = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(block<Position>(in, x).squaredNorm()))};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(block<Position>(inSpace, x).squaredNorm()))};
         },
         reads(path<Position>),
         additiveNoise(std::move(noise))
@@ -118,8 +118,8 @@ auto
 makePreciseFix(Form const &... form)
 {
     auto const first = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{block<Position>(in, x)(0)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{block<Position>(inSpace, x)(0)};
         },
         reads(path<Position>),
         additiveNoise(GaussianParams<Linear<1>>{Vector1{0.0}, Vector1{preciseVariance}})
@@ -143,10 +143,10 @@ TEST(StatisticalLinearization, RecoversAnAffineFunctionAndItsNoise)
     auto const w = GaussianParams<InputNoise>{InputNoise{}, Vector1{0.0}, Vector1{0.4}};
     auto const a = Eigen::Matrix<double, 3, 2>{{1.0, 2.0}, {-0.5, 0.0}, {0.25, 3.0}};
     auto const b = Eigen::Vector3d{1.0, -2.0, 0.5};
-    auto const f = [&]<typename T>(auto const & in, auto const & joint) {
+    auto const f = [&]<typename T>(auto const & inSpace, auto const & joint) {
         return Eigen::Matrix<T, 3, 1>{
-            a.cast<T>() * Emrys::block<Input>(in, joint) + b.cast<T>() * Emrys::block<InputNoise>(in, joint)(0)
-            + Eigen::Vector3d{0.1, 0.2, 0.3}.cast<T>()
+            a.cast<T>() * Emrys::block<Input>(inSpace, joint)
+            + b.cast<T>() * Emrys::block<InputNoise>(inSpace, joint)(0) + Eigen::Vector3d{0.1, 0.2, 0.3}.cast<T>()
         };
     };
     Eigen::Matrix3d const noise = 0.4 * b * b.transpose();

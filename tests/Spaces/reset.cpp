@@ -405,8 +405,8 @@ TEST(Reset, JosephUpdateStaysPositiveSemidefinite)
     auto const forward = Eigen::Vector3d{1.0, 0.0, 0.0};
     Eigen::Vector3d const observed = rotate(multiply(turned, exponential(Eigen::Vector3d{0.0, 0.4, 0.45})), forward);
     auto const direction = Emrys::measurementModel(
-        [&]<typename T>(auto const & in, auto const &, auto const & x) {
-            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Attitude>(in, x)}, forward).eval();
+        [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Attitude>(inSpace, x)}, forward).eval();
         },
         Emrys::reads(Emrys::path<Attitude>),
         Emrys::additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 1e-10 * Eigen::Matrix3d::Identity()})

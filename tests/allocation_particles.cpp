@@ -109,11 +109,11 @@ auto
 batchedModel()
 {
     return Emrys::processModel(
-        Emrys::batched([](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+        Emrys::batched([](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-            Emrys::block<Position>(out, Emrys::values(y)) =
-                Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(out, Emrys::values(y)) = Emrys::block<Velocity>(in, x);
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
         }),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -127,8 +127,8 @@ batchedFix(Eigen::Vector2d const & z)
 {
     return observe(
         Emrys::measurementModel(
-            Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
-                Emrys::values(y) = Emrys::block<Position>(in, x);
+            Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                Emrys::values(y) = Emrys::block<Position>(inSpace, x);
             }),
             Emrys::reads(Emrys::path<Position>),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
@@ -148,8 +148,8 @@ batchedBiasedFix(Eigen::Vector2d const & z)
 {
     return observe(
         Emrys::measurementModel(
-            Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
-                Emrys::values(y) = Emrys::block<Position>(in, x) + Emrys::block<FixBias>(in, x);
+            Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                Emrys::values(y) = Emrys::block<Position>(inSpace, x) + Emrys::block<FixBias>(inSpace, x);
             }),
             Emrys::reads(Emrys::path<Position>, Emrys::path<FixBias>),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}}),
@@ -373,11 +373,12 @@ auto
 accelerometerDriven()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
-            Emrys::block<P>(out, y) = Emrys::block<P>(in, x) + T(dt) * Emrys::block<V>(in, x) + T(dt * dt / 2) * a;
-            Emrys::block<V>(out, y) = Emrys::block<V>(in, x) + T(dt) * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(inSpace, x);
+            Emrys::block<P>(outSpace, y) =
+                Emrys::block<P>(inSpace, x) + T(dt) * Emrys::block<V>(inSpace, x) + T(dt * dt / 2) * a;
+            Emrys::block<V>(outSpace, y) = Emrys::block<V>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<P>, Emrys::path<V>, Emrys::path<SpecificForce>),
@@ -405,8 +406,8 @@ makeLaplaceFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
-            Emrys::logLikelihood([](auto const & in, auto const & x, auto const & observed) {
-                return -Eigen::Vector2d{observed - Emrys::block<Position>(in, x)}.lpNorm<1>();
+            Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const & observed) {
+                return -Eigen::Vector2d{observed - Emrys::block<Position>(inSpace, x)}.lpNorm<1>();
             })
         ),
         z
@@ -420,9 +421,12 @@ makeBatchedLaplaceFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
-            Emrys::logLikelihood(Emrys::batched([](auto const & in, auto const & x, auto const & observed, auto & y) {
-                Emrys::values(y) = -(Emrys::block<Position>(in, x).colwise() - observed).cwiseAbs().colwise().sum();
-            }))
+            Emrys::logLikelihood(
+                Emrys::batched([](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
+                    Emrys::values(y) =
+                        -(Emrys::block<Position>(inSpace, x).colwise() - observed).cwiseAbs().colwise().sum();
+                })
+            )
         ),
         z
     );

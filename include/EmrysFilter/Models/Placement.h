@@ -388,15 +388,21 @@ public:
         return m_model;
     }
 
-    /** \returns the model's step of \a x, a vector in the placed input space \a in, into the placed
-     * output space \a out over \a dt
+    /** \returns the model's step of \a x, a vector in the placed input space \a inSpace, into the placed
+     * output space \a outSpace over \a dt
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] decltype(auto)
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
-        return callForm(m_model.function(), renamedInstance<InnerIn>(in), renamedInstance<InnerOut>(out), x, dt);
+        return callForm(
+            m_model.function(),
+            renamedInstance<InnerIn>(inSpace),
+            renamedInstance<InnerOut>(outSpace),
+            x,
+            dt
+        );
     }
 
     /** \returns the model's step of \a x, the value alone, the model's function asked for its value
@@ -404,10 +410,16 @@ public:
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    valueAt(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    valueAt(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
-        return callValueForm(m_model.function(), renamedInstance<InnerIn>(in), renamedInstance<InnerOut>(out), x, dt);
+        return callValueForm(
+            m_model.function(),
+            renamedInstance<InnerIn>(inSpace),
+            renamedInstance<InnerOut>(outSpace),
+            x,
+            dt
+        );
     }
 
     /** The model's function. */
@@ -427,26 +439,26 @@ public:
     }
 
     /** Writes into \a y the model's step of a batch \a x, a column per point in the placed input
-     * space \a in, into the placed output space \a out over \a dt, by one call of the model's batched
+     * space \a inSpace, into the placed output space \a outSpace over \a dt, by one call of the model's batched
      * function, which writes \a y under its own names for the same blocks
      */
     template <typename In, typename Out, typename X, typename TimeScalar, typename Y>
     void
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt, Y & y) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt, Y & y) const
         requires TakesBatches
     {
-        auto const innerIn = renamedInstance<InnerIn>(in);
-        auto const innerOut = renamedInstance<InnerOut>(out);
+        auto const innerIn = renamedInstance<InnerIn>(inSpace);
+        auto const innerOut = renamedInstance<InnerOut>(outSpace);
         auto inner = y.template renamed<InnerOut>(innerIn);
         callForm(batchBody(m_model.function()), innerIn, innerOut, x, dt, inner);
     }
 
-    /** \returns the model's process noise over \a dt, over the differences of the placed output \a out */
+    /** \returns the model's process noise over \a dt, over the differences of the placed output \a outSpace */
     template <typename Scalar, typename Out>
     [[nodiscard]] auto
-    noiseOver(Out const & out, Scalar dt) const
+    noiseOver(Out const & outSpace, Scalar dt) const
     {
-        return m_model.template noiseOver<Scalar>(renamedInstance<InnerOut>(out), dt);
+        return m_model.template noiseOver<Scalar>(renamedInstance<InnerOut>(outSpace), dt);
     }
 
     /** \returns whether the parts of the model placed, where it is a composition, select the same
@@ -815,21 +827,21 @@ public:
         return m_model;
     }
 
-    /** \returns the step of \a x, a vector in the placed input space \a in, into the placed output
-     * space \a out over \a dt: the model on each repetition
+    /** \returns the step of \a x, a vector in the placed input space \a inSpace, into the placed output
+     * space \a outSpace over \a dt: the model on each repetition
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
         using T = ScalarOf<X>;
         using InnerVector = typename Moments<InnerIn, T>::VectorType;
         constexpr bool ReturnsJacobian = returnsJacobianWith<Model, TimeScalar, TimeScalar>;
-        Eigen::Index const count = pathBlock<RepeatedTag>(in).count();
-        BlockRows const inRows = blockRows<RepeatedTag>(in);
-        BlockRows const outRows = blockRows<RepeatedTag>(out);
-        auto y = zeros<T>(out);
+        Eigen::Index const count = pathBlock<RepeatedTag>(inSpace).count();
+        BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
+        BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
+        auto y = zeros<T>(outSpace);
         auto jacobian = [&] {
             if constexpr (ReturnsJacobian)
             {
@@ -839,7 +851,7 @@ public:
                     valueDimensionAtCompileTime<DifferenceSpace<In>>,
                     maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
                     maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-                return Matrix{Matrix::Zero(differenceDimension(out), differenceDimension(in))};
+                return Matrix{Matrix::Zero(differenceDimension(outSpace), differenceDimension(inSpace))};
             }
             else
             {
@@ -852,7 +864,7 @@ public:
         {
             InnerVector xi{InnerVector::Zero(valueDimension(innerIn))};
             [&]<std::size_t... K>(std::index_sequence<K...>) {
-                (gather<K>(in, x, i, inRows, innerIn, xi), ...);
+                (gather<K>(inSpace, x, i, inRows, innerIn, xi), ...);
             }(std::make_index_sequence<P::ItemCount>{});
             auto result = vectorReturned(callForm(m_model.function(), innerIn, innerOut, xi, dt));
             auto const & value = valueOf(result);
@@ -870,7 +882,7 @@ public:
             if constexpr (ReturnsJacobian)
             {
                 [&]<std::size_t... W>(std::index_sequence<W...>) {
-                    (jacobianRows<W>(in, out, i, innerIn, innerOut, result.jacobian, jacobian), ...);
+                    (jacobianRows<W>(inSpace, outSpace, i, innerIn, innerOut, result.jacobian, jacobian), ...);
                 }(std::make_index_sequence<writeCount<Model>>{});
             }
         }
@@ -904,13 +916,13 @@ public:
     }
 
     /** Writes into \a y the step of a batch \a x, a column per point in the placed input space
-     * \a in, into the placed output space \a out over \a dt: the model's batched function called once
+     * \a inSpace, into the placed output space \a outSpace over \a dt: the model's batched function called once
      * per repetition over that repetition's columns, as the decision on batched functions has it, and
      * asked, where it writes its Jacobians, for those of the blocks \a y wants
      */
     template <typename In, typename Out, typename X, typename TimeScalar, typename Y>
     void
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt, Y & y) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt, Y & y) const
         requires TakesBatches
     {
         using T = typename X::Scalar;
@@ -928,10 +940,10 @@ public:
             X::ColsAtCompileTime,
             maxValueDimensionAtCompileTime<InnerOut>,
             X::MaxColsAtCompileTime>;
-        Eigen::Index const repetitions = pathBlock<RepeatedTag>(in).count();
+        Eigen::Index const repetitions = pathBlock<RepeatedTag>(inSpace).count();
         Eigen::Index const points = x.cols();
-        BlockRows const inRows = blockRows<RepeatedTag>(in);
-        BlockRows const outRows = blockRows<RepeatedTag>(out);
+        BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
+        BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
         auto & values = Emrys::values(y);
         values.setZero();
         InnerIn const innerIn{};
@@ -952,13 +964,13 @@ public:
             {
                 column.setZero();
                 [&]<std::size_t... K>(std::index_sequence<K...>) {
-                    (gather<K>(in, x.col(j), i, inRows, innerIn, column), ...);
+                    (gather<K>(inSpace, x.col(j), i, inRows, innerIn, column), ...);
                 }(std::make_index_sequence<P::ItemCount>{});
                 xi.col(j) = column;
             }
             if constexpr (Forwards)
             {
-                forwardRepetition(out, i, innerIn, innerOut, xi, yi, y, dt);
+                forwardRepetition(outSpace, i, innerIn, innerOut, xi, yi, y, dt);
             }
             else
             {
@@ -978,20 +990,20 @@ public:
         }
     }
 
-    /** \returns the process noise over \a dt, over the differences of the placed output \a out: the
+    /** \returns the process noise over \a dt, over the differences of the placed output \a outSpace: the
      * model's on every repetition
      */
     template <typename Scalar, typename Out>
     [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
-    noiseOver(Out const & out, Scalar dt) const
+    noiseOver(Out const & outSpace, Scalar dt) const
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
         InnerOut const innerOut{};
         auto const inner = m_model.template noiseOver<Scalar>(innerOut, dt);
-        Eigen::Index const count = pathBlock<RepeatedTag>(out).count();
-        Eigen::Index const start = differenceBlockRows<RepeatedTag>(out).start;
+        Eigen::Index const count = pathBlock<RepeatedTag>(outSpace).count();
+        Eigen::Index const start = differenceBlockRows<RepeatedTag>(outSpace).start;
         for (Eigen::Index i = 0; i < count; ++i)
         {
             [&]<std::size_t... W>(std::index_sequence<W...>) {
@@ -1012,14 +1024,14 @@ private:
 
     /** Steps repetition \a i at its batch \a xi into its values \a yi over \a dt, asking the model's
      * batched function for the Jacobians of its blocks whose blocks of the placed input \a y wants,
-     * and writes them into \a y's rows of the repetition over the placed output \a out: a block of
+     * and writes them into \a y's rows of the repetition over the placed output \a outSpace: a block of
      * the repetition into its columns of the repeated block, a repeated input into its repetition's
      * columns, and an input of the call into all of its columns.
      */
     template <typename Out, typename XI, typename YI, typename Y, typename TimeScalar>
     void
     forwardRepetition(
-        Out const & out,
+        Out const & outSpace,
         Eigen::Index i,
         InnerIn const & innerIn,
         InnerOut const & innerOut,
@@ -1058,7 +1070,7 @@ private:
         auto pj = PJ{};
         pj.resize(differenceDimension(innerOut), w * points);
         callBatchedWithJacobians(m_model.function(), innerIn, innerOut, xi, wanted, shared, yi, pj, dt);
-        Eigen::Index const firstRow = differenceBlockRows<RepeatedTag>(out).start + i * BlockDifferenceSize;
+        Eigen::Index const firstRow = differenceBlockRows<RepeatedTag>(outSpace).start + i * BlockDifferenceSize;
         // The repetition's rows, by block it writes: a fold of its own, apart from the items'.
         auto const writeRows = [&](auto && target, Eigen::Index column, Eigen::Index from, Eigen::Index size) {
             [&]<std::size_t... W>(std::index_sequence<W...>) {
@@ -1108,10 +1120,10 @@ private:
         }(std::make_index_sequence<P::ItemCount>{});
     }
 
-    /** Writes item \a K of repetition \a i's input into \a xi, from \a x over \a in. */
+    /** Writes item \a K of repetition \a i's input into \a xi, from \a x over \a inSpace. */
     template <std::size_t K, typename In, typename X, typename XI>
     static void
-    gather(In const & in, X const & x, Eigen::Index i, BlockRows const & inRows, InnerIn const & innerIn, XI & xi)
+    gather(In const & inSpace, X const & x, Eigen::Index i, BlockRows const & inRows, InnerIn const & innerIn, XI & xi)
     {
         using Item = typename P::template InnerItem<K>;
         BlockRows const rows = blockRows<typename Item::NameType>(innerIn);
@@ -1123,11 +1135,11 @@ private:
         else if constexpr (P::template kind<K>() == EachKind::repeated)
         {
             xi.segment(rows.start, rows.size) =
-                block<typename P::template NewName<K>>(in, x).segment(i * rows.size, rows.size);
+                block<typename P::template NewName<K>>(inSpace, x).segment(i * rows.size, rows.size);
         }
         else
         {
-            xi.segment(rows.start, rows.size) = block<typename P::template NewName<K>>(in, x);
+            xi.segment(rows.start, rows.size) = block<typename P::template NewName<K>>(inSpace, x);
         }
     }
 
@@ -1137,8 +1149,8 @@ private:
     template <std::size_t W, typename In, typename Out, typename J, typename Whole>
     static void
     jacobianRows(
-        In const & in,
-        Out const & out,
+        In const & inSpace,
+        Out const & outSpace,
         Eigen::Index i,
         InnerIn const & innerIn,
         InnerOut const & innerOut,
@@ -1147,7 +1159,7 @@ private:
     )
     {
         BlockRows const innerRows = differenceBlockRows<WriteNameAt<Model, W>>(innerOut);
-        Eigen::Index const row = differenceBlockRows<RepeatedTag>(out).start + i * BlockDifferenceSize
+        Eigen::Index const row = differenceBlockRows<RepeatedTag>(outSpace).start + i * BlockDifferenceSize
                                + differenceBlockRows<WritePathAt<Model, W>>(Block{}).start;
         [&]<std::size_t... K>(std::index_sequence<K...>) {
             (
@@ -1157,16 +1169,17 @@ private:
                     Eigen::Index column = 0;
                     if constexpr (P::template kind<K>() == EachKind::state)
                     {
-                        column = differenceBlockRows<RepeatedTag>(in).start + i * BlockDifferenceSize
+                        column = differenceBlockRows<RepeatedTag>(inSpace).start + i * BlockDifferenceSize
                                + differenceBlockRows<typename Item::PathType>(Block{}).start;
                     }
                     else if constexpr (P::template kind<K>() == EachKind::repeated)
                     {
-                        column = differenceBlockRows<typename P::template NewName<K>>(in).start + i * innerColumns.size;
+                        column =
+                            differenceBlockRows<typename P::template NewName<K>>(inSpace).start + i * innerColumns.size;
                     }
                     else
                     {
-                        column = differenceBlockRows<typename P::template NewName<K>>(in).start;
+                        column = differenceBlockRows<typename P::template NewName<K>>(inSpace).start;
                     }
                     jacobian.block(row, column, innerRows.size, innerColumns.size) =
                         inner.block(innerRows.start, innerColumns.start, innerRows.size, innerColumns.size);
@@ -1220,13 +1233,13 @@ public:
         : m_function{std::move(function)}
     {}
 
-    /** \returns the measurement of \a x, a vector in the placed input space \a in, in \a out */
+    /** \returns the measurement of \a x, a vector in the placed input space \a inSpace, in \a outSpace */
     template <typename In, typename Out, typename X>
     [[nodiscard]] decltype(auto)
-    operator()(In const & in, Out const & out, X const & x) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x) const
         requires MatrixExpression<X>
     {
-        return callForm(m_function, renamedInstance<InnerIn>(in), out, x);
+        return callForm(m_function, renamedInstance<InnerIn>(inSpace), outSpace, x);
     }
 
     /// whether the placed function takes a batch, as the function does (decisions.md [batched-functions])
@@ -1243,16 +1256,16 @@ public:
     }
 
     /** Writes into \a y the measurement of a batch \a x, a column per point in the placed input space
-     * \a in, in \a out, by one call of the batched function, which reads its input by its own names
+     * \a inSpace, in \a outSpace, by one call of the batched function, which reads its input by its own names
      */
     template <typename In, typename Out, typename X, typename Y>
     void
-    operator()(In const & in, Out const & out, X const & x, Y & y) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Y & y) const
         requires TakesBatches
     {
-        auto const innerIn = renamedInstance<InnerIn>(in);
+        auto const innerIn = renamedInstance<InnerIn>(inSpace);
         auto inner = y.template renamed<Out>(innerIn);
-        callForm(batchBody(m_function), innerIn, out, x, inner);
+        callForm(batchBody(m_function), innerIn, outSpace, x, inner);
     }
 
     /** \returns the rows of the function's result, where it knows them */
@@ -1290,12 +1303,12 @@ struct PlacedLikelihood
 {
     G function;  ///< the likelihood
 
-    /** \returns \f$ \log p(z \mid x) \f$ at \a x, a vector in the placed input \a in */
+    /** \returns \f$ \log p(z \mid x) \f$ at \a x, a vector in the placed input \a inSpace */
     template <typename In, typename X, typename Z>
     [[nodiscard]] auto
-    operator()(In const & in, X const & x, Z const & z) const
+    operator()(In const & inSpace, X const & x, Z const & z) const
     {
-        return function(renamedInstance<InnerIn>(in), x, z);
+        return function(renamedInstance<InnerIn>(inSpace), x, z);
     }
 };
 
@@ -1310,12 +1323,12 @@ struct PlacedSample
 {
     G function;  ///< the draw
 
-    /** \returns a draw of the observation at \a x, a vector in the placed input \a in, from \a rng */
+    /** \returns a draw of the observation at \a x, a vector in the placed input \a inSpace, from \a rng */
     template <typename In, typename X, typename R>
     [[nodiscard]] auto
-    operator()(In const & in, X const & x, R & rng) const
+    operator()(In const & inSpace, X const & x, R & rng) const
     {
-        return function(renamedInstance<InnerIn>(in), x, rng);
+        return function(renamedInstance<InnerIn>(inSpace), x, rng);
     }
 };
 
@@ -1420,34 +1433,34 @@ public:
         return m_parts;
     }
 
-    /** \returns the measurement of \a x, a vector in the whole's input space \a in, in \a out */
+    /** \returns the measurement of \a x, a vector in the whole's input space \a inSpace, in \a outSpace */
     template <typename In, typename Out, typename X>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x) const
         requires MatrixExpression<X>
     {
-        return stepParts<ScalarOf<X>>(m_parts, in, out, x);
+        return stepParts<ScalarOf<X>>(m_parts, inSpace, outSpace, x);
     }
 
     /** \returns the measurement of \a x, the value alone, each model asked for its value alone */
     template <typename In, typename Out, typename X>
     [[nodiscard]] auto
-    valueAt(In const & in, Out const & out, X const & x) const
+    valueAt(In const & inSpace, Out const & outSpace, X const & x) const
         requires MatrixExpression<X>
     {
-        return stepPartsValues(m_parts, in, out, x);
+        return stepPartsValues(m_parts, inSpace, outSpace, x);
     }
 
     /** \returns the measurement of \a x with the Jacobian of the blocks \a wanted says, one flag per
-     * block of the input \a in, each model asked for those of its own blocks alone, zero in the
+     * block of the input \a inSpace, each model asked for those of its own blocks alone, zero in the
      * columns of the others: what a method that reads some blocks' columns alone asks for
      */
     template <typename Wanted, typename In, typename Out, typename X>
     [[nodiscard]] auto
-    withWanted(Wanted const & wanted, In const & in, Out const & out, X const & x) const
+    withWanted(Wanted const & wanted, In const & inSpace, Out const & outSpace, X const & x) const
         requires MatrixExpression<X>
     {
-        return stepPartsWanted<ScalarOf<X>>(m_parts, wanted, in, out, x);
+        return stepPartsWanted<ScalarOf<X>>(m_parts, wanted, inSpace, outSpace, x);
     }
 
     /// whether the whole takes a batch: a model's function does (decisions.md [batched-functions])
@@ -1466,15 +1479,15 @@ public:
     }
 
     /** Writes into \a y the measurement of a batch \a x, a column per point in the whole's input space
-     * \a in, in \a out: each batched model called once over its columns, and each other model at each
+     * \a inSpace, in \a outSpace: each batched model called once over its columns, and each other model at each
      * column (stepPartsBatch())
      */
     template <typename In, typename Out, typename X, typename Y>
     void
-    operator()(In const & in, Out const & out, X const & x, Y & y) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Y & y) const
         requires TakesBatches
     {
-        stepPartsBatch(m_parts, in, out, x, y);
+        stepPartsBatch(m_parts, inSpace, outSpace, x, y);
     }
 
     /** \returns whether the models that read repetitions of a block of \a space under one name select
@@ -1503,13 +1516,13 @@ struct SumOfLikelihoods
 {
     std::tuple<Models...> parts;  ///< the models
 
-    /** \returns \f$ \sum_i \log p(z_i \mid x) \f$ at \a x, a vector in the whole's input \a in */
+    /** \returns \f$ \sum_i \log p(z_i \mid x) \f$ at \a x, a vector in the whole's input \a inSpace */
     template <typename In, typename X, typename Z>
     [[nodiscard]] auto
-    operator()(In const & in, X const & x, Z const & z) const
+    operator()(In const & inSpace, X const & x, Z const & z) const
     {
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return (likelihoodOf<I>(in, x, z) + ...);
+            return (likelihoodOf<I>(inSpace, x, z) + ...);
         }(std::index_sequence_for<Models...>{});
     }
 
@@ -1518,17 +1531,17 @@ private:
     /** \returns model \a I's log-likelihood at its blocks of \a x and \a z */
     template <std::size_t I, typename In, typename X, typename Z>
     [[nodiscard]] auto
-    likelihoodOf(In const & in, X const & x, Z const & z) const
+    likelihoodOf(In const & inSpace, X const & x, Z const & z) const
     {
         using Part = std::tuple_element_t<I, std::tuple<Models...>>;
         using PartOut = OutputSpaceOf<Part>;
-        auto const pin = partIn<Part>(in);
-        auto const px = partVector<Part>(in, pin, x);
-        Out const out{};
+        auto const pin = partIn<Part>(inSpace);
+        auto const px = partVector<Part>(inSpace, pin, x);
+        Out const outSpace{};
         PartOut const pout{};
         auto pz = zeros<typename Z::Scalar>(pout);
         [&]<typename... Names>(std::tuple<Names...> *) {
-            ((block<Names>(pout, pz) = block<Names>(out, z)), ...);
+            ((block<Names>(pout, pz) = block<Names>(outSpace, z)), ...);
         }(static_cast<CompositeBlocks<PartOut> *>(nullptr));
         return callWithScalar<typename X::Scalar>(
             std::get<I>(parts).template policy<PolicyKind::logLikelihood>().function,

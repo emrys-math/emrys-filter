@@ -81,14 +81,14 @@ public:
      */
     using Result = internal::WithJacobian<ValueType, JacobianType>;
 
-    /** The output of a function from \a in to \a out, written into \a result, with the Jacobian of
+    /** The output of a function from \a inSpace to \a outSpace, written into \a result, with the Jacobian of
      * block \a k wanted where \a wanted says: the value sized to the output, and the Jacobian, where
      * a block is wanted, sized to the output's differences and the input's, and zero only when some
-     * block is not wanted, whose columns the function leaves. \a in and \a result outlive this.
+     * block is not wanted, whose columns the function leaves. \a inSpace and \a result outlive this.
      */
-    PointOutput(In const & in, Out const & out, Wanted const & wanted, Result & result)
+    PointOutput(In const & inSpace, Out const & outSpace, Wanted const & wanted, Result & result)
         : m_result{result}
-        , m_in{in}
+        , m_in{inSpace}
         , m_wanted{wanted}
     {
         bool any = false;
@@ -98,14 +98,14 @@ public:
             any = any || w;
             every = every && w;
         }
-        result.value.resize(valueDimension(out));
+        result.value.resize(valueDimension(outSpace));
         if (any && every)
         {
-            result.jacobian.resize(differenceDimension(out), differenceDimension(in));
+            result.jacobian.resize(differenceDimension(outSpace), differenceDimension(inSpace));
         }
         else if (any)
         {
-            result.jacobian.setZero(differenceDimension(out), differenceDimension(in));
+            result.jacobian.setZero(differenceDimension(outSpace), differenceDimension(inSpace));
         }
     }
 
@@ -308,18 +308,18 @@ public:
         return m_function;
     }
 
-    /** \returns the function's value at \a x, a vector in the input space \a in, in the output space
-     * \a out, with its Jacobian over the input's differences; \a rest is a process model's step
+    /** \returns the function's value at \a x, a vector in the input space \a inSpace, in the output space
+     * \a outSpace, with its Jacobian over the input's differences; \a rest is a process model's step
      */
     template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, Rest &&... rest) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires MatrixExpression<X>
     {
         checkOutput<Out>();
         auto every = std::array<bool, std::tuple_size_v<internal::InputBlocks<In>>>{};
         every.fill(true);
-        return withWanted(every, in, out, x, std::forward<Rest>(rest)...);
+        return withWanted(every, inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
 
     /** \returns the function's value at \a x with the Jacobian of the blocks \a wanted says, zero in
@@ -327,26 +327,26 @@ public:
      */
     template <typename Wanted, typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    withWanted(Wanted const & wanted, In const & in, Out const & out, X const & x, Rest &&... rest) const
+    withWanted(Wanted const & wanted, In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
     {
         checkOutput<Out>();
         using Output = PointOutput<In, Out, typename X::Scalar>;
         typename Output::Result result;
-        auto output = Output{in, out, wanted, result};
-        callForm(m_function, in, out, x, std::forward<Rest>(rest)..., output);
+        auto output = Output{inSpace, outSpace, wanted, result};
+        callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
         return result;
     }
 
     /** \returns the function's value alone at \a x, with no Jacobian wanted */
     template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    valueAt(In const & in, Out const & out, X const & x, Rest &&... rest) const
+    valueAt(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
     {
         checkOutput<Out>();
         using Output = PointOutput<In, Out, typename X::Scalar>;
         typename Output::Result result;
-        auto output = Output{in, out, Output::every(false), result};
-        callForm(m_function, in, out, x, std::forward<Rest>(rest)..., output);
+        auto output = Output{inSpace, outSpace, Output::every(false), result};
+        callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
         return std::move(result.value);
     }
 
@@ -372,15 +372,22 @@ private:
  */
 template <typename F, typename Wanted, typename In, typename Out, typename X, typename... Rest>
 [[nodiscard]] auto
-callWantedForm(F const & f, Wanted const & wanted, In const & in, Out const & out, X const & x, Rest &&... rest)
+callWantedForm(
+    F const & f,
+    Wanted const & wanted,
+    In const & inSpace,
+    Out const & outSpace,
+    X const & x,
+    Rest &&... rest
+)
 {
-    if constexpr (requires { f.withWanted(wanted, in, out, x, std::forward<Rest>(rest)...); })
+    if constexpr (requires { f.withWanted(wanted, inSpace, outSpace, x, std::forward<Rest>(rest)...); })
     {
-        return f.withWanted(wanted, in, out, x, std::forward<Rest>(rest)...);
+        return f.withWanted(wanted, inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
     else
     {
-        return callForm(f, in, out, x, std::forward<Rest>(rest)...);
+        return callForm(f, inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
 }
 
@@ -390,16 +397,16 @@ callWantedForm(F const & f, Wanted const & wanted, In const & in, Out const & ou
  */
 template <typename F, typename In, typename Out, typename X, typename... Rest>
 [[nodiscard]] auto
-callValueForm(F const & f, In const & in, Out const & out, X const & x, Rest &&... rest)
+callValueForm(F const & f, In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest)
 {
-    if constexpr (requires { f.valueAt(in, out, x, std::forward<Rest>(rest)...); })
+    if constexpr (requires { f.valueAt(inSpace, outSpace, x, std::forward<Rest>(rest)...); })
     {
-        return f.valueAt(in, out, x, std::forward<Rest>(rest)...);
+        return f.valueAt(inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
     else
     {
         // The value is moved out of what the function returns, which dies here.
-        auto returned = callForm(f, in, out, x, std::forward<Rest>(rest)...);
+        auto returned = callForm(f, inSpace, outSpace, x, std::forward<Rest>(rest)...);
         if constexpr (isWithJacobian<std::remove_cvref_t<decltype(returned)>>)
         {
             return std::move(returned.value);
@@ -416,14 +423,14 @@ callValueForm(F const & f, In const & in, Out const & out, X const & x, Rest &&.
 /** \ingroup Models
  * \returns \a function marked as a function at a point that writes its own Jacobian (decisions.md
  * [returned-jacobians]): it takes its output \c y last, after a process model's step,
- * <tt>h(in, out, x, y)</tt> or <tt>f(in, out, x, dt, y)</tt> and the shorter forms, and writes
+ * <tt>h(inSpace, outSpace, x, y)</tt> or <tt>f(inSpace, outSpace, x, dt, y)</tt> and the shorter forms, and writes
  * <tt>value(y)</tt> and, for each block the method wants, <tt>jacobian<Name>(y)</tt>, so that it is
  * never differentiated and the Jacobian is computed only where a method reads it.
  *
  * \code
  * auto const h = measurementModel(
- *     writesJacobians([](auto const & in, auto const &, auto const & x, auto & y) {
- *       auto const p = block<Position>(in, x);
+ *     writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+ *       auto const p = block<Position>(inSpace, x);
  *       value(y) = Eigen::Matrix<double, 1, 1>{p.norm()};
  *       if (wantsJacobian<Position>(y)) { jacobian<Position>(y) = p.transpose() / p.norm(); }
  *     }),

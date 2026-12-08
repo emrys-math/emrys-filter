@@ -60,8 +60,8 @@ namespace Emrys
  * and returns the distribution of \f$ y \f$ as a %Gaussian (decisions.md [transform-policies]). A
  * process model maps a state to a later state; a measurement model maps a state to a measurement
  * in its measurement space, whose minus() forms the residual of an observation. The function and
- * its policies are a measurement model's: \a f takes <tt>f(x)</tt>, <tt>f(in, x)</tt>, or
- * <tt>f(in, out, x)</tt>, and the policies, each a call before the inputs, are reads(), writes()
+ * its policies are a measurement model's: \a f takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or
+ * <tt>f(inSpace, outSpace, x)</tt>, and the policies, each a call before the inputs, are reads(), writes()
  * or outputSpace(), affineIn(), and additiveNoise(), one %Gaussian \f$ v \f$. A measurement model is
  * a transform with its inputs left unbound, and <tt>transform(method, model, inputs...)</tt> takes
  * one in place of the function and its policies.
@@ -71,7 +71,7 @@ namespace Emrys
  *    a Gaussian, a marginal of one, or a SqrtGaussianParams), whole;
  *  - with reads(), each input is an uncertain input over a tagged space or sure<Tag>(value), a
  *    value known exactly, matched to the items of reads() by tag in any order, and \f$ x \f$ is a
- *    vector in the Composite of the items' names, read with <tt>block<Tag>(in, x)</tt>. Uncertain
+ *    vector in the Composite of the items' names, read with <tt>block<Tag>(inSpace, x)</tt>. Uncertain
  *    inputs are independent of each other, so their joint space is the concatenation of their
  *    spaces.
  *
@@ -2846,7 +2846,7 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  * (decisions.md [transform-policies]): a %Gaussian in the output space, or with an input marked by
  * withCross(), an OutputWithCross.
  *
- * The function takes <tt>f(x)</tt>, <tt>f(in, x)</tt>, or <tt>f(in, out, x)</tt>, as a measurement
+ * The function takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or <tt>f(inSpace, outSpace, x)</tt>, as a measurement
  * model's does, and the policies are a measurement model's, each a call before the inputs:
  * reads(), whose items each name an input by its tag; writes() or outputSpace() for the output space;
  * affineIn(), the inputs the function is affine in, which a sigma-point method factors out
@@ -2854,7 +2854,7 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  * output. Without reads(), \a f reads the one uncertain input whole, as \f$ x \f$. With it, each
  * input is a distribution over a tagged space, sure<Tag>(value), or one of them marked by
  * withCross(), matched to the items of reads() by tag, and \f$ x \f$ is a vector in their Composite,
- * read with <tt>block<Tag>(in, x)</tt>. The output space is outputSpace()'s, given an instance or a
+ * read with <tt>block<Tag>(inSpace, x)</tt>. The output space is outputSpace()'s, given an instance or a
  * function of the input space; else the Composite of writes(); else the noise's space; else a Linear
  * sized by what \a f returns.
  *

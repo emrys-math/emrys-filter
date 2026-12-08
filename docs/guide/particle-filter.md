@@ -120,16 +120,16 @@ Each particle's standard normals form one column: the noise's rows, then each un
 
 ### Inputs
 
-Inputs reach the model as in `Emrys::predict()` [prediction-inputs]: each argument after the step is matched to an item of the model's `reads()` by the tag of its space. An uncertain input (a Gaussian over a tagged space, the `UncertainInput` concept) is drawn independently for each particle, and the function reads the draw with `block<Tag>(in, x)` as it reads the state. A known input, `sure<Tag>(value)`, is gathered into each particle's input beside the draws. A model driven by a measured acceleration and adding no noise of its own, with 40,000 particles starting from one exactly known state, $(0, 0, 1, 0.5)$, so only the input spreads them:
+Inputs reach the model as in `Emrys::predict()` [prediction-inputs]: each argument after the step is matched to an item of the model's `reads()` by the tag of its space. An uncertain input (a Gaussian over a tagged space, the `UncertainInput` concept) is drawn independently for each particle, and the function reads the draw with `block<Tag>(inSpace, x)` as it reads the state. A known input, `sure<Tag>(value)`, is gathered into each particle's input beside the draws. A model driven by a measured acceleration and adding no noise of its own, with 40,000 particles starting from one exactly known state, $(0, 0, 1, 0.5)$, so only the input spreads them:
 
 ```cpp
 struct SpecificForce : Linear<2> {};
 auto const drivenModel = processModel(
-    []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-      auto y = zeros<T>(out);
-      Eigen::Matrix<T, 2, 1> const a = block<SpecificForce>(in, x);
-      block<Position>(out, y) = block<Position>(in, x) + T(dt) * block<Velocity>(in, x) + T(dt * dt / 2) * a;
-      block<Velocity>(out, y) = block<Velocity>(in, x) + T(dt) * a;
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+      auto y = zeros<T>(outSpace);
+      Eigen::Matrix<T, 2, 1> const a = block<SpecificForce>(inSpace, x);
+      block<Position>(outSpace, y) = block<Position>(inSpace, x) + T(dt) * block<Velocity>(inSpace, x) + T(dt * dt / 2) * a;
+      block<Velocity>(outSpace, y) = block<Velocity>(inSpace, x) + T(dt) * a;
       return y;
     },
     reads(path<Position>, path<Velocity>, path<SpecificForce>),
@@ -202,14 +202,14 @@ filter.state().moments()->mean().head<2>();                         // [7.258, -
 ```cpp
 auto const boundedFix = measurementModel(
     reads(path<Position>),
-    logLikelihood([](auto const & in, auto const & x, auto const & z) {
-      Eigen::Vector2d const r = z - block<Position>(in, x);
+    logLikelihood([](auto const & inSpace, auto const & x, auto const & z) {
+      Eigen::Vector2d const r = z - block<Position>(inSpace, x);
       return r.norm() <= 3.0 ? -std::log(2 * std::numbers::pi) - 0.5 * r.squaredNorm()
                              : -std::numeric_limits<double>::infinity();
     }));
 ```
 
-`g(in, x, z)` reads the state as the model's function would, and takes the observation as its third argument.
+`g(inSpace, x, z)` reads the state as the model's function would, and takes the observation as its third argument.
 
 `accepted` only catches an observation with zero likelihood everywhere, which Gaussian noise never gives: in log space nothing underflows. The 40 m outlier above is accepted and puts all the weight on the one particle nearest it, which is as far out as the cloud reaches. Resampling then copies that particle 5,000 times, and the filter has lost its distribution. The Kalman filter guards against this with `Gate` (`Models/Reduction.h`), and the Rao-Blackwellized filters take a policy, but the particle filter takes none. The test suite's answer is mixture noise: with an inlier/outlier mixture, 2,000 particles ride out a 60 m outlier every seventh step within 5 m, and with the inlier noise alone they are dragged past 5 m.
 

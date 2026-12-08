@@ -166,9 +166,11 @@ makeNoise()
 // The fix's measurement function, h(p, b) = p + b [1 1]^T, of its input's Position and Bias. A test
 // calls it from a function of its own, so it deduces its scalar rather than taking it as a template
 // parameter.
-auto const biasedPosition = [](auto const & in, auto const &, auto const & x) {
+auto const biasedPosition = [](auto const & inSpace, auto const &, auto const & x) {
     using T = ScalarOf<decltype(x)>;
-    return Eigen::Matrix<T, 2, 1>{block<Position>(in, x) + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(in, x)(0))};
+    return Eigen::Matrix<T, 2, 1>{
+        block<Position>(inSpace, x) + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(inSpace, x)(0))
+    };
 };
 
 // The fix as a model with additive noise.
@@ -547,10 +549,10 @@ TEST(Measurement, InputNoiseMatchesAdditiveNoiseWhenItAdds)
     auto const x = makeState();
     auto const z = Eigen::Vector2d{11.2, -3.7};
     auto const throughModel = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & state) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & state) {
             return Eigen::Matrix<T, 2, 1>{
-                block<Position>(in, state) + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(in, state)(0))
-                + block<FixNoise>(in, state)
+                block<Position>(inSpace, state) + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(inSpace, state)(0))
+                + block<FixNoise>(inSpace, state)
             };
         },
         reads(path<Position>, path<Bias>, path<FixNoise>)
@@ -577,23 +579,24 @@ TEST(Measurement, AReturnedJacobianMatchesAutoDiff)
     auto const x = makeState();
     auto const z = Eigen::Vector2d{11.2, -3.7};
     // The function that returns its Jacobian calls this one, so it deduces its scalar.
-    auto const measure = [](auto const & in, auto const &, auto const & state) {
+    auto const measure = [](auto const & inSpace, auto const &, auto const & state) {
         using T = ScalarOf<decltype(state)>;
-        auto const p = block<Position>(in, state);
+        auto const p = block<Position>(inSpace, state);
         return Eigen::Matrix<T, 2, 1>{
-            p + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(in, state)(0)) + T(0.1) * p(0) * block<FixNoise>(in, state)
+            p + Eigen::Matrix<T, 2, 1>::Constant(block<Bias>(inSpace, state)(0))
+            + T(0.1) * p(0) * block<FixNoise>(inSpace, state)
         };
     };
     auto const returning = Emrys::writesJacobians(
-        [&](auto const & in, auto const & out, Eigen::Matrix<double, 5, 1> const & state, auto & output) {
-            Eigen::Vector2d const p = block<Position>(in, state);
-            Eigen::Vector2d const v = block<FixNoise>(in, state);
+        [&](auto const & inSpace, auto const & outSpace, Eigen::Matrix<double, 5, 1> const & state, auto & output) {
+            Eigen::Vector2d const p = block<Position>(inSpace, state);
+            Eigen::Vector2d const v = block<FixNoise>(inSpace, state);
             Eigen::Matrix<double, 2, 5> jacobian = Eigen::Matrix<double, 2, 5>::Zero();
             jacobian.leftCols<2>() = Eigen::Matrix2d::Identity();
             jacobian.col(0) += 0.1 * v;
             jacobian.col(2) = Eigen::Vector2d::Ones();
             jacobian.rightCols<2>() = 0.1 * p(0) * Eigen::Matrix2d::Identity();
-            Emrys::value(output) = measure(in, out, state);
+            Emrys::value(output) = measure(inSpace, outSpace, state);
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = jacobian;
@@ -641,8 +644,8 @@ TEST(Measurement, RangeBearingOnATaggedSubspace)
     auto const z = Eigen::Vector2d{3.1, pi - 0.02};  // just across the seam from the predicted bearing
     auto const r = Eigen::Matrix2d{{0.01, 0.0}, {0.0, 0.0004}};
     auto const rangeBearing = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & state) {
-            auto const p = block<Position>(in, state);
+        []<typename T>(auto const & inSpace, auto const &, auto const & state) {
+            auto const p = block<Position>(inSpace, state);
             return Eigen::Matrix<T, 2, 1>{
                 Eigen::numext::sqrt(T(p.squaredNorm())),
                 Eigen::numext::atan2(T(p(1)), T(p(0)))
@@ -689,9 +692,9 @@ TEST(Measurement, MixtureNoiseGivesOneBranchPerComponent)
     noise.add(std::log(0.1), offset, 25 * R);
 
     int calls = 0;
-    auto const counted = [&calls](auto const & in, auto const & out, auto const & state) {
+    auto const counted = [&calls](auto const & inSpace, auto const & outSpace, auto const & state) {
         ++calls;
-        return biasedPosition(in, out, state);
+        return biasedPosition(inSpace, outSpace, state);
     };
     auto const updated = Emrys::update(
         x,
@@ -734,11 +737,12 @@ TEST(Measurement, AnOutlierFavorsTheOutlierComponent)
     noise.add(std::log(0.05), Eigen::Vector2d::Zero(), 400 * R);
     Eigen::Vector2d const expected = H * x.mean();
     auto const fix = measurementModel(
-        Emrys::writesJacobians([](auto const & in, auto const &, Eigen::Vector3d const & state, auto & output) {
+        Emrys::writesJacobians([](auto const & inSpace, auto const &, Eigen::Vector3d const & state, auto & output) {
             Eigen::Matrix<double, 2, 3> jacobian;
             jacobian << Eigen::Matrix2d::Identity(), Eigen::Vector2d::Ones();
-            Emrys::value(output) =
-                Eigen::Vector2d{block<Position>(in, state) + Eigen::Vector2d::Constant(block<Bias>(in, state)(0))};
+            Emrys::value(output) = Eigen::Vector2d{
+                block<Position>(inSpace, state) + Eigen::Vector2d::Constant(block<Bias>(inSpace, state)(0))
+            };
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = jacobian;
@@ -826,8 +830,10 @@ namespace
 {
 
 // The range to the origin plus the bias, h(p, b) = |p| + b.
-auto const biasedRange = []<typename T>(auto const & in, auto const &, auto const & x) {
-    return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(block<Position>(in, x).squaredNorm())) + block<Bias>(in, x)(0)};
+auto const biasedRange = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+    return Eigen::Matrix<T, 1, 1>{
+        Eigen::numext::sqrt(T(block<Position>(inSpace, x).squaredNorm())) + block<Bias>(inSpace, x)(0)
+    };
 };
 
 GaussianParams<Linear<1>>
@@ -859,9 +865,9 @@ TEST(Measurement, LogLikelihoodAtAStatePoint)
         biasedRange,
         reads(path<Position>, path<Bias>),
         additiveNoise(rangeNoise()),
-        logLikelihood([](auto const & in, auto const & x, auto const & observed) {
+        logLikelihood([](auto const & inSpace, auto const & x, auto const & observed) {
             return -std::log(2 * 0.5)
-                 - std::abs(observed(0) - block<Position>(in, x).norm() - block<Bias>(in, x)(0)) / 0.5;
+                 - std::abs(observed(0) - block<Position>(inSpace, x).norm() - block<Bias>(inSpace, x)(0)) / 0.5;
         })
     );
     auto const range = observe(methods::linearized(), laplace, Eigen::Matrix<double, 1, 1>{6.0});
@@ -919,12 +925,13 @@ auto
 accelerometerDriven()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
             Eigen::Matrix<T, 2, 1> const a =
-                Emrys::block<SpecificForce>(in, x) + Emrys::block<Gravity>(in, x).template cast<T>();
-            Emrys::block<P>(out, y) = Emrys::block<P>(in, x) + T(dt) * Emrys::block<V>(in, x) + T(dt * dt / 2) * a;
-            Emrys::block<V>(out, y) = Emrys::block<V>(in, x) + T(dt) * a;
+                Emrys::block<SpecificForce>(inSpace, x) + Emrys::block<Gravity>(inSpace, x).template cast<T>();
+            Emrys::block<P>(outSpace, y) =
+                Emrys::block<P>(inSpace, x) + T(dt) * Emrys::block<V>(inSpace, x) + T(dt * dt / 2) * a;
+            Emrys::block<V>(outSpace, y) = Emrys::block<V>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<P>, Emrys::path<V>, Emrys::path<SpecificForce>, Emrys::path<Gravity>),

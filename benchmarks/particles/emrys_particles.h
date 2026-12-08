@@ -77,8 +77,8 @@ public:
     {
         // The ranges h(p), generic in their scalar. The model refers to the anchors and the noise,
         // which outlive it.
-        auto const ranges = [&]<typename T>(auto const & in, auto const &, auto const & x) {
-            Eigen::Matrix<T, Dimension, 1> const position = Emrys::block<Position<Dimension>>(in, x);
+        auto const ranges = [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Eigen::Matrix<T, Dimension, 1> const position = Emrys::block<Position<Dimension>>(inSpace, x);
             return Eigen::Matrix<T, AnchorCount, 1>{
                 (m_anchors.template cast<T>().colwise() - position).colwise().norm().transpose()
             };
@@ -90,13 +90,14 @@ public:
             // Every particle's ranges in one call, a row per anchor, the particles the columns of X;
             // a batched function writes into the output Y the library gives it, so the model names
             // its output space.
-            auto const batchedRanges = Emrys::batched([&](auto const & in, auto const &, auto const & x, auto & y) {
-                auto const positions = Emrys::block<Position<Dimension>>(in, x);
-                for (Eigen::Index a = 0; a < AnchorCount; ++a)
-                {
-                    Emrys::values(y).row(a) = (positions.colwise() - m_anchors.col(a)).colwise().norm();
-                }
-            });
+            auto const batchedRanges =
+                Emrys::batched([&](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                    auto const positions = Emrys::block<Position<Dimension>>(inSpace, x);
+                    for (Eigen::Index a = 0; a < AnchorCount; ++a)
+                    {
+                        Emrys::values(y).row(a) = (positions.colwise() - m_anchors.col(a)).colwise().norm();
+                    }
+                });
             auto const model =
                 Emrys::measurementModel(batchedRanges, reads, Emrys::outputSpace(Emrys::Linear<AnchorCount>{}), noise);
             static_cast<void>(m_filter.update(Emrys::observe(model, z)));
@@ -113,8 +114,8 @@ public:
             // log p(z | p) = -(A/2) log(2 pi sigma^2) - |z - h(p)|^2 / (2 sigma^2), the closed form
             // the plain-Eigen filter computes. The filter weights by it and leaves the noise, which
             // a Kalman update would use, alone.
-            auto const own = Emrys::logLikelihood([&](auto const & in, auto const & x, Ranges const & observed) {
-                Eigen::Matrix<double, Dimension, 1> const position = Emrys::block<Position<Dimension>>(in, x);
+            auto const own = Emrys::logLikelihood([&](auto const & inSpace, auto const & x, Ranges const & observed) {
+                Eigen::Matrix<double, Dimension, 1> const position = Emrys::block<Position<Dimension>>(inSpace, x);
                 Ranges const residual = observed - (m_anchors.colwise() - position).colwise().norm().transpose();
                 return m_logNormalizer - 0.5 * residual.squaredNorm() / m_rangeVariance;
             });

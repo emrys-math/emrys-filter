@@ -88,12 +88,12 @@ constexpr double biasDensity = 0.01;
 kinematics()
 {
     return processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto const v = block<Velocity>(in, x);
-            auto const a = block<SpecificForce>(in, x) - block<Bias>(in, x);
-            auto y = zeros<T>(out);
-            block<Position>(out, y) = block<Position>(in, x) + dt * v + (dt * dt / 2) * a;
-            block<Velocity>(out, y) = v + dt * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto const v = block<Velocity>(inSpace, x);
+            auto const a = block<SpecificForce>(inSpace, x) - block<Bias>(inSpace, x);
+            auto y = zeros<T>(outSpace);
+            block<Position>(outSpace, y) = block<Position>(inSpace, x) + dt * v + (dt * dt / 2) * a;
+            block<Velocity>(outSpace, y) = v + dt * a;
             return y;
         },
         reads(path<Position>, path<Velocity>, path<Bias>, path<SpecificForce>),
@@ -174,22 +174,22 @@ TEST(Placement, TwoPlacementsOfOneModelMatchTheModelWrittenOut)
 {
     auto const pair = blockwise(on<Ownship>(vehicle()), on<Target>(vehicle(), on<TargetForce>(path<SpecificForce>)));
     auto const byHand = processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = zeros<T>(out);
-            auto const own = block<Ownship>(in, x);
-            auto const target = block<Target>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = zeros<T>(outSpace);
+            auto const own = block<Ownship>(inSpace, x);
+            auto const target = block<Target>(inSpace, x);
             y.template segment<6>(0) = vehicleStep(
                 own.template segment<2>(0),
                 own.template segment<2>(2),
                 own.template segment<2>(4),
-                block<SpecificForce>(in, x),
+                block<SpecificForce>(inSpace, x),
                 dt
             );
             y.template segment<6>(6) = vehicleStep(
                 target.template segment<2>(0),
                 target.template segment<2>(2),
                 target.template segment<2>(4),
-                block<TargetForce>(in, x),
+                block<TargetForce>(inSpace, x),
                 dt
             );
             return y;
@@ -241,18 +241,18 @@ TEST(Placement, AFleetByOnEachMatchesTheModelWrittenOut)
     auto const fleet =
         blockwise(on<Ownship>(vehicle()), onEach<Targets>(vehicle(), on<TargetForces>(path<SpecificForce>)));
     auto const byHand = processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = zeros<T>(out);
-            auto const own = block<Ownship>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = zeros<T>(outSpace);
+            auto const own = block<Ownship>(inSpace, x);
             y.template segment<6>(0) = vehicleStep(
                 own.template segment<2>(0),
                 own.template segment<2>(2),
                 own.template segment<2>(4),
-                block<SpecificForce>(in, x),
+                block<SpecificForce>(inSpace, x),
                 dt
             );
-            auto const targets = block<Targets>(in, x);
-            auto const forces = block<TargetForces>(in, x);
+            auto const targets = block<Targets>(inSpace, x);
+            auto const forces = block<TargetForces>(inSpace, x);
             for (Eigen::Index i = 0; i < targets.size() / 6; ++i)
             {
                 y.segment(6 + 6 * i, 6) = vehicleStep(
@@ -310,16 +310,16 @@ using Plane = Composite<Position, Velocity>;
 TEST(Placement, ComposedMeasurementsMatchOneModel)
 {
     auto const range = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm()};
         },
         reads(path<Position>),
         writes(path<Range>),
         additiveNoise(GaussianParams<Range>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.04}})
     );
     auto const bearing = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
             using std::atan2;
             return T{atan2(p(1), p(0))};
         },
@@ -330,12 +330,12 @@ TEST(Placement, ComposedMeasurementsMatchOneModel)
         )
     );
     auto const radar = measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto const p = block<Position>(in, x);
-            auto y = zeros<T>(out);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
+            auto y = zeros<T>(outSpace);
             using std::atan2;
-            block<Range>(out, y)(0) = p.norm();
-            block<Bearing>(out, y)(0) = atan2(p(1), p(0));
+            block<Range>(outSpace, y)(0) = p.norm();
+            block<Bearing>(outSpace, y)(0) = atan2(p(1), p(0));
             return y;
         },
         reads(path<Position>),

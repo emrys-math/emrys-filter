@@ -114,12 +114,12 @@ struct Ranges : Repeated<Range, 8>
 };
 
 // The range from the pose to each landmark, one per repetition of the output space out.
-constexpr auto rangesToLandmarks = [](auto const & in, auto const & out, auto const & x) {
+constexpr auto rangesToLandmarks = [](auto const & inSpace, auto const & outSpace, auto const & x) {
     using T = ScalarOf<decltype(x)>;
-    auto const landmarks = block<Landmarks>(in, x);
-    auto const pose = block<Pose>(in, x);
-    auto y = Emrys::zeros<T>(out);
-    for (Eigen::Index k = 0; k < out.count(); ++k)
+    auto const landmarks = block<Landmarks>(inSpace, x);
+    auto const pose = block<Pose>(inSpace, x);
+    auto y = Emrys::zeros<T>(outSpace);
+    for (Eigen::Index k = 0; k < outSpace.count(); ++k)
     {
         T const dx = T(landmarks(2 * k)) - T(pose(0));
         T const dy = T(landmarks(2 * k + 1)) - T(pose(1));
@@ -191,8 +191,8 @@ auto
 rangePart()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm()};
         },
         reads(path<Position>),
         writes(path<Range>),
@@ -204,8 +204,8 @@ auto
 bearingPart()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
             return T{Eigen::numext::atan2(p(1), p(0))};
         },
         reads(path<Position>),
@@ -219,11 +219,11 @@ auto
 batchedRangePart()
 {
     return measurementModel(
-        Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
+        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             ++batchedCalls;
             batchedColumns += int(x.cols());
-            auto const p = block<Position>(in, x);
+            auto const p = block<Position>(inSpace, x);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
@@ -240,8 +240,8 @@ auto
 rangePartWithJacobian()
 {
     return measurementModel(
-        Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & output) {
-            auto const p = block<Position>(in, x);
+        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
+            auto const p = block<Position>(inSpace, x);
             Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
             if (Emrys::wantsJacobians(output))
             {
@@ -258,8 +258,8 @@ auto
 bearingPartWithJacobian()
 {
     return measurementModel(
-        Emrys::writesJacobians([](auto const & in, auto const &, auto const & x, auto & output) {
-            auto const p = block<Position>(in, x);
+        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
+            auto const p = block<Position>(inSpace, x);
             Emrys::value(output) = Eigen::Matrix<double, 1, 1>{std::atan2(p(1), p(0))};
             if (Emrys::wantsJacobians(output))
             {
@@ -277,13 +277,13 @@ auto
 rangePartWithLikelihood(double deviation)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            return T{block<Position>(in, x).norm()};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{block<Position>(inSpace, x).norm()};
         },
         reads(path<Position>),
         writes(path<Range>),
-        Emrys::logLikelihood([deviation]<typename T>(auto const & in, auto const & x, auto const & observed) {
-            T const r = (T(observed(0)) - T(block<Position>(in, x).norm())) / T(deviation);
+        Emrys::logLikelihood([deviation]<typename T>(auto const & inSpace, auto const & x, auto const & observed) {
+            T const r = (T(observed(0)) - T(block<Position>(inSpace, x).norm())) / T(deviation);
             return T(-0.5) * r * r;
         })
     );
@@ -293,14 +293,14 @@ auto
 bearingPartWithLikelihood(double deviation)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
             return T{Eigen::numext::atan2(p(1), p(0))};
         },
         reads(path<Position>),
         writes(path<Bearing>),
-        Emrys::logLikelihood([deviation]<typename T>(auto const & in, auto const & x, auto const & observed) {
-            auto const p = block<Position>(in, x);
+        Emrys::logLikelihood([deviation]<typename T>(auto const & inSpace, auto const & x, auto const & observed) {
+            auto const p = block<Position>(inSpace, x);
             T const r = (T(observed(0)) - Eigen::numext::atan2(T(p(1)), T(p(0)))) / T(deviation);
             return T(-0.5) * r * r;
         })

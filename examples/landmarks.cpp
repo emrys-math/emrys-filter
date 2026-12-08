@@ -55,17 +55,18 @@ using Sighting = Emrys::Composite<Range, Bearing>;
 unicycle()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            T const heading = Emrys::block<Heading>(in, x)(0);
-            T const distance = dt * Emrys::block<Speed>(in, x)(0);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            T const heading = Emrys::block<Heading>(inSpace, x)(0);
+            T const distance = dt * Emrys::block<Speed>(inSpace, x)(0);
             auto const displacement = Emrys::DifferenceVector<Position, T>{
                 distance * Eigen::numext::cos(heading),
                 distance * Eigen::numext::sin(heading)
             };
-            Emrys::DifferenceVector<Heading, T> const turn = dt * Emrys::block<TurnRate>(in, x);
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::plus<Position>(Emrys::block<Position>(in, x), displacement);
-            Emrys::block<Heading>(out, y) = Emrys::plus<Heading>(Emrys::block<Heading>(in, x), turn);
+            Emrys::DifferenceVector<Heading, T> const turn = dt * Emrys::block<TurnRate>(inSpace, x);
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::plus<Position>(Emrys::block<Position>(inSpace, x), displacement);
+            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>, Emrys::path<Speed>, Emrys::path<TurnRate>),
@@ -82,12 +83,12 @@ sightingOf(Eigen::Index k)
 {
     Emrys::DifferenceMatrix<Sighting> const noise = Emrys::DifferenceVector<Sighting>{0.25, 3e-4}.asDiagonal();
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             Emrys::DifferenceVector<Position, T> const offset =
-                Emrys::block<Landmark>(in, x) - Emrys::block<Position>(in, x);
+                Emrys::block<Landmark>(inSpace, x) - Emrys::block<Position>(inSpace, x);
             auto const direction = Emrys::ValueVector<Heading, T>{Eigen::numext::atan2(offset(1), offset(0))};
             Emrys::DifferenceVector<Heading, T> const bearing =
-                Emrys::minus<Heading>(direction, Emrys::block<Heading>(in, x));
+                Emrys::minus<Heading>(direction, Emrys::block<Heading>(inSpace, x));
             return Emrys::ValueVector<Sighting, T>{T(offset.norm()), bearing(0)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>, Emrys::path<Landmarks>[k]),

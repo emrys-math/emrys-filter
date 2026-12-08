@@ -143,13 +143,13 @@ auto const relative = Emrys::measurementModel(
     Emrys::additiveNoise(Emrys::onEach<>(offsetNoise)));
 ```
 
-Its noise is given for one repetition, `onEach<>()` placing it on every one. Any other measurement is a function of the blocks it reads, as a process model is. It takes `h(in, out, x)`, `h(in, x)`, or `h(x)`, whichever it needs, told apart by the count of its arguments, and a process model's function the same with `dt` after:
+Its noise is given for one repetition, `onEach<>()` placing it on every one. Any other measurement is a function of the blocks it reads, as a process model is. It takes `h(inSpace, outSpace, x)`, `h(inSpace, x)`, or `h(x)`, whichever it needs, told apart by the count of its arguments, and a process model's function the same with `dt` after:
 
 ```cpp
 auto const range = Emrys::measurementModel(
-    []<typename T>(auto const & in, auto const & x) {
+    []<typename T>(auto const & inSpace, auto const & x) {
         // a scalar, in the input's scalar
-        return T{Emrys::block<Position>(in, x).norm()};
+        return T{Emrys::block<Position>(inSpace, x).norm()};
     },
     Emrys::reads(Emrys::path<Position>),
     Emrys::writes(Emrys::path<Range>),  // optional for a model used alone
@@ -164,7 +164,7 @@ A measurement model is a value that holds its function and its noise, so a measu
 
 ```cpp
 auto tdoa(Eigen::Vector3d const & a1, Eigen::Vector3d const & a2) {
-  auto const difference = [a1, a2](auto const & in, auto const & x) {
+  auto const difference = [a1, a2](auto const & inSpace, auto const & x) {
     /* ... */
   };
   return Emrys::measurementModel(difference,
@@ -175,13 +175,13 @@ auto const updated = filter.update(
     Emrys::observe(Emrys::methods::unscented(), tdoa(a1, a2), z));
 ```
 
-A model reads part of a repeated block by selecting its repetitions in `reads()`. `path<Landmarks>[k]` is landmark `k`, read as one `Landmark`, so a sigma-point method spreads its points over the vehicle and that landmark alone, however many landmarks the state holds. A sequence, `path<Landmarks>[Eigen::seqN(first, n)]`, or a list, `path<Landmarks>[seen]`, is read as a `Landmarks` with that count, in the order given, so `block<Landmarks>(in, x, i)` is the `i`th landmark read, and a function written for every landmark works on some of them. The model holds the selection, so it is made for each sighting, as `tdoa()` is:
+A model reads part of a repeated block by selecting its repetitions in `reads()`. `path<Landmarks>[k]` is landmark `k`, read as one `Landmark`, so a sigma-point method spreads its points over the vehicle and that landmark alone, however many landmarks the state holds. A sequence, `path<Landmarks>[Eigen::seqN(first, n)]`, or a list, `path<Landmarks>[seen]`, is read as a `Landmarks` with that count, in the order given, so `block<Landmarks>(inSpace, x, i)` is the `i`th landmark read, and a function written for every landmark works on some of them. The model holds the selection, so it is made for each sighting, as `tdoa()` is:
 
 ```cpp
 auto sighting(Eigen::Index k) {
-  auto const rangeBearing = []<typename T>(auto const & in,
+  auto const rangeBearing = []<typename T>(auto const & inSpace,
                                            auto const & x) {
-    /* ... reads block<Landmark>(in, x) */
+    /* ... reads block<Landmark>(inSpace, x) */
   };
   return Emrys::measurementModel(
       rangeBearing,
@@ -209,18 +209,18 @@ auto const ranging = Emrys::measurementModel(
 filter.update(Emrys::observe(Emrys::methods::linearized(), ranging, dwell.z));
 ```
 
-A linear measurement with a fixed and a repeated part whose noise is correlated is a matrix built the same way, for the blocks it reads and that measurement's count. A measurement whose error is not Gaussian is a model known by its likelihood, `measurementModel(reads(...), logLikelihood(g))` with `g(in, x, z)` returning $\log p(z \mid x)$, observed without a method, `observe(model, z)`, by the filters that weight points. Give it `sample(g)` too, with `g(in, x, rng)` returning a draw of the observation at `x`, and `simulate()` draws its observations; without it `simulate()` refuses the model.
+A linear measurement with a fixed and a repeated part whose noise is correlated is a matrix built the same way, for the blocks it reads and that measurement's count. A measurement whose error is not Gaussian is a model known by its likelihood, `measurementModel(reads(...), logLikelihood(g))` with `g(inSpace, x, z)` returning $\log p(z \mid x)$, observed without a method, `observe(model, z)`, by the filters that weight points. Give it `sample(g)` too, with `g(inSpace, x, rng)` returning a draw of the observation at `x`, and `simulate()` draws its observations; without it `simulate()` refuses the model.
 
 **A filter.** A filter owns its process model and its state, and has two operations: `predict(dt, inputs...)` and `update(measurement)`. A filter is named by the distribution of its state (`KalmanFilter<Gaussian<State>, Model>`), and its constructor deduces it from a model and a prior. `state()` returns the state's parameters, such as a `GaussianParams` with `mean()` and `covariance()`, a mixture, a hybrid, or a particle set. A particle set's estimate is its `moments()`, a `std::expected` that fails only on invalid weights, holding `mean()` and `covarianceLower()`, of which only the lower triangle is read: take the whole matrix with `covarianceLower().selfadjointView<Eigen::Lower>()`. A mixture has two estimates: the `moments()` of its density, `state().toDensity()`, which can sit between its modes, and its most probable component, `state()[state().mostProbable()].component`.
 
 ## Conventions
 
 - **Values and differences.** A space's values and its differences can differ: a heading's differences wrap into [-pi, pi), and a unit quaternion's four coordinates have three-coordinate rotation vectors as differences. A covariance is over the differences, so an attitude-and-bias state has 7 values and a 6 by 6 covariance. Take an error with `Emrys::minus<State>(a, b)`, never `a - b`, and apply a correction with `Emrys::plus<State>(x, delta)`; a space with a count is passed instead, `Emrys::minus(space, a, b)`. The space sizes its Eigen types, so no dimension is written out: `Emrys::ValueVector<State>` is a value, such as a mean or a true state, `Emrys::DifferenceVector<State>` a difference, such as an error or a covariance's diagonal, and `Emrys::DifferenceMatrix<State>` a covariance; `DifferenceMatrix<Position, State>` is a matrix from the state's differences to a measurement's, such as `H`. A block names its own, `ValueVector<Position>`, and a resizable space's are dynamic with its bound. A covariance given by its variances is `variances.asDiagonal()`, as in `GaussianParams<State>{mean, Emrys::DifferenceVector<State>{4.0, 4.0, 1.0, 1.0}.asDiagonal()}`.
-- **Differences in your models: recommended, not required.** The examples keep track of which vectors are values and which are differences. A block that is a difference of another quantity, such as a gyroscope's bias, is declared in that quantity's difference space, `struct Bias : Emrys::DifferenceSpace<Gyro> {};`, and the model applies differences with the space's operations: `Emrys::less<Gyro>(reading, bias)` for a reading less its bias, `Emrys::plus<Heading>(heading, turn)` for a step, and `Emrys::minus<Position>(a, b)` for the difference of two values. Doing so keeps a model right on every space and when a space changes, so we recommend it. You may leave it out. On a `Linear` space `plus()`, `less()`, and `minus()` are `+`, `-`, and `-`, and the filter normalizes the values a model returns, so bare arithmetic is also right on an angle that the model returns as a value: `block<Gyro>(in, x) - block<Bias>(in, x)` and `heading + dt * turnRate` both work. Bare arithmetic goes wrong on a space whose `plus()` is not addition, such as a unit quaternion, and on a difference of angles that the model uses itself, such as a steering command `gain * (goal - heading)`, which turns the long way round across the seam at pi. Where your spaces are linear, or you have checked those cases, plainer code can be the better trade.
+- **Differences in your models: recommended, not required.** The examples keep track of which vectors are values and which are differences. A block that is a difference of another quantity, such as a gyroscope's bias, is declared in that quantity's difference space, `struct Bias : Emrys::DifferenceSpace<Gyro> {};`, and the model applies differences with the space's operations: `Emrys::less<Gyro>(reading, bias)` for a reading less its bias, `Emrys::plus<Heading>(heading, turn)` for a step, and `Emrys::minus<Position>(a, b)` for the difference of two values. Doing so keeps a model right on every space and when a space changes, so we recommend it. You may leave it out. On a `Linear` space `plus()`, `less()`, and `minus()` are `+`, `-`, and `-`, and the filter normalizes the values a model returns, so bare arithmetic is also right on an angle that the model returns as a value: `block<Gyro>(inSpace, x) - block<Bias>(inSpace, x)` and `heading + dt * turnRate` both work. Bare arithmetic goes wrong on a space whose `plus()` is not addition, such as a unit quaternion, and on a difference of angles that the model uses itself, such as a steering command `gain * (goal - heading)`, which turns the long way round across the seam at pi. Where your spaces are linear, or you have checked those cases, plainer code can be the better trade.
 - **Parameters and densities.** A distribution that can be invalid, such as a Gaussian whose covariance is not positive definite, has two types: its parameters (`GaussianParams`), which hold the values and change step by step, and its density (`Gaussian`), which `toDensity()` returns after factorizing once. Densities evaluate with `logDensity(x)` and `density(x)`, discrete ones with `probability()` and `logProbability()`. A density borrows from its parameters and must not outlive them or be read after they change. Hold one by value, `auto const d = g.toDensity().value();`: `auto const & d = ...` binds into the temporary `std::expected` and dangles at the semicolon. A density of a mixture's or hybrid's component is not to be read after the container grows, which may move the component.
 - **Failure is a value.** Operations that can fail on valid input return `std::expected`: a Gaussian filter's `update()` fails when the innovation covariance is not positive definite, a filter's of weighted parts when its weights define no distribution, with a `NumericError` of which `GaussianError` and `WeightError` are two names, and `toDensity()` fails on invalid parameters. Check each before using its value. Every filter's `update()` returns a result with `accepted` and `logLikelihood()`. An update can be rejected, leaving the state as it was: by its policy (a `Gate`), with a finite log-likelihood, or because the model gives the measurement no density, as when no particle or value explains it, with a log-likelihood of $-\infty$. Check `accepted` as well. To score a run, sum `logLikelihood()` over every update, rejected ones included.
 - **Generic measurement functions.** `Linearized` differentiates a function by automatic differentiation, so the function must be generic in its scalar type. Write it as a template over the block's type, compute in that type's scalar with `Eigen::numext::sin`, `atan2`, and `sqrt`, and return a concrete `Eigen::Matrix`, not an expression, such as `Emrys::ValueVector<Measurement, T>` for a named output space. Captured constants and known inputs may stay `double`: Eigen mixes them with the dual numbers, so they need no `.cast<T>()`, and a scalar such as `dt` needs no `T(dt)`. A `float` filter is the exception: a `double` vector does not mix with its `float` ones, so hold its constants in `float`. A function that knows its Jacobian is marked `writesJacobians(f)` and writes it into its output.
-- **Inputs.** An input of a prediction is a block the model names in `reads()` that the state lacks, such as a gyroscope's reading `struct Gyro : Linear<3> {}`. The arguments to `predict()` after the step give each by its tag: a known control as `Emrys::sure<Gyro>(value)`, or an uncertain input, such as an inertial reading with its noise, as a Gaussian over its tag, `GaussianParams<Gyro>{...}`, whose uncertainty is carried through the dynamics. The function reads either with `block<Gyro>(in, x)`.
+- **Inputs.** An input of a prediction is a block the model names in `reads()` that the state lacks, such as a gyroscope's reading `struct Gyro : Linear<3> {}`. The arguments to `predict()` after the step give each by its tag: a known control as `Emrys::sure<Gyro>(value)`, or an uncertain input, such as an inertial reading with its noise, as a Gaussian over its tag, `GaussianParams<Gyro>{...}`, whose uncertainty is carried through the dynamics. The function reads either with `block<Gyro>(inSpace, x)`.
 - **Upkeep is the caller's.** A particle filter never resamples by itself: after each step's updates, apply upkeep such as `Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))` to `filter.state()`. Upkeep is called with the state alone; `resample(rng)` and `roughen(rng)` hold a reference to the generator, which must outlive them, and an execution policy, when wanted, goes to the factory first, as in `resample(std::execution::par, rng)`. A Gaussian mixture is pruned and merged the same way. A mixture filter started from a grid of components soon holds many whose weight the measurements have driven to nearly zero, and each one still costs an update. `Emrys::upkeep::pruneBelow(1e-6)` applied to `filter.state()` removes every component whose normalized weight is below 1e-6 and renormalizes the rest, always keeping the most probable; `upkeep::pruneTail(1e-3)` removes the lightest components while their total weight stays below 1e-3, and `upkeep::pruneToSize(32)` the lightest until 32 remain. Each returns whether it removed any, as a `std::expected` that fails as the mixture's weights do. The merge is yours to write: the library gives the merge of two components (`merged()`, `merge()`) and the divergences to cost it by, and [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) is one to start from. Resampling copies the particles that explain the measurements and drops the rest, and process noise then spreads the copies apart again. A state with little or no process noise, such as a stationary emitter or a calibration parameter under `Constant`, gets no such spread, and its cloud collapses onto a few points. Follow the resample with a `Roughen`, which moves each particle by a draw from a kernel fit to the cloud (the regularized particle filter): `Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng), Emrys::upkeep::roughen(rng))`. Each roughening widens the cloud a little, so its covariance runs slightly large. The trigger holds a reference to the generator, so a class that holds both its generator and the trigger must not be copied or moved with the default members: build the trigger where it is applied, as `benchmarks/particles/emrys_particles.h` does, since it costs nothing to make. A Kalman filter takes upkeep too: when rounding leaves its covariance not positive definite, as the default update can after a measurement far more precise than the prior, `Emrys::upkeep::repairCovariance()(filter.state())` adds a ridge to its diagonal, and returns whether it had to. Observing such a measurement with `Emrys::updates::joseph()` avoids it in the update, at more cost per update. A filter can also hold its upkeep, given last to its constructor, and run it when you call `maintain()`: `auto filter = Emrys::ParticleFilter{model, particles, Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))};` and then `filter.maintain()` after each step's updates. `Emrys::upkeep::sequence(...)` makes several actions one value, run in order.
 - **Time.** `predict()` takes a step in any time type: a scalar in the models' unit, usually seconds, or a `std::chrono::duration`.
 - **Scalars.** Everything takes its scalar from its parameters, `double` by default. A `float` filter is spelled with `float` parameters throughout.
@@ -233,23 +233,23 @@ A process model is a function of what it reads, with policies that name it:
 auto const unicycle = Emrys::processModel(
     // in and out are the spaces that reads() and writes() define; x is a
     // vector in in, read by block; the result is a vector in out, built from
-    // zeros<T>(out) and filled by block. T is the scalar of x, which the call
+    // zeros<T>(outSpace) and filled by block. T is the scalar of x, which the call
     // supplies, so that Linearized can differentiate the function.
-    []<typename T>(auto const & in, auto const & out, auto const & x,
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x,
                    double dt) {
         using Emrys::block;
-        T const heading = block<Heading>(in, x)(0);
-        T const distance = dt * block<Speed>(in, x)(0);
+        T const heading = block<Heading>(inSpace, x)(0);
+        T const distance = dt * block<Speed>(inSpace, x)(0);
         auto const displacement = Emrys::DifferenceVector<Position, T>{
             distance * Eigen::numext::cos(heading),
             distance * Eigen::numext::sin(heading)};
         Emrys::DifferenceVector<Heading, T> const turn =
-            dt * block<TurnRate>(in, x);
-        auto y = Emrys::zeros<T>(out);
-        block<Position>(out, y) =
-            Emrys::plus<Position>(block<Position>(in, x), displacement);
-        block<Heading>(out, y) =
-            Emrys::plus<Heading>(block<Heading>(in, x), turn);
+            dt * block<TurnRate>(inSpace, x);
+        auto y = Emrys::zeros<T>(outSpace);
+        block<Position>(outSpace, y) =
+            Emrys::plus<Position>(block<Position>(inSpace, x), displacement);
+        block<Heading>(outSpace, y) =
+            Emrys::plus<Heading>(block<Heading>(inSpace, x), turn);
         return y;
     },
     Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>,

@@ -78,8 +78,8 @@ auto
 pushed()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const &, auto const & x, auto dt) {
-            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Push>(in, x)};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, auto dt) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Push>(inSpace, x)};
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Push>),
         Emrys::writes(Emrys::path<Position>)
@@ -177,8 +177,8 @@ TEST(SimulateMeasurement, DrawsHaveTheFunctionsValueAndTheNoisesCovariance)
     auto const r = Eigen::Matrix2d{{0.1, 0.02}, {0.02, 0.05}};
     auto const offset = Eigen::Vector2d{-1.0, 0.5};
     auto const fix = measurementModel(
-        [offset](auto const & in, auto const &, auto const & x) {
-            return (block<Position>(in, x) + offset).eval();
+        [offset](auto const & inSpace, auto const &, auto const & x) {
+            return (block<Position>(inSpace, x) + offset).eval();
         },
         reads(path<Position>),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), r})
@@ -202,8 +202,8 @@ TEST(SimulateMeasurement, DrawsHaveTheFunctionsValueAndTheNoisesCovariance)
 TEST(SimulateMeasurement, APeriodicMeasurementStaysInItsInterval)
 {
     auto const bearing = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
             return Eigen::Matrix<T, 1, 1>{Eigen::numext::atan2(T(p(1)), T(p(0)))};
         },
         reads(path<Position>),
@@ -233,9 +233,11 @@ TEST(SimulateMeasurement, InputNoisePassesThroughTheFunction)
     {};
 
     auto const scaled = measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(p.squaredNorm())) * (T(1) + block<Scale>(in, x)(0))};
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
+            return Eigen::Matrix<T, 1, 1>{
+                Eigen::numext::sqrt(T(p.squaredNorm())) * (T(1) + block<Scale>(inSpace, x)(0))
+            };
         },
         reads(path<Position>, path<Scale>)
     );
@@ -268,17 +270,17 @@ TEST(SimulateMeasurement, AModelKnownByItsLikelihoodDrawsBySample)
     struct Ownship : State
     {};
 
-    auto const range = [](auto const & in, auto const & x) {
-        return block<Position>(in, x).norm() + block<Offset>(in, x)(0);
+    auto const range = [](auto const & inSpace, auto const & x) {
+        return block<Position>(inSpace, x).norm() + block<Offset>(inSpace, x)(0);
     };
     auto const delayed = measurementModel(
         reads(path<Position>, path<Offset>),
-        Emrys::logLikelihood([range]<typename T>(auto const & in, auto const & x, auto const & z) {
-            T const e = z(0) - range(in, x);
+        Emrys::logLikelihood([range]<typename T>(auto const & inSpace, auto const & x, auto const & z) {
+            T const e = z(0) - range(inSpace, x);
             return e < 0 ? -std::numeric_limits<T>::infinity() : std::log(T(2)) - 2 * e;
         }),
-        Emrys::sample([range]<typename T>(auto const & in, auto const & x, auto & rng) {
-            return Eigen::Matrix<T, 1, 1>{range(in, x) + std::exponential_distribution<T>{2.0}(rng)};
+        Emrys::sample([range]<typename T>(auto const & inSpace, auto const & x, auto & rng) {
+            return Eigen::Matrix<T, 1, 1>{range(inSpace, x) + std::exponential_distribution<T>{2.0}(rng)};
         })
     );
     auto const offset = GaussianParams<Offset>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{0.01}};
@@ -297,12 +299,12 @@ TEST(SimulateMeasurement, AModelKnownByItsLikelihoodDrawsBySample)
 
     auto const distance = measurementModel(
         reads(path<Position>),
-        Emrys::logLikelihood([](auto const & in, auto const & x, auto const & z) {
-            return -std::abs(z(0) - block<Position>(in, x).norm());
+        Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const & z) {
+            return -std::abs(z(0) - block<Position>(inSpace, x).norm());
         }),
-        Emrys::sample([](auto const & in, auto const & x, auto & generator) {
+        Emrys::sample([](auto const & inSpace, auto const & x, auto & generator) {
             return Eigen::Matrix<double, 1, 1>{
-                block<Position>(in, x).norm() + std::exponential_distribution<double>{2.0}(generator)
+                block<Position>(inSpace, x).norm() + std::exponential_distribution<double>{2.0}(generator)
             };
         })
     );

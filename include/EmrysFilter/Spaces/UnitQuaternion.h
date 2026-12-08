@@ -157,7 +157,7 @@ struct UnitQuaternion
      * \f$ \mathrm{Exp}(\delta) = (\hat\delta \sin\tfrac\theta2, \cos\tfrac\theta2) \f$ with
      * \f$ \theta = |\delta| \f$, and its series below a small angle, where it stays
      * differentiable. A process model that integrates a body rate \f$ \omega \f$ over \f$ \Delta t \f$
-     * writes <tt>auto q = map(block<Attitude>(out, y)); q = q * exponential(omega * dt);</tt>.
+     * writes <tt>auto q = map(block<Attitude>(outSpace, y)); q = q * exponential(omega * dt);</tt>.
      */
     template <typename Derived>
     [[nodiscard]] static Eigen::Quaternion<typename Derived::Scalar>

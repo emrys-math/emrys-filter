@@ -111,9 +111,9 @@ dwellNoise(Dwell const & d)
 auto
 dwellFunction(Dwell const & d)
 {
-    return [detected = d.detected]<typename T>(auto const & in, auto const &, auto const & x) {
-        auto const target = block<Target>(in, x);
-        auto const receivers = block<Receivers>(in, x);
+    return [detected = d.detected]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        auto const target = block<Target>(inSpace, x);
+        auto const receivers = block<Receivers>(inSpace, x);
         auto const range = [&](auto const & from) {
             return T(Eigen::numext::sqrt(T((target - from).squaredNorm())));
         };

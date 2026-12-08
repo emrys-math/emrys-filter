@@ -448,28 +448,28 @@ addSpectralDensity(Matrix & q, BlockRows const & rows, Value const & value, Scal
 }
 
 /** Adds the part \a part of continuousNoise(), discretized over \a dt as \f$ Q_c \, \Delta t \f$, to
- * \a q, a matrix over the differences of the output space \a out: on the block its path names, or
+ * \a q, a matrix over the differences of the output space \a outSpace: on the block its path names, or
  * on the whole space for an unplaced part.
  */
 template <typename Out, typename Matrix, typename Part, typename Scalar>
 void
-addContinuousPart(Out const & out, Matrix & q, Part const & part, Scalar dt)
+addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt)
 {
     if constexpr (isOnPath<Part>)
     {
         [&]<typename X, typename Path, typename Selection>(OnPath<X, Path, Selection> const & placed) {
             if constexpr (std::is_same_v<Selection, NoSelection>)
             {
-                addSpectralDensity(q, differenceBlockRows<Path>(out), placed.value, dt);
+                addSpectralDensity(q, differenceBlockRows<Path>(outSpace), placed.value, dt);
             }
             else if constexpr (RepetitionIndex<Selection>)
             {
-                addSpectralDensity(q, repetitionBlockRows<true, Path>(out, placed.selection), placed.value, dt);
+                addSpectralDensity(q, repetitionBlockRows<true, Path>(outSpace, placed.selection), placed.value, dt);
             }
             else
             {
                 // The repetitions selected need not be one run: the density goes on their coordinates.
-                auto const rows = selectionCoordinates<true, Path>(out, placed.selection);
+                auto const rows = selectionCoordinates<true, Path>(outSpace, placed.selection);
                 if constexpr (MatrixExpression<X>)
                 {
                     EMRYS_FILTER_ASSERT(
@@ -499,7 +499,7 @@ addContinuousPart(Out const & out, Matrix & q, Part const & part, Scalar dt)
     }
     else
     {
-        addSpectralDensity(q, BlockRows{0, differenceDimension(out)}, part, dt);
+        addSpectralDensity(q, BlockRows{0, differenceDimension(outSpace)}, part, dt);
     }
 }
 
@@ -575,12 +575,12 @@ public:
         return m_matrix;
     }
 
-    /** \returns \f$ F x \f$ for \a x, a vector in the state space \a in, with \f$ F \f$ as its
+    /** \returns \f$ F x \f$ for \a x, a vector in the state space \a inSpace, with \f$ F \f$ as its
      * Jacobian; the step is not read, and the state's coordinates must add their values
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()([[maybe_unused]] In const & in, Out const &, X const & x, TimeScalar) const
+    operator()([[maybe_unused]] In const & inSpace, Out const &, X const & x, TimeScalar) const
     {
         static_assert(
             blocksAddValues<In>,
@@ -651,15 +651,15 @@ inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); 
  * [model-policies], [continuous-time-noise]).
  *
  * processModel() builds one, and the built-in models are ones; a user never spells the type. The
- * function is called as <tt>f(in, out, x, dt)</tt>, <tt>f(in, x, dt)</tt>, or <tt>f(x, dt)</tt>,
- * whichever it takes, with \a in the instance of the input space that reads() defines, \a out the
+ * function is called as <tt>f(inSpace, outSpace, x, dt)</tt>, <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>,
+ * whichever it takes, with \a inSpace the instance of the input space that reads() defines, \a outSpace the
  * instance of the output space that writes() defines, built from the state's blocks, \a x a vector
- * in \a in, which it reads with <tt>block<Name>(in, x)</tt>, and \a dt the step in the filter's
- * scalar (see \ref Time); it returns a vector in \a out, which it may fill block by block from
- * <tt>zeros<T>(out)</tt>, either generic in the scalar of \a x or with its Jacobian beside it
- * (writesJacobians(), decisions.md [returned-jacobians]), rows in \a out's differences and columns in
- * \a in's. A function generic in the scalar may take it as its one template parameter,
- * <tt>[]\<typename T\>(auto const & in, auto const & out, auto const & x, double dt)</tt>, which the
+ * in \a inSpace, which it reads with <tt>block<Name>(inSpace, x)</tt>, and \a dt the step in the filter's
+ * scalar (see \ref Time); it returns a vector in \a outSpace, which it may fill block by block from
+ * <tt>zeros<T>(outSpace)</tt>, either generic in the scalar of \a x or with its Jacobian beside it
+ * (writesJacobians(), decisions.md [returned-jacobians]), rows in \a outSpace's differences and columns in
+ * \a inSpace's. A function generic in the scalar may take it as its one template parameter,
+ * <tt>[]\<typename T\>(auto const & inSpace, auto const & outSpace, auto const & x, double dt)</tt>, which the
  * call supplies (decisions.md [function-scalars]). The next state is the state with the written blocks replaced. A
  * model without reads() and writes() reads and writes the whole state of the filter it is given to, and both spaces are
  * the state's (decisions.md [whole-state-models]).
@@ -739,36 +739,36 @@ public:
     }
 
     /** \returns the process noise \f$ Q \f$ over the step \a dt, a matrix in \a Scalar over the
-     * differences of the output space instance \a out: a built-in model's closed form, the spectral
+     * differences of the output space instance \a outSpace: a built-in model's closed form, the spectral
      * densities of continuousNoise() times the step, a fixed \f$ Q \f$ from additiveNoise(), or zero
      */
     template <typename Scalar, typename Out>
     [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
-    noiseOver(Out const & out, [[maybe_unused]] Scalar dt) const
+    noiseOver(Out const & outSpace, [[maybe_unused]] Scalar dt) const
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
-        if constexpr (requires { m_function.template noiseOver<Scalar>(out, dt); })
+        if constexpr (requires { m_function.template noiseOver<Scalar>(outSpace, dt); })
         {
-            q = m_function.template noiseOver<Scalar>(out, dt);
+            q = m_function.template noiseOver<Scalar>(outSpace, dt);
         }
         else if constexpr (has<internal::PolicyKind::discreteNoise>)
         {
-            q = policy<internal::PolicyKind::discreteNoise>().function(out, dt);
+            q = policy<internal::PolicyKind::discreteNoise>().function(outSpace, dt);
         }
         else if constexpr (has<internal::PolicyKind::continuousNoise>)
         {
             std::apply(
                 [&](auto const &... parts) {
-                    (internal::addContinuousPart(out, q, parts, dt), ...);
+                    (internal::addContinuousPart(outSpace, q, parts, dt), ...);
                 },
                 policy<internal::PolicyKind::continuousNoise>().parts()
             );
         }
         else if constexpr (has<internal::PolicyKind::additiveNoise>)
         {
-            auto const placed = internal::placeNoise(out, policy<internal::PolicyKind::additiveNoise>());
+            auto const placed = internal::placeNoise(outSpace, policy<internal::PolicyKind::additiveNoise>());
             using Placed = std::remove_cvref_t<decltype(placed)>;
             static_assert(
                 !internal::isGaussianMixture<typename Placed::Distribution>,
@@ -822,8 +822,8 @@ private:
 };
 
 /** \ingroup Models
- * \returns the process model whose function is \a function, <tt>f(in, out, x, dt)</tt>,
- * <tt>f(in, x, dt)</tt>, or <tt>f(x, dt)</tt>, told apart by the count of its arguments, with
+ * \returns the process model whose function is \a function, <tt>f(inSpace, outSpace, x, dt)</tt>,
+ * <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>, told apart by the count of its arguments, with
  * \a policies, each a call such as reads(), writes(), affineIn(), continuousNoise(), or
  * additiveNoise(), in any order and each at most once (decisions.md [model-policies]). A model reads
  * what reads() names and writes the blocks of the state that writes() names; a model with neither
@@ -844,12 +844,12 @@ private:
  *
  * \code
  * auto const kinematics = processModel(
- *     []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
- *       auto const v = block<Velocity>(in, x);
- *       auto const a = less<SpecificForce>(block<SpecificForce>(in, x), block<AccelBias>(in, x));
- *       auto y = zeros<T>(out);
- *       block<Position>(out, y) = block<Position>(in, x) + dt * v + (dt * dt / 2) * a;
- *       block<Velocity>(out, y) = v + dt * a;
+ *     []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+ *       auto const v = block<Velocity>(inSpace, x);
+ *       auto const a = less<SpecificForce>(block<SpecificForce>(inSpace, x), block<AccelBias>(inSpace, x));
+ *       auto y = zeros<T>(outSpace);
+ *       block<Position>(outSpace, y) = block<Position>(inSpace, x) + dt * v + (dt * dt / 2) * a;
+ *       block<Velocity>(outSpace, y) = v + dt * a;
  *       return y;
  *     },
  *     reads(path<Position>, path<Velocity>, path<AccelBias>, path<SpecificForce>),
@@ -1021,14 +1021,14 @@ using WritesOf = Writes<AsTagPath<Paths>...>;
  */
 struct IdentityStep
 {
-    /** \returns \a x in \a out, with the identity Jacobian over its differences */
+    /** \returns \a x in \a outSpace, with the identity Jacobian over its differences */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const &, Out const & out, X const & x, TimeScalar) const
+    operator()(In const &, Out const & outSpace, X const & x, TimeScalar) const
     {
         using T = ScalarOf<X>;
         using JacobianMatrix = typename Moments<Out, TimeScalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         return withJacobian(typename Moments<Out, T>::VectorType{x}, JacobianMatrix{JacobianMatrix::Identity(n, n)});
     }
 };
@@ -1080,19 +1080,19 @@ struct KinematicStep
 {
     static constexpr int Order = int(sizeof...(Tags));  ///< the number of blocks in the chain
 
-    /** \returns the chain's step of \a x in \a out, with its Jacobian over the differences */
+    /** \returns the chain's step of \a x in \a outSpace, with its Jacobian over the differences */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
     {
         using T = ScalarOf<X>;
         using Vector = typename Moments<Out, T>::VectorType;
         using JacobianMatrix = typename Moments<Out, TimeScalar>::MatrixType;
-        auto const starts = std::array<Eigen::Index, sizeof...(Tags)>{blockRows<Tags>(in).start...};
+        auto const starts = std::array<Eigen::Index, sizeof...(Tags)>{blockRows<Tags>(inSpace).start...};
         auto const differenceStarts =
-            std::array<Eigen::Index, sizeof...(Tags)>{differenceBlockRows<Tags>(out).start...};
+            std::array<Eigen::Index, sizeof...(Tags)>{differenceBlockRows<Tags>(outSpace).start...};
         auto const dtPowers = powersOf<sizeof...(Tags)>(dt);
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Vector y{x};
         JacobianMatrix jacobian = JacobianMatrix::Identity(n, n);
         for (int i = 0; i < Order; ++i)
@@ -1135,15 +1135,15 @@ struct KinematicNoise
         return (2 * Order - 1 - i - j) * factorial(Order - 1 - i) * factorial(Order - 1 - j);
     }
 
-    /** \returns \f$ Q \f$ over \a dt, over the differences of \a out */
+    /** \returns \f$ Q \f$ over \a dt, over the differences of \a outSpace */
     template <typename Out, typename TimeScalar>
     [[nodiscard]] typename Moments<Out, TimeScalar>::MatrixType
-    operator()(Out const & out, TimeScalar dt) const
+    operator()(Out const & outSpace, TimeScalar dt) const
     {
         using Matrix = typename Moments<Out, TimeScalar>::MatrixType;
-        auto const starts = std::array<Eigen::Index, sizeof...(Tags)>{differenceBlockRows<Tags>(out).start...};
+        auto const starts = std::array<Eigen::Index, sizeof...(Tags)>{differenceBlockRows<Tags>(outSpace).start...};
         auto const dtPowers = powersOf<2 * sizeof...(Tags)>(dt);
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
         for (int i = 0; i < Order; ++i)
         {
@@ -1177,12 +1177,12 @@ struct OrnsteinUhlenbeckStep
     /** \returns the block decayed, with \f$ \phi I \f$ as its Jacobian */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const &, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const &, Out const & outSpace, X const & x, TimeScalar dt) const
     {
         using T = ScalarOf<X>;
         using JacobianMatrix = typename Moments<Out, TimeScalar>::MatrixType;
         TimeScalar const phi = decay(dt);
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         return withJacobian(
             typename Moments<Out, T>::VectorType{T(phi) * x},
             JacobianMatrix{phi * JacobianMatrix::Identity(n, n)}
@@ -1202,15 +1202,15 @@ struct OrnsteinUhlenbeckMeanStep
     /** \returns the block moved toward the mean, with its Jacobian over the input's differences */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
     {
         using T = ScalarOf<X>;
         using JacobianMatrix = CrossMatrixOf<Out, In, TimeScalar>;
         constexpr int Values = rowsAtCompileTime<false, Block>;
         constexpr int Differences = rowsAtCompileTime<true, Block>;
         TimeScalar const phi = Eigen::numext::exp(TimeScalar(-dt / TimeScalar(timeConstant)));
-        BlockRows const own = blockRows<Block>(in);
-        BlockRows const mean = blockRows<Mean>(in);
+        BlockRows const own = blockRows<Block>(inSpace);
+        BlockRows const mean = blockRows<Mean>(inSpace);
         EMRYS_FILTER_ASSERT(
             own.size == mean.size && "the mean an OrnsteinUhlenbeck model reverts to has the size of its block"
         );
@@ -1218,12 +1218,12 @@ struct OrnsteinUhlenbeckMeanStep
             T(phi) * middleRowsOf<Values>(x, own.start, own.size)
             + T(1 - phi) * middleRowsOf<Values>(x, mean.start, mean.size)
         };
-        Eigen::Index const n = differenceDimension(out);
-        JacobianMatrix jacobian = JacobianMatrix::Zero(n, differenceDimension(in));
-        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Block>(in).start, n, n)
+        Eigen::Index const n = differenceDimension(outSpace);
+        JacobianMatrix jacobian = JacobianMatrix::Zero(n, differenceDimension(inSpace));
+        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Block>(inSpace).start, n, n)
             .diagonal()
             .setConstant(phi);
-        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Mean>(in).start, n, n)
+        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Mean>(inSpace).start, n, n)
             .diagonal()
             .setConstant(1 - phi);
         return withJacobian(std::move(y), std::move(jacobian));
@@ -1239,14 +1239,14 @@ struct OrnsteinUhlenbeckNoise
     Scalar timeConstant;  ///< \f$ \tau \f$
     Scalar variance;      ///< \f$ \sigma^2 \f$
 
-    /** \returns \f$ \sigma^2 (1 - \phi^2) I \f$ over the differences of \a out */
+    /** \returns \f$ \sigma^2 (1 - \phi^2) I \f$ over the differences of \a outSpace */
     template <typename Out, typename TimeScalar>
     [[nodiscard]] typename Moments<Out, TimeScalar>::MatrixType
-    operator()(Out const & out, TimeScalar dt) const
+    operator()(Out const & outSpace, TimeScalar dt) const
     {
         using Matrix = typename Moments<Out, TimeScalar>::MatrixType;
         TimeScalar const phi = Eigen::numext::exp(TimeScalar(-dt / TimeScalar(timeConstant)));
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         return Matrix{TimeScalar(variance) * (1 - phi * phi) * Matrix::Identity(n, n)};
     }
 };
@@ -1254,16 +1254,16 @@ struct OrnsteinUhlenbeckNoise
 /** The function of a Zero model: \f$ y = 0 \f$, with the zero matrix as its Jacobian. */
 struct ZeroStep
 {
-    /** \returns zero in \a out, with the zero Jacobian over its differences */
+    /** \returns zero in \a outSpace, with the zero Jacobian over its differences */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const &, Out const & out, X const &, TimeScalar) const
+    operator()(In const &, Out const & outSpace, X const &, TimeScalar) const
     {
         using T = ScalarOf<X>;
         using JacobianMatrix = typename Moments<Out, TimeScalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         return withJacobian(
-            typename Moments<Out, T>::VectorType{zeros<T>(out)},
+            typename Moments<Out, T>::VectorType{zeros<T>(outSpace)},
             JacobianMatrix{JacobianMatrix::Zero(n, n)}
         );
     }
@@ -1275,13 +1275,13 @@ struct ZeroNoise
 {
     Scalar variance;  ///< \f$ \sigma^2 \f$
 
-    /** \returns \f$ \sigma^2 I \f$ over the differences of \a out */
+    /** \returns \f$ \sigma^2 I \f$ over the differences of \a outSpace */
     template <typename Out, typename TimeScalar>
     [[nodiscard]] typename Moments<Out, TimeScalar>::MatrixType
-    operator()(Out const & out, TimeScalar) const
+    operator()(Out const & outSpace, TimeScalar) const
     {
         using Matrix = typename Moments<Out, TimeScalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         return Matrix{TimeScalar(variance) * Matrix::Identity(n, n)};
     }
 };
@@ -2232,46 +2232,46 @@ partsSelectionsAgree(Space const & space, std::tuple<Parts...> const & parts)
 }
 
 /** \returns the input space instance of \a Part, a part of a composition: its names' blocks of the
- * whole's input \a in
+ * whole's input \a inSpace
  */
 template <typename Part, typename In>
 [[nodiscard]] auto
-partIn(In const & in)
+partIn(In const & inSpace)
 {
     using PartIn = typename Part::template Policy<PolicyKind::reads>::InputSpace;
     return [&]<typename... Items>(std::tuple<Items...> *) {
-        return PartIn{pathBlock<typename Items::NameType>(in)...};
+        return PartIn{pathBlock<typename Items::NameType>(inSpace)...};
     }(static_cast<ReadItemsOf<Part> *>(nullptr));
 }
 
 /** \returns the input vector of \a Part, over its input \a pin: its names' blocks of \a x, a
- * vector in the whole's input \a in
+ * vector in the whole's input \a inSpace
  */
 template <typename Part, typename In, typename PartIn, typename X>
 [[nodiscard]] auto
-partVector(In const & in, PartIn const & pin, X const & x)
+partVector(In const & inSpace, PartIn const & pin, X const & x)
 {
     auto px = zeros<typename X::Scalar>(pin);
     [&]<typename... Items>(std::tuple<Items...> *) {
-        ((block<typename Items::NameType>(pin, px) = block<typename Items::NameType>(in, x)), ...);
+        ((block<typename Items::NameType>(pin, px) = block<typename Items::NameType>(inSpace, x)), ...);
     }(static_cast<ReadItemsOf<Part> *>(nullptr));
     return px;
 }
 
 /** \returns the output space instance of \a Part, a part of a composition: its names' blocks of
- * the whole's output \a out
+ * the whole's output \a outSpace
  */
 template <typename Part, typename Out>
 [[nodiscard]] OutputSpaceOf<Part>
-partOut(Out const & out)
+partOut(Out const & outSpace)
 {
     return [&]<typename... Names>(std::tuple<Names...> *) {
-        return OutputSpaceOf<Part>{pathBlock<Names>(out)...};
+        return OutputSpaceOf<Part>{pathBlock<Names>(outSpace)...};
     }(static_cast<CompositeBlocks<OutputSpaceOf<Part>> *>(nullptr));
 }
 
 /** Writes the row block \a Row of a part's Jacobian \a partJacobian, over its output \a pout and
- * input \a pin, into the whole's \a jacobian over \a out and \a in, one column block per item the
+ * input \a pin, into the whole's \a jacobian over \a outSpace and \a inSpace, one column block per item the
  * part reads.
  */
 template <
@@ -2285,8 +2285,8 @@ template <
     typename... Items>
 void
 partJacobianRow(
-    Out const & out,
-    In const & in,
+    Out const & outSpace,
+    In const & inSpace,
     J & jacobian,
     POut const & pout,
     PIn const & pin,
@@ -2294,7 +2294,7 @@ partJacobianRow(
     std::tuple<Items...> *
 )
 {
-    ((diffBlock<Row, typename Items::NameType>(out, in, jacobian) =
+    ((diffBlock<Row, typename Items::NameType>(outSpace, inSpace, jacobian) =
           diffBlock<Row, typename Items::NameType>(pout, pin, partJacobian)),
      ...);
 }
@@ -2321,8 +2321,8 @@ template <
 void
 stepPart(
     Parts const & parts,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     Y & y,
     [[maybe_unused]] J & jacobian,
@@ -2331,9 +2331,9 @@ stepPart(
 )
 {
     using Part = std::tuple_element_t<I, Parts>;
-    auto const pin = partIn<Part>(in);
-    auto const pout = partOut<Part>(out);
-    auto const px = partVector<Part>(in, pin, x);
+    auto const pin = partIn<Part>(inSpace);
+    auto const pout = partOut<Part>(outSpace);
+    auto const px = partVector<Part>(inSpace, pin, x);
     auto result = [&] {
         auto const & function = std::get<I>(parts).function();
         if constexpr (std::is_same_v<J, ValuesOnly>)
@@ -2353,11 +2353,18 @@ stepPart(
     auto const & value = valueOf(result);
     using Names = CompositeBlocks<OutputSpaceOf<Part>>;
     [&]<typename... Rows>(std::tuple<Rows...> *) {
-        ((block<Rows>(out, y) = block<Rows>(pout, value)), ...);
+        ((block<Rows>(outSpace, y) = block<Rows>(pout, value)), ...);
         if constexpr (!std::is_same_v<J, NoPolicy> && !std::is_same_v<J, ValuesOnly>)
         {
-            (partJacobianRow<
-                 Rows>(out, in, jacobian, pout, pin, result.jacobian, static_cast<ReadItemsOf<Part> *>(nullptr)),
+            (partJacobianRow<Rows>(
+                 outSpace,
+                 inSpace,
+                 jacobian,
+                 pout,
+                 pin,
+                 result.jacobian,
+                 static_cast<ReadItemsOf<Part> *>(nullptr)
+             ),
              ...);
         }
     }(static_cast<Names *>(nullptr));
@@ -2371,22 +2378,22 @@ template <typename... Models, typename In, typename Out, typename X, typename...
 [[nodiscard]] auto
 stepPartsValues(
     std::tuple<Models...> const & parts,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     Extra const &... extra
 )
 {
-    auto y = zeros<typename X::Scalar>(out);
+    auto y = zeros<typename X::Scalar>(outSpace);
     auto valuesOnly = ValuesOnly{};
     [&]<std::size_t... I>(std::index_sequence<I...>) {
-        (stepPart<I>(parts, in, out, x, y, valuesOnly, EveryBlock{}, extra...), ...);
+        (stepPart<I>(parts, inSpace, outSpace, x, y, valuesOnly, EveryBlock{}, extra...), ...);
     }(std::index_sequence_for<Models...>{});
     return y;
 }
 
 /** \returns stepParts() with each part's function marked writesJacobians() asked for the blocks
- * \a wanted says alone, one flag per block of the whole's input \a in, or every block's for
+ * \a wanted says alone, one flag per block of the whole's input \a inSpace, or every block's for
  * EveryBlock: the Jacobian zero in the other blocks' columns
  */
 template <
@@ -2401,14 +2408,14 @@ template <
 stepPartsWanted(
     std::tuple<Models...> const & parts,
     Wanted const & wanted,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     Extra const &... extra
 )
 {
     constexpr bool AllJacobians = (returnsJacobianWith<Models, JacobianScalar, Extra...> && ...);
-    auto y = zeros<typename X::Scalar>(out);
+    auto y = zeros<typename X::Scalar>(outSpace);
     auto jacobian = [&] {
         if constexpr (AllJacobians)
         {
@@ -2418,7 +2425,7 @@ stepPartsWanted(
                 valueDimensionAtCompileTime<DifferenceSpace<In>>,
                 maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
                 maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-            return JacobianMatrix{JacobianMatrix::Zero(differenceDimension(out), differenceDimension(in))};
+            return JacobianMatrix{JacobianMatrix::Zero(differenceDimension(outSpace), differenceDimension(inSpace))};
         }
         else
         {
@@ -2426,7 +2433,7 @@ stepPartsWanted(
         }
     }();
     [&]<std::size_t... I>(std::index_sequence<I...>) {
-        (stepPart<I>(parts, in, out, x, y, jacobian, wanted, extra...), ...);
+        (stepPart<I>(parts, inSpace, outSpace, x, y, jacobian, wanted, extra...), ...);
     }(std::index_sequence_for<Models...>{});
     if constexpr (AllJacobians)
     {
@@ -2438,16 +2445,22 @@ stepPartsWanted(
     }
 }
 
-/** \returns the models \a parts side by side at \a x, a vector in the whole's input space \a in,
- * into the whole's output space \a out, each called with \a extra after its input: each part's
+/** \returns the models \a parts side by side at \a x, a vector in the whole's input space \a inSpace,
+ * into the whole's output space \a outSpace, each called with \a extra after its input: each part's
  * function on its own input, its result written by block, and with the Jacobian, in
  * \a JacobianScalar, assembled from the parts' when every part returns one
  */
 template <typename JacobianScalar, typename... Models, typename In, typename Out, typename X, typename... Extra>
 [[nodiscard]] auto
-stepParts(std::tuple<Models...> const & parts, In const & in, Out const & out, X const & x, Extra const &... extra)
+stepParts(
+    std::tuple<Models...> const & parts,
+    In const & inSpace,
+    Out const & outSpace,
+    X const & x,
+    Extra const &... extra
+)
 {
-    return stepPartsWanted<JacobianScalar>(parts, EveryBlock{}, in, out, x, extra...);
+    return stepPartsWanted<JacobianScalar>(parts, EveryBlock{}, inSpace, outSpace, x, extra...);
 }
 
 /** Whether the function of any of the models \a Models takes batches (decisions.md
@@ -2553,8 +2566,8 @@ template <
 void
 stepPartJacobians(
     F const & function,
-    [[maybe_unused]] In const & in,
-    Out const & out,
+    [[maybe_unused]] In const & inSpace,
+    Out const & outSpace,
     PIn const & pin,
     POut const & pout,
     PX const & px,
@@ -2637,7 +2650,10 @@ stepPartJacobians(
                         return Emrys::jacobian<Name>(y, j);
                     }();
                     [&]<typename... Rows>(std::tuple<Rows...> *) {
-                        ((target.middleRows(differenceBlockRows<Rows>(out).start, differenceBlockRows<Rows>(out).size) =
+                        ((target.middleRows(
+                              differenceBlockRows<Rows>(outSpace).start,
+                              differenceBlockRows<Rows>(outSpace).size
+                          ) =
                               pj.block(
                                   differenceBlockRows<Rows>(pout).start,
                                   j * pw + offset,
@@ -2654,7 +2670,7 @@ stepPartJacobians(
 }
 
 /** Writes into \a y, the BatchedOutput of the whole, the models \a parts side by side at a batch
- * \a x, a column per point in the whole's input space \a in, into the whole's output space \a out,
+ * \a x, a column per point in the whole's input space \a inSpace, into the whole's output space \a outSpace,
  * each called with \a extra after its input (decisions.md [batched-functions]): each part's input
  * gathered column by column, a part whose function takes batches called once over its columns and
  * any other at each column, and its values written by block.
@@ -2663,8 +2679,8 @@ template <typename... Models, typename In, typename Out, typename X, typename Y,
 void
 stepPartsBatch(
     std::tuple<Models...> const & parts,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     Y & y,
     Extra const &... extra
@@ -2687,8 +2703,8 @@ stepPartsBatch(
         (
             [&] {
                 using Part = std::tuple_element_t<I, std::tuple<Models...>>;
-                auto const pin = partIn<Part>(in);
-                auto const pout = partOut<Part>(out);
+                auto const pin = partIn<Part>(inSpace);
+                auto const pout = partOut<Part>(outSpace);
                 using PIn = std::remove_cvref_t<decltype(pin)>;
                 using POut = OutputSpaceOf<Part>;
                 using PX =
@@ -2699,14 +2715,14 @@ stepPartsBatch(
                 px.resize(valueDimension(pin), count);
                 for (Eigen::Index j = 0; j < count; ++j)
                 {
-                    px.col(j) = partVector<Part>(in, pin, x.col(j));
+                    px.col(j) = partVector<Part>(inSpace, pin, x.col(j));
                 }
                 auto py = PY{};
                 py.resize(valueDimension(pout), count);
                 auto const & function = std::get<I>(parts).function();
                 if constexpr (Forwards)
                 {
-                    stepPartJacobians<Part>(function, in, out, pin, pout, px, py, y, extra...);
+                    stepPartJacobians<Part>(function, inSpace, outSpace, pin, pout, px, py, y, extra...);
                 }
                 else if constexpr (takesBatches<std::remove_cvref_t<decltype(function)>>)
                 {
@@ -2721,7 +2737,7 @@ stepPartsBatch(
                     }
                 }
                 [&]<typename... Rows>(std::tuple<Rows...> *) {
-                    ((block<Rows>(out, values) = block<Rows>(pout, py)), ...);
+                    ((block<Rows>(outSpace, values) = block<Rows>(pout, py)), ...);
                 }(static_cast<CompositeBlocks<POut> *>(nullptr));
             }(),
             ...
@@ -2990,37 +3006,37 @@ public:
         return m_parts;
     }
 
-    /** \returns the whole's step of \a x, a vector in the input space \a in, into the output space
-     * \a out over \a dt: each part's function on its own input, its result written by block, and the
+    /** \returns the whole's step of \a x, a vector in the input space \a inSpace, into the output space
+     * \a outSpace over \a dt: each part's function on its own input, its result written by block, and the
      * Jacobian assembled from the parts' when every part returns one
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
-        return internal::stepParts<TimeScalar>(m_parts, in, out, x, dt);
+        return internal::stepParts<TimeScalar>(m_parts, inSpace, outSpace, x, dt);
     }
 
     /** \returns the whole's step of \a x, the value alone, each part asked for its value alone */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    valueAt(In const & in, Out const & out, X const & x, TimeScalar dt) const
+    valueAt(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
-        return internal::stepPartsValues(m_parts, in, out, x, dt);
+        return internal::stepPartsValues(m_parts, inSpace, outSpace, x, dt);
     }
 
     /** \returns the whole's step of \a x with the Jacobian of the blocks \a wanted says, one flag per
-     * block of the input \a in, each part asked for those of its own blocks alone, zero in the columns
+     * block of the input \a inSpace, each part asked for those of its own blocks alone, zero in the columns
      * of the others: what a method that reads some blocks' columns alone asks for
      */
     template <typename Wanted, typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
-    withWanted(Wanted const & wanted, In const & in, Out const & out, X const & x, TimeScalar dt) const
+    withWanted(Wanted const & wanted, In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
         requires MatrixExpression<X>
     {
-        return internal::stepPartsWanted<TimeScalar>(m_parts, wanted, in, out, x, dt);
+        return internal::stepPartsWanted<TimeScalar>(m_parts, wanted, inSpace, outSpace, x, dt);
     }
 
     /// whether the whole takes a batch: a part's function does (decisions.md [batched-functions])
@@ -3039,29 +3055,29 @@ public:
     }
 
     /** Writes into \a y the whole's step of a batch \a x, a column per point in the input space
-     * \a in, into the output space \a out over \a dt: each batched part called once over its
+     * \a inSpace, into the output space \a outSpace over \a dt: each batched part called once over its
      * columns, and each other part at each column (internal::stepPartsBatch())
      */
     template <typename In, typename Out, typename X, typename TimeScalar, typename Y>
     void
-    operator()(In const & in, Out const & out, X const & x, TimeScalar dt, Y & y) const
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt, Y & y) const
         requires TakesBatches
     {
-        internal::stepPartsBatch(m_parts, in, out, x, y, dt);
+        internal::stepPartsBatch(m_parts, inSpace, outSpace, x, y, dt);
     }
 
     /** \returns the process noise \f$ Q \f$ over \a dt, over the differences of the output space
-     * instance \a out: block-diagonal, each part's over its own blocks
+     * instance \a outSpace: block-diagonal, each part's over its own blocks
      */
     template <typename Scalar, typename Out>
     [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
-    noiseOver(Out const & out, Scalar dt) const
+    noiseOver(Out const & outSpace, Scalar dt) const
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
-        Eigen::Index const n = differenceDimension(out);
+        Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            (noisePart<I, Scalar>(out, dt, q), ...);
+            (noisePart<I, Scalar>(outSpace, dt, q), ...);
         }(std::index_sequence_for<Models...>{});
         return q;
     }
@@ -3090,27 +3106,27 @@ private:
     template <std::size_t I>
     using Part = std::tuple_element_t<I, std::tuple<Models...>>;
 
-    /** Adds part \a I's noise over \a dt to \a q, on its blocks of \a out. */
+    /** Adds part \a I's noise over \a dt to \a q, on its blocks of \a outSpace. */
     template <std::size_t I, typename Scalar, typename Out, typename Q>
     void
-    noisePart(Out const & out, Scalar dt, Q & q) const
+    noisePart(Out const & outSpace, Scalar dt, Q & q) const
     {
-        auto const pout = internal::partOut<Part<I>>(out);
+        auto const pout = internal::partOut<Part<I>>(outSpace);
         auto const partNoise = std::get<I>(m_parts).template noiseOver<Scalar>(pout, dt);
         using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
         [&]<typename... Rows>(std::tuple<Rows...> *) {
-            (noiseRow<Rows>(out, q, pout, partNoise, static_cast<Names *>(nullptr)), ...);
+            (noiseRow<Rows>(outSpace, q, pout, partNoise, static_cast<Names *>(nullptr)), ...);
         }(static_cast<Names *>(nullptr));
     }
 
     /** Writes the row block \a Row of a part's noise \a partNoise over its output \a pout into the
-     * whole's \a q over \a out, one column block per block the part writes.
+     * whole's \a q over \a outSpace, one column block per block the part writes.
      */
     template <typename Row, typename Out, typename Q, typename POut, typename PQ, typename... Columns>
     static void
-    noiseRow(Out const & out, Q & q, POut const & pout, PQ const & partNoise, std::tuple<Columns...> *)
+    noiseRow(Out const & outSpace, Q & q, POut const & pout, PQ const & partNoise, std::tuple<Columns...> *)
     {
-        ((diffBlock<Row, Columns>(out, out, q) = diffBlock<Row, Columns>(pout, pout, partNoise)), ...);
+        ((diffBlock<Row, Columns>(outSpace, outSpace, q) = diffBlock<Row, Columns>(pout, pout, partNoise)), ...);
     }
 
     std::tuple<Models...> m_parts;                         ///< the parts, in order
@@ -3230,13 +3246,13 @@ template <typename Scalar, ProcessModel Model, Space S>
 processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
 {
     using Matrix = typename Moments<S, Scalar>::MatrixType;
-    auto const out = outputOf(model, space);
-    auto const partial = model.template noiseOver<Scalar>(out, dt);
+    auto const outSpace = outputOf(model, space);
+    auto const partial = model.template noiseOver<Scalar>(outSpace, dt);
     auto const & writes = model.template policy<PolicyKind::writes>();
     Eigen::Index const n = differenceDimension(space);
     Matrix q = Matrix::Zero(n, n);
     [&]<std::size_t... K>(std::index_sequence<K...>) {
-        std::array<BlockRows, sizeof...(K)> const outRows{differenceBlockRows<WriteNameAt<Model, K>>(out)...};
+        std::array<BlockRows, sizeof...(K)> const outRows{differenceBlockRows<WriteNameAt<Model, K>>(outSpace)...};
         if constexpr (writesRuns<Model>)
         {
             std::array<BlockRows, sizeof...(K)> const rows{
@@ -3254,7 +3270,7 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
         else
         {
             auto written = WrittenIndices<S>{};
-            written.resize(differenceDimension(out));
+            written.resize(differenceDimension(outSpace));
             ((std::ignore = writeItemRows<WriteItemAt<Model, K>, true>(
                   space,
                   writeSelection<K>(writes),

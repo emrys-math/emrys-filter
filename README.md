@@ -64,8 +64,8 @@ struct Bearing : RadiansPi<1> {};
 
 Eigen::Matrix2d const radarNoise = Eigen::Vector2d{1.0, 1e-4}.asDiagonal();
 auto const radar = measurementModel(
-    []<typename T>(auto const & in, auto const & x) {
-        auto const p = block<Position>(in, x);
+    []<typename T>(auto const & inSpace, auto const & x) {
+        auto const p = block<Position>(inSpace, x);
         return Eigen::Matrix<T, 2, 1>{p.norm(), atan2(p(1), p(0))};
     },
     reads(path<Position>),

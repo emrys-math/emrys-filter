@@ -107,8 +107,8 @@ auto
 makeFixModel()
 {
     return Emrys::measurementModel(
-        [](auto const & in, auto const &, auto const & x) {
-            return Emrys::block<P>(in, x);
+        [](auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::block<P>(inSpace, x);
         },
         Emrys::reads(Emrys::path<P>),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
@@ -138,8 +138,8 @@ makeMixtureFix(Eigen::Vector2d const & z, Method const & method = {})
     return observe(
         method,
         Emrys::measurementModel(
-            [](auto const & in, auto const &, auto const & x) {
-                return Emrys::block<P>(in, x);
+            [](auto const & inSpace, auto const &, auto const & x) {
+                return Emrys::block<P>(inSpace, x);
             },
             Emrys::reads(Emrys::path<P>),
             additiveNoise(std::move(noise))
@@ -173,11 +173,11 @@ inline auto
 makeDriftModel()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) =
-                Emrys::block<Position>(in, x) + dt * Emrys::block<Offsets>(in, x).template head<2>();
-            Emrys::block<Offsets>(out, y) = Emrys::block<Offsets>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + dt * Emrys::block<Offsets>(inSpace, x).template head<2>();
+            Emrys::block<Offsets>(outSpace, y) = Emrys::block<Offsets>(inSpace, x);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Offsets>),
@@ -195,9 +195,9 @@ makeOffsetFix(Eigen::Vector2d const & z, Method const & method = {})
     return observe(
         method,
         Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const &, auto const & x) {
-                auto const offsets = Emrys::block<Offsets>(in, x);
-                Eigen::Matrix<T, 2, 1> y = Emrys::block<Position>(in, x) + offsets.template head<2>();
+            []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                auto const offsets = Emrys::block<Offsets>(inSpace, x);
+                Eigen::Matrix<T, 2, 1> y = Emrys::block<Position>(inSpace, x) + offsets.template head<2>();
                 y(0) += T(0.01) * offsets(2) * offsets(2);
                 return y;
             },

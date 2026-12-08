@@ -77,16 +77,16 @@ rangeErrorLogDensity(double e)
 
 // The range in m from the anchor at `anchor` to the position in the state x, read through in.
 [[nodiscard]] double
-distance(auto const & in, auto const & x, Emrys::ValueVector<Position> const & anchor)
+distance(auto const & inSpace, auto const & x, Emrys::ValueVector<Position> const & anchor)
 {
-    return Emrys::minus<Position>(Emrys::block<Position>(in, x), anchor).norm();
+    return Emrys::minus<Position>(Emrys::block<Position>(inSpace, x), anchor).norm();
 }
 
 // The error of the observed range z against the range from the anchor to the position in x.
 [[nodiscard]] double
-rangeError(auto const & in, auto const & x, auto const & z, Emrys::ValueVector<Position> const & anchor)
+rangeError(auto const & inSpace, auto const & x, auto const & z, Emrys::ValueVector<Position> const & anchor)
 {
-    return Emrys::minus<Range>(z, Emrys::ValueVector<Range>{distance(in, x, anchor)})(0);
+    return Emrys::minus<Range>(z, Emrys::ValueVector<Range>{distance(inSpace, x, anchor)})(0);
 }
 
 // The range from the anchor at `anchor`, known only by its likelihood: the model has the block it
@@ -95,17 +95,17 @@ rangeError(auto const & in, auto const & x, auto const & z, Emrys::ValueVector<P
 [[nodiscard]] auto
 range(Emrys::ValueVector<Position> const & anchor)
 {
-    auto const logLikelihood = [anchor](auto const & in, auto const & x, auto const & z) {
-        return rangeErrorLogDensity(rangeError(in, x, z, anchor));
+    auto const logLikelihood = [anchor](auto const & inSpace, auto const & x, auto const & z) {
+        return rangeErrorLogDensity(rangeError(inSpace, x, z, anchor));
     };
 
     // The true range, plus Gaussian noise, plus an exponential delay where shelving blocks the path.
-    auto const sample = [anchor](auto const & in, auto const & x, auto & rng) {
+    auto const sample = [anchor](auto const & inSpace, auto const & x, auto & rng) {
         double const gaussian = std::normal_distribution<double>{0.0, noise}(rng);
         double const extra =
             std::bernoulli_distribution{blocked}(rng) ? std::exponential_distribution<double>{1 / delay}(rng) : 0.0;
         return Emrys::plus<Range>(
-            Emrys::ValueVector<Range>{distance(in, x, anchor)},
+            Emrys::ValueVector<Range>{distance(inSpace, x, anchor)},
             Emrys::DifferenceVector<Range>{gaussian + extra}
         );
     };
@@ -120,11 +120,11 @@ range(Emrys::ValueVector<Position> const & anchor)
 [[nodiscard]] auto
 matchedRange(Emrys::ValueVector<Position> const & anchor)
 {
-    auto const logLikelihood = [anchor](auto const & in, auto const & x, auto const & z) {
+    auto const logLikelihood = [anchor](auto const & inSpace, auto const & x, auto const & z) {
         // The exponential's mean is 1 / lambda and its second moment 2 / lambda^2.
         double const mean = blocked * delay;
         double const variance = noise * noise + blocked * (2 - blocked) * delay * delay;
-        double const d = rangeError(in, x, z, anchor) - mean;
+        double const d = rangeError(inSpace, x, z, anchor) - mean;
         return -0.5 * (d * d / variance + std::log(2 * std::numbers::pi * variance));
     };
     return Emrys::measurementModel(Emrys::reads(Emrys::path<Position>), Emrys::logLikelihood(logLikelihood));

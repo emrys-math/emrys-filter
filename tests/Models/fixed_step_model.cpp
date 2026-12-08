@@ -133,12 +133,13 @@ auto
 accelerometerDriven()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
             Eigen::Matrix<T, 2, 1> const a =
-                Emrys::block<SpecificForce>(in, x) + Emrys::block<Gravity>(in, x).template cast<T>();
-            Emrys::block<P>(out, y) = Emrys::block<P>(in, x) + T(dt) * Emrys::block<V>(in, x) + T(dt * dt / 2) * a;
-            Emrys::block<V>(out, y) = Emrys::block<V>(in, x) + T(dt) * a;
+                Emrys::block<SpecificForce>(inSpace, x) + Emrys::block<Gravity>(inSpace, x).template cast<T>();
+            Emrys::block<P>(outSpace, y) =
+                Emrys::block<P>(inSpace, x) + T(dt) * Emrys::block<V>(inSpace, x) + T(dt * dt / 2) * a;
+            Emrys::block<V>(outSpace, y) = Emrys::block<V>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<P>, Emrys::path<V>, Emrys::path<SpecificForce>, Emrys::path<Gravity>),
@@ -359,9 +360,9 @@ TEST(FixedStepModel, AFunctionWritesTheJacobiansAskedFor)
     int calls = 0;
     auto const model = Emrys::blockwise(
         Emrys::processModel(
-            Emrys::writesJacobians([&](auto const & in, auto const &, auto const & x, double dt, auto & y) {
+            Emrys::writesJacobians([&](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
                 ++calls;
-                Emrys::value(y) = Emrys::block<Position>(in, x) + dt * Emrys::block<Velocity>(in, x);
+                Emrys::value(y) = Emrys::block<Position>(inSpace, x) + dt * Emrys::block<Velocity>(inSpace, x);
                 if (Emrys::wantsJacobian<Position>(y))
                 {
                     ++asked;

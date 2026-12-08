@@ -16,8 +16,8 @@ main()
     auto const model = Emrys::ConstantVelocity<Position, Velocity>{0.1};
     auto const fixNoise = Emrys::GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
     auto const gps = Emrys::measurementModel(
-        [](auto const & in, auto const &, auto const & x) {
-            return Emrys::block<Position>(in, x);
+        [](auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::block<Position>(inSpace, x);
         },
         Emrys::reads(Emrys::path<Position>),
         Emrys::additiveNoise(fixNoise)

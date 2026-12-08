@@ -83,11 +83,11 @@ auto const rangeBearing = [](auto const & landmark, auto const & pose) {
 
 // the ranges and bearings of the landmarks, one per repetition of the output space out; a function
 // another calls, so it deduces its scalar rather than taking it as a template parameter
-auto const rangesAndBearings = [](auto const & in, auto const & out, auto const & x) {
-    auto const landmarks = block<Landmarks>(in, x);
-    auto const pose = block<Pose>(in, x);
-    auto result = Emrys::zeros<ScalarOf<decltype(x)>>(out);
-    for (Eigen::Index k = 0; k < out.count(); ++k)
+auto const rangesAndBearings = [](auto const & inSpace, auto const & outSpace, auto const & x) {
+    auto const landmarks = block<Landmarks>(inSpace, x);
+    auto const pose = block<Pose>(inSpace, x);
+    auto result = Emrys::zeros<ScalarOf<decltype(x)>>(outSpace);
+    for (Eigen::Index k = 0; k < outSpace.count(); ++k)
     {
         result.template segment<2>(2 * k) = rangeBearing(landmarks.template segment<2>(2 * k).eval(), pose);
     }
@@ -195,9 +195,9 @@ TEST(ComputedSpace, FollowsTheCountWithoutBeingRebuilt)
 
     auto seen = Eigen::Index{-1};
     auto const counting = measurementModel(
-        [&seen](auto const & in, auto const & out, auto const & x) {
-            seen = out.count();
-            return rangesAndBearings(in, out, x);
+        [&seen](auto const & inSpace, auto const & outSpace, auto const & x) {
+            seen = outSpace.count();
+            return rangesAndBearings(inSpace, outSpace, x);
         },
         reads(path<Landmarks>, path<Pose>),
         outputSpace(CountFrom<Landmarks, RangeBearings>{}),
@@ -341,8 +341,8 @@ TEST(ComputedSpace, PlacedNoiseInAFixedSpaceIsTheGaussianOfItsParts)
     struct Radar : Composite<Range, Bearing>
     {};
 
-    auto const fromRadar = []<typename T>(auto const & in, auto const &, auto const & x) {
-        return rangeBearing(block<Pose>(in, x), Eigen::Matrix<T, 2, 1>{T(5.0), T(0.0)});
+    auto const fromRadar = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return rangeBearing(block<Pose>(inSpace, x), Eigen::Matrix<T, 2, 1>{T(5.0), T(0.0)});
     };
     auto const byParts = measurementModel(
         fromRadar,

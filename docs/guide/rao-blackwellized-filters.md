@@ -24,9 +24,9 @@ template <typename Method = methods::Linearized>
 auto range(double z, Eigen::Vector2d const & beacon, Method const & method = {})
 {
     auto const model = measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (block<Position>(in, x) - beacon.cast<T>()).eval();
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + block<Bias>(in, x)(0)};
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (block<Position>(inSpace, x) - beacon.cast<T>()).eval();
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(d.squaredNorm())) + block<Bias>(inSpace, x)(0)};
         },
         reads(path<Position>, path<Bias>),
         additiveNoise(GaussianParams<Linear<1>>{Vector1::Zero(), Vector1{0.25}})
@@ -337,14 +337,14 @@ A measurement whose error is neither a Gaussian nor a mixture, such as a quantiz
 The receiver of the example above, with ranges rounded to multiples of 4 m and no other error, so that $p(z \mid p)$ is $1/4$ within 2 m of the rounded range and zero beyond, on a fixed 1 m grid:
 
 ```cpp
-// The gridded block only; g(in, x, z) reads the state as a function would, and takes the observation.
+// The gridded block only; g(inSpace, x, z) reads the state as a function would, and takes the observation.
 auto quantizedRange(double z, Eigen::Vector2d const & beacon)
 {
     return observe(
         measurementModel(
             reads(path<Position>),
-            logLikelihood([beacon](auto const & in, auto const & x, auto const & observed) {
-                return std::abs((block<Position>(in, x) - beacon).norm() - observed(0)) <= 2.0
+            logLikelihood([beacon](auto const & inSpace, auto const & x, auto const & observed) {
+                return std::abs((block<Position>(inSpace, x) - beacon).norm() - observed(0)) <= 2.0
                          ? -std::log(4.0)
                          : -std::numeric_limits<double>::infinity();
             })

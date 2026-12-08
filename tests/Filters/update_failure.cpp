@@ -115,8 +115,8 @@ makeUncertain()
 }
 
 // The velocity, as a model's function.
-auto const velocityOf = [](auto const & in, auto const &, auto const & x) {
-    return Emrys::block<Velocity>(in, x);
+auto const velocityOf = [](auto const & inSpace, auto const &, auto const & x) {
+    return Emrys::block<Velocity>(inSpace, x);
 };
 
 // A measurement of the velocity with noise of covariance noiseVariance times the identity, by
@@ -598,8 +598,8 @@ TEST(UpdateFailure, AnInnovationThatHoldsANaNFails)
     auto const before = filter.state();
     auto const beacon = Eigen::Vector2d{1.0, 2.0};
     auto const range = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const offset = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const offset = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(offset.squaredNorm()))};
         },
         Emrys::reads(Emrys::path<Position>),
@@ -723,8 +723,8 @@ auto
 makeLikelihoodFix(Eigen::Vector2d const & where, double value)
 {
     auto const likelihood =
-        Emrys::logLikelihood([where, value](auto const & in, auto const & x, auto const & observed) {
-            Eigen::Vector2d const position = Emrys::block<Position>(in, x);
+        Emrys::logLikelihood([where, value](auto const & inSpace, auto const & x, auto const & observed) {
+            Eigen::Vector2d const position = Emrys::block<Position>(inSpace, x);
             return position == where ? value : -0.5 * (observed - position).squaredNorm();
         });
     return observe(Emrys::measurementModel(Emrys::reads(Emrys::path<Position>), likelihood), Eigen::Vector2d{0.5, 0.5});
@@ -739,9 +739,9 @@ makeVelocityFixThatIsNanAt(Eigen::Vector2d const & where)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            [where]<typename T>(auto const & in, auto const &, auto const & x) {
-                Eigen::Matrix<T, 2, 1> velocity = Emrys::block<Velocity>(in, x);
-                auto const position = Emrys::block<Position>(in, x);
+            [where]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+                Eigen::Matrix<T, 2, 1> velocity = Emrys::block<Velocity>(inSpace, x);
+                auto const position = Emrys::block<Position>(inSpace, x);
                 if (position(0) == where(0) && position(1) == where(1))
                 {
                     velocity(0) += notANumber;

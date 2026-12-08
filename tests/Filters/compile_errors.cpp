@@ -74,8 +74,8 @@ makeMixtureNoise()
     return noise;
 }
 
-auto const readPosition = []<typename T>(auto const & in, auto const &, auto const & x) {
-    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+auto const readPosition = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+    return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
 };
 
 [[maybe_unused]] auto
@@ -119,8 +119,8 @@ makeLikelihood()
     return Emrys::observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Path>),
-            Emrys::logLikelihood([](auto const & in, auto const & x, auto const &) {
-                return -Emrys::block<Path>(in, x).squaredNorm();
+            Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const &) {
+                return -Emrys::block<Path>(inSpace, x).squaredNorm();
             })
         ),
         Eigen::Vector2d::Zero()
@@ -619,8 +619,8 @@ kalmanTakesNoLikelihood()
             Emrys::methods::linearized(),
             Emrys::measurementModel(
                 Emrys::reads(Emrys::path<Position>),
-                Emrys::logLikelihood([](auto const & in, auto const & x, auto const &) {
-                    return -Emrys::block<Position>(in, x).squaredNorm();
+                Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const &) {
+                    return -Emrys::block<Position>(inSpace, x).squaredNorm();
                 })
             ),
             Eigen::Vector2d::Zero()
@@ -696,8 +696,8 @@ sqrtImmGates()
 rbSharedConsider()
 {
     auto filter = makeRbParticle();
-    auto const velocityOf = []<typename T>(auto const & in, auto const &, auto const & x) {
-        return Eigen::Matrix<T, 2, 1>{Emrys::block<Velocity>(in, x)};
+    auto const velocityOf = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Emrys::block<Velocity>(inSpace, x)};
     };
     [[maybe_unused]] auto const updated = filter.update(
         Emrys::observe(
@@ -719,8 +719,8 @@ rbLikelihoodConsider()
         Emrys::observe(
             Emrys::measurementModel(
                 Emrys::reads(Emrys::path<Position>),
-                Emrys::logLikelihood([](auto const & in, auto const & x, auto const &) {
-                    return -Emrys::block<Position>(in, x).squaredNorm();
+                Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const &) {
+                    return -Emrys::block<Position>(inSpace, x).squaredNorm();
                 })
             ),
             Eigen::Vector2d::Zero(),

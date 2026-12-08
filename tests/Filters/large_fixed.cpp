@@ -100,8 +100,8 @@ template <typename Method, typename... Args>
 auto
 makeFix(FixVector const & z, Method const & method, Args const &... args)
 {
-    auto const position = [](auto const & in, auto const &, auto const & x) {
-        return Emrys::block<Position>(in, x);
+    auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+        return Emrys::block<Position>(inSpace, x);
     };
     return observe(
         method,

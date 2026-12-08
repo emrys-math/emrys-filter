@@ -157,11 +157,11 @@ auto
 makeDragModel(double density)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            Emrys::ValueVector<Velocity, T> const v = Emrys::block<Velocity>(in, x);
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + T(dt) * v;
-            Emrys::block<Velocity>(out, y) = v - T(0.2 * dt) * v.cwiseProduct(v);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            Emrys::ValueVector<Velocity, T> const v = Emrys::block<Velocity>(inSpace, x);
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) = Emrys::block<Position>(inSpace, x) + T(dt) * v;
+            Emrys::block<Velocity>(outSpace, y) = v - T(0.2 * dt) * v.cwiseProduct(v);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -337,8 +337,8 @@ makeBiasedFixWith(Eigen::Vector2d const & z, Eigen::Vector2d const & bias, Noise
     return observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            [bias](auto const & in, auto const &, auto const & x) {
-                auto y = Eigen::Matrix<ScalarOf<decltype(x)>, 2, 1>{Emrys::block<Position>(in, x)};
+            [bias](auto const & inSpace, auto const &, auto const & x) {
+                auto y = Eigen::Matrix<ScalarOf<decltype(x)>, 2, 1>{Emrys::block<Position>(inSpace, x)};
                 y(0) += bias(0);
                 y(1) += bias(1);
                 return y;

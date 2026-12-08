@@ -129,11 +129,12 @@ auto
 accelerometerDriven()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
-            Emrys::block<P>(out, y) = Emrys::block<P>(in, x) + T(dt) * Emrys::block<V>(in, x) + T(dt * dt / 2) * a;
-            Emrys::block<V>(out, y) = Emrys::block<V>(in, x) + T(dt) * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(inSpace, x);
+            Emrys::block<P>(outSpace, y) =
+                Emrys::block<P>(inSpace, x) + T(dt) * Emrys::block<V>(inSpace, x) + T(dt * dt / 2) * a;
+            Emrys::block<V>(outSpace, y) = Emrys::block<V>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<P>, Emrys::path<V>, Emrys::path<SpecificForce>),
@@ -204,8 +205,8 @@ makeLaplaceFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
-            Emrys::logLikelihood([](auto const & in, auto const & x, auto const & observed) {
-                return -Eigen::Vector2d{observed - Emrys::block<Position>(in, x)}.lpNorm<1>();
+            Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const & observed) {
+                return -Eigen::Vector2d{observed - Emrys::block<Position>(inSpace, x)}.lpNorm<1>();
             })
         ),
         z
@@ -446,8 +447,8 @@ TEST(Parallel, BatchedLikelihoodsWithAnInputMatchSequential)
     {};
 
     auto const model = Emrys::measurementModel(
-        Emrys::batched([](auto const & in, auto const &, auto const & x, auto & y) {
-            Emrys::values(y) = Emrys::block<Position>(in, x).colwise().norm() + Emrys::block<Bias>(in, x);
+        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            Emrys::values(y) = Emrys::block<Position>(inSpace, x).colwise().norm() + Emrys::block<Bias>(inSpace, x);
         }),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         Emrys::additiveNoise(
@@ -712,9 +713,10 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     auto const grid =
         Emrys::regularGrid<Grid, Position>(Eigen::Vector2d{-19.75, -19.75}, Eigen::Vector2d{0.5, 0.5}, {80, 80});
     auto const rangeModel = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Matrix<T, 1, 1>{
-                Eigen::numext::sqrt(T(Emrys::block<Position>(in, x).squaredNorm())) + Emrys::block<Bias>(in, x)(0)
+                Eigen::numext::sqrt(T(Emrys::block<Position>(inSpace, x).squaredNorm()))
+                + Emrys::block<Bias>(inSpace, x)(0)
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
@@ -951,8 +953,8 @@ TEST(Parallel, PosteriorCramerRaoBoundMatchesSequential)
     auto const & truths = particles.states();
     auto const anchor = Eigen::Vector2d{20.0, -15.0};
     auto const range = Emrys::measurementModel(
-        [anchor]<typename T>(auto const & in, auto const &, auto const & x) {
-            Eigen::Matrix<T, 2, 1> const offset = Emrys::block<Position>(in, x) - anchor.cast<T>();
+        [anchor]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Eigen::Matrix<T, 2, 1> const offset = Emrys::block<Position>(inSpace, x) - anchor.cast<T>();
             return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(T(offset.squaredNorm()))};
         },
         Emrys::reads(Emrys::path<Position>),

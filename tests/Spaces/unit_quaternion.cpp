@@ -362,11 +362,11 @@ bodyRate(Eigen::Vector3d const & rate, double spectralDensity)
 {
     using Tag = Emrys::internal::PathTag<Path>;
     return Emrys::processModel(
-        [rate]<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
+        [rate]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
             Eigen::Matrix<T, 3, 1> const turn = (dt * rate).template cast<T>();
-            UnitQuaternion::map(block<Tag>(out, y)) =
-                UnitQuaternion::map(block<Tag>(in, x)) * UnitQuaternion::exponential(turn);
+            UnitQuaternion::map(block<Tag>(outSpace, y)) =
+                UnitQuaternion::map(block<Tag>(inSpace, x)) * UnitQuaternion::exponential(turn);
             return y;
         },
         Emrys::reads(Emrys::path<Path>),
@@ -382,9 +382,9 @@ auto
 direction(Method method, Eigen::Vector3d const & observed, Eigen::Vector3d const & body)
 {
     auto const model = Emrys::measurementModel(
-        [body]<typename T>(auto const & in, auto const &, auto const & x) {
+        [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             Eigen::Matrix<T, 3, 1> const v = body.cast<T>();
-            return Eigen::Matrix<T, 3, 1>{UnitQuaternion::map(Emrys::block<Attitude>(in, x)) * v};
+            return Eigen::Matrix<T, 3, 1>{UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * v};
         },
         Emrys::reads(Emrys::path<Attitude>),
         Emrys::additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 0.001 * Eigen::Matrix3d::Identity()})
@@ -398,9 +398,9 @@ auto
 copiedDirection(Eigen::Vector3d const & observed, Eigen::Vector3d const & body)
 {
     auto const model = Emrys::measurementModel(
-        [body]<typename T>(auto const & in, auto const &, auto const & x) {
+        [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Matrix<T, 3, 1>{
-                EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Attitude>(in, x)}, body)
+                EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<Attitude>(inSpace, x)}, body)
             };
         },
         Emrys::reads(Emrys::path<Attitude>),

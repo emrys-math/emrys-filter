@@ -194,11 +194,11 @@ template <typename Name>
 auto
 sightingOf()
 {
-    return []<typename T>(auto const & in, auto const & x) {
-        Eigen::Vector<T, 2> const d = block<Name>(in, x) - block<Position>(in, x);
+    return []<typename T>(auto const & inSpace, auto const & x) {
+        Eigen::Vector<T, 2> const d = block<Name>(inSpace, x) - block<Position>(inSpace, x);
         return Eigen::Vector<T, 2>{
             T(Eigen::numext::sqrt(T(d.squaredNorm()))),
-            T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(in, x)(0))
+            T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))
         };
     };
 }
@@ -222,9 +222,9 @@ auto
 rangeTo(Item const & item)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
+        []<typename T>(auto const & inSpace, auto const & x) {
             return Eigen::Vector<T, 1>{
-                T(Eigen::numext::sqrt(T((block<Landmark>(in, x) - block<Position>(in, x)).squaredNorm())))
+                T(Eigen::numext::sqrt(T((block<Landmark>(inSpace, x) - block<Position>(inSpace, x)).squaredNorm())))
             };
         },
         reads(path<Position>, item),
@@ -239,9 +239,9 @@ auto
 bearingTo(Item const & item)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
-            Eigen::Vector<T, 2> const d = block<Landmark>(in, x) - block<Position>(in, x);
-            return Eigen::Vector<T, 1>{T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(in, x)(0))};
+        []<typename T>(auto const & inSpace, auto const & x) {
+            Eigen::Vector<T, 2> const d = block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
+            return Eigen::Vector<T, 1>{T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))};
         },
         reads(path<Position>, path<Heading>, item),
         writes(path<Bearing>),

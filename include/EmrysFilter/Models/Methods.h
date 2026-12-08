@@ -148,7 +148,7 @@ callWithScalar(F & f, Args &&... args)
 }
 
 /** The form a model's function \a F takes (decisions.md [model-policies]), told by the count of its
- * arguments: 3 for the full form <tt>f(in, out, x, rest...)</tt>, 2 for <tt>f(in, x, rest...)</tt>,
+ * arguments: 3 for the full form <tt>f(inSpace, outSpace, x, rest...)</tt>, 2 for <tt>f(inSpace, x, rest...)</tt>,
  * 1 for <tt>f(x, rest...)</tt>, and 0 when it is invocable in none. \a In and \a Out are the input and
  * output spaces, \a X the input vector, and \a Rest what follows it: a process model's step, a
  * batched function's output, or nothing. Each form is tried with the scalar of \a X as the explicit
@@ -164,31 +164,31 @@ inline constexpr int functionForm = [] {
                                                                           : 0;
 }();
 
-/** \returns \a f called in the form it takes (functionForm): with the input space \a in, the output
- * space \a out, the input vector \a x, and \a rest; with \a in, \a x, and \a rest; or with \a x and
+/** \returns \a f called in the form it takes (functionForm): with the input space \a inSpace, the output
+ * space \a outSpace, the input vector \a x, and \a rest; with \a inSpace, \a x, and \a rest; or with \a x and
  * \a rest; and in each with the scalar of \a x as its explicit template argument where it takes one
  * (WithScalar), a returned expression evaluated as callEvaluated() does
  */
 template <typename F, typename In, typename Out, typename X, typename... Rest>
 [[nodiscard]] decltype(auto)
-callForm(F const & f, In const & in, [[maybe_unused]] Out const & out, X const & x, Rest &&... rest)
+callForm(F const & f, In const & inSpace, [[maybe_unused]] Out const & outSpace, X const & x, Rest &&... rest)
 {
     constexpr int Form = functionForm<F, In, Out, X, Rest &&...>;
     static_assert(
         Form != 0,
-        "a model's function takes h(x), h(in, x), or h(in, out, x), and a process model's f(x, dt), f(in, x, dt), or "
-        "f(in, out, x, dt), with in the input space, out the output space, and x a vector in the input space; a "
-        "batched function takes its output Y last; and each may take x's scalar as its one template parameter, "
-        "[]<typename T>(auto const & x)"
+        "a model's function takes h(x), h(inSpace, x), or h(inSpace, outSpace, x), and a process model's "
+        "f(x, dt), f(inSpace, x, dt), or f(inSpace, outSpace, x, dt), with inSpace the input space, outSpace the "
+        "output space, and x a vector in the input space; a batched function takes its output Y last; and each "
+        "may take x's scalar as its one template parameter, []<typename T>(auto const & x)"
     );
     using Scalar = typename X::Scalar;
     if constexpr (Form == 3)
     {
-        return callWithScalar<Scalar>(f, in, out, x, std::forward<Rest>(rest)...);
+        return callWithScalar<Scalar>(f, inSpace, outSpace, x, std::forward<Rest>(rest)...);
     }
     else if constexpr (Form == 2)
     {
-        return callWithScalar<Scalar>(f, in, x, std::forward<Rest>(rest)...);
+        return callWithScalar<Scalar>(f, inSpace, x, std::forward<Rest>(rest)...);
     }
     else
     {

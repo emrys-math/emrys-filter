@@ -139,8 +139,8 @@ template <typename Method, typename Noise>
 auto
 makeFix(Eigen::Vector2d const & z, Method const & method, Noise noise)
 {
-    auto const position = [](auto const & in, auto const &, auto const & x) {
-        return Emrys::block<Position>(in, x);
+    auto const position = [](auto const & inSpace, auto const &, auto const & x) {
+        return Emrys::block<Position>(inSpace, x);
     };
     return observe(
         method,
@@ -171,8 +171,8 @@ auto
 makeRangeBearing(Eigen::Vector2d const & z, Method const & method)
 {
     auto const rangeBearing = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = Emrys::block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = Emrys::block<Position>(inSpace, x);
             return Eigen::Matrix<T, 2, 1>{
                 Eigen::numext::sqrt(T(p.squaredNorm())),
                 Eigen::numext::atan2(T(p(1)), T(p(0)))
@@ -1076,8 +1076,8 @@ TEST(KalmanFilter, AOneBranchUpdateTakesAPolicyOfTheUsersOwn)
     // Zero S: a noiseless fix of the velocity the prior knows exactly.
     auto const variances = Vector4{4.0, 4.0, 0.0, 0.0};
     auto const known = Component{State{}, Vector4{1.0, 2.0, 0.5, -0.5}, Matrix4{variances.asDiagonal()}};
-    auto const velocity = [](auto const & in, auto const &, auto const & x) {
-        return Emrys::block<Velocity>(in, x);
+    auto const velocity = [](auto const & inSpace, auto const &, auto const & x) {
+        return Emrys::block<Velocity>(inSpace, x);
     };
     auto const noiseless = observe(
         methods::linearized(),

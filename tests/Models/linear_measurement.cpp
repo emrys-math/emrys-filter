@@ -110,9 +110,10 @@ auto
 makeFunction(Noise noise)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Matrix<T, 3, 1>{
-                h.leftCols<2>().cast<T>() * block<Velocity>(in, x) + h.rightCols<2>().cast<T>() * block<Position>(in, x)
+                h.leftCols<2>().cast<T>() * block<Velocity>(inSpace, x)
+                + h.rightCols<2>().cast<T>() * block<Position>(inSpace, x)
             };
         },
         reads(path<Velocity>, path<Position>),
@@ -138,10 +139,10 @@ expectSamePosterior(A const & a, B const & b)
 TEST(LinearMeasurement, ReturnsItsMatrixAsTheJacobian)
 {
     auto const linear = makeLinear(makeNoise());
-    auto const in = Composite<Velocity, Position>{};
+    auto const inSpace = Composite<Velocity, Position>{};
     Eigen::Vector4d x;
     x << 0.5, -0.25, 1.0, -2.0;
-    auto const returned = linear.function()(in, Linear<3>{}, x);
+    auto const returned = linear.function()(inSpace, Linear<3>{}, x);
     EXPECT_TRUE(returned.value.isApprox(h * x, 1e-15));
     EXPECT_EQ(returned.jacobian, h);
 }
@@ -247,8 +248,8 @@ TEST(LinearMeasurement, WrapsAPeriodicResidual)
     auto const compass =
         measurementModel(affineIn(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
     auto const function = measurementModel(
-        [](auto const & in, auto const &, auto const & x) {
-            return block<Heading>(in, x);
+        [](auto const & inSpace, auto const &, auto const & x) {
+            return block<Heading>(inSpace, x);
         },
         reads(path<Heading>),
         outputSpace(RadiansPi<1>{}),
@@ -359,11 +360,11 @@ auto
 makeRelativeFunction()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto const landmarks = block<Landmarks>(in, x);
-            auto const position = block<Position>(in, x);
-            auto result = Emrys::zeros<T>(out);
-            for (Eigen::Index i = 0; i < out.count(); ++i)
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto const landmarks = block<Landmarks>(inSpace, x);
+            auto const position = block<Position>(inSpace, x);
+            auto result = Emrys::zeros<T>(outSpace);
+            for (Eigen::Index i = 0; i < outSpace.count(); ++i)
             {
                 result.template segment<2>(2 * i) = landmarks.template segment<2>(2 * i) - position;
             }
@@ -385,10 +386,10 @@ TEST(LinearMeasurement, ColumnsWithoutRepetitionAreTheMatrix)
         affineIn(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
         additiveNoise(makeNoise())
     );
-    auto const in = Composite<Velocity, Position>{};
+    auto const inSpace = Composite<Velocity, Position>{};
     Eigen::Vector4d x;
     x << 0.5, -0.25, 1.0, -2.0;
-    auto const returned = columns.function()(in, Linear<3>{}, x);
+    auto const returned = columns.function()(inSpace, Linear<3>{}, x);
     EXPECT_TRUE(returned.value.isApprox(h * x, 1e-15));
     EXPECT_EQ(returned.jacobian, h);
 
@@ -573,11 +574,11 @@ TEST(LinearMeasurement, NoiseIsPlacedOnSelectedRepetitions)
 {
     Eigen::Matrix2d const nearNoise{{0.05, 0.01}, {0.01, 0.04}};
     auto const relative = measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto const landmarks = block<Landmarks>(in, x);
-            auto const position = block<Position>(in, x);
-            auto result = Emrys::zeros<T>(out);
-            for (Eigen::Index i = 0; i < out.count(); ++i)
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto const landmarks = block<Landmarks>(inSpace, x);
+            auto const position = block<Position>(inSpace, x);
+            auto result = Emrys::zeros<T>(outSpace);
+            for (Eigen::Index i = 0; i < outSpace.count(); ++i)
             {
                 result.template segment<2>(2 * i) = landmarks.template segment<2>(2 * i) - position;
             }

@@ -72,8 +72,8 @@ public:
         if constexpr (isUnscented(Kind))
         {
             // The ranges h(x) of the whole state, which only the position enters.
-            auto const ranges = [&](auto const & in, auto const &, StateVector const & x) {
-                Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(in, x);
+            auto const ranges = [&](auto const & inSpace, auto const &, StateVector const & x) {
+                Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
                 Ranges r = (m_anchors.colwise() - p).colwise().norm().transpose();
                 return r;
             };
@@ -88,8 +88,8 @@ public:
             // The ranges with their Jacobian, computed together: each row is the unit direction from
             // its anchor to p.
             auto const withJacobian = Emrys::writesJacobians(
-                [&](auto const & in, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
-                    Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(in, x);
+                [&](auto const & inSpace, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
+                    Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
                     Eigen::Matrix<Scalar, Dimension, AnchorCount> const toAnchor = m_anchors.colwise() - p;
                     Ranges const distances = toAnchor.colwise().norm().transpose();
                     Emrys::value(output) = distances;

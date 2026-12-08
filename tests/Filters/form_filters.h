@@ -80,8 +80,8 @@ template <typename P = Position, typename Method = methods::Linearized>
 auto
 makeFix(Eigen::Vector2d const & z, Method const & method = {}, Eigen::Matrix2d const & r = fixNoise)
 {
-    auto const read = [](auto const & in, auto const &, auto const & x) {
-        return block<P>(in, x);
+    auto const read = [](auto const & inSpace, auto const &, auto const & x) {
+        return block<P>(inSpace, x);
     };
     return observe(
         method,
@@ -106,8 +106,8 @@ auto
 makeRangeBearingModel(Noise noise)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const p = block<Position>(in, x);
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const p = block<Position>(inSpace, x);
             return Eigen::Matrix<T, 2, 1>{
                 Eigen::numext::sqrt(T(p.squaredNorm())),
                 Eigen::numext::atan2(T(p(1)), T(p(0)))
@@ -217,13 +217,13 @@ using GyroState = Composite<Attitude, GyroBias>;
 // The turned attitude, q' = q Exp((w - b) dt), written into y in the scalar of x.
 template <typename In, typename Out, typename X, typename TimeScalar>
 auto
-turnAttitude(In const & in, Out const & out, X const & x, TimeScalar dt)
+turnAttitude(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt)
 {
     using T = ScalarOf<X>;
-    auto y = Emrys::zeros<T>(out);
-    Eigen::Matrix<T, 3, 1> const turn = (block<GyroRate>(in, x) - block<GyroBias>(in, x)) * T(dt);
-    Emrys::UnitQuaternion::map(block<Attitude>(out, y)) =
-        Emrys::UnitQuaternion::map(block<Attitude>(in, x)) * Emrys::UnitQuaternion::exponential(turn);
+    auto y = Emrys::zeros<T>(outSpace);
+    Eigen::Matrix<T, 3, 1> const turn = (block<GyroRate>(inSpace, x) - block<GyroBias>(inSpace, x)) * T(dt);
+    Emrys::UnitQuaternion::map(block<Attitude>(outSpace, y)) =
+        Emrys::UnitQuaternion::map(block<Attitude>(inSpace, x)) * Emrys::UnitQuaternion::exponential(turn);
     return y;
 }
 
@@ -235,8 +235,8 @@ struct DifferentiatedGyroTurn
     make()
     {
         return Emrys::processModel(
-            [](auto const & in, auto const & out, auto const & x, auto dt) {
-                return turnAttitude(in, out, x, dt);
+            [](auto const & inSpace, auto const & outSpace, auto const & x, auto dt) {
+                return turnAttitude(inSpace, outSpace, x, dt);
             },
             reads(path<Attitude>, path<GyroBias>, path<GyroRate>),
             Emrys::writes(path<Attitude>),
@@ -254,17 +254,19 @@ struct GyroTurn
     make()
     {
         return Emrys::processModel(
-            Emrys::writesJacobians([](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
-                Eigen::Vector3d const turn = (block<GyroRate>(in, x) - block<GyroBias>(in, x)) * dt;
-                Eigen::Matrix<double, 3, 9> jacobian = Eigen::Matrix<double, 3, 9>::Zero();
-                jacobian.leftCols<3>() = Emrys::UnitQuaternion::exponential(turn).toRotationMatrix().transpose();
-                jacobian.middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
-                Emrys::value(output) = turnAttitude(in, out, x, dt);
-                if (Emrys::wantsJacobians(output))
-                {
-                    Emrys::jacobian(output) = jacobian;
+            Emrys::writesJacobians(
+                [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
+                    Eigen::Vector3d const turn = (block<GyroRate>(inSpace, x) - block<GyroBias>(inSpace, x)) * dt;
+                    Eigen::Matrix<double, 3, 9> jacobian = Eigen::Matrix<double, 3, 9>::Zero();
+                    jacobian.leftCols<3>() = Emrys::UnitQuaternion::exponential(turn).toRotationMatrix().transpose();
+                    jacobian.middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                    Emrys::value(output) = turnAttitude(inSpace, outSpace, x, dt);
+                    if (Emrys::wantsJacobians(output))
+                    {
+                        Emrys::jacobian(output) = jacobian;
+                    }
                 }
-            }),
+            ),
             reads(path<Attitude>, path<GyroBias>, path<GyroRate>),
             Emrys::writes(path<Attitude>),
             Emrys::continuousNoise(Emrys::on<Attitude>(1e-4))
@@ -305,9 +307,9 @@ auto
 makeDirectionModel(Eigen::Vector3d const & body)
 {
     return measurementModel(
-        [body](auto const & in, auto const &, auto const & x) {
+        [body](auto const & inSpace, auto const &, auto const & x) {
             using T = ScalarOf<decltype(x)>;
-            return EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{block<Path>(in, x)}, body).eval();
+            return EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{block<Path>(inSpace, x)}, body).eval();
         },
         reads(path<Path>),
         additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 0.001 * Eigen::Matrix3d::Identity()})

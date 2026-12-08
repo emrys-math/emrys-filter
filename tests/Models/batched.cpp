@@ -72,8 +72,8 @@ pointRange(double z)
     return observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
-            Emrys::logLikelihood([]<typename T>(auto const & in, auto const & x, auto const & observed) {
-                return T(rangeLogDensity(observed(0) - Emrys::block<Position>(in, x).norm()));
+            Emrys::logLikelihood([]<typename T>(auto const & inSpace, auto const & x, auto const & observed) {
+                return T(rangeLogDensity(observed(0) - Emrys::block<Position>(inSpace, x).norm()));
             })
         ),
         Eigen::Matrix<double, 1, 1>{z}
@@ -89,11 +89,11 @@ batchedRange(double z, std::atomic<int> * calls, std::atomic<int> * columns)
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
             Emrys::logLikelihood(
-                Emrys::batched([calls, columns](auto const & in, auto const & x, auto const & observed, auto & y) {
+                Emrys::batched([calls, columns](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
                     ++*calls;
                     *columns += int(x.cols());
                     auto const r =
-                        (observed(0) - Emrys::block<Position>(in, x).colwise().norm().array()) / rangeDeviation;
+                        (observed(0) - Emrys::block<Position>(inSpace, x).colwise().norm().array()) / rangeDeviation;
                     Emrys::values(y) =
                         (-0.5 * r.square() - std::log(rangeDeviation * std::sqrt(2 * std::numbers::pi))).matrix();
                 })
@@ -139,9 +139,9 @@ auto
 rangeModel()
 {
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto y = Emrys::zeros<T>(out);
-            y(0) = Eigen::numext::sqrt(T(Emrys::block<Position>(in, x).squaredNorm()));
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            y(0) = Eigen::numext::sqrt(T(Emrys::block<Position>(inSpace, x).squaredNorm()));
             return y;
         },
         Emrys::reads(Emrys::path<Position>),
@@ -157,11 +157,11 @@ batchedRangeModel(Mark... mark)
 {
     return Emrys::measurementModel(
         Emrys::batched(
-            [](auto const & in, auto const &, auto const & x, auto & y) {
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 ++rangeCalls;
                 rangeColumns += int(x.cols());
-                auto const p = Emrys::block<Position>(in, x);
+                auto const p = Emrys::block<Position>(inSpace, x);
                 for (Eigen::Index j = 0; j < x.cols(); ++j)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
@@ -188,10 +188,11 @@ auto
 velocityModel()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -208,7 +209,7 @@ batchedVelocityModel(Mark... mark)
 {
     return Emrys::processModel(
         Emrys::batched(
-            [](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 ++stepCalls;
                 stepColumns += int(x.cols());
@@ -216,9 +217,9 @@ batchedVelocityModel(Mark... mark)
                 {
                     ++dualStepCalls;
                 }
-                Emrys::block<Position>(out, Emrys::values(y)) =
-                    Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-                Emrys::block<Velocity>(out, Emrys::values(y)) = Emrys::block<Velocity>(in, x);
+                Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+                Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
                 if constexpr ((Emrys::JacobianMark<Mark> || ...))
                 {
                     Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
@@ -261,15 +262,15 @@ columnVelocityModel()
 {
     return Emrys::processModel(
         Emrys::batched(
-            [](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 if constexpr (!std::is_same_v<T, double>)
                 {
                     ++dualStepCalls;
                 }
-                Emrys::block<Position>(out, Emrys::values(y)) =
-                    Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-                Emrys::block<Velocity>(out, Emrys::values(y)) = Emrys::block<Velocity>(in, x);
+                Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+                Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
                 Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
                 position.topRows<2>().setIdentity();
                 Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
@@ -303,11 +304,12 @@ auto
 forcedModel(Policies... policies)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(in, x);
-            Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x) + T(dt) * a;
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const a = Emrys::block<SpecificForce>(inSpace, x);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + T(dt) * a;
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
@@ -322,14 +324,14 @@ auto
 batchedForcedModel(Policies... policies)
 {
     return Emrys::processModel(
-        Emrys::batched([](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+        Emrys::batched([](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++stepCalls;
             stepColumns += int(x.cols());
-            Emrys::block<Position>(out, Emrys::values(y)) =
-                Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(out, Emrys::values(y)) =
-                Emrys::block<Velocity>(in, x) + T(dt) * Emrys::block<SpecificForce>(in, x);
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) =
+                Emrys::block<Velocity>(inSpace, x) + T(dt) * Emrys::block<SpecificForce>(inSpace, x);
         }),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -347,14 +349,14 @@ batchedForcedModelWithJacobians(Policies... policies)
 {
     return Emrys::processModel(
         Emrys::batched(
-            [](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 ++stepCalls;
                 stepColumns += int(x.cols());
-                Emrys::block<Position>(out, Emrys::values(y)) =
-                    Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-                Emrys::block<Velocity>(out, Emrys::values(y)) =
-                    Emrys::block<Velocity>(in, x) + T(dt) * Emrys::block<SpecificForce>(in, x);
+                Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+                Emrys::block<Velocity>(outSpace, Emrys::values(y)) =
+                    Emrys::block<Velocity>(inSpace, x) + T(dt) * Emrys::block<SpecificForce>(inSpace, x);
                 Eigen::Matrix<double, 4, 2> top = Eigen::Matrix<double, 4, 2>::Zero();
                 top.topRows<2>().setIdentity();
                 Eigen::Matrix<double, 4, 2> bottom = Eigen::Matrix<double, 4, 2>::Zero();
@@ -390,10 +392,10 @@ auto
 biasedRangeModel()
 {
     return Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x) {
-            auto y = Emrys::zeros<T>(out);
-            y(0) =
-                Eigen::numext::sqrt(T(Emrys::block<Position>(in, x).squaredNorm())) + Emrys::block<RangeBias>(in, x)(0);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            y(0) = Eigen::numext::sqrt(T(Emrys::block<Position>(inSpace, x).squaredNorm()))
+                 + Emrys::block<RangeBias>(inSpace, x)(0);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<RangeBias>),
@@ -410,15 +412,15 @@ batchedBiasedRangeModel(Mark... mark)
 {
     return Emrys::measurementModel(
         Emrys::batched(
-            [](auto const & in, auto const &, auto const & x, auto & y) {
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 ++rangeCalls;
                 rangeColumns += int(x.cols());
-                auto const p = Emrys::block<Position>(in, x);
+                auto const p = Emrys::block<Position>(inSpace, x);
                 for (Eigen::Index j = 0; j < x.cols(); ++j)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
-                    Emrys::values(y)(0, j) = r + Emrys::block<RangeBias>(in, x)(0, j);
+                    Emrys::values(y)(0, j) = r + Emrys::block<RangeBias>(inSpace, x)(0, j);
                     if constexpr ((Emrys::JacobianMark<Mark> || ...))
                     {
                         if (Emrys::wantsJacobian<Position>(y))
@@ -449,10 +451,10 @@ constantBiasRangeModel(Mark... mark)
 {
     return Emrys::measurementModel(
         Emrys::batched(
-            [](auto const & in, auto const &, auto const & x, auto & y) {
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
                 ++rangeCalls;
-                auto const p = Emrys::block<Position>(in, x);
+                auto const p = Emrys::block<Position>(inSpace, x);
                 for (Eigen::Index j = 0; j < x.cols(); ++j)
                 {
                     T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
@@ -594,14 +596,14 @@ TEST(Batched, PointMassFilterCallsALikelihoodOnceOverItsCells)
 TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
 {
     using In = Composite<Position, Heading, Velocity>;
-    auto const in = In{};
+    auto const inSpace = In{};
     auto values = Eigen::Matrix<double, 3, 2>{};
     auto storage = Eigen::Matrix<double, 3, 8>{Eigen::Matrix<double, 3, 8>::Zero()};
     using PerColumn = Emrys::BatchedOutput<In, Linear<3>, double, jacobians::PerColumn>;
     auto y = PerColumn{
         PerColumn::ValuesType{values.data(), 3, 2},
         PerColumn::JacobiansType{storage.data(), 3, 8},
-        in,
+        inSpace,
         {true, false, true}
     };
     EXPECT_TRUE(Emrys::wantsJacobian<Position>(y));
@@ -626,7 +628,7 @@ TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
         Shared::ValuesType{values.data(), 3, 2},
         Shared::JacobiansType{perColumn.data(), 3, 2},
         Shared::JacobiansType{shared.data(), 3, 1},
-        in,
+        inSpace,
         {false, true, false},
         {false, true, false}
     };

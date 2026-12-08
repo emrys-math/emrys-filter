@@ -66,8 +66,8 @@ public:
     {
         // The ranges h(p), generic in their scalar so that they can be differentiated. They read
         // only the position block, so only position is differentiated.
-        auto const ranges = [&]<typename T>(auto const & in, auto const &, auto const & x) {
-            Eigen::Matrix<T, Dimension, 1> const p = Emrys::block<Position<Dimension>>(in, x);
+        auto const ranges = [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Eigen::Matrix<T, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
             Eigen::Matrix<T, AnchorCount, 1> r =
                 (m_anchors.template cast<T>().colwise() - p).colwise().norm().transpose();
             return r;
@@ -77,8 +77,8 @@ public:
             // The ranges with their Jacobian, computed together: each row is the unit direction from
             // its anchor to p.
             auto const withJacobian = Emrys::writesJacobians(
-                [&](auto const & in, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
-                    Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(in, x);
+                [&](auto const & inSpace, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
+                    Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
                     Eigen::Matrix<Scalar, Dimension, AnchorCount> const toAnchor = m_anchors.colwise() - p;
                     Ranges const distances = toAnchor.colwise().norm().transpose();
                     Emrys::value(output) = distances;

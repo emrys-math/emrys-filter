@@ -127,9 +127,9 @@ auto
 makeRange(double z, Eigen::Vector2d const & beacon)
 {
     auto const range = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             return Eigen::Matrix<T, 1, 1>{
-                Eigen::numext::sqrt(T((Emrys::block<Position>(in, x) - beacon.cast<T>()).squaredNorm()))
+                Eigen::numext::sqrt(T((Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).squaredNorm()))
             };
         },
         Emrys::reads(Emrys::path<Position>),
@@ -144,10 +144,10 @@ auto
 makeRangeRate(double z, Eigen::Vector2d const & beacon)
 {
     auto const rangeRate = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{
-                d.dot(Emrys::block<Velocity>(in, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
+                d.dot(Emrys::block<Velocity>(inSpace, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -164,10 +164,10 @@ makeRobustRangeRate(double z, Eigen::Vector2d const & beacon)
     noise.add(std::log(0.9), Vector1::Zero(), Vector1{0.01});
     noise.add(std::log(0.1), Vector1::Zero(), Vector1{1.0});
     auto const rangeRate = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{
-                d.dot(Emrys::block<Velocity>(in, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
+                d.dot(Emrys::block<Velocity>(inSpace, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -686,8 +686,8 @@ makeLaplaceFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
-            Emrys::logLikelihood([](auto const & in, auto const & x, auto const & observed) {
-                return laplaceLogLikelihood(observed, Emrys::block<Position>(in, x));
+            Emrys::logLikelihood([](auto const & inSpace, auto const & x, auto const & observed) {
+                return laplaceLogLikelihood(observed, Emrys::block<Position>(inSpace, x));
             })
         ),
         z
@@ -1165,10 +1165,10 @@ auto
 makeBiasedRangeRate(double z, Eigen::Vector2d const & beacon)
 {
     auto const rangeRate = Emrys::measurementModel(
-        [beacon]<typename T>(auto const & in, auto const &, auto const & x) {
-            auto const d = (Emrys::block<Position>(in, x) - beacon.cast<T>()).eval();
+        [beacon]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const d = (Emrys::block<Position>(inSpace, x) - beacon.cast<T>()).eval();
             return Eigen::Matrix<T, 1, 1>{
-                d.dot(Emrys::block<Velocity>(in, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
+                d.dot(Emrys::block<Velocity>(inSpace, x)) / Eigen::numext::sqrt(T(d.squaredNorm()))
             };
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -1184,8 +1184,9 @@ auto
 makeRangeRateAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p, NoisePolicy noise)
 {
     auto const rangeRate = Emrys::measurementModel(
-        [u = ((p - beacon) / (p - beacon).norm()).eval()]<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{u.cast<T>().dot(Emrys::block<Velocity>(in, x))};
+        [u = ((p - beacon) / (p - beacon).norm())
+                 .eval()]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{u.cast<T>().dot(Emrys::block<Velocity>(inSpace, x))};
         },
         Emrys::reads(Emrys::path<Velocity>),
         std::move(noise)

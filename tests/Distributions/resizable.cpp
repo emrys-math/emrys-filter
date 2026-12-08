@@ -575,9 +575,10 @@ makeLandmarkFromTrack(Eigen::Vector2d const & z)
     return Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const &, auto const & x) {
+            []<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 return Eigen::Matrix<T, 2, 1>{
-                    Emrys::block<Landmarks>(in, x).template head<2>() - Emrys::block<Tracks>(in, x).template head<2>()
+                    Emrys::block<Landmarks>(inSpace, x).template head<2>()
+                    - Emrys::block<Tracks>(inSpace, x).template head<2>()
                 };
             },
             Emrys::reads(Emrys::path<Landmarks>, Emrys::path<Tracks>, Emrys::path<Pose>),

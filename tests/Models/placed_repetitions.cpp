@@ -172,11 +172,11 @@ auto
 pushed()
 {
     return processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = zeros<T>(out);
-            auto const v = block<Velocity>(in, x);
-            block<Position>(out, y) = block<Position>(in, x) + dt * v + T(0.1) * v.cwiseProduct(v);
-            block<Velocity>(out, y) = v + dt * block<Push>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = zeros<T>(outSpace);
+            auto const v = block<Velocity>(inSpace, x);
+            block<Position>(outSpace, y) = block<Position>(inSpace, x) + dt * v + T(0.1) * v.cwiseProduct(v);
+            block<Velocity>(outSpace, y) = v + dt * block<Push>(inSpace, x);
             return y;
         },
         reads(path<Position>, path<Velocity>, path<Push>),
@@ -223,10 +223,10 @@ auto
 fixOf()
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
-            auto const v = block<Velocity>(in, x);
+        []<typename T>(auto const & inSpace, auto const & x) {
+            auto const v = block<Velocity>(inSpace, x);
             Eigen::Vector<T, 3> z;
-            z << block<Position>(in, x), T(Eigen::numext::sqrt(T(v.squaredNorm())));
+            z << block<Position>(inSpace, x), T(Eigen::numext::sqrt(T(v.squaredNorm())));
             return z;
         },
         reads(path<Position>, path<Velocity>),
@@ -496,8 +496,8 @@ auto
 relativeFix(Own const & own, Other const & beacon)
 {
     return measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
-            Eigen::Vector<T, 2> const d = block<Position>(in, x) - block<Beacon>(in, x);
+        []<typename T>(auto const & inSpace, auto const & x) {
+            Eigen::Vector<T, 2> const d = block<Position>(inSpace, x) - block<Beacon>(inSpace, x);
             return Eigen::Vector<T, 2>{d(0), T(d(1) + T(0.1) * d(0) * d(0))};
         },
         reads(own, beacon),
@@ -512,11 +512,11 @@ auto
 following(Target const & target)
 {
     return processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = zeros<T>(out);
-            auto const v = block<Velocity>(in, x);
-            block<Position>(out, y) = block<Position>(in, x) + dt * v + T(0.1) * v.cwiseProduct(v);
-            block<Velocity>(out, y) = v + T(0.5 * dt) * (block<TargetVelocity>(in, x) - v);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = zeros<T>(outSpace);
+            auto const v = block<Velocity>(inSpace, x);
+            block<Position>(outSpace, y) = block<Position>(inSpace, x) + dt * v + T(0.1) * v.cwiseProduct(v);
+            block<Velocity>(outSpace, y) = v + T(0.5 * dt) * (block<TargetVelocity>(inSpace, x) - v);
             return y;
         },
         reads(path<Position>, path<Velocity>, target),

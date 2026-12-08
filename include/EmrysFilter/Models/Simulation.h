@@ -198,7 +198,7 @@ simulate(Space_ const & space, Eigen::MatrixBase<Derived> const & x, Step const 
  * draws from simulate()'s true states should pass NeesMonitor's and NisMonitor's tests. Each
  * distribution is drawn by drawSample() of its density, the inputs in the order the model reads
  * them and the noise last, in a fixed order from \a rng, so a seed fixes the run. A model known by
- * its likelihood alone has no function, and is drawn by its sample(g), <tt>g(in, x, rng)</tt>,
+ * its likelihood alone has no function, and is drawn by its sample(g), <tt>g(inSpace, x, rng)</tt>,
  * after the inputs; without one it fails to compile.
  *
  * \code

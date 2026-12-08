@@ -29,7 +29,7 @@
  * process model, and a measurement arrives carrying its own model and noise.
  *
  * Both kinds of model are functions with reads and writes (decisions.md [model-policies]): a
- * function <tt>f(in, out, x[, dt])</tt>, <tt>f(in, x[, dt])</tt>, or <tt>f(x[, dt])</tt> over Eigen
+ * function <tt>f(inSpace, outSpace, x[, dt])</tt>, <tt>f(inSpace, x[, dt])</tt>, or <tt>f(x[, dt])</tt> over Eigen
  * vectors, and policies given as calls in any order. A model without reads() and writes() reads and
  * writes the whole state (decisions.md [whole-state-models]), so the textbook Kalman filter on
  * <tt>Linear<4></tt> is <tt>fixedStep(processModel(affineIn(F), additiveNoise(q)), dt)</tt> and
@@ -50,7 +50,7 @@
  * auto const predicted = predict(methods::linearized(), state, model, dt);
  * \endcode
  *
- * A model of the user's own reads the blocks it names with <tt>block<Name>(in, x)</tt>, writes the
+ * A model of the user's own reads the blocks it names with <tt>block<Name>(inSpace, x)</tt>, writes the
  * blocks it names into a vector in \c out, and names the inputs of the call it reads by tag; the
  * call gives each as an uncertain input, a %Gaussian over the tag's space whose uncertainty goes
  * through the dynamics, or as <tt>sure<Tag>(value)</tt>, a value known exactly:
@@ -60,12 +60,11 @@
  * struct SpecificForce : Linear<2> {};
  * struct Gravity : Linear<2> {};
  * auto const driven = processModel(
- *     []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
- *       auto y = zeros<T>(out);
- *       auto const a = block<SpecificForce>(in, x) + block<Gravity>(in, x);
- *       block<Position>(out, y) = block<Position>(in, x) + dt * block<Velocity>(in, x) + (dt * dt / 2) * a;
- *       block<Velocity>(out, y) = block<Velocity>(in, x) + dt * a;
- *       return y;
+ *     []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+ *       auto y = zeros<T>(outSpace);
+ *       auto const a = block<SpecificForce>(inSpace, x) + block<Gravity>(inSpace, x);
+ *       block<Position>(outSpace, y) = block<Position>(inSpace, x) + dt * block<Velocity>(inSpace, x) + (dt * dt / 2) *
+ * a; block<Velocity>(outSpace, y) = block<Velocity>(inSpace, x) + dt * a; return y;
  *     },
  *     reads(path<Position>, path<Velocity>, path<SpecificForce>, path<Gravity>),
  *     writes(path<Position>, path<Velocity>));
@@ -112,8 +111,8 @@
  * A function that costs more per call than per point, such as one that looks up a table, holds a
  * lock, or calls into another runtime or a device, can take every point at once: batched(f) marks it
  * as taking the points as the columns of a matrix \c X and writing their values into the output
- * \c Y the library provides, <tt>h(in, out, X, Y)</tt>, or for a process model
- * <tt>f(in, out, X, dt, Y)</tt>, with <tt>values(Y)</tt> a column per point (Batched.h,
+ * \c Y the library provides, <tt>h(inSpace, outSpace, X, Y)</tt>, or for a process model
+ * <tt>f(inSpace, outSpace, X, dt, Y)</tt>, with <tt>values(Y)</tt> a column per point (Batched.h,
  * [batched-functions]). Column \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X.
  * The library calls it once per sigma-point set, once per batch of particles or cells of at most
  * its batchSize(), <tt>batched(f, batchSize(4096))</tt>, 65536 unless given, and through on(),
@@ -126,8 +125,8 @@
  * \code
  * // The terrain's height below the aircraft, looked up for every particle in one pass.
  * auto const elevation = measurementModel(
- *     batched([&terrain](auto const & in, auto const &, auto const & X, auto & Y) {
- *       auto const position = block<Position>(in, X);
+ *     batched([&terrain](auto const & inSpace, auto const &, auto const & X, auto & Y) {
+ *       auto const position = block<Position>(inSpace, X);
  *       for (Eigen::Index j = 0; j < X.cols(); ++j)
  *         values(Y)(0, j) = terrain.height(position.col(j));
  *     }),

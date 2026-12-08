@@ -48,8 +48,8 @@ main()
     auto const left = Emrys::ValueVector<Position>{-10.0, 0.0};
     auto const right = Emrys::ValueVector<Position>{10.0, 0.0};
     auto const ranges = Emrys::measurementModel(
-        [left, right](auto const & in, auto const &, auto const & x) {
-            auto const position = Emrys::block<Position>(in, x);
+        [left, right](auto const & inSpace, auto const &, auto const & x) {
+            auto const position = Emrys::block<Position>(inSpace, x);
             return Emrys::ValueVector<Ranges>{
                 Emrys::minus<Position>(position, left).norm(),
                 Emrys::minus<Position>(position, right).norm()

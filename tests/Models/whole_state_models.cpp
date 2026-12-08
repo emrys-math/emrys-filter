@@ -1,12 +1,12 @@
 // Function forms and whole-state models (roadmap steps 17zb and 17zc; decisions.md [model-policies],
 // [function-scalars], [whole-state-models], [sensors]), in Models/Methods.h (internal::callForm()),
 // Models/ProcessModel.h, Models/MeasurementModel.h, and Models/Batched.h: a model's function written as h(x),
-// h(in, x), or h(in, out, x), and a process model's with dt after, with or without its scalar as a template
-// parameter, predicts and updates bitwise alike, per point and batched; a model without reads() and writes() reads and
-// writes the whole state, with its noise over it, and a constant-velocity filter on Linear<4> written so equals the
-// tagged one on Composite<Position, Velocity>; a whole-state measurement's output space is its noise's; and the matrix
-// process model processModel(F, noise) is the textbook Kalman filter's prediction. Expected values come from the
-// tagged models, which the other tests check, and from the textbook equations written out in plain Eigen.
+// h(inSpace, x), or h(inSpace, outSpace, x), and a process model's with dt after, with or without its scalar as a
+// template parameter, predicts and updates bitwise alike, per point and batched; a model without reads() and writes()
+// reads and writes the whole state, with its noise over it, and a constant-velocity filter on Linear<4> written so
+// equals the tagged one on Composite<Position, Velocity>; a whole-state measurement's output space is its noise's; and
+// the matrix process model processModel(F, noise) is the textbook Kalman filter's prediction. Expected values come from
+// the tagged models, which the other tests check, and from the textbook equations written out in plain Eigen.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Batched.h>
@@ -100,10 +100,11 @@ auto
 taggedProcess()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(out, y) = Emrys::block<Velocity>(in, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -112,15 +113,16 @@ taggedProcess()
     );
 }
 
-// The same model with its one space, f(in, x, dt): reads() and writes() define one space.
+// The same model with its one space, f(inSpace, x, dt): reads() and writes() define one space.
 auto
 taggedProcessInOneSpace()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & x, double dt) {
-            auto y = Emrys::zeros<T>(in);
-            Emrys::block<Position>(in, y) = Emrys::block<Position>(in, x) + T(dt) * Emrys::block<Velocity>(in, x);
-            Emrys::block<Velocity>(in, y) = Emrys::block<Velocity>(in, x);
+        []<typename T>(auto const & inSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(inSpace);
+            Emrys::block<Position>(inSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(inSpace, y) = Emrys::block<Velocity>(inSpace, x);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
@@ -145,7 +147,7 @@ taggedProcessWithoutSpaces()
     );
 }
 
-// A position fix on the tagged state in each form: h(in, out, x), h(in, x), and h(x).
+// A position fix on the tagged state in each form: h(inSpace, outSpace, x), h(inSpace, x), and h(x).
 auto
 fixNoise()
 {
@@ -156,8 +158,8 @@ auto
 fixInFullForm()
 {
     return Emrys::measurementModel(
-        [](auto const & in, auto const &, auto const & x) {
-            return Emrys::block<Position>(in, x).eval();
+        [](auto const & inSpace, auto const &, auto const & x) {
+            return Emrys::block<Position>(inSpace, x).eval();
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         fixNoise()
@@ -168,8 +170,8 @@ auto
 fixInOneSpace()
 {
     return Emrys::measurementModel(
-        [](auto const & in, auto const & x) {
-            return Emrys::block<Position>(in, x).eval();
+        [](auto const & inSpace, auto const & x) {
+            return Emrys::block<Position>(inSpace, x).eval();
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         fixNoise()
@@ -353,16 +355,16 @@ TEST(FunctionForms, BatchedFormsPredictAndUpdateAlike)
             Emrys::continuousNoise(Emrys::on<Velocity>(density))
         );
     };
-    auto const step = [](auto const & in, auto const & state, double dt, auto & y) {
+    auto const step = [](auto const & inSpace, auto const & state, double dt, auto & y) {
         using T = typename std::remove_cvref_t<decltype(state)>::Scalar;
         Emrys::values(y) = state;
-        Emrys::block<Position>(in, Emrys::values(y)) += T(dt) * Emrys::block<Velocity>(in, state);
+        Emrys::block<Position>(inSpace, Emrys::values(y)) += T(dt) * Emrys::block<Velocity>(inSpace, state);
     };
-    auto const full = process([step](auto const & in, auto const &, auto const & state, double dt, auto & y) {
-        step(in, state, dt, y);
+    auto const full = process([step](auto const & inSpace, auto const &, auto const & state, double dt, auto & y) {
+        step(inSpace, state, dt, y);
     });
-    auto const oneSpace = process([step](auto const & in, auto const & state, double dt, auto & y) {
-        step(in, state, dt, y);
+    auto const oneSpace = process([step](auto const & inSpace, auto const & state, double dt, auto & y) {
+        step(inSpace, state, dt, y);
     });
     auto const withoutSpaces = process([](auto const & state, double dt, auto & y) {
         using T = typename std::remove_cvref_t<decltype(state)>::Scalar;
@@ -377,11 +379,11 @@ TEST(FunctionForms, BatchedFormsPredictAndUpdateAlike)
             fixNoise()
         );
     };
-    auto const fullFix = measurement([](auto const & in, auto const &, auto const & state, auto & y) {
-        Emrys::values(y) = Emrys::block<Position>(in, state);
+    auto const fullFix = measurement([](auto const & inSpace, auto const &, auto const & state, auto & y) {
+        Emrys::values(y) = Emrys::block<Position>(inSpace, state);
     });
-    auto const oneSpaceFix = measurement([](auto const & in, auto const & state, auto & y) {
-        Emrys::values(y) = Emrys::block<Position>(in, state);
+    auto const oneSpaceFix = measurement([](auto const & inSpace, auto const & state, auto & y) {
+        Emrys::values(y) = Emrys::block<Position>(inSpace, state);
     });
     auto const fixWithoutSpace = measurement([](auto const & state, auto & y) {
         Emrys::values(y) = state.template topRows<2>();

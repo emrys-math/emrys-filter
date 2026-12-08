@@ -149,16 +149,16 @@ struct Batched
 
     Eigen::Index batchSize = internal::defaultBatchSize;  ///< the most points it is given in one call
 
-    /** \returns the function at one point, \a x, a vector in its input space \a in, as a batch of one
+    /** \returns the function at one point, \a x, a vector in its input space \a inSpace, as a batch of one
      * column, with \a rest, the step of a process model or nothing, before its output: the value, a
-     * vector in the output space \a out, and with a mark that gives Jacobians a WithJacobian of it and
+     * vector in the output space \a outSpace, and with a mark that gives Jacobians a WithJacobian of it and
      * the Jacobian over the input's differences, every block wanted. This is how Linearized and the
      * iterated updates call a batched function, and how a function differentiated in the autodiff
      * scalar is called (decisions.md [batched-functions]).
      */
     template <typename In, typename Out, MatrixExpression X, typename... Rest>
     [[nodiscard]] auto
-    operator()(In const & in, Out const & out, X const & x, Rest const &... rest) const;
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Rest const &... rest) const;
 };
 
 namespace internal
@@ -298,14 +298,14 @@ smallestBatchSizeOf(std::tuple<Models...> const & models)
 
 /** \ingroup Models
  * \returns \a function marked as taking every point at once, with no Jacobian (see Batched): a
- * measurement model's <tt>h(in, out, X, Y)</tt>, a process model's <tt>f(in, out, X, dt, Y)</tt>, or
- * a log-likelihood's <tt>g(in, X, z, Y)</tt>, which writes one log-likelihood per column. Column
+ * measurement model's <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>,
+ * or a log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
  * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
  * contract. A method that needs a Jacobian differentiates the function in the autodiff scalar.
  *
  * \code
- * auto const range = Emrys::logLikelihood(Emrys::batched([](auto const & in, auto const & X, auto const & z, auto & Y)
- * { values(Y) = -0.5 * (block<Position>(in, X).colwise().norm().array() - z(0)).square().matrix() / variance;
+ * auto const range = Emrys::logLikelihood(Emrys::batched([](auto const & inSpace, auto const & X, auto const & z, auto
+ * & Y) { values(Y) = -0.5 * (block<Position>(inSpace, X).colwise().norm().array() - z(0)).square().matrix() / variance;
  * }));
  * \endcode
  */
@@ -411,20 +411,20 @@ partWanted(Wanted const & wanted)
     return result;
 }
 
-/** \returns the difference rows of the block \a Name of \a in, a batched function's input space:
+/** \returns the difference rows of the block \a Name of \a inSpace, a batched function's input space:
  * its rows in a Composite, or every row of a space that is its own one block
  */
 template <typename Name, typename In>
 [[nodiscard]] BlockRows
-inputBlockRows(In const & in)
+inputBlockRows(In const & inSpace)
 {
     if constexpr (IsComposite<In>)
     {
-        return differenceBlockRows<Name>(in);
+        return differenceBlockRows<Name>(inSpace);
     }
     else
     {
-        return BlockRows{0, differenceDimension(in)};
+        return BlockRows{0, differenceDimension(inSpace)};
     }
 }
 
@@ -485,17 +485,17 @@ public:
         Eigen::Dynamic>>;
 
     /** The output over the values \a values and the Jacobians' storage \a jacobians, of the
-     * function's input \a in, with the Jacobian of block \a k wanted where \a wanted says. The
-     * storage holds the wanted blocks' columns side by side, once per column of the values. \a in
+     * function's input \a inSpace, with the Jacobian of block \a k wanted where \a wanted says. The
+     * storage holds the wanted blocks' columns side by side, once per column of the values. \a inSpace
      * outlives this.
      */
     BatchedOutput(
         ValuesType values,
         JacobiansType jacobians,
-        In const & in,
+        In const & inSpace,
         std::array<bool, BlockCount> const & wanted
     )
-        : BatchedOutput{values, jacobians, JacobiansType{nullptr, jacobians.rows(), 0}, in, wanted, {}}
+        : BatchedOutput{values, jacobians, JacobiansType{nullptr, jacobians.rows(), 0}, inSpace, wanted, {}}
     {}
 
     /** The output as above, with the blocks that \a shared marks written once, into \a sharedJacobians,
@@ -507,20 +507,20 @@ public:
         ValuesType values,
         JacobiansType jacobians,
         JacobiansType sharedJacobians,
-        In const & in,
+        In const & inSpace,
         std::array<bool, BlockCount> const & wanted,
         std::array<bool, BlockCount> const & shared
     )
         : m_values{values}
         , m_jacobians{jacobians}
         , m_shared{sharedJacobians}
-        , m_in{in}
+        , m_in{inSpace}
         , m_sharedFlags{shared}
     {
         Eigen::Index offset = 0;
         [&]<std::size_t... K>(std::index_sequence<K...>) {
             ((m_offsets[K] = wanted[K] ? offset : -1,
-              offset += wanted[K] ? internal::inputBlockRows<std::tuple_element_t<K, Blocks>>(in).size : 0),
+              offset += wanted[K] ? internal::inputBlockRows<std::tuple_element_t<K, Blocks>>(inSpace).size : 0),
              ...);
         }(std::make_index_sequence<BlockCount>{});
         m_wantedColumns = offset;
@@ -530,14 +530,14 @@ public:
         );
     }
 
-    /** \returns this output over the same storage for a function whose input space \a in and output
+    /** \returns this output over the same storage for a function whose input space \a inSpace and output
      * space \a Out2 name the same blocks in the same order and sizes, under names of their own: what
      * a placed model's function gives the model it places, which reads and writes the blocks by its
-     * own names (decisions.md [model-placement]). \a in outlives the result.
+     * own names (decisions.md [model-placement]). \a inSpace outlives the result.
      */
     template <typename Out2, typename In2>
     [[nodiscard]] BatchedOutput<In2, Out2, Scalar_, Mark>
-    renamed(In2 const & in);
+    renamed(In2 const & inSpace);
 
 private:
 
@@ -634,7 +634,7 @@ private:
     /** renamed() of the output */
     template <typename Out2, typename In2>
     [[nodiscard]] BatchedOutput<In2, Out2, Scalar_, Mark>
-    renamedImpl(In2 const & in)
+    renamedImpl(In2 const & inSpace)
     {
         using Renamed = BatchedOutput<In2, Out2, Scalar_, Mark>;
         static_assert(std::tuple_size_v<internal::InputBlocks<In2>> == BlockCount);
@@ -647,7 +647,7 @@ private:
             typename Renamed::ValuesType{m_values.data(), m_values.rows(), m_values.cols()},
             typename Renamed::JacobiansType{m_jacobians.data(), m_jacobians.rows(), m_jacobians.cols()},
             typename Renamed::JacobiansType{m_shared.data(), m_shared.rows(), m_shared.cols()},
-            in,
+            inSpace,
             wanted,
             m_sharedFlags
         };
@@ -725,9 +725,9 @@ private:
 template <typename In, typename Out, typename Scalar_, typename Mark>
 template <typename Out2, typename In2>
 BatchedOutput<In2, Out2, Scalar_, Mark>
-BatchedOutput<In, Out, Scalar_, Mark>::renamed(In2 const & in)
+BatchedOutput<In, Out, Scalar_, Mark>::renamed(In2 const & inSpace)
 {
-    return renamedImpl<Out2>(in);
+    return renamedImpl<Out2>(inSpace);
 }
 
 namespace internal
@@ -865,7 +865,7 @@ jacobian(BatchedOutput<In, Out, Scalar_, Mark> & y)
 template <typename F, typename Mark>
 template <typename In, typename Out, MatrixExpression X, typename... Rest>
 auto
-Batched<F, Mark>::operator()(In const & in, Out const & out, X const & x, Rest const &... rest) const
+Batched<F, Mark>::operator()(In const & inSpace, Out const & outSpace, X const & x, Rest const &... rest) const
 {
     static_assert(
         Space<Out>,
@@ -881,13 +881,15 @@ Batched<F, Mark>::operator()(In const & in, Out const & out, X const & x, Rest c
         valueDimensionAtCompileTime<DifferenceSpace<In>>,
         maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
         maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-    EMRYS_FILTER_ASSERT(x.rows() == valueDimension(in) && x.cols() == 1 && "the point is a vector in the input space");
-    auto value = Value{Value::Zero(valueDimension(out))};
+    EMRYS_FILTER_ASSERT(
+        x.rows() == valueDimension(inSpace) && x.cols() == 1 && "the point is a vector in the input space"
+    );
+    auto value = Value{Value::Zero(valueDimension(outSpace))};
     auto jacobian = Jacobian{};
     auto wanted = std::array<bool, std::tuple_size_v<internal::InputBlocks<In>>>{};
     if constexpr (GivesJacobians)
     {
-        jacobian.setZero(differenceDimension(out), differenceDimension(in));
+        jacobian.setZero(differenceDimension(outSpace), differenceDimension(inSpace));
         wanted.fill(true);
     }
     // At one point, a block whose Jacobian the model shares is written once into the same storage as
@@ -896,13 +898,21 @@ Batched<F, Mark>::operator()(In const & in, Out const & out, X const & x, Rest c
     shared.fill(true);
     auto y = Output{
         typename Output::ValuesType{value.data(), value.rows(), 1},
-        typename Output::JacobiansType{jacobian.data(), differenceDimension(out), GivesJacobians ? jacobian.cols() : 0},
-        typename Output::JacobiansType{jacobian.data(), differenceDimension(out), GivesJacobians ? jacobian.cols() : 0},
-        in,
+        typename Output::JacobiansType{
+            jacobian.data(),
+            differenceDimension(outSpace),
+            GivesJacobians ? jacobian.cols() : 0
+        },
+        typename Output::JacobiansType{
+            jacobian.data(),
+            differenceDimension(outSpace),
+            GivesJacobians ? jacobian.cols() : 0
+        },
+        inSpace,
         wanted,
         shared
     };
-    internal::callForm(function, in, out, x, rest..., y);
+    internal::callForm(function, inSpace, outSpace, x, rest..., y);
     if constexpr (GivesJacobians)
     {
         return internal::withJacobian(std::move(value), std::move(jacobian));
@@ -917,44 +927,44 @@ namespace internal
 {
 
 /** Calls the batched function \a batched once over \a x, the inputs of a batch, a column per point
- * in the input space \a in, with \a rest, the step of a process model or nothing, before its output,
- * writing into \a y a column per point in the output space \a out, with no Jacobian wanted
+ * in the input space \a inSpace, with \a rest, the step of a process model or nothing, before its output,
+ * writing into \a y a column per point in the output space \a outSpace, with no Jacobian wanted
  * (decisions.md [batched-functions]). \a y is a plain matrix, whose columns are contiguous.
  */
 template <typename F, typename In, typename Out, typename X, typename Y, typename... Rest>
 void
-callBatched(F const & batched, In const & in, Out const & out, X const & x, Y & y, Rest const &... rest)
+callBatched(F const & batched, In const & inSpace, Out const & outSpace, X const & x, Y & y, Rest const &... rest)
 {
     static_assert(takesBatches<F>);
     using T = typename X::Scalar;
     using Output = BatchedOutput<In, Out, T, BatchMark<F>>;
     EMRYS_FILTER_ASSERT(
-        x.rows() == valueDimension(in) && y.rows() == valueDimension(out) && y.cols() == x.cols()
+        x.rows() == valueDimension(inSpace) && y.rows() == valueDimension(outSpace) && y.cols() == x.cols()
         && "the batch writes a column in the output space per column in the input space"
     );
     auto output = Output{
         typename Output::ValuesType{y.data(), y.rows(), y.cols()},
-        typename Output::JacobiansType{nullptr, differenceDimension(out), 0},
-        in,
+        typename Output::JacobiansType{nullptr, differenceDimension(outSpace), 0},
+        inSpace,
         {}
     };
-    callForm(batchBody(batched), in, out, x, rest..., output);
+    callForm(batchBody(batched), inSpace, outSpace, x, rest..., output);
 }
 
-/** \returns the value rows of the block \a Name of \a in, a batched function's input space, as
+/** \returns the value rows of the block \a Name of \a inSpace, a batched function's input space, as
  * inputBlockRows() gives its difference rows
  */
 template <typename Name, typename In>
 [[nodiscard]] BlockRows
-inputValueBlockRows(In const & in)
+inputValueBlockRows(In const & inSpace)
 {
     if constexpr (IsComposite<In>)
     {
-        return blockRows<Name>(in);
+        return blockRows<Name>(inSpace);
     }
     else
     {
-        return BlockRows{0, valueDimension(in)};
+        return BlockRows{0, valueDimension(inSpace)};
     }
 }
 
@@ -986,15 +996,15 @@ using BatchDual = Eigen::AutoDiffScalar<
     Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, maxValueDimensionAtCompileTime<DifferenceSpace<In>>, 1>>;
 
 /** \returns the bytes of room that callBatchedWithJacobiansIn() takes for the dual numbers of a batch
- * of \a count points over \a in into \a out, in \a T, a column of input and one of output per point,
+ * of \a count points over \a inSpace into \a outSpace, in \a T, a column of input and one of output per point,
  * with the slack that aligning the room needs (alignedBatchDuals())
  */
 template <typename T, typename In, typename Out>
 [[nodiscard]] std::size_t
-batchDualBytes(In const & in, Out const & out, Eigen::Index count)
+batchDualBytes(In const & inSpace, Out const & outSpace, Eigen::Index count)
 {
     using Dual = BatchDual<In, T>;
-    return sizeof(Dual) * std::size_t((valueDimension(in) + valueDimension(out)) * count) + alignof(Dual);
+    return sizeof(Dual) * std::size_t((valueDimension(inSpace) + valueDimension(outSpace)) * count) + alignof(Dual);
 }
 
 /** \returns the first address in the \a bytes bytes at \a room that is aligned for BatchDual<In, T>,
@@ -1041,8 +1051,8 @@ void
 callBatchedWithJacobiansIn(
     BatchDual<In, typename X::Scalar> * room,
     F const & batched,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     std::array<bool, K> const & wanted,
     std::array<bool, K> const & shared,
@@ -1065,8 +1075,8 @@ template <
 void
 differentiateBatch(
     F const & batched,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     std::array<bool, K> const & wanted,
     Eigen::Index w,
@@ -1078,8 +1088,8 @@ differentiateBatch(
 );
 
 /** Calls the batched function \a batched once over \a x, the inputs of a batch, a column per point
- * in the input space \a in, with \a rest, the step of a process model or nothing, before its output,
- * writing into \a y its values, a column per point in the output space \a out, and into
+ * in the input space \a inSpace, with \a rest, the step of a process model or nothing, before its output,
+ * writing into \a y its values, a column per point in the output space \a outSpace, and into
  * \a jacobians its Jacobian over the blocks of its input that \a wanted marks, in their order
  * (decisions.md [batched-functions]): for column \f$ j \f$, columns \f$ j w \f$ to
  * \f$ j w + w - 1 \f$, with \f$ w \f$ the wanted blocks' difference columns side by side, and a row
@@ -1095,8 +1105,8 @@ template <typename F, typename In, typename Out, typename X, std::size_t K, type
 void
 callBatchedWithJacobians(
     F const & batched,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     std::array<bool, K> const & wanted,
     std::array<bool, K> const & shared,
@@ -1108,8 +1118,8 @@ callBatchedWithJacobians(
     callBatchedWithJacobiansIn(
         static_cast<BatchDual<In, typename X::Scalar> *>(nullptr),
         batched,
-        in,
-        out,
+        inSpace,
+        outSpace,
         x,
         wanted,
         shared,
@@ -1130,8 +1140,8 @@ void
 callBatchedWithJacobiansIn(
     BatchDual<In, typename X::Scalar> * room,
     F const & batched,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     std::array<bool, K> const & wanted,
     std::array<bool, K> const & shared,
@@ -1146,14 +1156,14 @@ callBatchedWithJacobiansIn(
     using Blocks = InputBlocks<In>;
     static_assert(K == std::tuple_size_v<Blocks>);
     Eigen::Index const count = x.cols();
-    Eigen::Index const m = differenceDimension(out);
+    Eigen::Index const m = differenceDimension(outSpace);
     Eigen::Index w = 0;
     [&]<std::size_t... B>(std::index_sequence<B...>) {
-        ((w += wanted[B] ? inputBlockRows<std::tuple_element_t<B, Blocks>>(in).size : 0), ...);
+        ((w += wanted[B] ? inputBlockRows<std::tuple_element_t<B, Blocks>>(inSpace).size : 0), ...);
     }(std::make_index_sequence<K>{});
     EMRYS_FILTER_ASSERT(
-        x.rows() == valueDimension(in) && y.rows() == valueDimension(out) && y.cols() == count && jacobians.rows() == m
-        && jacobians.cols() == w * count
+        x.rows() == valueDimension(inSpace) && y.rows() == valueDimension(outSpace) && y.cols() == count
+        && jacobians.rows() == m && jacobians.cols() == w * count
         && "the batch writes a value and a Jacobian over the wanted blocks per column of its input"
     );
     if constexpr (!std::is_same_v<Mark, NoJacobians>)
@@ -1179,18 +1189,18 @@ callBatchedWithJacobiansIn(
             typename Output::JacobiansType{jacobians.data(), m, w * count},
             count == 1 ? typename Output::JacobiansType{jacobians.data(), m, w}
                        : typename Output::JacobiansType{once.data(), m, once.cols()},
-            in,
+            inSpace,
             wanted,
             shared
         };
-        callForm(batchBody(batched), in, out, x, rest..., output);
+        callForm(batchBody(batched), inSpace, outSpace, x, rest..., output);
         if (anyShared)
         {
             Eigen::Index offset = 0;
             [&]<std::size_t... B>(std::index_sequence<B...>) {
                 (
                     [&] {
-                        Eigen::Index const size = inputBlockRows<std::tuple_element_t<B, Blocks>>(in).size;
+                        Eigen::Index const size = inputBlockRows<std::tuple_element_t<B, Blocks>>(inSpace).size;
                         if (wanted[B] && shared[B])
                         {
                             for (Eigen::Index j = 0; j < count; ++j)
@@ -1231,14 +1241,14 @@ callBatchedWithJacobiansIn(
             xd.resize(x.rows(), count);
             auto yd = DualY{};
             yd.resize(y.rows(), count);
-            differentiateBatch(batched, in, out, x, wanted, w, xd, yd, y, jacobians, rest...);
+            differentiateBatch(batched, inSpace, outSpace, x, wanted, w, xd, yd, y, jacobians, rest...);
         }
         else
         {
             auto const duals = makeDualsInRoom(room, (x.rows() + y.rows()) * count);
             auto xd = Eigen::Map<DualX>{room, x.rows(), count};
             auto yd = Eigen::Map<DualY>{room + x.rows() * count, y.rows(), count};
-            differentiateBatch(batched, in, out, x, wanted, w, xd, yd, y, jacobians, rest...);
+            differentiateBatch(batched, inSpace, outSpace, x, wanted, w, xd, yd, y, jacobians, rest...);
         }
     }
 }
@@ -1261,8 +1271,8 @@ template <
 void
 differentiateBatch(
     F const & batched,
-    In const & in,
-    Out const & out,
+    In const & inSpace,
+    Out const & outSpace,
     X const & x,
     std::array<bool, K> const & wanted,
     Eigen::Index w,
@@ -1278,7 +1288,7 @@ differentiateBatch(
     using Dual = BatchDual<In, T>;
     using Derivatives = typename Dual::DerType;
     Eigen::Index const count = x.cols();
-    Eigen::Index const m = differenceDimension(out);
+    Eigen::Index const m = differenceDimension(outSpace);
     for (Eigen::Index j = 0; j < count; ++j)
     {
         for (Eigen::Index r = 0; r < x.rows(); ++r)
@@ -1293,8 +1303,8 @@ differentiateBatch(
                 using Name = std::tuple_element_t<B, Blocks>;
                 if (wanted[B])
                 {
-                    BlockRows const values = inputValueBlockRows<Name>(in);
-                    BlockRows const differences = inputBlockRows<Name>(in);
+                    BlockRows const values = inputValueBlockRows<Name>(inSpace);
+                    BlockRows const differences = inputBlockRows<Name>(inSpace);
                     EMRYS_FILTER_ASSERT(
                         isLinear<Name> && values.size == differences.size
                         && "a block differentiated in a batch is linear, its values its differences"
@@ -1312,7 +1322,7 @@ differentiateBatch(
             ...
         );
     }(std::make_index_sequence<K>{});
-    callBatched(batched, in, out, xd, yd, rest...);
+    callBatched(batched, inSpace, outSpace, xd, yd, rest...);
     using Deviation = MatrixOf<
         Dual,
         valueDimensionAtCompileTime<DifferenceSpace<Out>>,
@@ -1328,7 +1338,7 @@ differentiateBatch(
         Deviation const deviation = [&] {
             if constexpr (HasMinus<Out>)
             {
-                return Deviation{Emrys::minus(out, yd.col(j), y.col(j).template cast<Dual>())};
+                return Deviation{Emrys::minus(outSpace, yd.col(j), y.col(j).template cast<Dual>())};
             }
             else
             {

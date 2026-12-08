@@ -50,19 +50,20 @@ using Measurement = Emrys::Composite<Range, Bearing>;
 unicycle()
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            T const heading = Emrys::block<Heading>(in, x)(0);
-            T const distance = dt * Emrys::block<Speed>(in, x)(0);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            T const heading = Emrys::block<Heading>(inSpace, x)(0);
+            T const distance = dt * Emrys::block<Speed>(inSpace, x)(0);
             auto const displacement = Emrys::DifferenceVector<Position, T>{
                 distance * Eigen::numext::cos(heading),
                 distance * Eigen::numext::sin(heading)
             };
-            Emrys::DifferenceVector<Heading, T> const turn = dt * Emrys::block<TurnRate>(in, x);
+            Emrys::DifferenceVector<Heading, T> const turn = dt * Emrys::block<TurnRate>(inSpace, x);
 
             // plus() wraps the turned heading back into [-pi, pi).
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Position>(out, y) = Emrys::plus<Position>(Emrys::block<Position>(in, x), displacement);
-            Emrys::block<Heading>(out, y) = Emrys::plus<Heading>(Emrys::block<Heading>(in, x), turn);
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::plus<Position>(Emrys::block<Position>(inSpace, x), displacement);
+            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
             return y;
         },
         Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>, Emrys::path<Speed>, Emrys::path<TurnRate>),
@@ -91,15 +92,15 @@ landmarkModels()
         Emrys::DifferenceVector<Measurement>{rangeVariance, bearingVariance}.asDiagonal();
     auto const toLandmark = [&](Emrys::ValueVector<Position> const & landmark) {
         return Emrys::measurementModel(
-            [landmark]<typename T>(auto const & in, auto const &, auto const & x) {
+            [landmark]<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 Emrys::DifferenceVector<Position, T> const offset =
-                    Emrys::minus<Position>(landmark.cast<T>(), Emrys::block<Position>(in, x));
+                    Emrys::minus<Position>(landmark.cast<T>(), Emrys::block<Position>(inSpace, x));
 
                 // The bearing is the direction to the landmark less the heading, which minus()
                 // takes the short way around, in [-pi, pi).
                 auto const direction = Emrys::ValueVector<Heading, T>{Eigen::numext::atan2(offset(1), offset(0))};
                 Emrys::DifferenceVector<Heading, T> const bearing =
-                    Emrys::minus<Heading>(direction, Emrys::block<Heading>(in, x));
+                    Emrys::minus<Heading>(direction, Emrys::block<Heading>(inSpace, x));
                 return Emrys::ValueVector<Measurement, T>{T(offset.norm()), bearing(0)};
             },
             Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>),

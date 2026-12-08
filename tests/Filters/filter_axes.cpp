@@ -281,8 +281,8 @@ makeHeadingFix(double z, Noise noise)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            [](auto const & in, auto const &, auto const & x) {
-                return Emrys::block<Heading>(in, x);
+            [](auto const & inSpace, auto const &, auto const & x) {
+                return Emrys::block<Heading>(inSpace, x);
             },
             Emrys::reads(Emrys::path<Heading>),
             Emrys::outputSpace(Heading{}),

@@ -46,11 +46,11 @@ using Reading = Emrys::Linear<3>;
 gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's white noise, rad^2/s
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(in, x), Emrys::block<Bias>(in, x));
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x));
             Emrys::DifferenceVector<Attitude, T> const turn = rate * dt;
-            auto y = Emrys::zeros<T>(out);
-            Emrys::block<Attitude>(out, y) = Emrys::plus<Attitude>(Emrys::block<Attitude>(in, x), turn);
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Attitude>(outSpace, y) = Emrys::plus<Attitude>(Emrys::block<Attitude>(inSpace, x), turn);
             return y;
         },
         Emrys::reads(Emrys::path<Attitude>, Emrys::path<Bias>, Emrys::path<Gyro>),
@@ -64,8 +64,8 @@ gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's whi
 [[nodiscard]] auto
 referenceModel(Eigen::Vector3d const & reference)
 {
-    auto const reading = [reference]<typename T>(auto const & in, auto const &, auto const & x) {
-        Emrys::ValueVector<Attitude, T> const q = Emrys::block<Attitude>(in, x);
+    auto const reading = [reference]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::ValueVector<Attitude, T> const q = Emrys::block<Attitude>(inSpace, x);
         Emrys::ValueVector<Reading, T> const v = Emrys::UnitQuaternion::map(q).conjugate() * reference;
         return v;
     };

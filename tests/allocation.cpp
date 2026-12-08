@@ -154,8 +154,9 @@ TEST(Allocation, AnUpdateOfOneRepetitionAllocatesNothing)
     auto const motion = blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Landmarks>{});
     auto const sighting = [](Eigen::Index k) {
         return Emrys::measurementModel(
-            []<typename T>(auto const & in, auto const & x) {
-                Eigen::Matrix<T, 2, 1> const d = Emrys::block<Landmark>(in, x) - Emrys::block<Position>(in, x);
+            []<typename T>(auto const & inSpace, auto const & x) {
+                Eigen::Matrix<T, 2, 1> const d =
+                    Emrys::block<Landmark>(inSpace, x) - Emrys::block<Position>(inSpace, x);
                 return Eigen::Matrix<T, 2, 1>{d(0) + T(0.01) * d.squaredNorm(), d(1)};
             },
             Emrys::reads(Emrys::path<Position>, Emrys::path<Landmarks>[k]),
@@ -361,8 +362,8 @@ makeDirection(int k, Method const & method = {})
     Eigen::Vector3d const observed =
         EmrysTest::rotate(EmrysTest::exponential(Eigen::Vector3d{0.01 * k, 0.3, -0.2}), body);
     auto const direction = Emrys::measurementModel(
-        [body]<typename T>(auto const & in, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 3, 1>{EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<A>(in, x)}, body)};
+        [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 3, 1>{EmrysTest::rotate(Eigen::Matrix<T, 4, 1>{Emrys::block<A>(inSpace, x)}, body)};
         },
         Emrys::reads(Emrys::path<A>),
         additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 0.01 * Eigen::Matrix3d::Identity()})

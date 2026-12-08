@@ -197,8 +197,8 @@ makeBiasedFix(Eigen::Vector2d const & z, Eigen::Vector2d const & bias, double sc
     return observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            [bias](auto const & in, auto const &, auto const & x) {
-                auto y = Eigen::Matrix<ScalarOf<decltype(x)>, 2, 1>{Emrys::block<Position>(in, x)};
+            [bias](auto const & inSpace, auto const &, auto const & x) {
+                auto y = Eigen::Matrix<ScalarOf<decltype(x)>, 2, 1>{Emrys::block<Position>(inSpace, x)};
                 y(0) += bias(0);
                 y(1) += bias(1);
                 return y;
