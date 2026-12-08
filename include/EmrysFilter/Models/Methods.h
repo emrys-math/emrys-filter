@@ -556,7 +556,7 @@ sphericalSimplex()
  * of degree \a Order, and a point's weight is the product of its coordinates' weights. Exact for
  * polynomials of degree up to \f$ 2 \, \mathrm{Order} - 1 \f$ in each coordinate of a %Gaussian
  * input. The count grows exponentially in \f$ L \f$, so the method is for small inputs, such as
- * the coordinates a model's affineIn() leaves nonlinear, and a joint input of more than MaxPointCount points
+ * the coordinates a model's affine() leaves nonlinear, and a joint input of more than MaxPointCount points
  * is refused: at compile time where its size is fixed, by an assertion otherwise.
  *
  * The Gauss-Hermite Kalman filter of \ref Ito2000 "Ito and Xiong (2000)" as \ref Sarkka2013 "Särkkä (2013)",
@@ -645,7 +645,7 @@ gaussHermite()
  * Unscented and FourthMomentUnscented are the library's. One of the user's own is any type with
  * the static member below, with nothing of the library's specialized, and is then a
  * TransformMethod: a measurement's method and a filter's prediction method, which spreads its
- * points over the coordinates a model's affineIn() does not name (decisions.md
+ * points over the coordinates a model's affine() does not name (decisions.md
  * [user-extension-points], [affine-coordinates]). usage.md, "Choosing the unscented parameters by the
  * dimension", writes one.
  *
@@ -710,7 +710,7 @@ namespace methods
  * with a message naming roots::pivoted() to append and roots::squareRoot() for a caller who wants the
  * \c std::expected. An update returns one, so it takes them, and reports their failure to take the
  * root of the blocks it reads as their error, GaussianError::NotPositiveDefinite for the library's
- * (decisions.md [sigma-point-axes]). A measurement whose affineIn() spreads the points over part of
+ * (decisions.md [sigma-point-axes]). A measurement whose affine() spreads the points over part of
  * the blocks read refuses them at compile time.
  *
  * \tparam Rule  the sigma-point rule

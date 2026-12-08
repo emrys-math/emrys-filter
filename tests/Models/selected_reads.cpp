@@ -5,7 +5,7 @@
 // in the same order, so an update whose model reads a selection must equal the update whose model reads
 // the tagged blocks, under every method; the two differ only in the sizes Eigen fixes at compile time,
 // hence the tolerance. Also covered: the likelihoods of sampled states, a returned Jacobian, the names and types of the
-// items, the selection held by value, a name that bounds the count, affineIn() of a selection, and the assertions.
+// items, the selection held by value, a name that bounds the count, affine() of a selection, and the assertions.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Likelihood.h>
@@ -22,7 +22,7 @@
 #include <vector>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -326,11 +326,11 @@ TEST(SelectedReads, AMatrixModelReadsOneRepetition)
     Eigen::Matrix2d const noise = 0.01 * Eigen::Matrix2d::Identity();
     Eigen::Vector2d const observed{4.5, -9.5};
     auto const selected = measurementModel(
-        affineIn(on<Position>(h.leftCols<2>()), on(path<Landmarks>[2], h.rightCols<2>())),
+        affine(on<Position>(h.leftCols<2>()), on(path<Landmarks>[2], h.rightCols<2>())),
         additiveNoise(noise)
     );
     auto const byTag =
-        measurementModel(affineIn(on<Position>(h.leftCols<2>()), on<Third>(h.rightCols<2>())), additiveNoise(noise));
+        measurementModel(affine(on<Position>(h.leftCols<2>()), on<Third>(h.rightCols<2>())), additiveNoise(noise));
     expectSamePosterior(
         Emrys::update(mapPrior(), observe(selected, observed)),
         Emrys::update(taggedPrior(), observe(byTag, observed))
@@ -362,9 +362,9 @@ TEST(SelectedReads, ANameBoundsTheCount)
     );
 }
 
-// A selection named in affineIn() is factored out of the sigma points as its tagged block is: the
+// A selection named in affine() is factored out of the sigma points as its tagged block is: the
 // sighting's offset is affine in the landmark given the vehicle.
-TEST(SelectedReads, AffineInFactorsASelectionOut)
+TEST(SelectedReads, AffineFactorsASelectionOut)
 {
     auto const offset = []<typename T>(auto const & inSpace, auto const & x) {
         T const heading = block<Heading>(inSpace, x)(0);
@@ -378,14 +378,14 @@ TEST(SelectedReads, AffineInFactorsASelectionOut)
     auto const selected = measurementModel(
         offset,
         reads(path<Position>, path<Heading>, path<Landmarks>[1]),
-        affineIn(path<Landmark>, path<Position>),
+        affine(path<Landmark>, path<Position>),
         outputSpace(Linear<2>{}),
         additiveNoise(noise)
     );
     auto const byTag = measurementModel(
         offset,
         reads(path<Position>, path<Heading>, on<Landmark>(path<Second>)),
-        affineIn(path<Landmark>, path<Position>),
+        affine(path<Landmark>, path<Position>),
         outputSpace(Linear<2>{}),
         additiveNoise(noise)
     );

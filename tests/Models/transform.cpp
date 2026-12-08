@@ -5,7 +5,7 @@
 // one a function returns over its whole input; the unscented transform is exact for a quadratic and averages across a
 // periodic seam; the output space is outputSpace()'s, the Composite of writes(), the noise's, or a Linear sized by the
 // function; additiveNoise() adds to the output; a measurement model's predicted measurement is transform() of it, with
-// affineIn() and additiveNoise() as observe() takes them; and densities, marginals, and the square-root form are
+// affine() and additiveNoise() as observe() takes them; and densities, marginals, and the square-root form are
 // accepted as inputs.
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
@@ -26,7 +26,7 @@
 #include <utility>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::Composite;
 using Emrys::GaussianParams;
 using Emrys::Linear;
@@ -535,10 +535,10 @@ TEST(Transform, MeasurementModelPredictsAsATransform)
     check(methods::cubature(), tagged, x.marginal<Position>());
 }
 
-// A model affine in a noise that scales its range, affineIn(), with additive noise besides, gives
+// A model affine in a noise that scales its range, affine(), with additive noise besides, gives
 // through transform() the predicted measurement observe() conditions on, under a sigma-point method
 // that factors the noise out and under Linearized, which ignores the declaration.
-TEST(Transform, AffineInAndAdditiveNoiseMatchObserve)
+TEST(Transform, AffineAndAdditiveNoiseMatchObserve)
 {
     auto const x = makeState();
     auto const scale =
@@ -550,7 +550,7 @@ TEST(Transform, AffineInAndAdditiveNoiseMatchObserve)
             return T{(1 + Emrys::block<ScaleNoise>(inSpace, state)(0)) * Emrys::block<Position>(inSpace, state).norm()};
         },
         reads(path<Position>, path<ScaleNoise>),
-        affineIn(path<ScaleNoise>),
+        affine(path<ScaleNoise>),
         additiveNoise(rangeNoise)
     );
     auto const z = Eigen::Matrix<double, 1, 1>{2.5};

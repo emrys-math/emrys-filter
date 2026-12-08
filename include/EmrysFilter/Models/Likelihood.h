@@ -196,12 +196,12 @@ fillLogLikelihoods(
         static_assert(
             R::HasAdditiveNoise,
             "a measurement model with no additive noise has no likelihood of its own at a point; give it "
-            "logLikelihood(g), or name the inputs it is affine in with affineIn() beside additiveNoise()"
+            "logLikelihood(g), or declare with affine() the inputs it is affine in, beside additiveNoise()"
         );
         static_assert(
             R::inputsAffine(),
             "the likelihood at a point of noise that passes through the function is exact only where the model is "
-            "affine in it, so name the input in affineIn(), or give the model logLikelihood(g) (decisions.md "
+            "affine in it, so name the input in affine(), or give the model logLikelihood(g) (decisions.md "
             "[likelihood-measurements])"
         );
         auto const & space_ = resolved.space();
@@ -418,7 +418,7 @@ fillLogLikelihoods(
  * \f$ z \boxminus h(x_j) \f$, formed in the measurement space, since the residual at the true state
  * is the noise. An uncertain input of the call that passes through the function widens that
  * density by its covariance carried through the function's Jacobian at the point, which is exact
- * where the model names the input in affineIn(); otherwise the model must supply its own likelihood,
+ * where the model names the input in affine(); otherwise the model must supply its own likelihood,
  * and the compile error says so. The noise must factorize; it is factorized once for all the
  * columns where no input widens it. Where the Jacobian at a column is not finite, as for a range
  * at the sensor's position, the widening is not defined, and that column's log-likelihood is NaN,

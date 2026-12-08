@@ -2,7 +2,7 @@
 
 /** \file
  * The policies a model is built from, and the marks on a step's arguments (decisions.md [model-policies],
- * [tag-addressing]): reads(), writes(), affineIn(), additiveNoise(), continuousNoise(), logLikelihood(), and
+ * [tag-addressing]): reads(), writes(), affine(), additiveNoise(), continuousNoise(), logLikelihood(), and
  * outputSpace(), each a call returning an object of its own type, which processModel() and measurementModel() take
  * after the function in any order; the internal PolicySet, which finds each in an argument pack; the placing of
  * additive noise in an output space; and sure(), which marks a known input of predict() or observe() by the tag of
@@ -563,36 +563,36 @@ writes(Items const &... items)
 }
 
 /** \ingroup Models
- * \brief The input names a model's function is affine in, given the rest, as affineIn() declares
+ * \brief The input names a model's function is affine in, given the rest, as affine() declares
  * them (decisions.md [model-policies], [affine-coordinates]): a sigma-point method factors those
  * coordinates out and spreads its points over the others alone.
  *
  * \tparam Names  the names, each a tag of the model's reads()
  */
 template <typename... Names>
-struct AffineIn
+struct Affine
 {
     static constexpr std::size_t Count = sizeof...(Names);  ///< the number of names
 };
 
 /** \ingroup Models
- * \returns the affineIn() policy of \a names, each the one tag an item of reads() is read under, as
+ * \returns the affine() policy of \a names, each the one tag an item of reads() is read under, as
  * a path value of one tag
  */
 template <PathValue... Names>
 [[nodiscard]] auto
-affineIn(Names const &...)
+affine(Names const &...)
 {
     static_assert(
         (std::is_same_v<internal::PathOf<Names>, TagPath<internal::PathTag<internal::PathOf<Names>>>> && ...),
-        "affineIn() names an input of the model by the one tag it is read under in reads(), never by a path into the "
+        "affine() names an input of the model by the one tag it is read under in reads(), never by a path into the "
         "state"
     );
     static_assert(
         internal::distinctTypes<internal::PathTag<internal::PathOf<Names>>...>(),
-        "affineIn() names each input once"
+        "affine() names each input once"
     );
-    return AffineIn<internal::PathTag<internal::PathOf<Names>>...>{};
+    return Affine<internal::PathTag<internal::PathOf<Names>>...>{};
 }
 
 /** \ingroup Models
@@ -606,7 +606,7 @@ struct WholeOffset
 };
 
 /** \ingroup Models
- * \brief The constant term \f$ c \f$ of a model's output that affineIn() takes, offset(), by block
+ * \brief The constant term \f$ c \f$ of a model's output that affine() takes, offset(), by block
  * of the output, each <tt>on<Block>(c)</tt>, or for the whole output, a WholeOffset; an output
  * block without a part has none (decisions.md [affine-coordinates]).
  *
@@ -654,7 +654,7 @@ struct OnPathParts<OnEach<X, Path, Selection>>
     static constexpr bool Unselected = false;  ///< never an offset() part
 };
 
-/** Whether \a T is a constant item of affineIn(), <tt>on<Name>(H)</tt> or <tt>onEach<Block>(H)</tt>,
+/** Whether \a T is a constant item of affine(), <tt>on<Name>(H)</tt> or <tt>onEach<Block>(H)</tt>,
  * or either of a selection: a matrix placed on an input.
  */
 template <typename T>
@@ -689,7 +689,7 @@ inline constexpr bool isAffineOffset = false;
 template <typename... Parts>
 inline constexpr bool isAffineOffset<AffineOffset<Parts...>> = true;
 
-/** \returns \a item as the tuple of the names it gives affineIn() at each point: its tag for a
+/** \returns \a item as the tuple of the names it gives affine() at each point: its tag for a
  * path value, and nothing for a constant item or an offset
  */
 template <typename Item>
@@ -706,7 +706,7 @@ pointNameOf(Item const *)
     }
 }
 
-/** \returns \a item as the tuple of the constant items it gives affineIn() */
+/** \returns \a item as the tuple of the constant items it gives affine() */
 template <typename Item>
 [[nodiscard]] auto
 constantOf(Item const & item)
@@ -721,7 +721,7 @@ constantOf(Item const & item)
     }
 }
 
-/** \returns \a item as the tuple of the offsets it gives affineIn() */
+/** \returns \a item as the tuple of the offsets it gives affine() */
 template <typename Item>
 [[nodiscard]] auto
 offsetOf(Item const & item)
@@ -736,7 +736,7 @@ offsetOf(Item const & item)
     }
 }
 
-/** Whether the item \a Item of affineIn() names its input by one tag: a path value of one tag, or a
+/** Whether the item \a Item of affine() names its input by one tag: a path value of one tag, or a
  * constant item or an offset part placed on one tag.
  */
 template <typename Item>
@@ -753,21 +753,21 @@ namedByOneTag()
     }
 }
 
-/** The AffineIn of the names in the tuple \a Names. */
+/** The Affine of the names in the tuple \a Names. */
 template <typename Names>
-struct AffineInOf;
+struct AffineOfNames;
 
 /** Of a tuple of names. */
 template <typename... Names>
-struct AffineInOf<std::tuple<Names...>>
+struct AffineOfNames<std::tuple<Names...>>
 {
-    using type = AffineIn<Names...>;  ///< the policy
+    using type = Affine<Names...>;  ///< the policy
 };
 
 }  // namespace internal
 
 /** \ingroup Models
- * \brief affineIn() with constant items (decisions.md [affine-coordinates]): the names \a Points,
+ * \brief affine() with constant items (decisions.md [affine-coordinates]): the names \a Points,
  * whose coefficient the function gives at each point, and the constant items \a Constants, each
  * <tt>on<Name>(H)</tt>, a matrix over every row of the output for the input \a Name, which the
  * function does not read, with the offset \a Offset. measurementModel() and processModel() read
@@ -779,13 +779,13 @@ struct AffineConstants;
 
 /** Of the names \a Points. */
 template <typename... Points, typename Offset, typename... Constants>
-struct AffineConstants<AffineIn<Points...>, Offset, Constants...>
+struct AffineConstants<Affine<Points...>, Offset, Constants...>
 {
     /// the constant items' names, as a tuple
     using ConstantNames = std::tuple<internal::PathTag<typename internal::OnPathParts<Constants>::PathType>...>;
 
-    /// the affineIn() of the model the factories make: every name, the constant ones last
-    using AllNames = AffineIn<Points..., internal::PathTag<typename internal::OnPathParts<Constants>::PathType>...>;
+    /// the affine() of the model the factories make: every name, the constant ones last
+    using AllNames = Affine<Points..., internal::PathTag<typename internal::OnPathParts<Constants>::PathType>...>;
 
     /// whether every constant item is <tt>on<Name>(H)</tt> of one input, which a model with a function takes
     static constexpr bool PlainConstants = (internal::OnPathParts<Constants>::Plain && ... && true);
@@ -805,12 +805,12 @@ struct AffineConstants<AffineIn<Points...>, Offset, Constants...>
 };
 
 /** \ingroup Models
- * \brief The names of a model's affineIn() whose Jacobian is the same at every point of one call
+ * \brief The names of a model's affine() whose Jacobian is the same at every point of one call
  * (decisions.md [affine-coordinates]): a coefficient \f$ H \f$ known only at the call, which depends on
  * a sure input or on a process model's step, so the function is asked for it once per call and the
- * method reads it for every point. affineIn() makes it of its shared() items.
+ * method reads it for every point. affine() makes it of its shared() items.
  *
- * \tparam Names  the names, each one of affineIn()'s
+ * \tparam Names  the names, each one of affine()'s
  */
 template <typename... Names>
 struct SharedJacobians
@@ -819,7 +819,7 @@ struct SharedJacobians
 };
 
 /** \ingroup Models
- * \brief An item of affineIn(), <tt>shared(path<Name>)</tt>: the input \a Name, in which the
+ * \brief An item of affine(), <tt>shared(path<Name>)</tt>: the input \a Name, in which the
  * function is affine with a Jacobian that is the same at every point of one call (SharedJacobians).
  *
  * \tparam Name  the name, a tag of the model's reads()
@@ -829,9 +829,9 @@ struct SharedItem
 {};
 
 /** \ingroup Models
- * \returns the item of affineIn() that says the function is affine in the input named by \a path, a
+ * \returns the item of affine() that says the function is affine in the input named by \a path, a
  * path value of one tag, with a Jacobian that is the same at every point of one call:
- * <tt>affineIn(path<Velocity>, shared(path<Scale>))</tt>
+ * <tt>affine(path<Velocity>, shared(path<Scale>))</tt>
  */
 template <PathValue P>
 [[nodiscard]] SharedItem<internal::PathTag<internal::PathOf<P>>>
@@ -847,7 +847,7 @@ shared(P const &)
 namespace internal
 {
 
-/** Whether \a T is a shared() item of affineIn(). */
+/** Whether \a T is a shared() item of affine(). */
 template <typename T>
 inline constexpr bool isSharedItem = false;
 
@@ -855,7 +855,7 @@ inline constexpr bool isSharedItem = false;
 template <typename Name>
 inline constexpr bool isSharedItem<SharedItem<Name>> = true;
 
-/** \returns \a item as the tuple of the shared names it gives affineIn() */
+/** \returns \a item as the tuple of the shared names it gives affine() */
 template <typename Item>
 [[nodiscard]] auto
 sharedNameOf(Item const *)
@@ -883,14 +883,14 @@ struct SharedJacobiansOf<std::tuple<Names...>>
     using type = SharedJacobians<Names...>;  ///< the policy
 };
 
-/** affineIn() with shared() items: the affineIn() of every name, \a Affine, and the names shared,
+/** affine() with shared() items: the affine() of every name, \a AffinePolicy, and the names shared,
  * \a Shared, which measurementModel() and processModel() give the model as two policies.
  */
-template <typename Affine, typename Shared>
+template <typename AffinePolicy, typename Shared>
 struct AffineWithShared
 {
-    Affine affine;  ///< the affineIn(), shared names among its own
-    Shared shared;  ///< the names shared, a SharedJacobians
+    AffinePolicy affine;  ///< the affine(), shared names among its own
+    Shared shared;        ///< the names shared, a SharedJacobians
 };
 
 /** Whether \a T is an AffineWithShared. */
@@ -898,8 +898,8 @@ template <typename T>
 inline constexpr bool isAffineWithShared = false;
 
 /** An AffineWithShared is one. */
-template <typename Affine, typename Shared>
-inline constexpr bool isAffineWithShared<AffineWithShared<Affine, Shared>> = true;
+template <typename AffinePolicy, typename Shared>
+inline constexpr bool isAffineWithShared<AffineWithShared<AffinePolicy, Shared>> = true;
 
 /** Whether the names \a Shared, a SharedJacobians, include \a Name; none do of NoPolicy. */
 template <typename Shared, typename Name>
@@ -910,7 +910,7 @@ template <typename... Names, typename Name>
 inline constexpr bool sharedNames<SharedJacobians<Names...>, Name> = (std::is_same_v<Names, Name> || ... || false);
 
 /** Whether the columns of the function \a F's Jacobian in the input named \a Name are a constant
- * item's of affineIn() (internal::ConstantAffineFunction), the same at every point of every call.
+ * item's of affine() (internal::ConstantAffineFunction), the same at every point of every call.
  */
 template <typename F, typename Name>
 inline constexpr bool constantColumns = requires { requires F::template ConstantColumns<Name>; };
@@ -918,7 +918,7 @@ inline constexpr bool constantColumns = requires { requires F::template Constant
 }  // namespace internal
 
 /** \ingroup Models
- * \brief affineIn() of one matrix, \f$ F \f$ or \f$ H \f$ over the whole state, which a model
+ * \brief affine() of one matrix, \f$ F \f$ or \f$ H \f$ over the whole state, which a model
  * without a function and without tags takes as its whole map (decisions.md [whole-state-models]).
  *
  * \tparam Matrix  the matrix, a plain Eigen matrix
@@ -930,19 +930,19 @@ struct AffineMatrix
 };
 
 /** \ingroup Models
- * \returns the affineIn() of the matrix \a matrix over the whole state, for a model without a
- * function: <tt>processModel(affineIn(F), additiveNoise(Q))</tt> or
- * <tt>measurementModel(affineIn(H), additiveNoise(R))</tt>
+ * \returns the affine() of the matrix \a matrix over the whole state, for a model without a
+ * function: <tt>processModel(affine(F), additiveNoise(Q))</tt> or
+ * <tt>measurementModel(affine(H), additiveNoise(R))</tt>
  */
 template <MatrixExpression Matrix>
 [[nodiscard]] AffineMatrix<typename Matrix::PlainObject>
-affineIn(Matrix const & matrix)
+affine(Matrix const & matrix)
 {
     return {matrix};
 }
 
 /** \ingroup Models
- * \returns the offset() of affineIn(): the constant term \f$ c \f$ by block of the output, each part
+ * \returns the offset() of affine(): the constant term \f$ c \f$ by block of the output, each part
  * <tt>on<Block>(c)</tt> a vector over the block's differences
  */
 template <typename... Parts>
@@ -962,7 +962,7 @@ offset(Parts const &... parts)
 }
 
 /** \ingroup Models
- * \returns the offset() of affineIn() for the whole output: the vector \a c over its differences
+ * \returns the offset() of affine() for the whole output: the vector \a c over its differences
  */
 template <MatrixExpression C>
 [[nodiscard]] AffineOffset<WholeOffset<typename C::PlainObject>>
@@ -972,13 +972,13 @@ offset(C const & c)
 }
 
 /** \ingroup Models
- * \returns the affineIn() policy of \a items with constant items among them (decisions.md
+ * \returns the affine() policy of \a items with constant items among them (decisions.md
  * [affine-coordinates]): each path value <tt>path<Name></tt> an input whose coefficient the function
  * gives at each point, each <tt>on<Name>(H)</tt> an input the function does not read, whose columns
  * are the matrix \f$ H \f$ over every row of the output, and at most one offset(), the constant term.
  *
  * \code
- * affineIn(path<Velocity>, on<Bias>(Hb), offset(on<Range>(cr), on<Bearing>(cb)))
+ * affine(path<Velocity>, on<Bias>(Hb), offset(on<Range>(cr), on<Bearing>(cb)))
  * \endcode
  */
 template <typename... Items>
@@ -989,7 +989,7 @@ template <typename... Items>
             && ...)
     )
 [[nodiscard]] auto
-affineIn(Items const &... items)
+affine(Items const &... items)
 {
     using SharedNames = decltype(std::tuple_cat(internal::sharedNameOf(static_cast<Items const *>(nullptr))...));
     using PointNames = decltype(std::tuple_cat(
@@ -998,10 +998,10 @@ affineIn(Items const &... items)
     ));
     auto constants = std::tuple_cat(internal::constantOf(items)...);
     auto offsets = std::tuple_cat(internal::offsetOf(items)...);
-    static_assert(std::tuple_size_v<decltype(offsets)> <= 1, "affineIn() takes one offset()");
+    static_assert(std::tuple_size_v<decltype(offsets)> <= 1, "affine() takes one offset()");
     static_assert(
         (internal::namedByOneTag<Items>() && ...),
-        "affineIn() names an input of the model by the one tag it is read under in reads(), never by a path into the "
+        "affine() names an input of the model by the one tag it is read under in reads(), never by a path into the "
         "state"
     );
     static_assert(
@@ -1009,9 +1009,9 @@ affineIn(Items const &... items)
             return internal::
                 distinctTypes<Points..., internal::PathTag<typename internal::OnPathParts<Constants>::PathType>...>();
         }(static_cast<PointNames *>(nullptr), static_cast<decltype(constants) *>(nullptr)),
-        "affineIn() gives each input one item, path<Name> or on<Name>(H)"
+        "affine() gives each input one item, path<Name> or on<Name>(H)"
     );
-    using Points = typename internal::AffineInOf<PointNames>::type;
+    using Points = typename internal::AffineOfNames<PointNames>::type;
     auto offset = [&] {
         if constexpr (std::tuple_size_v<decltype(offsets)> == 0)
         {
@@ -1522,8 +1522,8 @@ enum class PolicyKind
 {
     reads,
     writes,
-    affineIn,
-    sharedJacobians,  ///< internal: the names of affineIn() whose Jacobian is the same at every point of a call
+    affine,
+    sharedJacobians,  ///< internal: the names of affine() whose Jacobian is the same at every point of a call
     additiveNoise,
     continuousNoise,
     logLikelihood,
@@ -1533,7 +1533,7 @@ enum class PolicyKind
 };
 
 /** Whether the Jacobian of the model \a Model in its input named \a Name is the same at every point
- * of one call: a name its affineIn() shares (sharedNames), or a constant item's (constantColumns).
+ * of one call: a name its affine() shares (sharedNames), or a constant item's (constantColumns).
  */
 template <typename Model, typename Name>
 inline constexpr bool sameJacobianAtEachPoint =
@@ -1575,18 +1575,18 @@ template <typename... Items>
 inline constexpr bool isWritesItems<WritesItems<Items...>> = true;
 
 template <typename... Names>
-inline constexpr std::optional<PolicyKind> policyKind<AffineIn<Names...>>{PolicyKind::affineIn};
+inline constexpr std::optional<PolicyKind> policyKind<Affine<Names...>>{PolicyKind::affine};
 
 template <typename Points, typename Offset, typename... Constants>
 inline constexpr std::optional<PolicyKind> policyKind<AffineConstants<Points, Offset, Constants...>>{
-    PolicyKind::affineIn
+    PolicyKind::affine
 };
 
 template <typename Matrix>
-inline constexpr std::optional<PolicyKind> policyKind<AffineMatrix<Matrix>>{PolicyKind::affineIn};
+inline constexpr std::optional<PolicyKind> policyKind<AffineMatrix<Matrix>>{PolicyKind::affine};
 
-template <typename Affine, typename Shared>
-inline constexpr std::optional<PolicyKind> policyKind<AffineWithShared<Affine, Shared>>{PolicyKind::affineIn};
+template <typename AffinePolicy, typename Shared>
+inline constexpr std::optional<PolicyKind> policyKind<AffineWithShared<AffinePolicy, Shared>>{PolicyKind::affine};
 
 template <typename... Names>
 inline constexpr std::optional<PolicyKind> policyKind<SharedJacobians<Names...>>{PolicyKind::sharedJacobians};
@@ -1668,7 +1668,7 @@ struct PolicySet
 {
     static_assert(
         (ModelPolicy<Policies> && ...),
-        "a model takes its function and then its policies, in any order: reads(), writes(), affineIn(), "
+        "a model takes its function and then its policies, in any order: reads(), writes(), affine(), "
         "additiveNoise(), continuousNoise(), logLikelihood(), and outputSpace()"
     );
 

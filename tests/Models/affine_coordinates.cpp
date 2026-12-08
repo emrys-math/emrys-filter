@@ -1,11 +1,11 @@
 // Affine coordinates declared with a model ([affine-coordinates]): a sigma-point method spreads its
-// points over the coordinates the model's affineIn() does not name and carries the named ones exactly by their
+// points over the coordinates the model's affine() does not name and carries the named ones exactly by their
 // Gaussian given the rest, with the function's Jacobian in them from what it returns, from a composition's parts, or
 // by automatic differentiation, which agree at the same number of calls. A bilinear model and noise scaled by the
 // state get Isserlis' moments from every sigma-point method; a sure input is not factored; Linearized ignores the
-// declaration. Constant items of affineIn(), on<Name>(H) and offset(), give the same result under every method as the
+// declaration. Constant items of affine(), on<Name>(H) and offset(), give the same result under every method as the
 // model written as one function, in a measurement model, a process model, and transform(), with the function called as
-// often and never given the constant input. A model without a function, affineIn() alone, is its exact affine map under
+// often and never given the constant input. A model without a function, affine() alone, is its exact affine map under
 // every method, and a process model of it caches its transition.
 
 #include <cmath>
@@ -19,7 +19,7 @@
 #include <EmrysFilter/Spaces.h>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
@@ -71,7 +71,7 @@ productModels()
     };
     return std::tuple{
         blockwise(
-            processModel(f, reads(path<Scale>, path<Value>), writes(path<Product>), affineIn(path<Value>)),
+            processModel(f, reads(path<Scale>, path<Value>), writes(path<Product>), affine(path<Value>)),
             Constant<Scale>{},
             Constant<Value>{}
         ),
@@ -150,7 +150,7 @@ scaledNoiseModel()
             },
             reads(path<Position>, path<Scale>, path<Noise>),
             writes(path<Position>),
-            affineIn(path<Position>, path<Noise>)
+            affine(path<Position>, path<Noise>)
         ),
         Constant<Scale>{}
     );
@@ -182,7 +182,7 @@ TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
 }
 
 // A name the call gives as sure has no spread to factor: the prediction equals the model's without that name in its
-// affineIn(), bitwise.
+// affine(), bitwise.
 TEST(AffineCoordinates, ASureInputIsNotFactored)
 {
     auto const f = []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
@@ -196,7 +196,7 @@ TEST(AffineCoordinates, ASureInputIsNotFactored)
             f,
             reads(path<Position>, path<Scale>, path<Noise>),
             writes(path<Position>),
-            affineIn(path<Position>, path<Noise>)
+            affine(path<Position>, path<Noise>)
         ),
         Constant<Scale>{}
     );
@@ -205,7 +205,7 @@ TEST(AffineCoordinates, ASureInputIsNotFactored)
             f,
             reads(path<Position>, path<Scale>, path<Noise>),
             writes(path<Position>),
-            affineIn(path<Position>)
+            affine(path<Position>)
         ),
         Constant<Scale>{}
     );
@@ -292,7 +292,7 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
         },
         reads(path<Planar>, path<Velocity>, path<Heading>),
         writes(path<Planar>, path<Velocity>, path<Heading>),
-        affineIn(path<Planar>, path<Velocity>)
+        affine(path<Planar>, path<Velocity>)
     );
     auto const byReturned = processModel(
         Emrys::writesJacobians(
@@ -316,7 +316,7 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
         ),
         reads(path<Planar>, path<Velocity>, path<Heading>),
         writes(path<Planar>, path<Velocity>, path<Heading>),
-        affineIn(path<Planar>, path<Velocity>)
+        affine(path<Planar>, path<Velocity>)
     );
     auto const byParts = blockwise(
         processModel(
@@ -335,7 +335,7 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
             ),
             reads(path<Planar>, path<Velocity>, path<Heading>),
             writes(path<Planar>),
-            affineIn(path<Planar>, path<Velocity>)
+            affine(path<Planar>, path<Velocity>)
         ),
         Constant<Velocity>{},
         Constant<Heading>{}
@@ -386,7 +386,7 @@ TEST(AffineCoordinates, AnAffineNoiseInputMatchesAdditiveNoise)
         },
         reads(path<Planar>, path<RangeNoise>),
         writes(path<Range>),
-        affineIn(path<RangeNoise>)
+        affine(path<RangeNoise>)
     );
     auto const additive = measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
@@ -512,7 +512,7 @@ using ConstantMethods =
 
 TYPED_TEST_SUITE(ConstantItemsTest, ConstantMethods);
 
-// A measurement model with on<Lean>(H) and offset() in affineIn() updates as the model whose function
+// A measurement model with on<Lean>(H) and offset() in affine() updates as the model whose function
 // adds H lean + c itself, reading the lean with path<Lean> affine, under every method, with the
 // function called as often and given the place alone; with a function that returns its Jacobian and
 // with one that a method differentiates.
@@ -529,7 +529,7 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
             return reading<T>(block<Place>(inSpace, x));
         },
         reads(path<Place>),
-        affineIn(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
+        affine(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
         outputSpace(Reading{}),
         additiveNoise(readingNoise())
     );
@@ -543,7 +543,7 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
             return y;
         },
         reads(path<Place>, path<Lean>),
-        affineIn(path<Lean>),
+        affine(path<Lean>),
         outputSpace(Reading{}),
         additiveNoise(readingNoise())
     );
@@ -571,7 +571,7 @@ TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
             }
         }),
         reads(path<Place>),
-        affineIn(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
+        affine(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
         outputSpace(Reading{}),
         additiveNoise(readingNoise())
     );
@@ -588,14 +588,14 @@ TEST(ConstantItems, AWholeOffsetIsTheOffsetByBlock)
     auto const byBlock = measurementModel(
         f,
         reads(path<Place>),
-        affineIn(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
+        affine(on<Lean>(leanColumns()), offset(on<Seen>(seenOffset), on<Level>(levelOffset))),
         outputSpace(Reading{}),
         additiveNoise(readingNoise())
     );
     auto const whole = measurementModel(
         f,
         reads(path<Place>),
-        affineIn(offset(c), on<Lean>(leanColumns())),
+        affine(offset(c), on<Lean>(leanColumns())),
         outputSpace(Reading{}),
         additiveNoise(readingNoise())
     );
@@ -606,7 +606,7 @@ TEST(ConstantItems, AWholeOffsetIsTheOffsetByBlock)
     EXPECT_LT((x->branches.front().posterior.mean() - y->branches.front().posterior.mean()).norm(), 1e-14);
 }
 
-// A process model with on<Drift>(H) in affineIn() holds one step, so it predicts over fixedStep(), and
+// A process model with on<Drift>(H) in affine() holds one step, so it predicts over fixedStep(), and
 // does as the model whose function adds H drift itself, under every method, with the function called
 // as often.
 TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep)
@@ -626,7 +626,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
             },
             reads(path<Place>),
             writes(path<Place>),
-            affineIn(on<Drift>(driftColumns)),
+            affine(on<Drift>(driftColumns)),
             Emrys::continuousNoise(on<Place>(0.2))
         ),
         Constant<Lean>{},
@@ -644,7 +644,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
             },
             reads(path<Place>, path<Drift>),
             writes(path<Place>),
-            affineIn(path<Drift>),
+            affine(path<Drift>),
             Emrys::continuousNoise(on<Place>(0.2))
         ),
         Constant<Lean>{},
@@ -661,7 +661,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
     EXPECT_GT((p.mean() - prior.mean()).norm(), 1e-3);
 }
 
-// transform() with on<Lean>(H) and offset(c) in affineIn() gives the output's moments as the function
+// transform() with on<Lean>(H) and offset(c) in affine() gives the output's moments as the function
 // written whole, under every method, with the lean an input of the call.
 TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
 {
@@ -674,7 +674,7 @@ TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
             return reading<T>(block<Place>(inSpace, x));
         },
         reads(path<Place>),
-        affineIn(on<Lean>(leanColumns()), offset(c)),
+        affine(on<Lean>(leanColumns()), offset(c)),
         outputSpace(Reading{}),
         place,
         lean
@@ -687,7 +687,7 @@ TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
             };
         },
         reads(path<Place>, path<Lean>),
-        affineIn(path<Lean>),
+        affine(path<Lean>),
         outputSpace(Reading{}),
         place,
         lean
@@ -708,7 +708,7 @@ placeColumns()
 
 }  // namespace
 
-// A measurement model without a function, affineIn() of on<Place>(Hp), on<Lean>(Hl), and offset(c),
+// A measurement model without a function, affine() of on<Place>(Hp), on<Lean>(Hl), and offset(c),
 // updates as the function that returns Hp place + Hl lean + c with its Jacobian, under every method,
 // and observe() without a method takes its exact update.
 TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
@@ -716,7 +716,7 @@ TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
     auto const prior = surveyed();
     Eigen::Vector3d const z{0.9, -0.4, 1.3};
     auto const map = measurementModel(
-        affineIn(
+        affine(
             on<Place>(placeColumns()),
             on<Lean>(leanColumns()),
             offset(on<Seen>(seenOffset), on<Level>(levelOffset))
@@ -754,7 +754,7 @@ TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
     EXPECT_LT((w->branches.front().posterior.mean() - y->branches.front().posterior.mean()).norm(), 1e-12);
 }
 
-// A process model without a function, affineIn() of on<Place>(I) and on<Drift>(dt I) writing the
+// A process model without a function, affine() of on<Place>(I) and on<Drift>(dt I) writing the
 // place, holds one step; over fixedStep() it caches its transition, and predicts F P F' + Q.
 TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
 {
@@ -762,7 +762,7 @@ TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
     Eigen::Matrix2d const i2 = Eigen::Matrix2d::Identity();
     auto const model = Emrys::blockwise(
         processModel(
-            affineIn(on<Place>(i2), on<Drift>(Eigen::Matrix2d{dt * i2})),
+            affine(on<Place>(i2), on<Drift>(Eigen::Matrix2d{dt * i2})),
             writes(path<Place>),
             Emrys::continuousNoise(on<Place>(0.2))
         ),
@@ -785,8 +785,8 @@ TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
     EXPECT_LT((cov - (f * p * f.transpose() + q)).norm(), 1e-12);
 }
 
-// affineIn() of one matrix is the whole state's map without a function, as the matrix forms are:
-// processModel(affineIn(F), additiveNoise(Q)) over its step, and measurementModel(affineIn(H), noise).
+// affine() of one matrix is the whole state's map without a function, as the matrix forms are:
+// processModel(affine(F), additiveNoise(Q)) over its step, and measurementModel(affine(H), noise).
 TEST(ConstantItems, AMatrixIsTheWholeStatesMap)
 {
     Eigen::Matrix<double, 6, 6> f = Eigen::Matrix<double, 6, 6>::Identity();
@@ -797,26 +797,26 @@ TEST(ConstantItems, AMatrixIsTheWholeStatesMap)
     h.middleCols<2>(2) = leanColumns();
     auto const prior = surveyed();
     auto const noise = GaussianParams<Linear<6>>{Eigen::Matrix<double, 6, 1>::Zero(), q};
-    auto const p = Emrys::predict(prior, Emrys::fixedStep(processModel(affineIn(f), additiveNoise(noise)), 0.5));
-    auto const r = Emrys::predict(prior, Emrys::fixedStep(processModel(affineIn(f), additiveNoise(noise)), 0.5));
+    auto const p = Emrys::predict(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
+    auto const r = Emrys::predict(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
     EXPECT_LT((p.mean() - r.mean()).norm(), 1e-14);
     EXPECT_LT((p.covarianceLower() - r.covarianceLower()).norm(), 1e-14);
     auto const fixNoise =
         GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), Eigen::Matrix3d{0.05 * Eigen::Matrix3d::Identity()}};
     auto const z = Eigen::Vector3d{0.9, -0.4, 1.3};
-    auto const x = update(prior, observe(measurementModel(affineIn(h), additiveNoise(fixNoise)), z));
-    auto const y = update(prior, observe(measurementModel(affineIn(h), additiveNoise(fixNoise)), z));
+    auto const x = update(prior, observe(measurementModel(affine(h), additiveNoise(fixNoise)), z));
+    auto const y = update(prior, observe(measurementModel(affine(h), additiveNoise(fixNoise)), z));
     ASSERT_TRUE(x && y);
     EXPECT_LT((x->branches.front().posterior.mean() - y->branches.front().posterior.mean()).norm(), 1e-14);
 }
 
-// transform() of affineIn() alone gives the affine map's moments, Hp mu + c and Hp P Hp', under every method.
+// transform() of affine() alone gives the affine map's moments, Hp mu + c and Hp P Hp', under every method.
 TYPED_TEST(ConstantItemsTest, TransformOfAMapWithoutAFunction)
 {
     auto const place = GaussianParams<Place>{Eigen::Vector2d{0.8, -0.3}, Eigen::Matrix2d{{0.2, 0.03}, {0.03, 0.1}}};
     Eigen::Vector3d const c{seenOffset(0), seenOffset(1), levelOffset(0)};
     auto const y =
-        Emrys::transform(TypeParam{}, affineIn(on<Place>(placeColumns()), offset(c)), outputSpace(Reading{}), place);
+        Emrys::transform(TypeParam{}, affine(on<Place>(placeColumns()), offset(c)), outputSpace(Reading{}), place);
     Eigen::Matrix2d const p = place.covarianceLower().selfadjointView<Eigen::Lower>();
     Eigen::Matrix3d const cov = y.covarianceLower().template selfadjointView<Eigen::Lower>();
     EXPECT_LT((y.mean() - (placeColumns() * place.mean() + c)).norm(), 1e-12);
@@ -880,7 +880,7 @@ TEST(AffineCoordinates, AFunctionIsAskedForTheJacobiansTheMethodReads)
     Eigen::Matrix<double, 1, 1> const z{1.4};
 
     Asked factored;
-    auto const x = update(prior, observe(methods::unscented(), productMeasurement(factored, affineIn(path<Value>)), z));
+    auto const x = update(prior, observe(methods::unscented(), productMeasurement(factored, affine(path<Value>)), z));
     ASSERT_TRUE(x);
     EXPECT_GT(factored.calls, 0);
     EXPECT_EQ(factored.value, factored.calls);
@@ -907,7 +907,7 @@ TEST(AffineCoordinates, AFunctionIsAskedForTheJacobiansTheMethodReads)
             return Eigen::Matrix<T, 1, 1>{block<Scale>(inSpace, state)(0) * block<Value>(inSpace, state)(0)};
         },
         reads(path<Scale>, path<Value>),
-        affineIn(path<Value>),
+        affine(path<Value>),
         outputSpace(Linear<1>{}),
         additiveNoise(GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.1}})
     );
@@ -982,7 +982,7 @@ TEST(AffineCoordinates, TransformAsksForTheJacobiansTheMethodReads)
 
     Asked factored;
     auto const x =
-        Emrys::transform(methods::unscented(), productMeasurement(factored, affineIn(path<Value>)), scale, value);
+        Emrys::transform(methods::unscented(), productMeasurement(factored, affine(path<Value>)), scale, value);
     EXPECT_GT(factored.calls, 0);
     EXPECT_EQ(factored.value, factored.calls);
     EXPECT_EQ(factored.scale, 0);
@@ -999,7 +999,7 @@ TEST(AffineCoordinates, TransformAsksForTheJacobiansTheMethodReads)
             return Eigen::Matrix<T, 1, 1>{block<Scale>(inSpace, state)(0) * block<Value>(inSpace, state)(0)};
         },
         reads(path<Scale>, path<Value>),
-        affineIn(path<Value>),
+        affine(path<Value>),
         outputSpace(Linear<1>{}),
         additiveNoise(GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.1}})
     );
@@ -1008,7 +1008,7 @@ TEST(AffineCoordinates, TransformAsksForTheJacobiansTheMethodReads)
     EXPECT_LT((x.covarianceLower() - u.covarianceLower()).norm(), 1e-12);
 }
 
-// A block whose Jacobian is the same at every point of a call, shared(path<Name>) in affineIn(), is asked
+// A block whose Jacobian is the same at every point of a call, shared(path<Name>) in affine(), is asked
 // for at the first point of a factored transform alone ([affine-coordinates]): s + v^3 is affine in the
 // scale with coefficient one, and the update agrees with the model that asks for it at every point.
 TEST(AffineCoordinates, ASharedJacobianIsAskedForOncePerCall)
@@ -1045,14 +1045,14 @@ TEST(AffineCoordinates, ASharedJacobianIsAskedForOncePerCall)
     };
 
     Asked shared;
-    auto const x = update(prior, observe(methods::unscented(), model(shared, affineIn(Emrys::shared(path<Scale>))), z));
+    auto const x = update(prior, observe(methods::unscented(), model(shared, affine(Emrys::shared(path<Scale>))), z));
     ASSERT_TRUE(x);
     EXPECT_GT(shared.calls, 1);
     EXPECT_EQ(shared.scale, 1);
     EXPECT_EQ(shared.value, 0);
 
     Asked each;
-    auto const y = update(prior, observe(methods::unscented(), model(each, affineIn(path<Scale>)), z));
+    auto const y = update(prior, observe(methods::unscented(), model(each, affine(path<Scale>)), z));
     ASSERT_TRUE(y);
     EXPECT_EQ(each.scale, each.calls);
     EXPECT_EQ(each.calls, shared.calls);
@@ -1068,7 +1068,7 @@ TEST(AffineCoordinates, ASharedJacobianIsAskedForOncePerCall)
     Asked sharedTransform;
     auto const p = Emrys::transform(
         methods::unscented(),
-        model(sharedTransform, affineIn(Emrys::shared(path<Scale>))),
+        model(sharedTransform, affine(Emrys::shared(path<Scale>))),
         scale,
         value
     );
@@ -1076,7 +1076,7 @@ TEST(AffineCoordinates, ASharedJacobianIsAskedForOncePerCall)
     EXPECT_EQ(sharedTransform.scale, 1);
     EXPECT_EQ(sharedTransform.value, 0);
     Asked eachTransform;
-    auto const q = Emrys::transform(methods::unscented(), model(eachTransform, affineIn(path<Scale>)), scale, value);
+    auto const q = Emrys::transform(methods::unscented(), model(eachTransform, affine(path<Scale>)), scale, value);
     EXPECT_EQ(eachTransform.scale, eachTransform.calls);
     EXPECT_EQ(eachTransform.calls, sharedTransform.calls);
     EXPECT_LT((p.mean() - q.mean()).norm(), 1e-12);
@@ -1097,7 +1097,7 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
     Asked asked;
     auto const constant = Emrys::transform(
         methods::unscented(),
-        productMeasurement(asked, affineIn(path<Value>, on<Tilt>(h))),
+        productMeasurement(asked, affine(path<Value>, on<Tilt>(h))),
         scale,
         value,
         tilt
@@ -1115,7 +1115,7 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
                 };
             },
             reads(path<Scale>, path<Value>, path<Tilt>),
-            affineIn(path<Value>, path<Tilt>),
+            affine(path<Value>, path<Tilt>),
             outputSpace(Linear<1>{}),
             additiveNoise(
                 GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.1}}
@@ -1155,7 +1155,7 @@ TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)
             }),
             reads(path<Scale>, path<Value>),
             writes(path<Product>),
-            affineIn(path<Value>)
+            affine(path<Value>)
         ),
         Constant<Scale>{},
         Constant<Value>{}

@@ -15,7 +15,7 @@
 #include <cmath>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::Composite;
 using Emrys::ConstantVelocity;
 using Emrys::EmissionTable;
@@ -44,7 +44,7 @@ positionFix()
 {
     using Matrix2 = Eigen::Matrix<Scalar, 2, 2>;
     return measurementModel(
-        affineIn(on<Position>(Matrix2::Identity().eval())),
+        affine(on<Position>(Matrix2::Identity().eval())),
         additiveNoise(
             GaussianParams<Linear<2>, Scalar>{
                 Eigen::Matrix<Scalar, 2, 1>::Zero().eval(),

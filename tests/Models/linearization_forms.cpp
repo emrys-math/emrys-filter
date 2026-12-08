@@ -114,7 +114,7 @@ TEST(LinearizationForms, ThePartsSumToTheOutputCovariance)
     check(methods::gaussHermite<3>(), "gaussHermite<3>");
 }
 
-// The factored transform a model's affineIn() makes (internal::FactoredAt), with the velocity and the noise affine:
+// The factored transform a model's affine() makes (internal::FactoredAt), with the velocity and the noise affine:
 // y = s v + w for a scale s correlated with the velocity v. The affine coordinates get no points but have their
 // root, so the result is in the root form, its parts sum to the output covariance, the curvature the Jacobian's
 // change with s leaves is in Omega, and H, P H^T, and the root are those of the prior.

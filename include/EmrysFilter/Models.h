@@ -32,8 +32,8 @@
  * function <tt>f(inSpace, outSpace, x[, dt])</tt>, <tt>f(inSpace, x[, dt])</tt>, or <tt>f(x[, dt])</tt> over Eigen
  * vectors, and policies given as calls in any order. A model without reads() and writes() reads and
  * writes the whole state (decisions.md [whole-state-models]), so the textbook Kalman filter on
- * <tt>Linear<4></tt> is <tt>fixedStep(processModel(affineIn(F), additiveNoise(q)), dt)</tt> and
- * <tt>measurementModel(affineIn(H), additiveNoise(r))</tt>. A process model is processModel(), a built-in model, or
+ * <tt>Linear<4></tt> is <tt>fixedStep(processModel(affine(F), additiveNoise(q)), dt)</tt> and
+ * <tt>measurementModel(affine(H), additiveNoise(r))</tt>. A process model is processModel(), a built-in model, or
  * blockwise() of process models; a measurement model is measurementModel(). The built-in process models, RandomWalk,
  * Constant, ConstantVelocity and ConstantAcceleration (Kinematic), OrnsteinUhlenbeck, and Zero, take their tags as
  * template arguments and the scalar of their parameters last, \c double by default:
@@ -92,7 +92,7 @@
  * that has them: on<Ownship>(vehicle) places a model on a block, prefixing every path into the state
  * it reads and writes, onEach<Fleet>(vehicle) places one copy on every repetition of a repeated
  * block, and blockwise() of measurement models measures their blocks side by side (Placement.h). A
- * model that names the inputs it is affine in with affineIn() has them carried exactly by every
+ * model that declares with affine() the inputs it is affine in has them carried exactly by every
  * sigma-point method, which spreads its points over the rest [affine-coordinates].
  *
  * A measurement model takes one of three forms, from the convenient to the general: a model built
@@ -119,7 +119,7 @@
  * blockwise(), and onEach() as through the model itself. A method
  * that needs its Jacobian takes it from the function, marked batched(f, jacobians::perColumn())
  * and writing <tt>jacobian<Name>(Y, j)</tt> for the blocks <tt>wantsJacobian<Name>(Y)</tt> names, once
- * <tt>jacobian<Name>(Y)</tt> for a block affineIn() names shared(path<Name>),
+ * <tt>jacobian<Name>(Y)</tt> for a block affine() names shared(path<Name>),
  * or differentiates it in dual numbers, for which the function takes \c X as <tt>auto const &</tt>:
  *
  * \code

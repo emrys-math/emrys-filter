@@ -2,7 +2,7 @@
 
 /** \file
  * The constant affine part of a model's function (decisions.md [affine-coordinates]): the items
- * <tt>on<Name>(H)</tt> and <tt>offset(...)</tt> of affineIn(), which measurementModel() and
+ * <tt>on<Name>(H)</tt> and <tt>offset(...)</tt> of affine(), which measurementModel() and
  * processModel() turn into a function that adds \f$ \sum_k H_k x_k + c \f$ to the function's value
  * and the columns \f$ H_k \f$ to its Jacobian, with each \f$ x_k \f$ read and factored as any affine
  * input is.
@@ -133,13 +133,13 @@ inline constexpr bool endsWithBatchedOutput = [] {
     }
 }();
 
-/** What a model without a function has in its place: its map is affineIn() alone, \f$ y = c \boxplus
+/** What a model without a function has in its place: its map is affine() alone, \f$ y = c \boxplus
  * \sum_k H_k x_k \f$ with \f$ c \f$ a point of the output, zero where offset() gives none.
  */
 struct NoAffineFunction
 {};
 
-/** The function of a model with constant items in affineIn(): the function \a F called on the
+/** The function of a model with constant items in affine(): the function \a F called on the
  * input \a InnerIn, the items of reads() it was given, and \f$ \sum_k H_k x_k + c \f$ added to its
  * value by plus() on the output, where \f$ x_k \f$ is the input named by the constant item
  * <tt>on<Name_k>(H_k)</tt> and \f$ c \f$ the offset \a Offset (decisions.md [affine-coordinates]).
@@ -446,7 +446,7 @@ private:
     {
         static_assert(
             !HasPlus<Out>,
-            "a model with constant items in affineIn() adds their term to its function's value as a difference, so "
+            "a model with constant items in affine() adds their term to its function's value as a difference, so "
             "its output's plus() is the plain one, as a Linear or a Periodic output's is"
         );
     }
@@ -529,7 +529,7 @@ private:
             (int(H::RowsAtCompileTime) == Eigen::Dynamic || Rows == Eigen::Dynamic || int(H::RowsAtCompileTime) == Rows)
                 && (int(H::ColsAtCompileTime) == Eigen::Dynamic || Cols == Eigen::Dynamic
                     || int(H::ColsAtCompileTime) == Cols),
-            "the matrix of on<Name>(H) in affineIn() has a row per difference of the output and a column per "
+            "the matrix of on<Name>(H) in affine() has a row per difference of the output and a column per "
             "difference of the input it names"
         );
         [[maybe_unused]] Eigen::Index const n = differenceDimension(outSpace);
@@ -604,7 +604,7 @@ inline constexpr bool isAffineConstants = false;
 template <typename Points, typename Offset, typename... Constants>
 inline constexpr bool isAffineConstants<AffineConstants<Points, Offset, Constants...>> = true;
 
-/** Whether one of \a Policies is affineIn() with constant items. */
+/** Whether one of \a Policies is affine() with constant items. */
 template <typename... Policies>
 inline constexpr bool hasAffineConstants = (isAffineConstants<std::remove_cvref_t<Policies>> || ... || false);
 
@@ -629,7 +629,7 @@ readsWithConstants(Reads<Items...> const & reads)
 {
     static_assert(
         (!isReadName<Names, Items...> && ...),
-        "a constant item on<Name>(H) of affineIn() names an input that the function does not read, so reads() "
+        "a constant item on<Name>(H) of affine() names an input that the function does not read, so reads() "
         "does not name it too"
     );
     using Result = Reads<Items..., ReadItem<TagPath<Names>, Names>...>;
@@ -643,7 +643,7 @@ readsWithConstants(Reads<Items...> const & reads)
 }
 
 /** \returns the policy \a policy as the model with constant items takes it: reads() with the
- * constant names added, affineIn() with them as names, any other as it is
+ * constant names added, affine() with them as names, any other as it is
  */
 template <typename AffinePolicy, typename Policy>
 [[nodiscard]] auto
@@ -684,7 +684,7 @@ readsAmong(Policies const &... policies)
     return std::get<I>(all);
 }
 
-/** \returns the affineIn() policy with constant items among \a policies */
+/** \returns the affine() policy with constant items among \a policies */
 template <typename... Policies>
 [[nodiscard]] auto const &
 affineConstantsAmong(Policies const &... policies)
@@ -703,8 +703,8 @@ affineConstantsAmong(Policies const &... policies)
 }
 
 /** \returns \a make called with the function of \a function and \a policies as a model with
- * constant items in affineIn() takes them: the ConstantAffineFunction of \a function, and the
- * policies with the constant names in reads() and affineIn()
+ * constant items in affine() takes them: the ConstantAffineFunction of \a function, and the
+ * policies with the constant names in reads() and affine()
  */
 template <typename Make, typename F, typename... Policies>
 [[nodiscard]] auto
@@ -712,20 +712,20 @@ withAffineConstants(Make const & make, F && function, Policies const &... polici
 {
     static_assert(
         (isReadsPolicy<Policies> || ...),
-        "a model with constant items in affineIn() names what its function reads with reads()"
+        "a model with constant items in affine() names what its function reads with reads()"
     );
-    auto const & affine = affineConstantsAmong(policies...);
-    using Affine = std::remove_cvref_t<decltype(affine)>;
+    auto const & affinePolicy = affineConstantsAmong(policies...);
+    using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
     static_assert(
-        Affine::PlainConstants,
-        "a model with a function takes on<Name>(H) of one input in affineIn(); onEach() and a selection of "
+        AffinePolicy::PlainConstants,
+        "a model with a function takes on<Name>(H) of one input in affine(); onEach() and a selection of "
         "repetitions are a model's without one"
     );
     using InnerIn = typename std::remove_cvref_t<decltype(readsAmong(policies...))>::InputSpace;
-    using Function = typename Affine::template FunctionOf<std::decay_t<F>, InnerIn>;
+    using Function = typename AffinePolicy::template FunctionOf<std::decay_t<F>, InnerIn>;
     return make(
-        Function{std::forward<F>(function), affine.constants, affine.offset},
-        rewrittenPolicy<Affine>(policies)...
+        Function{std::forward<F>(function), affinePolicy.constants, affinePolicy.offset},
+        rewrittenPolicy<AffinePolicy>(policies)...
     );
 }
 
@@ -737,14 +737,14 @@ inline constexpr bool isAffineMatrix = false;
 template <typename Matrix>
 inline constexpr bool isAffineMatrix<AffineMatrix<Matrix>> = true;
 
-/** Whether one of \a Policies is an affineIn() that a model without a function takes as its map: of
+/** Whether one of \a Policies is an affine() that a model without a function takes as its map: of
  * constant items, or of a matrix.
  */
 template <typename... Policies>
 inline constexpr bool hasAffineMap =
     hasAffineConstants<Policies...> || (isAffineMatrix<std::remove_cvref_t<Policies>> || ... || false);
 
-/** \returns the policies among \a policies other than affineIn(), as a tuple of copies */
+/** \returns the policies among \a policies other than affine(), as a tuple of copies */
 template <typename... Policies>
 [[nodiscard]] auto
 othersThanAffine(Policies const &... policies)
@@ -761,7 +761,7 @@ othersThanAffine(Policies const &... policies)
     }()...);
 }
 
-/** \returns the affineIn() that is a model's map among \a policies */
+/** \returns the affine() that is a model's map among \a policies */
 template <typename... Policies>
 [[nodiscard]] auto const &
 affineMapAmong(Policies const &... policies)
@@ -780,46 +780,46 @@ affineMapAmong(Policies const &... policies)
 }
 
 /** \returns \a make called with the function and the policies of the model without a function whose
- * map is the affineIn() \a affine, the constant items on one input each and an offset: the
- * ConstantAffineFunction of no function, reads() of the constant names, and affineIn() of them, with
+ * map is the affine() \a affine, the constant items on one input each and an offset: the
+ * ConstantAffineFunction of no function, reads() of the constant names, and affine() of them, with
  * \a others, the model's other policies, after them
  */
-template <typename Make, typename Affine, typename... Others>
+template <typename Make, typename AffinePolicy, typename... Others>
 [[nodiscard]] auto
-modelOfAffineMap(Make const & make, Affine const & affine, std::tuple<Others...> const & others)
+modelOfAffineMap(Make const & make, AffinePolicy const & affinePolicy, std::tuple<Others...> const & others)
 {
     static_assert(
-        Affine::NoPoints,
-        "a model without a function has no coefficient to give at each point, so its affineIn() takes on<Name>(H), "
+        AffinePolicy::NoPoints,
+        "a model without a function has no coefficient to give at each point, so its affine() takes on<Name>(H), "
         "not path<Name>"
     );
     static_assert(
-        Affine::PlainConstants,
-        "a model without a function whose affineIn() has an offset() takes on<Name>(H) of one input each; onEach() "
+        AffinePolicy::PlainConstants,
+        "a model without a function whose affine() has an offset() takes on<Name>(H) of one input each; onEach() "
         "and a selection of repetitions take no offset() yet"
     );
-    using Function = typename Affine::template FunctionOf<NoAffineFunction, NoAffineFunction>;
+    using Function = typename AffinePolicy::template FunctionOf<NoAffineFunction, NoAffineFunction>;
     return [&]<typename... Names>(std::tuple<Names...> *) {
         return std::apply(
             [&](auto const &... other) {
                 return make(
-                    Function{NoAffineFunction{}, affine.constants, affine.offset},
+                    Function{NoAffineFunction{}, affinePolicy.constants, affinePolicy.offset},
                     Reads<ReadItem<TagPath<Names>, Names>...>{},
-                    typename Affine::AllNames{},
+                    typename AffinePolicy::AllNames{},
                     other...
                 );
             },
             others
         );
-    }(static_cast<typename Affine::ConstantNames *>(nullptr));
+    }(static_cast<typename AffinePolicy::ConstantNames *>(nullptr));
 }
 
-/** Whether one of \a Policies is affineIn() with shared() items. */
+/** Whether one of \a Policies is affine() with shared() items. */
 template <typename... Policies>
 inline constexpr bool hasAffineShared = (isAffineWithShared<std::remove_cvref_t<Policies>> || ... || false);
 
-/** \returns \a policy as the tuple of the policies a model takes of it: an affineIn() with shared()
- * items as its affineIn() and its SharedJacobians, any other as it is
+/** \returns \a policy as the tuple of the policies a model takes of it: an affine() with shared()
+ * items as its affine() and its SharedJacobians, any other as it is
  */
 template <typename Policy>
 [[nodiscard]] auto
@@ -835,8 +835,8 @@ splitShared(Policy const & policy)
     }
 }
 
-/** \returns \a make called with \a function and \a policies, an affineIn() with shared() items given
- * as its affineIn() and its SharedJacobians
+/** \returns \a make called with \a function and \a policies, an affine() with shared() items given
+ * as its affine() and its SharedJacobians
  */
 template <typename Make, typename F, typename... Policies>
 [[nodiscard]] auto

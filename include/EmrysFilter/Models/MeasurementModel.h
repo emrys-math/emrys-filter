@@ -3,7 +3,7 @@
 /** \file
  * Measurement models and their observations (decisions.md [model-policies], [sensors], [linear-sensors],
  * [measurement-space-functions], [templated-measurements], [method-per-measurement]): the MeasurementFunction that
- * measurementModel() builds from a function and its policies, from affineIn() alone, or from a likelihood alone;
+ * measurementModel() builds from a function and its policies, from affine() alone, or from a likelihood alone;
  * CountFrom, a measurement space that repeats with a block of the state; the MeasurementModel concept; Observed,
  * what observe() makes of a model, a method, an observation, and the call's inputs, and the Measurement concept a
  * filter's update() takes. How an update reads one is in MeasurementReads.h. Read Measurement.h next.
@@ -415,7 +415,7 @@ struct FirstEachPathOf<First, Rest...>
  *
  * \code
  * // each landmark's position relative to the vehicle's, z_i = l_i - p
- * auto const relative = measurementModel(affineIn(onEach<Landmarks>(Eigen::Matrix2d::Identity()),
+ * auto const relative = measurementModel(affine(onEach<Landmarks>(Eigen::Matrix2d::Identity()),
  *                                                 on<Position>(-Eigen::Matrix2d::Identity())),
  *                                        additiveNoise(onEach<>(R)));
  * \endcode
@@ -728,7 +728,7 @@ columnsReads(Columns<Placed...> const & columns)
 }
 
 /** Checks the policies \a Set of a measurement model: no continuousNoise(), which is a process
- * model's, and no affineIn() without reads(), since a whole-state model's input has no names
+ * model's, and no affine() without reads(), since a whole-state model's input has no names
  * (decisions.md [whole-state-models]).
  *
  * \returns true, when it compiles
@@ -742,8 +742,8 @@ checkMeasurementPolicies()
         "continuousNoise() is a process model's; a measurement model's noise is additiveNoise()"
     );
     static_assert(
-        !Set::template has<PolicyKind::affineIn> || Set::template has<PolicyKind::reads>,
-        "affineIn() names items of reads(), and a model without reads() reads the whole state under no names"
+        !Set::template has<PolicyKind::affine> || Set::template has<PolicyKind::reads>,
+        "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
     static_assert(
         !Set::template has<PolicyKind::writes> || !isWritesItems<typename Set::template Type<PolicyKind::writes>>,
@@ -989,7 +989,7 @@ checkMeasurementFunction()
 
 /** \ingroup Models
  * \returns the measurement model whose function is \a function, with \a policies, each a call such
- * as reads(), writes(), affineIn(), additiveNoise(), logLikelihood(), or outputSpace(), in any order
+ * as reads(), writes(), affine(), additiveNoise(), logLikelihood(), or outputSpace(), in any order
  * and each at most once (decisions.md [model-policies]). The function takes <tt>h(x)</tt>,
  * <tt>h(inSpace, x)</tt>, or <tt>h(inSpace, outSpace, x)</tt>, told apart by the count of its arguments. A model
  * reads what reads() names; a model without reads() reads the whole state of the filter it is given
@@ -1011,7 +1011,7 @@ checkMeasurementFunction()
  *     },
  *     reads(on<SensorPosition>(path<Ownship, Position>), path<Target, Position>, path<ScaleNoise>),
  *     writes(path<Range>),
- *     affineIn(path<ScaleNoise>),
+ *     affine(path<ScaleNoise>),
  *     additiveNoise(on<Range>(r)));
  * \endcode
  */
@@ -1022,7 +1022,7 @@ measurementModel(F && function, Policies &&... policies)
 {
     if constexpr (internal::hasAffineShared<Policies...>)
     {
-        // shared() items of affineIn() are a policy of their own (decisions.md [affine-coordinates]).
+        // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
             [](auto && made, auto const &... split) {
                 return measurementModel(std::forward<decltype(made)>(made), split...);
@@ -1033,7 +1033,7 @@ measurementModel(F && function, Policies &&... policies)
     }
     else if constexpr (internal::hasAffineConstants<Policies...>)
     {
-        // Constant items of affineIn() become inputs read and factored as any affine one, and the
+        // Constant items of affine() become inputs read and factored as any affine one, and the
         // function adds their term (Models/AffineConstants.h).
         return internal::withAffineConstants(
             [](auto && made, auto &&... rewritten) {
@@ -1069,7 +1069,7 @@ namespace internal
  * differentiated.
  *
  * \code
- * auto const fix = measurementModel(affineIn(H), additiveNoise(R));  // H is 2 by 4, R 2 by 2
+ * auto const fix = measurementModel(affine(H), additiveNoise(R));  // H is 2 by 4, R 2 by 2
  * \endcode
  */
 template <MatrixExpression Matrix, typename... Policies>
@@ -1103,7 +1103,7 @@ measurementModelOfColumns(Columns<Placed...> columns, Policies &&... policies)
     using ColumnsType = Columns<Placed...>;
     static_assert(
         !internal::hasPolicy<internal::PolicyKind::reads, Policies...>,
-        "a model without a function reads the blocks its affineIn() names, so it takes no reads()"
+        "a model without a function reads the blocks its affine() names, so it takes no reads()"
     );
     auto const read = internal::columnsReads(columns);
     using Function = internal::ColumnsFunction<Placed...>;
@@ -1158,20 +1158,20 @@ measurementModel(Policies &&... policies)
 {
     if constexpr (internal::hasAffineMap<Policies...>)
     {
-        // A model without a function: affineIn() is its whole map (decisions.md [linear-sensors]).
-        auto const & affine = internal::affineMapAmong(policies...);
-        using Affine = std::remove_cvref_t<decltype(affine)>;
+        // A model without a function: affine() is its whole map (decisions.md [linear-sensors]).
+        auto const & affinePolicy = internal::affineMapAmong(policies...);
+        using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
         auto const others = internal::othersThanAffine(policies...);
-        if constexpr (internal::isAffineMatrix<Affine>)
+        if constexpr (internal::isAffineMatrix<AffinePolicy>)
         {
             return std::apply(
                 [&](auto const &... other) {
-                    return internal::measurementModelOfMatrix(affine.matrix, other...);
+                    return internal::measurementModelOfMatrix(affinePolicy.matrix, other...);
                 },
                 others
             );
         }
-        else if constexpr (Affine::NoOffset && Affine::NoPoints)
+        else if constexpr (AffinePolicy::NoOffset && AffinePolicy::NoPoints)
         {
             return std::apply(
                 [&](auto const &... other) {
@@ -1179,7 +1179,7 @@ measurementModel(Policies &&... policies)
                         [&](auto const &... constant) {
                             return internal::measurementModelOfColumns(internal::Columns{constant...}, other...);
                         },
-                        affine.constants
+                        affinePolicy.constants
                     );
                 },
                 others
@@ -1198,7 +1198,7 @@ measurementModel(Policies &&... policies)
                         std::forward<decltype(made)>(made)...
                     };
                 },
-                affine,
+                affinePolicy,
                 others
             );
         }
@@ -1623,14 +1623,14 @@ observe(Method method, M && model, Z && observation, Args &&... args)
 /** \ingroup Models
  * \returns the Measurement of \a observation by \a model with the call's \a args, as
  * observe(method, model, observation, args...) makes it, with no method given. A model given its
- * matrix, <tt>measurementModel(affineIn(H), noise)</tt>, is linear, and its measurement is pushed through by
+ * matrix, <tt>measurementModel(affine(H), noise)</tt>, is linear, and its measurement is pushed through by
  * Linearized, which is exact for it, so a linear Kalman filter names no method. Any other model's
  * measurement has no method, for the filters that weight points by the likelihood, which push no
  * %Gaussian through the model, and a Kalman update refuses it at compile time (decisions.md
  * [linear-sensors]).
  *
  * \code
- * filter.update(observe(fix, z));        // fix = measurementModel(affineIn(H), additiveNoise(R))
+ * filter.update(observe(fix, z));        // fix = measurementModel(affine(H), additiveNoise(R))
  * particles.update(observe(range, z));
  * \endcode
  */

@@ -13,7 +13,7 @@
 #include <numbers>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::GaussianParams;
 using Emrys::Linear;
@@ -80,7 +80,7 @@ biasedRange()
         },
         reads(path<Position>, path<RangeBias>),
         writes(path<Range>),
-        affineIn(path<RangeBias>),
+        affine(path<RangeBias>),
         additiveNoise(noiseOfRange())
     );
 }
@@ -101,7 +101,7 @@ batchedBiasedRange()
         }),
         reads(path<Position>, path<RangeBias>),
         writes(path<Range>),
-        affineIn(path<RangeBias>),
+        affine(path<RangeBias>),
         additiveNoise(noiseOfRange())
     );
 }

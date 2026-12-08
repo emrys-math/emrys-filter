@@ -450,21 +450,21 @@ TEST(WholeStateModels, PositionFixOnLinearMatchesTheTaggedFix)
 {
     auto const z = Eigen::Vector2d{3.4, 1.7};
     auto const tagged =
-        Emrys::measurementModel(Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())), fixNoise());
+        Emrys::measurementModel(Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())), fixNoise());
     auto const byFunction = Emrys::measurementModel(
         [](auto const & x) {
             return x.template head<2>().eval();
         },
         fixNoise()
     );
-    auto const byMatrix = Emrys::measurementModel(Emrys::affineIn(fixMatrix()), fixNoise());
-    auto const zeroMean = Emrys::measurementModel(Emrys::affineIn(fixMatrix()), Emrys::additiveNoise(fixCovariance()));
+    auto const byMatrix = Emrys::measurementModel(Emrys::affine(fixMatrix()), fixNoise());
+    auto const zeroMean = Emrys::measurementModel(Emrys::affine(fixMatrix()), Emrys::additiveNoise(fixCovariance()));
     auto const taggedZeroMean = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
         Emrys::additiveNoise(fixCovariance())
     );
     auto const intoFix = Emrys::measurementModel(
-        Emrys::affineIn(fixMatrix()),
+        Emrys::affine(fixMatrix()),
         Emrys::additiveNoise(GaussianParams<Fix>{Eigen::Vector2d::Zero(), fixCovariance()})
     );
     auto const check = [&](auto const & method) {
@@ -509,8 +509,8 @@ TEST(WholeStateModels, MatrixModelsAreTheTextbookKalmanFilter)
 {
     Eigen::Matrix4d const f = transitionMatrix();
     Eigen::Matrix4d const q = timeStep * spectralDensity() + 0.01 * Eigen::Matrix4d::Identity();
-    auto const model = Emrys::processModel(Emrys::affineIn(f), Emrys::additiveNoise(q));
-    auto const fix = Emrys::measurementModel(Emrys::affineIn(fixMatrix()), Emrys::additiveNoise(fixCovariance()));
+    auto const model = Emrys::processModel(Emrys::affine(f), Emrys::additiveNoise(q));
+    auto const fix = Emrys::measurementModel(Emrys::affine(fixMatrix()), Emrys::additiveNoise(fixCovariance()));
     auto const z = Eigen::Vector2d{3.4, 1.7};
 
     Eigen::Vector4d const predictedMean = f * priorMean();
@@ -570,7 +570,7 @@ TEST(WholeStateModels, BatchedWholeStateModelWritesTheWholeJacobian)
         ),
         noise
     );
-    auto const matrix = Emrys::processModel(Emrys::affineIn(f), noise);
+    auto const matrix = Emrys::processModel(Emrys::affine(f), noise);
     auto const check = [&](auto const & method) {
         expectSame(
             Emrys::predict(method, prior<PlainState>(), batched, timeStep),

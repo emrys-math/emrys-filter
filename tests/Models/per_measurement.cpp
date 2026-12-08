@@ -19,7 +19,7 @@
 #include <functional>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -276,7 +276,7 @@ TEST(PerMeasurement, LinearModelWithFixedAndRepeatedPartsIsTheHandUpdate)
         }
         Eigen::MatrixXd const r = dense(n, 2.0);
         auto const survey = measurementModel(
-            affineIn(on<Position>(h.leftCols(2)), on<Landmarks>(h.rightCols(n - 2))),
+            affine(on<Position>(h.leftCols(2)), on<Landmarks>(h.rightCols(n - 2))),
             outputSpace(Survey{Fix{}, Offsets{Offset{}, count}}),
             additiveNoise(GaussianParams<Linear<Eigen::Dynamic, 18>>{Eigen::VectorXd::Zero(n), r})
         );

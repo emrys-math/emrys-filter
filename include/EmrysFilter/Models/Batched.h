@@ -439,7 +439,7 @@ struct BatchedOutputAccess;
  *
  * The function writes <tt>values(y)</tt> whole. Where its mark gives Jacobians, it writes
  * <tt>jacobian<Name>(y, j)</tt> for each column, or <tt>jacobian<Name>(y)</tt> once for a block the
- * model's affineIn() names shared(path<Name>), for each block \c Name of its input for which
+ * model's affine() names shared(path<Name>), for each block \c Name of its input for which
  * <tt>wantsJacobian<Name>(y)</tt> is true on this call: the columns of the Jacobian for the block that reads() names \c
  * Name. The storage holds only those blocks, so a block not wanted is not written. A function of a model without tags
  * writes <tt>jacobian(y, j)</tt> or <tt>jacobian(y)</tt>, the Jacobian over its whole input, when
@@ -500,7 +500,7 @@ public:
 
     /** The output as above, with the blocks that \a shared marks written once, into \a sharedJacobians,
      * which holds the wanted blocks' columns side by side for one column: a block whose Jacobian is the
-     * same at every column, which the model's affineIn() names shared(path<Name>) (decisions.md
+     * same at every column, which the model's affine() names shared(path<Name>) (decisions.md
      * [affine-coordinates]).
      */
     BatchedOutput(
@@ -610,7 +610,7 @@ private:
     }
 
     /** \returns the Jacobian of every column in the block named \a Name, writable, for a block that
-     * the model's affineIn() names shared(path<Name>), the same at every column, and that
+     * the model's affine() names shared(path<Name>), the same at every column, and that
      * wantsJacobian() says is wanted
      */
     template <typename Name>
@@ -621,7 +621,7 @@ private:
         [[maybe_unused]] bool const shared = m_sharedFlags[internal::blockPosition<Name, Blocks>];
         EMRYS_FILTER_ASSERT(
             shared
-            && "a batched function writes a block's Jacobian once, jacobian<Name>(y), only where affineIn() names it "
+            && "a batched function writes a block's Jacobian once, jacobian<Name>(y), only where affine() names it "
                "shared(path<Name>)"
         );
         return internal::middleColsOf<valueDimensionAtCompileTime<DifferenceSpace<Name>>>(
@@ -847,7 +847,7 @@ jacobian(BatchedOutput<In, Out, Scalar_, Mark> & y, Eigen::Index j)
 
 /** \ingroup Models
  * \returns the Jacobian of every column of \a y in the block named \a Name, writable, for a block the
- * model's affineIn() names shared(path<Name>), the same at every column, and wantsJacobian<Name>(y) says
+ * model's affine() names shared(path<Name>), the same at every column, and wantsJacobian<Name>(y) says
  * is wanted
  */
 template <typename Name = void, typename In, typename Out, typename Scalar_, typename Mark>
@@ -857,7 +857,7 @@ jacobian(BatchedOutput<In, Out, Scalar_, Mark> & y)
     static_assert(
         !std::is_void_v<Name>,
         "a batched function writes its whole Jacobian per column, jacobian(y, j); a block's Jacobian that is the "
-        "same at every column is named shared(path<Name>) in affineIn() and written jacobian<Name>(y)"
+        "same at every column is named shared(path<Name>) in affine() and written jacobian<Name>(y)"
     );
     return internal::BatchedOutputAccess::jacobian<Name>(y);
 }
@@ -1097,7 +1097,7 @@ differentiateBatch(
  * are contiguous.
  *
  * A function marked jacobians::perColumn() writes them in place, and a block that the model shares,
- * shared(path<Name>) in affineIn(), once, copied to every column (\a shared). A function without a mark is
+ * shared(path<Name>) in affine(), once, copied to every column (\a shared). A function without a mark is
  * differentiated: it is called once in dual numbers whose derivatives are seeded on the wanted blocks, which must be
  * linear, and its Jacobian is that of its output's difference from its value, as Linearized takes it.
  */

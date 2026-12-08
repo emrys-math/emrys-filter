@@ -62,7 +62,7 @@ namespace Emrys
  * in its measurement space, whose minus() forms the residual of an observation. The function and
  * its policies are a measurement model's: \a f takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or
  * <tt>f(inSpace, outSpace, x)</tt>, and the policies, each a call before the inputs, are reads(), writes()
- * or outputSpace(), affineIn(), and additiveNoise(), one %Gaussian \f$ v \f$. A measurement model is
+ * or outputSpace(), affine(), and additiveNoise(), one %Gaussian \f$ v \f$. A measurement model is
  * a transform with its inputs left unbound, and <tt>transform(method, model, inputs...)</tt> takes
  * one in place of the function and its policies.
  *
@@ -102,7 +102,7 @@ namespace Emrys
  *
  * Linearized calls \a f once with dual numbers carrying \f$ L \f$ derivatives, or with plain
  * scalars when \a f returns its Jacobian; every other method takes any callable. A point set over a
- * fixed \f$ L \f$ has at most 4096 points. A model's affineIn() factors the coordinates it names out of
+ * fixed \f$ L \f$ has at most 4096 points. A model's affine() factors the coordinates it names out of
  * every sigma-point method (decisions.md [affine-coordinates]), and methods::iterated() is a measurement update's
  * method, which transform() refuses (decisions.md [iterated-update]). For \f$ x^2 \f$ the
  * third-degree rules get the mean and miss the variance, which needs the fourth moment;
@@ -694,7 +694,7 @@ struct UnitPoints
     static_assert(
         NMax == Eigen::Dynamic || MaxCount <= std::max(2 * NMax + 2, MaxPointCount),
         "a point set over this many coordinates has more than MaxPointCount (4096) points; declare the "
-        "coordinates the model is affine in with affineIn(), or use a set with fewer points, such as a Gauss-Hermite "
+        "coordinates the model is affine in by affine(), or use a set with fewer points, such as a Gauss-Hermite "
         "rule of a lower order"
     );
 
@@ -908,9 +908,9 @@ transformRoot(methods::Spread<Rule, A> const & method, Problem const & problem)
  * of the Jacobian \a f returns, or by automatic differentiation in those coordinates alone
  * (decisions.md [affine-coordinates])
  */
-template <bool Shared = true, typename Problem, typename X, typename Affine, typename Columns>
+template <bool Shared = true, typename Problem, typename X, typename AffineCoordinates, typename Columns>
 [[nodiscard]] typename Problem::template OutputVector<typename Problem::Scalar>
-valueWithAffineJacobian(Problem const & problem, X const & x, Affine const & affine, Columns && columns)
+valueWithAffineJacobian(Problem const & problem, X const & x, AffineCoordinates const & affine, Columns && columns)
 {
     using Scalar = typename Problem::Scalar;
     using OutputVector = typename Problem::template OutputVector<Scalar>;
@@ -951,8 +951,13 @@ valueWithAffineJacobian(Problem const & problem, X const & x, Affine const & aff
     }
     else
     {
-        using Derivatives =
-            Eigen::Matrix<Scalar, Affine::SizeAtCompileTime, 1, Eigen::ColMajor, Affine::MaxSizeAtCompileTime, 1>;
+        using Derivatives = Eigen::Matrix<
+            Scalar,
+            AffineCoordinates::SizeAtCompileTime,
+            1,
+            Eigen::ColMajor,
+            AffineCoordinates::MaxSizeAtCompileTime,
+            1>;
         using Dual = Eigen::AutoDiffScalar<Derivatives>;
         static_assert(
             returnsDuals<Problem, Dual>,
@@ -1019,17 +1024,17 @@ valueWithAffineJacobian(Problem const & problem, X const & x, Affine const & aff
  * (decisions.md [batched-functions]); otherwise valueWithAffineJacobian() is called at each point in
  * turn.
  */
-template <typename Problem, typename Affine, typename ShiftAt, typename Outputs, typename Jacobians>
+template <typename Problem, typename AffineCoordinates, typename ShiftAt, typename Outputs, typename Jacobians>
 void
 evaluateWithAffineJacobians(
     Problem const & problem,
     typename Problem::template InputVector<typename Problem::Scalar> const & mu,
-    Affine const & affine,
+    AffineCoordinates const & affine,
     Eigen::Index count,
     ShiftAt const & shiftAt,
     Outputs & outputs,
     Jacobians & jacobians,
-    Affine const & shared = Affine{}
+    AffineCoordinates const & shared = AffineCoordinates{}
 )
 {
     using Index = Eigen::Index;
@@ -2338,7 +2343,7 @@ public:
     }
 
     /** \returns which blocks of the function's input the model shares the Jacobian of, the same at
-     * every point of one call, one flag per block in order: the items its affineIn() names
+     * every point of one call, one flag per block in order: the items its affine() names
      * shared(path<Name>); none of a whole-input model's input
      */
     template <std::size_t Blocks>
@@ -2387,15 +2392,15 @@ public:
         return x;
     }
 
-    /** \returns whether item \a I is one the method factors out: named in the model's affineIn(), in a
+    /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
      * linear space, and an uncertain input
      */
     template <std::size_t I>
     [[nodiscard]] static consteval bool
     itemFactored()
     {
-        using Affine = typename Model::template Policy<PolicyKind::affineIn>;
-        return affineNames<Affine, Name<I>> && isLinear<Name<I>> && uncertain(inputOfItem<I>());
+        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
+        return affineNames<AffinePolicy, Name<I>> && isLinear<Name<I>> && uncertain(inputOfItem<I>());
     }
 
     /** \returns whether any item is factored out */
@@ -2849,7 +2854,7 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  * The function takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or <tt>f(inSpace, outSpace, x)</tt>, as a measurement
  * model's does, and the policies are a measurement model's, each a call before the inputs:
  * reads(), whose items each name an input by its tag; writes() or outputSpace() for the output space;
- * affineIn(), the inputs the function is affine in, which a sigma-point method factors out
+ * affine(), the inputs the function is affine in, which a sigma-point method factors out
  * (decisions.md [affine-coordinates]); and additiveNoise(), one %Gaussian \f$ v \f$ added to the
  * output. Without reads(), \a f reads the one uncertain input whole, as \f$ x \f$. With it, each
  * input is a distribution over a tagged space, sure<Tag>(value), or one of them marked by
@@ -2869,7 +2874,7 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  * \code
  * auto const y = transform(methods::unscented(), [](auto const & x) { return polar(x); }, state);
  * auto const range = transform(methods::cubature(), rangeOf, reads(path<Position>, path<ScaleNoise>),
- *                              affineIn(path<ScaleNoise>), withCross(position), scaleNoise);
+ *                              affine(path<ScaleNoise>), withCross(position), scaleNoise);
  * \endcode
  *
  * \sa \ref Transforms, condition(), linearizedAbout()
@@ -2896,8 +2901,8 @@ transform(Method const & method, F const & f, Args const &... args)
 
 /** \ingroup Transforms
  * \returns transform(method, f, policies..., inputs...) of the map without a function that the
- * affineIn() among \a policy and \a args gives (decisions.md [transform-policies]):
- * <tt>transform(method, affineIn(on<Position>(H), offset(c)), position)</tt>, whose update is exact
+ * affine() among \a policy and \a args gives (decisions.md [transform-policies]):
+ * <tt>transform(method, affine(on<Position>(H), offset(c)), position)</tt>, whose update is exact
  * under every method.
  */
 template <typename Method, internal::ModelPolicy Policy, typename... Args>
@@ -2907,8 +2912,8 @@ transform(Method const & method, Policy const & policy, Args const &... args)
 {
     static_assert(
         !internal::policyAfterInput<Args...>,
-        "transform(method, affineIn(...), ...) takes the rest of its policies before its inputs: "
-        "transform(method, affineIn(...), additiveNoise(...), inputs...)"
+        "transform(method, affine(...), ...) takes the rest of its policies before its inputs: "
+        "transform(method, affine(...), additiveNoise(...), inputs...)"
     );
     constexpr std::size_t Policies = internal::leadingPolicies<Args...>;
     auto const all = std::tuple<Args const &...>{args...};

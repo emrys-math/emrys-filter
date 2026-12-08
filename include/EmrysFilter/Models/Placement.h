@@ -133,7 +133,7 @@ struct RenamesAnInput<OnPath<X, New>, S, std::tuple<Items...>>
 
 /// \endcond
 
-/** The names of the AffineIn \a A as a tuple type, or none for NoPolicy. */
+/** The names of the Affine \a A as a tuple type, or none for NoPolicy. */
 template <typename A>
 struct AffineNamesOf
 {
@@ -142,7 +142,7 @@ struct AffineNamesOf
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename... Names>
-struct AffineNamesOf<AffineIn<Names...>>
+struct AffineNamesOf<Affine<Names...>>
 {
     using type = std::tuple<Names...>;
 };
@@ -151,7 +151,7 @@ struct AffineNamesOf<AffineIn<Names...>>
 
 /** The affine names of the model \a Model, as a tuple type. */
 template <typename Model>
-using AffineNamesOfModel = typename AffineNamesOf<typename Model::template Policy<PolicyKind::affineIn>>::type;
+using AffineNamesOfModel = typename AffineNamesOf<typename Model::template Policy<PolicyKind::affine>>::type;
 
 /** The names of the SharedJacobians \a S as a tuple type, or none for NoPolicy. */
 template <typename S>
@@ -173,7 +173,7 @@ struct SharedNamesOf<SharedJacobians<Names...>>
 template <typename Model>
 using SharedNamesOfModel = typename SharedNamesOf<typename Model::template Policy<PolicyKind::sharedJacobians>>::type;
 
-/** Whether the model \a Model names \a Name in its affineIn(). */
+/** Whether the model \a Model names \a Name in its affine(). */
 template <typename Model, typename Name>
 inline constexpr bool declaresAffine = []<typename... Names>(std::tuple<Names...> *) {
     return (std::is_same_v<Names, Name> || ...);
@@ -312,9 +312,9 @@ struct Placement
             std::tuple<typename OuterItemOf<Items>::type::NameType...>>>{};
     }(static_cast<InnerItems *>(nullptr)))::type;
 
-    /** The placed affineIn(). */
+    /** The placed affine(). */
     using AffinePolicy = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
-        return std::type_identity<AffineIn<OuterName<Names>...>>{};
+        return std::type_identity<Affine<OuterName<Names>...>>{};
     }(static_cast<AffineNamesOfModel<Model> *>(nullptr)))::type;
 
     /** The placed names whose Jacobian is shared, renamed as the affine ones are. */
@@ -729,7 +729,7 @@ struct EachPlacement
     }
 
     /** The placed names whose Jacobian is the same at every point of a call (shared(path<Name>) in the
-     * model's affineIn()): the repeated block where the model shares the Jacobian of every block of one
+     * model's affine()): the repeated block where the model shares the Jacobian of every block of one
      * repetition it reads, which each repetition writes once, and each input whose Jacobian it shares,
      * under its new name.
      */
@@ -751,7 +751,7 @@ struct EachPlacement
     /** The placed names whose Jacobian is shared, as a SharedJacobians. */
     using SharedOfEach = typename SharedJacobiansOf<SharedNames>::type;
 
-    /** The placed affineIn(): the repeated block where the model is affine in every block of one
+    /** The placed affine(): the repeated block where the model is affine in every block of one
      * repetition it reads, and each input the model is affine in.
      */
     using AffinePolicy = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
@@ -765,9 +765,9 @@ struct EachPlacement
         ))>{};
     }(std::make_index_sequence<ItemCount>{}))::type;
 
-    /** The placed affineIn(), as an AffineIn. */
+    /** The placed affine(), as an Affine. */
     using AffineOfEach = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
-        return std::type_identity<AffineIn<Names...>>{};
+        return std::type_identity<Affine<Names...>>{};
     }(static_cast<AffinePolicy *>(nullptr)))::type;
 };
 
@@ -1353,7 +1353,7 @@ struct PlacedOutputSpace
 /** \returns the policy \a policy of a measurement model placed on the block that \a Prefix names,
  * with reads \a ReadsPolicy and affine names \a AffinePolicy: the reads() placed, holding the
  * selections that the model's holds or \a where, the repetition it is placed on (placedReads()), the
- * affineIn() placed, a likelihood, a draw, or an output space function given the placed input or the
+ * affine() placed, a likelihood, a draw, or an output space function given the placed input or the
  * block's space, and anything else as it is
  */
 template <
@@ -1372,7 +1372,7 @@ placedPolicy(Policy const & policy, [[maybe_unused]] Selection const & where)
     {
         return placedReads<ReadsPolicy>(policy, where);
     }
-    else if constexpr (kind == PolicyKind::affineIn)
+    else if constexpr (kind == PolicyKind::affine)
     {
         return AffinePolicy{};
     }

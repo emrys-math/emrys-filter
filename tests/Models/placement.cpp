@@ -15,7 +15,7 @@
 #include <EmrysFilter/Spaces.h>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
@@ -375,7 +375,7 @@ TEST(Placement, ComposedMeasurementsMatchOneModel)
 TEST(Placement, APlacedMeasurementModelReadsUnderThePrefix)
 {
     auto const gps = measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), 0.1 * Eigen::Matrix2d::Identity()})
     );
     auto const prior = GaussianParams<Pair>{Pair{}, statePoint(12), stateCovariance(12)};
@@ -386,7 +386,7 @@ TEST(Placement, APlacedMeasurementModelReadsUnderThePrefix)
         observe(
             methods::linearized(),
             measurementModel(
-                affineIn(on<Emrys::TagPath<Target, Position>>(Eigen::Matrix2d::Identity())),
+                affine(on<Emrys::TagPath<Target, Position>>(Eigen::Matrix2d::Identity())),
                 additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), 0.1 * Eigen::Matrix2d::Identity()})
             ),
             z

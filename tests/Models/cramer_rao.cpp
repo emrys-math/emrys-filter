@@ -20,7 +20,7 @@
 #include <array>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
@@ -79,7 +79,7 @@ auto
 makeFixModel()
 {
     return measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), fixNoise})
     );
 }
@@ -407,7 +407,7 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
     Matrix6 const noise = FixedStepModel{model, Biased{}, 1.0}.noise();
     ASSERT_EQ(noise.bottomRows<2>(), (Eigen::Matrix<double, 2, 6>::Zero()));
     auto const fix = measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity()), on<Bias>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity()), on<Bias>(Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), fixNoise})
     );
     auto filter = KalmanFilter{model, initial};
@@ -472,7 +472,7 @@ TEST(PosteriorCramerRaoBound, RefusesASingularNoiseOrPrior)
     Vector4 const truth = Vector4::Zero();
 
     auto const exact = measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Zero()})
     );
     EXPECT_EQ(bound.update(truth, exact).error(), GaussianError::NotPositiveDefinite);

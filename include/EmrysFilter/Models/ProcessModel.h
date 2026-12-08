@@ -505,7 +505,7 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
 
 /** Checks the policies \a Set of a process model: reads() and writes() both or neither; no
  * logLikelihood() or outputSpace(), which are a measurement model's; one kind of noise; and no
- * affineIn() without reads(), since a whole-state model's input has no names (decisions.md
+ * affine() without reads(), since a whole-state model's input has no names (decisions.md
  * [whole-state-models]).
  *
  * \returns true, when it compiles
@@ -525,8 +525,8 @@ checkProcessPolicies()
         "neither to read and write the whole state"
     );
     static_assert(
-        Set::template has<PolicyKind::reads> || !Set::template has<PolicyKind::affineIn>,
-        "affineIn() names items of reads(), and a model without reads() reads the whole state under no names"
+        Set::template has<PolicyKind::reads> || !Set::template has<PolicyKind::affine>,
+        "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
     static_assert(
         !Set::template has<PolicyKind::logLikelihood>,
@@ -824,7 +824,7 @@ private:
 /** \ingroup Models
  * \returns the process model whose function is \a function, <tt>f(inSpace, outSpace, x, dt)</tt>,
  * <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>, told apart by the count of its arguments, with
- * \a policies, each a call such as reads(), writes(), affineIn(), continuousNoise(), or
+ * \a policies, each a call such as reads(), writes(), affine(), continuousNoise(), or
  * additiveNoise(), in any order and each at most once (decisions.md [model-policies]). A model reads
  * what reads() names and writes the blocks of the state that writes() names; a model with neither
  * reads and writes the whole state of the filter it is given to, its noise over the whole state, and
@@ -864,7 +864,7 @@ processModel(F && function, Policies &&... policies)
 {
     if constexpr (internal::hasAffineShared<Policies...>)
     {
-        // shared() items of affineIn() are a policy of their own (decisions.md [affine-coordinates]).
+        // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
             [](auto && made, auto const &... split) {
                 return processModel(std::forward<decltype(made)>(made), split...);
@@ -875,7 +875,7 @@ processModel(F && function, Policies &&... policies)
     }
     else if constexpr (internal::hasAffineConstants<Policies...>)
     {
-        // Constant items of affineIn() become inputs read and factored as any affine one, and the
+        // Constant items of affine() become inputs read and factored as any affine one, and the
         // function adds their term (Models/AffineConstants.h); the model then holds one step.
         return internal::withAffineConstants(
             [](auto && made, auto &&... rewritten) {
@@ -910,10 +910,10 @@ processModelOfMatrix(Matrix && matrix, Policies &&... policies);
 }  // namespace internal
 
 /** \ingroup Models
- * \returns the process model without a function whose map is affineIn() among \a policies
+ * \returns the process model without a function whose map is affine() among \a policies
  * (decisions.md [whole-state-models], [affine-coordinates]): of one matrix,
- * <tt>processModel(affineIn(F), additiveNoise(Q))</tt>, the whole state's step \f$ F x \f$; or of
- * constant items, <tt>processModel(affineIn(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>),
+ * <tt>processModel(affine(F), additiveNoise(Q))</tt>, the whole state's step \f$ F x \f$; or of
+ * constant items, <tt>processModel(affine(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>),
  * ...)</tt>, the blocks writes() names as \f$ \sum_k H_k x_k + c \f$. Either holds one step, so only
  * fixedStep() predicts it, and FixedStepModel caches its \f$ F \f$.
  */
@@ -923,16 +923,16 @@ processModel(Policies &&... policies)
 {
     static_assert(
         internal::hasAffineMap<Policies...>,
-        "a process model is a function with its policies, or affineIn() of its matrices with its policies"
+        "a process model is a function with its policies, or affine() of its matrices with its policies"
     );
-    auto const & affine = internal::affineMapAmong(policies...);
-    using Affine = std::remove_cvref_t<decltype(affine)>;
+    auto const & affinePolicy = internal::affineMapAmong(policies...);
+    using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
     auto const others = internal::othersThanAffine(policies...);
-    if constexpr (internal::isAffineMatrix<Affine>)
+    if constexpr (internal::isAffineMatrix<AffinePolicy>)
     {
         return std::apply(
             [&](auto const &... other) {
-                return internal::processModelOfMatrix(affine.matrix, other...);
+                return internal::processModelOfMatrix(affinePolicy.matrix, other...);
             },
             others
         );
@@ -941,7 +941,7 @@ processModel(Policies &&... policies)
     {
         static_assert(
             internal::hasPolicy<internal::PolicyKind::writes, Policies...>,
-            "a process model without a function names the blocks its affineIn() gives with writes()"
+            "a process model without a function names the blocks its affine() gives with writes()"
         );
         return internal::modelOfAffineMap(
             [](auto && function, auto &&... made) {
@@ -952,7 +952,7 @@ processModel(Policies &&... policies)
                     std::forward<decltype(made)>(made)...
                 };
             },
-            affine,
+            affinePolicy,
             others
         );
     }
@@ -969,7 +969,7 @@ namespace internal
  * step is a function.
  *
  * \code
- * auto const cv = fixedStep(processModel(affineIn(F), additiveNoise(Q)), dt);  // F and Q are 4 by 4
+ * auto const cv = fixedStep(processModel(affine(F), additiveNoise(Q)), dt);  // F and Q are 4 by 4
  * \endcode
  */
 template <MatrixExpression Matrix, typename... Policies>
@@ -1308,7 +1308,7 @@ class RandomWalk
           internal::IdentityStep,
           internal::ReadsOne<Path>,
           internal::WritesOf<Path>,
-          AffineIn<internal::PathTag<Path>>,
+          Affine<internal::PathTag<Path>>,
           internal::DiscreteNoise<internal::RandomWalkNoise<
               internal::DifferenceSpaceOf<internal::PathTag<Path>>::type::FixedValueDimension,
               Scalar_>>>
@@ -1326,7 +1326,7 @@ class RandomWalk
         internal::IdentityStep,
         internal::ReadsOne<Path>,
         internal::WritesOf<Path>,
-        AffineIn<internal::PathTag<Path>>,
+        Affine<internal::PathTag<Path>>,
         internal::DiscreteNoise<Noise>>;
 
 public:
@@ -1351,7 +1351,7 @@ public:
               internal::IdentityStep{},
               internal::ReadsOne<Path>{},
               internal::WritesOf<Path>{},
-              AffineIn<internal::PathTag<Path>>{},
+              Affine<internal::PathTag<Path>>{},
               internal::DiscreteNoise<Noise>{Noise{spectralDensity}}
           }
     {}
@@ -1400,7 +1400,7 @@ class Kinematic
               internal::PathTag<Paths>...>,
           internal::ReadsOf<Paths...>,
           internal::WritesOf<Paths...>,
-          AffineIn<internal::PathTag<Paths>...>,
+          Affine<internal::PathTag<Paths>...>,
           internal::DiscreteNoise<internal::KinematicNoise<
               internal::PathTag<std::tuple_element_t<0, std::tuple<Paths...>>>::FixedValueDimension,
               Scalar_,
@@ -1450,7 +1450,7 @@ private:
         Step,
         internal::ReadsOf<Paths...>,
         internal::WritesOf<Paths...>,
-        AffineIn<internal::PathTag<Paths>...>,
+        Affine<internal::PathTag<Paths>...>,
         internal::DiscreteNoise<Noise>>;
 
 public:
@@ -1466,7 +1466,7 @@ public:
               Step{},
               internal::ReadsOf<Paths...>{},
               internal::WritesOf<Paths...>{},
-              AffineIn<internal::PathTag<Paths>...>{},
+              Affine<internal::PathTag<Paths>...>{},
               internal::DiscreteNoise<Noise>{Noise{spectralDensity}}
           }
     {}
@@ -1561,7 +1561,7 @@ struct OrnsteinUhlenbeckScalar<RevertingTo<Mean>>
     using type = double;  ///< the default scalar
 };
 
-/** The step, reads(), and affineIn() of an OrnsteinUhlenbeck model on \a Path whose second
+/** The step, reads(), and affine() of an OrnsteinUhlenbeck model on \a Path whose second
  * argument is \a Second: the form about zero, which reads its block alone.
  */
 template <typename Path, typename Second, typename Scalar>
@@ -1569,7 +1569,7 @@ struct OrnsteinUhlenbeckForm
 {
     using Step = OrnsteinUhlenbeckStep<Scalar>;  ///< \f$ y = \phi x \f$
     using ReadsType = ReadsOne<Path>;            ///< the block
-    using Affine = AffineIn<PathTag<Path>>;      ///< in the block
+    using AffinePolicy = Affine<PathTag<Path>>;  ///< in the block
 };
 
 /** The form about the mean \a Mean, which reads the block and the mean and is affine in both. */
@@ -1594,7 +1594,7 @@ struct OrnsteinUhlenbeckForm<Path, RevertingTo<Mean>, Scalar>
 
     using Step = OrnsteinUhlenbeckMeanStep<Scalar, PathTag<Path>, PathTag<Mean>>;  ///< \f$ \phi x + (1 - \phi) m \f$
     using ReadsType = ReadsOf<Path, Mean>;                                         ///< the block and the mean
-    using Affine = AffineIn<PathTag<Path>, PathTag<Mean>>;                         ///< in both
+    using AffinePolicy = Affine<PathTag<Path>, PathTag<Mean>>;                     ///< in both
 };
 
 }  // namespace internal
@@ -1639,10 +1639,10 @@ class OrnsteinUhlenbeck
           typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::Step,
           typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::ReadsType,
           internal::WritesOf<Path>,
-          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::Affine,
+          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::AffinePolicy,
           internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>
 {
-    /** The step, reads(), and affineIn() of the form, about zero or about a mean. */
+    /** The step, reads(), and affine() of the form, about zero or about a mean. */
     using Form = internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>;
 
     /** The model this is. */
@@ -1650,7 +1650,7 @@ class OrnsteinUhlenbeck
         typename Form::Step,
         typename Form::ReadsType,
         internal::WritesOf<Path>,
-        typename Form::Affine,
+        typename Form::AffinePolicy,
         internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>;
 
 public:
@@ -1664,7 +1664,7 @@ public:
               typename Form::Step{timeConstant.value},
               typename Form::ReadsType{},
               internal::WritesOf<Path>{},
-              typename Form::Affine{},
+              typename Form::AffinePolicy{},
               internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>{
                   internal::OrnsteinUhlenbeckNoise<Scalar_>{timeConstant.value, variance.value}
               }
@@ -1700,14 +1700,14 @@ class Constant
           internal::IdentityStep,
           internal::ReadsOne<Path>,
           internal::WritesOf<Path>,
-          AffineIn<internal::PathTag<Path>>>
+          Affine<internal::PathTag<Path>>>
 {
     /** The model this is. */
     using Base = ProcessFunction<
         internal::IdentityStep,
         internal::ReadsOne<Path>,
         internal::WritesOf<Path>,
-        AffineIn<internal::PathTag<Path>>>;
+        Affine<internal::PathTag<Path>>>;
 
 public:
 
@@ -1717,7 +1717,7 @@ public:
               internal::IdentityStep{},
               internal::ReadsOne<Path>{},
               internal::WritesOf<Path>{},
-              AffineIn<internal::PathTag<Path>>{}
+              Affine<internal::PathTag<Path>>{}
           }
     {}
 };
@@ -1751,7 +1751,7 @@ class Zero
           internal::ZeroStep,
           internal::ReadsOne<Path>,
           internal::WritesOf<Path>,
-          AffineIn<internal::PathTag<Path>>,
+          Affine<internal::PathTag<Path>>,
           internal::DiscreteNoise<internal::ZeroNoise<Scalar_>>>
 {
     static_assert(
@@ -1764,7 +1764,7 @@ class Zero
         internal::ZeroStep,
         internal::ReadsOne<Path>,
         internal::WritesOf<Path>,
-        AffineIn<internal::PathTag<Path>>,
+        Affine<internal::PathTag<Path>>,
         internal::DiscreteNoise<internal::ZeroNoise<Scalar_>>>;
 
 public:
@@ -1778,7 +1778,7 @@ public:
               internal::ZeroStep{},
               internal::ReadsOne<Path>{},
               internal::WritesOf<Path>{},
-              AffineIn<internal::PathTag<Path>>{},
+              Affine<internal::PathTag<Path>>{},
               internal::DiscreteNoise<internal::ZeroNoise<Scalar_>>{internal::ZeroNoise<Scalar_>{variance}}
           }
     {
@@ -1957,13 +1957,13 @@ template <typename Model, typename Name>
 inline constexpr bool modelReads =
     itemsName<typename ItemsOf<typename Model::template Policy<PolicyKind::reads>>::type, Name>;
 
-/** Whether the model \a Model names \a Name in its affineIn(), or does not read it. */
+/** Whether the model \a Model names \a Name in its affine(), or does not read it. */
 template <typename Model, typename Name>
 inline constexpr bool modelAffineIn =
-    !modelReads<Model, Name> || affineNames<typename Model::template Policy<PolicyKind::affineIn>, Name>;
+    !modelReads<Model, Name> || affineNames<typename Model::template Policy<PolicyKind::affine>, Name>;
 
 /** The names among \a Names that every one of \a Models reading them declares affine, as an
- * AffineIn: the affine set of a composition (decisions.md [affine-coordinates]).
+ * Affine: the affine set of a composition (decisions.md [affine-coordinates]).
  */
 template <typename Acc, typename Models, typename... Names>
 struct AffineUnion
@@ -1973,12 +1973,12 @@ struct AffineUnion
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename... Kept, typename... Models, typename First, typename... Rest>
-struct AffineUnion<AffineIn<Kept...>, std::tuple<Models...>, First, Rest...>
+struct AffineUnion<Affine<Kept...>, std::tuple<Models...>, First, Rest...>
 {
-    static constexpr bool affine = (modelAffineIn<Models, First> && ...);
+    static constexpr bool affineInEvery = (modelAffineIn<Models, First> && ...);
 
     using type = typename AffineUnion<
-        std::conditional_t<affine, AffineIn<Kept..., First>, AffineIn<Kept...>>,
+        std::conditional_t<affineInEvery, Affine<Kept..., First>, Affine<Kept...>>,
         std::tuple<Models...>,
         Rest...>::type;
 };
@@ -2034,7 +2034,7 @@ struct AffineOf;
 template <typename... Items, typename Models>
 struct AffineOf<Reads<Items...>, Models>
 {
-    using type = typename AffineUnion<AffineIn<>, Models, typename Items::NameType...>::type;
+    using type = typename AffineUnion<Affine<>, Models, typename Items::NameType...>::type;
 };
 
 /// \endcond
@@ -2905,18 +2905,18 @@ public:
                 typename Models::template Policy<internal::PolicyKind::writes>>::type>()...
         ))>::type;
 
-    /** The affineIn() of the whole. */
+    /** The affine() of the whole. */
     using AffinePolicy = typename internal::AffineOf<ReadsPolicy, std::tuple<Models...>>::type;
 
     /** The names whose Jacobian the whole shares: those every part reading them shares. */
     using SharedPolicy = typename internal::SharedOf<ReadsPolicy, std::tuple<Models...>>::type;
 
-    /** Whether the policy of kind \a K is one the whole has: reads(), writes(), affineIn(), and the
+    /** Whether the policy of kind \a K is one the whole has: reads(), writes(), affine(), and the
      * names shared where any are.
      */
     template <internal::PolicyKind K>
     static constexpr bool has =
-        K == internal::PolicyKind::reads || K == internal::PolicyKind::writes || K == internal::PolicyKind::affineIn
+        K == internal::PolicyKind::reads || K == internal::PolicyKind::writes || K == internal::PolicyKind::affine
         || (K == internal::PolicyKind::sharedJacobians && SharedPolicy::Count > 0);
 
     /** The policy of kind \a K, or internal::NoPolicy. */
@@ -2928,7 +2928,7 @@ public:
             K == internal::PolicyKind::writes,
             WritesPolicy,
             std::conditional_t<
-                K == internal::PolicyKind::affineIn,
+                K == internal::PolicyKind::affine,
                 AffinePolicy,
                 std::conditional_t<
                     K == internal::PolicyKind::sharedJacobians && SharedPolicy::Count != 0,
@@ -2967,7 +2967,7 @@ public:
 
     /** \returns the policy of kind \a K, which the whole must have: its reads(), which holds the
      * selection of each item that reads repetitions of a repeated block, the first part's that
-     * reads its name, or the writes() or affineIn(), which hold nothing
+     * reads its name, or the writes() or affine(), which hold nothing
      */
     template <internal::PolicyKind K>
     [[nodiscard]] Policy<K> const &
@@ -3460,7 +3460,7 @@ public:
     {
         static_assert(
             !holdsOneStep<std::remove_cvref_t<decltype(model())>>,
-            "a process model with additiveNoise(), the Q of one step, or a constant item in affineIn(), whose "
+            "a process model with additiveNoise(), the Q of one step, or a constant item in affine(), whose "
             "coefficient follows no step, holds one step, so only fixedStep(model, dt) predicts it; give "
             "continuousNoise() and a function of the step for a step that varies"
         );
@@ -3636,7 +3636,7 @@ public:
         scatterColumns(y, states, values);
     }
 
-    /** propagateColumns() with the step's Jacobian over the items the model's affineIn() factors out
+    /** propagateColumns() with the step's Jacobian over the items the model's affine() factors out
      * written into \a jacobians, a block of columns per point in the order of reads(), the coordinates
      * affineCoordinates() gives, its rows the whole state's differences: the identity on a state block
      * factored out and not written, which the step carries, and the function's rows on the blocks
@@ -4809,7 +4809,7 @@ struct NoCache
  * whose uncertainty is carried through the dynamics; or <tt>sure<Tag>(value)</tt> for one known
  * exactly, such as a control. An item the state lacks must be given, and an argument the model does
  * not read is refused, both at compile time. A sigma-point method spreads its points over the
- * coordinates the model's affineIn() does not name, and carries the ones it names, of linear blocks
+ * coordinates the model's affine() does not name, and carries the ones it names, of linear blocks
  * and uncertain inputs, exactly by their %Gaussian given the rest (decisions.md [affine-coordinates]).
  *
  * \a dt is any TimeStep, converted once to the prior's scalar, which is what the model's function

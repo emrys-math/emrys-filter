@@ -124,7 +124,7 @@ makeFix(Vector2<Scalar> const & z)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Matrix2<Scalar>::Identity())),
+            Emrys::affine(Emrys::on<Position>(Matrix2<Scalar>::Identity())),
             additiveNoise(GaussianParams<Linear<2>, Scalar>{Vector2<Scalar>::Zero(), fixNoise<Scalar>()})
         ),
         z
@@ -142,7 +142,7 @@ makeRobustFix(Vector2<Scalar> const & z)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Matrix2<Scalar>::Identity())),
+            Emrys::affine(Emrys::on<Position>(Matrix2<Scalar>::Identity())),
             additiveNoise(std::move(noise))
         ),
         z
@@ -439,7 +439,7 @@ makeMapFix(Eigen::Vector2d const & z)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+            Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), fixNoise<double>()})
         ),
         z

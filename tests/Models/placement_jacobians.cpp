@@ -341,8 +341,8 @@ TEST(PlacementJacobians, OnEachPlacesAReturnedJacobianAndAnInputOutsideTheRepeat
     auto const field = blockwise(onEach<Drifts>(driftAboutOffset()), Emrys::Constant<DriftOffset>{});
     using Placed = std::remove_cvref_t<decltype(onEach<Drifts>(driftAboutOffset()))>;
     static_assert(std::is_same_v<
-                  typename Placed::template Policy<Emrys::internal::PolicyKind::affineIn>,
-                  Emrys::AffineIn<Drifts, DriftOffset>>);
+                  typename Placed::template Policy<Emrys::internal::PolicyKind::affine>,
+                  Emrys::Affine<Drifts, DriftOffset>>);
     auto const check = [&](auto const & method) {
         auto const predicted = Emrys::predict(method, prior, field, timeStep);
         EXPECT_LT((predicted.mean() - mean).norm(), 1e-12);

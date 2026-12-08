@@ -1,6 +1,6 @@
 // The policies of Models/Policies.h (roadmap step 17z, decisions.md [model-policies], [tag-addressing],
 // [additive-noise]): reads() and the input space it names, with items renamed by on<Name>(); writes() and its output
-// space; affineIn(); additiveNoise() unplaced, by reference, and placed by tag path, and its placing in an output
+// space; affine(); additiveNoise() unplaced, by reference, and placed by tag path, and its placing in an output
 // space as one Gaussian; continuousNoise(); logLikelihood(); outputSpace() given an instance or a function; the
 // internal PolicySet that finds each in a pack; and sure(), the mark on a known input. Expected covariances are
 // written out by hand. The compile errors are in tests/Models/compile_errors.cpp.
@@ -21,7 +21,7 @@
 #include <type_traits>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::Composite;
 using Emrys::continuousNoise;
 using Emrys::GaussianMixtureParams;
@@ -128,11 +128,11 @@ TEST(Policies, WritesNamesItsBlocks)
     static_assert(std::is_same_v<decltype(writes(path<Ownship, Position>))::OutputSpace, Composite<Position>>);
 }
 
-// affineIn() keeps the names, each the tag an input is read under.
-TEST(Policies, AffineInNamesInputs)
+// affine() keeps the names, each the tag an input is read under.
+TEST(Policies, AffineNamesInputs)
 {
-    [[maybe_unused]] auto const a = affineIn(path<ScaleNoise>, Position{});
-    static_assert(std::is_same_v<decltype(a), Emrys::AffineIn<ScaleNoise, Position> const>);
+    [[maybe_unused]] auto const a = affine(path<ScaleNoise>, Position{});
+    static_assert(std::is_same_v<decltype(a), Emrys::Affine<ScaleNoise, Position> const>);
     static_assert(decltype(a)::Count == 2);
 }
 
@@ -260,9 +260,9 @@ TEST(Policies, PolicySetFindsEachPolicyByKind)
     auto const policies = std::tuple{n, w, r};
     using Set = internal::PolicySet<decltype(n), decltype(w), decltype(r)>;
     static_assert(Set::has<PolicyKind::reads> && Set::has<PolicyKind::writes> && Set::has<PolicyKind::additiveNoise>);
-    static_assert(!Set::has<PolicyKind::affineIn> && !Set::has<PolicyKind::logLikelihood>);
+    static_assert(!Set::has<PolicyKind::affine> && !Set::has<PolicyKind::logLikelihood>);
     static_assert(std::is_same_v<Set::Type<PolicyKind::reads>, decltype(r)>);
-    static_assert(std::is_same_v<Set::Type<PolicyKind::affineIn>, internal::NoPolicy>);
+    static_assert(std::is_same_v<Set::Type<PolicyKind::affine>, internal::NoPolicy>);
     EXPECT_EQ(&Set::get<PolicyKind::additiveNoise>(policies), &std::get<0>(policies));
     EXPECT_EQ(&Set::get<PolicyKind::reads>(policies), &std::get<2>(policies));
     static_assert(

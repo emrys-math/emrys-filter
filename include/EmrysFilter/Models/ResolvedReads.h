@@ -490,13 +490,13 @@ struct TagPathsOfTuple<std::tuple<Paths...>>
 
 /// \endcond
 
-/** Whether the affineIn() policy \a Policy names \a Name; false for NoPolicy. */
+/** Whether the affine() policy \a Policy names \a Name; false for NoPolicy. */
 template <typename Policy, typename Name>
 inline constexpr bool affineNames = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename... Names, typename Name>
-inline constexpr bool affineNames<AffineIn<Names...>, Name> = (std::is_same_v<Names, Name> || ...);
+inline constexpr bool affineNames<Affine<Names...>, Name> = (std::is_same_v<Names, Name> || ...);
 
 /// \endcond
 
@@ -524,7 +524,7 @@ nameOf(Block const & block)
     }
 }
 
-/** \returns whether every item of \a Model's reads() is named in its affineIn(), or for a whole-state
+/** \returns whether every item of \a Model's reads() is named in its affine(), or for a whole-state
  * model whether its function says it is affine, as a matrix model's does: the function is then
  * affine in its whole input, so its Jacobian is the same at every point
  */
@@ -538,9 +538,9 @@ affineInEverything()
     }
     else
     {
-        using Affine = typename Model::template Policy<PolicyKind::affineIn>;
+        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
         return []<typename... Items>(Reads<Items...> const *) {
-            return (affineNames<Affine, typename Items::NameType> && ... && true);
+            return (affineNames<AffinePolicy, typename Items::NameType> && ... && true);
         }(static_cast<typename Model::template Policy<PolicyKind::reads> const *>(nullptr));
     }
 }
@@ -899,26 +899,26 @@ public:
         }(std::make_index_sequence<InputCount>{});
     }
 
-    /** \returns whether every uncertain input is named in the model's affineIn() */
+    /** \returns whether every uncertain input is named in the model's affine() */
     [[nodiscard]] static consteval bool
     inputsAffine()
     {
-        using Affine = typename Model::template Policy<PolicyKind::affineIn>;
+        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
         return []<std::size_t... P>(std::index_sequence<P...>) {
-            return (affineNames<Affine, typename Item<inputItems(P)>::NameType> && ... && true);
+            return (affineNames<AffinePolicy, typename Item<inputItems(P)>::NameType> && ... && true);
         }(std::make_index_sequence<InputCount>{});
     }
 
-    /** \returns whether item \a I is one the method factors out: named in the model's affineIn(), in a
+    /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
      * linear space, and a block of the state or an uncertain input, since a sure input has no spread
      */
     template <std::size_t I>
     [[nodiscard]] static consteval bool
     itemFactored()
     {
-        using Affine = typename Model::template Policy<PolicyKind::affineIn>;
+        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
         using Name = typename Item<I>::NameType;
-        return affineNames<Affine, Name> && isLinear<Name> && (inState(I) || argumentIsUncertain(I));
+        return affineNames<AffinePolicy, Name> && isLinear<Name> && (inState(I) || argumentIsUncertain(I));
     }
 
     /** \returns which blocks of the function's input the factored transform reads the Jacobian of,
@@ -946,7 +946,7 @@ public:
     }
 
     /** \returns which blocks of the function's input the model shares the Jacobian of, the same at
-     * every point of one call, one flag per block in order: the items its affineIn() names
+     * every point of one call, one flag per block in order: the items its affine() names
      * shared(path<Name>); none of a whole-state model's input
      */
     template <std::size_t Blocks>

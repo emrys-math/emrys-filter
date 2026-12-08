@@ -94,7 +94,7 @@ makeFix(Eigen::Vector2d const & z)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+            Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
         ),
         z
@@ -112,7 +112,7 @@ makeMixtureFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+            Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
             additiveNoise(std::move(noise))
         ),
         z
@@ -454,7 +454,7 @@ TEST(Parallel, BatchedLikelihoodsWithAnInputMatchSequential)
         Emrys::additiveNoise(
             GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{0.25}}
         ),
-        Emrys::affineIn(Emrys::path<Bias>)
+        Emrys::affine(Emrys::path<Bias>)
     );
     auto const bias = GaussianParams<Bias>{Eigen::Matrix<double, 1, 1>{0.1}, Eigen::Matrix<double, 1, 1>{0.04}};
     auto const measurement = Emrys::observe(model, Eigen::Matrix<double, 1, 1>{2.5}, bias);

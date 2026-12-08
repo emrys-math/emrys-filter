@@ -22,7 +22,7 @@
 #include <random>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
@@ -323,7 +323,7 @@ TEST(Simulate, AFixedSizeSpaceNeedsNoInstance)
     auto const model = ConstantVelocity<Position, Velocity>{0.1};
     auto const fixed = FixedStepModel{model, State{}, 0.1};
     auto const gps = measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()})
     );
     auto given = std::mt19937_64{9};

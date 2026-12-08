@@ -202,7 +202,7 @@ velocityModel()
 }
 
 // The same model batched, without Jacobians or, given jacobians::perColumn(), with the one Jacobian
-// of the linear step, written once: the model's affineIn() names both blocks shared(path<Name>).
+// of the linear step, written once: the model's affine() names both blocks shared(path<Name>).
 template <typename... Mark>
 auto
 batchedVelocityModel(Mark... mark)
@@ -245,17 +245,17 @@ batchedVelocityModel(Mark... mark)
         [] {
             if constexpr ((Emrys::JacobianMark<Mark> || ...))
             {
-                return Emrys::affineIn(Emrys::shared(Emrys::path<Position>), Emrys::shared(Emrys::path<Velocity>));
+                return Emrys::affine(Emrys::shared(Emrys::path<Position>), Emrys::shared(Emrys::path<Velocity>));
             }
             else
             {
-                return Emrys::affineIn();
+                return Emrys::affine();
             }
         }()
     );
 }
 
-// The same model batched with jacobians::perColumn(), writing its Jacobian at each column: affineIn()
+// The same model batched with jacobians::perColumn(), writing its Jacobian at each column: affine()
 // names its blocks without shared().
 auto
 columnVelocityModel()
@@ -293,12 +293,12 @@ columnVelocityModel()
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
-        Emrys::affineIn(Emrys::path<Position>, Emrys::path<Velocity>)
+        Emrys::affine(Emrys::path<Position>, Emrys::path<Velocity>)
     );
 }
 
 // Velocity driven by a measured specific force, an uncertain input, per point and batched, with any
-// further policies, such as affineIn().
+// further policies, such as affine().
 template <typename... Policies>
 auto
 forcedModel(Policies... policies)
@@ -341,7 +341,7 @@ batchedForcedModel(Policies... policies)
 }
 
 // The forced model batched with the one Jacobian of its linear step, marked jacobians::perColumn() and
-// written once for the blocks the affineIn() it is given names shared(path<Name>), each block's written
+// written once for the blocks the affine() it is given names shared(path<Name>), each block's written
 // where it is wanted.
 template <typename... Policies>
 auto
@@ -401,7 +401,7 @@ biasedRangeModel()
         Emrys::reads(Emrys::path<Position>, Emrys::path<RangeBias>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise()),
-        Emrys::affineIn(Emrys::path<RangeBias>)
+        Emrys::affine(Emrys::path<RangeBias>)
     );
 }
 
@@ -439,12 +439,12 @@ batchedBiasedRangeModel(Mark... mark)
         Emrys::reads(Emrys::path<Position>, Emrys::path<RangeBias>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise()),
-        Emrys::affineIn(Emrys::path<RangeBias>)
+        Emrys::affine(Emrys::path<RangeBias>)
     );
 }
 
 // The range alone batched, without Jacobians or, given jacobians::perColumn(), with each column's, and
-// its bias a constant item of affineIn(), on<RangeBias>(1).
+// its bias a constant item of affine(), on<RangeBias>(1).
 template <typename... Mark>
 auto
 constantBiasRangeModel(Mark... mark)
@@ -473,7 +473,7 @@ constantBiasRangeModel(Mark... mark)
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise()),
-        Emrys::affineIn(Emrys::on<RangeBias>(Eigen::Matrix<double, 1, 1>{1.0}))
+        Emrys::affine(Emrys::on<RangeBias>(Eigen::Matrix<double, 1, 1>{1.0}))
     );
 }
 
@@ -726,7 +726,7 @@ TEST(Batched, SigmaPointMethodsCallAProcessModelOncePerPrediction)
 TEST(Batched, FactoredTransformCallsAProcessModelOncePerPrediction)
 {
     auto const prior = makePrior();
-    auto const affine = Emrys::affineIn(Emrys::path<Velocity>, Emrys::path<SpecificForce>);
+    auto const affine = Emrys::affine(Emrys::path<Velocity>, Emrys::path<SpecificForce>);
     auto const check = [&](auto const & method, int points) {
         stepCalls = 0;
         stepColumns = 0;
@@ -739,15 +739,14 @@ TEST(Batched, FactoredTransformCallsAProcessModelOncePerPrediction)
     check(Emrys::methods::cubature(), 4);
 }
 
-// The factored transform takes the Jacobians a batched function writes once for the blocks its affineIn()
+// The factored transform takes the Jacobians a batched function writes once for the blocks its affine()
 // names shared(path<Name>), in one call with the factored blocks wanted, and predicts as the per-point form does: the
 // identity on Velocity, which the step reads, factors out, and writes, comes from the function's rows.
 TEST(Batched, FactoredTransformTakesTheJacobiansAFunctionWrites)
 {
     auto const prior = makePrior();
-    auto const affine = Emrys::affineIn(Emrys::path<Velocity>, Emrys::path<SpecificForce>);
-    auto const shared =
-        Emrys::affineIn(Emrys::shared(Emrys::path<Velocity>), Emrys::shared(Emrys::path<SpecificForce>));
+    auto const affine = Emrys::affine(Emrys::path<Velocity>, Emrys::path<SpecificForce>);
+    auto const shared = Emrys::affine(Emrys::shared(Emrys::path<Velocity>), Emrys::shared(Emrys::path<SpecificForce>));
     auto const check = [&](auto const & method) {
         stepCalls = 0;
         auto const predicted =
@@ -804,7 +803,7 @@ TEST(Batched, FactoredMeasurementUpdateCallsTheFunctionOnce)
     check(batchedBiasedRangeModel(jacobians::perColumn()));
 }
 
-// A batched function takes constant items in affineIn() ([affine-coordinates], [batched-functions]):
+// A batched function takes constant items in affine() ([affine-coordinates], [batched-functions]):
 // the range alone, batched, with on<RangeBias>(1), updates as the range plus its bias per point, in one
 // call of the batch under a sigma-point method, with and without the Jacobians it writes, and under
 // Linearized.
@@ -1048,7 +1047,7 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
     check(Emrys::methods::unscented(), "unscented");
 }
 
-// onEach() places a model whose affineIn() names shared(path<Name>) ([affine-coordinates]): the model
+// onEach() places a model whose affine() names shared(path<Name>) ([affine-coordinates]): the model
 // shares the Jacobian of every block of a repetition, so the placed model shares the repeated block's,
 // which each repetition writes once; the flight is never differentiated, and predicts as the per-point
 // models do.

@@ -30,7 +30,7 @@
 #include <vector>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianMixtureParams;
@@ -100,7 +100,7 @@ auto
 makeLinear(Noise noise)
 {
     return measurementModel(
-        affineIn(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
+        affine(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
         additiveNoise(std::move(noise))
     );
 }
@@ -246,7 +246,7 @@ TEST(LinearMeasurement, WrapsAPeriodicResidual)
     };
     auto const noise = GaussianParams<Linear<1>>{Vector1{0.0}, Vector1{0.01}};
     auto const compass =
-        measurementModel(affineIn(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
+        measurementModel(affine(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
     auto const function = measurementModel(
         [](auto const & inSpace, auto const &, auto const & x) {
             return block<Heading>(inSpace, x);
@@ -256,7 +256,7 @@ TEST(LinearMeasurement, WrapsAPeriodicResidual)
         additiveNoise(noise)
     );
     auto const columns =
-        measurementModel(affineIn(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
+        measurementModel(affine(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
     using Resolved =
         decltype(Emrys::internal::resolveMeasurement(observe(methods::linearized(), columns, Vector1{}), Pose{}));
     static_assert(std::is_same_v<typename Resolved::Out, RadiansPi<1>>);
@@ -340,17 +340,17 @@ auto
 makeRelative()
 {
     return measurementModel(
-        affineIn(onEach<Landmarks>(Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
+        affine(onEach<Landmarks>(Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
         additiveNoise(onEach<>(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), offsetNoise}))
     );
 }
 
-// The same measurement as a model without a function, affineIn() of its columns.
+// The same measurement as a model without a function, affine() of its columns.
 auto
 makeRelativeMap()
 {
     return measurementModel(
-        affineIn(onEach<Landmarks>(Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
+        affine(onEach<Landmarks>(Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
         additiveNoise(onEach<>(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), offsetNoise}))
     );
 }
@@ -383,7 +383,7 @@ makeRelativeFunction()
 TEST(LinearMeasurement, ColumnsWithoutRepetitionAreTheMatrix)
 {
     auto const columns = measurementModel(
-        affineIn(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
+        affine(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
         additiveNoise(makeNoise())
     );
     auto const inSpace = Composite<Velocity, Position>{};
@@ -408,7 +408,7 @@ TEST(LinearMeasurement, NeedsNoMethod)
 {
     auto const linear = makeLinear(makeNoise());
     auto const columns = measurementModel(
-        affineIn(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
+        affine(on<Velocity>(h.leftCols<2>()), on<Position>(h.rightCols<2>())),
         additiveNoise(makeNoise())
     );
     static_assert(std::is_same_v<decltype(observe(linear, reading))::MethodType, methods::Linearized>);
@@ -471,10 +471,7 @@ auto
 makeRelativeTo(Seen const & seen)
 {
     return measurementModel(
-        affineIn(
-            onEach(path<Landmarks>[seen], Eigen::Matrix2d::Identity()),
-            on<Position>(-Eigen::Matrix2d::Identity())
-        ),
+        affine(onEach(path<Landmarks>[seen], Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
         additiveNoise(onEach<>(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), offsetNoise}))
     );
 }
@@ -561,7 +558,7 @@ TEST(LinearMeasurement, RepeatsOverTheRepetitionsSelected)
 TEST(LinearMeasurement, ColumnsOnOneRepetitionReadIt)
 {
     auto const relative = measurementModel(
-        affineIn(on(path<Landmarks>[2], Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
+        affine(on(path<Landmarks>[2], Eigen::Matrix2d::Identity()), on<Position>(-Eigen::Matrix2d::Identity())),
         additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), offsetNoise})
     );
     auto const [full, r] = handRelativeTo(3, {2});
@@ -663,7 +660,7 @@ struct Bearings : Emrys::Repeated<Bearing, 4>
 TEST(LinearMeasurement, RepeatsIntoAPeriodicSpace)
 {
     auto const compasses = measurementModel(
-        affineIn(onEach<Courses>(Vector1{1.0})),
+        affine(onEach<Courses>(Vector1{1.0})),
         outputSpace(Emrys::CountFrom<Courses, Bearings>{}),
         additiveNoise(onEach<Bearings>(GaussianParams<Bearing>{Vector1{0.0}, Vector1{0.01}}))
     );
@@ -680,7 +677,7 @@ TEST(LinearMeasurement, RepeatsIntoAPeriodicSpace)
     EXPECT_NEAR(updated->branches[0].posterior.mean()(3), 0.5 + 0.8 * 0.1, 1e-12);
 }
 
-// affineIn() of onEach<Landmarks>(H) and on<Position>(H) without a function repeats the measurement with
+// affine() of onEach<Landmarks>(H) and on<Position>(H) without a function repeats the measurement with
 // the landmarks as Columns does, for every count, without a method given.
 TEST(LinearMeasurement, AnAffineMapWithoutAFunctionRepeatsAsColumnsDo)
 {

@@ -96,7 +96,7 @@ makeFix(Eigen::Matrix<Scalar, 2, 1> const & z)
     return observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Matrix2::Identity())),
+            Emrys::affine(Emrys::on<Position>(Matrix2::Identity())),
             additiveNoise(
                 GaussianParams<Linear<2>, Scalar>{
                     Eigen::Matrix<Scalar, 2, 1>::Zero(),

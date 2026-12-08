@@ -42,7 +42,7 @@ main()
     // with no method to name.
     double const fixVariance = 1.0;
     auto const gps = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Emrys::DifferenceMatrix<Position>::Identity())),
+        Emrys::affine(Emrys::on<Position>(Emrys::DifferenceMatrix<Position>::Identity())),
         Emrys::additiveNoise(fixVariance * Emrys::DifferenceMatrix<Position>::Identity())
     );
 

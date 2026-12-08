@@ -256,7 +256,7 @@ auto
 positionFix()
 {
     auto const model = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
         Emrys::additiveNoise(
             Emrys::GaussianParams<Emrys::Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}}
         )
@@ -285,7 +285,7 @@ TEST(AssertOverride, MixtureFilterReturnsTheErrorOfWeightsThatCannotBeNormalized
     noise.add(std::log(0.9), Vector1{0.0}, Vector1{1.0});
     noise.add(std::log(0.1), Vector1{0.0}, Vector1{100.0});
     auto const robust = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Vector1{1.0})),
+        Emrys::affine(Emrys::on<Position>(Vector1{1.0})),
         Emrys::additiveNoise(std::move(noise))
     );
     auto const kept =
@@ -415,7 +415,7 @@ TEST(AssertOverride, NonFiniteObservationFailsOnceAndTheUpdateReturns)
     auto const prior =
         Emrys::GaussianParams<Position>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}};
     auto const model = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
         Emrys::additiveNoise(
             Emrys::GaussianParams<Emrys::Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}}
         )
@@ -486,7 +486,7 @@ TEST(AssertOverride, NegativeAlternativeWeightFailsAndTheUpdateReturns)
 
     AssertOverride::failures = 0;
     auto const model = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix<double, 1, 1>{1.0})),
         Emrys::additiveNoise(
             Emrys::byMode<Sensor>(Emrys::when<Inlier>(noise).weight(-0.1), Emrys::when<Outlier>(noise).weight(1.1))
         )

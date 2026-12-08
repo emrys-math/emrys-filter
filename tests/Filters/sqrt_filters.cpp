@@ -426,7 +426,7 @@ forget(double density)
         }),
         reads(path<Level>),
         Emrys::writes(path<Level>),
-        Emrys::affineIn(path<Level>),
+        Emrys::affine(path<Level>),
         Emrys::continuousNoise(Emrys::on<Level>(density))
     );
 }

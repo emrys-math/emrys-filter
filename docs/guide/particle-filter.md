@@ -18,7 +18,7 @@ auto fix(Eigen::Vector2d const & z)
 {
     auto const noise = GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
     return observe(methods::linearized(),
-                   measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(noise)), z);
+                   measurementModel(affine(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(noise)), z);
 }
 ```
 
@@ -235,15 +235,15 @@ The likelihood comes from `logLikelihoods(measurement, space, states)` [likeliho
 >
 > Decided [likelihood-measurements]: yes. Since roadmap 17z it is a measurement model with `reads()` and `logLikelihood(g)` and no function, `measurementModel(reads(path<Position>), logLikelihood(g))`, observed without a method; `logLikelihoods()`, `ParticleFilter`, `PointMassFilter`, `RbPointMassFilter`, and `RbParticleFilter` take it, the last three only when every path it reads lies in the gridded or sampled block. `makeLaplaceFix` in the tests is one, with no placeholder noise or method. A model with both a noise and a `logLikelihood(g)` is weighted by the likelihood, as before.
 
-Noise that passes through the measurement function, an uncertain input of the call such as a scale error, has a likelihood at a point only where the model is affine in it: then the input's covariance carried through the function's Jacobian widens the additive noise's density, which is exact. The model says so with `affineIn()` [affine-coordinates]; without it, or without additive noise, the particle filter refuses the measurement with one `static_assert` and no error after it [likelihood-measurements]. A range scaled by an uncertain `Scale` input, with additive noise and no `affineIn()`:
+Noise that passes through the measurement function, an uncertain input of the call such as a scale error, has a likelihood at a point only where the model is affine in it: then the input's covariance carried through the function's Jacobian widens the additive noise's density, which is exact. The model says so with `affine()` [affine-coordinates]; without it, or without additive noise, the particle filter refuses the measurement with one `static_assert` and no error after it [likelihood-measurements]. A range scaled by an uncertain `Scale` input, with additive noise and no `affine()`:
 
 ```
 Likelihood.h:126:13: error: static assertion failed due to requirement '...::inputsAffine()': the likelihood at a
 point of noise that passes through the function is exact only where the model is affine in it, so name the input in
-affineIn(), or give the model logLikelihood(g) (decisions.md [likelihood-measurements])
+affine(), or give the model logLikelihood(g) (decisions.md [likelihood-measurements])
 ```
 
-Without the additive noise as well, the first error is the assertion before it, "a measurement model with no additive noise has no likelihood of its own at a point; give it logLikelihood(g), or name the inputs it is affine in with affineIn() beside additiveNoise()", followed by the one above and a third from inside the likelihood.
+Without the additive noise as well, the first error is the assertion before it, "a measurement model with no additive noise has no likelihood of its own at a point; give it logLikelihood(g), or declare with affine() the inputs it is affine in, beside additiveNoise()", followed by the one above and a third from inside the likelihood.
 
 The crash the first version of this review found, a hand-written measurement whose `noise()` returned by value with no likelihood of its own, fixed with [view-stamp], went with the hand-written measurement: a model holds its noise, and `fillLogLikelihoods()` reads it by reference from the model the measurement holds. The fix of §1 gives $-3.502737$ on the set of §1, as `ByValueFix` did.
 
@@ -379,7 +379,7 @@ Nothing tests a particle filter with a non-`double` scalar, a prediction with a 
 | a `GaussianParams` as the initial state | compile | could not match 'ParticleSet' against 'Gaussian' |
 | `upkeep::resample(rng)(filter)` instead of `filter.state()` | compile | no member named 'resample' in 'Emrys::ParticleFilter<...>' |
 | a resampler with the wrong signature | compile | 'Resampler<...>' evaluated to false |
-| noise through the measurement function, not declared in `affineIn()`, and no `logLikelihood(g)` | compile | static assertion: the likelihood at a point of noise that passes through the function is exact only where the model is affine in it (§4) |
+| noise through the measurement function, not declared in `affine()`, and no `logLikelihood(g)` | compile | static assertion: the likelihood at a point of noise that passes through the function is exact only where the model is affine in it (§4) |
 | a `double` measurement into a `float` filter | compile | no type named 'ReturnType' in 'Eigen::ScalarBinaryOpTraits<float, double, ...>' (Q7) |
 | `update()`'s result dropped | compile, warning | ignoring return value of function declared with 'nodiscard' attribute |
 | a known input as a plain `Vector2d`, not `sure<Tag>(v)` | compile | static assertion failed: an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), ... (Q15) |

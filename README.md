@@ -25,7 +25,7 @@ int main()
 
     // A GPS fix measures the position, with 1 m^2 of noise on each axis.
     auto const gps = measurementModel(
-        affineIn(on<Position>(Eigen::Matrix2d::Identity())),
+        affine(on<Position>(Eigen::Matrix2d::Identity())),
         additiveNoise(Eigen::Matrix2d::Identity()));
 
     // Before the first fix: near the origin, moving slowly.

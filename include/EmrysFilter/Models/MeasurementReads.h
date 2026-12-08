@@ -639,7 +639,7 @@ public:
         callBatched(m_measurement.model().function(), m_in, m_out, x, y);
     }
 
-    /** evaluateColumns() with the function's Jacobian over the items the model's affineIn() factors
+    /** evaluateColumns() with the function's Jacobian over the items the model's affine() factors
      * out written into \a jacobians, a block of columns per point in the order of reads(), the
      * coordinates affineCoordinates() gives (internal::callBatchedWithJacobians())
      */
@@ -983,7 +983,7 @@ transformPrediction(R const & resolved, Method const & method, F const & f, Args
 }
 
 /** transformMeasurement() by \a method, whose axes, if it has its own, cannot fail, with the
- * coordinates affineIn() names factored out where \a Factors.
+ * coordinates affine() names factored out where \a Factors.
  */
 template <bool Factors, typename R, typename Method, typename F, typename Read>
 [[nodiscard]] auto
@@ -1010,7 +1010,7 @@ transformMeasurementBy(R const & resolved, Method const & method, F const & f, R
 }
 
 /** transformPrediction() of the blocks read, \a read, marked for the cross-covariance, and of the
- * call's uncertain inputs after it, with the coordinates the model's affineIn() names factored out
+ * call's uncertain inputs after it, with the coordinates the model's affine() names factored out
  * of a sigma-point method (decisions.md [affine-coordinates]). A method spread by axes that can fail
  * takes their root of the blocks read first, and the result is then a \c std::expected, with the
  * axes' error, GaussianError::NotPositiveDefinite for the library's, when that root fails
@@ -1026,7 +1026,7 @@ transformMeasurement(R const & resolved, Method const & method, F const & f, Rea
         // update's error, and given to the transform, whose axes cannot fail (decisions.md [sigma-point-axes]).
         static_assert(
             !R::factorsAffine(),
-            "an update spreads by axes that can fail only over the whole of the blocks it reads, and affineIn() "
+            "an update spreads by axes that can fail only over the whole of the blocks it reads, and affine() "
             "spreads over part of them: append roots::pivoted() to the list"
         );
         auto const root = inputRoot(method.axes, read);

@@ -101,7 +101,7 @@ makeFix(Eigen::Vector2d const & z)
     return observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+            Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), R})
         ),
         z

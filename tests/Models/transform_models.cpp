@@ -18,7 +18,7 @@
 #include <type_traits>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::GaussianParams;
 using Emrys::Linear;
@@ -109,7 +109,7 @@ scaledRange()
         },
         reads(path<Position>, path<Scale>),
         writes(path<Range>),
-        affineIn(path<Scale>),
+        affine(path<Scale>),
         additiveNoise(rangeNoise())
     );
 }
@@ -131,7 +131,7 @@ batchedScaledRange()
         }),
         reads(path<Position>, path<Scale>),
         writes(path<Range>),
-        affineIn(path<Scale>),
+        affine(path<Scale>),
         additiveNoise(rangeNoise())
     );
 }
@@ -294,7 +294,7 @@ TEST(TransformModels, ALinearModelOfDynamicRowsTransformsAsTheMatrixProductDoes)
     Eigen::MatrixXd h(3, 2);
     h << 1.0, 0.5, -0.5, 2.0, 0.0, 1.5;
     auto const state = makePosition();
-    auto const model = measurementModel(affineIn(h));
+    auto const model = measurementModel(affine(h));
     Eigen::MatrixXd const covariance = state.covarianceLower().selfadjointView<Eigen::Lower>();
     Eigen::MatrixXd const expected = h * covariance * h.transpose();
     auto const check = [&](auto const & method) {
@@ -331,7 +331,7 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
         },
         reads(path<Position>, path<Offset>),
         writes(path<Range>, path<Bearing>),
-        affineIn(path<Offset>),
+        affine(path<Offset>),
         additiveNoise(GaussianParams<Polar>{Polar{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d{{0.1, 0.0}, {0.0, 0.02}}})
     );
     auto const batched = measurementModel(
@@ -348,7 +348,7 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
         }),
         reads(path<Position>, path<Offset>),
         writes(path<Range>, path<Bearing>),
-        affineIn(path<Offset>),
+        affine(path<Offset>),
         additiveNoise(GaussianParams<Polar>{Polar{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d{{0.1, 0.0}, {0.0, 0.02}}})
     );
     auto const check = [&](auto const & method) {

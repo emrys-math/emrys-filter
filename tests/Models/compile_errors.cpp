@@ -539,7 +539,7 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const model = Emrys::measurementModel(
     positionOf,
     Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
-    Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
@@ -549,7 +549,7 @@ updatedBy(Model const & model)
     [](auto const & x) {
         return x.template head<2>().eval();
     },
-    Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
@@ -561,7 +561,7 @@ updatedBy(Model const & model)
             return Eigen::Matrix<T, 4, 1>{T(1), T(0), T(0), T(0)};
         },
         Emrys::reads(Emrys::path<Position>),
-        Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix<double, 3, 2>::Zero())),
+        Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix<double, 3, 2>::Zero())),
         Emrys::outputSpace(Attitude{}),
         Emrys::additiveNoise(
             Emrys::GaussianParams<Emrys::Linear<3>>{Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity()}
@@ -578,7 +578,7 @@ updatedBy(Model const & model)
     Emrys::measurementModel(
         positionOf,
         Emrys::reads(Emrys::path<Position>),
-        Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix<double, 3, 2>::Zero())),
+        Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix<double, 3, 2>::Zero())),
         Emrys::additiveNoise(makeNoise())
     )
 );
@@ -586,7 +586,7 @@ updatedBy(Model const & model)
 
 #if defined(AFFINE_CONSTANT_NAMED_TWICE)  // static_assert: Policies.h: gives each input one item
 [[maybe_unused]] auto const affine =
-    Emrys::affineIn(Emrys::path<Velocity>, Emrys::on<Velocity>(Eigen::Matrix2d::Identity()));
+    Emrys::affine(Emrys::path<Velocity>, Emrys::on<Velocity>(Eigen::Matrix2d::Identity()));
 #endif
 
 #if defined(OFFSET_OFF_THE_OUTPUT)  // static_assert: AffineConstants.h: so the output names Block
@@ -594,16 +594,16 @@ updatedBy(Model const & model)
     Emrys::measurementModel(
         positionOf,
         Emrys::reads(Emrys::path<Position>),
-        Emrys::affineIn(Emrys::offset(Emrys::on<Offset>(Eigen::Vector2d::Zero()))),
+        Emrys::affine(Emrys::offset(Emrys::on<Offset>(Eigen::Vector2d::Zero()))),
         Emrys::outputSpace(Emrys::Composite<Fix>{}),
         Emrys::additiveNoise(makeNoise())
     )
 );
 #endif
 
-#if defined(OFFSET_TWO)  // static_assert: Policies.h: affineIn() takes one offset()
+#if defined(OFFSET_TWO)  // static_assert: Policies.h: affine() takes one offset()
 [[maybe_unused]] auto const affine =
-    Emrys::affineIn(Emrys::offset(Eigen::Vector2d::Zero()), Emrys::offset(Eigen::Vector2d::Zero()));
+    Emrys::affine(Emrys::offset(Eigen::Vector2d::Zero()), Emrys::offset(Eigen::Vector2d::Zero()));
 #endif
 
 #if defined(OFFSET_BLOCK_TWICE)  // static_assert: Policies.h: offset() gives each block of the output one part
@@ -627,7 +627,7 @@ updatedBy(Model const & model)
             },
             Emrys::reads(Emrys::path<Position>),
             Emrys::writes(Emrys::path<Position>),
-            Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix2d::Identity()))
+            Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix2d::Identity()))
         )
     ),
     1.0
@@ -638,7 +638,7 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const model = Emrys::measurementModel(
     positionOf,
     Emrys::reads(Emrys::path<Position>),
-    Emrys::affineIn(Emrys::onEach<Fixes>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::onEach<Fixes>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
@@ -647,28 +647,28 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const model = Emrys::measurementModel(
     positionOf,
     Emrys::reads(Emrys::path<Position>),
-    Emrys::affineIn(Emrys::on(Emrys::path<Fixes>[1], Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on(Emrys::path<Fixes>[1], Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
 
 #if defined(AFFINE_MAP_WITH_POINTS)  // static_assert: AffineConstants.h: takes on<Name>(H), not path<Name>
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::path<Position>, Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::path<Position>, Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
 
 #if defined(AFFINE_MAP_EACH_OFFSET)  // static_assert: AffineConstants.h: take no offset() yet
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::onEach<Fixes>(Eigen::Matrix2d::Identity()), Emrys::offset(Eigen::Vector2d::Zero())),
+    Emrys::affine(Emrys::onEach<Fixes>(Eigen::Matrix2d::Identity()), Emrys::offset(Eigen::Vector2d::Zero())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
 
 #if defined(AFFINE_MAP_SELECTED_OFFSET)  // static_assert: AffineConstants.h: take no offset() yet
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(
+    Emrys::affine(
         Emrys::on(Emrys::path<Fixes>[1], Eigen::Matrix2d::Identity()),
         Emrys::offset(Eigen::Vector2d::Zero())
     ),
@@ -676,13 +676,13 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(PROCESS_WITHOUT_A_MAP)  // static_assert: ProcessModel.h: or affineIn() of its matrices with its policies
+#if defined(PROCESS_WITHOUT_A_MAP)  // static_assert: ProcessModel.h: or affine() of its matrices with its policies
 [[maybe_unused]] auto const model = Emrys::processModel(Emrys::additiveNoise(makeNoise()));
 #endif
 
-#if defined(PROCESS_MAP_WITHOUT_WRITES)  // static_assert: ProcessModel.h: names the blocks its affineIn() gives
+#if defined(PROCESS_MAP_WITHOUT_WRITES)  // static_assert: ProcessModel.h: names the blocks its affine() gives
 [[maybe_unused]] auto const model = Emrys::processModel(
-    Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
@@ -690,7 +690,7 @@ updatedBy(Model const & model)
 #if defined(TRANSFORM_MAP_POLICY_AFTER)  // static_assert: Transform.h: takes the rest of its policies before its inputs
 [[maybe_unused]] auto const transformed = Emrys::transform(
     methods::unscented(),
-    Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     makePosition(),
     Emrys::additiveNoise(makeNoise())
 );
@@ -771,18 +771,18 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const model = Emrys::processModel(holdPosition, Emrys::reads(Emrys::path<Position>));
 #endif
 
-#if defined(PROCESS_MODEL_AFFINE_WITHOUT_READS)  // static_assert: ProcessModel.h: affineIn() names items of reads()
+#if defined(PROCESS_MODEL_AFFINE_WITHOUT_READS)  // static_assert: ProcessModel.h: affine() names items of reads()
 [[maybe_unused]] auto const model = Emrys::processModel(
     [](auto const & x, auto) {
         return x.eval();
     },
-    Emrys::affineIn(Emrys::path<Position>)
+    Emrys::affine(Emrys::path<Position>)
 );
 #endif
 
 #if defined(MATRIX_PROCESS_MODEL_WITH_READS)  // static_assert: ProcessModel.h: a matrix process model is over the whole
 [[maybe_unused]] auto const model = Emrys::processModel(
-    Emrys::affineIn(Eigen::Matrix2d{Eigen::Matrix2d::Identity()}),
+    Emrys::affine(Eigen::Matrix2d{Eigen::Matrix2d::Identity()}),
     Emrys::reads(Emrys::path<Position>),
     Emrys::writes(Emrys::path<Position>)
 );
@@ -793,7 +793,7 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const predicted = Emrys::predict(
     makeInitial(),
     Emrys::fixedStep(
-        Emrys::processModel(Emrys::affineIn(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()})),
+        Emrys::processModel(Emrys::affine(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()})),
         1.0
     )
 );
@@ -803,7 +803,7 @@ updatedBy(Model const & model)
                                                    // state
 [[maybe_unused]] auto const predicted = Emrys::predict(
     Emrys::GaussianParams<Attitude>{Eigen::Vector4d{1.0, 0.0, 0.0, 0.0}, Eigen::Matrix3d::Identity()},
-    Emrys::fixedStep(Emrys::processModel(Emrys::affineIn(Eigen::Matrix4d{Eigen::Matrix4d::Identity()})), 1.0)
+    Emrys::fixedStep(Emrys::processModel(Emrys::affine(Eigen::Matrix4d{Eigen::Matrix4d::Identity()})), 1.0)
 );
 #endif
 
@@ -978,7 +978,7 @@ updatedBy(Model const & model)
 
 #if defined(FIXED_STEP_BOUND_TO_DYNAMIC_SPACE)  // static_assert: ProcessModel.h: binds to a fixed-size state space
 [[maybe_unused]] auto const model = Emrys::processModel(
-    Emrys::affineIn(Eigen::MatrixXd::Identity(4, 4)),
+    Emrys::affine(Eigen::MatrixXd::Identity(4, 4)),
     Emrys::additiveNoise(Eigen::MatrixXd::Identity(4, 4))
 );
 [[maybe_unused]] Emrys::FixedStepModel<Emrys::Linear<Eigen::Dynamic>, std::remove_cvref_t<decltype(model)>> const
@@ -1098,9 +1098,9 @@ squareRootOtherScalar()
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::Observed<Emrys::methods::Linearized, int, Eigen::Vector2d>);
 #endif
 
-#if defined(MODEL_AFFINE_WITHOUT_READS)  // static_assert: MeasurementModel.h: affineIn() names items of reads()
+#if defined(MODEL_AFFINE_WITHOUT_READS)  // static_assert: MeasurementModel.h: affine() names items of reads()
 [[maybe_unused]] auto const model =
-    Emrys::measurementModel(readPosition, Emrys::affineIn(Emrys::path<Position>), Emrys::additiveNoise(makeNoise()));
+    Emrys::measurementModel(readPosition, Emrys::affine(Emrys::path<Position>), Emrys::additiveNoise(makeNoise()));
 #endif
 
 #if defined(MODEL_CONTINUOUS_NOISE)  // static_assert: MeasurementModel.h: continuousNoise() is a process model's
@@ -1129,7 +1129,7 @@ squareRootOtherScalar()
     Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d{Eigen::Matrix2d::Identity()})),
+            Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d{Eigen::Matrix2d::Identity()})),
             Emrys::additiveNoise(Emrys::onEach<>(Eigen::Matrix2d{Eigen::Matrix2d::Identity()}))
         ),
         Eigen::Vector2d::Zero()
@@ -1396,7 +1396,7 @@ squareRootRepair()
     Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Emrys::on<Attitude>(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()})),
+            Emrys::affine(Emrys::on<Attitude>(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()})),
             Emrys::additiveNoise(makeNoise())
         ),
         Eigen::Vector2d::Zero()
@@ -1410,7 +1410,7 @@ squareRootRepair()
     Emrys::observe(
         Emrys::methods::linearized(),
         Emrys::measurementModel(
-            Emrys::affineIn(Eigen::Matrix<double, 2, 3>{Eigen::Matrix<double, 2, 3>::Zero()}),
+            Emrys::affine(Eigen::Matrix<double, 2, 3>{Eigen::Matrix<double, 2, 3>::Zero()}),
             Emrys::additiveNoise(makeNoise())
         ),
         Eigen::Vector2d::Zero()
@@ -1466,7 +1466,7 @@ squareRootRepair()
 #if defined(MODEL_NOISE_SIZE_MATRIX)  // static_assert: MeasurementModel.h: a measurement model's additive noise has a
                                       // row for each difference coordinate of the output space
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(Emrys::GaussianParams<Emrys::Linear<3>>{Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity()})
 );
 #endif
@@ -1565,7 +1565,7 @@ makeMap()
 [[maybe_unused]] auto const ranges = Emrys::CountFrom<Landmarks, Emrys::Repeated<Emrys::Linear<1>, 2>>{}(Map{});
 #endif
 
-// Linear models by their columns in affineIn().
+// Linear models by their columns in affine().
 
 // Updates makeMap() by a model with the columns placed, one measurement of makeNoise() per landmark.
 template <typename... Placed>
@@ -1573,14 +1573,14 @@ template <typename... Placed>
 updateByColumns(Placed... placed)
 {
     auto const relative =
-        Emrys::measurementModel(Emrys::affineIn(placed...), Emrys::additiveNoise(Emrys::onEach<>(makeNoise())));
+        Emrys::measurementModel(Emrys::affine(placed...), Emrys::additiveNoise(Emrys::onEach<>(makeNoise())));
     [[maybe_unused]] auto const updated =
         Emrys::update(makeMap(), Emrys::observe(Emrys::methods::linearized(), relative, Eigen::Vector2d::Zero()));
 }
 
 #if defined(COLUMNS_ROWS)  // static_assert: MeasurementModel.h: every block of a model's columns has the rows of one
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(
+    Emrys::affine(
         Emrys::on<Position>(Eigen::Matrix2d::Identity()),
         Emrys::on<Velocity>(Eigen::Matrix<double, 3, 2>{Eigen::Matrix<double, 3, 2>::Zero()})
     ),
@@ -1594,7 +1594,7 @@ template <typename Space, typename... Placed>
 updateByColumnsInto(Space const & space, Placed... placed)
 {
     auto const relative = Emrys::measurementModel(
-        Emrys::affineIn(placed...),
+        Emrys::affine(placed...),
         Emrys::outputSpace(space),
         Emrys::additiveNoise(Emrys::onEach<>(makeNoise()))
     );
@@ -1622,14 +1622,14 @@ updateByColumnsInto(Space const & space, Placed... placed)
 
 #if defined(COLUMNS_DYNAMIC_ROWS)  // static_assert: MeasurementModel.h: a model whose columns repeat infers its
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::onEach<Landmarks>(Eigen::MatrixXd::Identity(2, 2))),
+    Emrys::affine(Emrys::onEach<Landmarks>(Eigen::MatrixXd::Identity(2, 2))),
     Emrys::additiveNoise(makeNoise())
 );
 #endif
 
-#if defined(COLUMNS_WITH_READS)  // static_assert: MeasurementModel.h: reads the blocks its affineIn() names
+#if defined(COLUMNS_WITH_READS)  // static_assert: MeasurementModel.h: reads the blocks its affine() names
 [[maybe_unused]] auto const model = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+    Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     Emrys::reads(Emrys::path<Position>),
     Emrys::additiveNoise(makeNoise())
 );
@@ -1772,7 +1772,7 @@ auto const reference = makeNoise();
         Emrys::measurementModel(
             positionOf,
             Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
-            Emrys::affineIn(Emrys::path<Velocity>),
+            Emrys::affine(Emrys::path<Velocity>),
             Emrys::additiveNoise(makeNoise())
         ),
         Eigen::Vector2d::Zero()
@@ -1839,12 +1839,12 @@ struct Bare : Emrys::Repeated<Emrys::Linear<2>, 4>
     Emrys::measurementModel(positionOf, Emrys::reads(Emrys::path<Position>), Emrys::writes(Emrys::path<Fixes>[1]));
 #endif
 
-#if defined(AFFINE_IN_A_PATH)  // static_assert: Policies.h: affineIn() names an input of the model by the one tag
-[[maybe_unused]] auto const a = Emrys::affineIn(Emrys::path<Ownship, Position>);
+#if defined(AFFINE_IN_A_PATH)  // static_assert: Policies.h: affine() names an input of the model by the one tag
+[[maybe_unused]] auto const a = Emrys::affine(Emrys::path<Ownship, Position>);
 #endif
 
-#if defined(AFFINE_IN_AN_INPUT_TWICE)  // static_assert: Policies.h: affineIn() names each input once
-[[maybe_unused]] auto const a = Emrys::affineIn(Position{}, Emrys::path<Position>);
+#if defined(AFFINE_IN_AN_INPUT_TWICE)  // static_assert: Policies.h: affine() names each input once
+[[maybe_unused]] auto const a = Emrys::affine(Position{}, Emrys::path<Position>);
 #endif
 
 #if defined(ADDITIVE_NOISE_NOTHING)  // static_assert: Policies.h: additiveNoise() takes a distribution, or parts placed
@@ -2126,7 +2126,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 
 #if defined(COMPOSE_MEASUREMENT_NO_WRITES)  // static_assert: Placement.h: blockwise() takes measurement models that
 [[maybe_unused]] auto const model = Emrys::blockwise(
-    Emrys::measurementModel(Emrys::affineIn(Emrys::on<Position>(Eigen::Matrix2d::Identity()))),
+    Emrys::measurementModel(Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity()))),
     scalarOf<Range>()
 );
 #endif
@@ -2238,7 +2238,7 @@ struct BatchOffset : Emrys::Linear<1>
                     Eigen::Matrix<double, 1, 1>{1.0}
                 }
             ),
-            Emrys::affineIn(Emrys::path<BatchOffset>)
+            Emrys::affine(Emrys::path<BatchOffset>)
         ),
         Eigen::Matrix<double, 1, 1>{1.0},
         Emrys::GaussianParams<BatchOffset>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}}

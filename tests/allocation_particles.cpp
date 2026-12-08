@@ -153,7 +153,7 @@ batchedBiasedFix(Eigen::Vector2d const & z)
             }),
             Emrys::reads(Emrys::path<Position>, Emrys::path<FixBias>),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}}),
-            Emrys::affineIn(Emrys::path<FixBias>)
+            Emrys::affine(Emrys::path<FixBias>)
         ),
         z,
         GaussianParams<FixBias>{Eigen::Vector2d{0.1, -0.05}, Eigen::Matrix2d{{0.04, 0.01}, {0.01, 0.03}}}

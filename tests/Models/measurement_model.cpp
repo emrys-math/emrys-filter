@@ -19,7 +19,7 @@
 #include <EmrysFilter/Spaces.h>
 
 using Emrys::additiveNoise;
-using Emrys::affineIn;
+using Emrys::affine;
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -110,10 +110,8 @@ TEST(MeasurementModel, ALinearModelUpdatesAsTheKalmanFilterDoes)
     auto const prior = makePrior();
     Eigen::Matrix2d const h = Eigen::Matrix2d::Identity();
     Eigen::Matrix2d const r = 0.1 * Eigen::Matrix2d::Identity();
-    auto const gps = measurementModel(
-        affineIn(on<Position>(h)),
-        additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), r})
-    );
+    auto const gps =
+        measurementModel(affine(on<Position>(h)), additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), r}));
     Eigen::Vector2d const z{3.5, 3.8};
     auto const updated = update(prior, observe(methods::linearized(), gps, z));
     ASSERT_TRUE(updated);
@@ -148,9 +146,9 @@ TEST(MeasurementModel, NoiseTakesADiagonalCovariance)
 
     auto const prior = makePrior();
     Eigen::Vector2d const z{3.5, 3.8};
-    auto const dense = measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(r));
+    auto const dense = measurementModel(affine(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(r));
     auto const fromDiagonal =
-        measurementModel(affineIn(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(variances.asDiagonal()));
+        measurementModel(affine(on<Position>(Eigen::Matrix2d::Identity())), additiveNoise(variances.asDiagonal()));
     auto const expected = update(prior, observe(dense, z));
     auto const actual = update(prior, observe(fromDiagonal, z));
     ASSERT_TRUE(expected && actual);
@@ -215,7 +213,7 @@ TEST(MeasurementModel, InputsAreNamedByTag)
             return T{block<Position>(inSpace, x).norm() + block<ScaleNoise>(inSpace, x)(0)};
         },
         reads(path<Position>, path<ScaleNoise>),
-        affineIn(path<ScaleNoise>)
+        affine(path<ScaleNoise>)
     );
     auto const additive = measurementModel(range, reads(path<Position>), additiveNoise(rangeNoise()));
     Vector1 const z{5.2};
@@ -328,7 +326,7 @@ TEST(MeasurementModel, TheLikelihoodAtAPoint)
             return T{block<Position>(inSpace, x).norm() + block<ScaleNoise>(inSpace, x)(0)};
         },
         reads(path<Position>, path<ScaleNoise>),
-        affineIn(path<ScaleNoise>),
+        affine(path<ScaleNoise>),
         additiveNoise(rangeNoise(0.0))
     );
     auto const noise = GaussianParams<ScaleNoise>{Vector1{0.0}, Matrix1{0.25}};
@@ -352,7 +350,7 @@ TEST(MeasurementModel, TheLikelihoodIsNaNWhereTheWideningIsNot)
             return T{(block<Position>(inSpace, x) + block<Offset>(inSpace, x)).norm()};
         },
         reads(path<Position>, path<Offset>),
-        affineIn(path<Offset>),
+        affine(path<Offset>),
         additiveNoise(rangeNoise())
     );
     auto const offset = GaussianParams<Offset>{Eigen::Vector2d::Zero(), 0.09 * Eigen::Matrix2d::Identity()};
