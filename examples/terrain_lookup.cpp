@@ -130,8 +130,8 @@ main()
         Emrys::ValueVector<State> truth = Emrys::drawSamples(priorDensity, 1, rng);
         for (int k = 1; k <= steps; ++k)
         {
-            truth = Emrys::simulate<State>(truth, motion, rng, dt);
-            filter.propagate(rng, dt);
+            truth = Emrys::simulate<State>(truth, motion, dt, rng);
+            filter.propagate(dt, rng);
 
             // The simulated measurement calls the function at the one true position, a batch of one
             // column, which the counter leaves out.

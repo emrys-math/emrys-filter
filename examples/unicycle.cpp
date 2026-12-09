@@ -152,7 +152,7 @@ main()
         Emrys::ValueVector<State> truth = Emrys::drawSamples(prior.toDensity().value(), 1, rng);
         for (int k = 0; k < steps; ++k)
         {
-            truth = Emrys::simulate<State>(truth, motion, rng, dt);
+            truth = Emrys::simulate<State>(truth, motion, dt, rng);
             ekf.propagate(dt);
             ukf.propagate(dt);
             for (std::size_t i = 0; i < landmarks.size(); ++i)

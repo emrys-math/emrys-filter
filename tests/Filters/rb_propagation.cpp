@@ -224,7 +224,7 @@ TEST(RbPropagation, AnUncertainInputGivesTheKalmanPropagationInDistribution)
     auto rng = std::mt19937_64{41};
     auto shared = RbParticleFilter{model, drawParticleGaussian<Position>(makeInitial(), count, rng)};
     static_assert(std::is_same_v<decltype(shared)::StateType::CovarianceType, SharedCovariance>);
-    shared.propagate(rng, timeStep, makeAccelerometer());
+    shared.propagate(timeStep, rng, makeAccelerometer());
     expectMomentsNear(
         shared.state().toDensity()->collapsed(),
         expected.mean(),
@@ -234,7 +234,7 @@ TEST(RbPropagation, AnUncertainInputGivesTheKalmanPropagationInDistribution)
     );
     auto perPoint =
         RbParticleFilter{model, drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), count, rng)};
-    perPoint.propagate(rng, timeStep, makeAccelerometer());
+    perPoint.propagate(timeStep, rng, makeAccelerometer());
     expectMomentsNear(
         perPoint.state().toDensity()->collapsed(),
         expected.mean(),
@@ -256,7 +256,7 @@ TEST(RbPropagation, AFixedStepModelWithAnInputMatchesTheStep)
         auto fixed = RbParticleFilter{Emrys::FixedStepModel{model, State{}, timeStep}, particles};
         auto continuousRng = std::mt19937_64{44};
         auto fixedRng = std::mt19937_64{44};
-        continuous.propagate(continuousRng, timeStep, makeAccelerometer());
+        continuous.propagate(timeStep, continuousRng, makeAccelerometer());
         fixed.propagate(fixedRng, makeAccelerometer());
         EXPECT_TRUE(fixed.state().particles().states().isApprox(continuous.state().particles().states(), 1e-12));
         for (Eigen::Index i = 0; i < fixed.state().size(); ++i)
@@ -282,7 +282,7 @@ TEST(RbPropagation, HybridParticlesWithAnInputGiveTheKalmanPropagationInDistribu
     auto const expected = Emrys::propagate(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
     auto rng = std::mt19937_64{45};
     auto filter = RbParticleFilter{persistentChain(), model, makeHybridParticles(count, rng, priorModes())};
-    ASSERT_TRUE(filter.propagate(rng, timeStep, makeAccelerometer()));
+    ASSERT_TRUE(filter.propagate(timeStep, rng, makeAccelerometer()));
     expectMomentsNear(
         filter.state().toDensity()->collapsed(),
         expected.mean(),
@@ -329,7 +329,7 @@ TEST(RbPropagation, StepsOfHybridParticlesAreStepsOneAtATime)
     auto continuousRng = std::mt19937_64{47};
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(continuous.propagate(continuousRng, timeStep, makeAccelerometer()));
+        ASSERT_TRUE(continuous.propagate(timeStep, continuousRng, makeAccelerometer()));
     }
     for (Eigen::Index i = 0; i < continuous.state().size(); ++i)
     {
@@ -392,7 +392,7 @@ TEST(RbPropagation, HybridParticlesWhoseModeWeightsFailReturnTheError)
         };
         auto const before = filter.state();
         auto rng = std::mt19937_64{51};
-        auto const moved = filter.propagate(rng, 1.0);
+        auto const moved = filter.propagate(1.0, rng);
         ASSERT_FALSE(moved);
         EXPECT_EQ(moved.error(), error);
         EXPECT_EQ(filter.state().particles().states(), before.particles().states());
@@ -423,8 +423,8 @@ TEST(RbPropagation, AModeTheChainCannotReachIsPropagatedFromItsOwnGaussian)
     auto stays = RbParticleFilter{ContinuousTimeMarkovChain<Mode>{}, motion, particles};
     auto leavesRng = std::mt19937_64{53};
     auto staysRng = std::mt19937_64{53};
-    ASSERT_TRUE(leaves.propagate(leavesRng, 1.0));
-    ASSERT_TRUE(stays.propagate(staysRng, 1.0));
+    ASSERT_TRUE(leaves.propagate(1.0, leavesRng));
+    ASSERT_TRUE(stays.propagate(1.0, staysRng));
     EXPECT_TRUE(leaves.state().particles().states().isApprox(stays.state().particles().states(), 1e-12));
     for (Eigen::Index i = 0; i < leaves.state().size(); ++i)
     {
@@ -562,13 +562,13 @@ TEST(RbPropagation, SetStateOfAHybridFilterTakesAnotherNumberOfParticles)
     auto const replacement = makeHybridParticles(40, rngSetup, priorModes());
     auto reference = RbParticleFilter{persistentChain(), motion, replacement};
     auto rng = std::mt19937_64{55};
-    ASSERT_TRUE(filter.propagate(rng, 1.0));
+    ASSERT_TRUE(filter.propagate(1.0, rng));
     filter.setState(replacement);
     ASSERT_EQ(filter.state().size(), 40);
     auto filterRng = std::mt19937_64{56};
     auto referenceRng = std::mt19937_64{56};
-    ASSERT_TRUE(filter.propagate(filterRng, 1.0));
-    ASSERT_TRUE(reference.propagate(referenceRng, 1.0));
+    ASSERT_TRUE(filter.propagate(1.0, filterRng));
+    ASSERT_TRUE(reference.propagate(1.0, referenceRng));
     EXPECT_EQ(filter.state().particles().states(), reference.state().particles().states());
     for (Eigen::Index i = 0; i < 40; ++i)
     {

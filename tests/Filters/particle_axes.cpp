@@ -133,7 +133,7 @@ TYPED_TEST(ParticleFilterScalars, TrackAKalmanFilterInDistribution)
     auto kalman = KalmanFilter{model, initial};
     for (int k = 1; k <= 3; ++k)
     {
-        filter.propagate(rng, Scalar(1));
+        filter.propagate(Scalar(1), rng);
         kalman.propagate(Scalar(1));
         auto const fix = makeFix<Scalar>(Eigen::Matrix<Scalar, 2, 1>{Scalar(0.1 * k), Scalar(0.05 * k)});
         ASSERT_TRUE(filter.update(fix));
@@ -168,7 +168,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
     auto filter =
         ParticleFilter{model, ParticleSet<Map>{space, Emrys::drawSamples(prior.toDensity().value(), count, rng)}};
     ASSERT_EQ(filter.state().states().rows(), 8);
-    filter.propagate(rng, 1.0);
+    filter.propagate(1.0, rng);
     auto const fix = makeFix<double>(Eigen::Vector2d{0.5, -0.2});
     ASSERT_TRUE(filter.update(fix));
 

@@ -35,7 +35,7 @@ namespace Emrys
  *
  * \code
  * #include <execution>
- * filter.propagate(std::execution::par, rng, dt);
+ * filter.propagate(std::execution::par, dt, rng);
  * filter.update(std::execution::par, fix);
  * upkeep(std::execution::par, filter.state(), rng);
  * auto const moments = filter.state().moments(std::execution::par);
@@ -79,7 +79,7 @@ namespace Emrys
  *     }
  * };
  *
- * filter.propagate(PoolPolicy{&pool, &arena}, rng, dt);
+ * filter.propagate(PoolPolicy{&pool, &arena}, dt, rng);
  * \endcode
  *  - A for-each, which writes one element per index, gives the same result under every policy.
  *    A reduction or a scan, such as a log-sum-exp, a weighted mean, or a cumulative sum, splits

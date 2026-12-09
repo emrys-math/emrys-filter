@@ -505,7 +505,7 @@ auto const updated = filter.update(fix);
 An estimator is checked in simulation, where the truth is known. `Emrys::simulate` draws the next true state from the process model, and a measurement of it from a sensor, from the same models the filter assumes:
 
 ```cpp
-truth = Emrys::simulate<State>(truth, motion, rng, dt);
+truth = Emrys::simulate<State>(truth, motion, dt, rng);
 auto const z = Emrys::simulate<State>(truth, gps, rng);
 ```
 

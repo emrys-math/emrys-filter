@@ -903,10 +903,10 @@ TEST(Batched, HybridParticlesCallABatchedModeOncePerTransform)
     };
     auto first = std::mt19937_64{31};
     auto second = std::mt19937_64{31};
-    ASSERT_TRUE(byPoint.propagate(first, 0.5));
+    ASSERT_TRUE(byPoint.propagate(0.5, first));
     stepCalls = 0;
     stepColumns = 0;
-    ASSERT_TRUE(byBatch.propagate(second, 0.5));
+    ASSERT_TRUE(byBatch.propagate(0.5, second));
     EXPECT_EQ(stepCalls, 2 * 5);
     EXPECT_EQ(stepColumns, 2 * 5 * 5);
     for (Eigen::Index i = 0; i < 5; ++i)
@@ -1122,8 +1122,8 @@ TEST(Batched, ParticleFilterMatchesThePerPointModels)
     auto byBatch = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(500, 5)};
     auto first = std::mt19937_64{9};
     auto second = std::mt19937_64{9};
-    byPoint.propagate(first, 0.5);
-    byBatch.propagate(second, 0.5);
+    byPoint.propagate(0.5, first);
+    byBatch.propagate(0.5, second);
     EXPECT_LT((byBatch.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
     auto const expected = byPoint.update(observe(rangeModel(), z));
@@ -1144,7 +1144,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
     stepColumns = 0;
     rangeCalls = 0;
     rangeColumns = 0;
-    sequential.propagate(rng, 0.5);
+    sequential.propagate(0.5, rng);
     auto const expected = sequential.update(observe(batchedRangeModel(), z));
     EXPECT_EQ(stepCalls, 1);
     EXPECT_EQ(stepColumns, 3000);
@@ -1156,7 +1156,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
         stepCalls = 0;
         stepColumns = 0;
         rangeCalls = 0;
-        filter.propagate(policy, same, 0.5);
+        filter.propagate(policy, 0.5, same);
         auto const update = filter.update(policy, observe(batchedRangeModel(), z));
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(stepColumns, 3000);
@@ -1178,7 +1178,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
     auto whole = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 29)};
     auto rng = std::mt19937_64{31};
-    whole.propagate(rng, 0.5);
+    whole.propagate(0.5, rng);
     auto const expected = whole.update(observe(batchedRangeModel(), z));
     auto bounded = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(1000)), makeParticles(3000, 29)};
     auto same = std::mt19937_64{31};
@@ -1186,7 +1186,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     stepColumns = 0;
     rangeCalls = 0;
     rangeColumns = 0;
-    bounded.propagate(same, 0.5);
+    bounded.propagate(0.5, same);
     auto const update = bounded.update(observe(batchedRangeModel(Emrys::batchSize(700)), z));
     EXPECT_EQ(stepCalls, 3);
     EXPECT_EQ(stepColumns, 3000);
@@ -1198,7 +1198,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     auto parallel = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(500)), makeParticles(3000, 29)};
     auto again = std::mt19937_64{31};
     stepCalls = 0;
-    parallel.propagate(EmrysTest::ThreadsPolicy{}, again, 0.5);
+    parallel.propagate(EmrysTest::ThreadsPolicy{}, 0.5, again);
     EXPECT_EQ(stepCalls, 6);
     EXPECT_EQ(parallel.state().states(), whole.state().states());
 }
@@ -1233,7 +1233,7 @@ TEST(Batched, ParticleFilterOfAFixedStepModelCallsTheBatchedFunctionLikeTheConti
 {
     auto continuous = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 13)};
     auto rng = std::mt19937_64{17};
-    continuous.propagate(rng, 0.5);
+    continuous.propagate(0.5, rng);
     auto const check = [&](auto const & policy) {
         auto filter =
             Emrys::ParticleFilter{Emrys::FixedStepModel{batchedVelocityModel(), State{}, 0.5}, makeParticles(3000, 13)};
@@ -1269,8 +1269,8 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelAsPerPoint)
     auto first = std::mt19937_64{23};
     auto second = std::mt19937_64{23};
     stepCalls = 0;
-    byPoint.propagate(first, 0.5, accelerometer);
-    byBatch.propagate(second, 0.5, accelerometer);
+    byPoint.propagate(0.5, first, accelerometer);
+    byBatch.propagate(0.5, second, accelerometer);
     EXPECT_EQ(stepCalls, 1);
     EXPECT_LT((byBatch.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
 }
@@ -1283,7 +1283,7 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelUnderAPolicy)
     auto const accelerometer = accelerometerReading();
     auto sequential = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
     auto sequentialRng = std::mt19937_64{23};
-    sequential.propagate(sequentialRng, 0.5, accelerometer);
+    sequential.propagate(0.5, sequentialRng, accelerometer);
     auto fixedSequential =
         Emrys::ParticleFilter{Emrys::FixedStepModel{batchedForcedModel(), State{}, 0.5}, makeParticles(3000, 19)};
     auto fixedRng = std::mt19937_64{23};
@@ -1293,7 +1293,7 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelUnderAPolicy)
         auto filter = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
         auto rng = std::mt19937_64{23};
         stepCalls = 0;
-        filter.propagate(policy, rng, 0.5, accelerometer);
+        filter.propagate(policy, 0.5, rng, accelerometer);
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(filter.state().states(), sequential.state().states());
         auto fixed =

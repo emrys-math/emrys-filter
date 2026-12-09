@@ -556,7 +556,7 @@ TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertio
         HybridState{State{}, Emrys::ParticleSet<Position>{Position{}, states, drawn.particles().logWeights()}, hybrids}
     };
     AssertOverride::failures = 0;
-    std::ignore = filter.propagate(rng, 1.0);
+    std::ignore = filter.propagate(1.0, rng);
     EXPECT_EQ(AssertOverride::failures, 1);
     EXPECT_EQ(filter.state().size(), 4);
     EXPECT_TRUE(filter.state().particles().logWeights().isApprox(drawn.particles().logWeights()));

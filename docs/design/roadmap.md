@@ -381,7 +381,7 @@ Performance with no change to results:
 **Breaking**: guide questions whose likely answer breaks code or changes results, to answer first of the questions the advertised launch waits for (an answer that keeps today's behavior settles one too):
 
 - [ ] hidden-markov-filter.md Q1 (the chain first in `HiddenMarkovFilter`), Q3 (an emission in another scalar), Q6 (`persistent()` takes a probability in one chain and a rate in the other).
-- [ ] particle-filter.md Q7, Q9, and Q10; Q3 under its unfavored option.
+- [ ] particle-filter.md Q7, Q9, and Q10.
 - [ ] rao-blackwellized-filters.md Q1, Q3, Q4, Q8, Q11, Q13, Q14, Q16, and Q19.
 - [ ] smoothing.md Q8 (`ValueSequence::values` holds flat indices), whose favored answer is typed queries on a flat index, `has<Turn>(space, v)` (what `internal::ValueLocation::matches` does) and `indexIn<Cell>(space, v)`, the reverse of `valueOf` and `at<>()`, not a value type; Q1 under its unfavored option.
 

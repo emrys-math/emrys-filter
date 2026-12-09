@@ -803,7 +803,7 @@ TEST(NeesMonitor, FlagsMistunedProcessNoise)
         Vector4 truth = Emrys::drawSamples(initial.toDensity().value(), 1, rng);
         for (int step = 0; step < 20; ++step)
         {
-            truth = Emrys::simulate(State{}, truth, model, rng, timeStep);
+            truth = Emrys::simulate(State{}, truth, model, timeStep, rng);
             Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
             for (auto & filter : filters)
             {
@@ -850,7 +850,7 @@ TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
         Vector4 truth = Emrys::drawSamples(initial.toDensity().value(), 1, rng);
         for (int step = 0; step < 100; ++step)
         {
-            truth = Emrys::simulate(State{}, truth, model, rng, timeStep);
+            truth = Emrys::simulate(State{}, truth, model, timeStep, rng);
             Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
             for (std::size_t i = 0; i < 2; ++i)
             {

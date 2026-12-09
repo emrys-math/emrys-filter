@@ -114,7 +114,7 @@ The caller chooses device memory by choosing the allocator, through the paramete
 ```cpp
 using DeviceParticles = ParticleSet<State, float, thrust::universal_allocator<std::byte>>;
 ParticleFilter filter{model, DeviceParticles{space, states, weights}};
-filter.propagate(Emrys::Device{stream}, rng, dt);
+filter.propagate(Emrys::Device{stream}, dt, rng);
 ```
 
 CUDA managed memory (`universal_allocator`) and SYCL shared USM (`usm_allocator<..., alloc::shared>`) are host-accessible, so `internal::Buffer`, a `std::vector` over the re-bound allocator, works unchanged: `std::vector` constructs and moves its elements through host pointers, and the `Eigen::Map` accessors keep working on the host, at the cost of page migration if the host touches a buffer the device just wrote. The filter's count-sized scratch comes from the same allocator and so is device memory too, with nothing added. A backend's own scratch (CUB reduction storage) is sized at the container's capacity once, as [allocation] wants.

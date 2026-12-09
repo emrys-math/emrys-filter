@@ -66,6 +66,7 @@ Read the index, then the decisions your change touches.
 | [sigma-point-axes](#sigma-point-axes) | A sigma-point method is a rule spread by axes the caller may choose, and the default axes are the Cholesky factor, falling back to a pivoted root |
 | [conditional-evidence](#conditional-evidence) | `conditional()` returns a plain distribution; the evidence of the given values stays in its weights, or comes beside a single Gaussian |
 | [random-draws](#random-draws) | A density draws from the caller's generator through the standard distributions, so a seed fixes the draws within one standard library only |
+| [generator-arguments](#generator-arguments) | A call that draws takes the generator after the arguments it requires and before those it may leave out |
 | **Models** | |
 | [method-per-measurement](#method-per-measurement) | Each measurement chooses its transform method |
 | [additive-noise](#additive-noise) | Additive noise is explicit, and it may be a mixture |
@@ -269,7 +270,7 @@ Read the index, then the decisions your change touches.
 
 **Rule.** `operator<<` and `std::formatter` print every distribution, filter, and error code as a summary of a fixed shape: the name, the element count, the dimensions, the mean and covariance, then each element nested below with its weight. A particle set prints its count, effective sample size, and moments, never its particles. A type opts in with an `internal::describe()` overload found by argument-dependent lookup, so the generic `operator<<` and formatter claim no other type. `EMRYS_FILTER_NO_IO`, which `EIGEN_NO_IO` implies, removes all of it.
 
-`simulate(space, x, model, rng, dt, inputs...)` draws the next true state, one step per call, and `simulate(space, x, model, rng, inputs...)` with a measurement model draws a measurement, and `simulate(value, chain, rng)` a Markov chain's next value, from `chain.next(value)`. `nees()` and `NeesMonitor` test estimates against the truth as `NisMonitor` tests innovations, after Bar-Shalom, Li, and Kirubarajan (2001), §5.4.2, but only estimates of independent runs: one run's errors are correlated from step to step, so a sum over its steps is not chi-squared. A failed estimate adds NaN to the monitor rather than asserting. `nees()` takes any `GaussianForm`, and `nees<Path>()` one block, reading the truth by the same path. A monitor's window is sized as an Eigen vector is, or is `Cumulative`. `WhitenessMonitor` tests whether one run's innovations are correlated in time: it whitens each by the Cholesky factor of its covariance, so that a run whose covariances change can be tested and every coordinate weighs alike, and tests the normalized autocorrelations at lags 1 to $L$ together by $\sum_l N_l \rho_l^2$, chi-squared with $L$ degrees of freedom, where $N_l$ is the number of products summed at lag $l$. $L$ is a template argument, so the monitor keeps the last $L$ innovations inline for a bounded space and runs over the whole run.
+`simulate(space, x, model, dt, rng, inputs...)` draws the next true state, one step per call, and `simulate(space, x, model, rng, inputs...)` with a measurement model draws a measurement, and `simulate(value, chain, rng)` a Markov chain's next value, from `chain.next(value)`. `nees()` and `NeesMonitor` test estimates against the truth as `NisMonitor` tests innovations, after Bar-Shalom, Li, and Kirubarajan (2001), §5.4.2, but only estimates of independent runs: one run's errors are correlated from step to step, so a sum over its steps is not chi-squared. A failed estimate adds NaN to the monitor rather than asserting. `nees()` takes any `GaussianForm`, and `nees<Path>()` one block, reading the truth by the same path. A monitor's window is sized as an Eigen vector is, or is `Cumulative`. `WhitenessMonitor` tests whether one run's innovations are correlated in time: it whitens each by the Cholesky factor of its covariance, so that a run whose covariances change can be tested and every coordinate weighs alike, and tests the normalized autocorrelations at lags 1 to $L$ together by $\sum_l N_l \rho_l^2$, chi-squared with $L$ degrees of freedom, where $N_l$ is the number of products summed at lag $l$. $L$ is a template argument, so the monitor keeps the last $L$ innovations inline for a bounded space and runs over the whole run.
 
 **Why.** The first thing a user prints is a filter's state, and a particle filter holds thousands of particles. Printing is opted out of, as in Eigen, because Eigen already includes the stream headers unless told not to. One step per call, because a simulation interleaves the truth with the measurements drawn from it and the filter's steps, and its inputs change from step to step.
 
@@ -743,6 +744,18 @@ Read the index, then the decisions your change touches.
 **Where.** `Distributions/Sampling.h` and each distribution's header; usage.md tells a user what a seed fixes.
 
 ## Models
+
+### generator-arguments
+
+*A call that draws takes the generator after the arguments it requires and before those it may leave out.*
+
+**Rule.** Every public function, member function, and function object that draws takes the caller's bit generator after the execution policy, if it has one [execution-policies], and after the arguments the call requires, and before those it may leave out: a defaulted argument, an argument that only another overload takes, and a trailing pack. So `drawSamples(kde, n, rng, resampler)`; a particle filter's `propagate(policy, dt, rng, inputs...)`, its `step(dt, measurement, rng, inputs...)`, and, with a fixed-step model, `propagate(rng, Steps{n}, inputs...)`; `simulate(space, x, model, dt, rng, inputs...)` and a continuous-time chain's `simulate(from, chain, dt, rng)`; `particles.resample(rng, newSize, resampler)` and `upkeep::roughen(rng, scale)`. An upkeep object holds the generator it was made with and is called on the state alone. Private members and functions in `internal` are not held to the rule.
+
+**Why.** With one rule, a reader who knows the arguments a call requires knows where its generator goes. The required arguments say what the call does and the generator supplies its randomness, so it follows them, as in `std::shuffle(first, last, g)`; what may be left out has to trail, and a pack has to come last. A time step is required, so a particle filter's propagation is a Kalman filter's `propagate(dt, inputs...)` with the generator after the step.
+
+**Rejected.** The generator first in member functions and last in free functions and function objects, which particle-filter.md took to be the practice: `simulate()`, `MixtureFitter::run()`, and the upkeep factories don't follow it, and it gives two places to learn. The generator last unless the function ends in a pack: a defaulted resampler or allocator would need overloads in place of a default argument, and `propagate()` would still put it first.
+
+**Where.** `Filters/ParticleFilter.h`, `Filters/RbParticleFilter.h`, `Models/Simulation.h`, and every header that draws; particle-filter.md Q3.
 
 ### method-per-measurement
 

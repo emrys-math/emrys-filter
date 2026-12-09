@@ -325,7 +325,7 @@ static_cast<void>(resampling(filter.state()));
 for (int k = 1; k <= 15; ++k)
 {
     history.push(filter.state());                          // before the propagation
-    filter.propagate(rng, 1.0);
+    filter.propagate(1.0, rng);
     static_cast<void>(filter.update(fix(z(k))));
     static_cast<void>(resampling(filter.state()));  // resamples at most once per step
 }

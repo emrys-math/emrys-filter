@@ -411,8 +411,8 @@ TEST(Parallel, ParticleFilterMatchesSequential)
     auto parallel = Emrys::ParticleFilter{model, sequential.state()};
     auto first = std::mt19937_64{29};
     auto second = std::mt19937_64{29};
-    sequential.propagate(first, 0.5, accelerometer);
-    parallel.propagate(std::execution::par, second, 0.5, accelerometer);
+    sequential.propagate(0.5, first, accelerometer);
+    parallel.propagate(std::execution::par, 0.5, second, accelerometer);
     expectSame(parallel.state().states(), sequential.state().states());
 
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
@@ -476,13 +476,13 @@ TEST(Parallel, ParticleFilterUnderAUsersPolicyMatchesPar)
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
     auto byPar = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
     auto rng = std::mt19937_64{29};
-    byPar.propagate(std::execution::par, rng, 0.5, accelerometer);
+    byPar.propagate(std::execution::par, 0.5, rng, accelerometer);
     auto const update = byPar.update(std::execution::par, fix);
     auto const moments = byPar.state().moments(std::execution::par).value();
     auto const check = [&](auto const & policy) {
         auto filter = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
         auto same = std::mt19937_64{29};
-        filter.propagate(policy, same, 0.5, accelerometer);
+        filter.propagate(policy, 0.5, same, accelerometer);
         expectSame(filter.state().states(), byPar.state().states());
         EXPECT_EQ(filter.update(policy, fix)->logLikelihood(), update->logLikelihood());
         expectSame(filter.state().logWeights(), byPar.state().logWeights());
@@ -639,8 +639,8 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
         auto parallel = sequential;
         auto first = std::mt19937_64{59};
         auto second = std::mt19937_64{59};
-        sequential.propagate(first, 1.0);
-        parallel.propagate(std::execution::par, second, 1.0);
+        sequential.propagate(1.0, first);
+        parallel.propagate(std::execution::par, 1.0, second);
         expectSame(parallel.state().particles().states(), sequential.state().particles().states());
         for (Index i : {Index{0}, Index{777}, sequential.state().size() - 1})
         {
@@ -1149,8 +1149,8 @@ TEST(Parallel, ParticleFilterOverABoundedRepeatedBlockMatchesSequential)
     auto parallel = sequential;
     auto first = std::mt19937_64{5};
     auto second = std::mt19937_64{5};
-    sequential.propagate(first, 1.0);
-    parallel.propagate(std::execution::par, second, 1.0);
+    sequential.propagate(1.0, first);
+    parallel.propagate(std::execution::par, 1.0, second);
     expectSame(parallel.state().states(), sequential.state().states());
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
     auto const update = sequential.update(fix);

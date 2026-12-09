@@ -149,7 +149,7 @@
  * for (int k = 0; k < steps; ++k)
  * {
  *     for (Eigen::Index i = 0; i < truths.cols(); ++i)
- *         truths.col(i) = simulate<State>(truths.col(i), motion, rng, dt);
+ *         truths.col(i) = simulate<State>(truths.col(i), motion, dt, rng);
  *     bound.propagate(motion, truths, dt).value();
  *     bound.update(truths, range).value();
  * }

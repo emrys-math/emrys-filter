@@ -504,7 +504,7 @@ runParticles(unsigned seed, Eigen::Index count)
     for (int k = 1; k <= stepCount; ++k)
     {
         run.history.push(filter.state());
-        filter.propagate(rng, timeStep);
+        filter.propagate(timeStep, rng);
         static_cast<void>(filter.update(makeFix(fixAt(k))));
         run.resampled += resampling(filter.state()).value() ? 1 : 0;
     }
@@ -611,7 +611,7 @@ backwardSimulated(unsigned seed, Eigen::Index count, Eigen::Index draws)
     for (int k = 1; k <= stepCount; ++k)
     {
         history.push(filter.state());
-        filter.propagate(rng, timeStep);
+        filter.propagate(timeStep, rng);
         static_cast<void>(filter.update(makeFix(fixAt(k))));
         static_cast<void>(resampling(filter.state()));
     }

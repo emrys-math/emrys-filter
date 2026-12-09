@@ -45,7 +45,7 @@ namespace Emrys
  * for (auto const & z : measurements)
  * {
  *     window.push(filter.state());
- *     filter.propagate(rng, dt);
+ *     filter.propagate(dt, rng);
  *     static_cast<void>(filter.update(fix(z)));
  *     static_cast<void>(upkeep(filter.state(), rng));
  *     window.smooth(filter.state());

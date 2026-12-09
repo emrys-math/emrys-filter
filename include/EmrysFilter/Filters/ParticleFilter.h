@@ -174,11 +174,11 @@ drawnRows(Input const & input)
  * \code
  * auto filter = ParticleFilter{ConstantVelocity<Position, Velocity>{0.1}, initial};
  * auto const upkeep = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng), upkeep::roughen(rng));
- * filter.propagate(rng, dt);
+ * filter.propagate(dt, rng);
  * filter.update(fix);
  * filter.update(range);
  * upkeep(filter.state());   // resampled and roughened if the ESS is below half
- * filter.propagate(std::execution::par, rng, dt);   // the same, on every core
+ * filter.propagate(std::execution::par, dt, rng);   // the same, on every core
  * \endcode
  *
  * The filter can hold its upkeep, given last to the constructor, and run it where the caller calls
@@ -187,7 +187,7 @@ drawnRows(Input const & input)
  * \code
  * auto filter = ParticleFilter{model, initial, upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng),
  *                                                              upkeep::roughen(rng))};
- * filter.propagate(rng, dt);
+ * filter.propagate(dt, rng);
  * filter.update(fix);
  * (void)filter.maintain();   // the same as filter.upkeep()(filter.state())
  * \endcode
@@ -310,12 +310,12 @@ public:
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    propagate(G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(TimeStep<Scalar_> auto const & dt, G & rng, Inputs const &... inputs)
     {
-        propagate(execution::sequential, rng, dt, inputs...);
+        propagate(execution::sequential, dt, rng, inputs...);
     }
 
-    /** propagate(rng, dt, inputs...) under \a policy: the draws are taken first, as the sequential
+    /** propagate(dt, rng, inputs...) under \a policy: the draws are taken first, as the sequential
      * propagation takes them, and the particles then move as a for-each, so the result is
      * Sequential's (see \ref Execution). The process model's propagate() then runs for several
      * particles at once.
@@ -323,7 +323,7 @@ public:
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    propagate(P && policy, G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(P && policy, TimeStep<Scalar_> auto const & dt, G & rng, Inputs const &... inputs)
     {
         auto const & space = m_state.space();
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
@@ -359,7 +359,7 @@ public:
         );
     }
 
-    /** Moves each particle forward by the fixed-step model's step, as propagate(rng, dt, inputs...)
+    /** Moves each particle forward by the fixed-step model's step, as propagate(dt, rng, inputs...)
      * does, with the model's cached factor of \f$ Q \f$ (FixedStepModel::noiseRoot()).
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
@@ -372,7 +372,7 @@ public:
     }
 
     /** propagate(rng, inputs...) with a fixed-step model, under \a policy, as
-     * propagate(policy, rng, dt, inputs...) runs.
+     * propagate(policy, dt, rng, inputs...) runs.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)

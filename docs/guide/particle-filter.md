@@ -26,14 +26,15 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-Nothing has been decided in this review itself. Changes made elsewhere have settled some questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q3 [generator-arguments]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
-- **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(rng, dt, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
+- **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
 - **[upkeep].** The filter never resamples on its own. Upkeep is a set of function objects the caller applies to `state()`, after the last update before a propagation.
 - **[allocation].** The particles come from the set's allocator, and the filter's scratch (the likelihoods, and the draws under a policy other than `Sequential`) from the same one, reserved for the set's capacity and reused. A resampler that needs storage is handed the set's scratch (`ResamplerWithScratch`, §6). Under `Sequential` a propagation draws one particle's normals at a time in a vector sized by the noise and the uncertain inputs, so it needs no scratch, and a step allocates nothing once it has run at a steady count (§13).
 - **[fixed-step-models], [time-steps].** A step of time is any `TimeStep`, converted once to the filter's scalar; an integer is not one. With a `FixedStepModel`, `propagate(rng, inputs...)` takes no step and `propagate(rng, Steps{n}, inputs...)` repeats it, draws included (§12).
 - **[execution-policies].** `propagate()` and `update()` take an execution policy first. A propagation draws every particle's normals before it moves any, in Sequential's order, so under `par` it is Sequential's bitwise; an update's likelihoods are a for-each and its evidence a reduction in fixed chunks, equal to Sequential's to rounding (§11).
+- **[generator-arguments].** A call that draws takes the generator after the policy and the arguments it requires, and before those it may leave out: `propagate(dt, rng, inputs...)`, `propagate(rng, Steps{n}, inputs...)` with a fixed-step model, `drawSamples(density, n, rng)`, `particles.resample(rng, newSize, resampler)`, and `simulate(space, x, model, dt, rng)` (§3).
 - **[filters-and-recursions].** A filter holds a state and runs a recursion. The particle filter has the state's half (`state()`, `model()`, the steps) and no separate recursion; §15 and Q11 ask whether it should.
 
 ## 1. What the filter is
@@ -42,7 +43,7 @@ The state is a `ParticleSet`: points $x_i$ with log-weights $\log w_i$, standing
 
 | Step | What it does to particle $i$ |
 |---|---|
-| `propagate(rng, dt, inputs...)` | $x_i \leftarrow f(x_i, u_i) \boxplus L z_i$, with $L L^T = Q(dt)$ and $z_i \sim \mathcal{N}(0, I)$; weights unchanged |
+| `propagate(dt, rng, inputs...)` | $x_i \leftarrow f(x_i, u_i) \boxplus L z_i$, with $L L^T = Q(dt)$ and $z_i \sim \mathcal{N}(0, I)$; weights unchanged |
 | `update(measurement)` | $\log w_i \leftarrow \log \hat w_i + \log p(z \mid x_i) - \log p(z)$; points unchanged |
 
 With `Resample` applied by the caller this is the bootstrap filter of [Gordon, Salmond, and Smith (1993)](../reference/bibliography.md#gordon1993), the sequential importance resampling filter of [Arulampalam et al. (2002)](../reference/bibliography.md#arulampalam2002) §IV.B with the transition prior as the proposal. The code takes the algorithm whole. It departs in two places: it keeps log-weights and normalizes them by a log-sum-exp, which the papers leave to the implementer, and it never resamples on its own [upkeep], where the bootstrap filter resamples at every step and SIR when the effective sample size falls.
@@ -60,7 +61,7 @@ auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng),
 
 for (int step = 1; step <= 3; ++step) {
   auto const z = Eigen::Vector2d{1.0 * step + 0.3, 0.5 * step - 0.2};
-  filter.propagate(rng, 1.0);
+  filter.propagate(1.0, rng);
   kalman.propagate(1.0);
   auto const result = filter.update(fix(z));
   auto const exact = kalman.update(fix(z));
@@ -110,7 +111,7 @@ auto const withBias = blockwise(ConstantVelocity<Position, Velocity>{0.1}, Const
 auto const start =
     GaussianParams<Biased>{Eigen::Matrix<double, 5, 1>{0, 0, 1, 0.5, 0}, Eigen::Matrix<double, 5, 5>::Identity()};
 auto biased = ParticleFilter{withBias, ParticleSet<Biased>{drawSamples(start.toDensity().value(), 4, rng)}};
-biased.propagate(rng, 1.0);
+biased.propagate(1.0, rng);
 // std::mt19937_64 rng{42}: bias row before and after: [1.119, 0.015, 0.450, -2.524], unchanged
 ```
 
@@ -137,10 +138,10 @@ auto const drivenModel = processModel(
 
 // std::mt19937_64 rng{42}
 auto const accel = GaussianParams<SpecificForce>{Eigen::Vector2d{0.3, -0.1}, diag(0.2, 0.1)};
-uncertain.propagate(rng, 1.0, accel);                       // sd [0.225, 0.157, 0.451, 0.315]
+uncertain.propagate(1.0, rng, accel);                       // sd [0.225, 0.157, 0.451, 0.315]
 // sd [0.224, 0.158, 0.447, 0.316]
 propagate(methods::linearized(), exact, drivenModel, 1.0, accel).covarianceLower();
-known.propagate(rng, 1.0, sure<SpecificForce>(Eigen::Vector2d{0.3, -0.1}));
+known.propagate(1.0, rng, sure<SpecificForce>(Eigen::Vector2d{0.3, -0.1}));
 // sd [0, 0, 0, 0], mean [1.150, 0.450, 1.300, 0.400]
 ```
 
@@ -158,20 +159,24 @@ A particle filter's usual reason to exist is noise a Kalman filter can't carry, 
 >
 > Option 1 covers process noise that enters as an input, which is most of it, and keeps models free of generators. Option 2 covers noise that depends on the state, but a model drawing its own noise inside the moves would break [execution-policies]'s rule that the draws come before a parallel loop.
 
-The generator comes first in `propagate(rng, dt, inputs...)` because the inputs are a trailing pack; under a policy the policy comes first and the generator second. Elsewhere it comes last (`drawSamples(density, n, rng)`, `h(state, rng)` and `h(policy, state, rng)` for upkeep, `r(weights, ancestors, rng)` and `r(policy, weights, ancestors, rng)` for a resampler) or first again (`ParticleSet::resample(rng, newSize, resampler)`). Passing it in the wrong place fails, though the first note Clang gives names the fixed-step overload's `Steps`, which a filter with an ordinary model doesn't have:
+The generator comes after the step in `propagate(dt, rng, inputs...)`, and after the policy where there is one, as [generator-arguments] places it in every call that draws: after the arguments the call requires and before those it may leave out (`drawSamples(kde, n, rng, resampler)`, `ParticleSet::resample(rng, newSize, resampler)`, `upkeep::roughen(rng, scale)`). Passing it before the step fails, though the first note Clang 21 gives names the fixed-step overload's `Steps`, which a filter with an ordinary model doesn't have:
 
 ```
 error: no matching member function for call to 'propagate'
-ParticleFilter.h:366:5: note: candidate function template not viable: no known conversion from
-'std::mt19937_64' (aka 'mersenne_twister_engine<...>') to 'Steps' for 2nd argument
-ParticleFilter.h:282:15: note: because 'double' does not satisfy 'uniform_random_bit_generator'
+ParticleFilter.h: note: candidate function template not viable: no known conversion from 'double' to
+'Steps' for 2nd argument
+ParticleFilter.h: note: candidate template ignored: constraints not satisfied [with G = double, Inputs = <>,
+dt:auto = std::mt19937_64]
+ParticleFilter.h: note: because 'double' does not satisfy 'uniform_random_bit_generator'
 ```
 
-> **Q3.** Is there a rule for where the generator goes? Two that fit:
+> ~~**Q3.** Is there a rule for where the generator goes? Two that fit:
 > 1. Last, unless the function ends in a pack, then first. Only `resample()` changes, to `resample(newSize, resampler, rng)`, and its defaulted resampler then needs overloads rather than a default argument.
 > 2. First for member functions, last for free functions and function objects. This is what the code does now, so it only needs writing down.
 >
-> [parallelism.md](../design/parallelism.md) assumes option 2 ("first among the member function's arguments, after the policy") for the counter-based generators of step 18b, and the upkeep objects put the generator last, so [execution-policies] has made option 2 the practice without recording it.
+> [parallelism.md](../design/parallelism.md) assumes option 2 ("first among the member function's arguments, after the policy") for the counter-based generators of step 18b, and the upkeep objects put the generator last, so [execution-policies] has made option 2 the practice without recording it.~~
+>
+> Decided [generator-arguments]: neither. Option 2 turned out not to be the practice: `simulate()`, `MixtureFitter::run()`, and the upkeep factories, which hold the generator rather than take it at the call, break it. What the code followed nearly everywhere is that the generator comes after the arguments a call requires and before those it may leave out, so `propagate()` and `simulate()` now take the step before the generator.
 
 ## 4. Update
 
@@ -374,7 +379,7 @@ Nothing tests a particle filter with a non-`double` scalar, a propagation with a
 | Misuse | Fails | First error (Clang) |
 |---|---|---|
 | `propagate(1.0)`, no generator | compile | no matching member function for call to 'propagate': 'double' does not satisfy 'uniform_random_bit_generator' |
-| `propagate(1.0, rng)` | compile | no known conversion from 'std::mt19937_64' to 'Steps' for 2nd argument (§3) |
+| `propagate(rng, 1.0)`, the generator before the step | compile | no matching member function for call to 'propagate': no known conversion from 'double' to 'Steps' for 2nd argument, a note on the fixed-step overload, which a filter with an ordinary model doesn't have, then 'double' does not satisfy 'uniform_random_bit_generator' (§3) |
 | `propagate(rng, 1)`, an integer step | compile | 'TimeStep<int, double>' evaluated to false |
 | a `GaussianParams` as the initial state | compile | could not match 'ParticleSet' against 'Gaussian' |
 | `upkeep::resample(rng)(filter)` instead of `filter.state()` | compile | no member named 'resample' in 'Emrys::ParticleFilter<...>' |
@@ -395,7 +400,7 @@ Nothing tests a particle filter with a non-`double` scalar, a propagation with a
 Both steps take a policy first ([execution-policies]; `Core/Execution.h` covers the policies and the loop primitives), and upkeep takes it in its factories (the Upkeep module page):
 
 ```cpp
-filter.propagate(std::execution::par, rng, 1.0);
+filter.propagate(std::execution::par, 1.0, rng);
 auto const updated = filter.update(std::execution::par, fix(z));
 auto const inParallel = upkeep::whenEss(std::execution::par, std::less{}, 0.5,
                                         upkeep::resample(std::execution::par, rng),
@@ -407,8 +412,8 @@ A propagation draws every particle's standard normals first, in the order the se
 
 ```cpp
 // Two copies of a filter over §1's 5,000 draws from std::mt19937_64{42}; a{7}, b{7}, c{7}; z = (1.3, 0.3)
-seconds.propagate(a, 1.0);
-parallel.propagate(std::execution::par, c, 1.0);
+seconds.propagate(1.0, a);
+parallel.propagate(std::execution::par, 1.0, c);
 // states equal: 1
 seconds.update(fix(z))->logLikelihood();                        // -3.648045177606063
 parallel.update(std::execution::par, fix(z))->logLikelihood();  // -3.648045177606062
@@ -423,11 +428,11 @@ The resamplers run under a policy as `r(policy, weights, ancestors, rng)`, which
 
 ## 12. Time steps and fixed-step models
 
-`propagate(rng, dt, inputs...)` takes `dt` as a `TimeStep<Scalar>` ([time-steps]), so a `std::chrono` duration works and gives the same particles bitwise as the same span in seconds; an integer does not compile (§10). The step is converted once, with `internal::toScalarTime<Scalar>()`, and below that the process model sees the filter's scalar:
+`propagate(dt, rng, inputs...)` takes `dt` as a `TimeStep<Scalar>` ([time-steps]), so a `std::chrono` duration works and gives the same particles bitwise as the same span in seconds; an integer does not compile (§10). The step is converted once, with `internal::toScalarTime<Scalar>()`, and below that the process model sees the filter's scalar:
 
 ```cpp
-seconds.propagate(a, 1.0);
-millis.propagate(b, 1000ms);   // same seed: states equal, 1
+seconds.propagate(1.0, a);
+millis.propagate(1000ms, b);   // same seed: states equal, 1
 ```
 
 With a `FixedStepModel` [fixed-step-models] the step is the model's, so `propagate(rng, inputs...)` takes none and uses the model's cached $Q$, and `propagate(rng, Steps{n}, inputs...)` is $n$ such calls, draws included. The two overloads without a count exclude a leading `Steps`, as they exclude a leading policy:
@@ -436,7 +441,7 @@ With a `FixedStepModel` [fixed-step-models] the step is the model's, so `propaga
 auto fixed = ParticleFilter{fixedStep<State>(model, 1.0), particles};
 for (int k = 0; k < 3; ++k) fixed.propagate(d);
 stepped.propagate(e, Steps{3});      // same seed: states equal, 1
-onestep.propagate(g);                // equals plain.propagate(f, 1.0) from the same seed: 1
+onestep.propagate(g);                // equals plain.propagate(1.0, f) from the same seed: 1
 ```
 
 ## 13. Allocation
@@ -478,7 +483,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 
 1. A `drawParticles(density, count, rng)` for the initial set (§2).
 2. Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling policy (§3).
-3. Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).
+3. ~~Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).~~ Decided [generator-arguments]: after the required arguments, before the optional ones.
 4. A gate for the particle filter, on the evidence (§4).
 5. Return the per-particle log-likelihoods from `update()` (§4).
 6. ~~A likelihood-only measurement concept for sample-based filters (§4).~~ Decided [likelihood-measurements].

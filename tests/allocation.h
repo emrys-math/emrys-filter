@@ -438,7 +438,7 @@ propagateOverTheStep(Filter & filter, Leading &... leading)
     }
     else
     {
-        filter.propagate(leading..., timeStep);
+        filter.propagate(timeStep, leading...);
     }
 }
 
