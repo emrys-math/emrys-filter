@@ -345,11 +345,9 @@ TEST(Printing, ErrorsPrintInWords)
     static_assert(std::is_same_v<GaussianError, WeightError>);
     EXPECT_EQ(printed(GaussianError::Singular), "the precision is singular");
     EXPECT_EQ(printed(MomentsError::Infinite), "the moments are infinite");
-    EXPECT_EQ(printed(Emrys::GammaError::NotPositive), "a shape or scale is not positive");
-    EXPECT_EQ(printed(Emrys::GammaError::NonFinite), "a shape or scale is not finite");
-    EXPECT_EQ(printed(Emrys::UniformError::Empty), "an upper bound is not above its lower bound");
-    EXPECT_EQ(printed(Emrys::UniformError::NonFinite), "a bound is not finite");
-    EXPECT_EQ(printed(Emrys::UniformError::WiderThanPeriod), "an interval is wider than its coordinate's period");
+    EXPECT_EQ(printed(Emrys::EmissionTableError::Negative), "a probability is negative");
+    EXPECT_EQ(printed(Emrys::EmissionTableError::NonFinite), "a probability is not finite");
+    EXPECT_EQ(printed(Emrys::EmissionTableError::NotOneInSum), "a row does not sum to one");
     EXPECT_EQ(printed(Emrys::StudentTError::NotPositiveDefinite), "the scale matrix is not positive definite");
     EXPECT_EQ(printed(Emrys::StudentTError::NonFiniteScale), "the scale matrix is not finite");
     EXPECT_EQ(printed(Emrys::StudentTError::NotPositiveDegreesOfFreedom), "the degrees of freedom are not positive");
@@ -359,7 +357,6 @@ TEST(Printing, ErrorsPrintInWords)
     EXPECT_EQ(printed(Emrys::ChainError::NonFinite), "a weight, rate, or sojourn time is not finite");
     EXPECT_EQ(printed(Emrys::ChainError::ZeroRow), "a value has no weight to move by");
     EXPECT_EQ(printed(Emrys::ChainError::ShortSojourn), "a sojourn time is too short");
-    EXPECT_EQ(printed(Emrys::ChainError::NotAProbability), "a probability is not in [0, 1]");
     EXPECT_EQ(printed(FitError::Degenerate), "the source has no spread in some direction");
     EXPECT_EQ(std::format("{}", FitError::InvalidWeights), "the weights cannot be normalized");
 }
@@ -468,7 +465,7 @@ TEST(Printing, EveryOtherFilterNamesItselfAndNestsItsState)
     expectNamed(Emrys::AmmFilter{slowOrFast, hybrid}, "autonomous multiple model filter");
 
     expectNamed(
-        Emrys::HiddenMarkovFilter{Emrys::MarkovChain<Regime>::persistent(0.9).value(), CategoricalParams<Regime>{}},
+        Emrys::HiddenMarkovFilter{Emrys::MarkovChain<Regime>::persistent(0.9), CategoricalParams<Regime>{}},
         "hidden Markov filter"
     );
 

@@ -812,7 +812,7 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
  * \code
  * auto const prior = Emrys::Product{State{}, on<Position>(position),  // a GaussianParams<Position>
  *                                          on<Heading>(Uniform<Heading>{}),
- *                                          on<Speed>(Gamma<Speed>::create(4.0, 0.5).value())};
+ *                                          on<Speed>(Gamma<Speed>::fromShapeAndScale(4.0, 0.5))};
  * \endcode
  * Each factor's space must be the space of the block it covers: a factor placed by
  * on<Path>() is built in that block's space, a tag derived from it, or with both linear.

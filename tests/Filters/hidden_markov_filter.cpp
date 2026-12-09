@@ -60,7 +60,8 @@ struct NoUmbrella
 struct Sighting : Named<Umbrella, NoUmbrella>
 {};
 
-EmissionTable const umbrellaTable{Weather{}, Sighting{}, Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}};
+EmissionTable const umbrellaTable =
+    EmissionTable<Weather, Sighting>::create(Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}).value();
 
 // An emission model whose every log-likelihood is NaN, as a broken model's would be.
 struct NanEmission
@@ -80,7 +81,7 @@ struct NanEmission
 // The filter deduces its space, chain, and scalar from the chain, with or without a starting state.
 TEST(HiddenMarkovFilter, DeducesFromTheChain)
 {
-    auto const chain = MarkovChain<Weather>::persistent(0.7).value();
+    auto const chain = MarkovChain<Weather>::persistent(0.7);
     auto const fromState = HiddenMarkovFilter{chain, CategoricalParams<Weather>{}};
     auto const uniform = HiddenMarkovFilter{chain};
     static_assert(std::is_same_v<decltype(fromState), HiddenMarkovFilter<Weather, MarkovChain<Weather>, double> const>);
@@ -98,10 +99,10 @@ TEST(HiddenMarkovFilter, DeducesFromTheChain)
 // state where it is: from certain dry weather, the chain propagates rain with 0.1.
 TEST(HiddenMarkovFilter, ReplacesItsStateAndChain)
 {
-    auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
-    EXPECT_EQ(std::as_const(filter).chain().matrix(), MarkovChain<Weather>::persistent(0.7).value().matrix());
+    auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};
+    EXPECT_EQ(std::as_const(filter).chain().matrix(), MarkovChain<Weather>::persistent(0.7).matrix());
     filter.setState(CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0}));
-    filter.chain() = MarkovChain<Weather>::persistent(0.9).value();
+    filter.chain() = MarkovChain<Weather>::persistent(0.9);
     filter.propagate();
     EXPECT_DOUBLE_EQ(filter.state().toDensity().value().probability<Rain>(), 0.9);
 
@@ -117,7 +118,7 @@ TEST(HiddenMarkovFilter, ReplacesItsStateAndChain)
 // posterior of rain is 6.21/7.03. The log-evidence is the sum of the two days'.
 TEST(HiddenMarkovFilter, MatchesAHandComputedForwardPass)
 {
-    auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
+    auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};
     auto const umbrella = umbrellaTable.observe(Sighting::index<Umbrella>());
 
     auto const first = filter.update(umbrella);
@@ -144,7 +145,7 @@ TEST(HiddenMarkovFilter, MatchesAHandComputedForwardPass)
 TEST(HiddenMarkovFilter, ChecksTheStateWeightsAtTheUpdate)
 {
     auto const umbrella = umbrellaTable.observe(Sighting::index<Umbrella>());
-    auto const chain = MarkovChain<Weather>::persistent(0.7).value();
+    auto const chain = MarkovChain<Weather>::persistent(0.7);
     auto weighted =
         HiddenMarkovFilter{chain, CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{5, 5})};
     auto const evidence = weighted.update(umbrella);
@@ -165,8 +166,8 @@ TEST(HiddenMarkovFilter, ChecksTheStateWeightsAtTheUpdate)
 TEST(HiddenMarkovFilter, IdentityEmissionRecoversTheSequence)
 {
     using Space = Finite<4>;
-    auto const chain = MarkovChain<Space>::persistent(0.6).value();
-    auto const identity = EmissionTable{Space{}, Space{}, Eigen::Matrix4d::Identity()};
+    auto const chain = MarkovChain<Space>::persistent(0.6);
+    auto const identity = EmissionTable<Space, Space>::create(Eigen::Matrix4d::Identity()).value();
     auto filter = HiddenMarkovFilter{chain};
     auto rng = std::mt19937{7};
     Eigen::Index value = 0;
@@ -192,9 +193,10 @@ TEST(HiddenMarkovFilter, IdentityEmissionRecoversTheSequence)
 // error, with the state and the log-evidence unchanged.
 TEST(HiddenMarkovFilter, ImpossibleMeasurementIsRejected)
 {
-    auto const onlyUmbrellas = EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}};
+    auto const onlyUmbrellas =
+        EmissionTable<Weather, Sighting>::create(Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}).value();
     auto filter = HiddenMarkovFilter{
-        MarkovChain<Weather>::persistent(0.7).value(),
+        MarkovChain<Weather>::persistent(0.7),
         CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{0.2, 0.8})
     };
     auto const before = filter.state().logWeights();
@@ -234,8 +236,8 @@ TEST(HiddenMarkovFilter, RunTimeCardinality)
     using Space = Finite<Eigen::Dynamic, 6>;
     auto const space = Space{3};
     auto const emission = Eigen::MatrixXd{{0.5, 0.5}, {0.9, 0.1}, {0.2, 0.8}};
-    auto const table = EmissionTable{space, Finite<2>{}, emission};
-    auto const chain = MarkovChain<Space>::persistent(0.8, space).value();
+    auto const table = EmissionTable<Space, Finite<2>>::create(emission, space).value();
+    auto const chain = MarkovChain<Space>::persistent(0.8, space);
     auto filter = HiddenMarkovFilter{chain};
     Eigen::VectorXd reference = Eigen::VectorXd::Constant(3, 1.0 / 3.0);
     double logEvidence = 0;
@@ -371,10 +373,11 @@ TEST(HiddenMarkovFilter, AnImpossibleArrivalFailsThePropagationAndLeavesTheState
 // their size (relative_difference.h), where the worst seen is 3.7e-7, and a wrong step is of order one.
 TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
 {
-    auto doubled = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
-    auto floated = HiddenMarkovFilter{MarkovChain<Weather, float>::persistent(0.7F).value()};
+    auto doubled = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};
+    auto floated = HiddenMarkovFilter{MarkovChain<Weather, float>::persistent(0.7F)};
     static_assert(std::is_same_v<decltype(floated)::Scalar, float>);
-    auto const table = EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2f{{0.9F, 0.1F}, {0.2F, 0.8F}}};
+    auto const table =
+        EmissionTable<Weather, Sighting, float>::create(Eigen::Matrix2f{{0.9F, 0.1F}, {0.2F, 0.8F}}).value();
     static_assert(std::is_same_v<decltype(table)::Scalar, float>);
     double const bound = 4e-6;
     for (Eigen::Index const z : {0, 0, 1, 0, 1, 1, 0, 0, 0, 1})
@@ -423,7 +426,7 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
 TEST(HiddenMarkovFilterDeathTest, AChainAndAStateOfDifferentCardinalityFail)
 {
     using Space = Finite<Eigen::Dynamic, 6>;
-    auto const chain = MarkovChain<Space>::persistent(0.8, Space{3}).value();
+    auto const chain = MarkovChain<Space>::persistent(0.8, Space{3});
     EXPECT_DEATH(
         ((void)HiddenMarkovFilter{chain, CategoricalParams<Space>{Space{4}}}),
         "the chain is on a different space"

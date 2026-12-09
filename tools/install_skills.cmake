@@ -4,8 +4,8 @@
 #
 # DESTINATION is one directory, or several separated by |, relative to the working directory. Each
 # skill in skills/ becomes a directory of its own name, emrys-filter-<name>, holding its SKILL.md
-# with the library's version filled in, references/usage.md, references/choosing.md, and
-# references/bibliography.md, and examples/ with the example programs, so that it reads nothing
+# with the library's version filled in, references/usage.md, references/choosing.md,
+# references/patterns.md, and references/bibliography.md, and examples/ with the example programs, so that it reads nothing
 # outside its directory. The script owns the directories named emrys-filter-* in each destination:
 # it removes them and writes them again, and leaves everything else there alone. emrys_filter_add_skills_target(), in
 # cmake/EmrysFilterSkills.cmake, runs this script as a target. It runs from a checkout or from an
@@ -37,6 +37,7 @@ file(READ "${root}/docs/usage.md" usage)
 string(REPLACE "reference/bibliography.md" "bibliography.md" usage "${usage}")
 file(READ "${root}/docs/choosing.md" choosing)
 string(REPLACE "reference/bibliography.md" "bibliography.md" choosing "${choosing}")
+file(READ "${root}/docs/patterns.md" patterns)
 file(GLOB examples "${root}/examples/*.cpp")
 file(GLOB skills LIST_DIRECTORIES true "${root}/skills/emrys-filter-*")
 
@@ -72,6 +73,7 @@ foreach(destination IN LISTS destinations)
     file(WRITE "${target}/SKILL.md" "${text}")
     file(WRITE "${target}/references/usage.md" "${usage}")
     file(WRITE "${target}/references/choosing.md" "${choosing}")
+    file(WRITE "${target}/references/patterns.md" "${patterns}")
     file(COPY "${root}/docs/reference/bibliography.md" DESTINATION "${target}/references")
     file(COPY ${examples} DESTINATION "${target}/examples")
 

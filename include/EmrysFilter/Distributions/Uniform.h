@@ -2,13 +2,12 @@
 
 /** \file
  * Uniform: the uniform distribution over a box, with the box taken from a space of
- * Periodic coordinates or given to create(), which checks it, and its draws; and UniformError,
- * why bounds fail to define one. An immutable value, its own parameters (decisions.md [params-and-density],
- * [checked-factories]). Read Gamma.h next.
+ * Periodic coordinates or given to fromLowerAndUpper(), and its draws. An immutable value, its own
+ * parameters (decisions.md [params-and-density], [checked-factories], [named-values]). Read Gamma.h
+ * next.
  */
 
 #include <cmath>
-#include <expected>
 #include <limits>
 #include <optional>
 #include <random>
@@ -17,7 +16,6 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
-#include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
@@ -30,16 +28,6 @@ namespace Emrys
 {
 
 /** \ingroup Distributions
- * Reasons bounds fail to define a Uniform.
- */
-enum class UniformError
-{
-    Empty,            ///< an upper bound is not above its lower bound
-    NonFinite,        ///< a bound is NaN or infinite
-    WiderThanPeriod,  ///< an interval on a Periodic coordinate spans more than one period
-};
-
-/** \ingroup Distributions
  * \brief The uniform distribution over a box in a space.
  *
  * Each coordinate \f$ i \f$ is
@@ -49,13 +37,17 @@ enum class UniformError
  *
  * The space supplies the default box where it can: a Periodic coordinate is uniform over one
  * whole period, and that constructor cannot fail. A Linear coordinate has no default and needs a
- * box, which create() checks, since bounds are often computed at run time.
+ * box, given to fromLowerAndUpper(), which is named for its bounds in order so that they are not
+ * given in each other's place [named-values]. Each bound must be finite, each upper bound above its
+ * lower one, and each interval on a Periodic coordinate no wider than a period, which the caller
+ * checks with one comparison each, so the factory asserts it rather than returning an error
+ * [checked-factories]. Without assertions, an invalid box gives a meaningless density and draws.
  * A Periodic coordinate's interval may cross the seam: <tt>[3, 3.5]</tt> on an angle covers
  * <tt>[3, π)</tt> and <tt>[-π, 3.5 - 2π]</tt>.
  *
  * \code
- * auto const heading = Uniform<Heading>{};                                          // one whole period
- * auto const box = Uniform<Position>::create(Eigen::Vector2d{0, 0}, Eigen::Vector2d{10, 5});  // or a UniformError
+ * auto const heading = Uniform<Heading>{};  // one whole period
+ * auto const box = Uniform<Position>::fromLowerAndUpper(Eigen::Vector2d{0, 0}, Eigen::Vector2d{10, 5});
  * \endcode
  *
  * A Uniform is an immutable value that owns its box [checked-factories].
@@ -120,28 +112,22 @@ public:
     }
 
     /** \returns the uniform distribution over the box from \a lower to \a upper in \a space, moving
-     * \a lower if it is an rvalue of the stored type, or a UniformError if a bound is not finite,
-     * an upper bound is not above its lower bound, or an interval on a Periodic coordinate is
-     * wider than one period. A space with one resizable block is resized to fit.
+     * \a lower if it is an rvalue of the stored type. Each bound must be finite, each upper bound
+     * above its lower bound, and each interval on a Periodic coordinate no wider than one period. A
+     * space with one resizable block is resized to fit.
      */
     template <MatrixExpression Lower, typename UpperDerived>
-    [[nodiscard]] static std::expected<Uniform, UniformError>
-    create(Space_ space, Lower && lower, Eigen::MatrixBase<UpperDerived> const & upper)
+    [[nodiscard]] static Uniform
+    fromLowerAndUpper(Space_ space, Lower && lower, Eigen::MatrixBase<UpperDerived> const & upper)
     {
         VectorType start = std::forward<Lower>(lower);
         EMRYS_FILTER_ASSERT(upper.size() == start.size() && "give one upper bound per lower bound");
         VectorType width = upper - start;
         internal::fitValueDimension(space, start.size());
-        if (!allFinite(start) || !allFinite(width))
-        {
-            return std::unexpected{UniformError::NonFinite};
-        }
-        if (!(width.array() > Scalar(0)).all())
-        {
-            return std::unexpected{UniformError::Empty};
-        }
+        EMRYS_FILTER_ASSERT(allFinite(start) && allFinite(width) && "a bound is not finite");
+        EMRYS_FILTER_ASSERT((width.array() > Scalar(0)).all() && "an upper bound is not above its lower bound");
         auto period = VectorType{VectorType::Zero(start.size())};
-        bool fits = true;
+        [[maybe_unused]] bool fits = true;
         internal::forEachLeaf(space, [&](Index offset, auto const & leaf) {
             constexpr auto support = internal::leafSupport<std::remove_cvref_t<decltype(leaf)>>();
             if constexpr (support.has_value() && support->periodic)
@@ -154,20 +140,17 @@ public:
                 }
             }
         });
-        if (!fits)
-        {
-            return std::unexpected{UniformError::WiderThanPeriod};
-        }
+        EMRYS_FILTER_ASSERT(fits && "an interval is wider than its coordinate's period");
         return Uniform{std::move(space), std::move(start), std::move(width), std::move(period)};
     }
 
-    /** create() in the default space. */
+    /** fromLowerAndUpper() in the default space. */
     template <MatrixExpression Lower, typename UpperDerived>
         requires internal::SizedByLength<Space_>
-    [[nodiscard]] static std::expected<Uniform, UniformError>
-    create(Lower && lower, Eigen::MatrixBase<UpperDerived> const & upper)
+    [[nodiscard]] static Uniform
+    fromLowerAndUpper(Lower && lower, Eigen::MatrixBase<UpperDerived> const & upper)
     {
-        return create(Space_{}, std::forward<Lower>(lower), upper);
+        return fromLowerAndUpper(Space_{}, std::forward<Lower>(lower), upper);
     }
 
     /** \returns the number of coordinates of the box */
@@ -335,8 +318,8 @@ private:
             && support->upper < std::numeric_limits<double>::infinity();
     }
 
-    /** The box with the given intervals and periods, already checked; only create() and the
-     * marginals call this.
+    /** The box with the given intervals and periods; only fromLowerAndUpper() and the marginals
+     * call this.
      */
     Uniform(Space_ space, VectorType lower, VectorType width, VectorType period)
         : m_space{std::move(space)}
@@ -435,36 +418,3 @@ drawSampleWithLogDensity(Uniform<Space, Scalar> const & uniform, G & rng)
 }
 
 }  // namespace Emrys
-
-#ifndef EMRYS_FILTER_NO_IO
-
-namespace Emrys
-{
-
-namespace internal
-{
-
-/** Describes a UniformError in words. */
-inline void
-describe(std::ostream & stream, UniformError error, Indent indent)
-{
-    stream << indent;
-    switch (error)
-    {
-        case UniformError::Empty:
-            stream << "an upper bound is not above its lower bound";
-            break;
-        case UniformError::NonFinite:
-            stream << "a bound is not finite";
-            break;
-        case UniformError::WiderThanPeriod:
-            stream << "an interval is wider than its coordinate's period";
-            break;
-    }
-}
-
-}  // namespace internal
-
-}  // namespace Emrys
-
-#endif  // EMRYS_FILTER_NO_IO

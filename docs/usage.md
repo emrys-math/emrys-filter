@@ -1,6 +1,6 @@
 # Using EmrysFilter
 
-EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalman filters in their extended, unscented, iterated, square-root, and information forms, Gaussian mixture and interacting multiple model filters, particle and Rao-Blackwellized filters, hidden Markov model filters, and smoothers for each. This page is for someone, or someone's coding agent, building an estimator with it. It names the pieces, the conventions they share, and how to check that an estimator works. The programs in [`examples/`](../examples/) are the worked cases, and each is built and run with the tests, so their code compiles against this version of the library.
+EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalman filters in their extended, unscented, iterated, square-root, and information forms, Gaussian mixture and interacting multiple model filters, particle and Rao-Blackwellized filters, hidden Markov model filters, and smoothers for each. This page is for someone, or someone's coding agent, building an estimator with it. It names the pieces, the conventions they share, and how to check that an estimator works. [patterns.md](patterns.md) explains the forms its calls take: which are policies, which are named arguments, what a wrapper such as `on<>()` does, and when a type is built with braces or by a function. The programs in [`examples/`](../examples/) are the worked cases, and each is built and run with the tests, so their code compiles against this version of the library.
 
 ## Getting it
 
@@ -56,7 +56,7 @@ The directory `skills/` holds skills for a coding agent, in the open [Agent Skil
 emrys_filter_add_skills_target(DESTINATION .claude/skills)
 ```
 
-and run `cmake --build <build directory> --target emrys_filter_skills`, which no other build runs. The destination is your agent's skills directory, relative to the calling directory: Claude Code reads `.claude/skills/`, Codex and Gemini CLI read `.agents/skills/`, and Copilot and Cursor read both, so install into one of them. The function comes with the library, whether found or fetched. Without a CMake project, run `cmake -DDESTINATION=<directory> -P <EmrysFilter>/tools/install_skills.cmake`, where `<EmrysFilter>` is a checkout or an install's `share/EmrysFilter`. Each skill is a directory named `emrys-filter-<name>`, with its own copies of this page, choosing.md, and the examples, and the install replaces those directories each time and leaves the rest alone.
+and run `cmake --build <build directory> --target emrys_filter_skills`, which no other build runs. The destination is your agent's skills directory, relative to the calling directory: Claude Code reads `.claude/skills/`, Codex and Gemini CLI read `.agents/skills/`, and Copilot and Cursor read both, so install into one of them. The function comes with the library, whether found or fetched. Without a CMake project, run `cmake -DDESTINATION=<directory> -P <EmrysFilter>/tools/install_skills.cmake`, where `<EmrysFilter>` is a checkout or an install's `share/EmrysFilter`. Each skill is a directory named `emrys-filter-<name>`, with its own copies of this page, choosing.md, patterns.md, and the examples, and the install replaces those directories each time and leaves the rest alone.
 
 ## Which filter?
 

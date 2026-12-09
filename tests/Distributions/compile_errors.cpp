@@ -113,7 +113,7 @@ makeProduct()
         State{},
         Emrys::on<Position>(position),
         Emrys::on<Heading>(Emrys::Uniform<Heading>{}),
-        Emrys::on<Speed>(Emrys::Gamma<Speed>::create(2.0, 1.0).value())
+        Emrys::on<Speed>(Emrys::Gamma<Speed>::fromShapeAndScale(2.0, 1.0))
     };
 }
 
@@ -158,8 +158,10 @@ drawGaussian()
 [[maybe_unused]] void
 drawGamma()
 {
-    auto const gamma =
-        Emrys::Gamma<Speed, Dual>::create(Eigen::Vector<Dual, 1>{Dual{2.0}}, Eigen::Vector<Dual, 1>{Dual{1.0}}).value();
+    auto const gamma = Emrys::Gamma<Speed, Dual>::fromShapeAndScale(
+        Eigen::Vector<Dual, 1>{Dual{2.0}},
+        Eigen::Vector<Dual, 1>{Dual{1.0}}
+    );
     [[maybe_unused]] auto const x = Emrys::drawSamples(gamma, 3, rng);
 }
 #endif
@@ -168,8 +170,10 @@ drawGamma()
 [[maybe_unused]] void
 drawUniform()
 {
-    auto const box =
-        Emrys::Uniform<Position, Dual>::create(Eigen::Vector<Dual, 2>::Zero(), Eigen::Vector<Dual, 2>::Ones()).value();
+    auto const box = Emrys::Uniform<Position, Dual>::fromLowerAndUpper(
+        Eigen::Vector<Dual, 2>::Zero(),
+        Eigen::Vector<Dual, 2>::Ones()
+    );
     [[maybe_unused]] auto const x = Emrys::drawSample(box, rng);
 }
 #endif
@@ -445,9 +449,9 @@ squareRootDistanceOfMatrix()
 #endif
 
 #if defined(GAMMA_DENSITY_OF_MATRIX)  // static_assert: Gamma.h: logDensity() expects a vector
-[[maybe_unused]] auto const p = Emrys::Gamma<Position>::create(Eigen::Vector2d::Ones(), Eigen::Vector2d::Ones())
-                                    .value()
-                                    .logDensity(Eigen::Matrix2d::Ones());
+[[maybe_unused]] auto const p =
+    Emrys::Gamma<Position>::fromShapeAndScale(Eigen::Vector2d::Ones(), Eigen::Vector2d::Ones())
+        .logDensity(Eigen::Matrix2d::Ones());
 #endif
 
 #if defined(MIXTURE_DENSITY_OF_MATRIX)  // static_assert: Mixture.h: logDensity() expects a vector
@@ -657,7 +661,7 @@ conditionalNotAFactor()
     auto const product = Emrys::Product{
         Emrys::Composite<Angles, Speed>{},
         Emrys::on<Angles>(Unusual{}),
-        Emrys::on<Speed>(Emrys::Gamma<Speed>::create(2.0, 1.0).value())
+        Emrys::on<Speed>(Emrys::Gamma<Speed>::fromShapeAndScale(2.0, 1.0))
     };
     [[maybe_unused]] auto const rest = product.conditional<Heading>(Eigen::Matrix<double, 1, 1>::Zero());
 }
@@ -770,8 +774,8 @@ using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
 #if defined(MARKOV_CHAINS_OUT_OF_ORDER)  // static_assert: Categorical.h: give one chain per axis of the product, in
 [[maybe_unused]] auto const chain = Emrys::MarkovChain<Mode>::independent(
     Mode{},
-    Emrys::MarkovChain<Sensor>::persistent(0.9).value(),
-    Emrys::MarkovChain<Maneuver>::persistent(0.9).value()
+    Emrys::MarkovChain<Sensor>::persistent(0.9),
+    Emrys::MarkovChain<Maneuver>::persistent(0.9)
 );
 #endif
 

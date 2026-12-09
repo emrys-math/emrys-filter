@@ -51,12 +51,11 @@ class ContinuousTimeMarkovChain;
  */
 enum class ChainError
 {
-    Reducible,        ///< some value can't be reached from some other, so the chain is not irreducible
-    Negative,         ///< a weight or rate is negative
-    NonFinite,        ///< a weight or rate is NaN or infinite, or a sojourn time is NaN
-    ZeroRow,          ///< a value has nowhere to go: its row of weights, or of exit weights if it is left, is all zero
-    ShortSojourn,     ///< a sojourn time is not positive, or a discrete chain's is shorter than one step
-    NotAProbability,  ///< a probability of staying is not in [0, 1]
+    Reducible,     ///< some value can't be reached from some other, so the chain is not irreducible
+    Negative,      ///< a weight or rate is negative
+    NonFinite,     ///< a weight or rate is NaN or infinite, or a sojourn time is NaN
+    ZeroRow,       ///< a value has nowhere to go: its row of weights, or of exit weights if it is left, is all zero
+    ShortSojourn,  ///< a sojourn time is not positive, or a discrete chain's is shorter than one step
 };
 
 namespace internal
@@ -925,10 +924,10 @@ private:
  * one. propagate() moves a Categorical one step: \f$ p'_j = \sum_i p_i \Pi_{ij} \f$.
  *
  * create() builds a chain from a matrix of weights, each row normalized, and so from a transition
- * matrix too. A matrix, probability, or sojourn time is often estimated or computed at run time,
- * so create(), persistent(), and fromSojournTimes() check their values and return a ChainError if
- * they fail to define a chain;
- * the constructor that takes a matrix is private, and the public one builds the chain that never
+ * matrix too. Whether a row has weight to move by takes the whole row to check, so create() and
+ * fromSojournTimes() check their values and return a ChainError if they fail to define a chain;
+ * persistent() takes one probability, which the caller checks with one comparison, so it asserts.
+ * The constructor that takes a matrix is private, and the public one builds the chain that never
  * moves [checked-factories]:
  *
  * \code
@@ -940,8 +939,8 @@ private:
  * regime and a sensor's outlier state switch independently:
  *
  * \code
- * MarkovChain const maneuver = MarkovChain<Maneuver>::persistent(0.95).value();
- * MarkovChain const sensor = MarkovChain<Sensor>::persistent(0.8).value();
+ * MarkovChain const maneuver = MarkovChain<Maneuver>::persistent(0.95);
+ * MarkovChain const sensor = MarkovChain<Sensor>::persistent(0.8);
  * auto const mode = MarkovChain<Mode>::independent(maneuver, sensor);
  * \endcode
  *
@@ -1079,17 +1078,15 @@ public:
         return independent(Space_{}, chains...);
     }
 
-    /** \returns the chain on \a space that stays at its value with probability \a stay and
-     * otherwise moves to any other value with equal probability, or ChainError::NotAProbability
-     * if \a stay is not in [0, 1], NaN included
+    /** \returns the chain on \a space that stays at its value with probability \a stay, in
+     * [0, 1], and otherwise moves to any other value with equal probability. Without assertions,
+     * a \a stay outside it gives a matrix that is not stochastic, whose propagations are meaningless
+     * but finite where \a stay is.
      */
-    [[nodiscard]] static std::expected<MarkovChain, ChainError>
+    [[nodiscard]] static MarkovChain
     persistent(Scalar stay, Space_ space = {})
     {
-        if (!(stay >= Scalar(0) && stay <= Scalar(1)))
-        {
-            return std::unexpected{ChainError::NotAProbability};
-        }
+        EMRYS_FILTER_ASSERT(stay >= Scalar(0) && stay <= Scalar(1) && "a probability of staying is not in [0, 1]");
         Eigen::Index const n = space.cardinality();
         auto result = MarkovChain{std::move(space)};
         if (n > 1)
@@ -1320,9 +1317,6 @@ describe(std::ostream & stream, ChainError error, Indent indent)
             break;
         case ChainError::ShortSojourn:
             stream << "a sojourn time is too short";
-            break;
-        case ChainError::NotAProbability:
-            stream << "a probability is not in [0, 1]";
             break;
     }
 }

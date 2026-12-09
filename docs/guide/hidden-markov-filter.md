@@ -74,8 +74,8 @@ struct Umbrella {};
 struct NoUmbrella {};
 struct Sighting : Named<Umbrella, NoUmbrella> {};
 
-auto const table = EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}};
-auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};  // uniform start
+auto const table = EmissionTable<Weather, Sighting>::create(Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}).value();
+auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};  // uniform start
 auto const umbrella = table.observe(Sighting::index<Umbrella>());
 auto const none = table.observe(Sighting::index<NoUmbrella>());
 
@@ -132,7 +132,7 @@ The `Observation` holds a pointer to the table, so it must not outlive it. A tab
 
 ```cpp
 auto const umbrella =
-    EmissionTable{Weather{}, Sighting{}, Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}}.observe(0);
+    EmissionTable<Weather, Sighting>::create(Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}).value().observe(0);
 // clang: error: call to deleted member function 'observe'
 //   Emission.h:226:5: note: candidate function has been explicitly deleted
 ```
@@ -343,7 +343,7 @@ smoothing.md owns the smoother. What this document's headers supply is `propagat
 A `CategoricalHistory` records the joints, and `smooth(latest)`, `transitionPosterior()`, and `mostProbableSequence()` (Viterbi, [Viterbi (1967)](../reference/bibliography.md#viterbi1967) in the max-product form of Rabiner's §III-B) run over it. The smoother reads filtered and propagated distributions rather than Rabiner's backward variables, so the history keeps no measurements. Continuing §2's three days:
 
 ```cpp
-auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
+auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};
 auto history = CategoricalHistory<Weather>{};
 static_cast<void>(filter.update(table.observe(Sighting::index<Umbrella>())));
 for (auto const z : {Sighting::index<Umbrella>(), Sighting::index<NoUmbrella>()})
@@ -366,7 +366,7 @@ By hand, with Rabiner's backward variables: $\beta_3 = (1, 1)$, $\beta_2 = \Pi\,
 Propagating with the wrong chain's step fails to compile, with the constraint named:
 
 ```cpp
-auto discrete = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
+auto discrete = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7)};
 discrete.propagate(0.5);
 // clang: error: no matching member function for call to 'propagate'
 //   note: candidate template ignored: constraints not satisfied [with dt:auto = double]

@@ -113,10 +113,10 @@ TEST(AutoDiffScalars, GammaLogDensityAndItsGradient)
     auto const scale = Eigen::Vector2d{1.5, 3.0};
     auto const point = Eigen::Vector2d{2.0, 0.5};
     auto const gamma =
-        Gamma<Linear<2>, Dual>::create(DualVector{shape.cast<Dual>()}, DualVector{scale.cast<Dual>()}).value();
+        Gamma<Linear<2>, Dual>::fromShapeAndScale(DualVector{shape.cast<Dual>()}, DualVector{scale.cast<Dual>()});
     Dual const logDensity = gamma.logDensity(variables(point));
 
-    auto const reference = Gamma<Linear<2>>::create(shape, scale).value();
+    auto const reference = Gamma<Linear<2>>::fromShapeAndScale(shape, scale);
     EXPECT_NEAR(logDensity.value(), reference.logDensity(point), 1e-13);
     Eigen::Array2d const gradient = (shape.array() - 1) / point.array() - 1 / scale.array();
     EXPECT_NEAR(logDensity.derivatives()(0), gradient(0), 1e-13);

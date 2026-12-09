@@ -367,6 +367,49 @@ TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAnd
     EXPECT_TRUE(std::isnan(keeping.state()[1].component.mean()(0)));
 }
 
+// A Gamma's shape or scale that is not positive and finite fails in each factory, and the Gamma
+// built without the assertion draws NaN on that coordinate, and a number on the other, rather than
+// calling std::gamma_distribution, whose parameters are its preconditions [checked-factories].
+TEST(AssertOverride, GammaOfInvalidParametersFailsAndDrawsNaN)
+{
+    AssertOverride::failures = 0;
+    auto const gamma = Emrys::Gamma<Emrys::Linear<2>>::fromShapeAndScale(Eigen::Vector2d{-1.0, 2.0}, 1.0);
+    EXPECT_EQ(AssertOverride::failures, 1);
+    auto rng = std::mt19937{5};
+    auto const draws = Emrys::drawSamples(gamma, 3, rng);
+    EXPECT_TRUE(draws.row(0).array().isNaN().all());
+    EXPECT_TRUE(draws.row(1).array().isFinite().all());
+    EXPECT_TRUE(std::isnan(Emrys::drawSample(gamma, rng)(0)));
+
+    AssertOverride::failures = 0;
+    std::ignore = Emrys::Gamma<Position>::fromMeanAndStdDev(1.0, std::numeric_limits<double>::quiet_NaN());
+    std::ignore = Emrys::Gamma<Position>::exponential(0.0);
+    std::ignore = Emrys::Gamma<Position>::chiSquared(-2.0);
+    EXPECT_EQ(AssertOverride::failures, 3);
+}
+
+// A box whose bounds are not finite, whose upper bound is not above its lower one, or whose interval
+// on an angle is wider than its period fails, and the box is built; a persistent chain's
+// probability of staying outside [0, 1] fails, and the chain is built [checked-factories].
+TEST(AssertOverride, BoxAndPersistentChainOutsideTheirRangesFail)
+{
+    struct Heading : Emrys::RadiansPi<>
+    {};
+
+    using Vector1 = Eigen::Matrix<double, 1, 1>;
+    AssertOverride::failures = 0;
+    std::ignore = Emrys::Uniform<Position>::fromLowerAndUpper(Vector1{1.0}, Vector1{1.0});
+    std::ignore =
+        Emrys::Uniform<Position>::fromLowerAndUpper(Vector1{0.0}, Vector1{std::numeric_limits<double>::infinity()});
+    std::ignore = Emrys::Uniform<Heading>::fromLowerAndUpper(Vector1{-4.0}, Vector1{4.0});
+    EXPECT_EQ(AssertOverride::failures, 3);
+
+    AssertOverride::failures = 0;
+    std::ignore = Emrys::MarkovChain<Mode>::persistent(1.5);
+    std::ignore = Emrys::MarkovChain<Mode>::persistent(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_EQ(AssertOverride::failures, 2);
+}
+
 // Two factors over the same block fail the product's partition, though their dimensions add up to
 // the space's.
 TEST(AssertOverride, ProductOfOverlappingFactorsFails)

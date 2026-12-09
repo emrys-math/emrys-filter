@@ -1408,7 +1408,7 @@ everyHiddenSequence()
 TEST(Smoothing, HiddenMarkovSmootherMatchesEnumeration)
 {
     auto const hiddenChain = MarkovChain<Hidden>::create(hiddenTransitions).value();
-    auto const table = EmissionTable{Hidden{}, Seen{}, hiddenEmissions};
+    auto const table = EmissionTable<Hidden, Seen>::create(hiddenEmissions).value();
     auto filter = HiddenMarkovFilter{hiddenChain, CategoricalParams<Hidden>::fromWeights(Hidden{}, hiddenInitial)};
     auto history = CategoricalHistory<Hidden>{};
     for (std::size_t k = 0; k < 5; ++k)
@@ -1475,8 +1475,8 @@ TEST(Smoothing, HiddenMarkovSmootherMatchesEnumeration)
 TEST(Smoothing, HiddenMarkovSmootherWithIdentityEmissionsIsCertain)
 {
     using Space = Finite<4>;
-    auto const fourChain = MarkovChain<Space>::persistent(0.6).value();
-    auto const identity = EmissionTable{Space{}, Space{}, Eigen::Matrix4d::Identity()};
+    auto const fourChain = MarkovChain<Space>::persistent(0.6);
+    auto const identity = EmissionTable<Space, Space>::create(Eigen::Matrix4d::Identity()).value();
     auto filter = HiddenMarkovFilter{fourChain};
     auto history = CategoricalHistory<Space>{};
     auto const truth = std::array<Eigen::Index, 8>{0, 0, 2, 2, 2, 1, 3, 3};
@@ -1508,7 +1508,7 @@ TEST(Smoothing, HiddenMarkovSmootherWithIdentityEmissionsIsCertain)
 TEST(Smoothing, AValueNeverEnteredIsNeverOnThePath)
 {
     auto const closed = Eigen::Matrix3d{{0.7, 0.3, 0.0}, {0.4, 0.6, 0.0}, {0.5, 0.5, 0.0}};
-    auto const table = EmissionTable{Hidden{}, Seen{}, hiddenEmissions};
+    auto const table = EmissionTable<Hidden, Seen>::create(hiddenEmissions).value();
     auto filter = HiddenMarkovFilter{
         MarkovChain<Hidden>::create(closed).value(),
         CategoricalParams<Hidden>::fromWeights(Hidden{}, Eigen::Vector3d{0.5, 0.5, 0.0})
@@ -1545,7 +1545,7 @@ TEST(Smoothing, AValueNeverEnteredIsNeverOnThePath)
 TEST(Smoothing, HiddenMarkovFixedLagMatchesFixedIntervalOverTheWindow)
 {
     auto const hiddenChain = MarkovChain<Hidden>::create(hiddenTransitions).value();
-    auto const table = EmissionTable{Hidden{}, Seen{}, hiddenEmissions};
+    auto const table = EmissionTable<Hidden, Seen>::create(hiddenEmissions).value();
     auto filter = HiddenMarkovFilter{hiddenChain, CategoricalParams<Hidden>::fromWeights(Hidden{}, hiddenInitial)};
     auto full = CategoricalHistory<Hidden>{};
     auto window = CategoricalHistory<Hidden>{Lag{3}};
@@ -1919,7 +1919,7 @@ TEST(Smoothing, GaussianSmootherToleratesASemidefinitePropagation)
 TEST(Smoothing, HiddenMarkovWindowOfOneStepHoldsTheNewestStep)
 {
     auto const hiddenChain = MarkovChain<Hidden>::create(hiddenTransitions).value();
-    auto const table = EmissionTable{Hidden{}, Seen{}, hiddenEmissions};
+    auto const table = EmissionTable<Hidden, Seen>::create(hiddenEmissions).value();
     auto filter = HiddenMarkovFilter{hiddenChain, CategoricalParams<Hidden>::fromWeights(Hidden{}, hiddenInitial)};
     auto full = CategoricalHistory<Hidden>{};
     auto single = CategoricalHistory<Hidden>{Lag{1}};
@@ -2650,11 +2650,11 @@ TYPED_TEST(CategoricalHistoryAxes, MatchPlainEigenSmoothing)
     using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
     using Matrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
     auto const hidden = TypeParam::space();
-    auto const transitionChain = MarkovChain<Space, Scalar>::persistent(Scalar(0.7), hidden).value();
+    auto const transitionChain = MarkovChain<Space, Scalar>::persistent(Scalar(0.7), hidden);
     Eigen::Matrix<double, 4, 2> emissionValues;
     emissionValues << 0.9, 0.1, 0.4, 0.6, 0.15, 0.85, 0.5, 0.5;
     Matrix const emission = emissionValues.template cast<Scalar>();
-    auto const table = EmissionTable{hidden, Finite<2>{}, Matrix{emission}};
+    auto const table = EmissionTable<Space, Finite<2>, Scalar>::create(Matrix{emission}, hidden).value();
     Eigen::Array<double, 4, 1> initialValues;
     initialValues << 0.4, 0.3, 0.2, 0.1;
     Eigen::Array<Scalar, Eigen::Dynamic, 1> const initialWeights = initialValues.template cast<Scalar>();

@@ -365,7 +365,7 @@ struct Seen : Named<Dry, Umbrella> {};
 
 auto filter = HiddenMarkovFilter{MarkovChain<Weather>::create(transitions).value(),  // {{0.8, 0.2}, {0.4, 0.6}}
                                  CategoricalParams<Weather>::fromWeights(initial)};  // {0.5, 0.5}
-auto const table = EmissionTable{Weather{}, Seen{}, emissions};                      // {{0.9, 0.1}, {0.3, 0.7}}
+auto const table = EmissionTable<Weather, Seen>::create(emissions).value();  // {{0.9, 0.1}, {0.3, 0.7}}
 auto history = CategoricalHistory<Weather>{};
 static_cast<void>(filter.update(table.observe(seen[0])));                     // seen: 0 1 1 0 1
 for (std::size_t k = 1; k < seen.size(); ++k)

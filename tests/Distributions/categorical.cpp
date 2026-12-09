@@ -375,7 +375,7 @@ TEST(MarkovChain, NextIsARowOfTheMatrix)
 // propagate() applies one step and keeps the total weight, and memoryless(q) forgets the start.
 TEST(MarkovChain, PropagatesOneStep)
 {
-    MarkovChain const chain = MarkovChain<Maneuver>::persistent(0.9).value();
+    MarkovChain const chain = MarkovChain<Maneuver>::persistent(0.9);
     EXPECT_TRUE(chain.matrix().isApprox(Eigen::Matrix2d{{0.9, 0.1}, {0.1, 0.9}}));
     auto const p = CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.7, 0.3});
     CategoricalParams<Maneuver> const next = propagate(p, chain);
@@ -385,7 +385,7 @@ TEST(MarkovChain, PropagatesOneStep)
     auto const scaled = CategoricalParams{Maneuver{}, Eigen::Array2d{std::log(0.7) - 5000, std::log(0.3) - 5000}};
     EXPECT_TRUE((propagate(scaled, chain).logWeights() + 5000).isApprox(next.logWeights(), 1e-12));
 
-    MarkovChain<Cell> const three = MarkovChain<Cell>::persistent(0.6).value();
+    MarkovChain<Cell> const three = MarkovChain<Cell>::persistent(0.6);
     EXPECT_TRUE(three.matrix().isApprox(Eigen::Matrix3d{{0.6, 0.2, 0.2}, {0.2, 0.6, 0.2}, {0.2, 0.2, 0.6}}));
 
     // A memoryless chain forgets where it started.
@@ -491,7 +491,7 @@ TEST(MarkovChain, FromSojournTimes)
 
     // Even exits are persistent() with each value's own stay probability.
     MarkovChain const even = MarkovChain<Cell>::fromSojournTimes(Eigen::Vector3d{10, 10, 10}).value();
-    EXPECT_TRUE(even.matrix().isApprox(MarkovChain<Cell>::persistent(0.9).value().matrix(), 1e-15));
+    EXPECT_TRUE(even.matrix().isApprox(MarkovChain<Cell>::persistent(0.9).matrix(), 1e-15));
 
     // An infinite sojourn time is absorbing, and its row of exit weights may be zero.
     auto const oneWay = Eigen::Matrix2d{{0, 1}, {0, 0}};
@@ -525,17 +525,14 @@ TEST(MarkovChain, CreateNormalizesEachRow)
     EXPECT_EQ(fromFloat.transition(1, 1), 0.75);
 }
 
-// create(), persistent(), and fromSojournTimes() return the ChainError of values that fail to
-// define a chain: a negative weight, a weight or sojourn time that is NaN, an infinite weight, a
-// value with nowhere to go, finite weights whose row sum overflows, a probability of staying outside
-// [0, 1], and a sojourn time shorter than one step.
+// create() and fromSojournTimes() return the ChainError of values that fail to define a chain: a
+// negative weight, a weight or sojourn time that is NaN, an infinite weight, a value with nowhere to
+// go, finite weights whose row sum overflows, and a sojourn time shorter than one step. persistent()
+// asserts its probability instead (assert_override.cpp), and takes both ends of [0, 1].
 TEST(MarkovChain, FactoriesCheckTheirValues)
 {
-    EXPECT_EQ(MarkovChain<Maneuver>::persistent(1.5).error(), ChainError::NotAProbability);
-    EXPECT_EQ(MarkovChain<Maneuver>::persistent(-0.1).error(), ChainError::NotAProbability);
-    EXPECT_EQ(MarkovChain<Maneuver>::persistent(NAN).error(), ChainError::NotAProbability);
-    EXPECT_EQ(MarkovChain<Maneuver>::persistent(1.0).value().matrix(), MarkovChain<Maneuver>{}.matrix());
-    EXPECT_TRUE(MarkovChain<Maneuver>::persistent(0.0));
+    EXPECT_EQ(MarkovChain<Maneuver>::persistent(1.0).matrix(), MarkovChain<Maneuver>{}.matrix());
+    EXPECT_EQ(MarkovChain<Maneuver>::persistent(0.0).transition(0, 1), 1.0);
 
     EXPECT_EQ(MarkovChain<Maneuver>::create(Eigen::Matrix2d{{1.1, -0.1}, {0.5, 0.5}}).error(), ChainError::Negative);
     EXPECT_EQ(MarkovChain<Maneuver>::create(Eigen::Matrix2d{{NAN, 1}, {0.5, 0.5}}).error(), ChainError::NonFinite);
@@ -636,8 +633,8 @@ TEST(Categorical, RunTimeCardinality)
     EXPECT_TRUE(probabilitiesOf(cells).isApproxToConstant(1.0 / 3));
     auto const chain = MarkovChain<Grid>::independent(
         grid,
-        MarkovChain<Maneuver>::persistent(0.9).value(),
-        MarkovChain<Cells>::persistent(0.5, Cells{3}).value()
+        MarkovChain<Maneuver>::persistent(0.9),
+        MarkovChain<Cells>::persistent(0.5, Cells{3})
     );
     EXPECT_TRUE(probabilitiesOf(propagate(p, chain)).isApproxToConstant(1.0 / 6));
 }

@@ -3,16 +3,14 @@
 /** \file
  * Gamma: independent Gamma distributions on the coordinates, with the exponential and
  * chi-squared as special cases and a parameterization by mean and standard deviation, and its
- * draws; and GammaError, why parameters fail to define one. An immutable value, its own
- * parameters, built only by factories that check them (decisions.md [params-and-density], [checked-factories]). Read
- * StudentT.h next.
+ * draws. An immutable value, its own parameters, built only by named factories, whose positive
+ * shapes and scales are the caller's to give (decisions.md [params-and-density], [checked-factories],
+ * [named-values]). Read StudentT.h next.
  */
 
 #include <cmath>
 #include <concepts>
-#include <expected>
 #include <limits>
-#include <optional>
 #include <random>
 #include <array>
 #include <tuple>
@@ -22,7 +20,6 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
-#include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
@@ -33,15 +30,6 @@
 
 namespace Emrys
 {
-
-/** \ingroup Distributions
- * Reasons a shape and scale fail to define a Gamma.
- */
-enum class GammaError
-{
-    NotPositive,  ///< a shape or scale is zero or negative
-    NonFinite,    ///< a shape or scale is NaN or infinite
-};
 
 namespace internal
 {
@@ -83,6 +71,17 @@ holdsHalfLine()
     }
 }
 
+/** \returns whether \a shape and \a scale are positive and finite, which std::gamma_distribution
+ * takes as its preconditions: a Gamma built from others, without assertions, draws NaN rather than
+ * calling it (decisions.md [value-preconditions]).
+ */
+template <typename Scalar>
+[[nodiscard]] bool
+isGammaParameterValid(Scalar shape, Scalar scale)
+{
+    return isFinite(shape) && isFinite(scale) && shape > Scalar(0) && scale > Scalar(0);
+}
+
 }  // namespace internal
 
 /** \ingroup Distributions
@@ -99,7 +98,7 @@ holdsHalfLine()
  * given mean and spread.
  *
  * \code
- * auto const speed = Gamma<Speed>::create(4.0, 0.5);           // or a GammaError
+ * auto const speed = Gamma<Speed>::fromShapeAndScale(4.0, 0.5);
  * auto const rate = Gamma<Rate>::fromMeanAndStdDev(2.0, 0.5);  // shape 16, scale 0.125
  * \endcode
  *
@@ -107,9 +106,11 @@ holdsHalfLine()
  * does. The support is the distribution's own: the density is zero below zero, and no space
  * keeps a value from going there [no-bounded-coordinates].
  *
- * A Gamma is an immutable value that owns its parameters. Its factories check them, since a
- * shape or scale is often computed at run time, and return a GammaError if one is not positive
- * and finite; it has no public constructor [checked-factories].
+ * A Gamma is an immutable value that owns its parameters, built by a factory named for the
+ * values it takes, so that two numbers of one type are not given in each other's place
+ * [named-values]. Every shape and scale must be positive and finite, which the caller checks with
+ * one comparison each, so a factory asserts it rather than returning an error [checked-factories].
+ * Without assertions, an invalid one gives a NaN density and NaN draws.
  *
  * \tparam Space_   space of the coordinates (see \ref Spaces)
  * \tparam Scalar_  scalar type, \c double by default
@@ -149,102 +150,97 @@ public:
         "a gamma distribution needs every coordinate to contain [0, inf) without folding it"
     );
 
-    /** \returns the Gamma with shape \a shape and scale \a scale in \a space, or a GammaError if a
-     * shape or scale is not positive and finite. Each is a vector with one entry per coordinate, or
-     * a scalar shared by every coordinate. A space with one resizable block is resized to a vector
-     * parameter's size; with only scalars it keeps its own size.
+    /** \returns the Gamma with shape \a shape and scale \a scale in \a space, each positive and
+     * finite. Each is a vector with one entry per coordinate, or a scalar shared by every coordinate.
+     * A space with one resizable block is resized to a vector parameter's size; with only scalars it
+     * keeps its own size.
      */
     template <typename Shape, typename Scale>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
-    create(Space_ space, Shape const & shape, Scale const & scale)
+    [[nodiscard]] static Gamma
+    fromShapeAndScale(Space_ space, Shape const & shape, Scale const & scale)
     {
         Index const n = parameterSize(shape, scale, Emrys::valueDimension(space));
         internal::fitValueDimension(space, n);
         VectorType shapes = broadcast(shape, n);
         VectorType scales = broadcast(scale, n);
-        if (auto const error = check(shapes, scales))
-        {
-            return std::unexpected{*error};
-        }
+        EMRYS_FILTER_ASSERT(isValid(shapes) && isValid(scales) && "a shape or scale is not positive and finite");
         return Gamma{std::move(space), std::move(shapes), std::move(scales)};
     }
 
-    /** create() in the default space. */
+    /** fromShapeAndScale() in the default space. */
     template <typename Shape, typename Scale>
         requires internal::SizedByLength<Space_>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
-    create(Shape const & shape, Scale const & scale)
+    [[nodiscard]] static Gamma
+    fromShapeAndScale(Shape const & shape, Scale const & scale)
     {
-        return create(Space_{}, shape, scale);
+        return fromShapeAndScale(Space_{}, shape, scale);
     }
 
     /** \returns the exponential distribution with mean \a scale (rate \f$ 1 / \theta \f$) in
-     * \a space, or a GammaError if a scale is not positive and finite
+     * \a space, each scale positive and finite
      */
     template <typename Scale>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     exponential(Space_ space, Scale const & scale)
     {
-        return create(std::move(space), Scalar(1), scale);
+        return fromShapeAndScale(std::move(space), Scalar(1), scale);
     }
 
     /** exponential() in the default space. */
     template <typename Scale>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     exponential(Scale const & scale)
     {
         return exponential(Space_{}, scale);
     }
 
-    /** \returns \f$ \chi^2 \f$ with \a dof degrees of freedom in \a space: shape \f$ \nu / 2 \f$,
-     * scale 2; or a GammaError if a number of degrees of freedom is not positive and finite
+    /** \returns \f$ \chi^2 \f$ with \a dof degrees of freedom in \a space, each positive and
+     * finite: shape \f$ \nu / 2 \f$, scale 2
      */
     template <typename Dof>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     chiSquared(Space_ space, Dof const & dof)
     {
         Index const n = parameterSize(dof, Scalar(2), Emrys::valueDimension(space));
-        return create(std::move(space), VectorType{Scalar(0.5) * broadcast(dof, n)}, Scalar(2));
+        return fromShapeAndScale(std::move(space), VectorType{Scalar(0.5) * broadcast(dof, n)}, Scalar(2));
     }
 
     /** chiSquared() in the default space. */
     template <typename Dof>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     chiSquared(Dof const & dof)
     {
         return chiSquared(Space_{}, dof);
     }
 
     /** \returns the Gamma distribution with mean \a mean and standard deviation \a stdDev in
-     * \a space: shape \f$ (\mu / \sigma)^2 \f$ and scale \f$ \sigma^2 / \mu \f$. A mean or standard
-     * deviation that is not positive and finite gives a shape or scale that is not either, and so a
-     * GammaError.
+     * \a space, each positive and finite: shape \f$ (\mu / \sigma)^2 \f$ and scale
+     * \f$ \sigma^2 / \mu \f$.
      */
     template <typename Mean, typename StdDev>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     fromMeanAndStdDev(Space_ space, Mean const & mean, StdDev const & stdDev)
     {
         Index const n = parameterSize(mean, stdDev, Emrys::valueDimension(space));
         VectorType const mu = broadcast(mean, n);
         VectorType const sigma = broadcast(stdDev, n);
-        if (!allFinite(mu) || !allFinite(sigma))
+        bool const valid = isValid(mu) && isValid(sigma);
+        EMRYS_FILTER_ASSERT(valid && "a mean or standard deviation is not positive and finite");
+        VectorType shapes = (mu.array() / sigma.array()).square().matrix();
+        VectorType scales = (sigma.array().square() / mu.array()).matrix();
+        if (valid)
         {
-            return std::unexpected{GammaError::NonFinite};
+            // A shape or scale can still overflow, which fromShapeAndScale() reports.
+            return fromShapeAndScale(std::move(space), shapes, scales);
         }
-        if (!(mu.array() > Scalar(0)).all() || !(sigma.array() > Scalar(0)).all())
-        {
-            return std::unexpected{GammaError::NotPositive};
-        }
-        return create(
-            std::move(space),
-            VectorType{(mu.array() / sigma.array()).square().matrix()},
-            VectorType{(sigma.array().square() / mu.array()).matrix()}
-        );
+        // An invalid argument is reported once, and its coordinates draw NaN [value-preconditions].
+        internal::fitValueDimension(space, n);
+        return Gamma{std::move(space), std::move(shapes), std::move(scales)};
     }
 
     /** fromMeanAndStdDev() in the default space. */
     template <typename Mean, typename StdDev>
-    [[nodiscard]] static std::expected<Gamma, GammaError>
+    [[nodiscard]] static Gamma
     fromMeanAndStdDev(Mean const & mean, StdDev const & stdDev)
     {
         return fromMeanAndStdDev(Space_{}, mean, stdDev);
@@ -375,8 +371,8 @@ private:
     template <Space, RealScalar>
     friend class Gamma;
 
-    /** The Gamma with the checked shapes \a shape and scales \a scale in \a space, which has
-     * their size; only create() and the marginals call this.
+    /** The Gamma with the shapes \a shape and scales \a scale in \a space, which has their size;
+     * only the factories and the marginals call this.
      */
     Gamma(Space_ space, VectorType shape, VectorType scale)
         : m_space{std::move(space)}
@@ -389,19 +385,11 @@ private:
         }
     }
 
-    /** \returns the GammaError of \a shape and \a scale, or nothing if they are positive and finite */
-    [[nodiscard]] static std::optional<GammaError>
-    check(VectorType const & shape, VectorType const & scale)
+    /** \returns whether every entry of \a parameter is positive and finite */
+    [[nodiscard]] static bool
+    isValid(VectorType const & parameter)
     {
-        if (!allFinite(shape) || !allFinite(scale))
-        {
-            return GammaError::NonFinite;
-        }
-        if (!(shape.array() > Scalar(0)).all() || !(scale.array() > Scalar(0)).all())
-        {
-            return GammaError::NotPositive;
-        }
-        return std::nullopt;
+        return allFinite(parameter) && (parameter.array() > Scalar(0)).all();
     }
 
     /** \returns the shapes and scales of the coordinates \a target, which form \a space */
@@ -489,14 +477,19 @@ drawSamples(Gamma<Space, Scalar> const & gamma, Eigen::Index n, G & rng)
     }
     for (Eigen::Index i = 0; i < d; ++i)
     {
-        distributions[std::size_t(i)] = Distribution{gamma.shape()(i), gamma.scale()(i)};
+        if (internal::isGammaParameterValid(gamma.shape()(i), gamma.scale()(i)))
+        {
+            distributions[std::size_t(i)] = Distribution{gamma.shape()(i), gamma.scale()(i)};
+        }
     }
     auto samples = SampleSet<Space, Scalar>{d, n};
     for (Eigen::Index j = 0; j < n; ++j)
     {
         for (Eigen::Index i = 0; i < d; ++i)
         {
-            samples(i, j) = distributions[std::size_t(i)](rng);
+            samples(i, j) = internal::isGammaParameterValid(gamma.shape()(i), gamma.scale()(i))
+                              ? distributions[std::size_t(i)](rng)
+                              : std::numeric_limits<Scalar>::quiet_NaN();
         }
     }
     return samples;
@@ -517,7 +510,9 @@ drawSample(Gamma<Space, Scalar> const & gamma, G & rng)
     sample.resize(gamma.valueDimension());
     for (Eigen::Index i = 0; i < sample.size(); ++i)
     {
-        sample(i) = std::gamma_distribution<Scalar>{gamma.shape()(i), gamma.scale()(i)}(rng);
+        sample(i) = internal::isGammaParameterValid(gamma.shape()(i), gamma.scale()(i))
+                      ? std::gamma_distribution<Scalar>{gamma.shape()(i), gamma.scale()(i)}(rng)
+                      : std::numeric_limits<Scalar>::quiet_NaN();
     }
     return sample;
 }
@@ -554,33 +549,3 @@ drawSampleWithLogDensity(Gamma<Space, Scalar> const & gamma, G & rng)
 }
 
 }  // namespace Emrys
-
-#ifndef EMRYS_FILTER_NO_IO
-
-namespace Emrys
-{
-
-namespace internal
-{
-
-/** Describes a GammaError in words. */
-inline void
-describe(std::ostream & stream, GammaError error, Indent indent)
-{
-    stream << indent;
-    switch (error)
-    {
-        case GammaError::NotPositive:
-            stream << "a shape or scale is not positive";
-            break;
-        case GammaError::NonFinite:
-            stream << "a shape or scale is not finite";
-            break;
-    }
-}
-
-}  // namespace internal
-
-}  // namespace Emrys
-
-#endif  // EMRYS_FILTER_NO_IO

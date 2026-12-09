@@ -760,9 +760,9 @@ TEST(Divergences, MonteCarloEdges)
     auto rng = std::mt19937{71};
     Plane const params = first();
     auto const p = params.toDensity().value();
-    auto const narrow = Emrys::Uniform<Linear<2>>::create(Eigen::Vector2d{50.0, 50.0}, Eigen::Vector2d{51.0, 51.0});
-    ASSERT_TRUE(narrow);
-    auto const infinite = kullbackLeibler(MonteCarlo{10}, p, *narrow, rng);
+    auto const narrow =
+        Emrys::Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{50.0, 50.0}, Eigen::Vector2d{51.0, 51.0});
+    auto const infinite = kullbackLeibler(MonteCarlo{10}, p, narrow, rng);
     EXPECT_EQ(infinite.value, std::numeric_limits<double>::infinity());
 
     auto const same = hellinger(MonteCarlo{10}, p, p, rng);

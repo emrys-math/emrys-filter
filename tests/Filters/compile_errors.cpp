@@ -761,7 +761,7 @@ sqrtImmGates()
 
 #if defined(OBSERVE_OF_TEMPORARY_TABLE)  // deleted: Emission.h: observe(Eigen::Index observed) const &&
 [[maybe_unused]] auto const observation =
-    Emrys::EmissionTable<Maneuver, Sensor>{Maneuver{}, Sensor{}, Eigen::Matrix2d::Identity()}.observe(0);
+    Emrys::EmissionTable<Maneuver, Sensor>::create(Eigen::Matrix2d::Identity()).value().observe(0);
 #endif
 
 // The consider update's refusals [consider-states].

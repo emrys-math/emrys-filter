@@ -24,7 +24,6 @@
 using Emrys::Composite;
 using Emrys::Degrees360;
 using Emrys::Gamma;
-using Emrys::GammaError;
 using Emrys::Linear;
 using Emrys::MomentsError;
 using Emrys::RadiansPi;
@@ -33,7 +32,6 @@ using Emrys::StudentT;
 using Emrys::StudentTError;
 using Emrys::TagPath;
 using Emrys::Uniform;
-using Emrys::UniformError;
 
 namespace
 {
@@ -99,7 +97,7 @@ TEST(Uniform, DefaultIntervalComesFromTheSpace)
 // the box with matching sample moments.
 TEST(Uniform, ExplicitBoxInALinearSpace)
 {
-    auto const uniform = Uniform<Linear<2>>::create(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0}).value();
+    auto const uniform = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0});
     EXPECT_NEAR(uniform.logDensity(Eigen::Vector2d{0.5, 3.0}), -std::log(8.0), 1e-15);
     EXPECT_EQ(uniform.logDensity(Eigen::Vector2d{1.5, 3.0}), -inf);
     EXPECT_NEAR(uniform.density(Eigen::Vector2d{-1.0, 4.0}), 0.125, 1e-15);  // the box is closed
@@ -126,8 +124,11 @@ TEST(Uniform, ExplicitBoxInALinearSpace)
 TEST(Uniform, PeriodicIntervalCrossesTheSeam)
 {
     // [3, 3.5] on an angle wraps past π to 3.5 - 2π.
-    auto const arc =
-        Uniform<Heading>::create(Heading{}, Eigen::Matrix<double, 1, 1>{3.0}, Eigen::Matrix<double, 1, 1>{3.5}).value();
+    auto const arc = Uniform<Heading>::fromLowerAndUpper(
+        Heading{},
+        Eigen::Matrix<double, 1, 1>{3.0},
+        Eigen::Matrix<double, 1, 1>{3.5}
+    );
     EXPECT_TRUE(arc.contains(Eigen::Matrix<double, 1, 1>{3.1}));
     EXPECT_TRUE(arc.contains(Eigen::Matrix<double, 1, 1>{3.4 - 2 * pi}));
     EXPECT_FALSE(arc.contains(Eigen::Matrix<double, 1, 1>{0.0}));
@@ -152,61 +153,45 @@ TEST(Uniform, PeriodicIntervalCrossesTheSeam)
 TEST(Uniform, ResizableSpaceTakesTheBoxSize)
 {
     auto const uniform =
-        Uniform<Linear<Eigen::Dynamic>>::create(Eigen::Vector3d::Zero(), Eigen::Vector3d::Ones()).value();
+        Uniform<Linear<Eigen::Dynamic>>::fromLowerAndUpper(Eigen::Vector3d::Zero(), Eigen::Vector3d::Ones());
     EXPECT_EQ(uniform.valueDimension(), 3);
     EXPECT_EQ(uniform.space().valueDimension(), 3);
     EXPECT_NEAR(uniform.logDensity(Eigen::Vector3d::Constant(0.5)), 0.0, 1e-15);
 }
 
-// create() reports bounds that fail to define a box: an upper bound at or below its lower one,
-// a bound that is not finite, and an interval on an angle wider than its period.
-TEST(Uniform, CreateChecksTheBox)
+// fromLowerAndUpper() takes the bounds in the order of its name, and an interval on an angle as wide
+// as its period. The bounds it asserts are in assert_override.cpp.
+TEST(Uniform, FromLowerAndUpperTakesTheBoundsInOrder)
 {
-    auto const at = [](double lower, double upper) {
-        return Uniform<Linear<2>>::create(Eigen::Vector2d{0.0, lower}, Eigen::Vector2d{1.0, upper});
-    };
-    EXPECT_TRUE(at(0.0, 1.0));
-    EXPECT_EQ(at(1.0, 1.0).error(), UniformError::Empty);
-    EXPECT_EQ(at(2.0, 1.0).error(), UniformError::Empty);
-    EXPECT_EQ(at(0.0, inf).error(), UniformError::NonFinite);
-    EXPECT_EQ(at(NAN, 1.0).error(), UniformError::NonFinite);
-    auto const angle = [](double lower, double upper) {
-        return Uniform<Heading>::create(Eigen::Matrix<double, 1, 1>{lower}, Eigen::Matrix<double, 1, 1>{upper});
-    };
-    EXPECT_TRUE(angle(-pi, pi));
-    EXPECT_EQ(angle(-pi, pi + 0.1).error(), UniformError::WiderThanPeriod);
+    auto const box = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{0.0, 1.0}, Eigen::Vector2d{1.0, 4.0});
+    EXPECT_EQ(box.lower(), (Eigen::Vector2d{0.0, 1.0}));
+    EXPECT_NEAR(box.logVolume(), std::log(3.0), 1e-15);
+    auto const whole =
+        Uniform<Heading>::fromLowerAndUpper(Eigen::Matrix<double, 1, 1>{-pi}, Eigen::Matrix<double, 1, 1>{pi});
+    EXPECT_NEAR(whole.logVolume(), std::log(2.0 * pi), 1e-15);
 }
 
-// The factories report a shape or scale that is not positive and finite, and fromMeanAndStdDev()
-// a mean or standard deviation that is not, before dividing by it.
-TEST(Gamma, FactoriesCheckTheParams)
+// fromShapeAndScale() takes the shape and the scale in the order of its name. The values the
+// factories assert are in assert_override.cpp.
+TEST(Gamma, FromShapeAndScaleTakesTheValuesInOrder)
 {
-    EXPECT_TRUE(Gamma<Range>::create(2.0, 3.0));
-    EXPECT_EQ(Gamma<Range>::create(0.0, 3.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::create(2.0, -1.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::create(inf, 3.0).error(), GammaError::NonFinite);
-    EXPECT_EQ(Gamma<Range>::create(2.0, NAN).error(), GammaError::NonFinite);
-    EXPECT_EQ(Gamma<Linear<2>>::create(Eigen::Vector2d{1.0, 0.0}, 1.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::exponential(0.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::chiSquared(-2.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::fromMeanAndStdDev(0.0, 1.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::fromMeanAndStdDev(1.0, 0.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::fromMeanAndStdDev(-1.0, 1.0).error(), GammaError::NotPositive);
-    EXPECT_EQ(Gamma<Range>::fromMeanAndStdDev(inf, 1.0).error(), GammaError::NonFinite);
+    auto const gamma = Gamma<Range>::fromShapeAndScale(2.0, 3.0);
+    EXPECT_EQ(gamma.shape()(0), 2.0);
+    EXPECT_EQ(gamma.scale()(0), 3.0);
 }
 
 // The log-density matches the shape-scale gamma formula at a point, is minus infinity at and below
 // zero, and integrates numerically to one.
 TEST(Gamma, LogDensityMatchesTheFormula)
 {
-    auto const gamma = Gamma<Range>::create(2.0, 3.0).value();
+    auto const gamma = Gamma<Range>::fromShapeAndScale(2.0, 3.0);
     // x^(k-1) e^(-x/θ) / (Γ(k) θ^k) with k = 2, θ = 3.
     EXPECT_NEAR(gamma.logDensity(Eigen::Matrix<double, 1, 1>{1.5}), std::log(1.5) - 0.5 - std::log(9.0), 1e-14);
     EXPECT_EQ(gamma.logDensity(Eigen::Matrix<double, 1, 1>{-0.1}), -inf);
     EXPECT_EQ(gamma.logDensity(Eigen::Matrix<double, 1, 1>{0.0}), -inf);
 
     // It integrates to one.
-    auto const skewed = Gamma<Linear<1>>::create(2.5, 1.5).value();
+    auto const skewed = Gamma<Linear<1>>::fromShapeAndScale(2.5, 1.5);
     double integral = 0;
     double const h = 1e-3;
     for (int i = 0; i < 60'000; ++i)
@@ -223,7 +208,7 @@ TEST(Gamma, LogDensityMatchesTheFormula)
 // minus infinity; the sign of the power term's logarithm decides it coordinate by coordinate.
 TEST(Gamma, LogDensityAtTheOriginFollowsTheShape)
 {
-    auto const below = Gamma<Linear<2>>::create(0.5, Eigen::Vector2d{1.0, 2.0}).value();
+    auto const below = Gamma<Linear<2>>::fromShapeAndScale(0.5, Eigen::Vector2d{1.0, 2.0});
     EXPECT_EQ(below.shape(), Eigen::Vector2d(0.5, 0.5));
     EXPECT_EQ(below.scale(), Eigen::Vector2d(1.0, 2.0));
     EXPECT_EQ(below.logDensity(Eigen::Vector2d::Zero()), inf);
@@ -232,15 +217,15 @@ TEST(Gamma, LogDensityAtTheOriginFollowsTheShape)
     double const logNormalizer = std::lgamma(0.5) * 2.0 + 0.5 * std::log(2.0);
     EXPECT_NEAR(below.logDensity(Eigen::Vector2d{1.0, 1.0}), -1.0 / 1.0 - 1.0 / 2.0 - logNormalizer, 1e-14);
 
-    auto const unit = Gamma<Linear<2>>::create(1.0, Eigen::Vector2d{1.0, 2.0}).value();
+    auto const unit = Gamma<Linear<2>>::fromShapeAndScale(1.0, Eigen::Vector2d{1.0, 2.0});
     EXPECT_NEAR(unit.logDensity(Eigen::Vector2d::Zero()), -std::log(2.0), 1e-15);
 
-    auto const above = Gamma<Linear<2>>::create(2.0, Eigen::Vector2d{1.0, 2.0}).value();
+    auto const above = Gamma<Linear<2>>::fromShapeAndScale(2.0, Eigen::Vector2d{1.0, 2.0});
     EXPECT_EQ(above.logDensity(Eigen::Vector2d::Zero()), -inf);
     EXPECT_EQ(above.density(Eigen::Vector2d::Zero()), 0.0);
 
     // One coordinate at the origin with a shape below one and the other off it.
-    auto const mixed = Gamma<Linear<2>>::create(Eigen::Vector2d{0.5, 2.0}, 1.0).value();
+    auto const mixed = Gamma<Linear<2>>::fromShapeAndScale(Eigen::Vector2d{0.5, 2.0}, 1.0);
     EXPECT_EQ(mixed.logDensity(Eigen::Vector2d{0.0, 1.0}), inf);
     EXPECT_EQ(mixed.logDensity(Eigen::Vector2d{1.0, 0.0}), -inf);
 }
@@ -249,13 +234,13 @@ TEST(Gamma, LogDensityAtTheOriginFollowsTheShape)
 // and both distributions' moments.
 TEST(Gamma, ExponentialAndChiSquared)
 {
-    auto const exponential = Gamma<Range>::exponential(2.0).value();
+    auto const exponential = Gamma<Range>::exponential(2.0);
     EXPECT_NEAR(exponential.logDensity(Eigen::Matrix<double, 1, 1>{0.0}), -std::log(2.0), 1e-15);
     EXPECT_NEAR(exponential.logDensity(Eigen::Matrix<double, 1, 1>{3.0}), -std::log(2.0) - 1.5, 1e-15);
     EXPECT_NEAR(exponential.moments().mean()(0), 2.0, 1e-15);
     EXPECT_NEAR(exponential.moments().covarianceLower()(0, 0), 4.0, 1e-15);
 
-    auto const chiSquared = Gamma<Linear<1>>::chiSquared(4.0).value();
+    auto const chiSquared = Gamma<Linear<1>>::chiSquared(4.0);
     EXPECT_NEAR(chiSquared.moments().mean()(0), 4.0, 1e-15);
     EXPECT_NEAR(chiSquared.moments().covarianceLower()(0, 0), 8.0, 1e-15);
 }
@@ -265,8 +250,7 @@ TEST(Gamma, ExponentialAndChiSquared)
 // log-densities.
 TEST(Gamma, FromMeanAndStdDevPerCoordinate)
 {
-    auto const gamma =
-        Gamma<Linear<2>>::fromMeanAndStdDev(Eigen::Vector2d{100.0, 5.0}, Eigen::Vector2d{20.0, 5.0}).value();
+    auto const gamma = Gamma<Linear<2>>::fromMeanAndStdDev(Eigen::Vector2d{100.0, 5.0}, Eigen::Vector2d{20.0, 5.0});
     EXPECT_NEAR(gamma.shape()(0), 25.0, 1e-12);
     EXPECT_NEAR(gamma.shape()(1), 1.0, 1e-12);
     auto const moments = gamma.moments();
@@ -426,7 +410,7 @@ TEST(StudentT, WrapsInAPeriodicSpace)
 TEST(Uniform, MarginalsAndConditionalsKeepTheIntervals)
 {
     using Box = Composite<Heading, Speed>;
-    auto const box = Uniform<Box>::create(Box{}, Eigen::Vector2d{-pi, 2.0}, Eigen::Vector2d{pi, 5.0}).value();
+    auto const box = Uniform<Box>::fromLowerAndUpper(Box{}, Eigen::Vector2d{-pi, 2.0}, Eigen::Vector2d{pi, 5.0});
 
     auto const heading = box.marginal<Heading>();
     static_assert(std::is_same_v<decltype(heading), Uniform<Heading> const>);
@@ -457,7 +441,7 @@ TEST(Gamma, MarginalsAndConditionalsKeepTheParams)
     {};
 
     using Three = Composite<Pair, Last>;
-    auto const gamma = Gamma<Three>::create(Eigen::Vector3d{1.0, 2.0, 3.0}, Eigen::Vector3d{0.5, 1.0, 1.5}).value();
+    auto const gamma = Gamma<Three>::fromShapeAndScale(Eigen::Vector3d{1.0, 2.0, 3.0}, Eigen::Vector3d{0.5, 1.0, 1.5});
     auto const picked = gamma.marginal<Pair>();
     static_assert(std::is_same_v<decltype(picked), Gamma<Pair> const>);
     EXPECT_TRUE(picked.shape().isApprox(Eigen::Vector2d{1.0, 2.0}));
@@ -586,7 +570,7 @@ TEST(Densities, MarginalOfOneRepetitionIsInTheBlockSpace)
 
     Eigen::VectorXd const lower = Eigen::Vector2d{-pi, 2.0}.replicate(3, 1);
     Eigen::VectorXd const upper = Eigen::Vector2d{pi, 5.0}.replicate(3, 1);
-    auto const cells = Uniform<Cells>::create(Cells{Cell{}, 3}, lower, upper).value();
+    auto const cells = Uniform<Cells>::fromLowerAndUpper(Cells{Cell{}, 3}, lower, upper);
     EXPECT_EQ(cells.valueDimension(), 6);
     auto const cell = cells.marginal<Cells>(1);
     static_assert(std::is_same_v<decltype(cell), Uniform<Cell> const>);
@@ -604,7 +588,7 @@ TEST(Densities, MarginalOfOneRepetitionIsInTheBlockSpace)
         using Repeated::Repeated;
     };
 
-    auto const ranges = Gamma<Ranges>::create(Ranges{Range{}, 3}, Eigen::Vector3d{2.0, 3.0, 4.0}, 1.0).value();
+    auto const ranges = Gamma<Ranges>::fromShapeAndScale(Ranges{Range{}, 3}, Eigen::Vector3d{2.0, 3.0, 4.0}, 1.0);
     auto const second = ranges.marginal<Ranges>(1);
     static_assert(std::is_same_v<decltype(second), Gamma<Range> const>);
     EXPECT_EQ(second.shape()(0), 3.0);
@@ -637,14 +621,14 @@ TEST(Densities, StreamsOfSingleDrawsMatchEachDistribution)
 {
     auto rng = std::mt19937_64{43};
 
-    auto const box = Emrys::Uniform<Linear<2>>::create(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0}).value();
+    auto const box =
+        Emrys::Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0});
     Eigen::MatrixXd const inBox = EmrysTest::streamOfDraws(box, 40'000, rng);
     EXPECT_TRUE((inBox.row(0).array() >= -1.0).all() && (inBox.row(0).array() < 1.0).all());
     EXPECT_TRUE((inBox.row(1).array() >= 0.0).all() && (inBox.row(1).array() < 4.0).all());
     EmrysTest::expectSampleMoments(inBox, box.moments().mean(), box.moments().covarianceLower(), 0.05);
 
-    auto const gamma =
-        Gamma<Linear<2>>::fromMeanAndStdDev(Eigen::Vector2d{100.0, 5.0}, Eigen::Vector2d{20.0, 5.0}).value();
+    auto const gamma = Gamma<Linear<2>>::fromMeanAndStdDev(Eigen::Vector2d{100.0, 5.0}, Eigen::Vector2d{20.0, 5.0});
     Eigen::MatrixXd const positive = EmrysTest::streamOfDraws(gamma, 40'000, rng);
     EXPECT_TRUE((positive.array() >= 0).all());
     EmrysTest::expectSampleMoments(positive, gamma.moments().mean(), gamma.moments().covarianceLower(), 0.05);

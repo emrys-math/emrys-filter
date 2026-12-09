@@ -1026,7 +1026,7 @@ squareRootOtherScalar()
 
 #if defined(SWITCHING_FIXED_AND_NOT)  // static_assert: SwitchingModel.h: a switching model's process models are all
 [[maybe_unused]] auto const switching = Emrys::SwitchingModel{
-    Emrys::MarkovChain<Maneuver>::persistent(0.9).value(),
+    Emrys::MarkovChain<Maneuver>::persistent(0.9),
     Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeFixed()), Emrys::when<Turn>(makeModel()))
 };
 #endif
@@ -1034,7 +1034,7 @@ squareRootOtherScalar()
 #if defined(SWITCHING_PER_STEP_CHAIN)  // static_assert: SwitchingModel.h: a MarkovChain moves the mode one step
 // A MarkovChain moves the mode one step of the chain whatever the time step that moves the models.
 [[maybe_unused]] auto const switching = Emrys::SwitchingModel{
-    Emrys::MarkovChain<Maneuver>::persistent(0.9).value(),
+    Emrys::MarkovChain<Maneuver>::persistent(0.9),
     Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeModel()), Emrys::when<Turn>(makeModel()))
 };
 #endif

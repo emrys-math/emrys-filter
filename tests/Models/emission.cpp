@@ -29,6 +29,7 @@ using Emrys::ContinuousTimeMarkovChain;
 using Emrys::DensityEmission;
 using Emrys::EmissionModel;
 using Emrys::EmissionTable;
+using Emrys::EmissionTableError;
 using Emrys::ExponentialEmission;
 using Emrys::Finite;
 using Emrys::GaussianParams;
@@ -79,7 +80,7 @@ static_assert(!EmissionModel<Table, Weather>, "the table is not itself a measure
 static_assert(Emrys::EmissionBuffer<Weather, double>::RowsAtCompileTime == 2);
 static_assert(Emrys::EmissionBuffer<Finite<Eigen::Dynamic, 6>, double>::RowsAtCompileTime == Eigen::Dynamic);
 
-Table const umbrellaTable{Weather{}, Sighting{}, Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}};
+Table const umbrellaTable = Table::create(Eigen::Matrix2d{{0.9, 0.1}, {0.2, 0.8}}).value();
 
 // A user's umbrella sighting written against a fixed-size buffer, as the space's cardinality allows.
 struct FixedSighting
@@ -144,7 +145,7 @@ TEST(Emission, UserModelTakesEitherBuffer)
 // is a WeightError.
 TEST(Emission, ImpossibleMeasurementIsAnError)
 {
-    auto const certain = Table{Weather{}, Sighting{}, Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}};
+    auto const certain = Table::create(Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}).value();
     auto const updated = update(CategoricalParams<Weather>{}, certain.observe(Sighting::index<NoUmbrella>()));
     ASSERT_FALSE(updated);
     EXPECT_EQ(updated.error(), WeightError::ZeroSum);
@@ -190,6 +191,30 @@ TEST(Emission, PoissonEmissionMatchesTheClosedForm)
     EXPECT_EQ(logLikelihoods(2), -std::numeric_limits<double>::infinity());
     PoissonEmission<Finite<3>>{rates, 0, 2.0}.logLikelihoods(Finite<3>{}, logLikelihoods);
     EXPECT_EQ(logLikelihoods(2), 0.0);
+}
+
+// Over an interval of zero, as two equal timestamps give, no event is certain under every rate.
+TEST(Emission, PoissonEmissionOverNoTimeIsCertainOfNoEvent)
+{
+    auto const rates = Eigen::Array<double, 3, 1>{0.5, 4.0, 0.0};
+    auto logLikelihoods = Eigen::Array<double, 3, 1>{};
+    PoissonEmission<Finite<3>>{rates, 0, 0.0}.logLikelihoods(Finite<3>{}, logLikelihoods);
+    EXPECT_EQ(logLikelihoods.matrix(), Eigen::Vector3d::Zero());
+    PoissonEmission<Finite<3>>{rates, 2, 0.0}.logLikelihoods(Finite<3>{}, logLikelihoods);
+    EXPECT_TRUE((logLikelihoods == -std::numeric_limits<double>::infinity()).all());
+}
+
+// create() reports a matrix that is not an emission table: a negative probability, one that is not
+// finite, and a row that does not sum to one; and casts a table of float probabilities to the
+// table's scalar.
+TEST(Emission, CreateChecksTheTable)
+{
+    EXPECT_EQ(Table::create(Eigen::Matrix2d{{1.1, -0.1}, {0.5, 0.5}}).error(), EmissionTableError::Negative);
+    EXPECT_EQ(Table::create(Eigen::Matrix2d{{NAN, 1.0}, {0.5, 0.5}}).error(), EmissionTableError::NonFinite);
+    EXPECT_EQ(Table::create(Eigen::Matrix2d{{0.5, 0.6}, {0.5, 0.5}}).error(), EmissionTableError::NotOneInSum);
+    auto const table = Table::create(Eigen::Matrix2f{{0.25F, 0.75F}, {0.5F, 0.5F}});
+    ASSERT_TRUE(table);
+    EXPECT_EQ(table->matrix()(0, 1), 0.75);
 }
 
 // ExponentialEmission is log λ - λ τ.

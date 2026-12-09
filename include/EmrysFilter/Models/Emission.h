@@ -3,7 +3,8 @@
 /** \file
  * The measurement of a discrete state: the EmissionModel concept, which fills one log-likelihood
  * per value; update() of a CategoricalParams by one, returning its CategoricalUpdate; the emission
- * models EmissionTable, DensityEmission, PoissonEmission, and ExponentialEmission; and
+ * models EmissionTable, with EmissionTableError, why a matrix fails to be one, DensityEmission,
+ * PoissonEmission, and ExponentialEmission; and
  * ArrivalInterval, the exact observation of a Markov-modulated Poisson process over a
  * ContinuousTimeMarkovChain's interval, with its propagate() (decisions.md [emissions]). Read
  * Distributions/ContinuousTimeMarkovChain.h first, and Filters/HiddenMarkovFilter.h next.
@@ -18,6 +19,7 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Core/Time.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -107,6 +109,18 @@ update(CategoricalParams<Space, Scalar> const & prior, E const & emission)
 }
 
 /** \ingroup Models
+ * Reasons a matrix fails to be an emission table.
+ *
+ * \sa EmissionTable::create()
+ */
+enum class EmissionTableError
+{
+    Negative,     ///< a probability is negative
+    NonFinite,    ///< a probability is NaN or infinite
+    NotOneInSum,  ///< a row does not sum to one
+};
+
+/** \ingroup Models
  * \brief An emission table: the probability of each observed value given each value of the state.
  *
  * The emission matrix \f$ B \f$ of a hidden Markov model with a finite observation space
@@ -116,10 +130,15 @@ update(CategoricalParams<Space, Scalar> const & prior, E const & emission)
  * not an emission model: observe() names what was observed and borrows the table, so a filter
  * updated every step doesn't copy the matrix.
  *
+ * That each row sums to one takes the whole row to check, so create() checks the matrix and returns
+ * an EmissionTableError if it fails to be a table; the constructor is private
+ * (decisions.md [checked-factories]).
+ *
  * \code
- * auto const table =
- *     EmissionTable{Weather{}, Activity{}, Eigen::Matrix<double, 2, 3>{{0.1, 0.4, 0.5}, {0.6, 0.3, 0.1}}};
- * auto const evidence = update(prior, table.observe(Activity::index<Walk>()));
+ * auto const table = EmissionTable<Weather, Activity>::create(
+ *     Eigen::Matrix<double, 2, 3>{{0.1, 0.4, 0.5}, {0.6, 0.3, 0.1}}
+ * );  // or an EmissionTableError
+ * auto const evidence = update(prior, table->observe(Activity::index<Walk>()));
  * \endcode
  *
  * \tparam Space_             the discrete space of the state
@@ -186,24 +205,39 @@ public:
         Eigen::Index m_observed;        ///< the observed value's flat index
     };
 
-    /** The table over \a space and \a observations with emission matrix \a matrix: nonnegative,
-     * with each row summing to one.
+    /** \returns the table over \a space and \a observations with emission matrix \a matrix, a row
+     * per value of the state and a column per observed value, cast to the table's scalar; or an
+     * EmissionTableError if a probability is negative or not finite, or a row does not sum to one
+     * to within Eigen's dummy precision.
      */
     template <MatrixExpression Matrix>
-    EmissionTable(Space_ space, ObservationSpace_ observations, Matrix && matrix)
-        : m_space{std::move(space)}
-        , m_observations{std::move(observations)}
-        , m_matrix{internal::castScalar<Scalar>(std::forward<Matrix>(matrix))}
+    [[nodiscard]] static std::expected<EmissionTable, EmissionTableError>
+    create(Matrix && matrix, Space_ space = {}, ObservationSpace_ observations = {})
     {
+        auto table = EmissionTable{
+            std::move(space),
+            std::move(observations),
+            internal::castScalar<Scalar>(std::forward<Matrix>(matrix))
+        };
         EMRYS_FILTER_ASSERT(
-            m_matrix.rows() == m_space.cardinality() && m_matrix.cols() == m_observations.cardinality()
+            table.m_matrix.rows() == table.m_space.cardinality()
+            && table.m_matrix.cols() == table.m_observations.cardinality()
             && "the emission matrix has a row per value and a column per observed value"
         );
-        EMRYS_FILTER_ASSERT((m_matrix.array() >= Scalar(0)).all() && "emission probabilities must be nonnegative");
-        EMRYS_FILTER_ASSERT(
-            ((m_matrix.rowwise().sum().array() - Scalar(1)).abs() <= Eigen::NumTraits<Scalar>::dummy_precision()).all()
-            && "each row of the emission matrix must sum to one"
-        );
+        if (!allFinite(table.m_matrix))
+        {
+            return std::unexpected{EmissionTableError::NonFinite};
+        }
+        if (!(table.m_matrix.array() >= Scalar(0)).all())
+        {
+            return std::unexpected{EmissionTableError::Negative};
+        }
+        auto const sums = table.m_matrix.rowwise().sum().array();
+        if (!((sums - Scalar(1)).abs() <= Eigen::NumTraits<Scalar>::dummy_precision()).all())
+        {
+            return std::unexpected{EmissionTableError::NotOneInSum};
+        }
+        return table;
     }
 
     /** \returns the discrete space of the state */
@@ -242,17 +276,19 @@ public:
 
 private:
 
+    /** The table over \a space and \a observations with emission matrix \a matrix, unchecked; only
+     * create() calls this.
+     */
+    EmissionTable(Space_ space, ObservationSpace_ observations, MatrixType matrix)
+        : m_space{std::move(space)}
+        , m_observations{std::move(observations)}
+        , m_matrix{std::move(matrix)}
+    {}
+
     Space_ m_space;                    ///< the discrete space of the state
     ObservationSpace_ m_observations;  ///< the discrete space of the observation
     MatrixType m_matrix;               ///< the emission matrix \f$ B \f$
 };
-
-/// \cond DEDUCTION_GUIDES
-template <DiscreteSpace Space, DiscreteSpace ObservationSpace, MatrixExpression Matrix>
-EmissionTable(Space, ObservationSpace, Matrix &&)
-    -> EmissionTable<Space, ObservationSpace, typename std::remove_cvref_t<Matrix>::Scalar>;
-
-/// \endcond
 
 /** \ingroup Models
  * \brief The emission model of an observation drawn from a distribution chosen by the value: the
@@ -369,7 +405,7 @@ public:
 
     using Scalar = Scalar_;  ///< the scalar type of the rates
 
-    /** The emission of \a count events over an interval of \a dt, any TimeStep (see \ref Time),
+    /** The emission of \a count events over an interval of \a dt, zero or more, any TimeStep (see \ref Time),
      * with \a rates one per value. \a count is an integer, so a step and a count given in each
      * other's place do not compile, where a step converted to a count would have been truncated.
      */
@@ -381,7 +417,7 @@ public:
         , m_dt{internal::toScalarTime<Scalar_>(dt)}
     {
         EMRYS_FILTER_ASSERT(count >= 0 && "the count must be nonnegative");
-        EMRYS_FILTER_ASSERT(m_dt > 0 && "the interval must be positive");
+        EMRYS_FILTER_ASSERT(m_dt >= 0 && "the interval must not be negative");
     }
 
     /** \returns the number of events */
@@ -621,3 +657,36 @@ propagate(
 }
 
 }  // namespace Emrys
+
+#ifndef EMRYS_FILTER_NO_IO
+
+namespace Emrys
+{
+
+namespace internal
+{
+
+/** Describes an EmissionTableError in words. */
+inline void
+describe(std::ostream & stream, EmissionTableError error, Indent indent)
+{
+    stream << indent;
+    switch (error)
+    {
+        case EmissionTableError::Negative:
+            stream << "a probability is negative";
+            break;
+        case EmissionTableError::NonFinite:
+            stream << "a probability is not finite";
+            break;
+        case EmissionTableError::NotOneInSum:
+            stream << "a row does not sum to one";
+            break;
+    }
+}
+
+}  // namespace internal
+
+}  // namespace Emrys
+
+#endif  // EMRYS_FILTER_NO_IO

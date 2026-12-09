@@ -317,7 +317,7 @@ TEST(Allocation, GaussianAndCategoricalHistoriesAreAllocatorAware)
     expectHistoryIsAllocatorAware(gaussian);
 
     using Space = Emrys::Finite<3>;
-    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8).value()};
+    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8)};
     auto categorical = Emrys::CategoricalHistory<Space, double, Pmr>{Lag{2}, allocator};
     for (int k = 0; k < 3; ++k)
     {
@@ -680,8 +680,8 @@ TEST(Allocation, HiddenMarkovFilterAndSmootherStepWithoutAllocating)
 {
     using Space = Emrys::Finite<3>;
     auto const emissions = Eigen::Matrix<double, 3, 2>{{0.9, 0.1}, {0.4, 0.6}, {0.15, 0.85}};
-    auto const table = Emrys::EmissionTable{Space{}, Emrys::Finite<2>{}, emissions};
-    auto const chain = MarkovChain<Space>::persistent(0.8).value();
+    auto const table = Emrys::EmissionTable<Space, Emrys::Finite<2>>::create(emissions).value();
+    auto const chain = MarkovChain<Space>::persistent(0.8);
 
     auto discrete = Emrys::HiddenMarkovFilter{chain};
     expectStepsAllocateNothing([&](int k) {
@@ -742,8 +742,8 @@ TEST(Allocation, BoundedSpaceHistoriesAllocateNothingOnceFull)
     using Space = Emrys::Finite<Eigen::Dynamic, 6>;
     auto const space = Space{3};
     auto const emissions = Eigen::MatrixXd{{0.9, 0.1}, {0.4, 0.6}, {0.15, 0.85}};
-    auto const table = Emrys::EmissionTable{space, Emrys::Finite<2>{}, emissions};
-    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8, space).value()};
+    auto const table = Emrys::EmissionTable<Space, Emrys::Finite<2>>::create(emissions, space).value();
+    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8, space)};
     auto categorical = Emrys::CategoricalHistory<Space>{Lag{5}};
     auto const categoricalStep = [&](int k) {
         categorical.push(hidden.propagateJoint());
@@ -764,7 +764,7 @@ TEST(Allocation, MostProbableSequenceTakesItsValuesFromTheHistorysAllocator)
     using Space = Emrys::Finite<3>;
     auto resource = std::pmr::monotonic_buffer_resource{};
     auto const allocator = Pmr{&resource};
-    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8).value()};
+    auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8)};
     auto history = Emrys::CategoricalHistory<Space, double, Pmr>{allocator};
     for (int k = 0; k < 3; ++k)
     {

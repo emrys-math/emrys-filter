@@ -81,7 +81,7 @@ include(cmake/EmrysFilterSkills.cmake)
 
 # --- Install ----------------------------------------------------------------
 # The headers, and under share/EmrysFilter the CMake package and what the skills install from:
-# the script, the skills, usage.md and choosing.md, the bibliography, the examples, and the version
+# the script, the skills, usage.md, choosing.md, and patterns.md, the bibliography, the examples, and the version
 # in a file.
 if(EMRYS_FILTER_INSTALL)
   include(CMakePackageConfigHelpers)
@@ -116,7 +116,7 @@ if(EMRYS_FILTER_INSTALL)
     PATTERN CMakeLists.txt EXCLUDE
     PATTERN test_install.cmake EXCLUDE
   )
-  install(FILES docs/usage.md docs/choosing.md DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs)
+  install(FILES docs/usage.md docs/choosing.md docs/patterns.md DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs)
   install(FILES docs/reference/bibliography.md DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs/reference)
   file(GLOB EMRYS_FILTER_EXAMPLE_SOURCES examples/*.cpp)
   install(FILES ${EMRYS_FILTER_EXAMPLE_SOURCES} DESTINATION ${EMRYS_FILTER_DATA_DIR}/examples)

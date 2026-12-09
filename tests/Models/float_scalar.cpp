@@ -113,7 +113,7 @@ TEST(FloatScalar, AnEmissionTableOfFloatsTakesRowsThatSumToOneToFloatPrecision)
 {
     Eigen::Matrix2f probabilities;
     probabilities << 0.9f, 0.1f, 0.2f, 0.8f;
-    auto const table = EmissionTable<Weather, Sighting, float>{Weather{}, Sighting{}, probabilities};
+    auto const table = EmissionTable<Weather, Sighting, float>::create(probabilities).value();
     auto observation = table.observe(0);
     Eigen::Array2f logLikelihoods;
     observation.logLikelihoods(Weather{}, logLikelihoods);

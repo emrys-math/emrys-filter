@@ -69,7 +69,7 @@ mixtureOf(Grid const & grid)
 // weights summing to one, and share the covariance diag((c s)^2), here c = 0.6 and s = (0.5, 2).
 TEST(UniformMixture, ComponentsSitAtTheCellCenters)
 {
-    auto const uniform = Uniform<Linear<2>>::create(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0}).value();
+    auto const uniform = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0});
     auto const mixture = mixtureOf(uniformComponents(uniform, Eigen::Array2i{4, 2}));
     ASSERT_EQ(mixture.size(), 8);
     Eigen::Index k = 0;
@@ -87,7 +87,7 @@ TEST(UniformMixture, ComponentsSitAtTheCellCenters)
 // One count for every coordinate gives the same components as a count per coordinate.
 TEST(UniformMixture, OneCount)
 {
-    auto const uniform = Uniform<Linear<2>>::create(Eigen::Vector2d{0.0, 0.0}, Eigen::Vector2d{3.0, 6.0}).value();
+    auto const uniform = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{0.0, 0.0}, Eigen::Vector2d{3.0, 6.0});
     auto const each = uniformComponents(uniform, Eigen::Array2i{3, 3}, 0.5);
     auto const all = uniformComponents(uniform, 3, 0.5);
     ASSERT_EQ(all.size(), 9);
@@ -139,7 +139,7 @@ private:
 // allocating, and fills it again the same way.
 TEST(UniformMixture, ComponentsFillAMixtureMadeElsewhere)
 {
-    auto const uniform = Uniform<Linear<2>>::create(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0}).value();
+    auto const uniform = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0});
     auto const grid = uniformComponents(uniform, Eigen::Array2i{4, 2});
     static_assert(std::ranges::random_access_range<decltype(grid)>);
     static_assert(std::ranges::sized_range<decltype(grid)>);
@@ -163,7 +163,7 @@ TEST(UniformMixture, ComponentsFillAMixtureMadeElsewhere)
 // w^2 / 12, so the mixture's moments are the box's; the default width adds more variance.
 TEST(UniformMixture, NarrowWidthMatchesTheMoments)
 {
-    auto const uniform = Uniform<Linear<2>>::create(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0}).value();
+    auto const uniform = Uniform<Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{-1.0, 0.0}, Eigen::Vector2d{1.0, 4.0});
     auto const expected = uniform.moments();
 
     auto const matched = mixtureOf(uniformComponents(uniform, Eigen::Array2i{5, 3}, 1 / std::sqrt(12.0)));
@@ -184,7 +184,7 @@ TEST(UniformMixture, NarrowWidthMatchesTheMoments)
 // density there, since the components beyond the face are missing and the lattice is symmetric about it.
 TEST(UniformMixture, DensityRipplesAsPoissonSummationSays)
 {
-    auto const uniform = Uniform<Linear<1>>::create(Vector1{0.0}, Vector1{40.0}).value();
+    auto const uniform = Uniform<Linear<1>>::fromLowerAndUpper(Vector1{0.0}, Vector1{40.0});
     for (double const c : {0.6, 1 / std::sqrt(12.0)})
     {
         auto const mixture = mixtureOf(uniformComponents(uniform, 40, c));
@@ -225,7 +225,8 @@ TEST(UniformMixture, WholePeriodHasNoFace)
 TEST(UniformMixture, CompositeIsTheProductOfItsCoordinates)
 {
     using Space = Composite<Heading, Linear<1>>;
-    auto const uniform = Uniform<Space>::create(Space{}, Eigen::Vector2d{-pi, 0.0}, Eigen::Vector2d{pi, 20.0}).value();
+    auto const uniform =
+        Uniform<Space>::fromLowerAndUpper(Space{}, Eigen::Vector2d{-pi, 0.0}, Eigen::Vector2d{pi, 20.0});
     auto const mixture = mixtureOf(uniformComponents(uniform, Eigen::Array2i{12, 20}));
     auto const density = mixture.toDensity().value();
     for (Eigen::Vector2d const & x :
@@ -268,7 +269,7 @@ makePosition()
 // no covariance between blocks: the gridded rows are the mixture of the heading-by-speed box.
 TEST(UniformMixture, ProductGridsItsUniformsAndKeepsItsGaussians)
 {
-    auto const speed = Uniform<Speed>::create(Vector1{0.0}, Vector1{10.0}).value();
+    auto const speed = Uniform<Speed>::fromLowerAndUpper(Vector1{0.0}, Vector1{10.0});
     auto const prior =
         Emrys::Product{State{}, on<Position>(makePosition()), on<Heading>(Uniform<Heading>{}), on<Speed>(speed)};
     auto const components = uniformComponents(prior, Eigen::Array2i{12, 5});
@@ -278,7 +279,7 @@ TEST(UniformMixture, ProductGridsItsUniformsAndKeepsItsGaussians)
     ASSERT_EQ(mixture.size(), 60);
 
     using Box = Composite<Heading, Speed>;
-    auto const box = Uniform<Box>::create(Box{}, Eigen::Vector2d{-pi, 0.0}, Eigen::Vector2d{pi, 10.0}).value();
+    auto const box = Uniform<Box>::fromLowerAndUpper(Box{}, Eigen::Vector2d{-pi, 0.0}, Eigen::Vector2d{pi, 10.0});
     auto const grid = mixtureOf(uniformComponents(box, Eigen::Array2i{12, 5}));
     ASSERT_EQ(grid.size(), mixture.size());
     Eigen::Matrix4d expectedCov = Eigen::Matrix4d::Zero();
@@ -310,7 +311,7 @@ TEST(UniformMixture, ProductGridsItsUniformsAndKeepsItsGaussians)
 // count grids every coordinate of the Uniform factors.
 TEST(UniformMixture, ProductCountsFollowTheSpace)
 {
-    auto const speed = Uniform<Speed>::create(Vector1{0.0}, Vector1{10.0}).value();
+    auto const speed = Uniform<Speed>::fromLowerAndUpper(Vector1{0.0}, Vector1{10.0});
     auto const inOrder = mixtureOf(uniformComponents(
         Emrys::Product{State{}, on<Position>(makePosition()), on<Heading>(Uniform<Heading>{}), on<Speed>(speed)},
         Eigen::Array2i{6, 6}
@@ -334,7 +335,7 @@ TEST(UniformMixture, ProductWithOnEach)
 {
     using Map = Composite<Position, Landmarks>;
     auto const space = Map{Position{}, Landmarks{Landmark{}, 2}};
-    auto const box = Uniform<Position>::create(Eigen::Vector2d{0.0, 0.0}, Eigen::Vector2d{40.0, 20.0}).value();
+    auto const box = Uniform<Position>::fromLowerAndUpper(Eigen::Vector2d{0.0, 0.0}, Eigen::Vector2d{40.0, 20.0});
     auto const landmark = GaussianParams<Landmark>{Eigen::Vector2d{3.0, 1.0}, Eigen::Matrix2d{{2.0, 0.5}, {0.5, 1.0}}};
     auto const mixture = mixtureOf(uniformComponents(
         Emrys::Product{space, on<Position>(box), Emrys::onEach<Landmarks>(landmark)},

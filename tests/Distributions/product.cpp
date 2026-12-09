@@ -75,7 +75,7 @@ TEST(Product, LogDensityAddsTheFactors)
     auto const positionDensity = position.toDensity();
     ASSERT_TRUE(positionDensity.has_value());
     auto const heading = Uniform<Heading>{};
-    auto const speed = Gamma<Speed>::create(4.0, 0.5).value();
+    auto const speed = Gamma<Speed>::fromShapeAndScale(4.0, 0.5);
     auto const prior = Product{State{}, on<Position>(*positionDensity), on<Heading>(heading), on<Speed>(speed)};
     static_assert(std::is_same_v<
                   std::remove_const_t<decltype(prior)>,
@@ -105,7 +105,7 @@ TEST(Product, SamplesFillEachFactorsRows)
         State{},
         on<Position>(*positionDensity),
         on<Heading>(Uniform<Heading>{}),
-        on<Speed>(Gamma<Speed>::create(4.0, 0.5).value())
+        on<Speed>(Gamma<Speed>::fromShapeAndScale(4.0, 0.5))
     };
 
     auto rng = std::mt19937_64{17};
@@ -142,7 +142,7 @@ TEST(Product, MomentsAreBlockDiagonal)
         State{},
         on<Position>(*positionDensity),
         on<Heading>(Uniform<Heading>{}),
-        on<Speed>(Gamma<Speed>::create(4.0, 0.5).value())
+        on<Speed>(Gamma<Speed>::fromShapeAndScale(4.0, 0.5))
     };
     auto const moments = prior.moments();
     static_assert(std::is_same_v<std::remove_const_t<decltype(moments)>, Emrys::Moments<State>>);
@@ -183,8 +183,8 @@ TEST(Product, FactorsMayBeListedInAnyOrder)
 
     using Space = Composite<Lead, Box>;
     auto const box =
-        Emrys::Uniform<Emrys::Linear<2>>::create(Eigen::Vector2d{0.0, -1.0}, Eigen::Vector2d{4.0, 1.0}).value();
-    auto const exponential = Emrys::Gamma<Emrys::Linear<1>>::exponential(2.0).value();
+        Emrys::Uniform<Emrys::Linear<2>>::fromLowerAndUpper(Eigen::Vector2d{0.0, -1.0}, Eigen::Vector2d{4.0, 1.0});
+    auto const exponential = Emrys::Gamma<Emrys::Linear<1>>::exponential(2.0);
     auto const product = Product{Space{}, on<Box>(box), on<Lead>(exponential)};
 
     auto const x = Eigen::Vector3d{3.0, 2.0, 0.5};
@@ -250,7 +250,7 @@ TEST(Product, TakesEveryFormOfTheGaussian)
     auto const info = Emrys::toInfo(position);
     auto const rootInfo = Emrys::toSqrtInfo(position);
     ASSERT_TRUE(root && info && rootInfo);
-    auto const speed = Gamma<Speed>::create(4.0, 0.5).value();
+    auto const speed = Gamma<Speed>::fromShapeAndScale(4.0, 0.5);
     auto const expected = Product{State{}, on<Position>(position), on<Heading>(Uniform<Heading>{}), on<Speed>(speed)};
     auto const expectedMoments = expected.moments();
     auto const x = Eigen::Vector4d{11.0, -4.0, 2.0, 1.5};
@@ -284,7 +284,7 @@ TEST(ProductDeathTest, FactorsMustPartitionTheSpace)
     {};
 
     auto const line =
-        Uniform<Linear<1>>::create(Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}).value();
+        Uniform<Linear<1>>::fromLowerAndUpper(Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0});
     EXPECT_DEATH((Product{Composite<Left, Right>{}, on<Left>(line), on<Left>(line)}), "partition");
 }
 #endif
@@ -336,7 +336,7 @@ makePlace()
 double
 speedLogDensity(double speed)
 {
-    return Gamma<Speed>::create(4.0, 0.5).value().logDensity(Eigen::Matrix<double, 1, 1>{speed});
+    return Gamma<Speed>::fromShapeAndScale(4.0, 0.5).logDensity(Eigen::Matrix<double, 1, 1>{speed});
 }
 
 // A Gaussian place, a uniform heading, and a Gamma speed, with the Gaussian held by value.
@@ -347,7 +347,7 @@ makeVehiclePrior()
         Vehicle{},
         on<Place>(makePlace()),
         on<Heading>(Uniform<Heading>{}),
-        on<Speed>(Gamma<Speed>::create(4.0, 0.5).value())
+        on<Speed>(Gamma<Speed>::fromShapeAndScale(4.0, 0.5))
     };
 }
 
