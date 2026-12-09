@@ -62,6 +62,32 @@ auto const & chain = *made;
 
 Where a type built with braces has template arguments you write, its scalar is the last of them, `double` unless written, so a `float` filter writes it: `Emrys::GaussianParams<State, float>{mean, cov}` and `Emrys::RandomWalk<Velocity, float>{q}`.
 
+## The arguments of the types built with braces alone
+
+The types below are built with braces and no template arguments, which they deduce from the arguments. The reference documents each constructor, but not the deduction guides that let the braces leave the template arguments out, so this list gives the arguments each type accepts, in order. An argument in brackets may be left out. A method is a policy from `methods`, used for the propagations, and an upkeep a policy from `upkeep`, which the filter runs when you call `maintain()`; where both may be given, either may be given alone, and the filter tells them apart by their types. A chain is a `MarkovChain` or a `ContinuousTimeMarkovChain`, and a motion is one process model or a `byMode<Axis>()` of them.
+
+| Type | Arguments | What they are |
+|---|---|---|
+| `KalmanFilter`, `SqrtKalmanFilter`, `InfoFilter`, `SqrtInfoFilter` | `{model, prior, [method], [upkeep]}` | The prior is a `GaussianParams`, `SqrtGaussianParams`, `InfoGaussianParams`, or `SqrtInfoGaussianParams`, in the order of the filters |
+| `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote (usage.md, Writing a recursion), which holds the model and the method |
+| `GaussianMixtureFilter` | `{model, mixture, [method], [upkeep]}` | A `GaussianMixtureParams` |
+| `MixtureFilter` | `{model, mixture, [method], [upkeep]}`, `{chain, motion, mixture, [method], [upkeep]}`, `{recursion, mixture, [upkeep]}` | A `MixtureParams`; given a chain and a motion, a mixture of `HybridGaussian` components |
+| `ImmFilter` | `{chain, motion, prior, [method], [upkeep]}`, `{model, prior, [method], [upkeep]}`, `{recursion, prior, [upkeep]}` | A `HybridParams`; the model a `SwitchingModel` |
+| `AmmFilter` | `{motion, prior, [method], [upkeep]}` | A `HybridParams`; the mode never changes, so no chain is given |
+| `ParticleFilter` | `{model, particles, [upkeep]}` | A `ParticleSet` |
+| `RbParticleFilter` | `{model, particles, [method], [upkeep]}`, `{chain, motion, particles, [method], [upkeep]}` | A `ParticleGaussianParams`, as `drawParticleGaussian<Block>()` returns |
+| `RbPointMassFilter` | `{model, grid, conditional, [covariance], [upkeep]}`, `{model, grid, conditional, covariance, method, [upkeep]}`, and each with `chain, motion` in place of `model` | The grid `regularGrid()` returns; the conditional a `GaussianParams` over the rest of the state, or a `HybridParams` of them given a chain and a motion; the covariance `SharedCovariance{}` or `PerPointCovariance{}`, by default the second under a switching model and the first otherwise |
+| `PointMassFilter` | `{grid, [covariance], [upkeep]}` | As for `RbPointMassFilter`, over a grid of the whole state |
+| `HiddenMarkovFilter` | `{chain}`, `{chain, prior, [upkeep]}` | A `CategoricalParams`; without it the filter starts from the uniform distribution |
+| `FixedPointSmoother` | `{fixed}` | The `GaussianParams` a filter holds at the step to smooth |
+| `SwitchingModel` | `{chain, motion}` | The model an `ImmFilter` given a chain and a motion builds |
+| `FixedStepModel` | `{model, space, dt, [method]}` | A space sized at run time; over a fixed-size space, `fixedStep(model, dt)` and the filter binds it. The scalar is `double` |
+| `CategoricalParams` | `{space, logWeights}` | A discrete space, such as `Maneuver{}`, and a log-weight per value; `CategoricalParams<Maneuver>{}` is the uniform distribution |
+| `HybridParams` | `{modes, component, [allocator]}`, `{modes, components}` | A `CategoricalParams` over the modes, and one component for every mode or a `std::vector` of one per mode |
+| `GridGaussianParams` | `{grid, conditional, [covariance]}` | As for `RbPointMassFilter`; a `HybridParams` conditional takes `PerPointCovariance{}` alone |
+| `Product` | `{space, placed...}`, `{space, Factors{placed...}}` | Factors placed with `on<Block>()` or `onEach<Block>()`, which together cover the space |
+| `TimeConstant`, `StationaryVariance`, `NisThreshold` | `{value}` | A scalar, whose type the value's sets: `NisThreshold{9.21f}` is a `float` |
+
 ## Policies
 
 A policy chooses how an algorithm runs, and holds none of your problem's data. Each kind of policy has a lower-case namespace, every policy is made by a function in it, and each kind is given in one place.
