@@ -33,7 +33,7 @@ main()
     // The position integrates the velocity, which a white-noise acceleration of spectral density
     // 0.1 m^2/s^3 drives. The fixes arrive at a fixed rate, so the model is taken over that one step
     // and its transition and process noise are computed once, here. With irregular timestamps,
-    // keep the process model itself and pass each step's length to predict(dt) instead.
+    // keep the process model itself and pass each step's length to propagate(dt) instead.
     double const accelerationDensity = 0.1;
     auto const motion = Emrys::fixedStep(Emrys::ConstantVelocity<Position, Velocity>{accelerationDensity}, dt);
 
@@ -73,7 +73,7 @@ main()
             truth = Emrys::simulate<State>(truth, motion, rng);
             Emrys::ValueVector<Position> const z = Emrys::simulate<State>(truth, gps, rng);
 
-            filter.predict();
+            filter.propagate();
             auto const updated = filter.update(Emrys::observe(gps, z));
             if (!updated)
             {

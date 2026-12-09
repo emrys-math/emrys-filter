@@ -26,7 +26,7 @@ filterRun(Scenario const & scenario, Trajectory const & run)
 #endif
     for (std::size_t k = 0; k < run.gyro.size(); ++k)
     {
-        filter.predict(run.gyro[k]);
+        filter.propagate(run.gyro[k]);
         filter.update(run.gravity[k], run.magneticField[k]);
     }
 #if COMPILE_COST_EMRYS

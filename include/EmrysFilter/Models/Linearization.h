@@ -74,7 +74,7 @@ covarianceLowerOf(Input const & input)
 }
 
 /** \returns \a prior itself where it has a covariance, and otherwise a GaussianParams of its mean
- * and the covariance of its root: what predict() and update() give a step that reads the
+ * and the covariance of its root: what propagate() and update() give a step that reads the
  * covariance's blocks, whose result is a GaussianParams in either case
  */
 template <UncertainInput Prior>
@@ -279,11 +279,11 @@ public:
      */
     using FactorMatrix = std::conditional_t<IsRoot, RootMatrix, JacobianMatrix>;
 
-    /** The prediction in \a space with mean \a mean, normalized, and the parts of its linearization:
+    /** The propagation in \a space with mean \a mean, normalized, and the parts of its linearization:
      * \a factor, \f$ H \f$ or \f$ S \f$ as the form says, \a cross, \f$ \Sigma_{xy} \f$ or
      * \f$ \Psi \f$, and the symmetric \a explained, \a inputs, and \a unexplained, whose sum is the
      * output covariance. Each matrix passed as an rvalue of its stored type is moved. For the
-     * library's transforms, which every prediction comes from.
+     * library's transforms, which every propagation comes from.
      */
     template <
         MatrixExpression Mean,
@@ -523,7 +523,7 @@ inline constexpr bool acceptsByNis = !std::is_same_v<Accept, AcceptEvery>;
 }  // namespace internal
 
 /** \ingroup Transforms
- * \brief The innovation of an update: the residual \f$ r \f$ of the observation from the predicted
+ * \brief The innovation of an update: the residual \f$ r \f$ of the observation from the propagated
  * output, normalized in the output space, and its covariance \f$ S \f$, from which the update's
  * statistics follow (decisions.md [innovation-statistics]).
  *

@@ -256,7 +256,7 @@ TEST(MixtureFilter, HybridComponentsRunTheImmRecursion)
 }
 
 // With one hybrid component the mixture filter is the IMM filter over that hybrid: the same
-// predictions, the same updates with the fix's own noise and through the Sensor axis, and the
+// propagations, the same updates with the fix's own noise and through the Sensor axis, and the
 // same evidence, to rounding.
 TEST(MixtureFilter, OneHybridComponentIsTheImmFilter)
 {
@@ -266,8 +266,8 @@ TEST(MixtureFilter, OneHybridComponentIsTheImmFilter)
 
     for (auto const & z : fixes())
     {
-        mixture.predict(timeStep);
-        imm.predict(timeStep);
+        mixture.propagate(timeStep);
+        imm.propagate(timeStep);
         expectSameHybrid(mixture.state().begin()->component, imm.state(), 1e-12);
 
         auto const mixed = mixture.update(makeFix(z));
@@ -310,10 +310,10 @@ TEST(MixtureFilter, TwoHybridComponentsAreTwoImmsWeightedByTheirLikelihoods)
 
     for (auto const & z : fixes())
     {
-        mixture.predict(timeStep);
+        mixture.propagate(timeStep);
         for (auto & imm : imms)
         {
-            imm.predict(timeStep);
+            imm.propagate(timeStep);
         }
         auto const update = mixture.update(makeRobustFix(z));
         ASSERT_TRUE(update);
@@ -379,8 +379,8 @@ TEST(MixtureFilter, UpdatesEachHybridByTheMeasurementItsModesSelect)
 
     for (auto const & z : fixes())
     {
-        mixture.predict(timeStep);
-        refilled.predict(timeStep);
+        mixture.propagate(timeStep);
+        refilled.propagate(timeStep);
         auto const update = mixture.update(switchingFix(z));
         ASSERT_TRUE(update);
         EXPECT_TRUE(update->accepted);
@@ -389,7 +389,7 @@ TEST(MixtureFilter, UpdatesEachHybridByTheMeasurementItsModesSelect)
         double evidence = 0;
         for (std::size_t i = 0; i < imms.size(); ++i)
         {
-            imms[i].predict(timeStep);
+            imms[i].propagate(timeStep);
             auto const single = imms[i].update(switchingFix(z));
             ASSERT_TRUE(single);
             EXPECT_NEAR(update->components[i].logLikelihood(), single->logLikelihood(), 1e-12);
@@ -508,10 +508,10 @@ TEST(MixtureFilter, SqrtComponentsTrackTheCovarianceForm)
 
     for (auto const & z : fixes())
     {
-        expected.predict(timeStep);
-        ASSERT_TRUE(filter.predict(timeStep));
-        ASSERT_TRUE(single.predict(timeStep));
-        ASSERT_TRUE(alone.predict(timeStep));
+        expected.propagate(timeStep);
+        ASSERT_TRUE(filter.propagate(timeStep));
+        ASSERT_TRUE(single.propagate(timeStep));
+        ASSERT_TRUE(alone.propagate(timeStep));
         auto const updated = expected.update(makeFix(z));
         auto const sqrtUpdated = filter.update(makeFix(z));
         ASSERT_TRUE(updated);
@@ -566,8 +566,8 @@ TEST(MixtureFilter, SqrtHybridComponentsTrackTheCovarianceForm)
     auto sqrtUpdated = Update{};
     for (auto const & z : fixes())
     {
-        expected.predict(timeStep);
-        ASSERT_TRUE(filter.predict(timeStep));
+        expected.propagate(timeStep);
+        ASSERT_TRUE(filter.propagate(timeStep));
         auto const updated = expected.update(makeFix(z));
         ASSERT_TRUE(updated);
         ASSERT_TRUE(filter.update(makeFix(z), reductions::collapse(), sqrtUpdated));

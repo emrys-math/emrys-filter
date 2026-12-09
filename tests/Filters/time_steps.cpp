@@ -1,8 +1,8 @@
 // Time steps through the filters (roadmap step 17f; [time-steps], amending [fixed-step-models]): every filter's
-// predict() and predictJoint() take a std::chrono::duration, an integer clock, or a user's time type and give the run
-// in double seconds bitwise, since each converts once to the scalar; a float filter predicts in float from float
-// blocks; a FixedStepModel takes its step as any of them; and predict(Steps{n}) on a fixed-step filter is n calls of
-// predict(), bitwise. Headers under test: Core/Time.h, Models/ProcessModel.h, Models/Emission.h,
+// propagate() and propagateJoint() take a std::chrono::duration, an integer clock, or a user's time type and give the
+// run in double seconds bitwise, since each converts once to the scalar; a float filter propagates in float from float
+// blocks; a FixedStepModel takes its step as any of them; and propagate(Steps{n}) on a fixed-step filter is n calls of
+// propagate(), bitwise. Headers under test: Core/Time.h, Models/ProcessModel.h, Models/Emission.h,
 // Distributions/ContinuousTimeMarkovChain.h, and Filters/KalmanFilter.h, MixtureFilter.h, ImmFilter.h,
 // ParticleFilter.h, RbParticleFilter.h, RbPointMassFilter.h, and HiddenMarkovFilter.h.
 
@@ -105,9 +105,9 @@ makeFix(Eigen::Matrix<Scalar, 2, 1> const & z)
     return observe(Emrys::methods::linearized(), fix, z);
 }
 
-// Whether \a Filter's predict() takes a step of type \a Time.
+// Whether \a Filter's propagate() takes a step of type \a Time.
 template <typename Filter, typename Time>
-concept PredictsOver = requires(Filter & filter, Time const & dt) { filter.predict(dt); };
+concept PropagatesOver = requires(Filter & filter, Time const & dt) { filter.propagate(dt); };
 
 // Expects \a a and \a b to be the same, coefficient for coefficient.
 template <typename A, typename B>
@@ -130,25 +130,25 @@ expectSameGaussian(G const & a, G const & b)
 
 }  // namespace
 
-// Ten predictions and updates in double seconds, in milliseconds, and in ticks of a 90 kHz clock
+// Ten propagations and updates in double seconds, in milliseconds, and in ticks of a 90 kHz clock
 // give the same Kalman filter, bitwise, since 100 / 1000 and 9000 / 90000 are the correctly rounded
-// 0.1. predictJoint() takes a duration as predict() does, and an integer is no step.
+// 0.1. propagateJoint() takes a duration as propagate() does, and an integer is no step.
 TEST(TimeSteps, KalmanFilterTakesDurationsAndIntegerClocks)
 {
     using Filter = decltype(KalmanFilter{makeModel(), makeInitial()});
-    static_assert(PredictsOver<Filter, double> && PredictsOver<Filter, float>);
-    static_assert(PredictsOver<Filter, std::chrono::milliseconds> && PredictsOver<Filter, MpegTicks>);
-    static_assert(!PredictsOver<Filter, int> && !PredictsOver<Filter, std::int64_t>);
-    static_assert(!PredictsOver<Filter, Steps>);
+    static_assert(PropagatesOver<Filter, double> && PropagatesOver<Filter, float>);
+    static_assert(PropagatesOver<Filter, std::chrono::milliseconds> && PropagatesOver<Filter, MpegTicks>);
+    static_assert(!PropagatesOver<Filter, int> && !PropagatesOver<Filter, std::int64_t>);
+    static_assert(!PropagatesOver<Filter, Steps>);
 
     auto seconds = KalmanFilter{makeModel(), makeInitial()};
     auto milliseconds = KalmanFilter{makeModel(), makeInitial()};
     auto ticks = KalmanFilter{makeModel(), makeInitial()};
     for (int k = 1; k <= 10; ++k)
     {
-        seconds.predict(timeStep);
-        milliseconds.predict(timeStepInMilliseconds);
-        ticks.predict(timeStepInTicks);
+        seconds.propagate(timeStep);
+        milliseconds.propagate(timeStepInMilliseconds);
+        ticks.propagate(timeStepInTicks);
         auto const fix = makeFix(Eigen::Vector2d{0.1 * k, 0.05 * k});
         ASSERT_TRUE(seconds.update(fix));
         ASSERT_TRUE(milliseconds.update(fix));
@@ -157,16 +157,16 @@ TEST(TimeSteps, KalmanFilterTakesDurationsAndIntegerClocks)
     expectSameGaussian(milliseconds.state(), seconds.state());
     expectSameGaussian(ticks.state(), seconds.state());
 
-    auto const joint = seconds.predictJoint(timeStep);
-    auto const jointInMilliseconds = milliseconds.predictJoint(timeStepInMilliseconds);
-    expectSameGaussian(jointInMilliseconds.predicted, joint.predicted);
+    auto const joint = seconds.propagateJoint(timeStep);
+    auto const jointInMilliseconds = milliseconds.propagateJoint(timeStepInMilliseconds);
+    expectSameGaussian(jointInMilliseconds.propagated, joint.propagated);
     expectSame(jointInMilliseconds.cross, joint.cross);
 }
 
-// A float filter over a float model predicts in float: a duration gives the float step's result
+// A float filter over a float model propagates in float: a duration gives the float step's result
 // bitwise, the process noise is the float arithmetic of the model's closed form, dt^3 times 1/3
 // and so on, and ten steps stay within float rounding (1e-5 relative) of the double filter.
-TEST(TimeSteps, AFloatFilterPredictsInFloat)
+TEST(TimeSteps, AFloatFilterPropagatesInFloat)
 {
     using Matrix4f = Eigen::Matrix<float, 4, 4>;
     auto const model = makeModel<float>();
@@ -177,9 +177,9 @@ TEST(TimeSteps, AFloatFilterPredictsInFloat)
     static_assert(std::is_same_v<decltype(single)::Scalar, float>);
     for (int k = 1; k <= 10; ++k)
     {
-        single.predict(0.1f);
-        singleInMilliseconds.predict(timeStepInMilliseconds);
-        reference.predict(timeStep);
+        single.propagate(0.1f);
+        singleInMilliseconds.propagate(timeStepInMilliseconds);
+        reference.propagate(timeStep);
         ASSERT_TRUE(single.update(makeFix<float>(Eigen::Vector2f{0.1f * float(k), 0.05f * float(k)})));
         ASSERT_TRUE(singleInMilliseconds.update(makeFix<float>(Eigen::Vector2f{0.1f * float(k), 0.05f * float(k)})));
         ASSERT_TRUE(reference.update(makeFix(Eigen::Vector2d{0.1 * k, 0.05 * k})));
@@ -206,7 +206,7 @@ TEST(TimeSteps, AFloatFilterPredictsInFloat)
 }
 
 // A fixed-step model takes its step as any time type and caches the same noise and transition; a
-// float model converts it to float. predict(Steps{n}) on a Kalman filter is n calls of predict(),
+// float model converts it to float. propagate(Steps{n}) on a Kalman filter is n calls of propagate(),
 // bitwise, Steps{0} changes nothing, and a form of the Gaussian returns success.
 TEST(TimeSteps, FixedStepModelsTakeAnyTimeAndAdvanceByACount)
 {
@@ -230,20 +230,20 @@ TEST(TimeSteps, FixedStepModelsTakeAnyTimeAndAdvanceByACount)
     auto counted = KalmanFilter{model, makeInitial()};
     for (int k = 0; k < 7; ++k)
     {
-        stepped.predict();
+        stepped.propagate();
     }
-    counted.predict(Steps{7});
+    counted.propagate(Steps{7});
     expectSameGaussian(counted.state(), stepped.state());
-    counted.predict(Steps{0});
+    counted.propagate(Steps{0});
     expectSameGaussian(counted.state(), stepped.state());
 
     auto root = Emrys::SqrtKalmanFilter{model, Emrys::toSqrt(makeInitial()).value()};
-    EXPECT_TRUE(root.predict(Steps{3}));
+    EXPECT_TRUE(root.propagate(Steps{3}));
 }
 
 // A particle filter drawing from the same seed moves its particles the same, bitwise, over a step
-// in seconds and in milliseconds; with a fixed-step model, predict(rng, Steps{3}) draws as three
-// calls of predict(rng) do.
+// in seconds and in milliseconds; with a fixed-step model, propagate(rng, Steps{3}) draws as three
+// calls of propagate(rng) do.
 TEST(TimeSteps, ParticleFilterTakesDurationsAndAdvancesByACount)
 {
     auto rng = std::mt19937_64{11};
@@ -255,22 +255,22 @@ TEST(TimeSteps, ParticleFilterTakesDurationsAndAdvancesByACount)
     auto milliseconds = Emrys::ParticleFilter{makeModel(), particles};
     auto first = std::mt19937_64{13};
     auto second = std::mt19937_64{13};
-    seconds.predict(first, timeStep);
-    milliseconds.predict(second, timeStepInMilliseconds);
+    seconds.propagate(first, timeStep);
+    milliseconds.propagate(second, timeStepInMilliseconds);
     expectSame(milliseconds.state().states(), seconds.state().states());
 
     auto stepped = Emrys::ParticleFilter{FixedStepModel{makeModel(), State{}, timeStep}, particles};
     auto counted = Emrys::ParticleFilter{stepped};
     for (int k = 0; k < 3; ++k)
     {
-        stepped.predict(first);
+        stepped.propagate(first);
     }
-    counted.predict(second, Steps{3});
+    counted.propagate(second, Steps{3});
     expectSame(counted.state().states(), stepped.state().states());
 }
 
-// A Gaussian mixture filter predicts each component the same over a step in seconds and in
-// milliseconds, through predict() and predictJoint(), and advances by a count with a fixed-step
+// A Gaussian mixture filter propagates each component the same over a step in seconds and in
+// milliseconds, through propagate() and propagateJoint(), and advances by a count with a fixed-step
 // model as that many calls do.
 TEST(TimeSteps, GaussianMixtureFilterTakesDurationsAndAdvancesByACount)
 {
@@ -279,10 +279,10 @@ TEST(TimeSteps, GaussianMixtureFilterTakesDurationsAndAdvancesByACount)
     prior.add(std::log(0.3), Eigen::Vector4d{2, -1, 0, 1}, makeInitial().covarianceLower() * 2.0);
     auto seconds = Emrys::GaussianMixtureFilter{makeModel(), prior};
     auto milliseconds = Emrys::GaussianMixtureFilter{makeModel(), prior};
-    seconds.predict(timeStep);
-    milliseconds.predict(timeStepInTicks);
-    auto const joint = seconds.predictJoint(timeStep);
-    auto const jointInMilliseconds = milliseconds.predictJoint(timeStepInMilliseconds);
+    seconds.propagate(timeStep);
+    milliseconds.propagate(timeStepInTicks);
+    auto const joint = seconds.propagateJoint(timeStep);
+    auto const jointInMilliseconds = milliseconds.propagateJoint(timeStepInMilliseconds);
     ASSERT_EQ(jointInMilliseconds.joints.size(), joint.joints.size());
     for (Index k = 0; k < seconds.state().size(); ++k)
     {
@@ -294,16 +294,16 @@ TEST(TimeSteps, GaussianMixtureFilterTakesDurationsAndAdvancesByACount)
     auto counted = stepped;
     for (int k = 0; k < 4; ++k)
     {
-        stepped.predict();
+        stepped.propagate();
     }
-    counted.predict(Steps{4});
+    counted.propagate(Steps{4});
     for (Index k = 0; k < stepped.state().size(); ++k)
     {
         expectSameGaussian(counted.state()[k].component, stepped.state()[k].component);
     }
 }
 
-// An IMM over two modes predicts the same over a step in seconds and in milliseconds, its modes
+// An IMM over two modes propagates the same over a step in seconds and in milliseconds, its modes
 // moved by the chain over the step, e^{Q dt}, which a duration gives as its seconds do; and with
 // fixed-step models, whose chain is the continuous one taken once over their step, it advances by a
 // count as that many calls do, the chain stepping each time.
@@ -330,13 +330,13 @@ TEST(TimeSteps, ImmFilterTakesDurationsAndAdvancesByACount)
     expectSame(switching.transition(timeStepInMilliseconds).matrix(), switching.transition(timeStep).matrix());
     auto seconds = Emrys::ImmFilter{chain, motion, initial};
     auto milliseconds = Emrys::ImmFilter{chain, motion, initial};
-    seconds.predict(timeStep);
-    milliseconds.predict(timeStepInMilliseconds);
+    seconds.propagate(timeStep);
+    milliseconds.propagate(timeStepInMilliseconds);
     expectSame(
         milliseconds.state().modes().toDensity().value().probabilities(),
         seconds.state().modes().toDensity().value().probabilities()
     );
-    auto const moved = Emrys::predict(initial.modes(), switching.transition(timeStepInMilliseconds));
+    auto const moved = Emrys::propagate(initial.modes(), switching.transition(timeStepInMilliseconds));
     EXPECT_TRUE(milliseconds.state().modes().toDensity().value().probabilities().isApprox(
         moved.toDensity().value().probabilities(),
         1e-12
@@ -358,9 +358,9 @@ TEST(TimeSteps, ImmFilterTakesDurationsAndAdvancesByACount)
     auto counted = stepped;
     for (int k = 0; k < 5; ++k)
     {
-        stepped.predict();
+        stepped.propagate();
     }
-    counted.predict(Steps{5});
+    counted.propagate(Steps{5});
     expectSame(
         counted.state().modes().toDensity().value().probabilities(),
         stepped.state().modes().toDensity().value().probabilities()
@@ -371,7 +371,7 @@ TEST(TimeSteps, ImmFilterTakesDurationsAndAdvancesByACount)
     }
 }
 
-// The Rao-Blackwellized particle filter and point-mass filter predict the same over a step in
+// The Rao-Blackwellized particle filter and point-mass filter propagate the same over a step in
 // seconds and in milliseconds, and advance by a count with a fixed-step model as that many calls
 // do.
 TEST(TimeSteps, RbFiltersTakeDurationsAndAdvanceByACount)
@@ -382,16 +382,16 @@ TEST(TimeSteps, RbFiltersTakeDurationsAndAdvanceByACount)
     auto milliseconds = Emrys::RbParticleFilter{makeModel(), particles};
     auto first = std::mt19937_64{19};
     auto second = std::mt19937_64{19};
-    seconds.predict(first, timeStep);
-    milliseconds.predict(second, timeStepInMilliseconds);
+    seconds.propagate(first, timeStep);
+    milliseconds.propagate(second, timeStepInMilliseconds);
     expectSame(milliseconds.state().particles().states(), seconds.state().particles().states());
     expectSameGaussian(milliseconds.state().conditional(7), seconds.state().conditional(7));
 
     auto stepped = Emrys::RbParticleFilter{FixedStepModel{makeModel(), State{}, timeStep}, particles};
     auto counted = stepped;
-    stepped.predict(first);
-    stepped.predict(first);
-    counted.predict(second, Steps{2});
+    stepped.propagate(first);
+    stepped.propagate(first);
+    counted.propagate(second, Steps{2});
     expectSame(counted.state().particles().states(), stepped.state().particles().states());
     expectSameGaussian(counted.state().conditional(7), stepped.state().conditional(7));
 
@@ -404,20 +404,20 @@ TEST(TimeSteps, RbFiltersTakeDurationsAndAdvanceByACount)
         Emrys::regularGrid<Grid, Position>(Eigen::Vector2d{-1.75, -1.75}, Eigen::Vector2d{0.5, 0.5}, {8, 8});
     auto cells = Emrys::RbPointMassFilter{restModel, grid, rest};
     auto cellsInMilliseconds = Emrys::RbPointMassFilter{restModel, grid, rest};
-    cells.predict(timeStep);
-    cellsInMilliseconds.predict(timeStepInMilliseconds);
+    cells.propagate(timeStep);
+    cellsInMilliseconds.propagate(timeStepInMilliseconds);
     expectSameGaussian(cellsInMilliseconds.state().conditional(5), cells.state().conditional(5));
 
     auto steppedCells = Emrys::RbPointMassFilter{FixedStepModel{restModel, grid.restSpace(), timeStep}, grid, rest};
     auto countedCells = steppedCells;
-    steppedCells.predict();
-    steppedCells.predict();
-    steppedCells.predict();
-    countedCells.predict(Steps{3});
+    steppedCells.propagate();
+    steppedCells.propagate();
+    steppedCells.propagate();
+    countedCells.propagate(Steps{3});
     expectSameGaussian(countedCells.state().conditional(5), steppedCells.state().conditional(5));
 }
 
-// A continuous-time chain's transition, a hidden Markov filter's predict() and predictJoint(), a
+// A continuous-time chain's transition, a hidden Markov filter's propagate() and propagateJoint(), a
 // Markov-modulated Poisson interval, and the Poisson and exponential emissions take a duration as
 // they take seconds, bitwise.
 TEST(TimeSteps, ContinuousTimeChainsAndEmissionsTakeDurations)
@@ -437,16 +437,16 @@ TEST(TimeSteps, ContinuousTimeChainsAndEmissionsTakeDurations)
     auto const initial = CategoricalParams<Regime>::fromWeights(Regime{}, Eigen::Vector2d{0.7, 0.3});
     auto seconds = Emrys::HiddenMarkovFilter{chain, initial};
     auto milliseconds = Emrys::HiddenMarkovFilter{chain, initial};
-    seconds.predict(0.25);
-    milliseconds.predict(250ms);
+    seconds.propagate(0.25);
+    milliseconds.propagate(250ms);
     expectSame(
         milliseconds.state().toDensity().value().probabilities(),
         seconds.state().toDensity().value().probabilities()
     );
 
     auto const rates = Eigen::Array2d{0.5, 6.0};
-    auto const interval = seconds.predict(0.37, Emrys::ArrivalInterval<Regime>{rates});
-    auto const intervalInMilliseconds = milliseconds.predict(370ms, Emrys::ArrivalInterval<Regime>{rates});
+    auto const interval = seconds.propagate(0.37, Emrys::ArrivalInterval<Regime>{rates});
+    auto const intervalInMilliseconds = milliseconds.propagate(370ms, Emrys::ArrivalInterval<Regime>{rates});
     ASSERT_TRUE(interval && intervalInMilliseconds);
     EXPECT_EQ(*intervalInMilliseconds, *interval);
     expectSame(
@@ -454,9 +454,9 @@ TEST(TimeSteps, ContinuousTimeChainsAndEmissionsTakeDurations)
         seconds.state().toDensity().value().probabilities()
     );
 
-    auto const joint = seconds.predictJoint(0.25);
-    auto const jointInMilliseconds = milliseconds.predictJoint(250ms);
-    expectSame(jointInMilliseconds.predicted.logWeights().exp(), joint.predicted.logWeights().exp());
+    auto const joint = seconds.propagateJoint(0.25);
+    auto const jointInMilliseconds = milliseconds.propagateJoint(250ms);
+    expectSame(jointInMilliseconds.propagated.logWeights().exp(), joint.propagated.logWeights().exp());
 
     auto const count = Emrys::PoissonEmission<Regime>{rates, 3, 0.5};
     auto const countInMilliseconds = Emrys::PoissonEmission<Regime>{rates, 3, 500ms};

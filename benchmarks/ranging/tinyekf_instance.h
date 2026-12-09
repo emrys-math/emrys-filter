@@ -31,7 +31,7 @@ struct TinyEkf<EKF_N, EKF_M, _float_t>
 
     /// TinyEKF's ekf_predict(): the mean becomes \a fx, and the covariance F P F^T + Q.
     static void
-    predict(Filter & ekf, _float_t const * fx, _float_t const * F, _float_t const * Q)
+    propagate(Filter & ekf, _float_t const * fx, _float_t const * F, _float_t const * Q)
     {
         TINYEKF_INSTANCE::ekf_predict(&ekf, fx, F, Q);
     }

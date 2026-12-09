@@ -1,6 +1,6 @@
 // fixedStep(model, dt) names no space, and each filter binds it to its state's space and scalar ([fixed-step-models]):
 // a filter given it deduces the FixedStepModel over that space, a switching model of fixed steps is bound model by
-// model, and the filter predicts as one given the FixedStepModel built over the space by hand, bitwise. simulate()
+// model, and the filter propagates as one given the FixedStepModel built over the space by hand, bitwise. simulate()
 // takes the unbound step over the space it is given. Headers under test: Models/ProcessModel.h,
 // Models/SwitchingModel.h, Models/Simulation.h, and the filters' deduction guides in Filters/.
 
@@ -136,15 +136,15 @@ TEST(FixedStepBinding, AnUnboundStepConvertsToTheModelOverASpace)
     EXPECT_EQ(boundUnscented.timeStep(), timeStep);
 }
 
-// The Kalman filters deduce the FixedStepModel over their state's space and scalar, and predict as
+// The Kalman filters deduce the FixedStepModel over their state's space and scalar, and propagate as
 // the filters given it by hand do, bitwise; a float state binds the step in float.
 TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
 {
     auto bound = KalmanFilter{Emrys::fixedStep(makeModel(), timeStep), makeInitial()};
     auto byHand = KalmanFilter{FixedStepModel{makeModel(), State{}, timeStep}, makeInitial()};
     static_assert(std::is_same_v<decltype(bound), decltype(byHand)>);
-    bound.predict();
-    byHand.predict();
+    bound.propagate();
+    byHand.propagate();
     expectSameGaussian(bound.state(), byHand.state());
 
     auto unscented = KalmanFilter{Emrys::fixedStep(makeModel(), timeStep, methods::unscented<0.5>()), makeInitial()};
@@ -167,11 +167,11 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
     static_assert(std::is_same_v<
                   decltype(root)::ModelType,
                   FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
-    EXPECT_TRUE(root.predict());
+    EXPECT_TRUE(root.propagate());
 
     auto info = Emrys::InfoFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toInfo(makeInitial()).value()};
     static_assert(std::is_same_v<decltype(info)::ModelType, FixedStepModel<State, Motion>>);
-    EXPECT_TRUE(info.predict());
+    EXPECT_TRUE(info.propagate());
 
     auto rootInfo =
         Emrys::SqrtInfoFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toSqrtInfo(makeInitial()).value()};
@@ -183,7 +183,7 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
                       methods::Linearized,
                       double,
                       StepCaches::NoiseRoot | StepCaches::TransitionInverse>>);
-    EXPECT_TRUE(rootInfo.predict());
+    EXPECT_TRUE(rootInfo.propagate());
 
     // A model built by hand, which holds no caches, converts to the one a filter keeps, the caches
     // computed as binding computes them.
@@ -205,8 +205,8 @@ TEST(FixedStepBinding, AMixtureFilterBindsTheStepToItsComponents)
     auto bound = Emrys::GaussianMixtureFilter{Emrys::fixedStep(makeModel(), timeStep), prior};
     auto byHand = Emrys::GaussianMixtureFilter{FixedStepModel{makeModel(), State{}, timeStep}, prior};
     static_assert(std::is_same_v<decltype(bound), decltype(byHand)>);
-    bound.predict();
-    byHand.predict();
+    bound.propagate();
+    byHand.propagate();
     expectSameGaussian(bound.state().begin()->component, byHand.state().begin()->component);
 }
 
@@ -239,8 +239,8 @@ TEST(FixedStepBinding, SwitchingFiltersBindEachModel)
         ),
         makeHybrid()
     };
-    bound.predict();
-    byHand.predict();
+    bound.propagate();
+    byHand.propagate();
     for (Eigen::Index m = 0; m < 2; ++m)
     {
         expectSameGaussian(bound.state().conditional(m), byHand.state().conditional(m));
@@ -248,7 +248,7 @@ TEST(FixedStepBinding, SwitchingFiltersBindEachModel)
 
     auto adaptive = Emrys::AmmFilter{motion, makeHybrid()};
     static_assert(std::is_same_v<decltype(adaptive)::ModelType, Bound>);
-    adaptive.predict();
+    adaptive.propagate();
 }
 
 // The particle filters bind the step to the space their process model moves: the whole state for
@@ -263,12 +263,12 @@ TEST(FixedStepBinding, ParticleFiltersBindTheStepToTheSpaceTheyMove)
     static_assert(std::is_same_v<
                   decltype(particleFilter)::ModelType,
                   FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
-    particleFilter.predict(rng);
+    particleFilter.propagate(rng);
 
     auto const split = Emrys::drawParticleGaussian<Position>(initial, 50, rng);
     auto rb = Emrys::RbParticleFilter{Emrys::fixedStep(makeModel(), timeStep), split};
     static_assert(std::is_same_v<decltype(rb)::ModelType, FixedStepModel<State, Motion>>);
-    rb.predict(rng);
+    rb.propagate(rng);
 
     using Grid = Composite<Position, Bias, Drift>;
     using Rest = Composite<Bias, Drift>;
@@ -280,8 +280,8 @@ TEST(FixedStepBinding, ParticleFiltersBindTheStepToTheSpaceTheyMove)
     auto cells = Emrys::RbPointMassFilter{Emrys::fixedStep(restModel, timeStep), grid, rest};
     auto cellsByHand = Emrys::RbPointMassFilter{FixedStepModel{restModel, grid.restSpace(), timeStep}, grid, rest};
     static_assert(std::is_same_v<decltype(cells), decltype(cellsByHand)>);
-    cells.predict();
-    cellsByHand.predict();
+    cells.propagate();
+    cellsByHand.propagate();
     expectSameGaussian(cells.state().conditional(5), cellsByHand.state().conditional(5));
 }
 

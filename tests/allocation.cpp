@@ -78,35 +78,35 @@ using Emrys::MarkovChain;
 
 namespace methods = Emrys::methods;
 
-// KalmanFilter predict() and update() under Linearized and Unscented, with a fixed-step model
+// KalmanFilter propagate() and update() under Linearized and Unscented, with a fixed-step model
 // under Linearized and Unscented, and an update in the Joseph form, touch neither the heap nor
 // Eigen's allocator after the first step.
 TEST(Allocation, KalmanFilterStepsWithoutAllocating)
 {
     auto joseph = KalmanFilter{makeModel(), makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        joseph.predict(timeStep);
+        joseph.propagate(timeStep);
         EXPECT_TRUE(joseph.update(makeFix(fixAt(k), methods::linearized(), Emrys::updates::joseph())));
     });
     auto linearized = KalmanFilter{makeModel(), makeInitial(), methods::linearized()};
     expectStepsAllocateNothing([&](int k) {
-        linearized.predict(timeStep);
+        linearized.propagate(timeStep);
         EXPECT_TRUE(linearized.update(makeFix(fixAt(k), methods::linearized())));
     });
     auto unscented = KalmanFilter{makeModel(), makeInitial(), methods::unscented()};
     expectStepsAllocateNothing([&](int k) {
-        unscented.predict(timeStep);
+        unscented.propagate(timeStep);
         EXPECT_TRUE(unscented.update(makeFix(fixAt(k), methods::unscented())));
     });
     auto fixedAffine = KalmanFilter{FixedStepModel{makeModel(), State{}, timeStep}, makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        fixedAffine.predict();
+        fixedAffine.propagate();
         EXPECT_TRUE(fixedAffine.update(makeFix(fixAt(k))));
     });
     auto fixedUnscented =
         KalmanFilter{FixedStepModel{makeModel(), State{}, timeStep, methods::unscented()}, makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        fixedUnscented.predict();
+        fixedUnscented.propagate();
         EXPECT_TRUE(fixedUnscented.update(makeFix(fixAt(k), methods::unscented())));
     });
 }
@@ -121,7 +121,7 @@ TEST(Allocation, KalmanFilterUpdatesByALinearModelWithoutAllocating)
     );
     auto filter = KalmanFilter{makeModel(), makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         EXPECT_TRUE(filter.update(observe(methods::linearized(), gps, fixAt(k))));
     });
 }
@@ -165,12 +165,12 @@ TEST(Allocation, AnUpdateOfOneRepetitionAllocatesNothing)
     };
     auto linearized = KalmanFilter{motion, prior, methods::linearized()};
     expectStepsAllocateNothing([&](int k) {
-        linearized.predict(timeStep);
+        linearized.propagate(timeStep);
         EXPECT_TRUE(linearized.update(observe(methods::linearized(), sighting(k % 3), Eigen::Vector2d{1.0, 0.5})));
     });
     auto unscented = KalmanFilter{motion, prior, methods::unscented()};
     expectStepsAllocateNothing([&](int k) {
-        unscented.predict(timeStep);
+        unscented.propagate(timeStep);
         EXPECT_TRUE(unscented.update(observe(methods::unscented(), sighting(k % 3), Eigen::Vector2d{1.0, 0.5})));
     });
 }
@@ -190,7 +190,7 @@ TEST(Allocation, KalmanFilterWithMixtureNoiseRefillsItsUpdate)
     static_assert(Update::BranchCount == std::dynamic_extent);
     expectStepsAllocateNothing([&](int k) {
         z = fixAt(k);
-        collapsing.predict(timeStep);
+        collapsing.propagate(timeStep);
         EXPECT_TRUE(collapsing.update(fix, Emrys::reductions::collapse(), result));
     });
     EXPECT_TRUE(result.accepted);
@@ -200,7 +200,7 @@ TEST(Allocation, KalmanFilterWithMixtureNoiseRefillsItsUpdate)
     auto selected = selecting.emptyUpdate<decltype(fix)>();
     expectStepsAllocateNothing([&](int k) {
         z = fixAt(k);
-        selecting.predict(timeStep);
+        selecting.propagate(timeStep);
         EXPECT_TRUE(selecting.update(fix, Emrys::reductions::select(), selected));
     });
     EXPECT_TRUE(selected.accepted);
@@ -213,7 +213,7 @@ TEST(Allocation, KalmanFilterStepsWithoutAllocatingUnderEachPointSet)
     auto const check = [](auto const & method) {
         auto filter = KalmanFilter{makeModel(), makeInitial(), method};
         expectStepsAllocateNothing([&](int k) {
-            filter.predict(timeStep);
+            filter.propagate(timeStep);
             EXPECT_TRUE(filter.update(makeFix(fixAt(k), method)));
         });
     };
@@ -233,7 +233,7 @@ TEST(Allocation, AUsersModelsOverABoundedBlockStepWithoutAllocating)
     auto const check = [](auto const & method) {
         auto filter = KalmanFilter{makeDriftModel(), makeBoundedInitial()};
         expectStepsAllocateNothing([&](int k) {
-            filter.predict(timeStep);
+            filter.propagate(timeStep);
             EXPECT_TRUE(filter.update(makeOffsetFix(fixAt(k), method)));
         });
     };
@@ -250,10 +250,10 @@ TEST(Allocation, AUsersModelsOverABoundedBlockStepWithoutAllocating)
 TEST(Allocation, FixedLagSmoothingAllocatesNothingOnceFull)
 {
     static constexpr Eigen::Index lag = 5;
-    auto const expectSmoothingAllocatesNothing = [](auto & filter, auto const & fix, auto const & predictJoint) {
+    auto const expectSmoothingAllocatesNothing = [](auto & filter, auto const & fix, auto const & propagateJoint) {
         auto window = GaussianHistory<State>{Lag{lag}};
         auto const step = [&](int k) {
-            window.push(predictJoint(filter));
+            window.push(propagateJoint(filter));
             EXPECT_TRUE(filter.update(fix(k)));
             window.smooth(filter.state());
         };
@@ -271,10 +271,10 @@ TEST(Allocation, FixedLagSmoothingAllocatesNothingOnceFull)
         return makeFix(fixAt(k), methods::unscented());
     };
     auto const overTheStep = [](auto & filter) {
-        return filter.predictJoint(timeStep);
+        return filter.propagateJoint(timeStep);
     };
     auto const overTheFixedStep = [](auto & filter) {
-        return filter.predictJoint();
+        return filter.propagateJoint();
     };
 
     auto linearized = KalmanFilter{makeModel(), makeInitial()};
@@ -285,7 +285,7 @@ TEST(Allocation, FixedLagSmoothingAllocatesNothingOnceFull)
     expectSmoothingAllocatesNothing(fixed, linearizedFix, overTheFixedStep);
 }
 
-// A KalmanFilter feeding a FixedPointSmoother each prediction and reading its estimate after each
+// A KalmanFilter feeding a FixedPointSmoother each propagation and reading its estimate after each
 // update allocates nothing: the smoother keeps no history, only matrices sized by the state.
 TEST(Allocation, FixedPointSmoothingAllocatesNothing)
 {
@@ -293,7 +293,7 @@ TEST(Allocation, FixedPointSmoothingAllocatesNothing)
     auto point = Emrys::FixedPointSmoother{filter.state()};
     double trace = 0;
     expectStepsAllocateNothing([&](int k) {
-        point.push(filter.predictJoint(timeStep));
+        point.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
         trace = point.smoothed(filter.state()).covarianceLower().trace();
     });
@@ -311,7 +311,7 @@ TEST(Allocation, GaussianAndCategoricalHistoriesAreAllocatorAware)
     auto gaussian = GaussianHistory<State, double, Pmr>{Lag{3}, allocator};
     for (int k = 0; k < 4; ++k)
     {
-        gaussian.push(filter.predictJoint(timeStep));
+        gaussian.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
     }
     expectHistoryIsAllocatorAware(gaussian);
@@ -321,7 +321,7 @@ TEST(Allocation, GaussianAndCategoricalHistoriesAreAllocatorAware)
     auto categorical = Emrys::CategoricalHistory<Space, double, Pmr>{Lag{2}, allocator};
     for (int k = 0; k < 3; ++k)
     {
-        categorical.push(hidden.predictJoint());
+        categorical.push(hidden.propagateJoint());
     }
     EXPECT_EQ(categorical.size(), 2);
     EXPECT_EQ(categorical.lag(), 2);
@@ -371,7 +371,7 @@ makeDirection(int k, Method const & method = {})
     return observe(method, direction, observed);
 }
 
-// A KalmanFilter over attitude, position, and velocity that predicts, updates by a direction and a
+// A KalmanFilter over attitude, position, and velocity that propagates, updates by a direction and a
 // position fix, records each step in a fixed-lag window, and smooths it.
 template <typename A>
 void
@@ -388,7 +388,7 @@ expectAttitudeStepsAllocateNothing()
     };
     auto window = GaussianHistory<Body>{Lag{5}};
     auto const step = [&](int k) {
-        window.push(filter.predictJoint(timeStep));
+        window.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeDirection<A>(k)));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
         window.smooth(filter.state());
@@ -492,7 +492,7 @@ expectIteratedAttitudeStepsAllocateNothing()
     };
     auto const method = Emrys::methods::iterated(Inner{}, {.tolerance = 0.0, .maxIterations = 4});
     expectStepsAllocateNothing([&](int k) {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         EXPECT_TRUE(filter.update(makeDirection<A>(k, method)));
     });
 }
@@ -507,7 +507,7 @@ TEST(Allocation, IteratedUpdateAllocatesNothing)
     auto const method = Emrys::methods::iterated(methods::linearized(), {.tolerance = 0.0, .maxIterations = 4});
     auto filter = KalmanFilter{makeModel(), makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         EXPECT_TRUE(filter.update(makeFix(fixAt(k), method)));
     });
     GaussianParams<State> const prior = makeInitial();
@@ -530,7 +530,7 @@ TEST(Allocation, PosteriorCramerRaoBoundStepsWithoutAllocating)
         1.0, 0.0, 0.5,         //
         0.5, 1.0, -0.5;
     expectStepsAllocateNothing([&](int) {
-        static_cast<void>(bound.predict(makeModel(), truths, timeStep));
+        static_cast<void>(bound.propagate(makeModel(), truths, timeStep));
         EXPECT_TRUE(bound.update(truths, makeFixModel()));
         static_cast<void>(bound.covariance());
     });
@@ -557,7 +557,7 @@ TEST(Allocation, IteratedPosteriorLinearizationAllocatesNothing)
     auto const method = Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4});
     auto filter = KalmanFilter{makeModel(), makeInitial()};
     expectStepsAllocateNothing([&](int k) {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         EXPECT_TRUE(filter.update(makeFix(fixAt(k), method)));
     });
     GaussianParams<State> const prior = makeInitial();
@@ -577,7 +577,7 @@ TEST(Allocation, UnboundedHistoryAllocatesOneNodePerStep)
     auto resource = CountingResource{arenaBytes};
     auto history = GaussianHistory<State, double, Pmr>{Pmr{&resource}};
     auto filter = KalmanFilter{makeModel(), makeInitial()};
-    history.push(filter.predictJoint(timeStep));
+    history.push(filter.propagateJoint(timeStep));
     EXPECT_TRUE(filter.update(makeFix(fixAt(0))));
     int const before = resource.allocations();
     int heap = 0;
@@ -585,7 +585,7 @@ TEST(Allocation, UnboundedHistoryAllocatesOneNodePerStep)
         auto const watch = HeapWatch{};
         for (int k = 1; k <= 100; ++k)
         {
-            history.push(filter.predictJoint(timeStep));
+            history.push(filter.propagateJoint(timeStep));
             EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
         }
         history.smooth(filter.state());
@@ -673,9 +673,9 @@ TEST(Allocation, SingleDrawsAndMonteCarloDivergencesAllocateNothing)
 }
 
 // HiddenMarkovFilter on a bounded space touches neither the heap nor Eigen's allocator after the
-// first step: predict() and update() by an emission table with a MarkovChain; predict(dt), the
+// first step: propagate() and update() by an emission table with a MarkovChain; propagate(dt), the
 // arrival interval, and a Poisson count with a ContinuousTimeMarkovChain; and a fixed-lag
-// CategoricalHistory recording predictJoint() and smoothing after every update, once full.
+// CategoricalHistory recording propagateJoint() and smoothing after every update, once full.
 TEST(Allocation, HiddenMarkovFilterAndSmootherStepWithoutAllocating)
 {
     using Space = Emrys::Finite<3>;
@@ -685,22 +685,22 @@ TEST(Allocation, HiddenMarkovFilterAndSmootherStepWithoutAllocating)
 
     auto discrete = Emrys::HiddenMarkovFilter{chain};
     expectStepsAllocateNothing([&](int k) {
-        discrete.predict();
+        discrete.propagate();
         EXPECT_TRUE(discrete.update(table.observe(k % 2)));
     });
 
     auto const rates = Eigen::Array3d{0.5, 2.0, 6.0};
     auto continuous = Emrys::HiddenMarkovFilter{Emrys::ContinuousTimeMarkovChain<Space>::persistent(0.7)};
     expectStepsAllocateNothing([&](int k) {
-        continuous.predict(0.1);
+        continuous.propagate(0.1);
         EXPECT_TRUE(continuous.update(Emrys::PoissonEmission<Space>{rates, k % 3, 0.1}));
-        static_cast<void>(continuous.predict(0.2, Emrys::ArrivalInterval<Space>{rates}));
+        static_cast<void>(continuous.propagate(0.2, Emrys::ArrivalInterval<Space>{rates}));
     });
 
     auto smoothed = Emrys::HiddenMarkovFilter{chain};
     auto window = Emrys::CategoricalHistory<Space>{Lag{5}};
     auto const step = [&](int k) {
-        window.push(smoothed.predictJoint());
+        window.push(smoothed.propagateJoint());
         EXPECT_TRUE(smoothed.update(table.observe(k % 2)));
         window.smooth(smoothed.state());
     };
@@ -719,13 +719,13 @@ TEST(Allocation, BoundedSpaceHistoriesAllocateNothingOnceFull)
 {
     using Bounded = Emrys::Linear<Eigen::Dynamic, 4>;
     using Moments = Emrys::GaussianParams<Bounded>;
-    using Joint = Emrys::PredictedJoint<Bounded>;
+    using Joint = Emrys::PropagatedJoint<Bounded>;
     Eigen::VectorXd const mean = Eigen::VectorXd::LinSpaced(3, -1.0, 1.0);
     Eigen::MatrixXd const cov = 2.0 * Eigen::MatrixXd::Identity(3, 3);
-    Eigen::MatrixXd const predictedCov = cov + 0.5 * Eigen::MatrixXd::Identity(3, 3);
+    Eigen::MatrixXd const propagatedCov = cov + 0.5 * Eigen::MatrixXd::Identity(3, 3);
     Eigen::MatrixXd const cross = 0.9 * cov;
     auto const joint =
-        Joint{Moments{Bounded{}, mean, cov}, Moments{Bounded{}, mean, predictedCov}, Joint::MatrixType{cross}};
+        Joint{Moments{Bounded{}, mean, cov}, Moments{Bounded{}, mean, propagatedCov}, Joint::MatrixType{cross}};
     auto const latest = Moments{Bounded{}, mean, 1.5 * Eigen::MatrixXd::Identity(3, 3)};
     auto gaussian = GaussianHistory<Bounded>{Lag{4}};
     auto const gaussianStep = [&](int) {
@@ -746,7 +746,7 @@ TEST(Allocation, BoundedSpaceHistoriesAllocateNothingOnceFull)
     auto hidden = Emrys::HiddenMarkovFilter{MarkovChain<Space>::persistent(0.8, space).value()};
     auto categorical = Emrys::CategoricalHistory<Space>{Lag{5}};
     auto const categoricalStep = [&](int k) {
-        categorical.push(hidden.predictJoint());
+        categorical.push(hidden.propagateJoint());
         EXPECT_TRUE(hidden.update(table.observe(k % 2)));
         categorical.smooth(hidden.state());
     };
@@ -768,7 +768,7 @@ TEST(Allocation, MostProbableSequenceTakesItsValuesFromTheHistorysAllocator)
     auto history = Emrys::CategoricalHistory<Space, double, Pmr>{allocator};
     for (int k = 0; k < 3; ++k)
     {
-        history.push(hidden.predictJoint());
+        history.push(hidden.propagateJoint());
     }
     history.smooth(hidden.state());
     auto const path = mostProbableSequence(history, hidden.state());

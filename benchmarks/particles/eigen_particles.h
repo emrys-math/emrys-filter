@@ -60,7 +60,7 @@ public:
     /// Moves every particle forward by the scenario's time step: x = F x + L z with z standard
     /// normal and L L^T = Q, with L factored once at construction, since the step is fixed.
     void
-    predict()
+    propagate()
     {
         auto normal = std::normal_distribution<double>{};
         StateVector z;

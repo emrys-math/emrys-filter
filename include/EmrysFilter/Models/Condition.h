@@ -146,7 +146,7 @@ concept CovarianceUpdate =
 
 /** \ingroup Transforms
  * The statistical linearization of an output in an input, from statisticalLinearization(): the
- * affine function of the input that best predicts the output in mean square,
+ * affine function of the input that best propagates the output in mean square,
  * \f$ y \approx \bar y \boxplus H (x \boxminus \mu) \f$, and the covariance \f$ \Omega \f$ of
  * what it leaves unexplained.
  *
@@ -194,7 +194,7 @@ struct JosephTerms
     Noise noise;        ///< \f$ R \f$, over the output's differences
 };
 
-/** What updates::Joseph needs beyond the gain from a prediction in the root form (decisions.md [linearization-forms]):
+/** What updates::Joseph needs beyond the gain from a propagation in the root form (decisions.md [linearization-forms]):
  * the root \f$ S \f$ of the prior's covariance that spread the points, \f$ \Psi = (H S)^T \f$, and the
  * \f$ R \f$ it adds back, so that \f$ (I - K H) S = S - K \Psi^T \f$ is formed with no solve.
  */
@@ -476,7 +476,7 @@ kalmanConditionInPlace(
     using Matrix = typename GaussianParams<Space, Scalar>::MatrixType;
     [[maybe_unused]] Eigen::Index const nd = state.differenceDimension();
     [[maybe_unused]] Eigen::Index const md = outputCov.rows();
-    EMRYS_FILTER_ASSERT(cross.rows() == nd && cross.cols() == md && "the prediction was not made from this prior");
+    EMRYS_FILTER_ASSERT(cross.rows() == nd && cross.cols() == md && "the propagation was not made from this prior");
     EMRYS_FILTER_ASSERT(residual.size() == md);
 
     auto const factored = innovationCholesky<Repair>(outputCov);
@@ -664,8 +664,8 @@ kalmanUpdate(
 
 /** \returns the JosephTerms of \a predicted when \a Form is updates::Joseph, and an empty struct
  * otherwise, so that the other forms do no work: \f$ H \f$, and \f$ N + \Omega \f$ as \f$ R \f$, from
- * the prediction's own parts (see statisticalLinearization()), so that no noise is recovered by
- * subtraction (decisions.md [linearization-forms]). A prediction in the root form gives JosephRootTerms instead, its
+ * the propagation's own parts (see statisticalLinearization()), so that no noise is recovered by
+ * subtraction (decisions.md [linearization-forms]). A propagation in the root form gives JosephRootTerms instead, its
  * root and \f$ \Psi \f$, so that \f$ H \f$ is never solved for.
  */
 template <typename Form, typename InputSpace, typename OutputSpace, typename LinearizationForm, typename Scalar>
@@ -705,7 +705,7 @@ linearizeFor(OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar>
  * \returns the statistical linearization of the output of \a predicted, which came from transform()
  * with an input marked by withCross(), in that input: \f$ H \f$, the Jacobian of the affine fit, and
  * \f$ N + \Omega \f$, the covariance of its error (see StatisticalLinearization), read from the
- * prediction's parts (see OutputWithCross), so that neither needs a factorization of the input's
+ * propagation's parts (see OutputWithCross), so that neither needs a factorization of the input's
  * covariance or a subtraction (decisions.md [linearization-forms]).
  *
  * The error covariance holds whatever \f$ H \f$ does not explain: the other uncertain inputs, such as
@@ -741,18 +741,17 @@ statisticalLinearization(OutputWithCross<InputSpace, OutputSpace, Form, Scalar> 
  * the observation, with the covariance updated by \a form (updates::Standard by default,
  * updates::Symmetric, or updates::Joseph).
  *
- * The covariance form's fold of one prediction (decisions.md [linearization-forms]), which a measurement's update,
- * update(prior, measurement), ends in for each of its branches. It has a name of its own because
- * it conditions the very input the prediction was made from, with no noise of its own and one
- * posterior, where update() corrects a whole state through the blocks a measurement reads and
- * branches on its noise.
+ * The covariance form's fold of one predicted measurement (decisions.md [linearization-forms]), which a measurement's
+ * update, update(prior, measurement), ends in for each of its branches. It has a name of its own because it conditions
+ * the very input the propagation was made from, with no noise of its own and one posterior, where update() corrects a
+ * whole state through the blocks a measurement reads and branches on its noise.
  *
  * The Kalman update: with gain \f$ K = \Sigma_{xy} \Sigma_{yy}^{-1} \f$ and residual
  * \f$ r = y \boxminus \bar y \f$, normalized in the output space, the posterior mean is
  * \f$ \mu \boxplus K r \f$, normalized in the prior's space, and its covariance is
  * \f$ \Sigma - K \Sigma_{xy}^T \f$ in the standard form. Solves with the Cholesky factor of
  * \f$ \Sigma_{yy} \f$. updates::Joseph takes \f$ H \f$ and \f$ R = N + \Omega \f$ from the
- * prediction's parts (statisticalLinearization()), so noise passed to the transform as an uncertain
+ * propagation's parts (statisticalLinearization()), so noise passed to the transform as an uncertain
  * input is never recovered by subtraction.
  *
  * This is the update of \ref Kalman1960 "Kalman (1960)" written as the conditioning of the

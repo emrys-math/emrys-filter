@@ -1,4 +1,4 @@
-// The Gaussian mixture smoother (step 14; [smoothing]): MixtureFilter::predictJoint() records each
+// The Gaussian mixture smoother (step 14; [smoothing]): MixtureFilter::propagateJoint() records each
 // component's joint, the weights, and the lineage, and starts the lineage over; Keep gives each
 // branch its prior's lineage and a merge sums the shares by weight. The smoother over a
 // GaussianMixtureHistory is the Kalman smoother per component under Collapse, matches the exact
@@ -197,14 +197,14 @@ TEST(MixtureSmoothing, AnEmptyHistoryHasNothingToSmooth)
     EXPECT_TRUE(history.empty());
 }
 
-// predictJoint() records the weights and, for each component, the KalmanFilter's joint, moves each
+// propagateJoint() records the weights and, for each component, the KalmanFilter's joint, moves each
 // component as the KalmanFilter does, and records the lineage the state had (none, before the first
 // mark) before starting it over with each component its own parent.
-TEST(MixtureSmoothing, PredictJointRecordsEachComponentAndStartsTheLineage)
+TEST(MixtureSmoothing, PropagateJointRecordsEachComponentAndStartsTheLineage)
 {
     auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
     auto const prior = filter.state();
-    auto const joint = filter.predictJoint(timeStep);
+    auto const joint = filter.propagateJoint(timeStep);
 
     ASSERT_EQ(joint.joints.size(), 2u);
     ASSERT_EQ(joint.logWeights.size(), 2u);
@@ -215,10 +215,10 @@ TEST(MixtureSmoothing, PredictJointRecordsEachComponentAndStartsTheLineage)
         auto const & before = prior[Eigen::Index(n)];
         EXPECT_EQ(joint.logWeights[n], before.logWeight);
         auto single = KalmanFilter{makeModel(), before.component};
-        auto const expected = single.predictJoint(timeStep);
+        auto const expected = single.propagateJoint(timeStep);
         EXPECT_EQ(joint.joints[n].filtered.mean(), expected.filtered.mean());
-        EXPECT_EQ(joint.joints[n].predicted.mean(), expected.predicted.mean());
-        EXPECT_EQ(joint.joints[n].predicted.covarianceLower(), expected.predicted.covarianceLower());
+        EXPECT_EQ(joint.joints[n].propagated.mean(), expected.propagated.mean());
+        EXPECT_EQ(joint.joints[n].propagated.covarianceLower(), expected.propagated.covarianceLower());
         EXPECT_EQ(joint.joints[n].cross, expected.cross);
         EXPECT_EQ(filter.state()[Eigen::Index(n)].component.mean(), single.state().mean());
     }
@@ -238,11 +238,11 @@ TEST(MixtureSmoothing, PredictJointRecordsEachComponentAndStartsTheLineage)
 
 // Keep gives each prior's two branches its lineage, so after one update the four components come
 // from parents 0, 0, 1, 1; merging branches 1 and 2 by hand gives the merge each parent's share of
-// its weight, and the next predictJoint() records that lineage.
+// its weight, and the next propagateJoint() records that lineage.
 TEST(MixtureSmoothing, KeepAndMergeCarryTheLineage)
 {
     auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
-    static_cast<void>(filter.predictJoint(timeStep));
+    static_cast<void>(filter.propagateJoint(timeStep));
     EXPECT_TRUE(filter.update(makeFix(fixAt(1), mixtureNoise()), reductions::keep()));
     auto const & state = filter.state();
     ASSERT_EQ(state.size(), 4);
@@ -262,7 +262,7 @@ TEST(MixtureSmoothing, KeepAndMergeCarryTheLineage)
     EXPECT_EQ(state.lineage().logShare(2, 0), logZero);
     EXPECT_EQ(state.lineage().logShare(2, 1), 0.0);
 
-    auto const joint = filter.predictJoint(timeStep);
+    auto const joint = filter.propagateJoint(timeStep);
     EXPECT_EQ(joint.lineage.count(), 1);
     ASSERT_EQ(joint.lineage.size(), 3);
     EXPECT_NEAR(std::exp(joint.lineage.logShare(1, 0)), w1 / (w1 + w2), 1e-14);
@@ -287,11 +287,11 @@ TEST(MixtureSmoothing, CollapseIsTheKalmanSmootherPerComponent)
     }
     for (int k = 1; k <= steps; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse()));
         for (std::size_t n = 0; n < 2; ++n)
         {
-            singleHistories[n].push(singles[n].predictJoint(timeStep));
+            singleHistories[n].push(singles[n].propagateJoint(timeStep));
             EXPECT_TRUE(singles[n].update(makeFix(fixAt(k))));
         }
     }
@@ -333,7 +333,7 @@ TEST(MixtureSmoothing, KeepMatchesTheExactSmootherBranchByBranch)
     auto history = GaussianMixtureHistory<State>{};
     for (int k = 1; k <= steps; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k), mixtureNoise()), reductions::keep()));
     }
     history.smooth(filter.state());
@@ -359,7 +359,7 @@ TEST(MixtureSmoothing, KeepMatchesTheExactSmootherBranchByBranch)
             for (int k = 1; k <= steps; ++k)
             {
                 std::size_t const s = std::size_t((sequence >> (steps - k)) & 1);
-                singleHistory.push(single.predictJoint(timeStep));
+                singleHistory.push(single.propagateJoint(timeStep));
                 auto const update = single.update(makeBranchFix(fixAt(k), s));
                 ASSERT_TRUE(update);
                 logWeight += std::log(noiseWeights[s]) + update->logLikelihood();
@@ -425,7 +425,7 @@ TEST(MixtureSmoothing, MergedComponentsSplitByTheirShares)
 {
     auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
     auto history = GaussianMixtureHistory<State>{};
-    history.push(filter.predictJoint(timeStep));
+    history.push(filter.propagateJoint(timeStep));
     EXPECT_TRUE(filter.update(makeFix(fixAt(1), mixtureNoise()), reductions::keep()));
     auto & state = filter.state();
     static_cast<void>(state.normalize());
@@ -476,7 +476,7 @@ TEST(MixtureSmoothing, AComponentNothingDescendsFromKeepsItsFilteredGaussian)
 {
     auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
     auto history = GaussianMixtureHistory<State>{};
-    history.push(filter.predictJoint(timeStep));
+    history.push(filter.propagateJoint(timeStep));
     EXPECT_TRUE(filter.update(makeFix(fixAt(1), mixtureNoise()), reductions::keep()));
     auto & state = filter.state();
     ASSERT_EQ(state.size(), 4);
@@ -504,7 +504,7 @@ TEST(MixtureSmoothing, FixedLagMatchesFixedIntervalOverTheWindow)
     auto window = GaussianMixtureHistory<State>{Lag{3}};
     for (int k = 1; k <= steps; ++k)
     {
-        auto joint = filter.predictJoint(timeStep);
+        auto joint = filter.propagateJoint(timeStep);
         all.push(joint);
         window.push(std::move(joint));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k), mixtureNoise()), reductions::keep()));
@@ -537,14 +537,14 @@ TEST(MixtureSmoothing, FixedLagMatchesFixedIntervalOverTheWindow)
 namespace
 {
 
-// Runs \a filter over \a steps fixes under Collapse, recording each prediction in \a history.
+// Runs \a filter over \a steps fixes under Collapse, recording each propagation in \a history.
 template <typename Filter, typename History>
 void
 runMixture(Filter & filter, History & history, int steps)
 {
     for (int k = 1; k <= steps; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse()));
     }
 }
@@ -615,7 +615,7 @@ TEST(MixtureSmoothing, WindowOfOneStepHoldsTheNewestStep)
     auto empty = GaussianMixtureHistory<State>{Lag{1}};
     for (int k = 1; k <= steps; ++k)
     {
-        auto joint = filter.predictJoint(timeStep);
+        auto joint = filter.propagateJoint(timeStep);
         all.push(joint);
         single.push(std::move(joint));
         ASSERT_EQ(single.size(), 1);
@@ -842,7 +842,7 @@ struct MarksScenario
         auto history = GaussianMixtureHistory<Space, Scalar>{};
         for (int k = 1; k <= steps; ++k)
         {
-            history.push(filter.predictJoint(Scalar(1)));
+            history.push(filter.propagateJoint(Scalar(1)));
             if (robust)
             {
                 EXPECT_TRUE(filter.update(robustFix(k), policy));
@@ -874,7 +874,7 @@ struct MarksScenario
             auto history = GaussianHistory<Space, Scalar>{};
             for (int k = 1; k <= steps; ++k)
             {
-                history.push(filter.predictJoint(Scalar(1)));
+                history.push(filter.propagateJoint(Scalar(1)));
                 EXPECT_TRUE(filter.update(fix(k)));
             }
             history.smooth(filter.state());
@@ -984,12 +984,12 @@ TEST(MixtureSmoothingDeathTest, HistoryRefusesALineageThatDoesNotFollow)
 {
     auto filter = GaussianMixtureFilter{makeModel(), makePrior()};
     auto history = GaussianMixtureHistory<State>{};
-    history.push(filter.predictJoint(timeStep));
-    history.push(filter.predictJoint(timeStep));
+    history.push(filter.propagateJoint(timeStep));
+    history.push(filter.propagateJoint(timeStep));
     GaussianMixtureParams<State> const copy = filter.state();
     filter.state() = copy;
     EXPECT_DEATH(history.smooth(filter.state()), "the lineage must start");
-    EXPECT_DEATH(history.push(filter.predictJoint(timeStep)), "the lineage must start");
+    EXPECT_DEATH(history.push(filter.propagateJoint(timeStep)), "the lineage must start");
 }
 #endif
 

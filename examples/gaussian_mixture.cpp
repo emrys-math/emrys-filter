@@ -143,8 +143,8 @@ main()
             truth = Emrys::simulate<State>(truth, motion, rng);
             Emrys::ValueVector<Position> const z = Emrys::simulate<State>(truth, gps, rng);
 
-            kept.predict();
-            collapsed.predict();
+            kept.propagate();
+            collapsed.propagate();
             auto const fix = Emrys::observe(gps, z);
             if (!kept.update(fix, Emrys::reductions::keep()) || !collapsed.update(fix, Emrys::reductions::collapse()))
             {

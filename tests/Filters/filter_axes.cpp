@@ -183,7 +183,7 @@ expectSameMoments(GaussianParams<State, Scalar> const & a, GaussianParams<State,
 }  // namespace
 
 // The information and square-root information filters in float follow the covariance form in double through ten
-// predictions and updates: the means, the covariances formed from the information, and the log-likelihoods agree to
+// propagations and updates: the means, the covariances formed from the information, and the log-likelihoods agree to
 // 3e-6 relative to their size (relative_difference.h), where the worst seen is 3.1e-7, about three times float's
 // epsilon, and a wrong step of either form is of order one.
 TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
@@ -197,9 +197,9 @@ TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
     double const infoBound = 3e-6;
     for (int k = 1; k <= 10; ++k)
     {
-        reference.predict(1.0);
-        ASSERT_TRUE(info.predict(1.0));
-        ASSERT_TRUE(rootInfo.predict(1.0));
+        reference.propagate(1.0);
+        ASSERT_TRUE(info.propagate(1.0));
+        ASSERT_TRUE(rootInfo.propagate(1.0));
         auto const expected = reference.update(makeFix<double>(observedAt<double>(k)));
         auto const fromInfo = info.update(makeFix<float>(observedAt<float>(k)));
         auto const fromRoot = rootInfo.update(makeFix<float>(observedAt<float>(k)));
@@ -212,7 +212,7 @@ TEST(FilterAxes, TheInformationFormsTrackTheCovarianceFormInFloat)
     }
 }
 
-// A Gaussian mixture filter in float follows the double one through a prediction and an update under Collapse, under
+// A Gaussian mixture filter in float follows the double one through a propagation and an update under Collapse, under
 // Keep with mixture noise, and under a Gate: the components, log-weights, and log-likelihood agree to 4e-6 relative to
 // their size, where the worst seen is 4.1e-7, and a wrong reweighting or reduction is of order one.
 TEST(FilterAxes, AGaussianMixtureFilterTracksTheDoubleFilterInFloat)
@@ -230,7 +230,7 @@ TEST(FilterAxes, AGaussianMixtureFilterTracksTheDoubleFilterInFloat)
             makeGaussian<Scalar>(secondMean<Scalar>(), 2.0).covarianceLower()
         );
         auto filter = GaussianMixtureFilter{makeModel<Scalar>(), mixture};
-        filter.predict(1.0);
+        filter.propagate(1.0);
         auto const updated = filter.update(makeRobustFix<Scalar>(observedAt<Scalar>(2)), policy);
         EXPECT_TRUE(updated && updated->accepted);
         return std::pair{filter.state(), updated->logLikelihood()};
@@ -358,7 +358,7 @@ TEST(FilterAxes, AGaussianMixtureFilterUpdatesComponentsOnBothSidesOfASeam)
 }
 
 // A mixture of attitudes updates each component as the Kalman filter does, including the reset of each component's
-// covariance to the tangent space at the moved mean [covariance-reset]: over four predictions and updates, under
+// covariance to the tangent space at the moved mean [covariance-reset]: over four propagations and updates, under
 // Collapse, the components' means and covariances equal those of one Kalman filter per component, and the
 // quaternions stay unit.
 TEST(FilterAxes, AGaussianMixtureFilterResetsEachComponentOverAUnitQuaternion)
@@ -377,9 +377,9 @@ TEST(FilterAxes, AGaussianMixtureFilterResetsEachComponentOverAUnitQuaternion)
     auto secondFilter = KalmanFilter{makeAttitudeModel(), second};
     for (int k = 1; k <= 4; ++k)
     {
-        mixture.predict(1.0);
-        firstFilter.predict(1.0);
-        secondFilter.predict(1.0);
+        mixture.propagate(1.0);
+        firstFilter.propagate(1.0);
+        secondFilter.propagate(1.0);
         auto const updated = mixture.update(makeDirection(k));
         ASSERT_TRUE(updated && updated->accepted);
         ASSERT_TRUE(firstFilter.update(makeDirection(k)));
@@ -449,7 +449,7 @@ makeMapFix(Eigen::Vector2d const & z)
 }  // namespace
 
 // A Kalman filter and a Gaussian mixture filter over a vehicle and landmarks counted when the space is made, whose
-// size is known only at run time, predict and update as the dense arithmetic does: the vehicle and the landmarks walk
+// size is known only at run time, propagate and update as the dense arithmetic does: the vehicle and the landmarks walk
 // with density 0.2, and a fix of the vehicle's position corrects the landmarks through the correlation.
 TEST(FilterAxes, FiltersRunOverASpaceOfUnboundedRunTimeSize)
 {
@@ -483,8 +483,8 @@ TEST(FilterAxes, FiltersRunOverASpaceOfUnboundedRunTimeSize)
     for (int k = 1; k <= 3; ++k)
     {
         double const dt = 0.5;
-        filter.predict(dt);
-        mixture.predict(dt);
+        filter.propagate(dt);
+        mixture.propagate(dt);
         Eigen::MatrixXd f = Eigen::MatrixXd::Identity(n, n);
         f.bottomRightCorner(n - 2, n - 2) *= 1.0 - 0.1 * dt;
         mean = f * mean;
@@ -572,7 +572,7 @@ expectSameHybrids(A const & a, B const & b, double bound)
 
 }  // namespace
 
-// An IMM filter and an AMM filter in float follow the double ones through eight predictions and updates, in the
+// An IMM filter and an AMM filter in float follow the double ones through eight propagations and updates, in the
 // covariance form and in the square-root form, and the square-root form follows the covariance form in double to
 // rounding: the mode probabilities, the modes' moments, and the log-likelihoods agree, in float to 5e-6 relative to
 // their size, where the worst seen is 4.5e-7 and a wrong mixing or mode update is of order one, and in the square-root
@@ -599,14 +599,14 @@ TEST(FilterAxes, ImmAndAmmFiltersTrackTheDoubleFiltersInFloatAndInRootForm)
     double const immBound = 5e-6;
     for (int k = 1; k <= 8; ++k)
     {
-        exact.predict(1.0);
-        rounded.predict(1.0);
-        ASSERT_TRUE(roots.predict(1.0));
-        ASSERT_TRUE(roundedRoots.predict(1.0));
-        autonomous.predict(1.0);
-        autonomousFloat.predict(1.0);
-        ASSERT_TRUE(autonomousRoots.predict(1.0));
-        ASSERT_TRUE(autonomousRoundedRoots.predict(1.0));
+        exact.propagate(1.0);
+        rounded.propagate(1.0);
+        ASSERT_TRUE(roots.propagate(1.0));
+        ASSERT_TRUE(roundedRoots.propagate(1.0));
+        autonomous.propagate(1.0);
+        autonomousFloat.propagate(1.0);
+        ASSERT_TRUE(autonomousRoots.propagate(1.0));
+        ASSERT_TRUE(autonomousRoundedRoots.propagate(1.0));
         auto const fix = makeFix<double>(observedAt<double>(k));
         auto const floatFix = makeFix<float>(observedAt<float>(k));
         auto const expected = exact.update(fix);

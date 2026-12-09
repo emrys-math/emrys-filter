@@ -211,7 +211,7 @@ updateGivenShared(
     );
     auto const prior = conditionals.conditional(reference);
     auto const predicted = withPoint(points, reference, [&](auto const & pinned) {
-        return transformPrediction(resolved, resolved.method(), f, withCross(prior), pinned);
+        return transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), pinned);
     });
     auto const & y = predicted.output();
     auto const & cross = predicted.crossCovariance();
@@ -267,7 +267,7 @@ updateGivenShared(
     if constexpr (!NothingLeft)
     {
         // The covariance update in the measurement's form; updates::Joseph's R is the noise plus the
-        // linearization error of the measurement before it, N + Omega from the prediction's parts.
+        // linearization error of the measurement before it, N + Omega from the predicted measurement's parts.
         using Form = std::remove_cvref_t<decltype(resolved.covarianceUpdate())>;
         using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedCovariance())>;
         if constexpr (std::is_same_v<Form, updates::Standard> || std::is_same_v<Form, updates::Symmetric>)
@@ -537,7 +537,7 @@ inline constexpr bool isSwitchingPointModel = requires { typename Model::ModeSpa
 template <typename Model>
 using PointCovarianceFor = std::conditional_t<isSwitchingPointModel<Model>, PerPointCovariance, SharedCovariance>;
 
-/** A Kalman filter's steps for every point: the process model and the prediction method. */
+/** A Kalman filter's steps for every point: the process model and the propagation method. */
 template <typename Model_, typename Method_>
 class PointSteps
 {
@@ -550,7 +550,7 @@ public:
     template <typename Allocator>
     PointSteps(Model_ model, MethodFor<Model_, Method_> method, Allocator const &)
         : m_model{std::move(model)}
-        , m_method{predictionMethod(m_model, std::move(method))}
+        , m_method{propagationMethod(m_model, std::move(method))}
     {}
 
     /** \returns the process model */
@@ -567,7 +567,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -577,7 +577,7 @@ public:
 private:
 
     Model_ m_model;                                   ///< the process model
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
 };
 
 }  // namespace internal

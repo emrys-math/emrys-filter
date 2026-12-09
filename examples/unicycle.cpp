@@ -153,8 +153,8 @@ main()
         for (int k = 0; k < steps; ++k)
         {
             truth = Emrys::simulate<State>(truth, motion, rng, dt);
-            ekf.predict(dt);
-            ukf.predict(dt);
+            ekf.propagate(dt);
+            ukf.propagate(dt);
             for (std::size_t i = 0; i < landmarks.size(); ++i)
             {
                 // Both filters see the same measurement, drawn once.

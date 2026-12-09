@@ -2,7 +2,7 @@
 // [placed-repetitions], [model-placement]): on(path<Fleet>[k], model) on one repetition, and
 // onEach(path<Fleet>[repetitions], model) on each of a sequence or a list. A state written with one tag per
 // repetition, Composite<First, Second, Third>, has the coordinates of a Fleet of three vehicles, in the same
-// order, so a model placed on a repetition must predict or update as the model placed on its tagged block;
+// order, so a model placed on a repetition must propagate or update as the model placed on its tagged block;
 // the two differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: models
 // placed on one repetition that each write a block of it, an input with a value per repetition selected,
 // the selections the placed model's policies hold, and items outside the block placed on, which are read
@@ -235,11 +235,11 @@ fixOf()
     );
 }
 
-// Two predictions agree in their means and in their covariances' lower triangles, and the
-// prediction moved the state from its prior mean.
+// Two propagations agree in their means and in their covariances' lower triangles, and the
+// propagation moved the state from its prior mean.
 template <typename Selected, typename ByTag>
 void
-expectSamePrediction(Selected const & selected, ByTag const & byTag)
+expectSamePropagation(Selected const & selected, ByTag const & byTag)
 {
     EXPECT_LT((selected.mean() - byTag.mean()).norm(), 1e-12);
     Eigen::MatrixXd const lowerA = selected.covarianceLower().template triangularView<Eigen::Lower>();
@@ -248,36 +248,36 @@ expectSamePrediction(Selected const & selected, ByTag const & byTag)
     EXPECT_GT((selected.mean() - fleetMean()).norm(), 1e-3);
 }
 
-// The prediction of \a selected on the fleet against that of \a byTag on the tagged state, under
+// The propagation of \a selected on the fleet against that of \a byTag on the tagged state, under
 // linearization and two sigma-point methods, with the inputs \a inputs and \a taggedInputs.
 template <typename Selected, typename ByTag, typename... Inputs, typename... TaggedInputs>
 void
-expectSamePredictions(
+expectSamePropagations(
     Selected const & selected,
     ByTag const & byTag,
     std::tuple<Inputs...> const & inputs = {},
     std::tuple<TaggedInputs...> const & taggedInputs = {}
 )
 {
-    auto const predictBoth = [&](auto const & method) {
-        expectSamePrediction(
+    auto const propagateBoth = [&](auto const & method) {
+        expectSamePropagation(
             std::apply(
                 [&](auto const &... in) {
-                    return Emrys::predict(method, fleetPrior(), selected, 0.5, in...);
+                    return Emrys::propagate(method, fleetPrior(), selected, 0.5, in...);
                 },
                 inputs
             ),
             std::apply(
                 [&](auto const &... in) {
-                    return Emrys::predict(method, taggedPrior(), byTag, 0.5, in...);
+                    return Emrys::propagate(method, taggedPrior(), byTag, 0.5, in...);
                 },
                 taggedInputs
             )
         );
     };
-    predictBoth(methods::linearized());
-    predictBoth(methods::unscented());
-    predictBoth(methods::cubature());
+    propagateBoth(methods::linearized());
+    propagateBoth(methods::unscented());
+    propagateBoth(methods::cubature());
 }
 
 }  // namespace
@@ -298,39 +298,39 @@ TEST(PlacedRepetitions, OnOneRepetitionHoldsIt)
     EXPECT_EQ(placedWrites.selection<1>(), 1);
 }
 
-// A model placed on vehicle 1 beside a part that carries the others predicts as the model placed
+// A model placed on vehicle 1 beside a part that carries the others propagates as the model placed
 // on the tagged block Second.
 TEST(PlacedRepetitions, OnOneRepetitionIsOnItsTaggedBlock)
 {
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(on(path<Fleet>[1], turning()), onEach(path<Fleet>[std::array{0, 2}], cruising())),
         blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(cruising()))
     );
 }
 
 // A model placed on each of a list of vehicles, in an order that is not the state's, and on each of
-// a sequence, predicts as the model placed on each tagged block.
+// a sequence, propagates as the model placed on each tagged block.
 TEST(PlacedRepetitions, OnEachOfASelectionIsOnEachTaggedBlock)
 {
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(onEach(path<Fleet>[std::array{2, 0}], turning()), on(path<Fleet>[1], cruising())),
         blockwise(on<First>(turning()), on<Second>(cruising()), on<Third>(turning()))
     );
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(onEach(path<Fleet>[Eigen::seqN(1, 2)], turning()), on(path<Fleet>[0], cruising())),
         blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
     );
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(onEach(path<Fleet>[Eigen::placeholders::lastN(2)], turning()), on(path<Fleet>[0], cruising())),
         blockwise(on<First>(cruising()), on<Second>(turning()), on<Third>(turning()))
     );
 }
 
-// Two models placed on one repetition, each writing one of its blocks, predict as the two placed on
+// Two models placed on one repetition, each writing one of its blocks, propagate as the two placed on
 // the tagged block.
 TEST(PlacedRepetitions, ModelsOnOneRepetitionWriteItsBlocks)
 {
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(
             on(path<Fleet>[1], spinning()),
             on(path<Fleet>[1], moving()),
@@ -351,7 +351,7 @@ TEST(PlacedRepetitions, AnInputHasAValuePerRepetitionSelected)
     auto const pushes = GaussianParams<Pushes>{Pushes{Push{}, 2}, pushMean, covariance};
     auto const thirdPush = GaussianParams<ThirdPush>{pushMean.head<2>(), covariance.topLeftCorner<2, 2>()};
     auto const firstPush = GaussianParams<FirstPush>{pushMean.tail<2>(), covariance.bottomRightCorner<2, 2>()};
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(
             onEach(path<Fleet>[std::array{2, 0}], pushed(), on<Pushes>(path<Push>)),
             on(path<Fleet>[1], cruising())
@@ -460,8 +460,8 @@ TEST(PlacedRepetitions, OnABlockInsideOneRepetitionIsOnTheTaggedBlock)
         taggedHeld
     );
     auto const expectSame = [&](auto const & method) {
-        auto const x = Emrys::predict(method, prior, selected, 0.5);
-        auto const y = Emrys::predict(method, taggedPrior, byTag, 0.5);
+        auto const x = Emrys::propagate(method, prior, selected, 0.5);
+        auto const y = Emrys::propagate(method, taggedPrior, byTag, 0.5);
         EXPECT_LT((x.mean() - y.mean()).norm(), 1e-12);
         Eigen::MatrixXd const lowerA = x.covarianceLower().template triangularView<Eigen::Lower>();
         Eigen::MatrixXd const lowerB = y.covarianceLower().template triangularView<Eigen::Lower>();
@@ -586,7 +586,7 @@ TEST(PlacedRepetitions, AnItemOutsideThePlacedBlockIsReadFromTheState)
 }
 
 // A model placed on each of vehicles 1 and 2 reads vehicle 0's velocity from the state, beside the
-// model of vehicle 0, which reads it under the same name, and predicts as the model placed on each
+// model of vehicle 0, which reads it under the same name, and propagates as the model placed on each
 // tagged block, reading the tagged block First's.
 TEST(PlacedRepetitions, OnEachReadsARepetitionOutsideItFromTheState)
 {
@@ -602,7 +602,7 @@ TEST(PlacedRepetitions, OnEachReadsARepetitionOutsideItFromTheState)
         writes(path<First>),
         continuousNoise(0.3)
     );
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(lead, onEach(path<Fleet>[std::array{1, 2}], following(on<TargetVelocity>(path<Fleet, Velocity>[0])))),
         blockwise(
             taggedLead,

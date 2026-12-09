@@ -2,12 +2,12 @@
 
 /** \file
  * ImmRecursion and ImmFilter (decisions.md [switching-models],
- * [imm], [filters-and-recursions]): a Hybrid state mixed through a Markov chain, predicted through each mode's model,
+ * [imm], [filters-and-recursions]): a Hybrid state mixed through a Markov chain, propagated through each mode's model,
  * and updated per mode, with Markov outlier states when a measurement's noise is by mode axis (ModeNoise) and a
  * measurement per value of a mode axis through a ByMode [by-mode]; the recursion that does this to a hybrid
  * passed in, keeping the scratch it mixes and updates into, the filter that owns a hybrid and runs the recursion on it.
- * predictJoint() records a step as a HybridPredictedJoint for the IMM smoother in HybridGaussianHistory.h [smoothing],
- * and a MixtureFilter of hybrids runs the recursion on each of its components. Read AmmFilter.h next.
+ * propagateJoint() records a step as a HybridPropagatedJoint for the IMM smoother in HybridGaussianHistory.h
+ * [smoothing], and a MixtureFilter of hybrids runs the recursion on each of its components. Read AmmFilter.h next.
  */
 
 #include <cstddef>
@@ -82,7 +82,7 @@ struct ImmFilterUpdate
         return Allocator(modes.get_allocator());
     }
 
-    /** \returns \f$ \log p(z) = \log \sum_m P(m) \, p(z \mid m) \f$, with the predicted mode probabilities */
+    /** \returns \f$ \log p(z) = \log \sum_m P(m) \, p(z \mid m) \f$, with the propagated mode probabilities */
     [[nodiscard]] Scalar
     logLikelihood() const
     {
@@ -114,22 +114,22 @@ struct RebindUpdateAllocatorOf<ImmFilterUpdate<ModeUpdate, Scalar, Old>, Allocat
 }  // namespace internal
 
 /** \ingroup Filters
- * \brief One IMM prediction as its smoother needs it: the mode probabilities the step started
- * from, each mode's %Gaussian predicted through its own model as a PredictedJoint, and the chain's
+ * \brief One IMM propagation as its smoother needs it: the mode probabilities the step started
+ * from, each mode's %Gaussian propagated through its own model as a PropagatedJoint, and the chain's
  * transition matrix.
  *
- * ImmFilter::predictJoint() fills it before predicting, and a
+ * ImmFilter::propagateJoint() fills it before propagating, and a
  * HybridGaussianHistory records it (decisions.md [smoothing]). \c joints[j] is mode \a j's filtered
  * %Gaussian \f$ p(x_t \mid r_t = j, z_{1:t}) \f$ moved through mode \a j's process model, with
  * its cross-covariance, so that its \c filtered is the mode's %Gaussian before the step; it is
- * not the IMM's own prediction of mode \a j, which starts from the mixed %Gaussian. This is the
- * mode-matched prediction the IMM smoother's backward step is written against (see
+ * not the IMM's own propagation of mode \a j, which starts from the mixed %Gaussian. This is the
+ * mode-matched propagation the IMM smoother's backward step is written against (see
  * HybridGaussianHistory). \c throughOtherModels holds mode \a j's filtered %Gaussian moved through
  * each other mode \a i's model, \f$ p(x_{t+1} \mid r_t = j, r_{t+1} = i, z_{1:t}) \f$, from which
- * the smoother weighs the modes (see predictedThrough()).
+ * the smoother weighs the modes (see propagatedThrough()).
  *
  * The joints come from \a Allocator_. Passing the same joint to each
- * ImmFilter::predictJoint(dt, joint, inputs...) reuses their storage.
+ * ImmFilter::propagateJoint(dt, joint, inputs...) reuses their storage.
  *
  * \tparam Space_      the continuous state space
  * \tparam ModeSpace_  the discrete mode space
@@ -137,36 +137,36 @@ struct RebindUpdateAllocatorOf<ImmFilterUpdate<ModeUpdate, Scalar, Old>, Allocat
  * \tparam Allocator_  allocator for the joints (see \ref Allocation)
  */
 template <Space Space_, DiscreteSpace ModeSpace_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
-struct HybridPredictedJoint
+struct HybridPropagatedJoint
 {
     using Scalar = Scalar_;                                                         ///< the scalar type
     using SpaceType = Space_;                                                       ///< the continuous state space
     using ModeSpaceType = ModeSpace_;                                               ///< the discrete mode space
     using ModesType = CategoricalParams<ModeSpace_, Scalar_>;                       ///< the mode weights' type
-    using JointType = PredictedJoint<Space_, Scalar_>;                              ///< one mode's joint
+    using JointType = PropagatedJoint<Space_, Scalar_>;                             ///< one mode's joint
     using JointsType = internal::Buffer<JointType, Allocator_>;                     ///< the modes' joints
     using TransitionsType = typename MarkovChain<ModeSpace_, Scalar_>::MatrixType;  ///< the chain's matrix
-    using PredictionsType = internal::Buffer<GaussianParams<Space_, Scalar_>, Allocator_>;  ///< predictions alone
+    using PropagationsType = internal::Buffer<GaussianParams<Space_, Scalar_>, Allocator_>;  ///< propagations alone
 
     ModesType modes;              ///< \f$ \mu_{t \mid t} \f$, the mode probabilities before the step
     JointsType joints;            ///< one per mode, in flat-index order
     TransitionsType transitions;  ///< \f$ \Pi \f$, with \f$ \Pi_{ij} = P(r_{t+1} = j \mid r_t = i) \f$
 
     /** Mode \a j's filtered %Gaussian moved through mode \a i's model for every \a i other than
-     * \a j, \a j major and \a i minor (see predictedThrough())
+     * \a j, \a j major and \a i minor (see propagatedThrough())
      */
-    PredictionsType throughOtherModels;
+    PropagationsType throughOtherModels;
 
     /** \returns mode \a from's filtered %Gaussian moved through mode \a model's process model:
-     * \c joints[from].predicted when they are the same mode, and otherwise its entry of
+     * \c joints[from].propagated when they are the same mode, and otherwise its entry of
      * \c throughOtherModels
      */
     [[nodiscard]] GaussianParams<Space_, Scalar_> const &
-    predictedThrough(Eigen::Index from, Eigen::Index model) const
+    propagatedThrough(Eigen::Index from, Eigen::Index model) const
     {
         if (from == model)
         {
-            return joints[std::size_t(from)].predicted;
+            return joints[std::size_t(from)].propagated;
         }
         Eigen::Index const count = Eigen::Index(joints.size());
         return throughOtherModels[std::size_t(from * (count - 1) + (model < from ? model : model - 1))];
@@ -398,25 +398,25 @@ struct GivenComponent
 
 /** \ingroup Filters
  * \brief The interacting multiple model (IMM) filter's steps over a hybrid state, without the
- * state: a switching process model, the method that predicts the modes whose models carry none of
+ * state: a switching process model, the method that propagates the modes whose models carry none of
  * their own, and the scratch the modes are mixed and updated into, acting on a Hybrid passed in (decisions.md
  * [filters-and-recursions]).
  *
- * predict() first mixes: the component that mode \a j starts from is the collapse of every
+ * propagate() first mixes: the component that mode \a j starts from is the collapse of every
  * mode's component, weighted by the probability \f$ \mu_{i \mid j} \propto \Pi_{ij} \mu_i \f$
  * that the target was in mode \a i given that it is now in \a j. Each mixed component is then
- * predicted through its mode's process model, by the model's own method where it carries one
+ * propagated through its mode's process model, by the model's own method where it carries one
  * (withMethod(), FixedStepModel) and by the recursion's otherwise [switching-models], and the
  * mode probabilities move by the chain over the step: \f$ \Pi = e^{Q \Delta t} \f$ of the
  * continuous-time chain, or with fixed-step models the MarkovChain. When the chain is the identity, the mixing would
- * give each mode its own component, so predict() moves each as it is and leaves the probabilities. update() updates
+ * give each mode its own component, so propagate() moves each as it is and leaves the probabilities. update() updates
  * each mode's component as a KalmanRecursion would and multiplies each mode's probability by
  * \f$ p(z \mid m) \f$.
  *
  * The components may be in square-root form (decisions.md [gaussian-forms]): the mixing collapses
- * factors by triangularization (see ComponentTraits), each mode predicts and updates in
- * place as a KalmanRecursion over the form does, so predict() returns a \c std::expected, and the
- * policy is Collapse alone, the form's update having one branch. predictJoint() is the covariance
+ * factors by triangularization (see ComponentTraits), each mode propagates and updates in
+ * place as a KalmanRecursion over the form does, so propagate() returns a \c std::expected, and the
+ * policy is Collapse alone, the form's update having one branch. propagateJoint() is the covariance
  * form's.
  *
  * The interacting multiple model algorithm of \ref Blom1988 "Blom and Bar-Shalom (1988)", as
@@ -431,8 +431,8 @@ struct GivenComponent
  *
  * \tparam Component_  the component given one mode (see Component), such as a Gaussian
  * \tparam Model_      a SwitchingModel over the mode space, of process models whose blocks
- *                     partition the state space; with fixed-step models, predict() takes no time step
- * \tparam Method_     the prediction method of every mode whose model carries none of its own
+ *                     partition the state space; with fixed-step models, propagate() takes no time step
+ * \tparam Method_     the propagation method of every mode whose model carries none of its own
  *                    (see withMethod()); ModelsMethod with fixed-step models, which all carry one
  * \tparam Allocator_  the hybrid's allocator (see \ref Allocation)
  *
@@ -446,11 +446,11 @@ template <
 class ImmRecursion
 {
     static_assert(
-        internal::predictsBy<Model_, Method_>,
-        "a filter with fixed-step models predicts each mode by its model's own method, so it takes "
+        internal::propagatesBy<Model_, Method_>,
+        "a filter with fixed-step models propagates each mode by its model's own method, so it takes "
         "ModelsMethod, the default, as its method"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
     /// whether the modes' components are a square-root form, whose steps are FormSteps.h's
     static constexpr bool IsForm = internal::isOtherGaussianForm<Params<Component_>>;
@@ -460,14 +460,14 @@ public:
     using Scalar = typename Params<Component_>::Scalar;                     ///< the scalar type
     using SpaceType = typename Params<Component_>::SpaceType;               ///< the state space
     using ModelType = Model_;                                               ///< the switching model
-    using MethodType = Method_;                                             ///< the prediction method
+    using MethodType = Method_;                                             ///< the propagation method
     using ModeSpaceType = typename Model_::ModeSpaceType;                   ///< the discrete mode space
     using ComponentType = Params<Component_>;                               ///< one mode's component
     using StateType = HybridParams<Component_, ModeSpaceType, Allocator_>;  ///< the state the steps act on
     using allocator_type = Allocator_;                                      ///< the scratch's allocator
 
-    /** what predictJoint() records */
-    using JointType = HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, Allocator_>;
+    /** what propagateJoint() records */
+    using JointType = HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, Allocator_>;
 
     static constexpr bool Reentrant = false;  ///< the steps write the scratch, so they run one at a time
 
@@ -538,14 +538,14 @@ public:
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
     using GivenUpdateType = std::expected<GivenResultType<M, Space, P, Selection>, NumericError>;
 
-    /** The recursion with switching model \a model and prediction method \a method, which the
-     * modes whose models carry none of their own predict by, with scratch for every mode from
+    /** The recursion with switching model \a model and propagation method \a method, which the
+     * modes whose models carry none of their own propagate by, with scratch for every mode from
      * \a allocator. Fixed-step models carry their own method, so there is none to give.
      */
     explicit ImmRecursion(Model_ model, MethodFor<Model_, Method_> method = {}, Allocator_ const & allocator = {})
         : m_model{std::move(model)}
-        , m_method{internal::predictionMethod(m_model, std::move(method))}
-        , m_predicted(ComponentAllocator(allocator))
+        , m_method{internal::propagationMethod(m_model, std::move(method))}
+        , m_propagated(ComponentAllocator(allocator))
         , m_posterior(ComponentAllocator(allocator))
     {
         reserveScratch();
@@ -555,7 +555,7 @@ public:
     [[nodiscard]] allocator_type
     get_allocator() const
     {
-        return allocator_type(m_predicted.get_allocator());
+        return allocator_type(m_propagated.get_allocator());
     }
 
     /** Replaces the scratch with storage from \a allocator, when a state from another allocator
@@ -564,7 +564,7 @@ public:
     void
     resetScratch(Allocator_ const & allocator)
     {
-        m_predicted = ConditionalsType(ComponentAllocator(allocator));
+        m_propagated = ConditionalsType(ComponentAllocator(allocator));
         m_posterior = ConditionalsType(ComponentAllocator(allocator));
         reserveScratch();
     }
@@ -583,7 +583,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method of the modes whose models carry none of their own;
+    /** \returns the propagation method of the modes whose models carry none of their own;
      * ModelsMethod with fixed-step models
      */
     [[nodiscard]] Method_ const &
@@ -608,70 +608,70 @@ public:
 
     /** Mixes \a state's components through the chain over \a dt, any TimeStep (see \ref Time),
      * \f$ \Pi = e^{Q \Delta t} \f$, moves each by \a dt through its mode's process model, with
-     * \a inputs passed as in Emrys::predict(), and moves the mode probabilities by \f$ \Pi \f$.
+     * \a inputs passed as in Emrys::propagate(), and moves the mode probabilities by \f$ \Pi \f$.
      *
      * \returns nothing for Gaussians; for a square-root form, a \c std::expected with the error of
-     *          the first mode that could not take the step (see KalmanRecursion::predict()), which
+     *          the first mode that could not take the step (see KalmanRecursion::propagate()), which
      *          keeps the component it was to move from while the others move
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(StateType & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(StateType & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
         Scalar const step = internal::toScalarTime<Scalar>(dt);
-        return predictOver(state, m_model.transition(step), step, inputs...);
+        return propagateOver(state, m_model.transition(step), step, inputs...);
     }
 
     /** Mixes \a state's components through the chain, moves each by its mode's fixed-step model's
-     * step, by that model's method, with \a inputs passed as in Emrys::predict(), and moves the mode
-     * probabilities one step of the chain, returning as predict(state, dt, inputs...) does.
+     * step, by that model's method, with \a inputs passed as in Emrys::propagate(), and moves the mode
+     * probabilities one step of the chain, returning as propagate(state, dt, inputs...) does.
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(StateType & state, Inputs const &... inputs)
+    propagate(StateType & state, Inputs const &... inputs)
     {
         auto const & chainOverStep = m_model.transition();
         if constexpr (IsForm)
         {
             return moveModes(state, chainOverStep, [&](ComponentType & moved, auto const & model, auto const &) {
-                return internal::predictInPlace(moved, model, inputs...);
+                return internal::propagateInPlace(moved, model, inputs...);
             });
         }
         else
         {
             moveModes(state, chainOverStep, [&](ComponentType const & mixed, auto const & model, auto const &) {
-                return Emrys::predict(mixed, model, inputs...);
+                return Emrys::propagate(mixed, model, inputs...);
             });
         }
     }
 
-    /** Moves \a state forward as predict(state, dt, inputs...) does.
+    /** Moves \a state forward as propagate(state, dt, inputs...) does.
      *
-     * \returns the step as a HybridPredictedJoint, from the state's allocator, for a
+     * \returns the step as a HybridPropagatedJoint, from the state's allocator, for a
      * HybridGaussianHistory to record
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_> && !IsForm)
     [[nodiscard]] JointType
-    predictJoint(StateType & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagateJoint(StateType & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
         auto joint = emptyJoint(state);
-        predictJoint(state, dt, joint, inputs...);
+        propagateJoint(state, dt, joint, inputs...);
         return joint;
     }
 
-    /** As predictJoint(state, dt, inputs...), but into \a joint, whose storage is reused: with the
+    /** As propagateJoint(state, dt, inputs...), but into \a joint, whose storage is reused: with the
      * same joint at every step, recording allocates nothing once it has been filled.
      */
     template <typename JointAllocator, typename... Inputs>
         requires(!isFixedStep<Model_> && !IsForm)
     void
-    predictJoint(
+    propagateJoint(
         StateType & state,
         TimeStep<Scalar> auto const & dt,
-        HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
+        HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
@@ -682,36 +682,36 @@ public:
             joint,
             chainOverStep,
             [&](ComponentType const & filtered, auto const & model, auto const & method) {
-                return Emrys::predictJoint(method, filtered, model, step, inputs...);
+                return Emrys::propagateJoint(method, filtered, model, step, inputs...);
             },
             [&](ComponentType const & filtered, auto const & model, auto const & method) {
-                return Emrys::predict(method, filtered, model, step, inputs...);
+                return Emrys::propagate(method, filtered, model, step, inputs...);
             }
         );
-        predictOver(state, chainOverStep, step, inputs...);
+        propagateOver(state, chainOverStep, step, inputs...);
     }
 
-    /** Moves \a state forward as predict(state, inputs...) does with fixed-step models.
+    /** Moves \a state forward as propagate(state, inputs...) does with fixed-step models.
      *
-     * \returns the step as a HybridPredictedJoint, as predictJoint(state, dt, inputs...) does
+     * \returns the step as a HybridPropagatedJoint, as propagateJoint(state, dt, inputs...) does
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !IsForm)
     [[nodiscard]] JointType
-    predictJoint(StateType & state, Inputs const &... inputs)
+    propagateJoint(StateType & state, Inputs const &... inputs)
     {
         auto joint = emptyJoint(state);
-        predictJoint(state, joint, inputs...);
+        propagateJoint(state, joint, inputs...);
         return joint;
     }
 
-    /** As predictJoint(state, inputs...), but into \a joint, whose storage is reused. */
+    /** As propagateJoint(state, inputs...), but into \a joint, whose storage is reused. */
     template <typename JointAllocator, typename... Inputs>
         requires(isFixedStep<Model_> && !IsForm)
     void
-    predictJoint(
+    propagateJoint(
         StateType & state,
-        HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
+        HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
@@ -720,13 +720,13 @@ public:
             joint,
             m_model.transition(),
             [&](ComponentType const & filtered, auto const & model, auto const &) {
-                return Emrys::predictJoint(filtered, model, inputs...);
+                return Emrys::propagateJoint(filtered, model, inputs...);
             },
             [&](ComponentType const & filtered, auto const & model, auto const &) {
-                return Emrys::predict(filtered, model, inputs...);
+                return Emrys::propagate(filtered, model, inputs...);
             }
         );
-        predict(state, inputs...);
+        propagate(state, inputs...);
     }
 
     /** Conditions each of \a state's components on \a measurement, by the measurement's own
@@ -949,7 +949,7 @@ public:
             state.modes(),
             typename JointType::JointsType(state.get_allocator()),
             JointType::TransitionsType::Zero(modes, modes),
-            typename JointType::PredictionsType(state.get_allocator())
+            typename JointType::PropagationsType(state.get_allocator())
         };
         joint.joints.reserve(std::size_t(state.size()));
         joint.throughOtherModels.reserve(std::size_t(state.size() * (state.size() - 1)));
@@ -1113,44 +1113,44 @@ private:
     reserveScratch()
     {
         auto const modes = std::size_t(m_model.modeSpace().cardinality());
-        m_predicted.reserve(modes);
+        m_propagated.reserve(modes);
         if constexpr (!IsForm)
         {
             m_posterior.reserve(modes);
         }
     }
 
-    /** predict(state, dt, inputs...) with \a chain, the chain over \a step, already computed */
+    /** propagate(state, dt, inputs...) with \a chain, the chain over \a step, already computed */
     template <typename Chain, typename... Inputs>
     [[nodiscard]] auto
-    predictOver(StateType & state, Chain const & chain, Scalar step, Inputs const &... inputs)
+    propagateOver(StateType & state, Chain const & chain, Scalar step, Inputs const &... inputs)
     {
         if constexpr (IsForm)
         {
             return moveModes(state, chain, [&](ComponentType & moved, auto const & model, auto const & method) {
-                return internal::predictInPlace(method, moved, model, step, inputs...);
+                return internal::propagateInPlace(method, moved, model, step, inputs...);
             });
         }
         else
         {
             moveModes(state, chain, [&](ComponentType const & mixed, auto const & model, auto const & method) {
-                return Emrys::predict(method, mixed, model, step, inputs...);
+                return Emrys::propagate(method, mixed, model, step, inputs...);
             });
         }
     }
 
     /** Mixes \a state's components through \a chain, the chain over the step, moves each mode's
-     * mixed component by \a predictMode with its mode's process model and method, and moves the mode
-     * probabilities by \a chain: the body of both forms of predict(). For Gaussians \a predictMode
-     * returns the predicted component. For a square-root form it moves the component in place, in
+     * mixed component by \a propagateMode with its mode's process model and method, and moves the mode
+     * probabilities by \a chain: the body of both forms of propagate(). For Gaussians \a propagateMode
+     * returns the propagated component. For a square-root form it moves the component in place, in
      * the state when the chain mixes nothing and in the scratch the mixed one is built in otherwise,
      * and returns a \c std::expected; a mode it fails on keeps the component it was to move from.
      *
      * \returns nothing, or for a square-root form the first failed mode's error
      */
-    template <typename Chain, typename PredictMode>
+    template <typename Chain, typename PropagateMode>
     [[nodiscard]] auto
-    moveModes(StateType & state, Chain const & chain, PredictMode const & predictMode)
+    moveModes(StateType & state, Chain const & chain, PropagateMode const & propagateMode)
     {
         if constexpr (IsForm)
         {
@@ -1166,12 +1166,12 @@ private:
                 chain,
                 [&](Eigen::Index j, auto const & model, auto const & method) {
                     keepFirst(state.updateConditional(j, [&](ComponentType & own) {
-                        return predictMode(own, model, method);
+                        return propagateMode(own, model, method);
                     }));
                 },
                 [&](ComponentType && mixed, auto const & model, auto const & method) {
-                    m_predicted.push_back(std::move(mixed));
-                    keepFirst(predictMode(m_predicted.back(), model, method));
+                    m_propagated.push_back(std::move(mixed));
+                    keepFirst(propagateMode(m_propagated.back(), model, method));
                 }
             );
             return failure;
@@ -1182,10 +1182,10 @@ private:
                 state,
                 chain,
                 [&](Eigen::Index j, auto const & model, auto const & method) {
-                    m_predicted.push_back(predictMode(state.conditional(j), model, method));
+                    m_propagated.push_back(propagateMode(state.conditional(j), model, method));
                 },
                 [&](ComponentType && mixed, auto const & model, auto const & method) {
-                    m_predicted.push_back(predictMode(mixed, model, method));
+                    m_propagated.push_back(propagateMode(mixed, model, method));
                 }
             );
         }
@@ -1202,11 +1202,11 @@ private:
         Eigen::Index const count = state.size();
         auto const & logPrior = state.modes().logWeights();
         auto const & transitions = chain.matrix();
-        m_predicted.clear();
+        m_propagated.clear();
         if (transitions.isIdentity(Scalar(0)))
         {
             // The autonomous multiple model estimator: each mode's mixing puts all its weight on
-            // its own component, so each is predicted as it is, and the probabilities carry over.
+            // its own component, so each is propagated as it is, and the probabilities carry over.
             for (Eigen::Index j = 0; j < count; ++j)
             {
                 m_model.visit(j, m_method, [&](auto const & model, auto const & method) {
@@ -1215,11 +1215,11 @@ private:
             }
             if constexpr (!IsForm)
             {
-                state.swapConditionals(m_predicted);
+                state.swapConditionals(m_propagated);
             }
             return;
         }
-        CategoricalParams<ModeSpaceType, Scalar> const predictedModes = Emrys::predict(state.modes(), chain);
+        CategoricalParams<ModeSpaceType, Scalar> const propagatedModes = Emrys::propagate(state.modes(), chain);
 
         auto const conditional = [&](Eigen::Index i) -> ComponentType const & {
             return state.conditional(i);
@@ -1229,7 +1229,7 @@ private:
         for (Eigen::Index j = 0; j < count; ++j)
         {
             // A mode the chain can't reach starts from its own component, which is never weighted.
-            bool const reachable = predictedModes.logWeight(j) > -Eigen::NumTraits<Scalar>::infinity();
+            bool const reachable = propagatedModes.logWeight(j) > -Eigen::NumTraits<Scalar>::infinity();
             for (Eigen::Index i = 0; i < count; ++i)
             {
                 logMixing(i) = reachable ? Eigen::numext::log(transitions(i, j)) + logPrior(i)
@@ -1242,23 +1242,23 @@ private:
                 moveMixed(std::move(mixed), model, method);
             });
         }
-        state.swapConditionals(m_predicted);
-        state.setModes(predictedModes);
+        state.swapConditionals(m_propagated);
+        state.setModes(propagatedModes);
     }
 
-    /** Fills \a joint with \a state before a prediction: the mode probabilities, the matrix of
-     * \a chain, the chain over the step, each mode's component moved by \a predictMode through its
-     * own process model, as a PredictedJoint, and by \a predictThrough through every other mode's.
-     * The body of both forms of predictJoint(), before they predict.
+    /** Fills \a joint with \a state before a propagation: the mode probabilities, the matrix of
+     * \a chain, the chain over the step, each mode's component moved by \a propagateMode through its
+     * own process model, as a PropagatedJoint, and by \a propagateThrough through every other mode's.
+     * The body of both forms of propagateJoint(), before they propagate.
      */
-    template <typename JointAllocator, typename Chain, typename PredictMode, typename PredictThrough>
+    template <typename JointAllocator, typename Chain, typename PropagateMode, typename PropagateThrough>
     void
     recordJoint(
         StateType const & state,
-        HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
+        HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
         Chain const & chain,
-        PredictMode const & predictMode,
-        PredictThrough const & predictThrough
+        PropagateMode const & propagateMode,
+        PropagateThrough const & propagateThrough
     ) const
     {
         Eigen::Index const count = state.size();
@@ -1271,14 +1271,14 @@ private:
         for (Eigen::Index j = 0; j < count; ++j)
         {
             m_model.visit(j, m_method, [&](auto const & model, auto const & method) {
-                joint.joints.push_back(predictMode(state.conditional(j), model, method));
+                joint.joints.push_back(propagateMode(state.conditional(j), model, method));
             });
             for (Eigen::Index i = 0; i < count; ++i)
             {
                 if (i != j)
                 {
                     m_model.visit(i, m_method, [&](auto const & model, auto const & method) {
-                        joint.throughOtherModels.push_back(predictThrough(state.conditional(j), model, method));
+                        joint.throughOtherModels.push_back(propagateThrough(state.conditional(j), model, method));
                     });
                 }
             }
@@ -1434,10 +1434,10 @@ private:
     }
 
     Model_ m_model;                                   ///< the switching model
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
 
-    // Scratch, exchanged with the state's components: the predicted ones and the posterior ones.
-    ConditionalsType m_predicted;  ///< the mixed and predicted components
+    // Scratch, exchanged with the state's components: the propagated ones and the posterior ones.
+    ConditionalsType m_propagated;  ///< the mixed and propagated components
 
     ConditionalsType m_posterior;  ///< the updated components
 };
@@ -1467,10 +1467,10 @@ struct RecursionFor<Hybrid<Component_, ModeSpace_, HybridAllocator>, Model, Meth
  * and the ImmRecursion that mixes it through a switching process model and
  * updates it per mode.
  *
- * predict() first mixes: the component that mode \a j starts from is the collapse of every
+ * propagate() first mixes: the component that mode \a j starts from is the collapse of every
  * mode's component, weighted by the probability \f$ \mu_{i \mid j} \propto \Pi_{ij} \mu_i \f$
  * that the target was in mode \a i given that it is now in \a j. Each mixed component is then
- * predicted through its mode's process model, by the model's own method where it carries one
+ * propagated through its mode's process model, by the model's own method where it carries one
  * (withMethod(), FixedStepModel) and by the filter's otherwise [switching-models], and the
  * mode probabilities move by the chain over the step: \f$ \Pi = e^{Q \Delta t} \f$ of the
  * continuous-time chain, or with fixed-step models the MarkovChain. update() updates each mode's component as a
@@ -1499,7 +1499,7 @@ struct RecursionFor<Hybrid<Component_, ModeSpace_, HybridAllocator>, Model, Meth
  *                                       ContinuousTimeMarkovChain<Sensor>::persistent(0.2));
  * auto filter = ImmFilter{chain, byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(turn)),
  *                  Hybrid{CategoricalParams<Mode>{}, initial}};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * auto const updated = filter.update(fix);  // every mode, with the fix's own noise
  * auto const robust = filter.update(robustFix);  // noise by Sensor: inlier and outlier are its values
  * auto const biased = filter.update(byMode<Sensor>(when<Inlier>(fix), when<Outlier>(biasedFix)));
@@ -1514,22 +1514,22 @@ struct RecursionFor<Hybrid<Component_, ModeSpace_, HybridAllocator>, Model, Meth
  * sensor's model says which it means, once, by giving its noise by mode axis or not.
  *
  * A mode whose update the policy rejects keeps its prior component and gets probability zero,
- * from which the chain can bring it back at the next prediction. The component it comes back
+ * from which the chain can bring it back at the next propagation. The component it comes back
  * with is not its stale prior: mixing weights each mode's component by its probability, so the
  * revived mode starts from the modes that kept the measurement. When every mode rejects the
  * measurement, it is rejected and the state is unchanged. With one mode the filter is a
  * KalmanFilter. With the chain that never moves, <tt>ContinuousTimeMarkovChain<Mode>{}</tt>, whose
  * every step is the identity, it is the autonomous
  * multiple model estimator, which AmmFilter spells: each mode's mixing
- * weights put everything on its own component, so predict() skips the mixing and leaves the
+ * weights put everything on its own component, so propagate() skips the mixing and leaves the
  * mode probabilities as they are.
  *
- * The predicted and posterior components are built in scratch from the state's allocator and
+ * The propagated and posterior components are built in scratch from the state's allocator and
  * exchanged with the state's, so on a bounded space its steps allocate nothing;
  * update(measurement, policy, result) also reuses the result's storage (see \ref Allocation).
  *
- * With \a M modes, a prediction costs \a M mixing collapses, each over the modes of nonzero
- * weight, none on the identity chain, and \a M predictions through the modes' models; a
+ * With \a M modes, a propagation costs \a M mixing collapses, each over the modes of nonzero
+ * weight, none on the identity chain, and \a M propagations through the modes' models; a
  * continuous-time chain adds the exponential of its \a M × \a M generator. Every mode transforms
  * its own mixed component, even where two modes' models differ only in their noise, since the
  * mixing weights of mode \a j depend on \a j [switching-models]. An update costs \a M updates of a
@@ -1541,15 +1541,15 @@ struct RecursionFor<Hybrid<Component_, ModeSpace_, HybridAllocator>, Model, Meth
  * the ImmRecursion and changes its step, runs in place of the ImmRecursion:
  * <tt>ImmFilter{recursion, state}</tt> deduces it as the last argument but the upkeep
  * (decisions.md [filters-and-recursions], [user-extension-points]). The filter calls its
- * predict(), update(), and, where the filter's are called, predictJoint() and the update into a
+ * propagate(), update(), and, where the filter's are called, propagateJoint() and the update into a
  * result, as the ImmRecursion takes them; and resetScratch(allocator) where it has one, when
  * setState() brings a state from another allocator.
  *
  * \tparam Component_  the component given one mode (see Component), a Gaussian over the state
  *                     space (see \ref Spaces)
  * \tparam Model_      a SwitchingModel over the mode space, of process models whose blocks
- *                     partition the state space; with fixed-step models, predict() takes no time step
- * \tparam Method_     the prediction method of every mode whose model carries none of its own
+ *                     partition the state space; with fixed-step models, propagate() takes no time step
+ * \tparam Method_     the propagation method of every mode whose model carries none of its own
  *                    (see withMethod()); ModelsMethod with fixed-step models, which all carry one
  * \tparam Allocator_  the state's allocator (see \ref Allocation)
  * \tparam Recursion_  the steps it runs on the state (see Recursion): the ImmRecursion unless given one
@@ -1581,18 +1581,18 @@ public:
     using Scalar = typename RecursionType::Scalar;         ///< the scalar type
     using SpaceType = typename RecursionType::SpaceType;   ///< the state space
     using ModelType = Model_;                              ///< the process model
-    using MethodType = Method_;                            ///< the prediction method
+    using MethodType = Method_;                            ///< the propagation method
     using ModeSpaceType = typename Model_::ModeSpaceType;  ///< the discrete mode space
     using StateType = typename RecursionType::StateType;   ///< the state the filter owns
     using ComponentType = Params<Component_>;              ///< one component of the state
     using allocator_type = Allocator_;                     ///< the state's allocator
 
-    /** what predictJoint() returns */
-    using JointType = HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, Allocator_>;
+    /** what propagateJoint() returns */
+    using JointType = HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, Allocator_>;
 
-    /** A filter with switching model \a model, initial state \a state, prediction method \a method,
+    /** A filter with switching model \a model, initial state \a state, propagation method \a method,
      * and upkeep \a upkeep, which maintain() runs. Fixed-step models carry their own method, so there
-     * is none to give; each mode predicts by its own model's. The filter runs the ImmRecursion, with
+     * is none to give; each mode propagates by its own model's. The filter runs the ImmRecursion, with
      * scratch from the state's allocator.
      */
     ImmFilter(
@@ -1609,7 +1609,7 @@ public:
         checkState(m_state);
     }
 
-    /** A filter with switching model \a model, initial state \a state, the default prediction method,
+    /** A filter with switching model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     ImmFilter(Model_ model, StateType state, std::type_identity_t<Upkeep_> upkeep)
@@ -1709,7 +1709,7 @@ public:
         return m_recursion.model();
     }
 
-    /** \returns the prediction method of the modes whose models carry none of their own;
+    /** \returns the propagation method of the modes whose models carry none of their own;
      * ModelsMethod with fixed-step models
      */
     [[nodiscard]] Method_ const &
@@ -1720,55 +1720,55 @@ public:
 
     /** Mixes the modes' components through the chain over \a dt, any TimeStep (see \ref Time),
      * \f$ \Pi = e^{Q \Delta t} \f$, moves each by \a dt through its mode's process model, with
-     * \a inputs passed as in Emrys::predict(), and moves the mode probabilities by \f$ \Pi \f$.
+     * \a inputs passed as in Emrys::propagate(), and moves the mode probabilities by \f$ \Pi \f$.
      *
      * \returns nothing for Gaussians; for a square-root form, a \c std::expected that is empty
-     *          when a mode could not take the step (see ImmRecursion::predict())
+     *          when a mode could not take the step (see ImmRecursion::propagate())
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        return m_recursion.predict(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
+        return m_recursion.propagate(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
     }
 
     /** Mixes the modes' components through the chain, moves each by its mode's fixed-step model's
-     * step, by that model's method, with \a inputs passed as in Emrys::predict(), and moves the mode
-     * probabilities one step of the chain, returning as predict(dt, inputs...) does.
+     * step, by that model's method, with \a inputs passed as in Emrys::propagate(), and moves the mode
+     * probabilities one step of the chain, returning as propagate(dt, inputs...) does.
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(Inputs const &... inputs)
+    propagate(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return m_recursion.predict(m_state, inputs...);
+        return m_recursion.propagate(m_state, inputs...);
     }
 
     /** Moves the state forward by \a steps of the fixed-step models, as that many calls of
-     * predict(inputs...) do, with \a inputs at every step: the chain takes a step each time. For a
+     * propagate(inputs...) do, with \a inputs at every step: the chain takes a step each time. For a
      * square-root form it stops at the first step a mode could not take, returning its error.
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(Steps steps, Inputs const &... inputs)
+    propagate(Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
-        using Result = decltype(m_recursion.predict(m_state, inputs...));
+        using Result = decltype(m_recursion.propagate(m_state, inputs...));
         if constexpr (std::is_void_v<Result>)
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                m_recursion.predict(m_state, inputs...);
+                m_recursion.propagate(m_state, inputs...);
             }
         }
         else
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                if (Result result = m_recursion.predict(m_state, inputs...); !result)
+                if (Result result = m_recursion.propagate(m_state, inputs...); !result)
                 {
                     return result;
                 }
@@ -1777,57 +1777,57 @@ public:
         }
     }
 
-    /** Moves the state forward as predict(dt, inputs...) does.
+    /** Moves the state forward as propagate(dt, inputs...) does.
      *
-     * \returns the step as a HybridPredictedJoint, from the state's allocator, for a
+     * \returns the step as a HybridPropagatedJoint, from the state's allocator, for a
      * HybridGaussianHistory to record
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] JointType
-    predictJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagateJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        return m_recursion.predictJoint(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
+        return m_recursion.propagateJoint(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
     }
 
-    /** As predictJoint(dt, inputs...), but into \a joint, whose storage is reused: with the same
+    /** As propagateJoint(dt, inputs...), but into \a joint, whose storage is reused: with the same
      * joint at every step, recording allocates nothing once it has been filled.
      */
     template <typename JointAllocator, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    predictJoint(
+    propagateJoint(
         TimeStep<Scalar> auto const & dt,
-        HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
+        HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
-        m_recursion.predictJoint(m_state, internal::toScalarTime<Scalar>(dt), joint, inputs...);
+        m_recursion.propagateJoint(m_state, internal::toScalarTime<Scalar>(dt), joint, inputs...);
     }
 
-    /** Moves the state forward as predict(inputs...) does with fixed-step models.
+    /** Moves the state forward as propagate(inputs...) does with fixed-step models.
      *
-     * \returns the step as a HybridPredictedJoint, as predictJoint(dt, inputs...) does
+     * \returns the step as a HybridPropagatedJoint, as propagateJoint(dt, inputs...) does
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] JointType
-    predictJoint(Inputs const &... inputs)
+    propagateJoint(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return m_recursion.predictJoint(m_state, inputs...);
+        return m_recursion.propagateJoint(m_state, inputs...);
     }
 
-    /** As predictJoint(inputs...), but into \a joint, whose storage is reused. */
+    /** As propagateJoint(inputs...), but into \a joint, whose storage is reused. */
     template <typename JointAllocator, typename... Inputs>
         requires isFixedStep<Model_>
     void
-    predictJoint(
-        HybridPredictedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
+    propagateJoint(
+        HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
-        m_recursion.predictJoint(m_state, joint, inputs...);
+        m_recursion.propagateJoint(m_state, joint, inputs...);
     }
 
     /** Conditions each mode's component on \a measurement, by the measurement's own method,

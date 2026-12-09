@@ -375,7 +375,7 @@ bodyRate(Eigen::Vector3d const & rate, double spectralDensity)
     );
 }
 
-// A measured direction in the world frame of a body-frame vector, predicted through map() of the
+// A measured direction in the world frame of a body-frame vector, propagated through map() of the
 // attitude block the measurement is handed.
 template <typename Method>
 auto
@@ -411,7 +411,7 @@ copiedDirection(Eigen::Vector3d const & observed, Eigen::Vector3d const & body)
 
 // A Kalman filter whose process block and measurement work through map(), under Linearized (whose
 // automatic differentiation runs map() over dual scalars) and Unscented (over sigma points): the
-// prediction turns the attitude by Exp(ω dt) exactly, and the update matches the same filter
+// propagation turns the attitude by Exp(ω dt) exactly, and the update matches the same filter
 // written with copies to 1e-12, rounding in two orders of the same arithmetic.
 TEST(UnitQuaternion, KalmanFilterRunsModelsThroughMap)
 {
@@ -428,9 +428,9 @@ TEST(UnitQuaternion, KalmanFilterRunsModelsThroughMap)
     auto linearized = KalmanFilter{model, GaussianParams<Body>{mean, cov}};
     auto unscented = KalmanFilter{model, GaussianParams<Body>{mean, cov}, methods::unscented()};
     auto copied = KalmanFilter{model, GaussianParams<Body>{mean, cov}};
-    linearized.predict(0.5);
-    copied.predict(0.5);
-    unscented.predict(0.5);
+    linearized.propagate(0.5);
+    copied.propagate(0.5);
+    unscented.propagate(0.5);
 
     Eigen::Quaterniond const turnedOn = turned * UnitQuaternion::exponential(Eigen::Vector3d{0.5 * rate});
     EXPECT_TRUE(UnitQuaternion::map(block<Attitude>(Body{}, linearized.state().mean())).isApprox(turnedOn, 1e-14));

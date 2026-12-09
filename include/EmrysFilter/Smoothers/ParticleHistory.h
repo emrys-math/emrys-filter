@@ -32,9 +32,9 @@ namespace Emrys
  * smoothed particles.
  *
  * The caller keeps it, outside the filter (decisions.md [smoothing]): push() records the filter's
- * particles before each prediction, and smooth() takes its current particles and fills every
+ * particles before each propagation, and smooth() takes its current particles and fills every
  * step's smoothed set by following each current particle's genealogy back through the steps.
- * Prediction and update keep each particle in its place, so the only change of lineage between
+ * Propagation and update keep each particle in its place, so the only change of lineage between
  * two records is a resample, whose ancestors() the history takes when the set's resampleCount()
  * says one happened. At most one resample may fall between two records, since ancestors() keeps
  * only the last, and nothing else may renumber the particles there (ParticleSet::removeIf(), a
@@ -45,7 +45,7 @@ namespace Emrys
  * for (auto const & z : measurements)
  * {
  *     window.push(filter.state());
- *     filter.predict(rng, dt);
+ *     filter.propagate(rng, dt);
  *     static_cast<void>(filter.update(fix(z)));
  *     static_cast<void>(upkeep(filter.state(), rng));
  *     window.smooth(filter.state());
@@ -151,7 +151,7 @@ public:
 
         ~Step() = default;
 
-        /** The particles as push() recorded them, before the step's prediction. */
+        /** The particles as push() recorded them, before the step's propagation. */
         ParticleSetType particles;
 
         /** \f$ p(x_k \mid z_{1:N}) \f$ for the step's \f$ x_k \f$, as of the last smooth(): the
@@ -296,7 +296,7 @@ public:
         return m_steps.end();
     }
 
-    /** Records \a particles, the filter's state before its next prediction, as the newest step,
+    /** Records \a particles, the filter's state before its next propagation, as the newest step,
      * with their descent from the step before. A full fixed-lag history drops its oldest step and
      * reuses its node.
      */

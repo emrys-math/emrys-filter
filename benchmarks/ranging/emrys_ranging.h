@@ -52,11 +52,11 @@ public:
 
     /// Moves the estimate forward by the scenario's time step. The constant-velocity block is
     /// affine, so the fixed-step model holds its transition F and noise Q from construction, and
-    /// the prediction is F P F^T + Q without linearizing.
+    /// the propagation is F P F^T + Q without linearizing.
     void
-    predict()
+    propagate()
     {
-        m_filter.predict();
+        m_filter.propagate();
     }
 
     /// Conditions the estimate on the ranges \a z, one per anchor, and stops the program if the

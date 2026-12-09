@@ -427,18 +427,18 @@ expectHistoryIsAllocatorAware(History & history)
     EXPECT_EQ(history.lag(), lag);
 }
 
-// Predicts with \a filter over timeStep, or over its model's fixed step.
+// Propagates with \a filter over timeStep, or over its model's fixed step.
 template <typename Filter, typename... Leading>
 void
-predictOverTheStep(Filter & filter, Leading &... leading)
+propagateOverTheStep(Filter & filter, Leading &... leading)
 {
     if constexpr (Emrys::isFixedStep<typename Filter::ModelType>)
     {
-        filter.predict(leading...);
+        filter.propagate(leading...);
     }
     else
     {
-        filter.predict(leading..., timeStep);
+        filter.propagate(leading..., timeStep);
     }
 }
 

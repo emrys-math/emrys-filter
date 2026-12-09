@@ -3,7 +3,7 @@
 /** \file
  * RbParticleFilter (decisions.md [rb-particle-filter]): particles for one block of the state, each
  * carrying a Kalman filter over the rest, or an IMM filter under a switching model, with a coupled
- * prediction that draws the block from the predicted joint and conditions the rest on it. Read
+ * propagation that draws the block from the propagated joint and conditions the rest on it. Read
  * RbPointMassFilter.h next; the design review is docs/guide/rao-blackwellized-filters.md.
  */
 
@@ -227,7 +227,7 @@ private:
  * process model covers the whole state, and the sampled block's motion may depend on the rest,
  * as a position moves with a velocity kept %Gaussian.
  *
- * predict() moves each particle with its %Gaussian: it predicts the whole state given the
+ * propagate() moves each particle with its %Gaussian: it propagates the whole state given the
  * particle by the filter's method, with the process noise, which gives a %Gaussian over the new
  * state; draws the particle's new value from that %Gaussian's marginal on the sampled block; and
  * conditions the rest on the draw. The draw's offset tells the rest about the block's motion, as a
@@ -236,28 +236,28 @@ private:
  * update(prior, measurement, given)) and multiplies its weight by \f$ p(z \mid i) \f$.
  *
  * With \a Covariance_ SharedCovariance, every particle's %Gaussian has the same covariance: one
- * transform, at the heaviest particle, serves every particle in predict() and in update(), and
+ * transform, at the heaviest particle, serves every particle in propagate() and in update(), and
  * each particle costs a propagation or a measurement and a mean update. This is exact when the
  * dynamics and the measurement are affine in the rest of the state with the same Jacobian at every
  * particle, as in the classic mixed linear/nonlinear model; the measurement may depend on the
  * sampled block arbitrarily. Its noise must be one %Gaussian. With PerPointCovariance, each particle
- * is its own Kalman filter, predicted and updated by its own transform, and an update's branches
+ * is its own Kalman filter, propagated and updated by its own transform, and an update's branches
  * are reduced by a policy (Collapse, Select, or a Gate) as a KalmanFilter's are. A measurement
  * known only by its likelihood of the sampled block (a model with logLikelihood(g) and no
  * function) multiplies each particle's weight by it and leaves the Gaussians alone.
  *
  * With \a Model_ a SwitchingModel over the whole state, each particle holds a HybridGaussian over
- * the rest, an IMM filter's state, so each particle is an IMM filter given its value. predict()
- * mixes each particle's modes through the chain, predicts the whole state given the particle
- * through each mode's model, draws a mode from the predicted mode probabilities and the particle's
- * new value from that mode's prediction, and conditions every mode's %Gaussian on the draw, with
- * each mode's probability multiplied by the density of the draw under that mode's prediction: the
+ * the rest, an IMM filter's state, so each particle is an IMM filter given its value. propagate()
+ * mixes each particle's modes through the chain, propagates the whole state given the particle
+ * through each mode's model, draws a mode from the propagated mode probabilities and the particle's
+ * new value from that mode's propagation, and conditions every mode's %Gaussian on the draw, with
+ * each mode's probability multiplied by the density of the draw under that mode's propagation: the
  * draw tells the modes apart, as it tells the rest about the block's motion. The weights don't
  * change. update() updates each particle as ImmRecursion::update(state, measurement, given,
  * policy) does and multiplies its weight by \f$ p(z \mid i) = \sum_m P(m \mid i) \, p(z \mid m, i) \f$,
  * so noise by mode axis (ModeNoise) updates each mode with the component its value names, as in
  * an ImmFilter. The covariance form is then PerPointCovariance, and the particles' steps share
- * the recursion's scratch, so they run one at a time: predict() and update() take Sequential
+ * the recursion's scratch, so they run one at a time: propagate() and update() take Sequential
  * alone, except an update by a likelihood alone, which leaves the hybrids as they were.
  * state().modes() sums the particles' modes.
  *
@@ -266,7 +266,7 @@ private:
  *
  * The Rao-Blackwellized particle filter of \ref Doucet2000 "Doucet et al. (2000)" and the
  * marginalized particle filter of \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)",
- * whose §IV gives the prediction that draws the nonlinear substate from the predicted joint and
+ * whose §IV gives the propagation that draws the nonlinear substate from the propagated joint and
  * conditions the linear one on the draw.
  *
  * Its scratch (the draws, the posterior Gaussians, and the per-particle likelihoods) comes from
@@ -279,7 +279,7 @@ private:
  * auto initial = drawParticleGaussian<Position>(prior, 500, rng);
  * auto filter =
  *     RbParticleFilter{ConstantVelocity<Position, Velocity>{0.1},
- * std::move(initial)}; filter.predict(rng, dt);
+ * std::move(initial)}; filter.propagate(rng, dt);
  * auto const updated = filter.update(range);  // nonlinear in Position
  * upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))(filter.state());
  * filter.state().toDensity()->collapsed();
@@ -288,11 +288,11 @@ private:
  * \tparam Space_       the whole state space
  * \tparam Path_        the block the particles sample, as a tag or a TagPath
  * \tparam Model_       the process model over the whole state, a ProcessModel or a
- *                      FixedStepModel; with a FixedStepModel, predict() takes no time step; a
+ *                      FixedStepModel; with a FixedStepModel, propagate() takes no time step; a
  *                      SwitchingModel gives each particle a hybrid
  * \tparam Covariance_  SharedCovariance or PerPointCovariance; PerPointCovariance under a
  *                      SwitchingModel
- * \tparam Method_      the prediction method: Linearized or Unscented; a FixedStepModel's
+ * \tparam Method_      the propagation method: Linearized or Unscented; a FixedStepModel's
  *                      own; under a SwitchingModel, that of each mode whose model carries
  *                      none of its own (see withMethod()), and ModelsMethod with fixed-step models
  * \tparam Scalar_      scalar type, \c double by default
@@ -338,17 +338,17 @@ class RbParticleFilter
     }
 
     static_assert(
-        internal::predictsBy<Model_, Method_>,
-        "a filter with a fixed-step model predicts by the model's method"
+        internal::propagatesBy<Model_, Method_>,
+        "a filter with a fixed-step model propagates by the model's method"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
 public:
 
     using Scalar = Scalar_;      ///< the scalar type
     using SpaceType = Space_;    ///< the state space
     using ModelType = Model_;    ///< the process model
-    using MethodType = Method_;  ///< the prediction method
+    using MethodType = Method_;  ///< the propagation method
     /** The state the filter owns: a %Gaussian per particle, or a hybrid under a switching model. */
     using StateType = ParticleGaussianParams<
         Space_,
@@ -360,7 +360,7 @@ public:
     using ConditionalType = typename StateType::ConditionalType;  ///< a particle's distribution over the rest
     using allocator_type = Allocator_;                            ///< the state's allocator
 
-    /** A filter with process model \a model over the whole state, initial state \a state, prediction
+    /** A filter with process model \a model over the whole state, initial state \a state, propagation
      * method \a method, which a fixed-step model carries instead, and upkeep \a upkeep, which
      * maintain() runs. Its scratch comes from the state's allocator, with room for the state's
      * capacity if it has one. The model is not deduced from here, so that the deduction guide below,
@@ -384,7 +384,7 @@ public:
     }
 
     /** A filter with process model \a model over the whole state, initial state \a state, the
-     * default prediction method, and upkeep \a upkeep, which maintain() runs.
+     * default propagation method, and upkeep \a upkeep, which maintain() runs.
      */
     RbParticleFilter(std::type_identity_t<Model_> model, StateType state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
@@ -465,7 +465,7 @@ public:
         return m_steps.model();
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -473,34 +473,34 @@ public:
     }
 
     /** Moves each particle and its %Gaussian forward by \a dt, any TimeStep (see \ref Time):
-     * predicts the whole state given the particle through the process model, with \a inputs
-     * passed as in Emrys::predict(), draws the particle's new value from the prediction's marginal
+     * propagates the whole state given the particle through the process model, with \a inputs
+     * passed as in Emrys::propagate(), draws the particle's new value from the propagation's marginal
      * on the sampled block with \a rng, and conditions the rest on it. The weights are unchanged.
      *
      * The draws are taken first, one standard normal vector per particle. With a hybrid per
      * particle, each particle then draws its mode with one uniform draw, in order.
      *
      * \returns nothing; with a hybrid per particle, a \c std::expected with NotPositiveDefinite if
-     * a mode the chain reaches predicts the sampled block with a covariance that is not positive
+     * a mode the chain reaches propagates the sampled block with a covariance that is not positive
      * definite, so that the draw has no density under it, with the state unchanged
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
     {
-        return predict(execution::sequential, rng, dt, inputs...);
+        return propagate(execution::sequential, rng, dt, inputs...);
     }
 
-    /** predict(rng, dt, inputs...) under \a policy: the draws are taken first, as the sequential
-     * prediction takes them, and each particle and its %Gaussian then move as a for-each, so the
+    /** propagate(rng, dt, inputs...) under \a policy: the draws are taken first, as the sequential
+     * propagation takes them, and each particle and its %Gaussian then move as a for-each, so the
      * result is Sequential's (see \ref Execution). The process model's propagate() then runs for
      * several particles at once. Hybrid particles take Sequential alone.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(P && policy, G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(P && policy, G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
     {
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
         if constexpr (Switching)
@@ -510,12 +510,12 @@ public:
             return moveHybridParticles(
                 rng,
                 chainOverStep,
-                [&](auto const & model, auto const & method, auto const & predictBy) {
+                [&](auto const & model, auto const & method, auto const & propagateBy) {
                     auto const call = internal::modelWith(std::cref(model), inputs...);
                     auto const resolved = internal::resolveProcess(call, m_state.space());
                     return std::apply(
                         [&](auto const &... uncertain) {
-                            return predictBy(
+                            return propagateBy(
                                 method,
                                 resolved.template noise<Scalar_>(step),
                                 internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{
@@ -532,33 +532,33 @@ public:
         }
         else
         {
-            predictOne(std::forward<P>(policy), rng, step, inputs...);
+            propagateOne(std::forward<P>(policy), rng, step, inputs...);
         }
     }
 
     /** Moves each particle and its %Gaussian forward by the fixed-step model's step, as
-     * predict(rng, dt, inputs...) does, with the model's cached \f$ Q \f$. Under a cached
-     * transition and with no inputs, the prediction given each particle is
+     * propagate(rng, dt, inputs...) does, with the model's cached \f$ Q \f$. Under a cached
+     * transition and with no inputs, the propagation given each particle is
      * \f$ F_r P_i F_r^T + Q \f$, with \f$ F_r \f$ the transition's columns for the rest of the
-     * state, rather than a transform; with a hybrid per particle, each mode predicts by its model's
+     * state, rather than a transform; with a hybrid per particle, each mode propagates by its model's
      * transform.
      *
-     * \returns as predict(rng, dt, inputs...) does
+     * \returns as propagate(rng, dt, inputs...) does
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(G & rng, Inputs const &... inputs)
+    propagate(G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return predict(execution::sequential, rng, inputs...);
+        return propagate(execution::sequential, rng, inputs...);
     }
 
-    /** predict(rng, inputs...) under \a policy, as predict(policy, rng, dt, inputs...) runs. */
+    /** propagate(rng, inputs...) under \a policy, as propagate(policy, rng, dt, inputs...) runs. */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(P && policy, G & rng, Inputs const &... inputs)
+    propagate(P && policy, G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         if constexpr (Switching)
@@ -568,12 +568,12 @@ public:
             return moveHybridParticles(
                 rng,
                 chainOverStep,
-                [&](auto const & model, auto const & method, auto const & predictBy) {
+                [&](auto const & model, auto const & method, auto const & propagateBy) {
                     auto const call = internal::modelWith(std::cref(model.model()), inputs...);
                     auto const resolved = internal::resolveProcess(call, m_state.space());
                     return std::apply(
                         [&](auto const &... uncertain) {
-                            return predictBy(
+                            return propagateBy(
                                 method,
                                 model.noise(),
                                 internal::ProcessStepValues<
@@ -589,39 +589,39 @@ public:
         }
         else
         {
-            predictOneFixed(std::forward<P>(policy), rng, inputs...);
+            propagateOneFixed(std::forward<P>(policy), rng, inputs...);
         }
     }
 
     /** Moves each particle and its %Gaussian forward by \a steps of the fixed-step model, as that
-     * many calls of predict(rng, inputs...) do, with \a inputs at every step and the draws in the
+     * many calls of propagate(rng, inputs...) do, with \a inputs at every step and the draws in the
      * same order.
      *
-     * \returns as predict(rng, inputs...) does; with a hybrid per particle, the first failed step's
+     * \returns as propagate(rng, inputs...) does; with a hybrid per particle, the first failed step's
      * error, the steps after it not taken
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(G & rng, Steps steps, Inputs const &... inputs)
+    propagate(G & rng, Steps steps, Inputs const &... inputs)
     {
-        return predict(execution::sequential, rng, steps, inputs...);
+        return propagate(execution::sequential, rng, steps, inputs...);
     }
 
-    /** predict(rng, steps, inputs...) under \a policy, as that many calls of
-     * predict(policy, rng, inputs...) run.
+    /** propagate(rng, steps, inputs...) under \a policy, as that many calls of
+     * propagate(policy, rng, inputs...) run.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(P && policy, G & rng, Steps steps, Inputs const &... inputs)
+    propagate(P && policy, G & rng, Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
         if constexpr (Switching)
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                if (auto moved = predict(policy, rng, inputs...); !moved)
+                if (auto moved = propagate(policy, rng, inputs...); !moved)
                 {
                     return moved;
                 }
@@ -632,7 +632,7 @@ public:
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                predict(policy, rng, inputs...);
+                propagate(policy, rng, inputs...);
             }
         }
     }
@@ -902,11 +902,11 @@ private:
     }
 
     /** Moves the particles by the process model, \a step forward, with \a inputs: the body of
-     * predict(policy, rng, dt, inputs...) without a switching model.
+     * propagate(policy, rng, dt, inputs...) without a switching model.
      */
     template <typename P, typename G, typename... Inputs>
     void
-    predictOne(P && policy, G & rng, Scalar_ step, Inputs const &... inputs)
+    propagateOne(P && policy, G & rng, Scalar_ step, Inputs const &... inputs)
     {
         auto const call = internal::modelWith(std::cref(m_steps.model()), inputs...);
         auto const resolved = internal::resolveProcess(call, m_state.space());
@@ -927,11 +927,11 @@ private:
     }
 
     /** Moves the particles by the fixed-step model's step, with \a inputs: the body of
-     * predict(policy, rng, inputs...) without a switching model.
+     * propagate(policy, rng, inputs...) without a switching model.
      */
     template <typename P, typename G, typename... Inputs>
     void
-    predictOneFixed(P && policy, G & rng, Inputs const &... inputs)
+    propagateOneFixed(P && policy, G & rng, Inputs const &... inputs)
     {
         auto const & model = m_steps.model();
         auto const call = internal::modelWith(std::cref(model.model()), inputs...);
@@ -952,13 +952,13 @@ private:
         );
     }
 
-    /** \returns the whole state predicted given a particle at \a pinned with \a conditional over the
+    /** \returns the whole state propagated given a particle at \a pinned with \a conditional over the
      * rest, through \a propagate (the whole state's step) by \a method with \a inputs, with the
      * process noise \a noise added
      */
     template <typename M, typename NoiseDerived, typename Propagate, typename PinnedVector, typename... Inputs>
     [[nodiscard]] GaussianParams<Space_, Scalar_>
-    predictWhole(
+    propagateWhole(
         M const & method,
         Eigen::MatrixBase<NoiseDerived> const & noise,
         Propagate const & propagate,
@@ -973,27 +973,27 @@ private:
             split,
             pinned
         };
-        auto predicted = internal::transformBy(method, f, m_state.space(), conditional, inputs...);
-        predicted.setCovariance(predicted.covarianceLower() + noise);
-        return predicted;
+        auto propagated = internal::transformBy(method, f, m_state.space(), conditional, inputs...);
+        propagated.setCovariance(propagated.covarianceLower() + noise);
+        return propagated;
     }
 
-    /** Moves each particle's value and hybrid forward: the body of every form of predict() under a
-     * switching model. \a stepOf(model, method, predictBy) calls \a predictBy(method, noise,
-     * propagate, inputs...) with one mode's prediction method, which is the model's own where it
+    /** Moves each particle's value and hybrid forward: the body of every form of propagate() under a
+     * switching model. \a stepOf(model, method, propagateBy) calls \a propagateBy(method, noise,
+     * propagate, inputs...) with one mode's propagation method, which is the model's own where it
      * carries one and the filter's otherwise [switching-models], process noise, whole state's step,
      * and uncertain inputs.
      *
      * The standard normal draws are taken first, one vector per particle. Then, particle by
-     * particle, each mode's component is mixed through the chain as ImmRecursion::predict() mixes it,
-     * a mode is drawn from the predicted mode probabilities with one uniform draw, and the whole
-     * state is predicted given the particle through each mode's model, the drawn mode's first. The
-     * particle's new value is drawn from the drawn mode's prediction, every mode's %Gaussian over the
+     * particle, each mode's component is mixed through the chain as ImmRecursion::propagate() mixes it,
+     * a mode is drawn from the propagated mode probabilities with one uniform draw, and the whole
+     * state is propagated given the particle through each mode's model, the drawn mode's first. The
+     * particle's new value is drawn from the drawn mode's propagation, every mode's %Gaussian over the
      * rest is conditioned on it, and every mode's probability is multiplied by the density of the
-     * draw under that mode's prediction. The new hybrids are built in the posterior store and swapped
+     * draw under that mode's propagation. The new hybrids are built in the posterior store and swapped
      * in once every particle has moved.
      *
-     * \returns nothing, or NotPositiveDefinite if a mode the chain reaches predicts the sampled block
+     * \returns nothing, or NotPositiveDefinite if a mode the chain reaches propagates the sampled block
      * with a covariance that is not positive definite, with the state unchanged
      */
     template <typename G, typename Chain, typename StepOf>
@@ -1037,8 +1037,8 @@ private:
             auto const & prior = m_state.m_conditionals.conditional(i);
             auto & posterior = m_posterior.conditional(i);
             PinnedVector const pinned = m_state.particle(i);
-            ModesType predictedModes = mixes ? Emrys::predict(prior.modes(), chain) : prior.modes();
-            auto const logTotal = predictedModes.logTotalWeight();
+            ModesType propagatedModes = mixes ? Emrys::propagate(prior.modes(), chain) : prior.modes();
+            auto const logTotal = propagatedModes.logTotalWeight();
             if (!logTotal)
             {
                 return std::unexpected{logTotal.error()};
@@ -1046,7 +1046,7 @@ private:
             Eigen::Index const drawn = internal::drawIndex<Scalar_>(
                 modes,
                 [&](Eigen::Index m) {
-                    return Eigen::numext::exp(predictedModes.logWeight(m) - *logTotal);
+                    return Eigen::numext::exp(propagatedModes.logWeight(m) - *logTotal);
                 },
                 rng
             );
@@ -1055,24 +1055,24 @@ private:
             {
                 // The drawn mode first, since every mode is conditioned on its draw.
                 Eigen::Index const j = pass == 0 ? drawn : (pass - 1 < drawn ? pass - 1 : pass);
-                bool const reachable = predictedModes.logWeight(j) > none;
-                auto const predictFrom = [&](ComponentType const & start) {
-                    auto predicted = std::optional<Whole>{};
+                bool const reachable = propagatedModes.logWeight(j) > none;
+                auto const propagateFrom = [&](ComponentType const & start) {
+                    auto propagated = std::optional<Whole>{};
                     model.visit(j, m_steps.method(), [&](auto const & mode, auto const & modeMethod) {
-                        predicted.emplace(stepOf(
+                        propagated.emplace(stepOf(
                             mode,
                             modeMethod,
                             [&](auto const & method, auto const & noise, auto const & propagate, auto const &... in) {
-                                return predictWhole(method, noise, propagate, pinned, start, in...);
+                                return propagateWhole(method, noise, propagate, pinned, start, in...);
                             }
                         ));
                     });
-                    return std::move(*predicted);
+                    return std::move(*propagated);
                 };
-                Whole const predicted = [&] {
+                Whole const propagated = [&] {
                     if (!mixes)
                     {
-                        return predictFrom(prior.conditional(j));
+                        return propagateFrom(prior.conditional(j));
                     }
                     // A mode the chain can't reach starts from its own component, which is never weighted.
                     for (Eigen::Index m = 0; m < modes; ++m)
@@ -1089,27 +1089,27 @@ private:
                             return logMixing(m);
                         }
                     );
-                    return predictFrom(mixed);
+                    return propagateFrom(mixed);
                 }();
-                auto conditioning = internal::pinnedConditioning(split, predicted.covarianceLower());
-                auto const pinnedMean = internal::middleRowsOf<PinnedValues>(predicted.mean(), rows.start, rows.size);
+                auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
+                auto const pinnedMean = internal::middleRowsOf<PinnedValues>(propagated.mean(), rows.start, rows.size);
                 auto mean = RestVector{};
                 if (pass == 0)
                 {
-                    internal::drawPinned(split, conditioning, predicted.mean(), z.col(i), moved.col(i), mean);
+                    internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 }
                 auto const offset = Emrys::minus(split.pinnedSpace(), moved.col(i), pinnedMean).eval();
                 if (pass != 0)
                 {
                     mean = Emrys::plus(
                         split.restSpace(),
-                        predicted.mean()(split.restIndices()),
+                        propagated.mean()(split.restIndices()),
                         internal::multiply(conditioning.gain, offset)
                     );
                 }
                 if (reachable)
                 {
-                    auto const logDensity = internal::pinnedLogDensity(split, predicted.covarianceLower(), offset);
+                    auto const logDensity = internal::pinnedLogDensity(split, propagated.covarianceLower(), offset);
                     if (!logDensity)
                     {
                         return std::unexpected{logDensity.error()};
@@ -1122,9 +1122,9 @@ private:
                 );
             }
             // The drawn mode has a finite density, so the posterior modes define a distribution.
-            [[maybe_unused]] auto const evidence = predictedModes.update(logLikelihoods);
+            [[maybe_unused]] auto const evidence = propagatedModes.update(logLikelihoods);
             EMRYS_FILTER_ASSERT(evidence && "the draw's mode has a density");
-            posterior.setModes(std::move(predictedModes));
+            posterior.setModes(std::move(propagatedModes));
         }
         // The particles and their hybrids change here, so a density of the state is stale.
         m_state.m_stamp.touchValues();
@@ -1176,9 +1176,9 @@ private:
         m_moved.reserve(std::size_t(m_state.pinnedRows().size * count));
     }
 
-    /** Draws each particle's new value from the prediction given it, by \a propagate (the whole
+    /** Draws each particle's new value from the propagation given it, by \a propagate (the whole
      * state's step) with \a inputs and the process noise \a noise, and conditions the rest on the
-     * draw, the particles a for-each under \a policy: the body of every form of predict().
+     * draw, the particles a for-each under \a policy: the body of every form of propagate().
      */
     template <typename P, typename G, typename Derived, typename Propagate, typename... Inputs>
     void
@@ -1232,7 +1232,7 @@ private:
                 return internal::NoTransition{};
             }
         }();
-        auto const predictGiven = [&](Eigen::Index i) -> GaussianParams<Space_, Scalar_> {
+        auto const propagateGiven = [&](Eigen::Index i) -> GaussianParams<Space_, Scalar_> {
             PinnedVector const pinned = m_state.particle(i);
             auto const & conditional = conditionals.conditional(i);
             if constexpr (cached)
@@ -1251,7 +1251,7 @@ private:
             }
             else
             {
-                return predictWhole(m_steps.method(), noise, propagate, pinned, conditional, inputs...);
+                return propagateWhole(m_steps.method(), noise, propagate, pinned, conditional, inputs...);
             }
         };
 
@@ -1260,7 +1260,7 @@ private:
         if constexpr (Shared)
         {
             auto const conditioning =
-                internal::pinnedConditioning(split, predictGiven(m_state.mostProbable()).covarianceLower());
+                internal::pinnedConditioning(split, propagateGiven(m_state.mostProbable()).covarianceLower());
             auto means = conditionals.means();
             internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
                 auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), inputs.mean()...);
@@ -1273,9 +1273,9 @@ private:
         {
             internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
                 auto mean = typename Moments<typename StateType::RestSpace, Scalar_>::VectorType{};
-                auto const predicted = predictGiven(i);
-                auto conditioning = internal::pinnedConditioning(split, predicted.covarianceLower());
-                internal::drawPinned(split, conditioning, predicted.mean(), z.col(i), moved.col(i), mean);
+                auto const propagated = propagateGiven(i);
+                auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
+                internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 conditionals.conditional(i) =
                     ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.cov)};
             });
@@ -1322,12 +1322,12 @@ private:
         ImmRecursion<Gaussian<RestSpace, Scalar_>, Model_, Method_, Allocator_>,
         internal::PointSteps<Model_, Method_>>;
 
-    StepsType m_steps;  ///< the process model over the whole state and the prediction method
+    StepsType m_steps;  ///< the process model over the whole state and the propagation method
     StateType m_state;  ///< the particles and their distributions
 
     // Scratch, reused across steps.
 
-    typename StateType::ConditionalsType m_posterior;  ///< the updated or predicted distributions
+    typename StateType::ConditionalsType m_posterior;  ///< the updated or propagated distributions
     internal::Buffer<Scalar_, Allocator_> m_normals;   ///< standard normal draws, one column per particle
     internal::Buffer<Scalar_, Allocator_> m_moved;     ///< the particles' new values
 };

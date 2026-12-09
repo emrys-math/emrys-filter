@@ -12,7 +12,7 @@
 // array by another in a translation unit that includes the backend, Eigen's own included, and
 // emrys_ranging_kinds.h's Jacobian, which divides the anchors' offsets rowwise by their distances,
 // no longer compiles beside it. So each step of this filter is one call into that translation unit
-// for the prediction and one for the update, which the compiler cannot inline;
+// for the propagation and one for the update, which the compiler cannot inline;
 // docs/design/benchmarks.md gives what that costs. Its state lives on the heap, allocated when it is
 // constructed, never in a step. Compare emrys_ranging_kinds.h's EKF.
 
@@ -48,7 +48,7 @@ public:
 
     /// Moves the estimate forward by the scenario's time step.
     void
-    predict();
+    propagate();
 
     /// Conditions the estimate on the ranges \a z, one per anchor.
     void

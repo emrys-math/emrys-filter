@@ -1,5 +1,5 @@
 // AmmFilter (step 17c, [autonomous-multiple-model]): the IMM on the identity chain is a bank of
-// independent Kalman filters with Bayes-weighted mode probabilities, the IMM's predict() skips the
+// independent Kalman filters with Bayes-weighted mode probabilities, the IMM's propagate() skips the
 // mixing on the identity chain and agrees with the full collapse, the filter deduces its arguments
 // with a method and with fixed-step models, and FloorModes keeps a mode recoverable after a fix that
 // rules it out. Headers: Filters/AmmFilter.h, Filters/ImmFilter.h, Distributions/Upkeep.h.
@@ -146,7 +146,7 @@ TEST(AmmFilter, IsABankOfKalmanFilters)
     auto probabilities = Eigen::Array2d{0.7, 0.3};
     for (int k = 1; k <= 6; ++k)
     {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const update = filter.update(makeFix(fixAt(k)));
         ASSERT_TRUE(update);
         ASSERT_TRUE(update->accepted);
@@ -154,7 +154,7 @@ TEST(AmmFilter, IsABankOfKalmanFilters)
         double evidence = 0;
         for (std::size_t m = 0; m < bank.size(); ++m)
         {
-            bank[m].predict(timeStep);
+            bank[m].propagate(timeStep);
             auto const kalmanUpdate = bank[m].update(makeFix(fixAt(k)));
             ASSERT_TRUE(kalmanUpdate);
             probabilities(Eigen::Index(m)) *= std::exp(kalmanUpdate->logLikelihood());
@@ -174,7 +174,7 @@ TEST(AmmFilter, IsABankOfKalmanFilters)
     }
 }
 
-// On the chain that never moves, predict() leaves the mode probabilities bitwise as they were, and
+// On the chain that never moves, propagate() leaves the mode probabilities bitwise as they were, and
 // agrees to rounding with an IMM whose chain jumps at rates of 1e-300, which takes the full
 // collapse: over the step its off-diagonal probabilities are about 1e-300, so their mixing weights
 // differ from the identity's by about 1e-300 of the probabilities.
@@ -187,8 +187,8 @@ TEST(AmmFilter, SkipsTheMixingAndAgreesWithTheFullCollapse)
     for (int k = 1; k <= 6; ++k)
     {
         auto const before = filter.state().modes().toDensity().value().logProbabilities();
-        filter.predict(timeStep);
-        imm.predict(timeStep);
+        filter.propagate(timeStep);
+        imm.propagate(timeStep);
         EXPECT_TRUE((filter.state().modes().toDensity().value().logProbabilities() == before).all()) << "step " << k;
         for (Eigen::Index m = 0; m < 2; ++m)
         {
@@ -209,7 +209,7 @@ TEST(AmmFilter, SkipsTheMixingAndAgreesWithTheFullCollapse)
 }
 
 // The filter deduces its type with the default method, with a method given, and with
-// fixed-step models, whose predict() takes no step and moves the modes as
+// fixed-step models, whose propagate() takes no step and moves the modes as
 // the same models' filter with a time step does (the fixed step is that step).
 TEST(AmmFilter, DeducesItsArguments)
 {
@@ -218,7 +218,7 @@ TEST(AmmFilter, DeducesItsArguments)
 
     auto unscented = AmmFilter{makeMotion(), makeInitial(), methods::unscented()};
     static_assert(std::is_same_v<decltype(unscented)::MethodType, methods::Unscented<>>);
-    unscented.predict(timeStep);
+    unscented.propagate(timeStep);
     EXPECT_TRUE(unscented.update(makeFix(fixAt(1))).value().accepted);
 
     // One model shared by every mode.
@@ -233,8 +233,8 @@ TEST(AmmFilter, DeducesItsArguments)
         makeInitial()
     };
     auto timed = AmmFilter{makeMotion(), makeInitial()};
-    fixedStep.predict();
-    timed.predict(timeStep);
+    fixedStep.propagate();
+    timed.propagate(timeStep);
     for (Eigen::Index m = 0; m < 2; ++m)
     {
         EXPECT_TRUE(fixedStep.state().conditional(m).covarianceLower().isApprox(
@@ -269,8 +269,8 @@ TEST(AmmFilter, FloorKeepsARuledOutModeRecoverable)
 
     for (int k = 1; k <= 10; ++k)
     {
-        plain.predict(timeStep);
-        floored.predict(timeStep);
+        plain.propagate(timeStep);
+        floored.propagate(timeStep);
         ASSERT_TRUE(plain.update(makeFix(Eigen::Vector2d::Zero()), reductions::gate(0.997)));
         ASSERT_TRUE(floored.update(makeFix(Eigen::Vector2d::Zero()), reductions::gate(0.997)));
         ASSERT_TRUE(floor(floored.state()));

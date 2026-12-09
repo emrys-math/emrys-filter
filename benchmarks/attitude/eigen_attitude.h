@@ -53,7 +53,7 @@ public:
     /// Jacobian; then P = F P F^T + Q, with Q computed once at construction, since the step is
     /// fixed.
     void
-    predict(Eigen::Vector3d const & gyro)
+    propagate(Eigen::Vector3d const & gyro)
     {
         double const dt = m_timeStep;
         Eigen::Vector3d const turn = (gyro - m_bias) * dt;

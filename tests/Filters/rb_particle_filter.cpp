@@ -1,13 +1,13 @@
 // RbParticleFilter and ParticleGaussian (steps 8b, 9a, 13d; [rao-blackwellized-core], [rb-particle-filter],
 // [fixed-step-models], [likelihood-measurements]): deduction and accessors, a draw of the Rao-Blackwellized form of a
-// Gaussian, a state assigned to itself unchanged, prediction conditions the rest on each draw, a fixed-step model
-// matches the step, prediction agrees across methods on a linear model, periodic blocks wrap, a fix weighs each
+// Gaussian, a state assigned to itself unchanged, propagation conditions the rest on each draw, a fixed-step model
+// matches the step, propagation agrees across methods on a linear model, periodic blocks wrap, a fix weighs each
 // particle by its likelihood, a likelihood over the particles leaves their Gaussians, SharedCovariance matches
 // PerPointCovariance on a linear problem, upkeep carries each particle's Gaussian, a gate zeroes contradicted
 // particles, the filter matches KalmanFilter on a linear problem and strays less than a ParticleFilter, and it learns a
 // velocity from ranges. Under a switching model ([imm]), hybrid particles match an IMM filter per particle, reduce to
 // one Gaussian per particle when the modes share their dynamics, sum, collapse, and resample their hybrids, and fail a
-// prediction whose draw has no density.
+// propagation whose draw has no density.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -258,7 +258,7 @@ expectSetStateReplacesTheState()
     auto filter = RbParticleFilter{makeModel(), drawParticleGaussian<Position, Covariance>(makeInitial(), 10, rng)};
     auto reference = RbParticleFilter{makeModel(), replacement};
     auto const fix = makeFix(Eigen::Vector2d{1.0, 0.5});
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     ASSERT_TRUE(filter.update(fix));
 
     filter.setState(replacement);
@@ -266,7 +266,7 @@ expectSetStateReplacesTheState()
     for (auto * const each : {&filter, &reference})
     {
         auto stepRng = std::mt19937_64{4};
-        each->predict(stepRng, timeStep);
+        each->propagate(stepRng, timeStep);
         ASSERT_TRUE(each->update(fix));
     }
     EXPECT_EQ(filter.state().particles().states(), reference.state().particles().states());
@@ -388,7 +388,7 @@ TEST(ParticleGaussianDeathTest, ADensityReadAfterAStepFails)
     ASSERT_TRUE(before);
     EXPECT_DEATH(
         {
-            filter.predict(rng, 0.1);
+            filter.propagate(rng, 0.1);
             std::ignore = before->collapsed();
         },
         "changed while a view"
@@ -433,17 +433,17 @@ TEST(ParticleGaussian, WeightsOfZeroAndWeightsThatFail)
     EXPECT_NE(stream.str().find("every weight is zero"), std::string::npos) << stream.str();
 }
 
-// The prediction of particle i done by hand: the whole state predicted with the particle known,
+// The propagation of particle i done by hand: the whole state propagated with the particle known,
 // its position drawn from the marginal, and the velocity conditioned on the draw.
 template <typename Covariance>
 void
-expectPredictConditionsTheRestOnEachDraw()
+expectPropagateConditionsTheRestOnEachDraw()
 {
     auto rng = std::mt19937_64{4};
     auto initial = drawParticleGaussian<Position, Covariance>(makeInitial(), 3, rng);
     auto filter = RbParticleFilter{makeModel(), initial};
     auto copy = std::mt19937_64{rng};
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     using Draws = Emrys::SampleSet<Position>;
     Draws const z = Emrys::internal::standardNormal<Draws>(2, 3, copy);
     for (Eigen::Index i = 0; i < 3; ++i)
@@ -453,7 +453,7 @@ expectPredictConditionsTheRestOnEachDraw()
         Matrix4 cov = Matrix4::Zero();
         cov.bottomRightCorner<2, 2>() = initial.conditional(i).covarianceLower();
         auto const joint =
-            Emrys::predict(methods::linearized(), GaussianParams<State>{State{}, mean, cov}, makeModel(), timeStep);
+            Emrys::propagate(methods::linearized(), GaussianParams<State>{State{}, mean, cov}, makeModel(), timeStep);
         Eigen::Matrix2d const ppp = joint.covarianceLower().topLeftCorner<2, 2>();
         Eigen::Matrix2d const pvp = joint.covarianceLower().bottomLeftCorner<2, 2>();
         Eigen::Matrix2d const gain = pvp * ppp.inverse();
@@ -468,13 +468,13 @@ expectPredictConditionsTheRestOnEachDraw()
     }
 }
 
-// For each particle under both covariance forms, predict() equals the hand computation: the joint
-// predicted with the particle known, the position drawn from its marginal with the same standard
+// For each particle under both covariance forms, propagate() equals the hand computation: the joint
+// propagated with the particle known, the position drawn from its marginal with the same standard
 // normals, and the velocity conditioned on the draw, with the weight kept.
-TEST(RbParticleFilter, PredictConditionsTheRestOnEachDraw)
+TEST(RbParticleFilter, PropagateConditionsTheRestOnEachDraw)
 {
-    expectPredictConditionsTheRestOnEachDraw<SharedCovariance>();
-    expectPredictConditionsTheRestOnEachDraw<PerPointCovariance>();
+    expectPropagateConditionsTheRestOnEachDraw<SharedCovariance>();
+    expectPropagateConditionsTheRestOnEachDraw<PerPointCovariance>();
 }
 
 template <typename Covariance>
@@ -517,10 +517,10 @@ expectFixedStepMatchesTheStep()
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.4}, {1.9, 1.1}, {3.2, 1.4}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        cached.predict(draws[0]);
-        continuousCached.predict(draws[1], timeStep);
-        unscented.predict(draws[2]);
-        continuousUnscented.predict(draws[3], timeStep);
+        cached.propagate(draws[0]);
+        continuousCached.propagate(draws[1], timeStep);
+        unscented.propagate(draws[2]);
+        continuousUnscented.propagate(draws[3], timeStep);
         ASSERT_TRUE(cached.update(makeFix(z)));
         ASSERT_TRUE(continuousCached.update(makeFix(z)));
         ASSERT_TRUE(unscented.update(makeFix(z)));
@@ -532,8 +532,8 @@ expectFixedStepMatchesTheStep()
 
 // With a FixedStepModel [fixed-step-models], under both covariance forms, the filter deduces through the
 // abbreviation, takes the model's method, and from the same particles and seed matches the same
-// filter predicting over the step over three fixes: exactly under Unscented, which takes the same
-// path with the same noise, and to rounding under Linearized, which predicts given each particle by
+// filter propagating over the step over three fixes: exactly under Unscented, which takes the same
+// path with the same noise, and to rounding under Linearized, which propagates given each particle by
 // the cached transition's columns for the rest rather than a transform. The tolerance is looser
 // than the Kalman filter's because a rounding difference in a covariance moves each draw.
 TEST(RbParticleFilter, AFixedStepModelMatchesTheStep)
@@ -542,9 +542,9 @@ TEST(RbParticleFilter, AFixedStepModelMatchesTheStep)
     expectFixedStepMatchesTheStep<PerPointCovariance>();
 }
 
-// On a linear model both methods predict the same: the derivatives Linearized takes and the sigma
+// On a linear model both methods propagate the same: the derivatives Linearized takes and the sigma
 // points Unscented spreads with the particle held fixed.
-TEST(RbParticleFilter, EveryMethodPredictsTheSameOnALinearModel)
+TEST(RbParticleFilter, EveryMethodPropagatesTheSameOnALinearModel)
 {
     auto const run = [](auto method) {
         auto rng = std::mt19937_64{12};
@@ -553,8 +553,8 @@ TEST(RbParticleFilter, EveryMethodPredictsTheSameOnALinearModel)
             drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), 20, rng),
             method
         };
-        filter.predict(rng, timeStep);
-        filter.predict(rng, 0.5);
+        filter.propagate(rng, timeStep);
+        filter.propagate(rng, 0.5);
         return filter.state();
     };
     auto const linearized = run(methods::linearized());
@@ -569,9 +569,9 @@ TEST(RbParticleFilter, EveryMethodPredictsTheSameOnALinearModel)
     }
 }
 
-// Predicting a particle block of headings near pi keeps them in [-pi, pi), most having crossed the
+// Propagating a particle block of headings near pi keeps them in [-pi, pi), most having crossed the
 // seam, with the collapsed mean just past it.
-TEST(RbParticleFilter, PredictWrapsAPeriodicBlock)
+TEST(RbParticleFilter, PropagateWrapsAPeriodicBlock)
 {
     struct Heading : Emrys::RadiansPi<1>
     {};
@@ -585,7 +585,7 @@ TEST(RbParticleFilter, PredictWrapsAPeriodicBlock)
         GaussianParams<Turning>{Turning{}, Eigen::Vector2d{pi - 0.05, 0.2}, Eigen::Matrix2d{{0.01, 0}, {0, 0.001}}};
     auto rng = std::mt19937_64{7};
     auto filter = RbParticleFilter{model, drawParticleGaussian<Heading>(initial, 1000, rng)};
-    filter.predict(rng, 1.0);
+    filter.propagate(rng, 1.0);
     auto const headings = filter.state().particles().states().row(0);
     EXPECT_GE(headings.minCoeff(), -pi);
     EXPECT_LT(headings.maxCoeff(), pi);
@@ -594,21 +594,21 @@ TEST(RbParticleFilter, PredictWrapsAPeriodicBlock)
     EXPECT_NEAR(filter.state().toDensity()->collapsed().mean()(0), -pi + 0.15, 0.02);
 }
 
-// After one prediction of 40,000 particles the collapsed moments are within five standard errors of
-// the affine Kalman prediction.
-TEST(RbParticleFilter, PredictMatchesTheKalmanPredictionInDistribution)
+// After one propagation of 40,000 particles the collapsed moments are within five standard errors of
+// the affine Kalman propagation.
+TEST(RbParticleFilter, PropagateMatchesTheKalmanPropagationInDistribution)
 {
     auto rng = std::mt19937_64{5};
     constexpr Eigen::Index count = 40000;
     auto filter = RbParticleFilter{makeModel(), drawParticleGaussian<Position>(makeInitial(), count, rng)};
-    auto const exact = Emrys::predict(methods::linearized(), makeInitial(), makeModel(), timeStep);
-    filter.predict(rng, timeStep);
+    auto const exact = Emrys::propagate(methods::linearized(), makeInitial(), makeModel(), timeStep);
+    filter.propagate(rng, timeStep);
     expectMomentsNear(filter.state().toDensity()->collapsed(), exact.mean(), exact.covarianceLower(), double(count), 5);
 }
 
 // Under noise of two components, a particle's update collapses its two branches, its likelihood is
 // theirs together, and its NIS is that of the branch more probable given the measurement: the
-// narrow one for a measurement near the prediction, the wide one for a measurement far from it.
+// narrow one for a measurement near the predicted measurement, the wide one for a measurement far from it.
 TEST(RbParticleFilter, MixtureNoiseReportsTheMostProbableBranchsNis)
 {
     for (std::size_t const outlier : {0u, 1u})
@@ -700,7 +700,7 @@ checkLikelihoodOverTheParticles()
 {
     auto rng = std::mt19937_64{7};
     auto filter = RbParticleFilter{makeModel(), drawParticleGaussian<Position, Covariance>(makeInitial(), 20, rng)};
-    filter.predict(rng, 1.0);
+    filter.propagate(rng, 1.0);
     auto const prior = filter.state();
     auto const z = Eigen::Vector2d{0.5, -0.5};
     auto const fix = makeLaplaceFix(z);
@@ -748,8 +748,8 @@ TEST(RbParticleFilter, SharedCovarianceMatchesPerParticleOnALinearProblem)
     for (int step = 1; step <= 5; ++step)
     {
         truth = transitionMatrix() * truth;
-        shared.predict(sharedRng, timeStep);
-        per.predict(perRng, timeStep);
+        shared.propagate(sharedRng, timeStep);
+        per.propagate(perRng, timeStep);
         Eigen::Vector2d const z = truth.head<2>() + Eigen::Vector2d{0.3, -0.2};
         auto const a = shared.update(makeFix(z));
         auto const b = per.update(makeFix(z));
@@ -894,8 +894,8 @@ runLinear(Filter & filter, Moments const & moments, bool velocity, std::mt19937_
         truth = transitionMatrix() * truth;
         Eigen::Vector2d const z = truth.head<2>() + 0.8 * Eigen::Vector2d{std::cos(2.4 * step), std::sin(2.4 * step)};
         Eigen::Vector2d const w = truth.tail<2>() + 0.1 * Eigen::Vector2d{std::sin(1.7 * step), std::cos(1.7 * step)};
-        kalman.predict(timeStep);
-        filter.predict(rng, timeStep);
+        kalman.propagate(timeStep);
+        filter.propagate(rng, timeStep);
         double exact = kalman.update(makeFix(z)).value().logLikelihood();
         auto const fixed = updateValue(filter.update(makeFix(z)));
         EXPECT_TRUE(fixed.accepted);
@@ -1022,7 +1022,7 @@ TEST(RbParticleFilter, LearnsAVelocityFromRanges)
     for (int step = 1; step <= 30; ++step)
     {
         truth = transitionMatrix() * truth;
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
         for (auto const & beacon : beacons)
         {
             double const z = (truth.head<2>() - beacon).norm() + 0.5 * normal(rng);
@@ -1252,11 +1252,11 @@ expectSameHybrid(Hybrid const & actual, Hybrid const & expected, double toleranc
 }  // namespace
 
 // With a switching model, every particle holds a hybrid and is an IMM filter given its value. Over
-// four steps, each particle's prediction matches an ImmFilter over the whole state, from the
-// particle's position known and its hybrid, predicted and then given the drawn position almost
-// exactly: the mixing, each mode's prediction, the conditioning on the draw, and the modes
+// four steps, each particle's propagation matches an ImmFilter over the whole state, from the
+// particle's position known and its hybrid, propagated and then given the drawn position almost
+// exactly: the mixing, each mode's propagation, the conditioning on the draw, and the modes
 // reweighted by the draw's density. Its weight is unchanged. Each update, alternately plain and by
-// mode axis, matches an IMM update of the predicted hybrid with the particle's position built into
+// mode axis, matches an IMM update of the propagated hybrid with the particle's position built into
 // the measurement, in its log-likelihood, NIS, and hybrid, and reweights the particles by it.
 TEST(RbParticleFilter, HybridParticlesMatchAnImmFilterPerParticle)
 {
@@ -1268,18 +1268,18 @@ TEST(RbParticleFilter, HybridParticlesMatchAnImmFilterPerParticle)
     for (int k = 0; k < 4; ++k)
     {
         auto const before = filter.state();
-        ASSERT_TRUE(filter.predict(rng, timeStep));
+        ASSERT_TRUE(filter.propagate(rng, timeStep));
         for (Eigen::Index i = 0; i < before.size(); ++i)
         {
             EXPECT_EQ(filter.state().logWeight(i), before.logWeight(i)) << i;
             auto imm = Emrys::ImmFilter{makeChain(), makeMotion(), lifted(before.particle(i), before.conditional(i))};
-            imm.predict(timeStep);
+            imm.propagate(timeStep);
             auto const given = imm.update(makeExactFix(filter.state().particle(i)));
             ASSERT_TRUE(given && given->accepted) << i;
             expectSameHybrid(filter.state().conditional(i), restOf(imm.state()), 1e-7);
         }
 
-        auto const predicted = filter.state();
+        auto const propagated = filter.state();
         std::size_t const b = std::size_t(k) % beacons.size();
         double const z = 0.6 - 0.4 * k;
         bool const byAxis = k % 2 == 1;
@@ -1287,11 +1287,11 @@ TEST(RbParticleFilter, HybridParticlesMatchAnImmFilterPerParticle)
             byAxis ? filter.update(makeBiasedRangeRate(z, beacons[b])) : filter.update(makeRangeRate(z, beacons[b]));
         ASSERT_TRUE(result && result->accepted);
         EXPECT_EQ(result->innovationSize(), 1);
-        Eigen::ArrayXd logWeights = predicted.logWeights();
-        for (Eigen::Index i = 0; i < predicted.size(); ++i)
+        Eigen::ArrayXd logWeights = propagated.logWeights();
+        for (Eigen::Index i = 0; i < propagated.size(); ++i)
         {
-            auto hybrid = predicted.conditional(i);
-            auto const p = predicted.particle(i);
+            auto hybrid = propagated.conditional(i);
+            auto const p = propagated.particle(i);
             auto const known = byAxis ? recursion.update(hybrid, makeRangeRateAt(z, beacons[b], p, biasedNoise()))
                                       : recursion.update(
                                             hybrid,
@@ -1346,14 +1346,14 @@ TEST(RbParticleFilter, HybridParticlesOfOneDynamicsMatchTheFilterOfOneGaussian)
     {
         auto plainRng = rng;
         auto fixedRng = rng;
-        ASSERT_TRUE(hybrid.predict(rng, timeStep));
-        ASSERT_TRUE(fixed.predict(fixedRng));
-        plain.predict(plainRng, timeStep);
+        ASSERT_TRUE(hybrid.propagate(rng, timeStep));
+        ASSERT_TRUE(fixed.propagate(fixedRng));
+        plain.propagate(plainRng, timeStep);
         Eigen::Vector2d const z{0.5 * k, -0.3 * k};
         ASSERT_TRUE(hybrid.update(makeFix(z)));
         ASSERT_TRUE(fixed.update(makeFix(z)));
         ASSERT_TRUE(plain.update(makeFix(z)));
-        modes = Emrys::predict(modes, chain.transition(timeStep));
+        modes = Emrys::propagate(modes, chain.transition(timeStep));
         Eigen::ArrayXd const expectedModes = (modes.logWeights() - modes.logTotalWeight().value()).exp();
         auto const expectMatches = [&](auto const & filter) {
             for (Eigen::Index i = 0; i < plain.state().size(); ++i)
@@ -1381,9 +1381,9 @@ TEST(ParticleGaussian, HoldsAHybridPerParticle)
 {
     auto rng = std::mt19937_64{33};
     auto filter = RbParticleFilter{makeChain(), makeMotion(), makeHybridState()};
-    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.propagate(rng, timeStep));
     ASSERT_TRUE(filter.update(makeRangeRate(0.4, beacons[0])));
-    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.propagate(rng, timeStep));
     ASSERT_TRUE(filter.update(makeBiasedRangeRate(-0.2, beacons[1])));
     auto const & state = filter.state();
 
@@ -1421,11 +1421,11 @@ TEST(ParticleGaussian, HoldsAHybridPerParticle)
     }
 }
 
-// A mode whose prediction gives the position a covariance that isn't positive definite has no
-// density for the draw to be weighed by, so predict() returns NotPositiveDefinite and leaves the
+// A mode whose propagation gives the position a covariance that isn't positive definite has no
+// density for the draw to be weighed by, so propagate() returns NotPositiveDefinite and leaves the
 // particles and their hybrids as they were. Here the second mode has no process noise and starts
 // with its velocity known, and the chain that never moves keeps it from mixing with the first.
-TEST(RbParticleFilter, AHybridPredictionWithoutADensityLeavesTheState)
+TEST(RbParticleFilter, AHybridPropagationWithoutADensityLeavesTheState)
 {
     auto rng = std::mt19937_64{34};
     auto prior = initialHybrid();
@@ -1439,7 +1439,7 @@ TEST(RbParticleFilter, AHybridPredictionWithoutADensityLeavesTheState)
         Emrys::particleGaussian<Position>(State{}, ParticleSet<Position>{particlePositions()}, prior)
     };
     auto const before = filter.state();
-    auto const moved = filter.predict(rng, timeStep);
+    auto const moved = filter.propagate(rng, timeStep);
     ASSERT_FALSE(moved);
     EXPECT_EQ(moved.error(), Emrys::NumericError::NotPositiveDefinite);
     EXPECT_EQ(filter.state().particles().states(), before.particles().states());

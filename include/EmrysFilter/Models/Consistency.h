@@ -392,7 +392,7 @@ using ChiSquaredWindowFor = std::conditional_t<
  *
  * add(update) counts an update whether or not its policy accepted it (decisions.md
  * [update-outcomes]). The test asks whether the filter predicts the measurements it is given,
- * and a gate rejects the ones it predicts worst: leaving them out would hide a filter that has
+ * and a gate rejects the ones it propagates worst: leaving them out would hide a filter that has
  * diverged behind its gate, and biases the sum low even for a consistent filter, whose accepted
  * updates under a 0.99 gate on two coordinates average 0.953 rather than 1. A caller who wants the
  * accepted updates alone tests \c accepted and passes those. With mixture noise there are several
@@ -400,7 +400,7 @@ using ChiSquaredWindowFor = std::conditional_t<
  * add(nis, dimension). The filters of several components, modes, or points are tested the same
  * way, on the NIS of the dominant branch: the most probable branch of the most probable component
  * or mode. That NIS is chi-squared only while the dominant branch carries nearly all of the
- * probability, since the predictive distribution of the measurement is a mixture, so the test
+ * probability, since the distribution of the predicted measurement is a mixture, so the test
  * reads a filter that is often split between branches as inconsistent when it may not be.
  *
  * The NIS needs nothing but the filter and the data, so it runs on a real system. It can pass
@@ -608,7 +608,7 @@ nees(Eigen::MatrixBase<Derived> const & truth, Estimate const & estimate, Choice
  *     for (int k = 0; k < 50; ++k)
  *     {
  *         truth = simulate(space, truth, model, rng, dt);
- *         filter.predict(dt);
+ *         filter.propagate(dt);
  *         filter.update(observe(gps, simulate(space, truth, gps, rng)));
  *     }
  *     monitor.add(truth, filter.state());
@@ -747,7 +747,7 @@ enum class Whiteness
  * degrees of freedom, against its one-sided bound() at a probability: a consistent filter is found
  * Correlated with the probability left over.
  *
- * A filter whose process noise is set too small trusts its prediction too much, so each update
+ * A filter whose process noise is set too small trusts its propagation too much, so each update
  * corrects only part of its error and leaves the rest to the next: its innovations are correlated
  * from step to step, and the test finds them so where the NIS of the same run may pass, since the
  * innovation covariance it reports can still match the innovations' spread. Whitening by each

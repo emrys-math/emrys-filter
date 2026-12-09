@@ -26,7 +26,7 @@ filterRun(Scenario<2, 4> const & scenario, Trajectory<2, 4> const & run)
 #endif
     for (auto const & z : run.ranges)
     {
-        filter.predict();
+        filter.propagate();
         filter.update(z);
     }
 #if COMPILE_COST_EMRYS

@@ -3,7 +3,7 @@
 // measurement it equals KalmanFilter under Linearized, Unscented, and the sigma-point sets of step 17e (Cubature,
 // SphericalSimplex, GaussHermite), with a fixed-step model too, in state, log-likelihood, and NIS; several measurements
 // add their information in any order; from no information it takes Linearized updates at its reference and refuses a
-// prediction and a sigma-point update until every direction is determined; and on a state with a unit quaternion its
+// propagation and a sigma-point update until every direction is determined; and on a state with a unit quaternion its
 // reference moves by the reset Jacobian, so that it equals the Kalman filter's reset. Headers under test:
 // Filters/InfoFilter.h, Models/FormSteps.h.
 
@@ -69,8 +69,8 @@ TEST(InfoFilter, DeducesItsTypeAndHoldsItsParts)
     EXPECT_EQ(filter.model().spectralDensity(), accelDensity * Eigen::Matrix2d::Identity());
 }
 
-// Over five fixes, each method's predict() and update() equal the Kalman filter's state,
-// log-likelihood, and NIS to rounding: the prediction goes through the same moments, and the
+// Over five fixes, each method's propagate() and update() equal the Kalman filter's state,
+// log-likelihood, and NIS to rounding: the propagation goes through the same moments, and the
 // update adds the information the Kalman gain conditions on.
 TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
 {
@@ -78,8 +78,8 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 5; ++k)
     {
-        kalman.predict(timeStep);
-        ASSERT_TRUE(info.predict(timeStep));
+        kalman.propagate(timeStep);
+        ASSERT_TRUE(info.propagate(timeStep));
         auto const expected = kalman.update(makeFix(fixAt(k), TypeParam{}));
         auto const actual = info.update(makeFix(fixAt(k), TypeParam{}));
         ASSERT_TRUE(expected && actual);
@@ -102,8 +102,8 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 6; ++k)
     {
-        kalman.predict(timeStep);
-        ASSERT_TRUE(info.predict(timeStep));
+        kalman.propagate(timeStep);
+        ASSERT_TRUE(info.propagate(timeStep));
         if (k % 2 == 0)
         {
             auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
@@ -120,7 +120,7 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
     }
 }
 
-// With a FixedStepModel the filter takes the model's method and predicts over its step, matching
+// With a FixedStepModel the filter takes the model's method and propagates over its step, matching
 // the Kalman filter on the same model under the cached transition and under Unscented.
 TEST(InfoFilter, AFixedStepModelMatchesTheKalmanFilter)
 {
@@ -129,8 +129,8 @@ TEST(InfoFilter, AFixedStepModelMatchesTheKalmanFilter)
         auto info = InfoFilter{model, toInfo(makeInitial()).value()};
         for (int k = 1; k <= 4; ++k)
         {
-            kalman.predict();
-            ASSERT_TRUE(info.predict());
+            kalman.propagate();
+            ASSERT_TRUE(info.propagate());
             ASSERT_TRUE(kalman.update(makeFix(fixAt(k))));
             ASSERT_TRUE(info.update(makeFix(fixAt(k))));
             expectSameState(info.state(), kalman.state(), 1e-10);
@@ -162,9 +162,9 @@ TEST(InfoFilter, AddsInfoInAnyOrder)
 }
 
 // From no information at all, a Linearized update at the reference is taken, with an innovation
-// of infinite covariance (log-likelihood minus infinity, NIS zero), while a prediction and an
+// of infinite covariance (log-likelihood minus infinity, NIS zero), while a propagation and an
 // Unscented update return Singular; once a velocity fix determines the rest the state is the two
-// fixes' least-squares estimate, and the filter predicts as the Kalman filter does from there.
+// fixes' least-squares estimate, and the filter propagates as the Kalman filter does from there.
 TEST(InfoFilter, StartsFromNoInfo)
 {
     auto const position = Eigen::Vector2d{1.0, 2.0};
@@ -179,7 +179,7 @@ TEST(InfoFilter, StartsFromNoInfo)
     EXPECT_TRUE(std::isinf(first->logLikelihood()) && first->logLikelihood() < 0);
     EXPECT_EQ(first->branches[0].nis(), 0.0);
     EXPECT_EQ(filter.state().mean().error(), GaussianError::Singular);
-    EXPECT_EQ(filter.predict(timeStep).error(), GaussianError::Singular);
+    EXPECT_EQ(filter.propagate(timeStep).error(), GaussianError::Singular);
     EXPECT_EQ(filter.update(makeFix<Position>(position, methods::unscented())).error(), GaussianError::Singular);
 
     ASSERT_TRUE(filter.update(makeFix<Velocity>(velocity, methods::linearized(), velocityNoise)));
@@ -192,8 +192,8 @@ TEST(InfoFilter, StartsFromNoInfo)
     EXPECT_TRUE(filter.state().covariance()->isApprox(expectedCov, 1e-12));
 
     auto kalman = KalmanFilter{makeModel(), GaussianParams<State>{State{}, expected, expectedCov}};
-    kalman.predict(timeStep);
-    ASSERT_TRUE(filter.predict(timeStep));
+    kalman.propagate(timeStep);
+    ASSERT_TRUE(filter.propagate(timeStep));
     expectSameState(filter.state(), kalman.state(), 1e-10);
 }
 
@@ -207,8 +207,8 @@ TEST(InfoFilter, MovesItsReferenceByTheResetJacobianOnAnAttitude)
     auto info = InfoFilter{makeAttitudeModel(), toInfo(makeAttitudeInitial()).value()};
     for (int k = 1; k <= 4; ++k)
     {
-        kalman.predict(1.0);
-        ASSERT_TRUE(info.predict(1.0));
+        kalman.propagate(1.0);
+        ASSERT_TRUE(info.propagate(1.0));
         auto const expected = kalman.update(makeDirection(k));
         auto const actual = info.update(makeDirection(k));
         ASSERT_TRUE(expected && actual);

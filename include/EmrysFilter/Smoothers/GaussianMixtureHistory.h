@@ -3,8 +3,8 @@
 /** \file
  * GaussianMixtureHistory, the record of a %Gaussian mixture filter's forward pass, whose backward
  * pass follows each component's lineage through merges, with smoothStep() for each component and
- * each parent it descends from (decisions.md [smoothing]). The filter is unchanged but for predictJoint() (see
- * GaussianMixturePredictedJoint in MixtureFilter.h), and the mixture keeps a MixtureLineage
+ * each parent it descends from (decisions.md [smoothing]). The filter is unchanged but for propagateJoint() (see
+ * GaussianMixturePropagatedJoint in MixtureFilter.h), and the mixture keeps a MixtureLineage
  * (Mixture.h). Read MixtureFilter.h first, and ParticleHistory.h next.
  */
 
@@ -175,17 +175,17 @@ smoothMixtureStep(
 
 /** \ingroup Smoothers
  * \brief The record of a %Gaussian mixture filter's forward pass that its smoother runs backward
- * over: one GaussianMixturePredictedJoint per prediction, each with room for its smoothed mixture.
+ * over: one GaussianMixturePropagatedJoint per propagation, each with room for its smoothed mixture.
  *
  * It is to a MixtureFilter of Gaussians what GaussianHistory is to a KalmanFilter (decisions.md
- * [smoothing]): push() records the joint the filter's predictJoint() returns, and smooth() takes the
+ * [smoothing]): push() records the joint the filter's propagateJoint() returns, and smooth() takes the
  * filter's current state and fills every step's smoothed mixture, from the newest step back.
  *
  * \code
  * GaussianMixtureHistory<State> history;
  * for (auto const & z : measurements)
  * {
- *     history.push(filter.predictJoint(dt));
+ *     history.push(filter.propagateJoint(dt));
  *     static_cast<void>(filter.update(fix(z), reductions::keep()));
  *     static_cast<void>(reduce(filter.state()));  // the caller's merge, as in examples/gaussian_mixture.cpp
  * }
@@ -193,13 +193,13 @@ smoothMixtureStep(
  * for (auto const & step : history) { use(step.smoothed); }  // p(x_k | z_{1:N}), oldest first
  * \endcode
  *
- * Between two predictions the filter's updates and reductions branch, reweight, merge, and drop
+ * Between two propagations the filter's updates and reductions branch, reweight, merge, and drop
  * components, and its state's lineage (see MixtureLineage) records how each component descends
- * from those at the last prediction: each component's share from each of them. Each backward step
+ * from those at the last propagation: each component's share from each of them. Each backward step
  * reads it:
  *
  * - every pair of a smoothed component \a p at \a k + 1 and a component \a n at \a k that it has a
- *   share from is smoothed by smoothStep(), from \a n's filtered %Gaussian through its prediction to
+ *   share from is smoothed by smoothStep(), from \a n's filtered %Gaussian through its propagation to
  *   \a p's smoothed %Gaussian;
  * - the pair's weight is \a p's smoothed weight times its share from \a n,
  *   \f$ w^s_{k+1,p} \, P(n \mid m) \f$, where \a m is the filtered component at \a k + 1 that
@@ -223,18 +223,18 @@ smoothMixtureStep(
  * as their pairs would be. The merge within each group is the full collapse to one %Gaussian rather
  * than the paper's threshold merging and pruning, which bounds the smoothed mixture by the filtered
  * one and keeps them aligned. And the step is smoothStep(), in the cross-covariance form and the
- * tangent space, so that it serves every prediction method and manifold states. With a policy that
+ * tangent space, so that it serves every propagation method and manifold states. With a policy that
  * keeps one component per component and no merging, each component has one parent, and this is the
  * Rauch-Tung-Striebel smoother per component; with Keep and no merging, on a plain vector space,
  * each smoothed component has the weight and moments of the exact %Gaussian-sum smoother's branches
  * through it, since the RTS step is affine in the moments it smooths toward.
  *
- * Successive records must be one predictJoint() apart, which the history asserts from the lineage's
- * count: a filter state replaced by a copy has no lineage, and one predicted by predict() between
+ * Successive records must be one propagateJoint() apart, which the history asserts from the lineage's
+ * count: a filter state replaced by a copy has no lineage, and one propagated by propagate() between
  * records has no mark for it.
  *
  * As with GaussianHistory, a Lag keeps the newest steps and recycles the oldest step's storage
- * once full, so with one joint kept and refilled by predictJoint(dt, joint), at a steady number of
+ * once full, so with one joint kept and refilled by propagateJoint(dt, joint), at a steady number of
  * components fixed-lag smoothing allocates nothing once the window is full. Each step's joint and
  * smoothed mixture, and the backward step's scratch, come from the history's allocator.
  *
@@ -242,7 +242,7 @@ smoothMixtureStep(
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  allocator for the steps, what they hold, and the scratch (see \ref Allocation)
  *
- * \sa GaussianMixturePredictedJoint, MixtureFilter::predictJoint(), MixtureLineage, GaussianHistory,
+ * \sa GaussianMixturePropagatedJoint, MixtureFilter::propagateJoint(), MixtureLineage, GaussianHistory,
  * \ref Smoothers
  */
 template <Space Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
@@ -250,14 +250,14 @@ class GaussianMixtureHistory
 {
 public:
 
-    using Scalar = Scalar_;                                                        ///< the scalar type
-    using SpaceType = Space_;                                                      ///< the state space
-    using JointType = GaussianMixturePredictedJoint<Space_, Scalar_, Allocator_>;  ///< what each step records
-    using SmoothedType = GaussianMixtureParams<Space_, Scalar_, Allocator_>;       ///< the smoothed mixture's type
+    using Scalar = Scalar_;                                                         ///< the scalar type
+    using SpaceType = Space_;                                                       ///< the state space
+    using JointType = GaussianMixturePropagatedJoint<Space_, Scalar_, Allocator_>;  ///< what each step records
+    using SmoothedType = GaussianMixtureParams<Space_, Scalar_, Allocator_>;        ///< the smoothed mixture's type
     using allocator_type = Allocator_;  ///< the allocator the steps come from
     using Index = Eigen::Index;         ///< Eigen's index type
 
-    /** One recorded prediction and its smoothed mixture, built from the history's allocator. */
+    /** One recorded propagation and its smoothed mixture, built from the history's allocator. */
     class Step
     {
     public:
@@ -349,7 +349,7 @@ public:
             }
         }
 
-        JointType joint;  ///< the prediction as predictJoint() recorded it
+        JointType joint;  ///< the propagation as propagateJoint() recorded it
 
         /** \f$ p(x_k \mid z_{1:N}) \f$, a component per component of the joint, as of the last
          * smooth(); the filtered mixture until then
@@ -506,7 +506,7 @@ public:
         return m_steps.end();
     }
 
-    /** Records a copy of \a joint as the newest step; it must come from the predictJoint() after
+    /** Records a copy of \a joint as the newest step; it must come from the propagateJoint() after
      * the newest step's. A full fixed-lag history drops its oldest step and copies \a joint into
      * its storage.
      */
@@ -611,7 +611,7 @@ private:
     }
 
     /** A programmer error unless \a lineage, of the components after \a step, was started by the
-     * predictJoint() that recorded \a step: one mark later than \a step's own, with a parent per
+     * propagateJoint() that recorded \a step: one mark later than \a step's own, with a parent per
      * component \a step recorded.
      */
     template <typename Lineage>
@@ -621,7 +621,7 @@ private:
         EMRYS_FILTER_ASSERT(
             lineage.count() == step.joint.lineage.count() + 1
             && lineage.parentCount() == Index(step.joint.joints.size())
-            && "the lineage must start at the newest record's predictJoint(): one predictJoint() apart, and no copy of "
+            && "the lineage must start at the newest record's propagateJoint(): one propagateJoint() apart, and no copy of "
                "the state between"
         );
     }

@@ -2,7 +2,7 @@
 
 /** \file
  * Time steps (decisions.md [time-steps]): TimeTraits, which converts a time type to a scalar, the TimeStep
- * concept that a filter's predict() takes its step through, and Steps, a count of a fixed-step
+ * concept that a filter's propagate() takes its step through, and Steps, a count of a fixed-step
  * model's steps. Read Weights.h next.
  */
 
@@ -20,15 +20,15 @@ namespace Emrys
 /** \defgroup Time Time steps
  * \ingroup Core
  *
- * What a step of time may be (decisions.md [time-steps]). A filter's predict(dt), the free predict(), a
+ * What a step of time may be (decisions.md [time-steps]). A filter's propagate(dt), the free propagate(), a
  * FixedStepModel, and a ContinuousTimeMarkovChain take their step as any TimeStep and convert it
  * once, at that boundary, to their own \c Scalar; everything below, a process model's blocks
  * included, takes a \c Scalar, so a \c float filter does its time arithmetic in \c float:
  *
  * \code
  * using namespace std::chrono_literals;
- * filter.predict(0.01);    // in the unit of the model's parameters
- * filter.predict(10ms);    // 0.01 seconds, bitwise: 10 / 1000 in the filter's scalar
+ * filter.propagate(0.01);    // in the unit of the model's parameters
+ * filter.propagate(10ms);    // 0.01 seconds, bitwise: 10 / 1000 in the filter's scalar
  * \endcode
  *
  *  - A floating-point number is taken as it is, converted to the scalar with \c Scalar(dt). The
@@ -38,7 +38,7 @@ namespace Emrys
  *    integer clock is a duration with its own period, such as
  *    <tt>std::chrono::duration<std::int64_t, std::ratio<1, 90000>></tt>, and converts the same way.
  *  - An integer is not a time step: it would read as a time where a count of steps was meant.
- *    A fixed-step model advances by a count as <tt>predict(Steps{n})</tt>.
+ *    A fixed-step model advances by a count as <tt>propagate(Steps{n})</tt>.
  *  - Another type becomes one by specializing TimeTraits, in a unit it chooses.
  *
  * The library does no arithmetic that needs a unit of time: a block combines the step with its own
@@ -130,7 +130,7 @@ concept TimeStep = std::same_as<std::remove_cvref_t<Time>, Scalar> || requires(s
 };
 
 /** \ingroup Time
- * A count of a fixed-step model's steps, for <tt>predict(Steps{n})</tt>.
+ * A count of a fixed-step model's steps, for <tt>propagate(Steps{n})</tt>.
  */
 struct Steps
 {
@@ -141,7 +141,7 @@ namespace internal
 {
 
 /** \returns \a t as a \a Scalar: \a t itself if it is one, and otherwise through its TimeTraits.
- * A negative step is a precondition violation: a prediction runs forward, and a smoother is the
+ * A negative step is a precondition violation: a propagation runs forward, and a smoother is the
  * way back, so every entry point that takes a step asserts it here, once.
  */
 template <typename Scalar, typename Time>
@@ -163,8 +163,8 @@ toScalarTime(Time const & t)
     return step;
 }
 
-/** Whether the first of \a Args is a Steps: false for none. A fixed-step predict(inputs...)
- * excludes it, so that a leading count goes to predict(Steps, inputs...).
+/** Whether the first of \a Args is a Steps: false for none. A fixed-step propagate(inputs...)
+ * excludes it, so that a leading count goes to propagate(Steps, inputs...).
  */
 template <typename... Args>
 inline constexpr bool leadsWithSteps = false;
@@ -174,7 +174,7 @@ template <typename First, typename... Rest>
 inline constexpr bool leadsWithSteps<First, Rest...> = std::same_as<std::remove_cvref_t<First>, Steps>;
 
 /** Whether the first of \a Args looks like a time step: a number or a type with a TimeTraits, such
- * as a \c std::chrono::duration. A fixed-step filter's predict(inputs...) rejects it, since it
+ * as a \c std::chrono::duration. A fixed-step filter's propagate(inputs...) rejects it, since it
  * takes its own step and would pass the number to the model as an input (decisions.md
  * [fixed-step-models]); an input
  * is given by its tag, as sure<Tag>(value) or a distribution, never as a bare number.
@@ -187,7 +187,7 @@ template <typename First, typename... Rest>
 inline constexpr bool leadsWithTimeStep<First, Rest...> =
     std::is_arithmetic_v<std::remove_cvref_t<First>> || TimeStep<First, double> || TimeStep<First, float>;
 
-/** Rejects a fixed-step filter's prediction given a time step as its first input, with a message
+/** Rejects a fixed-step filter's propagation given a time step as its first input, with a message
  * that names the overloads to call instead.
  */
 template <typename... Inputs>
@@ -196,7 +196,7 @@ rejectTimeStep()
 {
     static_assert(
         !leadsWithTimeStep<Inputs...>,
-        "a fixed-step filter takes its own step: call predict() for one step or predict(Steps{n}) for n, "
+        "a fixed-step filter takes its own step: call propagate() for one step or propagate(Steps{n}) for n, "
         "and give an input by its tag, as sure<Tag>(value) or a distribution over the tag's space"
     );
 }

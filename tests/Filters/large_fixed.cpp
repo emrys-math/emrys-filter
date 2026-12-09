@@ -197,10 +197,10 @@ TEST(LargeFixed, KalmanFilterMatchesTheRecursion)
     auto josephUnscented = KalmanFilter{makeModel(), makeInitial(), methods::unscented()};
     for (int k = 1; k <= steps; ++k)
     {
-        linearized.predict(timeStep);
-        unscented.predict(timeStep);
-        josephLinearized.predict(timeStep);
-        josephUnscented.predict(timeStep);
+        linearized.propagate(timeStep);
+        unscented.propagate(timeStep);
+        josephLinearized.propagate(timeStep);
+        josephUnscented.propagate(timeStep);
         ASSERT_TRUE(linearized.update(makeFix(fixAt(k), methods::linearized())));
         ASSERT_TRUE(unscented.update(makeFix(fixAt(k), methods::unscented())));
         ASSERT_TRUE(josephLinearized.update(makeFix(fixAt(k), methods::linearized(), Emrys::updates::joseph())));
@@ -218,7 +218,7 @@ TEST(LargeFixed, IteratedMatchesTheRecursion)
     auto iterated = KalmanFilter{makeModel(), makeInitial()};
     for (int k = 1; k <= steps; ++k)
     {
-        iterated.predict(timeStep);
+        iterated.propagate(timeStep);
         ASSERT_TRUE(iterated.update(makeFix(fixAt(k), Emrys::methods::iterated(methods::linearized()))));
     }
     expectRecursion(iterated.state(), steps, tolerance);
@@ -234,10 +234,10 @@ TEST(LargeFixed, FormFiltersMatchTheRecursion)
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value()};
     for (int k = 1; k <= steps; ++k)
     {
-        ASSERT_TRUE(root.predict(timeStep));
-        ASSERT_TRUE(rootUnscented.predict(timeStep));
-        ASSERT_TRUE(rootInfo.predict(timeStep));
-        ASSERT_TRUE(info.predict(timeStep));
+        ASSERT_TRUE(root.propagate(timeStep));
+        ASSERT_TRUE(rootUnscented.propagate(timeStep));
+        ASSERT_TRUE(rootInfo.propagate(timeStep));
+        ASSERT_TRUE(info.propagate(timeStep));
         ASSERT_TRUE(root.update(makeFix(fixAt(k), methods::linearized())));
         ASSERT_TRUE(rootUnscented.update(makeFix(fixAt(k), methods::unscented())));
         ASSERT_TRUE(rootInfo.update(makeFix(fixAt(k), methods::linearized())));

@@ -94,10 +94,10 @@ expectFormsEqualKalman(auto const & model, auto const & initial, auto const & ma
     auto rootInfo = Emrys::SqrtInfoFilter{model, Emrys::toSqrtInfo(initial).value()};
     for (int k = 1; k <= 4; ++k)
     {
-        kalman.predict(timeStep);
-        ASSERT_TRUE(root.predict(timeStep));
-        ASSERT_TRUE(info.predict(timeStep));
-        ASSERT_TRUE(rootInfo.predict(timeStep));
+        kalman.propagate(timeStep);
+        ASSERT_TRUE(root.propagate(timeStep));
+        ASSERT_TRUE(info.propagate(timeStep));
+        ASSERT_TRUE(rootInfo.propagate(timeStep));
         auto const expected = kalman.update(makeMeasurement(k));
         auto const fromRoot = root.update(makeMeasurement(k));
         auto const fromInfo = info.update(makeMeasurement(k));

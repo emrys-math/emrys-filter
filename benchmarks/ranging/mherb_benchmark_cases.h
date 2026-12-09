@@ -57,11 +57,11 @@ benchmarkCase(Benchmark::Options const & options)
         return MherbFilter{scenario};
     };
     auto const emrysStep = [&](EmrysFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
     auto const mherbStep = [&](MherbFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(mherbRanges[k]);
     };
 
@@ -125,7 +125,7 @@ runOf(ScenarioType const & scenario, Ranges const & ranges)
     run.covariances.reserve(TrajectoryLength);
     for (std::size_t k = 0; k < TrajectoryLength; ++k)
     {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
         run.means.push_back(filter.mean().template cast<double>());
         run.covariances.push_back(covarianceOf(filter).template cast<double>());

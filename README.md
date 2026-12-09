@@ -37,7 +37,7 @@ int main()
     // A fix arrives every half second.
     Eigen::Vector2d const fixes[] = {{0.6, 0.2}, {1.1, 0.4}, {1.4, 0.8}};
     for (auto const & fix : fixes) {
-        filter.predict(0.5);
+        filter.propagate(0.5);
         if (!filter.update(observe(gps, fix))) {
             return 1;  // the innovation covariance was not positive definite
         }
@@ -85,7 +85,7 @@ The layers a user works with, each built on the ones before it:
 - **Spaces** say what a state is made of: a `Composite` of named blocks, each a vector, an angle, a unit quaternion, a repeated block such as a growing map, or a discrete mode.
 - **Distributions** put probability on a space: the Gaussian in four forms, mixtures, particle sets, grids, categoricals, and hybrids of a discrete mode and a continuous state.
 - **Models** say how a state moves and is observed, and each measurement chooses its own method.
-- **Filters** are the recursions over all of that, each a state with `predict()` and `update()`, and the smoothers estimate past states from later data.
+- **Filters** are the recursions over all of that, each a state with `propagate()` and `update()`, and the smoothers estimate past states from later data.
 
 ## Why EmrysFilter
 

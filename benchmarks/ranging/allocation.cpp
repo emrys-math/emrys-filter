@@ -27,7 +27,7 @@ class RangingAllocation : public ::testing::Test
 
 TYPED_TEST_SUITE(RangingAllocation, Ranging::Cases);
 
-// After one step to warm up, twenty predict-update steps of each implementation, the plain-Eigen
+// After one step to warm up, twenty propagate-update steps of each implementation, the plain-Eigen
 // one with either factorization, make no heap
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
@@ -40,11 +40,11 @@ TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
     auto emrys = Ranging::EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
     auto eigen = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar>{scenario};
     auto eigenLlt = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar, Ranging::Factorization::EigenLlt>{scenario};
-    emrys.predict();
+    emrys.propagate();
     emrys.update(ranges[0]);
-    eigen.predict();
+    eigen.propagate();
     eigen.update(ranges[0]);
-    eigenLlt.predict();
+    eigenLlt.propagate();
     eigenLlt.update(ranges[0]);
 
     Benchmark::heapAllocations = 0;
@@ -52,11 +52,11 @@ TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
     Benchmark::countingHeap = true;
     for (std::size_t k = 1; k < ranges.size(); ++k)
     {
-        emrys.predict();
+        emrys.propagate();
         emrys.update(ranges[k]);
-        eigen.predict();
+        eigen.propagate();
         eigen.update(ranges[k]);
-        eigenLlt.predict();
+        eigenLlt.propagate();
         eigenLlt.update(ranges[k]);
     }
     Benchmark::countingHeap = false;

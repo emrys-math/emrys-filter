@@ -2,7 +2,7 @@
 
 Review notes on the particle filter: `Filters/ParticleFilter.h` and `Core/Resampling.h`, tested in `tests/Filters/particle_filter.cpp`, `tests/Core/resampling.cpp`, the particle filter's case of `tests/allocation_particles.cpp`, and its cases in `tests/parallel.cpp`. It covers propagation with sampled process noise, weighting by the measurement likelihood, the effective sample size, the four resamplers, and roughening, and then what later decisions added: execution policies [execution-policies], time steps of any type and fixed-step models [fixed-step-models], [time-steps], allocation [allocation], printing [printing-and-simulation], and where the filter stands against the state/recursion split of [filters-and-recursions]. Each section says what a piece does and shows it in use. Questions are marked **Q*n*** and collected at the end.
 
-The examples were refreshed for roadmap 17z (`next`, 2026-11-11), compiled and run with Clang 21 (MSVC STL); GCC was not re-run for this refresh, and the GCC remarks below are from 2026-11-04. Outputs shown in comments are Clang's. GCC's `std::normal_distribution` draws different numbers from the same seed [random-draws], so its sampled digits differ by about the Monte Carlo error; the resampler table in §7 draws only uniforms and is identical under both. Compiler errors are quoted from Clang, trimmed to the lines that matter. What roadmap 17z changed here: a process model is a function with `reads()` and `writes()`, so the built-in `ConstantVelocity<Position, Velocity>{0.1}` is itself the model and `blockwise()` puts models side by side; a measurement model comes from `measurementModel()`, and a filter that weights points takes it observed with no method, `observe(model, z)`; a measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))` [likelihood-measurements]; an uncertain input is a Gaussian over a tagged space and a known one `sure<Tag>(value)`, both matched to the model's `reads()` by tag (§3, Q15 decided); and noise that passes through the measurement function has a likelihood at a point only where the model declares itself affine in it (§4). Separately, since 2026-11-06 the root of a positive definite noise covariance is its Cholesky factor rather than the pivoted root (§3), which draws other samples of the same distribution from a seed, so §1's digits after the first prediction are new; the Kalman filter's numbers in §1 are unchanged. Every other sampled number in §1 to §4 is the same as on 2026-11-04, §3's Constant example among them, whose singular $Q$ still takes the pivoted root. Earlier refreshes found: `update()` is `[[nodiscard]]`; a fixed-size space is named rather than passed [space-storage]; weights that can't be normalized reject the update in a release build (§4, Q12 decided); a residual resampler given a negative weight asserts under `Sequential` but not under a policy (§7, Q16); and the multinomial and residual resamplers and `Roughen` allocate nothing through `resample()` and under `Sequential` (Q8 decided).
+The examples were refreshed for roadmap 17z (`next`, 2026-11-11), compiled and run with Clang 21 (MSVC STL); GCC was not re-run for this refresh, and the GCC remarks below are from 2026-11-04. Outputs shown in comments are Clang's. GCC's `std::normal_distribution` draws different numbers from the same seed [random-draws], so its sampled digits differ by about the Monte Carlo error; the resampler table in §7 draws only uniforms and is identical under both. Compiler errors are quoted from Clang, trimmed to the lines that matter. What roadmap 17z changed here: a process model is a function with `reads()` and `writes()`, so the built-in `ConstantVelocity<Position, Velocity>{0.1}` is itself the model and `blockwise()` puts models side by side; a measurement model comes from `measurementModel()`, and a filter that weights points takes it observed with no method, `observe(model, z)`; a measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))` [likelihood-measurements]; an uncertain input is a Gaussian over a tagged space and a known one `sure<Tag>(value)`, both matched to the model's `reads()` by tag (§3, Q15 decided); and noise that passes through the measurement function has a likelihood at a point only where the model declares itself affine in it (§4). Separately, since 2026-11-06 the root of a positive definite noise covariance is its Cholesky factor rather than the pivoted root (§3), which draws other samples of the same distribution from a seed, so §1's digits after the first propagation are new; the Kalman filter's numbers in §1 are unchanged. Every other sampled number in §1 to §4 is the same as on 2026-11-04, §3's Constant example among them, whose singular $Q$ still takes the pivoted root. Earlier refreshes found: `update()` is `[[nodiscard]]`; a fixed-size space is named rather than passed [space-storage]; weights that can't be normalized reject the update in a release build (§4, Q12 decided); a residual resampler given a negative weight asserts under `Sequential` but not under a policy (§7, Q16); and the multinomial and residual resamplers and `Roughen` allocate nothing through `resample()` and under `Sequential` (Q8 decided).
 
 The examples share these declarations, and a helper `fix(z)` that builds a position fix with unit noise, as `makeFix` does in the tests (with its own noise there). The fix names a method because §1 gives it to a Kalman filter as well; the particle filter ignores the method, and takes `observe(model, z)` without one. `diag(...)` in the snippets is shorthand for a diagonal matrix:
 
@@ -29,11 +29,11 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 Nothing has been decided in this review itself. Changes made elsewhere have settled some questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
-- **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `predict(rng, dt, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
-- **[upkeep].** The filter never resamples on its own. Upkeep is a set of function objects the caller applies to `state()`, after the last update before a prediction.
-- **[allocation].** The particles come from the set's allocator, and the filter's scratch (the likelihoods, and the draws under a policy other than `Sequential`) from the same one, reserved for the set's capacity and reused. A resampler that needs storage is handed the set's scratch (`ResamplerWithScratch`, §6). Under `Sequential` a prediction draws one particle's normals at a time in a vector sized by the noise and the uncertain inputs, so it needs no scratch, and a step allocates nothing once it has run at a steady count (§13).
-- **[fixed-step-models], [time-steps].** A step of time is any `TimeStep`, converted once to the filter's scalar; an integer is not one. With a `FixedStepModel`, `predict(rng, inputs...)` takes no step and `predict(rng, Steps{n}, inputs...)` repeats it, draws included (§12).
-- **[execution-policies].** `predict()` and `update()` take an execution policy first. A prediction draws every particle's normals before it moves any, in Sequential's order, so under `par` it is Sequential's bitwise; an update's likelihoods are a for-each and its evidence a reduction in fixed chunks, equal to Sequential's to rounding (§11).
+- **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(rng, dt, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
+- **[upkeep].** The filter never resamples on its own. Upkeep is a set of function objects the caller applies to `state()`, after the last update before a propagation.
+- **[allocation].** The particles come from the set's allocator, and the filter's scratch (the likelihoods, and the draws under a policy other than `Sequential`) from the same one, reserved for the set's capacity and reused. A resampler that needs storage is handed the set's scratch (`ResamplerWithScratch`, §6). Under `Sequential` a propagation draws one particle's normals at a time in a vector sized by the noise and the uncertain inputs, so it needs no scratch, and a step allocates nothing once it has run at a steady count (§13).
+- **[fixed-step-models], [time-steps].** A step of time is any `TimeStep`, converted once to the filter's scalar; an integer is not one. With a `FixedStepModel`, `propagate(rng, inputs...)` takes no step and `propagate(rng, Steps{n}, inputs...)` repeats it, draws included (§12).
+- **[execution-policies].** `propagate()` and `update()` take an execution policy first. A propagation draws every particle's normals before it moves any, in Sequential's order, so under `par` it is Sequential's bitwise; an update's likelihoods are a for-each and its evidence a reduction in fixed chunks, equal to Sequential's to rounding (§11).
 - **[filters-and-recursions].** A filter holds a state and runs a recursion. The particle filter has the state's half (`state()`, `model()`, the steps) and no separate recursion; §15 and Q11 ask whether it should.
 
 ## 1. What the filter is
@@ -42,12 +42,12 @@ The state is a `ParticleSet`: points $x_i$ with log-weights $\log w_i$, standing
 
 | Step | What it does to particle $i$ |
 |---|---|
-| `predict(rng, dt, inputs...)` | $x_i \leftarrow f(x_i, u_i) \boxplus L z_i$, with $L L^T = Q(dt)$ and $z_i \sim \mathcal{N}(0, I)$; weights unchanged |
+| `propagate(rng, dt, inputs...)` | $x_i \leftarrow f(x_i, u_i) \boxplus L z_i$, with $L L^T = Q(dt)$ and $z_i \sim \mathcal{N}(0, I)$; weights unchanged |
 | `update(measurement)` | $\log w_i \leftarrow \log \hat w_i + \log p(z \mid x_i) - \log p(z)$; points unchanged |
 
 With `Resample` applied by the caller this is the bootstrap filter of [Gordon, Salmond, and Smith (1993)](../reference/bibliography.md#gordon1993), the sequential importance resampling filter of [Arulampalam et al. (2002)](../reference/bibliography.md#arulampalam2002) §IV.B with the transition prior as the proposal. The code takes the algorithm whole. It departs in two places: it keeps log-weights and normalizes them by a log-sum-exp, which the papers leave to the implementer, and it never resamples on its own [upkeep], where the bootstrap filter resamples at every step and SIR when the effective sample size falls.
 
-There is no transform method: prediction samples, so the model may be as nonlinear as it likes, and the update evaluates the likelihood at each point, so a method given to `observe()` is never used (§4). The filter holds the model, the set, and two scratch buffers (§13), and has two mutable accessors, `model()` and `state()`, and `get_allocator()`.
+There is no transform method: propagation samples, so the model may be as nonlinear as it likes, and the update evaluates the likelihood at each point, so a method given to `observe()` is never used (§4). The filter holds the model, the set, and two scratch buffers (§13), and has two mutable accessors, `model()` and `state()`, and `get_allocator()`.
 
 A full cycle, next to a Kalman filter on the same linear problem:
 
@@ -60,8 +60,8 @@ auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng),
 
 for (int step = 1; step <= 3; ++step) {
   auto const z = Eigen::Vector2d{1.0 * step + 0.3, 0.5 * step - 0.2};
-  filter.predict(rng, 1.0);
-  kalman.predict(1.0);
+  filter.propagate(rng, 1.0);
+  kalman.propagate(1.0);
   auto const result = filter.update(fix(z));
   auto const exact = kalman.update(fix(z));
   auto const changed = resampling(filter.state());  // std::expected<bool, WeightError>
@@ -97,11 +97,11 @@ auto particles = ParticleSet<State>{drawSamples(initial.toDensity().value(), 500
 
 > **Q1.** Add `drawParticles(density, count, rng)`, returning an equal-weight `ParticleSet` in the density's space, for any density `drawSamples` accepts (a Gaussian, a mixture, a kernel density)? It would sit beside `drawParticleGaussian` and make the filter's first line short. A `ParticleSet` constructor taking `(density, count, rng)` would do the same, but a constructor that consumes a generator reads oddly. An allocator-extended form would also let the set be built in its resource rather than moved in (§13).
 
-## 3. Predict
+## 3. Propagate
 
 ### Process noise
 
-`predict()` asks the model for the discretized $Q(dt)$ over the whole state, factors it once, and adds $L z_i$ to each propagated particle. The factor is `internal::defaultRoot()` in `Distributions/Roots.h`: a Cholesky factor, falling back to the pivoted root when $Q$ is only semidefinite, so $Q$ may be singular. A `Constant` model adds no noise, so the coordinates it writes move only as the dynamics move them:
+`propagate()` asks the model for the discretized $Q(dt)$ over the whole state, factors it once, and adds $L z_i$ to each propagated particle. The factor is `internal::defaultRoot()` in `Distributions/Roots.h`: a Cholesky factor, falling back to the pivoted root when $Q$ is only semidefinite, so $Q$ may be singular. A `Constant` model adds no noise, so the coordinates it writes move only as the dynamics move them:
 
 ```cpp
 struct Bias : Linear<1> {};
@@ -110,17 +110,17 @@ auto const withBias = blockwise(ConstantVelocity<Position, Velocity>{0.1}, Const
 auto const start =
     GaussianParams<Biased>{Eigen::Matrix<double, 5, 1>{0, 0, 1, 0.5, 0}, Eigen::Matrix<double, 5, 5>::Identity()};
 auto biased = ParticleFilter{withBias, ParticleSet<Biased>{drawSamples(start.toDensity().value(), 4, rng)}};
-biased.predict(rng, 1.0);
+biased.propagate(rng, 1.0);
 // std::mt19937_64 rng{42}: bias row before and after: [1.119, 0.015, 0.450, -2.524], unchanged
 ```
 
 Particles are stored through `setState()`, which normalizes them, so a heading carried past $\pm\pi$ wraps. The tests check this, and that the tangent-space mean of a cloud straddling the seam sits just past it.
 
-Each particle's standard normals form one column: the noise's rows, then each uncertain input's, fixed in size where the spaces are. Under `Sequential` the column is on the stack, drawn and used before the next particle's, so a prediction takes no scratch (§13). Under another policy every particle's column is drawn first, in the same order, into scratch the filter owns and reuses, and the moves then run as a for-each, which is what lets a prediction under a policy match `Sequential`'s bit for bit (§11). One `std::normal_distribution` serves every draw, so the draws are those of filling all the columns at once.
+Each particle's standard normals form one column: the noise's rows, then each uncertain input's, fixed in size where the spaces are. Under `Sequential` the column is on the stack, drawn and used before the next particle's, so a propagation takes no scratch (§13). Under another policy every particle's column is drawn first, in the same order, into scratch the filter owns and reuses, and the moves then run as a for-each, which is what lets a propagation under a policy match `Sequential`'s bit for bit (§11). One `std::normal_distribution` serves every draw, so the draws are those of filling all the columns at once.
 
 ### Inputs
 
-Inputs reach the model as in `Emrys::predict()` [prediction-inputs]: each argument after the step is matched to an item of the model's `reads()` by the tag of its space. An uncertain input (a Gaussian over a tagged space, the `UncertainInput` concept) is drawn independently for each particle, and the function reads the draw with `block<Tag>(inSpace, x)` as it reads the state. A known input, `sure<Tag>(value)`, is gathered into each particle's input beside the draws. A model driven by a measured acceleration and adding no noise of its own, with 40,000 particles starting from one exactly known state, $(0, 0, 1, 0.5)$, so only the input spreads them:
+Inputs reach the model as in `Emrys::propagate()` [propagation-inputs]: each argument after the step is matched to an item of the model's `reads()` by the tag of its space. An uncertain input (a Gaussian over a tagged space, the `UncertainInput` concept) is drawn independently for each particle, and the function reads the draw with `block<Tag>(inSpace, x)` as it reads the state. A known input, `sure<Tag>(value)`, is gathered into each particle's input beside the draws. A model driven by a measured acceleration and adding no noise of its own, with 40,000 particles starting from one exactly known state, $(0, 0, 1, 0.5)$, so only the input spreads them:
 
 ```cpp
 struct SpecificForce : Linear<2> {};
@@ -137,20 +137,20 @@ auto const drivenModel = processModel(
 
 // std::mt19937_64 rng{42}
 auto const accel = GaussianParams<SpecificForce>{Eigen::Vector2d{0.3, -0.1}, diag(0.2, 0.1)};
-uncertain.predict(rng, 1.0, accel);                       // sd [0.225, 0.157, 0.451, 0.315]
+uncertain.propagate(rng, 1.0, accel);                       // sd [0.225, 0.157, 0.451, 0.315]
 // sd [0.224, 0.158, 0.447, 0.316]
-predict(methods::linearized(), exact, drivenModel, 1.0, accel).covarianceLower();
-known.predict(rng, 1.0, sure<SpecificForce>(Eigen::Vector2d{0.3, -0.1}));
+propagate(methods::linearized(), exact, drivenModel, 1.0, accel).covarianceLower();
+known.propagate(rng, 1.0, sure<SpecificForce>(Eigen::Vector2d{0.3, -0.1}));
 // sd [0, 0, 0, 0], mean [1.150, 0.450, 1.300, 0.400]
 ```
 
-The test suite checks the uncertain input to five standard errors in every mean and covariance entry with 40,000 particles, with process noise of the model's own added (`PredictMatchesTheKalmanPredictionInDistribution`). A known input reached the prediction through an internal `fill()` whose signature had fallen behind the uncertain input's, which no test caught and which failed to compile from 2026-10-31 until roadmap 17z gathered the sure value into the input instead (Q15). `tests/Filters/particle_filter.cpp` still has no case with a sure input; the example above is the check of it here.
+The test suite checks the uncertain input to five standard errors in every mean and covariance entry with 40,000 particles, with process noise of the model's own added (`PropagateMatchesTheKalmanPropagationInDistribution`). A known input reached the propagation through an internal `fill()` whose signature had fallen behind the uncertain input's, which no test caught and which failed to compile from 2026-10-31 until roadmap 17z gathered the sure value into the input instead (Q15). `tests/Filters/particle_filter.cpp` still has no case with a sure input; the example above is the check of it here.
 
-> **Q15.** *Decided (roadmap 17z, process models).* A known input is `sure<Tag>(value)`, matched to the model's `reads()` by its tag [prediction-inputs], and a model with one reaches no `fill()`: the sure value is gathered into each particle's input beside its draws. A plain vector such as the `Vector2d` above is refused at compile time with a message naming `sure<Tag>()`, which the negative compile test `ARGUMENT_NOT_AN_INPUT` checks, and `tests/Models/models.cpp`, `fixed_step_model.cpp`, and `simulation.cpp` predict and simulate with a sure input beside an uncertain one. A particle-filter test with a sure input is still owed; the shape of the input is no longer the particle filter's to get wrong, and §3's example predicts with one. ~~A particle filter's prediction with a known input fails to compile (above). The fix is one parameter on the known input's `fill()`; a test predicting with a known input, beside `PredictMatchesTheKalmanPredictionInDistribution`, would have caught it, and `tests/parallel.cpp` and `tests/allocation_particles.cpp` have no case with one either. Is the fix a bug fix that needs no decision, and should every filter's prediction be tested with a known input as well as an uncertain one?~~
+> **Q15.** *Decided (roadmap 17z, process models).* A known input is `sure<Tag>(value)`, matched to the model's `reads()` by its tag [propagation-inputs], and a model with one reaches no `fill()`: the sure value is gathered into each particle's input beside its draws. A plain vector such as the `Vector2d` above is refused at compile time with a message naming `sure<Tag>()`, which the negative compile test `ARGUMENT_NOT_AN_INPUT` checks, and `tests/Models/models.cpp`, `fixed_step_model.cpp`, and `simulation.cpp` propagate and simulate with a sure input beside an uncertain one. A particle-filter test with a sure input is still owed; the shape of the input is no longer the particle filter's to get wrong, and §3's example propagates with one. ~~A particle filter's propagation with a known input fails to compile (above). The fix is one parameter on the known input's `fill()`; a test propagating with a known input, beside `PropagateMatchesTheKalmanPropagationInDistribution`, would have caught it, and `tests/parallel.cpp` and `tests/allocation_particles.cpp` have no case with one either. Is the fix a bug fix that needs no decision, and should every filter's propagation be tested with a known input as well as an uncertain one?~~
 
 ### Non-Gaussian process noise
 
-A particle filter's usual reason to exist is noise a Kalman filter can't carry, but both ways into `predict()` are Gaussian. $Q$ is a covariance. An uncertain input is drawn as $\mathcal{N}(\mu, \Sigma)$ from its `mean()` and `covarianceLower()`. A `GaussianMixtureParams` doesn't satisfy `UncertainInput` (checked: `static_assert(!UncertainInput<GaussianMixtureParams<Linear<2>>>)` holds), and it is not a `sure<Tag>()` input either, so `predict()` refuses it at compile time with the message for an argument that is neither (§10). Heavy-tailed or multimodal process noise, such as an occasional maneuver or a wheel slip, can't be written today except by giving the model's function its own generator outside the library.
+A particle filter's usual reason to exist is noise a Kalman filter can't carry, but both ways into `propagate()` are Gaussian. $Q$ is a covariance. An uncertain input is drawn as $\mathcal{N}(\mu, \Sigma)$ from its `mean()` and `covarianceLower()`. A `GaussianMixtureParams` doesn't satisfy `UncertainInput` (checked: `static_assert(!UncertainInput<GaussianMixtureParams<Linear<2>>>)` holds), and it is not a `sure<Tag>()` input either, so `propagate()` refuses it at compile time with the message for an argument that is neither (§10). Heavy-tailed or multimodal process noise, such as an occasional maneuver or a wheel slip, can't be written today except by giving the model's function its own generator outside the library.
 
 > **Q2.** Should the particle filter draw non-Gaussian noise? Options:
 > 1. Draw any input that `drawSamples` can draw (a Gaussian, a mixture, a kernel density, and Student-t if it gets a sampler) once per particle, rather than only `UncertainInput`s. The Kalman-family filters would still require a Gaussian. This needs a third kind of argument beside an uncertain and a sure input, and each kind of input would need its rows of the draws (§11) worked out, since a mixture draws a uniform as well as normals.
@@ -158,10 +158,10 @@ A particle filter's usual reason to exist is noise a Kalman filter can't carry, 
 >
 > Option 1 covers process noise that enters as an input, which is most of it, and keeps models free of generators. Option 2 covers noise that depends on the state, but a model drawing its own noise inside the moves would break [execution-policies]'s rule that the draws come before a parallel loop.
 
-The generator comes first in `predict(rng, dt, inputs...)` because the inputs are a trailing pack; under a policy the policy comes first and the generator second. Elsewhere it comes last (`drawSamples(density, n, rng)`, `h(state, rng)` and `h(policy, state, rng)` for upkeep, `r(weights, ancestors, rng)` and `r(policy, weights, ancestors, rng)` for a resampler) or first again (`ParticleSet::resample(rng, newSize, resampler)`). Passing it in the wrong place fails, though the first note Clang gives names the fixed-step overload's `Steps`, which a filter with an ordinary model doesn't have:
+The generator comes first in `propagate(rng, dt, inputs...)` because the inputs are a trailing pack; under a policy the policy comes first and the generator second. Elsewhere it comes last (`drawSamples(density, n, rng)`, `h(state, rng)` and `h(policy, state, rng)` for upkeep, `r(weights, ancestors, rng)` and `r(policy, weights, ancestors, rng)` for a resampler) or first again (`ParticleSet::resample(rng, newSize, resampler)`). Passing it in the wrong place fails, though the first note Clang gives names the fixed-step overload's `Steps`, which a filter with an ordinary model doesn't have:
 
 ```
-error: no matching member function for call to 'predict'
+error: no matching member function for call to 'propagate'
 ParticleFilter.h:366:5: note: candidate function template not viable: no known conversion from
 'std::mt19937_64' (aka 'mersenne_twister_engine<...>') to 'Steps' for 2nd argument
 ParticleFilter.h:282:15: note: because 'double' does not satisfy 'uniform_random_bit_generator'
@@ -221,7 +221,7 @@ The result carries less than the Rao-Blackwellized particle filter's, which also
 
 Without a NIS, a particle filter has no consistency check that runs on real data, and usage.md now tells the caller to build one: evaluate the measurement function at each particle before the update, take the weighted mean and covariance of the values, add the noise covariance, and give the innovation's squared Mahalanobis length to `NisMonitor::add(nis, dimension)`. A user's agent building a TDOA geolocator did exactly that, which evaluates the measurement function twice per particle, once there and once in `update()`.
 
-> **Q13.** Should `ParticleFilterUpdate` carry the predicted measurement's moments, or its NIS, so that `NisMonitor::add(update)` takes a particle filter's update as it takes a Kalman filter's? The update already evaluates the measurement at every particle, though as a likelihood rather than a value, so returning the predicted value's moments would mean a measurement function evaluated for its value, which a likelihood-only measurement (Q6) can't supply. The alternatives are a free function over the particles and a measurement, or a test on the evidence that doesn't assume a Gaussian predicted measurement, such as the probability integral transform of each observation under the particles' predictive distribution. The NIS is approximate whenever the predicted measurement has several peaks, which is when a particle filter is most often chosen.
+> **Q13.** Should `ParticleFilterUpdate` carry the predicted measurement's moments, or its NIS, so that `NisMonitor::add(update)` takes a particle filter's update as it takes a Kalman filter's? The update already evaluates the measurement at every particle, though as a likelihood rather than a value, so returning the predicted value's moments would mean a measurement function evaluated for its value, which a likelihood-only measurement (Q6) can't supply. The alternatives are a free function over the particles and a measurement, or a test on the evidence that doesn't assume a Gaussian predicted measurement, such as the probability integral transform of each observation under the distribution of the particles' predicted measurement. The NIS is approximate whenever the predicted measurement has several peaks, which is when a particle filter is most often chosen.
 
 The two defects the first version of this review found are fixed. The `std::expected` of the weights' total is no longer dereferenced unchecked: a state whose weights were all set to $-\infty$ through the mutable `state()` returns its `WeightError` [update-outcomes]. And the NaN assertion now follows the log-sum-exp, outside the loop that a parallel policy runs.
 
@@ -249,7 +249,7 @@ The crash the first version of this review found, a hand-written measurement who
 
 ### Scalars
 
-A `ParticleFilter<State, Model, float>` predicts with a `double` model, since [time-steps] converts the step to the filter's scalar and the built-in models compute in the scalar of the step they are given. It updates only when its measurements are in `float` too: the noise a `GaussianParams<Linear<2>, float>` and the observation a `Vector2f`. Given §1's `double` fix it fails in `Likelihood.h`, at the noise's `double` density evaluated at the `float` residual; the linear model's `double` matrix, which failed first on 2026-11-04, no longer does. Clang gives four errors, all from that density:
+A `ParticleFilter<State, Model, float>` propagates with a `double` model, since [time-steps] converts the step to the filter's scalar and the built-in models compute in the scalar of the step they are given. It updates only when its measurements are in `float` too: the noise a `GaussianParams<Linear<2>, float>` and the observation a `Vector2f`. Given §1's `double` fix it fails in `Likelihood.h`, at the noise's `double` density evaluated at the `float` residual; the linear model's `double` matrix, which failed first on 2026-11-04, no longer does. Clang gives four errors, all from that density:
 
 ```
 Eigen/src/Core/functors/BinaryFunctors.h:367:86: error: no type named 'ReturnType' in
@@ -269,7 +269,7 @@ $N_\mathrm{eff} = 1 / \sum_i \hat w_i^2$, from `ParticleSet::ess()`, which retur
 
 In §1, an update from equal weights left 1,500 of 5,000 effective particles, below half, so `upkeep::whenEss(std::less{}, 0.5, ...)` resampled. The next update, from equal weights again, left 2,542 and nothing ran. The third started from those unequal weights and fell to 956. That is the policy working as intended: resample only when the weights have degenerated, since each resampling adds Monte Carlo noise of its own.
 
-Where to call it follows from [upkeep]: after the last update before a prediction. With two sensors reporting at one time, resampling between their updates throws away diversity the second update could have used, and nothing in the filter prevents it. The `ParticleFilter` class comment shows the right pattern, and the tests use it. A filter recorded in a `ParticleHistory` must also resample at most once between records (smoothing.md §8).
+Where to call it follows from [upkeep]: after the last update before a propagation. With two sensors reporting at one time, resampling between their updates throws away diversity the second update could have used, and nothing in the filter prevents it. The `ParticleFilter` class comment shows the right pattern, and the tests use it. A filter recorded in a `ParticleHistory` must also resample at most once between records (smoothing.md §8).
 
 The effective sample size says whether the particles represent the posterior. It doesn't say whether their `moments()` do, which is what a caller reporting a mean and covariance needs: the moments of a cloud spread along a hyperbola, or over two peaks, describe neither. usage.md's "When to trust an estimate" now has the caller test it with Mardia's multivariate skewness and kurtosis of the particles whitened by their moments. The skewness is the sum of the squared third moments of the whitened coordinates, and the kurtosis the mean fourth power of their length, near 0 and d(d + 2) for a Gaussian. In the TDOA geolocator the user's agent wrote, both caught the long early strip (skewness 42 and kurtosis 78 in two dimensions, where a Gaussian gives 0 and 8) and settled to Gaussian values as the fix formed.
 
@@ -317,7 +317,7 @@ Multinomial's variances are the binomial $M \hat w_i (1 - \hat w_i)$. Systematic
 
 - The residual resampler's ancestors are not sorted: the deterministic copies come first, then the remainder's. The others produce sorted ancestors under `Sequential`; under a parallel policy the multinomial resampler leaves its ancestors in the order of its draws (§11). Nothing in the library depends on order, but a caller resampling in place might.
 - `ParticleSet::resample()` and the `ParticleSet` class comment say repeated resampling at a steady size doesn't allocate, and that now holds of all four: the systematic and stratified resamplers need no storage, and the multinomial and residual ones take `resample()`'s scratch as `ResamplerWithScratch` (§6), where their three-argument forms allocate. `Allocation.EveryResamplerStaysWithinTheResource` checks all five configurations of the table.
-- The resamplers require `std::floating_point` weights, while `ParticleSet` accepts any `RealScalar`, including autodiff types. A set with an autodiff scalar can't resample, and since `internal::fillStandardNormal()` requires a floating-point scalar too (a `static_assert`), a filter over one can't predict either.
+- The resamplers require `std::floating_point` weights, while `ParticleSet` accepts any `RealScalar`, including autodiff types. A set with an autodiff scalar can't resample, and since `internal::fillStandardNormal()` requires a floating-point scalar too (a `static_assert`), a filter over one can't propagate either.
 
 > **Q8.** *Decided [allocation]: scratch from the set.* ~~Make the resamplers allocation-free, so the claim in `resample()` holds whichever is passed?~~ A resampler that needs storage takes it as `r(weights, ancestors, rng, scratch)`, and `resample()` passes scratch it keeps, so all four resample within the set's resource; [allocation] names `ResamplerWithScratch` as the way a function object passed in is given scratch. The multinomial resampler still sorts its $M$ uniforms, in that scratch; generating them in order by exponential spacings, or step 18b's resamplers that need no sort, would remove the $O(M \log M)$.
 
@@ -355,27 +355,27 @@ In a filter, updates pull the spread back, but not all the way: the 7 to 10% exc
 From `tests/Filters/particle_filter.cpp`, `tests/Core/resampling.cpp`, `tests/parallel.cpp`, `tests/allocation_particles.cpp`, and roadmap step 7, condensed:
 
 - `logLikelihoods()` over a sample matrix equals the Gaussian likelihood by hand, the mixture noise's density at each residual, and a model's own `logLikelihood(g)`; a model known only by its likelihood weights the particles by it, and so does one with Gaussian noise beside it.
-- Predicted particles are a draw from the Kalman prediction, including an uncertain input, to five standard errors with 40,000 particles.
-- A `FixedStepModel` moves every particle exactly as predicting over the step does, from the same particles, input, and seed.
-- A `Constant` model composed beside the kinematics makes $Q$ singular, and its coordinate doesn't move. A heading predicted across the seam stays in range, and its tangent-space mean sits just past the seam.
+- Propagated particles are a draw from the Kalman propagation, including an uncertain input, to five standard errors with 40,000 particles.
+- A `FixedStepModel` moves every particle exactly as propagating over the step does, from the same particles, input, and seed.
+- A `Constant` model composed beside the kinematics makes $Q$ singular, and its coordinate doesn't move. A heading propagated across the seam stays in range, and its tangent-space mean sits just past the seam.
 - An update's weights and log-likelihood match a hand computation to $10^{-12}$; a measurement no particle can explain is rejected with the weights untouched.
 - On a constant-velocity run with 20,000 particles and `upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))`, means stay within 0.15 standard deviations of the Kalman filter's, covariance entries within 0.15 relative, and the log-likelihood within 0.15, about twice the worst seen over 30 seeds. The fixes there are a fixed offset from the truth: random fixes occasionally land in the tail, leave a few hundred effective particles, and made the test seed-dependent. That is the outlier collapse of §4 in a milder form.
 - Mixture noise keeps 2,000 particles within 5 m through injected 60 m outliers.
 - Mirror-image clouds keep equal weight through five range updates, and a position fix resolves them.
 - Each resampler never chooses a zero weight, gives offspring in proportion to weight within five standard deviations, and handles a single nonzero weight. Systematic counts are floor or ceiling; residual counts are at least the floor.
 - `update()`'s result is checked in the outlier test, since it is `[[nodiscard]]`; an update over weights that can't be normalized is rejected with assertions off (`tests/assert_override.cpp`).
-- Under `std::execution::par`, each resampler draws as Sequential does and gives its ancestors (sorted, for the multinomial ones); a prediction with an uncertain input is Sequential's bitwise, also with a fixed-step model under `par_unseq`; an update agrees to $10^{-12}$ with Gaussian and with mixture noise.
-- Over a pmr set with a capacity, predict, update, and `upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))` allocate nothing after warm-up, with a fixed-step model too; every resampler resamples within the resource; and `Roughen` under `Sequential` allocates nothing.
+- Under `std::execution::par`, each resampler draws as Sequential does and gives its ancestors (sorted, for the multinomial ones); a propagation with an uncertain input is Sequential's bitwise, also with a fixed-step model under `par_unseq`; an update agrees to $10^{-12}$ with Gaussian and with mixture noise.
+- Over a pmr set with a capacity, propagate, update, and `upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))` allocate nothing after warm-up, with a fixed-step model too; every resampler resamples within the resource; and `Roughen` under `Sequential` allocates nothing.
 
-Nothing tests a particle filter with a non-`double` scalar, a prediction with a known input (Q15), roughening inside a filter loop against the Kalman filter, a resample to a different size, or a `std::chrono` step (the time tests cover the Kalman-family filters).
+Nothing tests a particle filter with a non-`double` scalar, a propagation with a known input (Q15), roughening inside a filter loop against the Kalman filter, a resample to a different size, or a `std::chrono` step (the time tests cover the Kalman-family filters).
 
 ## 10. What misuse looks like
 
 | Misuse | Fails | First error (Clang) |
 |---|---|---|
-| `predict(1.0)`, no generator | compile | no matching member function for call to 'predict': 'double' does not satisfy 'uniform_random_bit_generator' |
-| `predict(1.0, rng)` | compile | no known conversion from 'std::mt19937_64' to 'Steps' for 2nd argument (§3) |
-| `predict(rng, 1)`, an integer step | compile | 'TimeStep<int, double>' evaluated to false |
+| `propagate(1.0)`, no generator | compile | no matching member function for call to 'propagate': 'double' does not satisfy 'uniform_random_bit_generator' |
+| `propagate(1.0, rng)` | compile | no known conversion from 'std::mt19937_64' to 'Steps' for 2nd argument (§3) |
+| `propagate(rng, 1)`, an integer step | compile | 'TimeStep<int, double>' evaluated to false |
 | a `GaussianParams` as the initial state | compile | could not match 'ParticleSet' against 'Gaussian' |
 | `upkeep::resample(rng)(filter)` instead of `filter.state()` | compile | no member named 'resample' in 'Emrys::ParticleFilter<...>' |
 | a resampler with the wrong signature | compile | 'Resampler<...>' evaluated to false |
@@ -383,7 +383,7 @@ Nothing tests a particle filter with a non-`double` scalar, a prediction with a 
 | a `double` measurement into a `float` filter | compile | no type named 'ReturnType' in 'Eigen::ScalarBinaryOpTraits<float, double, ...>' (Q7) |
 | `update()`'s result dropped | compile, warning | ignoring return value of function declared with 'nodiscard' attribute |
 | a known input as a plain `Vector2d`, not `sure<Tag>(v)` | compile | static assertion failed: an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), ... (Q15) |
-| an input that the model does not read | compile | static assertion failed: the call was given an input the model does not read ([prediction-inputs], Q15) |
+| an input that the model does not read | compile | static assertion failed: the call was given an input the model does not read ([propagation-inputs], Q15) |
 | a `GaussianMixtureParams` as an input | compile | the same assertion as a plain vector, being neither uncertain nor sure (Q15, Q2) |
 | an empty initial set | run, debug | assertion: the initial particle set must have a particle |
 | weights all $-\infty$ through `state()` | run | `update()` returns its `WeightError` (Q12) |
@@ -395,7 +395,7 @@ Nothing tests a particle filter with a non-`double` scalar, a prediction with a 
 Both steps take a policy first ([execution-policies]; `Core/Execution.h` covers the policies and the loop primitives), and upkeep takes it in its factories (the Upkeep module page):
 
 ```cpp
-filter.predict(std::execution::par, rng, 1.0);
+filter.propagate(std::execution::par, rng, 1.0);
 auto const updated = filter.update(std::execution::par, fix(z));
 auto const inParallel = upkeep::whenEss(std::execution::par, std::less{}, 0.5,
                                         upkeep::resample(std::execution::par, rng),
@@ -403,12 +403,12 @@ auto const inParallel = upkeep::whenEss(std::execution::par, std::less{}, 0.5,
 auto const ran = inParallel(filter.state());
 ```
 
-A prediction draws every particle's standard normals first, in the order the sequential loop takes them (the noise's rows, then each uncertain input's), into the column of the scratch that belongs to the particle. The moves are then a for-each that reads only its own column and writes only its own particle, so a prediction under `par` is Sequential's bitwise from the same seed. The process model's function runs for several particles at once, so a user's function must not write shared state. An update's likelihoods are a for-each into the scratch, and its total weight and evidence are reductions in fixed chunks, so they match Sequential's to rounding and are the same from run to run:
+A propagation draws every particle's standard normals first, in the order the sequential loop takes them (the noise's rows, then each uncertain input's), into the column of the scratch that belongs to the particle. The moves are then a for-each that reads only its own column and writes only its own particle, so a propagation under `par` is Sequential's bitwise from the same seed. The process model's function runs for several particles at once, so a user's function must not write shared state. An update's likelihoods are a for-each into the scratch, and its total weight and evidence are reductions in fixed chunks, so they match Sequential's to rounding and are the same from run to run:
 
 ```cpp
 // Two copies of a filter over §1's 5,000 draws from std::mt19937_64{42}; a{7}, b{7}, c{7}; z = (1.3, 0.3)
-seconds.predict(a, 1.0);
-parallel.predict(std::execution::par, c, 1.0);
+seconds.propagate(a, 1.0);
+parallel.propagate(std::execution::par, c, 1.0);
 // states equal: 1
 seconds.update(fix(z))->logLikelihood();                        // -3.648045177606063
 parallel.update(std::execution::par, fix(z))->logLikelihood();  // -3.648045177606062
@@ -423,25 +423,25 @@ The resamplers run under a policy as `r(policy, weights, ancestors, rng)`, which
 
 ## 12. Time steps and fixed-step models
 
-`predict(rng, dt, inputs...)` takes `dt` as a `TimeStep<Scalar>` ([time-steps]), so a `std::chrono` duration works and gives the same particles bitwise as the same span in seconds; an integer does not compile (§10). The step is converted once, with `internal::toScalarTime<Scalar>()`, and below that the process model sees the filter's scalar:
+`propagate(rng, dt, inputs...)` takes `dt` as a `TimeStep<Scalar>` ([time-steps]), so a `std::chrono` duration works and gives the same particles bitwise as the same span in seconds; an integer does not compile (§10). The step is converted once, with `internal::toScalarTime<Scalar>()`, and below that the process model sees the filter's scalar:
 
 ```cpp
-seconds.predict(a, 1.0);
-millis.predict(b, 1000ms);   // same seed: states equal, 1
+seconds.propagate(a, 1.0);
+millis.propagate(b, 1000ms);   // same seed: states equal, 1
 ```
 
-With a `FixedStepModel` [fixed-step-models] the step is the model's, so `predict(rng, inputs...)` takes none and uses the model's cached $Q$, and `predict(rng, Steps{n}, inputs...)` is $n$ such calls, draws included. The two overloads without a count exclude a leading `Steps`, as they exclude a leading policy:
+With a `FixedStepModel` [fixed-step-models] the step is the model's, so `propagate(rng, inputs...)` takes none and uses the model's cached $Q$, and `propagate(rng, Steps{n}, inputs...)` is $n$ such calls, draws included. The two overloads without a count exclude a leading `Steps`, as they exclude a leading policy:
 
 ```cpp
 auto fixed = ParticleFilter{fixedStep<State>(model, 1.0), particles};
-for (int k = 0; k < 3; ++k) fixed.predict(d);
-stepped.predict(e, Steps{3});      // same seed: states equal, 1
-onestep.predict(g);                // equals plain.predict(f, 1.0) from the same seed: 1
+for (int k = 0; k < 3; ++k) fixed.propagate(d);
+stepped.propagate(e, Steps{3});      // same seed: states equal, 1
+onestep.propagate(g);                // equals plain.propagate(f, 1.0) from the same seed: 1
 ```
 
 ## 13. Allocation
 
-The filter's two scratch buffers, the log-likelihoods and the draws under a policy, come from the state's allocator, re-bound to the scalar, and the constructor reserves them for the set's capacity if it has one ([allocation]), the draws for the noise's rows. `get_allocator()` returns the set's. A prediction under `Sequential` takes no scratch: it draws each particle's normals, the noise's rows and then each uncertain input's, into one column on the stack, fixed in size where the spaces are, and moves the particle before drawing the next, with the same draws as before. Under another policy it draws every particle's column first into the draws buffer, which the first prediction with an uncertain input grows to hold the input's rows and every later one reuses. On a bounded space, with a capacity set and `Sequential`, predict, update, and `upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))` allocate nothing once they have run at a steady count, which `Allocation.ParticleFilterStepsWithinItsResource` checks for an ordinary and a fixed-step model, and a prediction with an uncertain input allocates nothing from construction on, which `Allocation.ParticleFilterPredictsWithAnUncertainInputFromConstructionOn` checks:
+The filter's two scratch buffers, the log-likelihoods and the draws under a policy, come from the state's allocator, re-bound to the scalar, and the constructor reserves them for the set's capacity if it has one ([allocation]), the draws for the noise's rows. `get_allocator()` returns the set's. A propagation under `Sequential` takes no scratch: it draws each particle's normals, the noise's rows and then each uncertain input's, into one column on the stack, fixed in size where the spaces are, and moves the particle before drawing the next, with the same draws as before. Under another policy it draws every particle's column first into the draws buffer, which the first propagation with an uncertain input grows to hold the input's rows and every later one reuses. On a bounded space, with a capacity set and `Sequential`, propagate, update, and `upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))` allocate nothing once they have run at a steady count, which `Allocation.ParticleFilterStepsWithinItsResource` checks for an ordinary and a fixed-step model, and a propagation with an uncertain input allocates nothing from construction on, which `Allocation.ParticleFilterPropagatesWithAnUncertainInputFromConstructionOn` checks:
 
 ```cpp
 auto particles = ParticleSet<State, double, Pmr>{drawSamples(initial.toDensity().value(), n, rng), allocator};
@@ -472,7 +472,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 
 [filters-and-recursions] splits the Kalman, mixture, and IMM filters into a state and a recursion, the model, method, and scratch acting on a state passed in, so a mixture filter can run any component's recursion on each of its components. The particle filter was not split. It has the state's surface, `state()`, `model()`, `get_allocator()`, and the steps, and keeps its recursion inline: the model, the two scratch buffers, and `moveParticles()`. Nothing composes a particle filter today. The Rao-Blackwellized particle filter keeps its own steps too (rao-blackwellized-filters.md §16).
 
-> **Q11.** Should the particle filter have a `ParticleRecursion<Space, Model, Scalar, Allocator>`, the model and the scratch acting on a `ParticleSet` passed in, as [filters-and-recursions] gives the Gaussian filters? It would let one model drive several sets (a bank of filters for multiple targets, or a filter run on a copy of its state for a what-if prediction) without copying the model and the scratch for each. Or is [filters-and-recursions]'s rule about the filters whose state is a component, and should [filters-and-recursions] say so, so that a reader doesn't look for the particle filter's recursion?
+> **Q11.** Should the particle filter have a `ParticleRecursion<Space, Model, Scalar, Allocator>`, the model and the scratch acting on a `ParticleSet` passed in, as [filters-and-recursions] gives the Gaussian filters? It would let one model drive several sets (a bank of filters for multiple targets, or a filter run on a copy of its state for a what-if propagation) without copying the model and the scratch for each. Or is [filters-and-recursions]'s rule about the filters whose state is a component, and should [filters-and-recursions] say so, so that a reader doesn't look for the particle filter's recursion?
 
 ## Questions
 
@@ -490,5 +490,5 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 12. ~~`update()` on weights that can't be normalized: reject rather than assert and dereference (§4).~~ Decided [update-outcomes]: return the `WeightError`.
 13. A particle filter's NIS: the predicted measurement's moments in `ParticleFilterUpdate`, a free function, or a test on the evidence (§4).
 14. A test of whether a particle set's moments describe it: Mardia's skewness and kurtosis (§5).
-15. ~~A prediction with a known input fails to compile since 2026-10-31; fix, and test known inputs (§3).~~ *Decided: a known input is `sure<Tag>(value)` (roadmap 17z).*
+15. ~~A propagation with a known input fails to compile since 2026-10-31; fix, and test known inputs (§3).~~ *Decided: a known input is `sure<Tag>(value)` (roadmap 17z).*
 16. The residual resampler's policy form doesn't assert nonnegative weights, and races on the ancestors given a negative one (§7).

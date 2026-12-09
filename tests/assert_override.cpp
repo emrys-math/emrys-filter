@@ -8,7 +8,7 @@
 // factors; non-finite observations, a negative iteration tolerance, and a negative alternative weight; the mixture and
 // Rao-Blackwellized filters given weights that cannot be normalized, which return a WeightError ([update-outcomes]), a
 // component whose mean holds a NaN, and a hybrid particle with no density for its drawn mode; and the smoothers given
-// a latest state they cannot use, a mode the prediction rules out, and NaN weights in the most probable sequence. The
+// a latest state they cannot use, a mode the propagation rules out, and NaN weights in the most probable sequence. The
 // test is its own executable because the override changes the body of every inline function that asserts, and every
 // translation unit of a program must agree on those.
 
@@ -141,8 +141,8 @@ struct Sensor : Emrys::Named<Inlier, Outlier>
 
 // A negative step fails where it enters, as a number or as a duration, and a step of zero fails
 // nothing: internal::toScalarTime() asserts it for every entry point that takes a step
-// [time-steps]. The override returns, so the prediction goes on with the negative step, and the step,
-// already a scalar, passes through the conversion again inside the prediction and fails there
+// [time-steps]. The override returns, so the propagation goes on with the negative step, and the step,
+// already a scalar, passes through the conversion again inside the propagation and fails there
 // too; the default assertion would have stopped at the first.
 TEST(AssertOverride, NegativeTimeStepFails)
 {
@@ -154,12 +154,12 @@ TEST(AssertOverride, NegativeTimeStepFails)
         Emrys::GaussianParams<State>{State{}, Eigen::Vector2d{0.0, 1.0}, Eigen::Matrix2d::Identity()}
     };
     AssertOverride::failures = 0;
-    filter.predict(0.0);
+    filter.propagate(0.0);
     EXPECT_EQ(AssertOverride::failures, 0);
-    filter.predict(-0.1);
+    filter.propagate(-0.1);
     int const afterNumber = AssertOverride::failures;
     EXPECT_GT(afterNumber, 0);
-    filter.predict(-100ms);
+    filter.propagate(-100ms);
     EXPECT_GT(AssertOverride::failures, afterNumber);
 }
 
@@ -323,7 +323,7 @@ TEST(AssertOverride, RbParticleFilterReturnsTheErrorOfWeightsThatCannotBeNormali
 // definite, so its update reports no error. MixtureFilter::update() keeps the assertion that an accepted component
 // keeps a nonzero weight, and a build without assertions returns: under Collapse the update is accepted, the NaN
 // component's weight is NaN and the evidence is NaN, and the weights of the others are as the reweighting left them,
-// not normalized; the next update returns the WeightError of those weights, and the mixture can still be predicted.
+// not normalized; the next update returns the WeightError of those weights, and the mixture can still be propagated.
 // Under Keep the branch of the NaN component fails the posterior's normalization, so the measurement is rejected with
 // the weights and components as they were. The two routes differ, and neither is undefined.
 TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAndKeep)
@@ -349,7 +349,7 @@ TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAnd
     ASSERT_FALSE(again);
     EXPECT_EQ(again.error(), Emrys::WeightError::NonFinite);
     EXPECT_EQ(AssertOverride::failures, 0);
-    collapsing.predict(1.0);
+    collapsing.propagate(1.0);
     EXPECT_EQ(collapsing.state().size(), 2);
 
     auto keeping = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
@@ -524,9 +524,9 @@ struct Flip : Emrys::Named<FlipSteady, FlipManeuvering>
 
 // A hybrid particle whose position is NaN has a NaN log-density under every mode, so its mode weights cannot
 // be updated by the draw: the assertion that the drawn mode has a density fires, once for that particle,
-// and where it returns the prediction still finishes, with the number of particles and their weights as
+// and where it returns the propagation still finishes, with the number of particles and their weights as
 // they were ([value-preconditions]).
-TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertionAndPredictReturns)
+TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertionAndPropagateReturns)
 {
     using State = Emrys::Composite<Position, Velocity>;
     using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
@@ -556,7 +556,7 @@ TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertio
         HybridState{State{}, Emrys::ParticleSet<Position>{Position{}, states, drawn.particles().logWeights()}, hybrids}
     };
     AssertOverride::failures = 0;
-    std::ignore = filter.predict(rng, 1.0);
+    std::ignore = filter.propagate(rng, 1.0);
     EXPECT_EQ(AssertOverride::failures, 1);
     EXPECT_EQ(filter.state().size(), 4);
     EXPECT_TRUE(filter.state().particles().logWeights().isApprox(drawn.particles().logWeights()));
@@ -579,7 +579,7 @@ TEST(AssertOverride, MixtureSmootherReturnsFromALatestMixtureWithoutATotalWeight
         prior.add(std::log(0.4), Eigen::Vector2d{3.0, -1.0}, Eigen::Matrix2d::Identity());
         auto filter = Emrys::GaussianMixtureFilter{Emrys::ConstantVelocity<Position, Velocity>{0.1}, prior};
         auto history = Emrys::GaussianMixtureHistory<State>{};
-        history.push(filter.predictJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
         filter.state().setLogWeight(0, logWeights(0));
         filter.state().setLogWeight(1, logWeights(1));
         AssertOverride::failures = 0;
@@ -605,7 +605,7 @@ struct Maneuver : Emrys::Named<Cruise, Maneuvering>
 {};
 
 // An IMM filter over two modes whose chain, the default one, never leaves a mode: a mode that starts
-// with no probability is never entered, and its predicted probability stays zero.
+// with no probability is never entered, and its propagated probability stays zero.
 auto
 makeNeverEnteringFilter(Eigen::Vector2d const & start)
 {
@@ -625,7 +625,7 @@ makeNeverEnteringFilter(Eigen::Vector2d const & start)
 // assertion on the total at the step's end, and, since nothing at the end then came from a mode at
 // the start, the one on the smoothed mode weights, once each at each of two steps
 // [value-preconditions]; smooth() returns with each step's smoothed state set. Both modes have
-// probability at the start, so the assertion on a mode the prediction rules out does not fail.
+// probability at the start, so the assertion on a mode the propagation rules out does not fail.
 TEST(AssertOverride, HybridSmootherReturnsFromALatestStateWithoutAModeTotal)
 {
     double const zero = -std::numeric_limits<double>::infinity();
@@ -634,8 +634,8 @@ TEST(AssertOverride, HybridSmootherReturnsFromALatestStateWithoutAModeTotal)
     {
         auto filter = makeNeverEnteringFilter(Eigen::Vector2d{0.7, 0.3});
         auto history = Emrys::HybridGaussianHistory<Emrys::Composite<Position, Velocity>, Maneuver>{};
-        history.push(filter.predictJoint(1.0));
-        history.push(filter.predictJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
         filter.state().setModes(Emrys::CategoricalParams<Maneuver>{Maneuver{}, logWeights});
         AssertOverride::failures = 0;
         history.smooth(filter.state());
@@ -647,16 +647,16 @@ TEST(AssertOverride, HybridSmootherReturnsFromALatestStateWithoutAModeTotal)
     }
 }
 
-// A latest state that gives a mode probability although the prediction rules the mode out, which no
+// A latest state that gives a mode probability although the propagation rules the mode out, which no
 // run of the IMM filter does, fails the assertion at the newest step. The mode is skipped, so smooth()
 // returns with the other mode's smoothed state set and no value from the infinite difference; the mode
 // then has no smoothed probability at the step before, which fails nothing.
-TEST(AssertOverride, HybridSmootherSkipsAModeThePredictionRulesOut)
+TEST(AssertOverride, HybridSmootherSkipsAModeThePropagationRulesOut)
 {
     auto filter = makeNeverEnteringFilter(Eigen::Vector2d{1.0, 0.0});
     auto history = Emrys::HybridGaussianHistory<Emrys::Composite<Position, Velocity>, Maneuver>{};
-    history.push(filter.predictJoint(1.0));
-    history.push(filter.predictJoint(1.0));
+    history.push(filter.propagateJoint(1.0));
+    history.push(filter.propagateJoint(1.0));
     filter.state().setModes(
         Emrys::CategoricalParams<Maneuver>{Maneuver{}, Eigen::Array2d{std::log(0.5), std::log(0.5)}}
     );
@@ -675,7 +675,7 @@ struct Pair : Emrys::Finite<2>
 
 // The three weight assertions of a categorical history's backward step each have a test: a latest
 // distribution with a NaN weight, one with every weight zero, and one that gives probability to a
-// value the prediction rules out (neither value moves to value 1). The first two fail the
+// value the propagation rules out (neither value moves to value 1). The first two fail the
 // assertion on the total and the one that the smoothed weights normalize; the third fails the one
 // on the ruled-out value. Each time smooth() returns with the step's smoothed distribution set.
 TEST(AssertOverride, CategoricalSmootherReturnsFromALatestDistributionItCannotUse)
@@ -687,7 +687,7 @@ TEST(AssertOverride, CategoricalSmootherReturnsFromALatestDistributionItCannotUs
     struct Case
     {
         Eigen::Array2d logWeights;
-        bool ruledOut;  // whether the prediction rules out value 1
+        bool ruledOut;  // whether the propagation rules out value 1
         int expected;
     };
 
@@ -696,7 +696,7 @@ TEST(AssertOverride, CategoricalSmootherReturnsFromALatestDistributionItCannotUs
     {
         auto history = Emrys::CategoricalHistory<Pair>{};
         history.push(
-            Emrys::CategoricalPredictedJoint<Pair, double>{
+            Emrys::CategoricalPropagatedJoint<Pair, double>{
                 Params::fromWeights(Pair{}, Eigen::Array2d{0.4, 0.6}),
                 Params::fromWeights(Pair{}, ruledOut ? Eigen::Array2d{1.0, 0.0} : Eigen::Array2d{0.5, 0.5}),
                 ruledOut ? Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}} : Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}}
@@ -720,7 +720,9 @@ TEST(AssertOverride, MostProbableSequenceStaysInRangeOnNaNWeights)
     auto history = Emrys::CategoricalHistory<Pair>{};
     for (int k = 0; k < 3; ++k)
     {
-        history.push(Emrys::CategoricalPredictedJoint<Pair, double>{bad, bad, Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}}});
+        history.push(
+            Emrys::CategoricalPropagatedJoint<Pair, double>{bad, bad, Eigen::Matrix2d{{0.5, 0.5}, {0.5, 0.5}}}
+        );
     }
     for (auto const & latest : {bad, Params{Pair{}, Eigen::Array2d{0.0, 0.0}}})
     {

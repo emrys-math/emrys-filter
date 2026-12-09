@@ -2,10 +2,10 @@
 
 // The ranging problem solved with TinyEKF (https://github.com/simondlevy/TinyEKF), a C EKF for
 // microcontrollers and another implementation of [benchmarks], written as its own examples write
-// it: the caller computes the predicted mean, the measurement prediction, and their Jacobians
+// it: the caller computes the propagated mean, the predicted measurement, and their Jacobians
 // into arrays, row-major, and passes them with the noise covariances to ekf_predict() and
 // ekf_update(). Like mherb_ranging.h, it keeps the library's own arithmetic, which is what its
-// users run: the prediction forms F P F^T + Q, and the update forms the gain P H^T S^-1 through an
+// users run: the propagation forms F P F^T + Q, and the update forms the gain P H^T S^-1 through an
 // explicit inverse of S by its Cholesky factor, then the covariance (I - G H) P, with no triangle
 // mirrored; every product is a loop over the arrays. There is no automatic differentiation, so the
 // Jacobian is analytic only. Compare emrys_ranging_kinds.h's EKF.
@@ -155,7 +155,7 @@ public:
 
     /// Moves the estimate forward by the scenario's time step.
     void
-    predict()
+    propagate()
     {
         Scalar fx[std::size_t(StateSize)];
         for (int i = 0; i < Dimension; ++i)
@@ -163,7 +163,7 @@ public:
             fx[i] = m_ekf.x[i] + m_timeStep * m_ekf.x[Dimension + i];
             fx[Dimension + i] = m_ekf.x[Dimension + i];
         }
-        Api::predict(m_ekf, fx, m_F, m_Q);
+        Api::propagate(m_ekf, fx, m_F, m_Q);
     }
 
     /// Conditions the estimate on the ranges \a z, one per anchor. The update fails only if the

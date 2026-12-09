@@ -1,7 +1,7 @@
 // A target in the plane that switches between cruising and maneuvering, tracked from noisy position
 // fixes by an interacting multiple model (IMM) filter. The filter runs one Kalman filter per mode,
-// mixes them through a Markov chain at each prediction, and weighs the modes by how well each one
-// predicted the fix. The program simulates the target's modes and motion from the same switching
+// mixes them through a Markov chain at each propagation, and weighs the modes by how well each one
+// propagated the fix. The program simulates the target's modes and motion from the same switching
 // model the filter assumes, prints how well the mode probabilities follow the true mode, and checks
 // the combined estimate against its covariance and against a Kalman filter with a single model. It
 // returns nonzero if either check fails.
@@ -104,8 +104,8 @@ main()
             });
             Emrys::ValueVector<Position> const z = Emrys::simulate<State>(truth, gps, rng);
 
-            filter.predict();
-            single.predict();
+            filter.propagate();
+            single.propagate();
             auto const fix = Emrys::observe(gps, z);
             if (!filter.update(fix) || !single.update(fix))
             {

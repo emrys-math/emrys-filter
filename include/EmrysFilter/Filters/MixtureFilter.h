@@ -2,10 +2,10 @@
 
 /** \file
  * MixtureFilter (decisions.md [mixture-filter], [filters-and-recursions]): a Mixture state whose components are each
- * predicted and updated by the recursion their type names, a KalmanRecursion for Gaussians and an ImmRecursion for
+ * propagated and updated by the recursion their type names, a KalmanRecursion for Gaussians and an ImmRecursion for
  * hybrid states, or by one of the user's own (Recursion.h), and reweighted by their likelihoods, with
- * MixtureFilterUpdate; GaussianMixturePredictedJoint, what
- * predictJoint() records for the mixture smoother [smoothing] in GaussianMixtureHistory.h; and GaussianMixtureFilter,
+ * MixtureFilterUpdate; GaussianMixturePropagatedJoint, what
+ * propagateJoint() records for the mixture smoother [smoothing] in GaussianMixtureHistory.h; and GaussianMixtureFilter,
  * the spelling for the mixture of Gaussians. Read ImmFilter.h next.
  */
 
@@ -124,29 +124,29 @@ private:
 };
 
 /** \ingroup Filters
- * \brief One prediction of a mixture of Gaussians as its smoother needs it: the weights the step
- * started from, each component's prediction as a PredictedJoint, and how the components descend
+ * \brief One propagation of a mixture of Gaussians as its smoother needs it: the weights the step
+ * started from, each component's propagation as a PropagatedJoint, and how the components descend
  * from those of the record before.
  *
- * MixtureFilter::predictJoint() fills it before predicting, and a GaussianMixtureHistory records it
+ * MixtureFilter::propagateJoint() fills it before propagating, and a GaussianMixtureHistory records it
  * (decisions.md [smoothing]). \c joints[n] is component \a n's step, so its \c filtered is the component
  * before the step. \c lineage is the state's lineage at that moment: component \a n's share from
- * each component the state had at the previous predictJoint(), through every update and reduction
+ * each component the state had at the previous propagateJoint(), through every update and reduction
  * between the two (see MixtureLineage).
  *
  * The weights, joints, and lineage come from \a Allocator_. Passing the same joint to each
- * MixtureFilter::predictJoint(dt, joint, inputs...) reuses their storage.
+ * MixtureFilter::propagateJoint(dt, joint, inputs...) reuses their storage.
  *
  * \tparam Space_      the state space
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  allocator for the weights, joints, and lineage (see \ref Allocation)
  */
 template <Space Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
-struct GaussianMixturePredictedJoint
+struct GaussianMixturePropagatedJoint
 {
     using Scalar = Scalar_;                                        ///< the scalar type
     using SpaceType = Space_;                                      ///< the state space
-    using JointType = PredictedJoint<Space_, Scalar_>;             ///< one component's joint
+    using JointType = PropagatedJoint<Space_, Scalar_>;            ///< one component's joint
     using JointsType = internal::Buffer<JointType, Allocator_>;    ///< the components' joints
     using LogWeightsType = internal::Buffer<Scalar_, Allocator_>;  ///< the components' log-weights
     using LineageType = MixtureLineage<Scalar_, Allocator_>;       ///< the components' descent
@@ -157,10 +157,10 @@ struct GaussianMixturePredictedJoint
 };
 
 /** \ingroup Filters
- * \brief A mixture filter: a Mixture state, a process model, and the method that predicts
+ * \brief A mixture filter: a Mixture state, a process model, and the method that propagates
  * through it, each component run by the recursion its type names, or by the one given.
  *
- * Each component is predicted and updated as a filter over one of it would be, and an update
+ * Each component is propagated and updated as a filter over one of it would be, and an update
  * multiplies each component's weight by the observation's likelihood under it,
  * \f$ p(z \mid i) \f$. With %Gaussian components (GaussianMixtureFilter) each is a KalmanFilter's
  * step, and a mixture can carry a multimodal state, such as an ambiguity that later measurements
@@ -181,7 +181,7 @@ struct GaussianMixturePredictedJoint
  * size; Keep, for %Gaussian components, keeps every branch, so with mixture noise the number of
  * components grows by that factor with each update. Reduce the mixture between steps through
  * state(): pruneBelow(), pruneTail(), pruneToSize(), merge(), or fitMixture(). With %Gaussian components,
- * predictJoint() records each step for a GaussianMixtureHistory to smooth, and the state's
+ * propagateJoint() records each step for a GaussianMixtureHistory to smooth, and the state's
  * lineage (MixtureParams::lineage()) follows the components through the updates and reductions
  * between (decisions.md [smoothing]).
  *
@@ -211,13 +211,13 @@ struct GaussianMixturePredictedJoint
  *
  * \code
  * auto filter = GaussianMixtureFilter{ConstantVelocity<Position, Velocity>{0.1}, initial};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * auto const updated = filter.update(fix);  // each component updated and reweighted
  * auto const kept = filter.update(robustFix, reductions::keep());  // an inlier and an outlier branch per component
  * auto const pruned = filter.state().pruneToSize(16);  // the 16 heaviest components kept
  *
  * auto bank = MixtureFilter{chain, byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(turn)), hybrids};  // IMMs
- * bank.predict(dt);
+ * bank.propagate(dt);
  * auto const robust = bank.update(robustFix);  // noise by Sensor: each IMM's Markov outlier axis
  * auto const biased = bank.update(byMode<Sensor>(when<Inlier>(fix), when<Outlier>(biasedFix)));  // per value
  * \endcode
@@ -237,8 +237,8 @@ struct GaussianMixturePredictedJoint
  *                     \ref Spaces), or a Hybrid of them
  * \tparam Model_      the process model, a ProcessModel or a FixedStepModel, which
  *                     partition the space, or a SwitchingModel for hybrid components; with a
- *                     FixedStepModel, predict() takes no time step
- * \tparam Method_     the prediction method; a FixedStepModel's own
+ *                     FixedStepModel, propagate() takes no time step
+ * \tparam Method_     the propagation method; a FixedStepModel's own
  * \tparam Allocator_  the state's allocator (see \ref Allocation)
  * \tparam Recursion_  the recursion each component's steps run (see Recursion): the one the component
  *                     names unless given one
@@ -262,17 +262,17 @@ class MixtureFilter
     using UpkeepBase = internal::HeldUpkeep<MixtureFilter, Upkeep_>;  ///< what holds the upkeep
 
     static_assert(
-        internal::predictsBy<Model_, Method_>,
-        "a filter with a fixed-step model predicts by the model's method"
+        internal::propagatesBy<Model_, Method_>,
+        "a filter with a fixed-step model propagates by the model's method"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
 public:
 
     using Scalar = typename Params<Component_>::Scalar;        ///< the scalar type
     using SpaceType = typename Params<Component_>::SpaceType;  ///< the state space
     using ModelType = Model_;                                  ///< the process model
-    using MethodType = Method_;                                ///< the prediction method
+    using MethodType = Method_;                                ///< the propagation method
     using StateType = MixtureParams<Component_, Allocator_>;   ///< the state the filter owns
     using ComponentType = Params<Component_>;                  ///< one component of the state
     using allocator_type = Allocator_;                         ///< the state's allocator
@@ -280,8 +280,8 @@ public:
     /** the steps each component runs (see Recursion) */
     using RecursionType = Recursion_;
 
-    /** what predictJoint() returns, for %Gaussian components */
-    using JointType = GaussianMixturePredictedJoint<SpaceType, Scalar, Allocator_>;
+    /** what propagateJoint() returns, for %Gaussian components */
+    using JointType = GaussianMixturePropagatedJoint<SpaceType, Scalar, Allocator_>;
 
     /** What update() with \a M fills when given a result: one component's update per component,
      * each with the filter's allocator for what in it is sized by a run-time count.
@@ -296,7 +296,7 @@ public:
     template <internal::ModeMeasurement M>
     using UpdateType = std::expected<ResultType<M>, NumericError>;
 
-    /** A filter with process model \a model, initial state \a state, prediction method \a method,
+    /** A filter with process model \a model, initial state \a state, propagation method \a method,
      * which a fixed-step model carries instead, and upkeep \a upkeep, which maintain() runs. \a state
      * must have at least one component.
      */
@@ -314,7 +314,7 @@ public:
         checkState();
     }
 
-    /** A filter with process model \a model, initial state \a state, the default prediction method,
+    /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     MixtureFilter(Model_ model, StateType state, std::type_identity_t<Upkeep_> upkeep)
@@ -424,7 +424,7 @@ public:
         return m_recursion.model();
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -432,97 +432,97 @@ public:
     }
 
     /** Moves each component forward by \a dt, any TimeStep (see \ref Time), through the process
-     * model, with \a inputs passed to its blocks as in Emrys::predict(). The weights are unchanged.
+     * model, with \a inputs passed to its blocks as in Emrys::propagate(). The weights are unchanged.
      *
      * \returns nothing for Gaussians and their hybrids; for square-root forms and their hybrids, a
      *          \c std::expected that is empty when a component could not take the step, as its
-     *          recursion's predict() reports, a component that could not take it keeps its prior while the others
+     *          recursion's propagate() reports, a component that could not take it keeps its prior while the others
      *          move (decisions.md [gaussian-forms])
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        return predict(execution::sequential, dt, inputs...);
+        return propagate(execution::sequential, dt, inputs...);
     }
 
-    /** predict(dt, inputs...) under \a policy, a for-each over the components, so the result is
+    /** propagate(dt, inputs...) under \a policy, a for-each over the components, so the result is
      * Sequential's (see \ref Execution). A mixture of a few components is best left Sequential,
      * and a recursion with scratch, the IMM's, takes nothing else.
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(P && policy, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(P && policy, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
         assertRunsUnder<P>();
         EMRYS_FILTER_ASSERT(!m_state.empty() && "the mixture must have a component");
         Scalar const step = internal::toScalarTime<Scalar>(dt);
-        return predictComponents(std::forward<P>(policy), [&](ComponentType & component) {
-            return m_recursion.predict(component, step, inputs...);
+        return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
+            return m_recursion.propagate(component, step, inputs...);
         });
     }
 
     /** Moves each component forward by the fixed-step model's step, with \a inputs passed as in
-     * Emrys::predict(). The weights are unchanged.
+     * Emrys::propagate(). The weights are unchanged.
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(Inputs const &... inputs)
+    propagate(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return predict(execution::sequential, inputs...);
+        return propagate(execution::sequential, inputs...);
     }
 
-    /** predict(inputs...) under \a policy, as predict(policy, dt, inputs...) runs. */
+    /** propagate(inputs...) under \a policy, as propagate(policy, dt, inputs...) runs. */
     template <ExecutionPolicy P, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(P && policy, Inputs const &... inputs)
+    propagate(P && policy, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         assertRunsUnder<P>();
         EMRYS_FILTER_ASSERT(!m_state.empty() && "the mixture must have a component");
-        return predictComponents(std::forward<P>(policy), [&](ComponentType & component) {
-            return m_recursion.predict(component, inputs...);
+        return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
+            return m_recursion.propagate(component, inputs...);
         });
     }
 
     /** Moves each component forward by \a steps of the fixed-step model, as that many calls of
-     * predict(inputs...) do, with \a inputs at every step, returning as predict(inputs...) does.
+     * propagate(inputs...) do, with \a inputs at every step, returning as propagate(inputs...) does.
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(Steps steps, Inputs const &... inputs)
+    propagate(Steps steps, Inputs const &... inputs)
     {
-        return predict(execution::sequential, steps, inputs...);
+        return propagate(execution::sequential, steps, inputs...);
     }
 
-    /** predict(steps, inputs...) under \a policy, as that many calls of predict(policy, inputs...)
+    /** propagate(steps, inputs...) under \a policy, as that many calls of propagate(policy, inputs...)
      * run, stopping at the first that reports an error.
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(P && policy, Steps steps, Inputs const &... inputs)
+    propagate(P && policy, Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
-        using Result = decltype(predict(policy, inputs...));
+        using Result = decltype(propagate(policy, inputs...));
         if constexpr (std::is_void_v<Result>)
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                predict(policy, inputs...);
+                propagate(policy, inputs...);
             }
         }
         else
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                if (Result result = predict(policy, inputs...); !result)
+                if (Result result = propagate(policy, inputs...); !result)
                 {
                     return result;
                 }
@@ -531,61 +531,61 @@ public:
         }
     }
 
-    /** Moves each %Gaussian component forward as predict(dt, inputs...) does, and starts the
+    /** Moves each %Gaussian component forward as propagate(dt, inputs...) does, and starts the
      * state's lineage over (MixtureParams::startLineage()).
      *
-     * \returns the step as a GaussianMixturePredictedJoint, from the state's allocator, for a
-     * GaussianMixtureHistory to record: the weights, each component's PredictedJoint, and the
+     * \returns the step as a GaussianMixturePropagatedJoint, from the state's allocator, for a
+     * GaussianMixtureHistory to record: the weights, each component's PropagatedJoint, and the
      * state's lineage before the step
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_> && isGaussian<ComponentType>)
     [[nodiscard]] JointType
-    predictJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagateJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
         auto joint = emptyJoint();
-        predictJoint(execution::sequential, dt, joint, inputs...);
+        propagateJoint(execution::sequential, dt, joint, inputs...);
         return joint;
     }
 
-    /** As predictJoint(dt, inputs...), but into \a joint, whose storage is reused: with the same
+    /** As propagateJoint(dt, inputs...), but into \a joint, whose storage is reused: with the same
      * joint at every step, recording allocates nothing once it has been as large.
      */
     template <typename JointAllocator, typename... Inputs>
         requires(!isFixedStep<Model_> && isGaussian<ComponentType>)
     void
-    predictJoint(
+    propagateJoint(
         TimeStep<Scalar> auto const & dt,
-        GaussianMixturePredictedJoint<SpaceType, Scalar, JointAllocator> & joint,
+        GaussianMixturePropagatedJoint<SpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
-        predictJoint(execution::sequential, dt, joint, inputs...);
+        propagateJoint(execution::sequential, dt, joint, inputs...);
     }
 
-    /** predictJoint(dt, joint, inputs...) under \a policy, a for-each over the components into
+    /** propagateJoint(dt, joint, inputs...) under \a policy, a for-each over the components into
      * the joint's slots, so the joint and the state are Sequential's (see \ref Execution).
      */
     template <ExecutionPolicy P, typename JointAllocator, typename... Inputs>
         requires(!isFixedStep<Model_> && isGaussian<ComponentType>)
     void
-    predictJoint(
+    propagateJoint(
         P && policy,
         TimeStep<Scalar> auto const & dt,
-        GaussianMixturePredictedJoint<SpaceType, Scalar, JointAllocator> & joint,
+        GaussianMixturePropagatedJoint<SpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
         Scalar const step = internal::toScalarTime<Scalar>(dt);
         recordJoint(std::forward<P>(policy), joint, [&](ComponentType & component) {
-            return m_recursion.predictJoint(component, step, inputs...);
+            return m_recursion.propagateJoint(component, step, inputs...);
         });
     }
 
-    /** Moves each %Gaussian component forward as predict(inputs...) does with a fixed-step model,
+    /** Moves each %Gaussian component forward as propagate(inputs...) does with a fixed-step model,
      * and starts the state's lineage over.
      *
-     * \returns the step as a GaussianMixturePredictedJoint, as predictJoint(dt, inputs...) does
+     * \returns the step as a GaussianMixturePropagatedJoint, as propagateJoint(dt, inputs...) does
      */
     template <typename... Inputs>
         requires(
@@ -593,37 +593,37 @@ public:
             && !internal::leadsWithSteps<Inputs...>
         )
     [[nodiscard]] JointType
-    predictJoint(Inputs const &... inputs)
+    propagateJoint(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         auto joint = emptyJoint();
-        predictJoint(execution::sequential, joint, inputs...);
+        propagateJoint(execution::sequential, joint, inputs...);
         return joint;
     }
 
-    /** As predictJoint(inputs...), but into \a joint, whose storage is reused. */
+    /** As propagateJoint(inputs...), but into \a joint, whose storage is reused. */
     template <typename JointAllocator, typename... Inputs>
         requires(isFixedStep<Model_> && isGaussian<ComponentType>)
     void
-    predictJoint(GaussianMixturePredictedJoint<SpaceType, Scalar, JointAllocator> & joint, Inputs const &... inputs)
+    propagateJoint(GaussianMixturePropagatedJoint<SpaceType, Scalar, JointAllocator> & joint, Inputs const &... inputs)
     {
-        predictJoint(execution::sequential, joint, inputs...);
+        propagateJoint(execution::sequential, joint, inputs...);
     }
 
-    /** predictJoint(joint, inputs...) under \a policy, as predictJoint(policy, dt, joint, inputs...)
+    /** propagateJoint(joint, inputs...) under \a policy, as propagateJoint(policy, dt, joint, inputs...)
      * runs.
      */
     template <ExecutionPolicy P, typename JointAllocator, typename... Inputs>
         requires(isFixedStep<Model_> && isGaussian<ComponentType>)
     void
-    predictJoint(
+    propagateJoint(
         P && policy,
-        GaussianMixturePredictedJoint<SpaceType, Scalar, JointAllocator> & joint,
+        GaussianMixturePropagatedJoint<SpaceType, Scalar, JointAllocator> & joint,
         Inputs const &... inputs
     )
     {
         recordJoint(std::forward<P>(policy), joint, [&](ComponentType & component) {
-            return m_recursion.predictJoint(component, inputs...);
+            return m_recursion.propagateJoint(component, inputs...);
         });
     }
 
@@ -866,22 +866,22 @@ private:
         }
     }
 
-    /** Moves each component in place by \a predictOne, which returns what the recursion's
-     * predict() does, under \a policy: the body of every predict().
+    /** Moves each component in place by \a propagateOne, which returns what the recursion's
+     * propagate() does, under \a policy: the body of every propagate().
      *
-     * \returns nothing, or, when \a predictOne returns a \c std::expected, the error of a component
+     * \returns nothing, or, when \a propagateOne returns a \c std::expected, the error of a component
      *          that could not take the step, which keeps its prior; under a parallel policy, which
      *          one's error is not fixed
      */
-    template <ExecutionPolicy P, typename PredictOne>
+    template <ExecutionPolicy P, typename PropagateOne>
     [[nodiscard]] auto
-    predictComponents(P && policy, PredictOne const & predictOne)
+    propagateComponents(P && policy, PropagateOne const & propagateOne)
     {
-        using Moved = std::invoke_result_t<PredictOne const &, ComponentType &>;
+        using Moved = std::invoke_result_t<PropagateOne const &, ComponentType &>;
         if constexpr (std::is_void_v<Moved>)
         {
             m_state.forEach(std::forward<P>(policy), [&](auto & entry) {
-                entry.updateComponent(predictOne);
+                entry.updateComponent(propagateOne);
             });
         }
         else
@@ -890,7 +890,7 @@ private:
             auto failed = std::atomic_flag{};
             auto error = typename Moved::error_type{};
             m_state.forEach(std::forward<P>(policy), [&](auto & entry) {
-                Moved const moved = entry.updateComponent(predictOne);
+                Moved const moved = entry.updateComponent(propagateOne);
                 if (!moved && !failed.test_and_set())
                 {
                     error = moved.error();
@@ -906,21 +906,21 @@ private:
     {
         return {
             internal::bufferOf<Scalar>(get_allocator()),
-            internal::bufferOf<PredictedJoint<SpaceType, Scalar>>(get_allocator()),
+            internal::bufferOf<PropagatedJoint<SpaceType, Scalar>>(get_allocator()),
             typename JointType::LineageType(get_allocator())
         };
     }
 
     /** Fills \a joint with the state's weights and lineage, then moves each component by
-     * \a predictOne, which returns its PredictedJoint, into the joint's slot for it, and starts the
-     * state's lineage over. The body of every predictJoint().
+     * \a propagateOne, which returns its PropagatedJoint, into the joint's slot for it, and starts the
+     * state's lineage over. The body of every propagateJoint().
      */
-    template <ExecutionPolicy P, typename JointAllocator, typename PredictOne>
+    template <ExecutionPolicy P, typename JointAllocator, typename PropagateOne>
     void
     recordJoint(
         P && policy,
-        GaussianMixturePredictedJoint<SpaceType, Scalar, JointAllocator> & joint,
-        PredictOne const & predictOne
+        GaussianMixturePropagatedJoint<SpaceType, Scalar, JointAllocator> & joint,
+        PropagateOne const & propagateOne
     )
     {
         assertRunsUnder<P>();
@@ -935,7 +935,7 @@ private:
         joint.joints.resize(count);
         m_state.forEach(std::forward<P>(policy), [&](auto & entry) {
             joint.joints[std::size_t(entry.index())] = entry.updateComponent([&](ComponentType & component) {
-                return predictOne(component);
+                return propagateOne(component);
             });
         });
         m_state.startLineage();
@@ -1468,7 +1468,7 @@ MixtureFilter(R, MixtureParams<C, Allocator>, U)
  *
  * \tparam Space_      the state space (see \ref Spaces)
  * \tparam Model_      the process model, a ProcessModel or a FixedStepModel
- * \tparam Method_     the prediction method; a FixedStepModel's own
+ * \tparam Method_     the propagation method; a FixedStepModel's own
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  the state's allocator (see \ref Allocation)
  * \tparam Upkeep_     the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given

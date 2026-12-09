@@ -1,7 +1,7 @@
 // The particle benchmark: times the EmrysFilter bootstrap filter of emrys_particles.h against the
 // plain-Eigen one of eigen_particles.h on the ranging problem, over planar and spatial cases,
 // growing particle counts, and each likelihood, and reports the ratio of their time per particle
-// per predict-update-housekeep step.
+// per propagate-update-housekeep step.
 //
 // Each case first runs both filters, seeded alike, through the same simulated run and checks
 // that they hold the same particles with the same weights at its end, as the agreement test
@@ -66,7 +66,7 @@ benchmarkCase(Options const & options, Eigen::Index count)
         return EigenParticles<D, A>{scenario, initial, 3};
     };
     auto const step = [&](auto & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(run.ranges[k]);
         filter.housekeep();
     };
@@ -142,7 +142,7 @@ main(int argc, char ** argv)
     {
         Benchmark::printPreamble("Ranging bootstrap particle filter");
         std::printf(
-            "Nanoseconds per particle per predict-update-housekeep step, %d batches of each filter per case.\n\n",
+            "Nanoseconds per particle per propagate-update-housekeep step, %d batches of each filter per case.\n\n",
             options.samples
         );
         std::printf(

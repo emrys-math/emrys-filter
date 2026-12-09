@@ -3,7 +3,7 @@
 // sums them to the output covariance, the root form's Psi splits by input and gives H by a solve with its
 // root, Omega comes from the residuals at the points where a subtraction would lose its digits, a
 // semidefinite input's zero root column keeps Psi^T Psi the explained part, and the low-level update's
-// Joseph form takes its noise from the prediction rather than recovering it by subtraction.
+// Joseph form takes its noise from the propagation rather than recovering it by subtraction.
 
 #include <EmrysFilter/Models/Transform.h>
 
@@ -211,7 +211,7 @@ TEST(LinearizationForms, ASemidefiniteInputKeepsTheExplainedPart)
 
 // [covariance-update-forms]'s fix through the low-level update(): a fix of the first coordinate with additive noise
 // of variance 1e-12, which the transform adds to N, against a prior of variance 1e6 correlated 0.999999 with
-// the second. updates::joseph() takes R as the prediction's N, a product, rather than recovering it from
+// the second. updates::joseph() takes R as the propagation's N, a product, rather than recovering it from
 // Sigma_yy by subtraction, so the precise coordinate's posterior variance is R P / (P + R), 1e-12, to a
 // part in a thousand, under the linearized and the cubature methods.
 TEST(LinearizationForms, JosephKeepsAPreciseNoisePassedToTheTransform)
@@ -242,7 +242,7 @@ TEST(LinearizationForms, JosephKeepsAPreciseNoisePassedToTheTransform)
 
 // In the root form updates::joseph() forms (S - K Psi^T)(S - K Psi^T)^T + K R K^T with no solve for H:
 // on the nonlinear function and noise above, under the cubature rule and the unscented transform, it is
-// (I - K H) P (I - K H)^T + K R K^T computed by hand from the same prediction, with H = Psi^T S^{-1} and
+// (I - K H) P (I - K H)^T + K R K^T computed by hand from the same propagation, with H = Psi^T S^{-1} and
 // R = N + Omega, to rounding, and it is exactly symmetric.
 TEST(LinearizationForms, JosephInTheRootFormIsTheJosephForm)
 {

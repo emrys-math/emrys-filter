@@ -1,7 +1,7 @@
 // The ranging benchmark against OpenCV: times EmrysFilter's EKF of emrys_ranging_kinds.h against
 // cv::KalmanFilter run as an EKF in opencv_ranging.h, over the planar and spatial cases of
 // benchmark.cpp, with the analytic Jacobian, the only one OpenCV has, and reports the ratio of
-// their time per predict-update step.
+// their time per propagate-update step.
 //
 // OpenCV's filter never mirrors its covariance, and the asymmetry that rounding leaves in it grows
 // until the filter diverges: in double the pair agrees to 1e-9 for the first 400 to 500 steps of
@@ -72,11 +72,11 @@ benchmarkCase(Options const & options)
         return CvFilter{scenario};
     };
     auto const emrysStep = [&](EmrysFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
     auto const cvStep = [&](CvFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
 
@@ -145,9 +145,9 @@ longRunRow()
     std::printf("%dD %3d ", D, A);
     for (int k = 0; k < LongLength; ++k)
     {
-        reference.predict();
-        emrys.predict();
-        cv.predict();
+        reference.propagate();
+        emrys.propagate();
+        cv.propagate();
         reference.update(longDoubleRanges[std::size_t(k)]);
         emrys.update(run.ranges[std::size_t(k)]);
         cv.update(run.ranges[std::size_t(k)]);
@@ -186,9 +186,9 @@ floatRow()
     auto worstCv = Distance{0, 0};
     for (std::size_t k = 0; k < AgreedLength; ++k)
     {
-        reference.predict();
-        emrys.predict();
-        cv.predict();
+        reference.propagate();
+        emrys.propagate();
+        cv.propagate();
         reference.update(run.ranges[k]);
         emrys.update(floatRanges[k]);
         cv.update(floatRanges[k]);
@@ -226,7 +226,7 @@ main(int argc, char ** argv)
     {
         Benchmark::printPreamble("Ranging EKF, analytic Jacobian", "OpenCV");
         std::printf(
-            "Nanoseconds per predict-update step, %d batches of each filter per case, over runs of %zu steps.\n\n",
+            "Nanoseconds per propagate-update step, %d batches of each filter per case, over runs of %zu steps.\n\n",
             options.samples,
             AgreedLength
         );

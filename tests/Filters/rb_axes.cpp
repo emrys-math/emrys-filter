@@ -161,8 +161,8 @@ expectRbParticleFilterTracksKalman()
     auto kalman = KalmanFilter{model, initial};
     for (int k = 1; k <= 3; ++k)
     {
-        filter.predict(rng, Scalar(1));
-        kalman.predict(Scalar(1));
+        filter.propagate(rng, Scalar(1));
+        kalman.propagate(Scalar(1));
         auto const fix = makeFix<Scalar>(Eigen::Matrix<Scalar, 2, 1>{Scalar(0.1 * k), Scalar(0.05 * k)});
         ASSERT_TRUE(filter.update(fix));
         ASSERT_TRUE(kalman.update(fix));
@@ -207,8 +207,8 @@ expectFloatGridFilterTracksDouble()
     static_assert(std::is_same_v<typename decltype(single)::Scalar, float>);
     for (int k = 1; k <= 4; ++k)
     {
-        single.predict(1.0f);
-        reference.predict(1.0);
+        single.propagate(1.0f);
+        reference.propagate(1.0);
         ASSERT_TRUE(single.update(makeRange<float>(60.0f + float(k))));
         ASSERT_TRUE(reference.update(makeRange<double>(60.0 + k)));
     }
@@ -277,7 +277,7 @@ struct UnboundedProblem
 }  // namespace
 
 // Over a state with a run-time number of landmarks and no bound on it, a Rao-Blackwellized particle filter
-// that samples the position keeps the landmarks in each particle's Gaussian, and predicts and updates them
+// that samples the position keeps the landmarks in each particle's Gaussian, and propagates and updates them
 // to a Kalman filter's collapsed moments, within five standard errors.
 TEST(RbAxes, ARbParticleFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFilter)
 {
@@ -287,8 +287,8 @@ TEST(RbAxes, ARbParticleFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFilt
     auto filter =
         RbParticleFilter{UnboundedProblem::model(), drawParticleGaussian<Position>(problem.prior(), count, rng)};
     auto kalman = KalmanFilter{UnboundedProblem::model(), problem.prior()};
-    filter.predict(rng, 1.0);
-    kalman.predict(1.0);
+    filter.propagate(rng, 1.0);
+    kalman.propagate(1.0);
     auto const fix = makeFix<double>(Eigen::Vector2d{0.5, -0.2});
     ASSERT_TRUE(filter.update(fix));
     ASSERT_TRUE(kalman.update(fix));
@@ -302,7 +302,7 @@ TEST(RbAxes, ARbParticleFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFilt
 }
 
 // A point-mass filter whose cells are over the position and whose Gaussians are over the landmarks of a
-// run-time number, with no bound on it, predicts each cell's Gaussian as a Kalman filter of the landmarks
+// run-time number, with no bound on it, propagates each cell's Gaussian as a Kalman filter of the landmarks
 // does, and weighs the cells by a fix of the position.
 TEST(RbAxes, ARbPointMassFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFilter)
 {
@@ -318,8 +318,8 @@ TEST(RbAxes, ARbPointMassFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFil
     };
     auto filter = RbPointMassFilter{UnboundedProblem::drift(), grid, landmarks};
     auto kalman = KalmanFilter{UnboundedProblem::drift(), landmarks};
-    filter.predict(1.0);
-    kalman.predict(1.0);
+    filter.propagate(1.0);
+    kalman.propagate(1.0);
     ASSERT_TRUE(filter.update(makeFix<double>(Eigen::Vector2d{0.5, -0.2})));
     for (Eigen::Index c = 0; c < filter.state().size(); ++c)
     {
@@ -330,7 +330,7 @@ TEST(RbAxes, ARbPointMassFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFil
 }
 
 // In float and in double, under each covariance form, 40,000 particles with Gaussians over the velocity
-// predicted and updated three times have collapsed moments within five standard errors of a Kalman filter's
+// propagated and updated three times have collapsed moments within five standard errors of a Kalman filter's
 // of the same scalar.
 TEST(RbAxes, ARbParticleFilterRunsInFloatAndDouble)
 {
@@ -340,7 +340,7 @@ TEST(RbAxes, ARbParticleFilterRunsInFloatAndDouble)
     expectRbParticleFilterTracksKalman<float, PerPointCovariance>();
 }
 
-// A point-mass filter over a grid of float, under each covariance form, takes four predictions and range
+// A point-mass filter over a grid of float, under each covariance form, takes four propagations and range
 // updates to the double filter's cell log-weights and Gaussians within 4e-5 relative to their size
 // (relative_difference.h), where the worst seen is 3.5e-6, about 30 times float's epsilon over ranges near 60,
 // and a wrong cell update is of order one.
@@ -351,7 +351,7 @@ TEST(RbAxes, ARbPointMassFilterOverAGridOfFloatTracksTheDoubleFilter)
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
-// A negative count of steps fails the assertion of each Rao-Blackwellized filter's predict(Steps), and a
+// A negative count of steps fails the assertion of each Rao-Blackwellized filter's propagate(Steps), and a
 // switching model whose mode does not write the whole of the grid's rest fails the point-mass filter's
 // check of its modes.
 TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
@@ -362,7 +362,7 @@ TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
         Emrys::FixedStepModel{model, State{}, 1.0},
         drawParticleGaussian<Position>(makeInitial<double>(), 10, rng)
     };
-    EXPECT_DEATH(particles.predict(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");
+    EXPECT_DEATH(particles.propagate(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");
 
     auto const grid = Emrys::regularGrid<FullState, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
@@ -371,7 +371,7 @@ TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
         grid,
         rest
     };
-    EXPECT_DEATH(cells.predict(Emrys::Steps{-1}), "the number of steps must be nonnegative");
+    EXPECT_DEATH(cells.propagate(Emrys::Steps{-1}), "the number of steps must be nonnegative");
 
     // The second mode writes the bias and leaves the drift, so its model does not partition the rest.
     auto const hybrid = Emrys::HybridGaussianParams<Rest, Mode>{

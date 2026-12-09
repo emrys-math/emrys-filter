@@ -1,7 +1,7 @@
 // The ranging benchmark against FrancoisCarouge/Kalman: times EmrysFilter's EKF of
 // emrys_ranging_kinds.h against the library's of carouge_ranging.h, over the planar and spatial
 // cases of benchmark.cpp, with the analytic Jacobian, the only one the library has, and reports
-// the ratio of their time per predict-update step. The library's filter is in carouge_ranging.cpp,
+// the ratio of their time per propagate-update step. The library's filter is in carouge_ranging.cpp,
 // a translation unit of its own (carouge_ranging.h says why), so each of its steps makes two calls
 // that are not inlined; docs/design/benchmarks.md gives what that costs.
 //
@@ -57,11 +57,11 @@ benchmarkCase(Options const & options)
         return CarougeFilter{scenario};
     };
     auto const emrysStep = [&](EmrysFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
     auto const carougeStep = [&](CarougeFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
 
@@ -130,9 +130,9 @@ floatRow()
     auto worstCarouge = Distance{0, 0};
     for (std::size_t k = 0; k < TrajectoryLength; ++k)
     {
-        reference.predict();
-        emrys.predict();
-        carouge.predict();
+        reference.propagate();
+        emrys.propagate();
+        carouge.propagate();
         reference.update(run.ranges[k]);
         emrys.update(floatRanges[k]);
         carouge.update(floatRanges[k]);
@@ -172,7 +172,7 @@ main(int argc, char ** argv)
     if (!options.count)
     {
         Benchmark::printPreamble("Ranging EKF, analytic Jacobian", "FrancoisCarouge/Kalman");
-        std::printf("Nanoseconds per predict-update step, %d batches of each filter per case.\n\n", options.samples);
+        std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
         std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over FrancoisCarouge/Kalman's.\n\n");
         Benchmark::printColumns("case     scalar", TimingLabelWidth, "Carouge");
     }

@@ -1,12 +1,12 @@
 #pragma once
 
 /** \file
- * The prediction and update steps of the square-root and information forms of the %Gaussian
- * (decisions.md [gaussian-forms]): internal::predictInPlace() and internal::updateInPlace() overloaded on
+ * The propagation and update steps of the square-root and information forms of the %Gaussian
+ * (decisions.md [gaussian-forms]): internal::propagateInPlace() and internal::updateInPlace() overloaded on
  * SqrtGaussianParams, InfoGaussianParams, and SqrtInfoGaussianParams, which
  * KalmanRecursion calls as it calls the covariance form's. The method's job ends at a
  * linearization, internal::linearizeMeasurementAt() for an update and internal::linearizeAt() or
- * internal::transformRoot() for a prediction, and each form folds it in with what it holds. Read
+ * internal::transformRoot() for a propagation, and each form folds it in with what it holds. Read
  * Reduction.h next.
  */
 
@@ -517,7 +517,7 @@ linearizeMeasurementAbout(
 /** \returns the MeasurementLinearization of \a resolved, a measurement resolved against \a space
  * whose method is Iterated, about the prior mean \a mean in \a space, a form folds in as it folds
  * one by Linearized (decisions.md [iterated-update]): the measurement linearized at each iterate
- * \f$ \mu \boxplus \delta_i \f$, its Jacobian carried to the prior's chart and its prediction to
+ * \f$ \mu \boxplus \delta_i \f$, its Jacobian carried to the prior's chart and its propagation to
  * \f$ \delta = 0 \f$, as Iterated describes, with the step
  * \f$ \delta_{i+1} = P H^T (H P H^T + S_0)^{-1} r \f$ from the prior's \a spread: its covariance, or
  * a TriangularRoot of it, which the square-root forms pass so that no covariance is formed. The
@@ -717,9 +717,9 @@ withIterations(Update update, Iterated const & iterated)
 /** \returns the MeasurementLinearization of \a resolved, a measurement resolved against \a space,
  * by any method, over the blocks \a reads of a state in \a space given as \a read, an
  * UncertainInput over those blocks with a root() of its own or a covariance: the measurement's
- * prediction by the method, then its statistical linearization in the blocks read
+ * propagation by the method, then its statistical linearization in the blocks read
  * [covariance-update-forms], \f$ H_S = \Psi^T S^{-1} \f$ for the root \f$ S \f$ that spread the
- * points, or the Jacobian, and \f$ N + \Omega \f$ from the prediction's parts (decisions.md
+ * points, or the Jacobian, and \f$ N + \Omega \f$ from the propagation's parts (decisions.md
  * [linearization-forms]). The method is \a byMethod, the measurement's own or, at an iterate of an
  * Iterated method, its inner method (decisions.md [sigma-point-sets]). By a method spread by axes
  * that can fail, a \c std::expected of it, with their error when their root of the blocks read fails
@@ -737,7 +737,7 @@ linearizeMeasurementAtRoot(
 {
     auto const f = ResolvedFunction{resolved};
     return withValue(transformMeasurement(resolved, method, f, read), [&](auto const & predicted) {
-        // H_S and N + Omega from the prediction's parts: a solve with the root that spread the points, the
+        // H_S and N + Omega from the propagation's parts: a solve with the root that spread the points, the
         // read blocks' own factor where they hold one, and no subtraction (decisions.md [linearization-forms]).
         auto const [jacobian, omega] = statisticalLinearization(predicted);
         return assembleLinearization<Scalar>(
@@ -1477,7 +1477,7 @@ propagateRoot(
 }
 
 /** Moves the square-root form \a state forward by \a dt through \a model by \a method with the
- * process noise \a noise added (decisions.md [gaussian-forms]): the body of both forms of predictInPlace().
+ * process noise \a noise added (decisions.md [gaussian-forms]): the body of both forms of propagateInPlace().
  *
  * A model that gives its Jacobian with no uncertain inputs, under Linearized, is propagated by
  * propagateRoot() with it [returned-jacobians]. Any other Linearized step is differentiated at the means and its
@@ -1486,12 +1486,12 @@ propagateRoot(
  * their weighted deviations with the noise root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"); a negative
  * center weight, which only an Unscented with \f$ \alpha < 1 \f$ and a small
  * \f$ \beta \f$ gives, has its term subtracted from the formed covariance, which is then
- * factorized and may fail. Any other method predicts through
+ * factorized and may fail. Any other method propagates through
  * the covariance and factorizes the result, as does any step given a linearizedAbout() reference
  * first among \a inputs [linearization-reference].
  *
  * \returns nothing, or GaussianError::NotPositiveDefinite when a negative center weight leaves
- *          the predicted covariance indefinite
+ *          the propagated covariance indefinite
  */
 template <
     typename Method,
@@ -1501,7 +1501,7 @@ template <
     typename Noise,
     typename Reference = NoReference>
 [[nodiscard]] std::expected<void, GaussianError>
-predictRootWithNoise(
+propagateRootWithNoise(
     Method const & method,
     SqrtGaussianParams<Space, Scalar> & state,
     R const & resolved,
@@ -1517,21 +1517,21 @@ predictRootWithNoise(
     auto const & space = state.space();
     Eigen::Index const n = state.differenceDimension();
     // Through the covariance, factorized after: for a reference, and for a method with no root form.
-    // Generic, so that only a branch that calls it instantiates the prediction through the moments.
+    // Generic, so that only a branch that calls it instantiates the propagation through the moments.
     auto const throughMoments = [&]() -> std::expected<void, GaussianError> {
         auto covariance = state.covariance();
         auto const prior = GaussianParams<Space, Scalar>{space, state.mean(), std::move(*covariance)};
-        GaussianParams<Space, Scalar> const predicted = predictWithNoise(method, prior, resolved, dt, noise, about);
-        state.setMean(predicted.mean());
+        GaussianParams<Space, Scalar> const propagated = propagateWithNoise(method, prior, resolved, dt, noise, about);
+        state.setMean(propagated.mean());
         // The pivoted root is not triangular, so it is triangularized before the form keeps its lower triangle.
-        state.setRoot(lowerTriangularRoot(defaultRoot(symmetricFromLower<MatrixType>(predicted.covarianceLower()))));
+        state.setRoot(lowerTriangularRoot(defaultRoot(symmetricFromLower<MatrixType>(propagated.covarianceLower()))));
         return {};
     };
     if constexpr (isLinearizedAbout<Reference>)
     {
         return throughMoments();
     }
-    else if constexpr (predictsByJacobian<Method, R>)
+    else if constexpr (propagatesByJacobian<Method, R>)
     {
         MatrixType const noiseRoot = defaultRoot(symmetricFromLower<MatrixType>(noise));
         auto step = stepWithJacobian(resolved, state.mean(), dt);
@@ -1632,12 +1632,12 @@ predictRootWithNoise(
     }
 }
 
-/** predict() of the square-root form \a state into itself, by \a method through \a model over
- * \a dt with the call's \a args (see predictRootWithNoise()).
+/** propagate() of the square-root form \a state into itself, by \a method through \a model over
+ * \a dt with the call's \a args (see propagateRootWithNoise()).
  */
 template <typename Method, typename Space, typename Scalar, ProcessModel Model, typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     Method const & method,
     SqrtGaussianParams<Space, Scalar> & state,
     Model const & model,
@@ -1650,22 +1650,22 @@ predictInPlace(
         [&](auto const & about, auto const &... inputs) {
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
-            return predictRootWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+            return propagateRootWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
         },
         args...
     );
 }
 
-/** The square-root form's fixed-step prediction reads the model's factor of the noise, which a
+/** The square-root form's fixed-step propagation reads the model's factor of the noise, which a
  * filter in that form keeps (decisions.md [fixed-step-models]).
  */
 template <typename Space, typename Scalar>
 inline constexpr StepCaches stepCachesRead<SqrtGaussianParams<Space, Scalar>> = StepCaches::NoiseRoot;
 
-/** predict() of the square-root form \a state into itself over \a model's fixed step with
+/** propagate() of the square-root form \a state into itself over \a model's fixed step with
  * \a inputs: by the cached transition and the factor of the noise where the model caches them and
  * there are no inputs, and otherwise by the model's method over its step (see
- * predictRootWithNoise()).
+ * propagateRootWithNoise()).
  */
 template <
     typename Space,
@@ -1677,7 +1677,7 @@ template <
     StepCaches Caches_,
     typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     SqrtGaussianParams<Space, Scalar> & state,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
@@ -1706,23 +1706,23 @@ predictInPlace(
             [&](auto const & about, auto const &... inputs) {
                 auto const call = modelWith(std::cref(model.model()), inputs...);
                 auto const resolved = resolveProcess(call, state.space());
-                return predictRootWithNoise(model.method(), state, resolved, model.timeStep(), model.noise(), about);
+                return propagateRootWithNoise(model.method(), state, resolved, model.timeStep(), model.noise(), about);
             },
             args...
         );
     }
 }
 
-/** predict() of the information form \a state into itself, through its moments (decisions.md
- * [gaussian-forms]): the covariance form's predict() of toGaussian(), converted back, with the reference at
- * the predicted mean.
+/** propagate() of the information form \a state into itself, through its moments (decisions.md
+ * [gaussian-forms]): the covariance form's propagate() of toGaussian(), converted back, with the reference at
+ * the propagated mean.
  *
  * \returns nothing, or GaussianError::Singular while \a state has no information in some
  *          direction, since the moments are then undefined
  */
 template <typename Method, typename Space, typename Scalar, typename Model, typename... Inputs>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     Method const & method,
     InfoGaussianParams<Space, Scalar> & state,
     Model const & model,
@@ -1735,7 +1735,7 @@ predictInPlace(
     {
         return std::unexpected{gaussian.error()};
     }
-    auto info = toInfo(Emrys::predict(method, *gaussian, model, dt, inputs...));
+    auto info = toInfo(Emrys::propagate(method, *gaussian, model, dt, inputs...));
     if (!info)
     {
         return std::unexpected{info.error()};
@@ -1744,8 +1744,8 @@ predictInPlace(
     return {};
 }
 
-/** predict() of the information form \a state into itself over \a model's fixed step, through
- * its moments (see predictInPlace(method, state, model, dt, inputs...)).
+/** propagate() of the information form \a state into itself over \a model's fixed step, through
+ * its moments (see propagateInPlace(method, state, model, dt, inputs...)).
  */
 template <
     typename Space,
@@ -1757,7 +1757,7 @@ template <
     StepCaches Caches_,
     typename... Inputs>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     InfoGaussianParams<Space, Scalar> & state,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Inputs const &... inputs
@@ -1768,7 +1768,7 @@ predictInPlace(
     {
         return std::unexpected{gaussian.error()};
     }
-    auto info = toInfo(Emrys::predict(*gaussian, model, inputs...));
+    auto info = toInfo(Emrys::propagate(*gaussian, model, inputs...));
     if (!info)
     {
         return std::unexpected{info.error()};
@@ -1784,8 +1784,8 @@ predictInPlace(
  * \f$ R F^{-1} (x' - G w) = r + \nu \f$ the data array over \f$ (w, x') \f$ is triangularized,
  * \f[ Q^T \begin{bmatrix} I & 0 & 0 \\ -R F^{-1} G & R F^{-1} & r \end{bmatrix}
  *     = \begin{bmatrix} R_{ww} & R_{wx} & r_w \\ 0 & R' & r' \end{bmatrix}, \f]
- * and the trailing block is the predicted array, the marginal over \f$ x' \f$ (see
- * SqrtInfoGaussianParams::marginal()). A prior with no information predicts as any
+ * and the trailing block is the propagated array, the marginal over \f$ x' \f$ (see
+ * SqrtInfoGaussianParams::marginal()). A prior with no information propagates as any
  * other, which is what the form is for; the step's Jacobian must be invertible instead. Bierman
  * whitens the noise by its own factor; here \f$ w \f$ is standard normal and \f$ G \f$ carries the
  * covariance, so a singular \f$ Q \f$ works too.
@@ -1813,7 +1813,7 @@ propagateRootInfo(
 
 /** propagateRootInfo() with the transition's inverse \a inverse already in hand, as a
  * FixedStepModel keeps it, so that a fixed step inverts the transition once rather than on every
- * prediction.
+ * propagation.
  */
 template <typename Space, typename Scalar, typename Inverse, typename NoiseRoot>
 void
@@ -1848,14 +1848,14 @@ propagateRootInfoByInverse(
 
 /** Moves the square-root information form \a state forward by \a dt through \a model by
  * \a method with the process noise \a noise added (decisions.md [gaussian-forms]): the body of both forms of
- * predictInPlace().
+ * propagateInPlace().
  *
  * Under Linearized the step is linearized at the mean, to which the reference moves, or at the
  * reference while the form has no information: a model with no uncertain inputs that gives its
  * Jacobian gives it there [returned-jacobians], and any other step is differentiated there, the uncertain inputs' terms
  * added to the noise; then propagateRootInfo(). With a linearizedAbout() reference first among \a inputs, the step
  * is linearized about it and carried to that chart (linearizeStepAbout(), [linearization-reference]), which a
- * form with no information takes too. Any other method predicts through the moments, which a form with no
+ * form with no information takes too. Any other method propagates through the moments, which a form with no
  * information lacks.
  *
  * \returns nothing, GaussianError::Singular if the step's Jacobian is singular or a sigma-point
@@ -1869,7 +1869,7 @@ template <
     typename Noise,
     typename Reference = NoReference>
 [[nodiscard]] std::expected<void, GaussianError>
-predictRootInfoWithNoise(
+propagateRootInfoWithNoise(
     Method const & method,
     SqrtInfoGaussianParams<Space, Scalar> & state,
     R const & resolved,
@@ -1908,7 +1908,7 @@ predictRootInfoWithNoise(
                 VectorType{linearization.value}
             );
         }
-        else if constexpr (predictsByJacobian<Method, R>)
+        else if constexpr (propagatesByJacobian<Method, R>)
         {
             auto step = stepWithJacobian(resolved, reference, dt);
             normalizeValues(space, step.value);
@@ -1961,7 +1961,7 @@ predictRootInfoWithNoise(
         {
             return std::unexpected{gaussian.error()};
         }
-        auto result = toSqrtInfo(predictWithNoise(method, *gaussian, resolved, dt, noise, about));
+        auto result = toSqrtInfo(propagateWithNoise(method, *gaussian, resolved, dt, noise, about));
         if (!result)
         {
             return std::unexpected{result.error()};
@@ -1971,12 +1971,12 @@ predictRootInfoWithNoise(
     }
 }
 
-/** predict() of the square-root information form \a state into itself, by \a method through
- * \a model over \a dt with \a inputs (see predictRootInfoWithNoise()).
+/** propagate() of the square-root information form \a state into itself, by \a method through
+ * \a model over \a dt with \a inputs (see propagateRootInfoWithNoise()).
  */
 template <typename Method, typename Space, typename Scalar, ProcessModel Model, typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     Method const & method,
     SqrtInfoGaussianParams<Space, Scalar> & state,
     Model const & model,
@@ -1989,13 +1989,13 @@ predictInPlace(
         [&](auto const & about, auto const &... inputs) {
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
-            return predictRootInfoWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+            return propagateRootInfoWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
         },
         args...
     );
 }
 
-/** The square-root information form's fixed-step prediction reads the model's factor of the
+/** The square-root information form's fixed-step propagation reads the model's factor of the
  * noise and its inverse of the transition, which a filter in that form keeps (decisions.md
  * [fixed-step-models]).
  */
@@ -2003,10 +2003,10 @@ template <typename Space, typename Scalar>
 inline constexpr StepCaches stepCachesRead<SqrtInfoGaussianParams<Space, Scalar>> =
     StepCaches::NoiseRoot | StepCaches::TransitionInverse;
 
-/** predict() of the square-root information form \a state into itself over \a model's fixed
+/** propagate() of the square-root information form \a state into itself over \a model's fixed
  * step with \a inputs: by the inverse of the cached transition and the factor of the noise where
  * the model caches them and there are no inputs, and otherwise by the model's method over its step
- * (see predictRootInfoWithNoise()).
+ * (see propagateRootInfoWithNoise()).
  */
 template <
     typename Space,
@@ -2018,7 +2018,7 @@ template <
     StepCaches Caches_,
     typename... Args>
 [[nodiscard]] std::expected<void, GaussianError>
-predictInPlace(
+propagateInPlace(
     SqrtInfoGaussianParams<Space, Scalar> & state,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
@@ -2069,7 +2069,7 @@ predictInPlace(
             [&](auto const & about, auto const &... inputs) {
                 auto const call = modelWith(std::cref(model.model()), inputs...);
                 auto const resolved = resolveProcess(call, state.space());
-                return predictRootInfoWithNoise(
+                return propagateRootInfoWithNoise(
                     model.method(),
                     state,
                     resolved,

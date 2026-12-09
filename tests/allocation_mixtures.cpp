@@ -39,11 +39,11 @@ using Emrys::FixedStepModel;
 using Emrys::GaussianMixtureFilter;
 using Emrys::GaussianMixtureHistory;
 using Emrys::GaussianMixtureParams;
-using Emrys::GaussianMixturePredictedJoint;
+using Emrys::GaussianMixturePropagatedJoint;
 using Emrys::HybridGaussian;
 using Emrys::HybridGaussianHistory;
 using Emrys::HybridGaussianParams;
-using Emrys::HybridPredictedJoint;
+using Emrys::HybridPropagatedJoint;
 using Emrys::ImmFilter;
 using Emrys::Lag;
 using Emrys::MixtureFilter;
@@ -71,7 +71,7 @@ expectGaussianMixtureFilterStepsWithinItsResource(Model const & model)
     EXPECT_GE(result.components.capacity(), 2u);
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
             EXPECT_EQ(result.posteriorIndices(1).back() + 1, filter.state().size());
             ASSERT_TRUE(filter.state().pruneToSize(2));
@@ -113,7 +113,7 @@ TEST(Allocation, GaussianMixtureFilterWithMixtureNoiseStepsWithinItsResource)
         expectStepsAllocateNothing(
             [&](int k) {
                 z = fixAt(k);
-                predictOverTheStep(filter);
+                propagateOverTheStep(filter);
                 ASSERT_TRUE(filter.update(fix, policy, result));
                 EXPECT_EQ(result.posteriorIndices(1).back() + 1, filter.state().size());
                 ASSERT_TRUE(filter.state().pruneToSize(2));
@@ -171,7 +171,7 @@ TEST(Allocation, ImmFilterWithMixtureNoiseStepsWithinItsResource)
     expectStepsAllocateNothing(
         [&](int k) {
             z = fixAt(k);
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(fix, reductions::collapse(), result));
         },
         &resource
@@ -199,7 +199,7 @@ TEST(Allocation, MixtureCopyKeepsItsSourcesResourceAndCapacity)
     auto result = filter.emptyUpdate<decltype(makeFix(fixAt(0)))>();
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
             ASSERT_TRUE(filter.state().pruneToSize(2));
         },
@@ -228,7 +228,7 @@ expectImmFilterStepsWithinItsResource(Quiet const & quiet, Agile const & agile)
     auto result = filter.template emptyUpdate<decltype(makeFix(fixAt(0)))>();
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
         },
         &resource
@@ -276,7 +276,7 @@ TEST(Allocation, ImmFilterScratchFollowsAPropagatingAllocator)
     filter.setState(HybridState{CategoricalParams<Mode>{}, makeInitial(), Allocator{2}});
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.recursion().get_allocator(), Allocator{2});
-    predictOverTheStep(filter);
+    propagateOverTheStep(filter);
     auto const updated = filter.update(makeFix(fixAt(1)));
     ASSERT_TRUE(updated);
     EXPECT_TRUE(updated->accepted);
@@ -284,7 +284,7 @@ TEST(Allocation, ImmFilterScratchFollowsAPropagatingAllocator)
 
 // A Gaussian mixture filter given a state from another resource by setState() keeps its own, as a
 // pmr assignment does. Given a larger state whose allocator propagates on assignment and differs
-// from its own, it takes that allocator, and its scratch and the mixture's follow: prediction, an
+// from its own, it takes that allocator, and its scratch and the mixture's follow: propagation, an
 // update under Keep, which exchanges the state with the scratch, and truncation then allocate
 // nothing through the allocator it had.
 TEST(Allocation, GaussianMixtureFilterSetStateFollowsTheAllocator)
@@ -303,18 +303,18 @@ TEST(Allocation, GaussianMixtureFilterSetStateFollowsTheAllocator)
     kept.setState(makePrior(Pmr{&other}, 4));
     EXPECT_EQ(kept.get_allocator(), Pmr{&resource});
     EXPECT_EQ(kept.state().size(), 4);
-    predictOverTheStep(kept);
+    propagateOverTheStep(kept);
     ASSERT_TRUE(kept.update(makeFix(fixAt(1)), reductions::keep()));
 
     using Allocator = Propagating<std::byte>;
     auto filter = GaussianMixtureFilter{makeModel(), makePrior(Allocator{1}, 2)};
-    predictOverTheStep(filter);
+    propagateOverTheStep(filter);
     ASSERT_TRUE(filter.update(makeFix(fixAt(0)), reductions::keep()));
     ASSERT_TRUE(filter.state().pruneToSize(2));
     filter.setState(makePrior(Allocator{2}, 8));
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     auto const before = propagatingAllocations;
-    predictOverTheStep(filter);
+    propagateOverTheStep(filter);
     auto const updated = filter.update(makeFix(fixAt(1)), reductions::keep());
     ASSERT_TRUE(updated);
     EXPECT_TRUE(updated->accepted);
@@ -353,7 +353,7 @@ TEST(Allocation, MixtureOfImmsScratchFollowsAPropagatingAllocator)
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.recursion().get_allocator(), Allocator{2});
     auto const before = propagatingAllocations;
-    predictOverTheStep(filter);
+    propagateOverTheStep(filter);
     auto const updated = filter.update(makeFix(fixAt(1)));
     ASSERT_TRUE(updated);
     EXPECT_TRUE(updated->accepted);
@@ -375,7 +375,7 @@ expectAmmFilterStepsWithinItsResource(Quiet const & quiet, Agile const & agile)
     auto const floor = upkeep::floorModes(1e-3);
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
             ASSERT_TRUE(floor(filter.state()));
         },
@@ -385,7 +385,7 @@ expectAmmFilterStepsWithinItsResource(Quiet const & quiet, Agile const & agile)
 }
 
 // An AMM over a pmr HybridGaussian takes its allocator, and with a reserved result its steps, the
-// prediction that skips the mixing and the mode floor included, allocate nothing after warm-up,
+// propagation that skips the mixing and the mode floor included, allocate nothing after warm-up,
 // with fixed-step models too.
 TEST(Allocation, AmmFilterStepsWithinItsResource)
 {
@@ -418,7 +418,7 @@ expectMixtureOfImmsStepsWithinItsResource(Quiet const & quiet, Agile const & agi
     auto result = filter.template emptyUpdate<decltype(makeFix(fixAt(0)))>();
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
         },
         &resource
@@ -454,18 +454,18 @@ TEST(Allocation, MixtureOfImmsStepsWithinItsResource)
     );
 }
 
-// Records the step in joint with filter's predictJoint() over timeStep, or over its models' fixed step.
+// Records the step in joint with filter's propagateJoint() over timeStep, or over its models' fixed step.
 template <typename Filter, typename Joint>
 void
-predictJointOverTheStep(Filter & filter, Joint & joint)
+propagateJointOverTheStep(Filter & filter, Joint & joint)
 {
     if constexpr (Emrys::isFixedStep<typename Filter::ModelType>)
     {
-        filter.predictJoint(joint);
+        filter.propagateJoint(joint);
     }
     else
     {
-        filter.predictJoint(timeStep, joint);
+        filter.propagateJoint(timeStep, joint);
     }
 }
 
@@ -483,19 +483,19 @@ expectImmSmoothingWithinItsResource(Quiet const & quiet, Agile const & agile)
     auto initial = HybridGaussianParams<State, Mode, double, Pmr>{CategoricalParams<Mode>{}, makeInitial(), allocator};
     auto filter = ImmFilter{chain, byMode<Maneuver>(when<Cruise>(quiet), when<Maneuvering>(agile)), std::move(initial)};
     auto result = filter.template emptyUpdate<decltype(makeFix(fixAt(0)))>();
-    using Joint = HybridPredictedJoint<State, Mode, double, Pmr>;
+    using Joint = HybridPropagatedJoint<State, Mode, double, Pmr>;
     auto joint = Joint{
         CategoricalParams<Mode>{},
         typename Joint::JointsType(allocator),
         chain.transition(timeStep).matrix(),
-        typename Joint::PredictionsType(allocator)
+        typename Joint::PropagationsType(allocator)
     };
     joint.joints.reserve(4);
     joint.throughOtherModels.reserve(12);
 
     auto window = HybridGaussianHistory<State, Mode, double, Pmr>{Lag{lag}, allocator};
     auto const step = [&](int k) {
-        predictJointOverTheStep(filter, joint);
+        propagateJointOverTheStep(filter, joint);
         window.push(joint);
         ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
         window.smooth(filter.state());
@@ -523,7 +523,7 @@ expectImmSmoothingWithinItsResource(Quiet const & quiet, Agile const & agile)
         auto const watch = HeapWatch{};
         for (int k = 0; k < 10; ++k)
         {
-            predictJointOverTheStep(filter, joint);
+            propagateJointOverTheStep(filter, joint);
             int const before = resource.allocations();
             unbounded.push(joint);
             first = k == 0 ? resource.allocations() - before : first;
@@ -555,7 +555,7 @@ expectGaussianMixtureSmoothingWithinItsResource(Model const & model)
     prior.add(std::log(0.4), Vector4{1.0, -1.0, 0.5, 0.5}, makeInitial().covarianceLower());
     auto filter = GaussianMixtureFilter{model, std::move(prior)};
     auto result = filter.template emptyUpdate<decltype(makeFix(fixAt(0)))>();
-    using Joint = GaussianMixturePredictedJoint<State, double, Pmr>;
+    using Joint = GaussianMixturePropagatedJoint<State, double, Pmr>;
     auto joint = Joint{
         typename Joint::LogWeightsType(allocator),
         typename Joint::JointsType(allocator),
@@ -564,7 +564,7 @@ expectGaussianMixtureSmoothingWithinItsResource(Model const & model)
 
     auto window = GaussianMixtureHistory<State, double, Pmr>{Lag{lag}, allocator};
     auto const step = [&](int k) {
-        predictJointOverTheStep(filter, joint);
+        propagateJointOverTheStep(filter, joint);
         window.push(joint);
         ASSERT_TRUE(filter.update(makeFix(fixAt(k)), reductions::collapse(), result));
         window.smooth(filter.state());
@@ -632,7 +632,7 @@ TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
     auto z = Eigen::Vector2d{};
     auto const fix = makeMixtureFix(z);
     auto result = filter.template emptyUpdate<decltype(fix)>();
-    using Joint = GaussianMixturePredictedJoint<Bounded, double, Pmr>;
+    using Joint = GaussianMixturePropagatedJoint<Bounded, double, Pmr>;
     auto joint = Joint{
         typename Joint::LogWeightsType(allocator),
         typename Joint::JointsType(allocator),
@@ -641,7 +641,7 @@ TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
     auto window = GaussianMixtureHistory<Bounded, double, Pmr>{Lag{lag}, allocator};
     auto const step = [&](int k) {
         z = fixAt(k);
-        predictJointOverTheStep(filter, joint);
+        propagateJointOverTheStep(filter, joint);
         window.push(joint);
         ASSERT_TRUE(filter.update(fix, reductions::keep(), result));
         while (filter.state().size() > 3)

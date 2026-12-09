@@ -94,11 +94,11 @@ bilinearPrior()
 // The moments of s v for independent Gaussian s and v (Isserlis): mean mu_s mu_v, variance
 // mu_s^2 s_v + mu_v^2 s_s + s_s s_v, and covariance mu_v s_s with s and mu_s s_v with v.
 void
-expectIsserlis(GaussianParams<Bilinear> const & predicted, double tolerance)
+expectIsserlis(GaussianParams<Bilinear> const & propagated, double tolerance)
 {
     double const ms = 2.0, mv = -1.0, ss = 0.5, sv = 0.3;
-    Eigen::Matrix3d const cov = predicted.covarianceLower();
-    EXPECT_NEAR(predicted.mean()(2), ms * mv, tolerance);
+    Eigen::Matrix3d const cov = propagated.covarianceLower();
+    EXPECT_NEAR(propagated.mean()(2), ms * mv, tolerance);
     EXPECT_NEAR(cov(2, 2), ms * ms * sv + mv * mv * ss + ss * sv, tolerance);
     EXPECT_NEAR(cov(2, 0), mv * ss, tolerance);
     EXPECT_NEAR(cov(2, 1), ms * sv, tolerance);
@@ -113,8 +113,8 @@ TEST(AffineCoordinates, EverySigmaPointMethodGivesIsserlisMomentsOnABilinearMode
     auto const [declared, undeclared] = productModels();
     auto const prior = bilinearPrior();
     auto const check = [&](auto const & method, bool fullMisses) {
-        expectIsserlis(Emrys::predict(method, prior, declared, 1.0), 1e-12);
-        auto const full = Emrys::predict(method, prior, undeclared, 1.0);
+        expectIsserlis(Emrys::propagate(method, prior, declared, 1.0), 1e-12);
+        auto const full = Emrys::propagate(method, prior, undeclared, 1.0);
         if (fullMisses)
         {
             double const variance = full.covarianceLower()(2, 2);
@@ -169,10 +169,10 @@ TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
     auto const noise = GaussianParams<Noise>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.2}};
     double const expected = 0.4 + (4.0 + 0.5) * 0.2;
     auto const check = [&](auto const & method) {
-        auto const predicted = Emrys::predict(method, prior, model, 1.0, noise);
-        EXPECT_NEAR(predicted.mean()(0), 1.0, 1e-12);
-        EXPECT_NEAR(predicted.covarianceLower()(0, 0), expected, 1e-12);
-        EXPECT_NEAR(predicted.covarianceLower()(1, 0), 0.1, 1e-12);
+        auto const propagated = Emrys::propagate(method, prior, model, 1.0, noise);
+        EXPECT_NEAR(propagated.mean()(0), 1.0, 1e-12);
+        EXPECT_NEAR(propagated.covarianceLower()(0, 0), expected, 1e-12);
+        EXPECT_NEAR(propagated.covarianceLower()(1, 0), 0.1, 1e-12);
     };
     check(methods::unscented());
     check(methods::fourthMomentUnscented());
@@ -181,7 +181,7 @@ TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
     check(methods::gaussHermite<3>());
 }
 
-// A name the call gives as sure has no spread to factor: the prediction equals the model's without that name in its
+// A name the call gives as sure has no spread to factor: the propagation equals the model's without that name in its
 // affine(), bitwise.
 TEST(AffineCoordinates, ASureInputIsNotFactored)
 {
@@ -213,19 +213,19 @@ TEST(AffineCoordinates, ASureInputIsNotFactored)
     cov << 0.4, 0.1, 0.1, 0.5;
     auto const prior = GaussianParams<Scaled>{Scaled{}, Eigen::Vector2d{1.0, 2.0}, cov};
     auto const w = sure<Noise>(Eigen::Matrix<double, 1, 1>{0.3});
-    auto const a = Emrys::predict(methods::unscented(), prior, withName, 1.0, w);
-    auto const b = Emrys::predict(methods::unscented(), prior, withoutName, 1.0, w);
+    auto const a = Emrys::propagate(methods::unscented(), prior, withName, 1.0, w);
+    auto const b = Emrys::propagate(methods::unscented(), prior, withoutName, 1.0, w);
     EXPECT_EQ(a.mean(), b.mean());
     EXPECT_EQ(a.covarianceLower(), b.covarianceLower());
 }
 
-// Linearized ignores the declaration: the model with and without it predicts the same, bitwise.
+// Linearized ignores the declaration: the model with and without it propagates the same, bitwise.
 TEST(AffineCoordinates, LinearizedIgnoresTheDeclaration)
 {
     auto const [declared, undeclared] = productModels();
     auto const prior = bilinearPrior();
-    auto const a = Emrys::predict(methods::linearized(), prior, declared, 1.0);
-    auto const b = Emrys::predict(methods::linearized(), prior, undeclared, 1.0);
+    auto const a = Emrys::propagate(methods::linearized(), prior, declared, 1.0);
+    auto const b = Emrys::propagate(methods::linearized(), prior, undeclared, 1.0);
     EXPECT_EQ(a.mean(), b.mean());
     EXPECT_EQ(a.covarianceLower(), b.covarianceLower());
 }
@@ -275,7 +275,7 @@ positionJacobian(Eigen::Vector2d const & v, double theta, double dt)
 }  // namespace
 
 // The function's Jacobian in the affine coordinates comes from what it returns, from a composition's parts' blocks,
-// or by automatic differentiation, and the three give one prediction to 1e-12 with the function called once per
+// or by automatic differentiation, and the three give one propagation to 1e-12 with the function called once per
 // point: three points over the heading, the one coordinate not declared affine.
 TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
 {
@@ -348,13 +348,13 @@ TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
     auto const prior = GaussianParams<Turning>{Turning{}, mean, root * root.transpose()};
 
     calls = 0;
-    auto const a = Emrys::predict(methods::unscented(), prior, byAutoDiff, timeStep);
+    auto const a = Emrys::propagate(methods::unscented(), prior, byAutoDiff, timeStep);
     EXPECT_EQ(calls, 3);
     calls = 0;
-    auto const b = Emrys::predict(methods::unscented(), prior, byReturned, timeStep);
+    auto const b = Emrys::propagate(methods::unscented(), prior, byReturned, timeStep);
     EXPECT_EQ(calls, 3);
     calls = 0;
-    auto const c = Emrys::predict(methods::unscented(), prior, byParts, timeStep);
+    auto const c = Emrys::propagate(methods::unscented(), prior, byParts, timeStep);
     EXPECT_EQ(calls, 3);
     EXPECT_LT((a.mean() - b.mean()).norm(), 1e-12);
     EXPECT_LT((a.covarianceLower() - b.covarianceLower()).norm(), 1e-12);
@@ -606,10 +606,10 @@ TEST(ConstantItems, AWholeOffsetIsTheOffsetByBlock)
     EXPECT_LT((x->branches.front().posterior.mean() - y->branches.front().posterior.mean()).norm(), 1e-14);
 }
 
-// A process model with on<Drift>(H) in affine() holds one step, so it predicts over fixedStep(), and
+// A process model with on<Drift>(H) in affine() holds one step, so it propagates over fixedStep(), and
 // does as the model whose function adds H drift itself, under every method, with the function called
 // as often.
-TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep)
+TYPED_TEST(ConstantItemsTest, AProcessModelPropagatesAsTheWholeFunctionOverItsStep)
 {
     constexpr double dt = 0.5;
     Eigen::Matrix2d const driftColumns{{dt, 0.1}, {0.0, dt}};
@@ -653,8 +653,8 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPredictsAsTheWholeFunctionOverItsStep
     static_assert(Emrys::internal::holdsOneStep<std::remove_cvref_t<decltype(constant)>>);
     static_assert(!Emrys::internal::holdsOneStep<std::remove_cvref_t<decltype(whole)>>);
     auto const prior = surveyed();
-    auto const p = Emrys::predict(prior, Emrys::fixedStep(constant, dt, TypeParam{}));
-    auto const q = Emrys::predict(prior, Emrys::fixedStep(whole, dt, TypeParam{}));
+    auto const p = Emrys::propagate(prior, Emrys::fixedStep(constant, dt, TypeParam{}));
+    auto const q = Emrys::propagate(prior, Emrys::fixedStep(whole, dt, TypeParam{}));
     EXPECT_LT((p.mean() - q.mean()).norm(), 1e-10);
     EXPECT_LT((p.covarianceLower() - q.covarianceLower()).norm(), 1e-10);
     EXPECT_EQ(constantCalls, wholeCalls);
@@ -755,7 +755,7 @@ TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
 }
 
 // A process model without a function, affine() of on<Place>(I) and on<Drift>(dt I) writing the
-// place, holds one step; over fixedStep() it caches its transition, and predicts F P F' + Q.
+// place, holds one step; over fixedStep() it caches its transition, and propagates F P F' + Q.
 TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
 {
     constexpr double dt = 0.5;
@@ -776,12 +776,12 @@ TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
     f.block<2, 2>(0, 4) = dt * i2;
     EXPECT_LT((fixed.transition() - f).norm(), 1e-15);
     auto const prior = surveyed();
-    auto const predicted = Emrys::predict(prior, fixed);
+    auto const propagated = Emrys::propagate(prior, fixed);
     Eigen::Matrix<double, 6, 6> q = Eigen::Matrix<double, 6, 6>::Zero();
     q.block<2, 2>(0, 0) = 0.2 * dt * i2;
     Eigen::Matrix<double, 6, 6> const p = prior.covarianceLower().selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 6, 6> const cov = predicted.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((predicted.mean() - f * prior.mean()).norm(), 1e-12);
+    Eigen::Matrix<double, 6, 6> const cov = propagated.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((propagated.mean() - f * prior.mean()).norm(), 1e-12);
     EXPECT_LT((cov - (f * p * f.transpose() + q)).norm(), 1e-12);
 }
 
@@ -797,8 +797,8 @@ TEST(ConstantItems, AMatrixIsTheWholeStatesMap)
     h.middleCols<2>(2) = leanColumns();
     auto const prior = surveyed();
     auto const noise = GaussianParams<Linear<6>>{Eigen::Matrix<double, 6, 1>::Zero(), q};
-    auto const p = Emrys::predict(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
-    auto const r = Emrys::predict(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
+    auto const p = Emrys::propagate(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
+    auto const r = Emrys::propagate(prior, Emrys::fixedStep(processModel(affine(f), additiveNoise(noise)), 0.5));
     EXPECT_LT((p.mean() - r.mean()).norm(), 1e-14);
     EXPECT_LT((p.covarianceLower() - r.covarianceLower()).norm(), 1e-14);
     auto const fixNoise =
@@ -1131,7 +1131,7 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
 
 // A composition at a point asks a part marked writesJacobians() for the blocks the factored transform
 // reads alone, as a batch does: the product's part is asked for the value's Jacobian at each point and
-// never for the scale's, and the prediction keeps Isserlis' moments.
+// never for the scale's, and the propagation keeps Isserlis' moments.
 TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)
 {
     Asked asked;
@@ -1160,7 +1160,7 @@ TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)
         Constant<Scale>{},
         Constant<Value>{}
     );
-    expectIsserlis(Emrys::predict(methods::unscented(), bilinearPrior(), model, 1.0), 1e-12);
+    expectIsserlis(Emrys::propagate(methods::unscented(), bilinearPrior(), model, 1.0), 1e-12);
     EXPECT_GT(asked.calls, 0);
     EXPECT_GT(asked.value, 0);
     EXPECT_EQ(asked.scale, 0);

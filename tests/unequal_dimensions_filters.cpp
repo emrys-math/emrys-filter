@@ -56,11 +56,11 @@ attitudeWalk(double spectralDensity)
     );
 }
 
-// A KalmanFilter over attitude, position, and velocity predicts with a random walk on the rotation
+// A KalmanFilter over attitude, position, and velocity propagates with a random walk on the rotation
 // vector and updates from a measured direction as the hand EKF on the seven-coordinate tangent
 // space, applying the step to the quaternion by plus() and resetting the covariance by
 // blockdiag(J_r(step), I) [covariance-reset].
-TEST(UnequalDimensions, KalmanFilterPredictsAndUpdatesAnAttitude)
+TEST(UnequalDimensions, KalmanFilterPropagatesAndUpdatesAnAttitude)
 {
     auto mean = Eigen::Matrix<double, 8, 1>{};
     mean << turned, 10.0, -5.0, 1.0, 0.5;
@@ -73,14 +73,14 @@ TEST(UnequalDimensions, KalmanFilterPredictsAndUpdatesAnAttitude)
         blockwise(attitudeWalk<Orientation>(0.01), Emrys::ConstantVelocity<Position, Velocity>{0.1}),
         initial
     };
-    filter.predict(1.0);
-    auto const & predicted = filter.state();
-    EXPECT_TRUE(predicted.mean().head<4>().isApprox(turned));
-    EXPECT_TRUE(predicted.mean<Position>().isApprox(Eigen::Vector2d{11.0, -4.5}));
+    filter.propagate(1.0);
+    auto const & propagated = filter.state();
+    EXPECT_TRUE(propagated.mean().head<4>().isApprox(turned));
+    EXPECT_TRUE(propagated.mean<Position>().isApprox(Eigen::Vector2d{11.0, -4.5}));
     Eigen::Matrix3d const attitudeCov = poseCov().topLeftCorner<3, 3>() + 0.01 * Eigen::Matrix3d::Identity();
-    EXPECT_TRUE((predicted.covarianceLower().topLeftCorner<3, 3>().isApprox(attitudeCov)));
+    EXPECT_TRUE((propagated.covarianceLower().topLeftCorner<3, 3>().isApprox(attitudeCov)));
     // Position gains its velocity's variance and the white-noise acceleration's.
-    EXPECT_NEAR(predicted.covarianceLower()(3, 3), 1.0 + 0.25 + 0.1 / 3, 1e-12);
+    EXPECT_NEAR(propagated.covarianceLower()(3, 3), 1.0 + 0.25 + 0.1 / 3, 1e-12);
 
     // A measured direction updates the attitude through its rotation vector.
     auto const forward = Eigen::Vector3d{1.0, 0.0, 0.0};
@@ -120,8 +120,8 @@ TEST(UnequalDimensions, KalmanFilterPredictsAndUpdatesAnAttitude)
 }
 
 // On a state with a quaternion, whose attitude block gives no transition() since its Jacobian
-// depends on the point, a fixed-step model caches only the noise [fixed-step-models], and its filter predicts
-// exactly as one predicting over the step does.
+// depends on the point, a fixed-step model caches only the noise [fixed-step-models], and its filter propagates
+// exactly as one propagating over the step does.
 TEST(UnequalDimensions, AFixedStepModelCachesNoTransitionOnAQuaternion)
 {
     auto mean = Eigen::Matrix<double, 8, 1>{};
@@ -136,8 +136,8 @@ TEST(UnequalDimensions, AFixedStepModelCachesNoTransitionOnAQuaternion)
     static_assert(!decltype(fixedModel)::CachesTransition);
     auto fixed = KalmanFilter{fixedModel, initial};
     auto continuous = KalmanFilter{model, initial};
-    fixed.predict();
-    continuous.predict(1.0);
+    fixed.propagate();
+    continuous.propagate(1.0);
     EXPECT_EQ(fixed.state().mean(), continuous.state().mean());
     EXPECT_EQ(fixed.state().covarianceLower(), continuous.state().covarianceLower());
 }
@@ -179,7 +179,7 @@ TEST(UnequalDimensions, KalmanSmootherStepsInTheTangentSpace)
     EXPECT_TRUE(filter.update(direction(bodies[0])));
     for (int k = 1; k <= 6; ++k)
     {
-        history.push(filter.predictJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
         EXPECT_TRUE(filter.update(direction(bodies[std::size_t(k % 2)])));
     }
     history.smooth(filter.state());
@@ -309,11 +309,11 @@ TEST(UnequalDimensions, MixtureSmootherOnAnAttitude)
     auto singleHistories = std::array<Emrys::GaussianHistory<Motion>, 2>{};
     for (int k = 1; k <= 5; ++k)
     {
-        history.push(filter.predictJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
         EXPECT_TRUE(filter.update(directionFix(k), Emrys::reductions::collapse()));
         for (std::size_t n = 0; n < 2; ++n)
         {
-            singleHistories[n].push(singles[n]->predictJoint(1.0));
+            singleHistories[n].push(singles[n]->propagateJoint(1.0));
             EXPECT_TRUE(singles[n]->update(directionFix(k)));
         }
     }
@@ -342,7 +342,7 @@ TEST(UnequalDimensions, MixtureSmootherOnAnAttitude)
     auto keptHistory = Emrys::GaussianMixtureHistory<Motion>{};
     for (int k = 1; k <= 3; ++k)
     {
-        keptHistory.push(keeping.predictJoint(1.0));
+        keptHistory.push(keeping.propagateJoint(1.0));
         EXPECT_TRUE(keeping.update(directionFix(k, noise), Emrys::reductions::keep()));
     }
     keptHistory.smooth(keeping.state());
@@ -380,7 +380,7 @@ TEST(UnequalDimensions, HybridSmootherOnAnAttitude)
     EXPECT_TRUE(filter.update(directionFix(0)));
     for (int k = 1; k <= 5; ++k)
     {
-        history.push(filter.predictJoint(1.0));
+        history.push(filter.propagateJoint(1.0));
         EXPECT_TRUE(filter.update(directionFix(k)));
     }
     history.smooth(filter.state());
@@ -405,8 +405,8 @@ TEST(UnequalDimensions, HybridSmootherOnAnAttitude)
     EXPECT_TRUE(kalman.update(directionFix(0)));
     for (int k = 1; k <= 5; ++k)
     {
-        aloneHistory.push(alone.predictJoint(1.0));
-        kalmanHistory.push(kalman.predictJoint(1.0));
+        aloneHistory.push(alone.propagateJoint(1.0));
+        kalmanHistory.push(kalman.propagateJoint(1.0));
         EXPECT_TRUE(alone.update(directionFix(k)));
         EXPECT_TRUE(kalman.update(directionFix(k)));
     }

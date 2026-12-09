@@ -1,8 +1,8 @@
 // Process models whose writes() select repetitions of a repeated block (roadmap step 17zu, decisions.md
 // [selected-writes], [composed-selections]): one repetition, a sequence, and a list written by parts of a
 // composition. A state written with one tag per repetition, Composite<First, Second, Third>, has the
-// coordinates of a Fleet of three vehicles, in the same order, so a prediction whose model writes a
-// selection must equal the prediction whose model writes the tagged blocks, under every method; the two
+// coordinates of a Fleet of three vehicles, in the same order, so a propagation whose model writes a
+// selection must equal the propagation whose model writes the tagged blocks, under every method; the two
 // differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: a returned
 // Jacobian whose rows reach a written list, a composition placed on a block, the policy's names and
 // selections, and the assertion on writes that do not partition the state.
@@ -173,11 +173,11 @@ partOf(Function const & function, double density, Items const &... items)
     return processModel(function, reads(items...), writes(items...), continuousNoise(density));
 }
 
-// Two predictions agree in their means and in their covariances' lower triangles, and the
-// prediction moved the state from the mean \a prior.
+// Two propagations agree in their means and in their covariances' lower triangles, and the
+// propagation moved the state from the mean \a prior.
 template <typename Selected, typename ByTag, typename Prior>
 void
-expectSamePrediction(Selected const & selected, ByTag const & byTag, Prior const & prior)
+expectSamePropagation(Selected const & selected, ByTag const & byTag, Prior const & prior)
 {
     EXPECT_LT((selected.mean() - byTag.mean()).norm(), 1e-12);
     Eigen::MatrixXd const lowerA = selected.covarianceLower().template triangularView<Eigen::Lower>();
@@ -186,25 +186,25 @@ expectSamePrediction(Selected const & selected, ByTag const & byTag, Prior const
     EXPECT_GT((selected.mean() - prior).norm(), 1e-3);
 }
 
-// The prediction of \a selected on the fleet against that of \a byTag on the tagged state, under
+// The propagation of \a selected on the fleet against that of \a byTag on the tagged state, under
 // linearization and two sigma-point methods.
 template <typename Selected, typename ByTag>
 void
-expectSamePredictions(Selected const & selected, ByTag const & byTag)
+expectSamePropagations(Selected const & selected, ByTag const & byTag)
 {
-    expectSamePrediction(
-        Emrys::predict(methods::linearized(), fleetPrior(), selected, 0.5),
-        Emrys::predict(methods::linearized(), taggedPrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::linearized(), fleetPrior(), selected, 0.5),
+        Emrys::propagate(methods::linearized(), taggedPrior(), byTag, 0.5),
         fleetMean()
     );
-    expectSamePrediction(
-        Emrys::predict(methods::unscented(), fleetPrior(), selected, 0.5),
-        Emrys::predict(methods::unscented(), taggedPrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::unscented(), fleetPrior(), selected, 0.5),
+        Emrys::propagate(methods::unscented(), taggedPrior(), byTag, 0.5),
         fleetMean()
     );
-    expectSamePrediction(
-        Emrys::predict(methods::cubature(), fleetPrior(), selected, 0.5),
-        Emrys::predict(methods::cubature(), taggedPrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::cubature(), fleetPrior(), selected, 0.5),
+        Emrys::propagate(methods::cubature(), taggedPrior(), byTag, 0.5),
         fleetMean()
     );
 }
@@ -232,28 +232,28 @@ TEST(SelectedWrites, ItemsNamesAndSelections)
 }
 
 // One part writes the vehicle at repetition 1 and another the list of the rest: the composition
-// predicts as the parts that write the tagged blocks.
+// propagates as the parts that write the tagged blocks.
 TEST(SelectedWrites, OneRepetitionAndAListAreTheirTaggedBlocks)
 {
     auto const selected =
         blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[std::array{0, 2}]));
     auto const byTag =
         blockwise(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<First>, path<Third>));
-    expectSamePredictions(selected, byTag);
+    expectSamePropagations(selected, byTag);
 }
 
 // One part writes a sequence of two vehicles, as one run of rows, and another the first: the
-// composition predicts as the parts that write the tagged blocks, whether the sequence's bounds are
+// composition propagates as the parts that write the tagged blocks, whether the sequence's bounds are
 // integers or count from the block's end.
 TEST(SelectedWrites, ASequenceIsItsTaggedBlocks)
 {
     auto const byTag =
         blockwise(partOf(turnAll, 0.3, path<Second>, path<Third>), partOf(hold, 0.05, on<Vehicle>(path<First>)));
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(partOf(turnAll, 0.3, path<Fleet>[Eigen::seqN(1, 2)]), partOf(hold, 0.05, path<Fleet>[0])),
         byTag
     );
-    expectSamePredictions(
+    expectSamePropagations(
         blockwise(partOf(turnAll, 0.3, path<Fleet>[Eigen::placeholders::lastN(2)]), partOf(hold, 0.05, path<Fleet>[0])),
         byTag
     );
@@ -268,11 +268,11 @@ TEST(SelectedWrites, AListIsWrittenInItsOrder)
         blockwise(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
     auto const byTag =
         blockwise(partOf(turnAll, 0.3, path<Third>, path<First>), partOf(hold, 0.05, on<Vehicle>(path<Second>)));
-    expectSamePredictions(selected, byTag);
+    expectSamePropagations(selected, byTag);
 }
 
 // Parts that return their Jacobians, whose rows a written list scatters into the state's rows,
-// predict by linearization as the same parts differentiated automatically.
+// propagate by linearization as the same parts differentiated automatically.
 TEST(SelectedWrites, AReturnedJacobianIsWrittenToTheSelection)
 {
     auto const turnReturning = Emrys::writesJacobians(
@@ -313,9 +313,9 @@ TEST(SelectedWrites, AReturnedJacobianIsWrittenToTheSelection)
     );
     auto const automatic =
         blockwise(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
-    expectSamePrediction(
-        Emrys::predict(methods::linearized(), fleetPrior(), supplied, 0.5),
-        Emrys::predict(methods::linearized(), fleetPrior(), automatic, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::linearized(), fleetPrior(), supplied, 0.5),
+        Emrys::propagate(methods::linearized(), fleetPrior(), automatic, 0.5),
         fleetMean()
     );
 }
@@ -335,7 +335,7 @@ TEST(SelectedWrites, NoiseIsPlacedOnSelectedRepetitions)
             continuousNoise(noise...)
         );
     };
-    expectSamePredictions(
+    expectSamePropagations(
         fleet(on(path<Fleet>[1], 0.3), on(path<Fleet>[std::array{2, 0}], 0.05)),
         tagged(on<Second>(0.3), on<First>(0.05), on<Third>(0.05))
     );
@@ -343,7 +343,7 @@ TEST(SelectedWrites, NoiseIsPlacedOnSelectedRepetitions)
     Eigen::Vector4d const third{0.5, 0.6, 0.7, 0.8};
     Eigen::Matrix<double, 8, 1> listed;
     listed << third, first;
-    expectSamePredictions(
+    expectSamePropagations(
         fleet(
             on(
                 path<Fleet>[std::array{2, 0}],
@@ -361,7 +361,7 @@ TEST(SelectedWrites, NoiseIsPlacedOnSelectedRepetitions)
     );
 }
 
-// A composition that writes selections, placed on a block of a larger state, predicts as the
+// A composition that writes selections, placed on a block of a larger state, propagates as the
 // tagged composition placed on the tagged block.
 TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
 {
@@ -371,14 +371,14 @@ TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
         blockwise(partOf(turnAll, 0.3, on<Vehicle>(path<Second>)), partOf(hold, 0.05, path<Third>, path<First>));
     auto const selected = blockwise(RandomWalk<Clock>{0.02}, on<Convoy>(fleetModel));
     auto const byTag = blockwise(RandomWalk<Clock>{0.02}, on<TaggedConvoy>(taggedModel));
-    expectSamePrediction(
-        Emrys::predict(methods::linearized(), sitePrior(), selected, 0.5),
-        Emrys::predict(methods::linearized(), taggedSitePrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::linearized(), sitePrior(), selected, 0.5),
+        Emrys::propagate(methods::linearized(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
-    expectSamePrediction(
-        Emrys::predict(methods::unscented(), sitePrior(), selected, 0.5),
-        Emrys::predict(methods::unscented(), taggedSitePrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::unscented(), sitePrior(), selected, 0.5),
+        Emrys::propagate(methods::unscented(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
 }
@@ -389,12 +389,12 @@ TEST(SelectedWrites, WritesThatDoNotPartitionAssert)
 {
     auto const overlapping =
         blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[Eigen::seqN(0, 2)]));
-    EXPECT_DEATH(std::ignore = Emrys::predict(methods::linearized(), fleetPrior(), overlapping, 0.5), "partitions");
+    EXPECT_DEATH(std::ignore = Emrys::propagate(methods::linearized(), fleetPrior(), overlapping, 0.5), "partitions");
     auto const missing = blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, on<First>(path<Fleet>[0])));
-    EXPECT_DEATH(std::ignore = Emrys::predict(methods::linearized(), fleetPrior(), missing, 0.5), "partitions");
+    EXPECT_DEATH(std::ignore = Emrys::propagate(methods::linearized(), fleetPrior(), missing, 0.5), "partitions");
 }
 
-// A batched function that writes a list of repetitions, a column per point, predicts as its
+// A batched function that writes a list of repetitions, a column per point, propagates as its
 // per-point form under a sigma-point method (tests/Filters/selected_filters.cpp moves particles by one).
 TEST(SelectedWrites, ABatchedFunctionWritesAList)
 {
@@ -409,9 +409,9 @@ TEST(SelectedWrites, ABatchedFunctionWritesAList)
     auto const list = path<Fleet>[std::array{2, 0}];
     auto const byPoint = blockwise(partOf(shrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
     auto const byBatch = blockwise(partOf(batchedShrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
-    expectSamePrediction(
-        Emrys::predict(methods::unscented(), fleetPrior(), byBatch, 0.5),
-        Emrys::predict(methods::unscented(), fleetPrior(), byPoint, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::unscented(), fleetPrior(), byBatch, 0.5),
+        Emrys::propagate(methods::unscented(), fleetPrior(), byPoint, 0.5),
         fleetMean()
     );
 }

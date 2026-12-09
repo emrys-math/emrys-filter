@@ -7,7 +7,7 @@
  * probabilities by value and by named event. MarkovChain moves the parameters a step, built
  * from transition weights, as independent chains on the axes of a product, as persistent or
  * memoryless, or from mean sojourn times and exit weights, and ChainError says why values fail to
- * define one; predict() moves them, stationary() gives the chain's
+ * define one; propagate() moves them, stationary() gives the chain's
  * stationary distribution as a prior, and drawSamples() draws from the density. Read
  * ContinuousTimeMarkovChain.h next.
  */
@@ -301,7 +301,7 @@ movedLogWeights(Array const & logWeights, Kernel const & kernel)
  * auto const evidence = p.update(logLikelihoods);   // Bayes' rule, or a WeightError
  * auto const density = p.toDensity();      // the probabilities, or a WeightError
  * density->probability<Turn>();            // an event
- * p = predict(p, chain);                   // one step of a MarkovChain
+ * p = propagate(p, chain);                   // one step of a MarkovChain
  * \endcode
  *
  * On a DiscreteProduct whose axes are independent, independent() builds the weights from one
@@ -319,7 +319,7 @@ movedLogWeights(Array const & logWeights, Kernel const & kernel)
  * \tparam Space_   the discrete space (see \ref Discrete)
  * \tparam Scalar_  scalar type of the weights, \c double by default
  *
- * \sa Categorical, MarkovChain, predict()
+ * \sa Categorical, MarkovChain, propagate()
  */
 template <DiscreteSpace Space_, RealScalar Scalar_ = double>
 class CategoricalParams
@@ -922,7 +922,7 @@ private:
  * The transition matrix \f$ \Pi \f$, a right
  * [stochastic matrix](https://en.wikipedia.org/wiki/Stochastic_matrix), has a row per value moved
  * from and a column per value moved to, so \f$ \Pi_{ij} = P(j \mid i) \f$ and each row sums to
- * one. predict() moves a Categorical one step: \f$ p'_j = \sum_i p_i \Pi_{ij} \f$.
+ * one. propagate() moves a Categorical one step: \f$ p'_j = \sum_i p_i \Pi_{ij} \f$.
  *
  * create() builds a chain from a matrix of weights, each row normalized, and so from a transition
  * matrix too. A matrix, probability, or sojourn time is often estimated or computed at run time,
@@ -1215,7 +1215,7 @@ private:
  */
 template <typename Scalar, typename Space>
 [[nodiscard]] CategoricalParams<Space, Scalar>
-predict(CategoricalParams<Space, Scalar> const & prior, MarkovChain<Space, Scalar> const & chain)
+propagate(CategoricalParams<Space, Scalar> const & prior, MarkovChain<Space, Scalar> const & chain)
 {
     EMRYS_FILTER_ASSERT(prior.space() == chain.space() && "the chain is on a different space");
     return CategoricalParams<Space, Scalar>{

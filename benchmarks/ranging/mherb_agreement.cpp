@@ -45,8 +45,8 @@ expectAgreement(Ranging::Scenario<C::Dimension, C::AnchorCount> const & scenario
     auto mherb = MherbRanging<D, A, C::Kind, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
-        emrys.predict();
-        mherb.predict();
+        emrys.propagate();
+        mherb.propagate();
         emrys.update(ranges[k]);
         mherb.update(mherbRanges[k]);
         double const meanScale = std::max(1.0, double(mherb.mean().norm()));
@@ -94,11 +94,11 @@ TYPED_TEST_SUITE(RangingMherbUnscentedTest, UnscentedCases);
 // Without process noise the two UKFs agree over 500 steps, in double, to 1e-5 relative in 2D with 4
 // anchors and to 1e-3 in 3D with 6, so they spread the same sigma points with the same weights. With
 // process noise they differ by about 7 mm in both, because mherb/kalman updates with the points its
-// prediction moved, which leave the process noise out. The difference left without it, at most
+// propagation moved, which leave the process noise out. The difference left without it, at most
 // 1.2e-6 m (1.5e-7 relative) in 2D and 1.3 mm (1.2e-4 relative in the mean, 6.7e-4 in the
 // covariance) in 3D, over the first steps while the prior is wide, is most likely the other half of
 // the same choice: the moved points are F times a Cholesky factor of the previous covariance,
-// another square root of the predicted covariance than its own Cholesky factor, which EmrysFilter
+// another square root of the propagated covariance than its own Cholesky factor, which EmrysFilter
 // spreads. In 3D that leaves the test a margin of about 5 below the difference with process noise.
 TYPED_TEST(RangingMherbUnscentedTest, AgreeWithoutProcessNoise)
 {
@@ -197,7 +197,7 @@ unscentedFromExtendedOnALinearProblem(Ranging::Scenario<D, A> const & scenario)
 // tests/Models/sigma_points.cpp). mherb/kalman's UKF does so without process noise, to 1e-12 of
 // its own EKF, and not with it: at the scenario's process noise it differs by 2e-3 relative in the
 // covariance, the size of its difference from EmrysFilter's UKF on the ranging problem. Its
-// update computes P_xy and P_yy from the sigma points its prediction moved, which were drawn
+// update computes P_xy and P_yy from the sigma points its propagation moved, which were drawn
 // before the process noise Q was added, so both leave Q out while its P includes it. EmrysFilter
 // is not in this test: the difference is between mherb/kalman's two filters.
 TEST(RangingMherbUnscented, DiffersFromItsOwnEkfOnALinearProblemWithProcessNoise)
@@ -235,7 +235,7 @@ TYPED_TEST(RangingMherbDisagreementTest, OnlyMherbStraysInFloat)
     auto const ranges = MherbFilter::rangesOf(Ranging::rangesIn<float>(run));
     auto mherb = MherbFilter{scenario};
     Ranging::expectOnlyTheOtherStrays(scenario, run, mherb, [&](MherbFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     });
 }

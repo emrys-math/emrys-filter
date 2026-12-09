@@ -45,8 +45,8 @@ TYPED_TEST(RangingCarougeTest, ImplementationsAgree)
     auto carouge = Ranging::CarougeRanging<D, A, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
-        emrys.predict();
-        carouge.predict();
+        emrys.propagate();
+        carouge.propagate();
         emrys.update(ranges[k]);
         carouge.update(ranges[k]);
         double const meanScale = std::max(1.0, double(carouge.mean().norm()));

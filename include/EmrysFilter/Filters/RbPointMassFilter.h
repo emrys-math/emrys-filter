@@ -146,7 +146,7 @@ private:
  * the block \f$ x_p \f$ named by the grid's path sits at the cell's center \f$ p_c \f$, and the
  * rest \f$ x_r \f$ is %Gaussian given the cell. It is a Rao-Blackwellized particle filter whose
  * particles never move: the points are fixed, the process model moves only the rest, and no
- * probability passes between cells. predict() moves each cell's %Gaussian through the process
+ * probability passes between cells. propagate() moves each cell's %Gaussian through the process
  * model, which covers the rest of the state. update() updates each cell's %Gaussian given its
  * center (see update(prior, measurement, given)) and multiplies each cell's probability by
  * \f$ p(z \mid c) \f$, so measurements nonlinear in the fixed block, such as ranges or a terrain
@@ -179,13 +179,13 @@ private:
  * resolve the fixed block more finely where the probability has gathered.
  *
  * With \a Model_ a SwitchingModel over the rest, each cell holds a HybridGaussian over the rest,
- * an IMM filter's state, so each cell is an IMM filter given its center: predict() mixes each
- * cell's modes, predicts each through its mode's model, and steps the chain, and update() updates
+ * an IMM filter's state, so each cell is an IMM filter given its center: propagate() mixes each
+ * cell's modes, propagates each through its mode's model, and steps the chain, and update() updates
  * each cell as ImmRecursion::update(state, measurement, given, policy) does and multiplies each
  * cell's probability by \f$ p(z \mid c) = \sum_m P(m \mid c) \, p(z \mid m, c) \f$, so noise by
  * mode axis (ModeNoise) updates each mode with the component its value names, as in an ImmFilter.
  * The covariance form is then PerPointCovariance, and the cells' steps share the recursion's scratch,
- * so they run one at a time: predict() and update() take Sequential alone, except an update by a
+ * so they run one at a time: propagate() and update() take Sequential alone, except an update by a
  * likelihood alone, which leaves the hybrids as they were. state().modes() sums the cells' modes.
  * No publication found states this form: it composes the IMM filter, given a cell's center, with
  * the Rao-Blackwellized point-mass filter, and is one of two exceptions to
@@ -196,7 +196,7 @@ private:
  * §II-C and §II-D: a grid over one block and a Kalman filter per cell. The update given each
  * cell is the Rao-Blackwellized update the particle filters share (see RbUpdate.h); where the
  * measurement does not depend on the rest it reduces to Pocoma et al.'s correction, Algorithm 1,
- * equations (17) and (18). It departs from the published filter in its prediction, which moves
+ * equations (17) and (18). It departs from the published filter in its propagation, which moves
  * only the rest: the published one also moves probability between cells, with the rest as noise
  * on the block (§III-D) [rb-point-mass]. The cell covariance about each center has no source and
  * is the other exception to [published-algorithms-only].
@@ -209,7 +209,7 @@ private:
  * using State = Composite<Position, ClockBias>;
  * auto const grid = regularGrid<State, Position>(first, spacing, {200, 200});
  * auto filter = RbPointMassFilter{RandomWalk<ClockBias>{0.01}, grid, initialBias};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * auto const updated = filter.update(range);  // reads Position and ClockBias
  * filter.state().marginal<GridAxis<Position, 0>>();
  * filter.state().toDensity()->collapsed();    // the whole state as one GaussianParams
@@ -218,11 +218,11 @@ private:
  *
  * \tparam Grid_        the fixed points (see PointGrid)
  * \tparam Model_       the process model over the rest of the state, such as a ProcessModel, or
- *                      a FixedStepModel over the grid's restSpace(), with which predict() takes
+ *                      a FixedStepModel over the grid's restSpace(), with which propagate() takes
  *                      no time step; a SwitchingModel gives each cell a hybrid
  * \tparam Covariance_  SharedCovariance or PerPointCovariance; PerPointCovariance under a
  *                      SwitchingModel
- * \tparam Method_      the prediction method; a FixedStepModel's own; under a SwitchingModel,
+ * \tparam Method_      the propagation method; a FixedStepModel's own; under a SwitchingModel,
  *                      that of each mode whose model carries none of its own (see withMethod()),
  *                      and ModelsMethod with fixed-step models
  * \tparam Upkeep_      the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
@@ -259,10 +259,10 @@ class RbPointMassFilter
     }
 
     static_assert(
-        internal::predictsBy<Model_, Method_>,
-        "a filter with a fixed-step model predicts by the model's method"
+        internal::propagatesBy<Model_, Method_>,
+        "a filter with a fixed-step model propagates by the model's method"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
 public:
 
@@ -270,7 +270,7 @@ public:
     using Scalar = typename Grid_::Scalar;        ///< the scalar type
     using SpaceType = typename Grid_::SpaceType;  ///< the state space
     using ModelType = Model_;                     ///< the process model
-    using MethodType = Method_;                   ///< the prediction method
+    using MethodType = Method_;                   ///< the propagation method
     /** The state the filter owns: a %Gaussian per cell, or a hybrid under a switching model. */
     using StateType = GridGaussianParams<Grid_, Covariance_, typename internal::CellComponentOf<Grid_, Model_>::type>;
     using ConditionalType = typename StateType::ConditionalType;  ///< a cell's distribution over the rest
@@ -278,7 +278,7 @@ public:
 
     /** A filter with process model \a model over the rest of the state, points \a grid,
      * \a conditional as every cell's %Gaussian over the rest, or its hybrid under a switching
-     * model, with every cell equally probable, prediction method \a method, which a fixed-step
+     * model, with every cell equally probable, propagation method \a method, which a fixed-step
      * model carries instead, and upkeep \a upkeep, which maintain() runs. The model is not deduced
      * from here, so that the deduction guide below, which binds fixedStep()'s result to the rest of
      * the state, deduces the filter's arguments.
@@ -462,7 +462,7 @@ public:
         return m_steps.model();
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -470,18 +470,18 @@ public:
     }
 
     /** Moves each live cell's %Gaussian forward by \a dt, any TimeStep (see \ref Time), through the
-     * process model, with \a inputs passed as in Emrys::predict(). The points and their
+     * process model, with \a inputs passed as in Emrys::propagate(). The points and their
      * probabilities don't change.
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    predict(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        predict(execution::sequential, dt, inputs...);
+        propagate(execution::sequential, dt, inputs...);
     }
 
-    /** predict(dt, inputs...) under \a policy, a for-each over the live cells, so the result is
+    /** propagate(dt, inputs...) under \a policy, a for-each over the live cells, so the result is
      * Sequential's (see \ref Execution). The process model's function then runs for several
      * cells at once. A PointMassFilter, whose points cover the whole state, has nothing to move.
      * Hybrid cells take Sequential alone.
@@ -489,7 +489,7 @@ public:
     template <ExecutionPolicy P, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    predict([[maybe_unused]] P && policy, TimeStep<Scalar> auto const & dt, [[maybe_unused]] Inputs const &... inputs)
+    propagate([[maybe_unused]] P && policy, TimeStep<Scalar> auto const & dt, [[maybe_unused]] Inputs const &... inputs)
     {
         [[maybe_unused]] Scalar const step = internal::toScalarTime<Scalar>(dt);
         if constexpr (Switching)
@@ -498,7 +498,7 @@ public:
             m_state.m_stamp.touchValues();
             for (Eigen::Index i = 0; i < m_state.size(); ++i)
             {
-                m_steps.predict(m_state.m_conditionals.conditional(i), step, inputs...);
+                m_steps.propagate(m_state.m_conditionals.conditional(i), step, inputs...);
             }
         }
         else if constexpr (!std::is_same_v<Model_, NoProcessModel>)
@@ -506,7 +506,7 @@ public:
             moveCells(
                 std::forward<P>(policy),
                 [&](auto const & cell) {
-                    return Emrys::predict(m_steps.method(), cell, m_steps.model(), step, inputs...);
+                    return Emrys::propagate(m_steps.method(), cell, m_steps.model(), step, inputs...);
                 },
                 [&](auto const & mean) {
                     return Emrys::propagate(m_state.grid().restSpace(), mean, m_steps.model(), step, inputs...);
@@ -520,22 +520,22 @@ public:
     }
 
     /** Moves each live cell's %Gaussian forward by the fixed-step model's step, with \a inputs
-     * passed as in Emrys::predict(). The points and their probabilities don't change.
+     * passed as in Emrys::propagate(). The points and their probabilities don't change.
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>)
     void
-    predict(Inputs const &... inputs)
+    propagate(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        predict(execution::sequential, inputs...);
+        propagate(execution::sequential, inputs...);
     }
 
-    /** predict(inputs...) under \a policy, as predict(policy, dt, inputs...) runs. */
+    /** propagate(inputs...) under \a policy, as propagate(policy, dt, inputs...) runs. */
     template <ExecutionPolicy P, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     void
-    predict(P && policy, Inputs const &... inputs)
+    propagate(P && policy, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         if constexpr (Switching)
@@ -544,7 +544,7 @@ public:
             m_state.m_stamp.touchValues();
             for (Eigen::Index i = 0; i < m_state.size(); ++i)
             {
-                m_steps.predict(m_state.m_conditionals.conditional(i), inputs...);
+                m_steps.propagate(m_state.m_conditionals.conditional(i), inputs...);
             }
         }
         else
@@ -552,7 +552,7 @@ public:
             moveCells(
                 std::forward<P>(policy),
                 [&](auto const & cell) {
-                    return Emrys::predict(cell, m_steps.model(), inputs...);
+                    return Emrys::propagate(cell, m_steps.model(), inputs...);
                 },
                 [&](auto const & mean) {
                     return Emrys::propagate(
@@ -568,28 +568,28 @@ public:
     }
 
     /** Moves each live cell's %Gaussian forward by \a steps of the fixed-step model, as that many
-     * calls of predict(inputs...) do, with \a inputs at every step.
+     * calls of propagate(inputs...) do, with \a inputs at every step.
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     void
-    predict(Steps steps, Inputs const &... inputs)
+    propagate(Steps steps, Inputs const &... inputs)
     {
-        predict(execution::sequential, steps, inputs...);
+        propagate(execution::sequential, steps, inputs...);
     }
 
-    /** predict(steps, inputs...) under \a policy, as that many calls of predict(policy, inputs...)
+    /** propagate(steps, inputs...) under \a policy, as that many calls of propagate(policy, inputs...)
      * run.
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires isFixedStep<Model_>
     void
-    predict(P && policy, Steps steps, Inputs const &... inputs)
+    propagate(P && policy, Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
         for (Eigen::Index i = 0; i < steps.count; ++i)
         {
-            predict(policy, inputs...);
+            propagate(policy, inputs...);
         }
     }
 
@@ -896,32 +896,32 @@ private:
         return finish<false>(std::forward<P>(policy), result);
     }
 
-    /** Moves each live cell's %Gaussian by \a predictCell, or under SharedCovariance, the most
-     * probable cell's by \a predictCell for the shared covariance and each mean by \a propagate:
-     * the body of every form of predict(), the cells a for-each under \a policy.
+    /** Moves each live cell's %Gaussian by \a propagateCell, or under SharedCovariance, the most
+     * probable cell's by \a propagateCell for the shared covariance and each mean by \a propagate:
+     * the body of every form of propagate(), the cells a for-each under \a policy.
      */
-    template <typename P, typename PredictCell, typename Propagate>
+    template <typename P, typename PropagateCell, typename Propagate>
     void
-    moveCells(P && policy, PredictCell const & predictCell, Propagate const & propagate)
+    moveCells(P && policy, PropagateCell const & propagateCell, Propagate const & propagate)
     {
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
         static_assert(!Switching);
         if constexpr (Shared)
         {
-            ConditionalType const predicted = predictCell(conditionals.conditional(m_state.mostProbable()));
+            ConditionalType const propagated = propagateCell(conditionals.conditional(m_state.mostProbable()));
             auto means = conditionals.means();
             internal::forEachIndex(std::forward<P>(policy), means.cols(), [&](Eigen::Index i) {
                 means.col(i) = propagate(means.col(i));
             });
             normalizeValues(m_state.grid().restSpace(), means);
-            conditionals.sharedCovariance() = predicted.covarianceLower();
+            conditionals.sharedCovariance() = propagated.covarianceLower();
         }
         else
         {
             internal::forEachIndex(std::forward<P>(policy), conditionals.size(), [&](Eigen::Index i) {
                 auto & cell = conditionals.conditional(i);
-                cell = predictCell(cell);
+                cell = propagateCell(cell);
             });
         }
     }
@@ -984,7 +984,7 @@ private:
 namespace internal
 {
 
-/** Whether \a U, given to a point-mass filter's constructor where a covariance form or a prediction
+/** Whether \a U, given to a point-mass filter's constructor where a covariance form or a propagation
  * method may stand, is the filter's upkeep instead.
  */
 template <typename U>

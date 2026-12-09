@@ -1,7 +1,7 @@
 #pragma once
 
 // The attitude problem solved with EmrysFilter: an extended Kalman filter over a unit quaternion
-// and a gyroscope bias, predicting through a process model that integrates the gyroscope's reading,
+// and a gyroscope bias, propagating through a process model that integrates the gyroscope's reading,
 // and updating by each reference vector in turn. The update moves the quaternion by its own plus()
 // and carries the covariance to the new mean by the reset of [covariance-reset]. Compare eigen_attitude.h, the
 // same filter written from scratch.
@@ -27,7 +27,7 @@ struct Attitude : Emrys::UnitQuaternion
 struct Bias : Emrys::Linear<3>
 {};
 
-/// The gyroscope's reading, in radians per second, a sure input of each prediction.
+/// The gyroscope's reading, in radians per second, a sure input of each propagation.
 struct Gyro : Emrys::Linear<3>
 {};
 
@@ -37,7 +37,7 @@ struct Gyro : Emrys::Linear<3>
 /// reading, and writes the attitude, \f$ q \otimes \mathrm{Exp}((\omega - b) \Delta t) \f$. It is
 /// affine in neither the state nor its input, so a fixed step caches no transition, but it returns
 /// its Jacobian at the state with its step, from one exponential of the turn, so the Linearized
-/// prediction needs no differentiation [returned-jacobians]: for the turn
+/// propagation needs no differentiation [returned-jacobians]: for the turn
 /// \f$ u = (\omega - b) \Delta t \f$, \f$ R(u)^T \f$ in the attitude, \f$ -J_r(u) \Delta t \f$ in
 /// the bias, as Solà (2017) gives them, and zero in the reading, which is sure. \a noiseDensity is
 /// the spectral density of the gyroscope's white noise, rad²/s, integrated as
@@ -98,9 +98,9 @@ public:
     /// \a gyro over the step, a sure input. The step is fixed, so the model holds the process noise
     /// from construction; the transition depends on the state and the reading, so it is not cached.
     void
-    predict(Eigen::Vector3d const & gyro)
+    propagate(Eigen::Vector3d const & gyro)
     {
-        m_filter.predict(Emrys::sure<Gyro>(gyro));
+        m_filter.propagate(Emrys::sure<Gyro>(gyro));
     }
 
     /// Conditions the estimate on the accelerometer's reading \a gravity, then on the

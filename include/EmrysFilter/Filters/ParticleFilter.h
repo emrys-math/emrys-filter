@@ -66,9 +66,9 @@ private:
 namespace internal
 {
 
-/** An uncertain input to a particle filter's prediction: an independent draw for each particle,
+/** An uncertain input to a particle filter's propagation: an independent draw for each particle,
  * from rows of that particle's standard normal draws, which the inputs take in turn. A known input
- * never reaches a prediction as an input to draw: the resolved call holds only the uncertain ones
+ * never reaches a propagation as an input to draw: the resolved call holds only the uncertain ones
  * (ResolvedReads::inputs()), and the draw of a known one is its value, read from the call's arguments.
  */
 template <UncertainInput Input>
@@ -140,7 +140,7 @@ drawnRows(Input const & input)
  * \brief A particle filter: a weighted set of state points, moved by sampling the process model
  * and weighted by the measurement likelihood.
  *
- * predict() moves each particle through the process model and adds a draw of its process noise,
+ * propagate() moves each particle through the process model and adds a draw of its process noise,
  * so it needs no transform method and the model may be as nonlinear as it likes. update()
  * multiplies each particle's weight by \f$ p(z \mid x_i) \f$ from logLikelihoods(), which any
  * measurement with additive noise provides, including mixture noise, and a model with its own
@@ -149,36 +149,36 @@ drawnRows(Input const & input)
  *
  * The filter never resamples on its own. Upkeep, such as resampling when the effective
  * sample size drops, is applied by the caller to state(), when it fits the problem: once after
- * the last update before a prediction, not after each of several updates at one time.
+ * the last update before a propagation, not after each of several updates at one time.
  *
  * With Resample applied by the caller this is the bootstrap filter of
  * \ref Gordon1993 "Gordon, Salmond, and Smith (1993)", the sequential importance resampling
  * filter of \ref Arulampalam2002 "Arulampalam et al. (2002)", §IV.B, with the transition prior
  * as the proposal.
  *
- * Both steps also take an execution policy first (see \ref Execution). A prediction draws every
- * particle's standard normals before it moves any, in the order a sequential prediction draws
+ * Both steps also take an execution policy first (see \ref Execution). A propagation draws every
+ * particle's standard normals before it moves any, in the order a sequential propagation draws
  * them, so the particles then move as a for-each and match Sequential's from the same generator.
  * The normals come from \c std::normal_distribution, so a seed fixes the run within one standard
  * library only (decisions.md [random-draws]).
  * An update's likelihoods are a for-each and its evidence a reduction.
  *
- * Under Sequential a prediction draws one particle's normals at a time, in a vector sized by the
+ * Under Sequential a propagation draws one particle's normals at a time, in a vector sized by the
  * noise and the uncertain inputs, so it takes no scratch, and an update's likelihoods go into
  * scratch from the state's allocator, reused across updates. On a bounded space its steps
  * therefore allocate nothing under Sequential once it has run one at a steady number of particles
  * (see \ref Allocation). Under another policy the draws go into scratch from the state's
- * allocator too, reserved for the noise and reused, which the first prediction with an uncertain
+ * allocator too, reserved for the noise and reused, which the first propagation with an uncertain
  * input grows.
  *
  * \code
  * auto filter = ParticleFilter{ConstantVelocity<Position, Velocity>{0.1}, initial};
  * auto const upkeep = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng), upkeep::roughen(rng));
- * filter.predict(rng, dt);
+ * filter.propagate(rng, dt);
  * filter.update(fix);
  * filter.update(range);
  * upkeep(filter.state());   // resampled and roughened if the ESS is below half
- * filter.predict(std::execution::par, rng, dt);   // the same, on every core
+ * filter.propagate(std::execution::par, rng, dt);   // the same, on every core
  * \endcode
  *
  * The filter can hold its upkeep, given last to the constructor, and run it where the caller calls
@@ -187,14 +187,14 @@ drawnRows(Input const & input)
  * \code
  * auto filter = ParticleFilter{model, initial, upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng),
  *                                                              upkeep::roughen(rng))};
- * filter.predict(rng, dt);
+ * filter.propagate(rng, dt);
  * filter.update(fix);
  * (void)filter.maintain();   // the same as filter.upkeep()(filter.state())
  * \endcode
  *
  * \tparam Space_   the state space (see \ref Spaces)
  * \tparam Model_   the process model, a ProcessModel or a FixedStepModel, which
- *                  partition the space; with a FixedStepModel, predict() takes no time step
+ *                  partition the space; with a FixedStepModel, propagate() takes no time step
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  the particles' allocator (see \ref Allocation)
  * \tparam Upkeep_     the upkeep maintain() runs on the particles (see \ref Upkeep), upkeep::None unless
@@ -300,7 +300,7 @@ public:
 
     /** Moves each particle forward by \a dt, any TimeStep (see \ref Time), through the process
      * model and adds an independent draw of the process noise \f$ Q \f$, drawn with \a rng.
-     * \a inputs reach the model as in Emrys::predict(), except that each uncertain input
+     * \a inputs reach the model as in Emrys::propagate(), except that each uncertain input
      * is drawn once per particle rather than carried as a covariance. The weights are unchanged.
      *
      * \f$ Q \f$ may be singular, as for a Constant model, whose coordinates then move only as the
@@ -310,20 +310,20 @@ public:
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    predict(G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
     {
-        predict(execution::sequential, rng, dt, inputs...);
+        propagate(execution::sequential, rng, dt, inputs...);
     }
 
-    /** predict(rng, dt, inputs...) under \a policy: the draws are taken first, as the sequential
-     * prediction takes them, and the particles then move as a for-each, so the result is
+    /** propagate(rng, dt, inputs...) under \a policy: the draws are taken first, as the sequential
+     * propagation takes them, and the particles then move as a for-each, so the result is
      * Sequential's (see \ref Execution). The process model's propagate() then runs for several
      * particles at once.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
     void
-    predict(P && policy, G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
+    propagate(P && policy, G & rng, TimeStep<Scalar_> auto const & dt, Inputs const &... inputs)
     {
         auto const & space = m_state.space();
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
@@ -359,25 +359,25 @@ public:
         );
     }
 
-    /** Moves each particle forward by the fixed-step model's step, as predict(rng, dt, inputs...)
+    /** Moves each particle forward by the fixed-step model's step, as propagate(rng, dt, inputs...)
      * does, with the model's cached factor of \f$ Q \f$ (FixedStepModel::noiseRoot()).
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     void
-    predict(G & rng, Inputs const &... inputs)
+    propagate(G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        predict(execution::sequential, rng, inputs...);
+        propagate(execution::sequential, rng, inputs...);
     }
 
-    /** predict(rng, inputs...) with a fixed-step model, under \a policy, as
-     * predict(policy, rng, dt, inputs...) runs.
+    /** propagate(rng, inputs...) with a fixed-step model, under \a policy, as
+     * propagate(policy, rng, dt, inputs...) runs.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     void
-    predict(P && policy, G & rng, Inputs const &... inputs)
+    propagate(P && policy, G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         static_assert(
@@ -422,28 +422,28 @@ public:
     }
 
     /** Moves each particle forward by \a steps of the fixed-step model, as that many calls of
-     * predict(rng, inputs...) do, with \a inputs at every step and the draws in the same order.
+     * propagate(rng, inputs...) do, with \a inputs at every step and the draws in the same order.
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires isFixedStep<Model_>
     void
-    predict(G & rng, Steps steps, Inputs const &... inputs)
+    propagate(G & rng, Steps steps, Inputs const &... inputs)
     {
-        predict(execution::sequential, rng, steps, inputs...);
+        propagate(execution::sequential, rng, steps, inputs...);
     }
 
-    /** predict(rng, steps, inputs...) under \a policy, as that many calls of
-     * predict(policy, rng, inputs...) run.
+    /** propagate(rng, steps, inputs...) under \a policy, as that many calls of
+     * propagate(policy, rng, inputs...) run.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires isFixedStep<Model_>
     void
-    predict(P && policy, G & rng, Steps steps, Inputs const &... inputs)
+    propagate(P && policy, G & rng, Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
         for (Eigen::Index i = 0; i < steps.count; ++i)
         {
-            predict(policy, rng, inputs...);
+            propagate(policy, rng, inputs...);
         }
     }
 
@@ -512,14 +512,14 @@ private:
 
     /** Moves each particle by \a propagate, given the particle and a draw of each of \a inputs,
      * and adds a draw of the process noise through \a noiseFactor, a factor \f$ G \f$ of it with
-     * \f$ G G^T = Q \f$ (see internal::defaultRoot()): the body of every form of predict().
+     * \f$ G G^T = Q \f$ (see internal::defaultRoot()): the body of every form of propagate().
      * It takes the factor rather than \f$ Q \f$ so that a fixed-step model's, computed once, is
      * not computed again at every step.
      *
      * A particle's standard normals are a column with a row per difference coordinate of the noise
      * and of each uncertain input, fixed in size where theirs are: the noise's rows, then each
      * uncertain input's, each filled as one draw. Under Sequential each particle's column is drawn
-     * on the stack and the particle moved before the next is drawn, so a prediction takes no
+     * on the stack and the particle moved before the next is drawn, so a propagation takes no
      * scratch. Under another policy every column is drawn first, particle by particle, into the
      * filter's scratch, reserved for the noise's rows and grown once if the inputs need more, and
      * the loop that follows reads only its particle's column; the draws are the same.

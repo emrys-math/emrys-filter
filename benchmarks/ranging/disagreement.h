@@ -37,11 +37,11 @@ expectOnlyTheOtherStrays(
     auto const floatRanges = rangesIn<float>(run);
     std::size_t const steps = run.ranges.size();
     auto const referenceStep = [&](Reference & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(run.ranges[k]);
     };
     auto const emrysStep = [&](EmrysFloat & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(floatRanges[k]);
     };
     auto emrys = EmrysFloat{scenario};

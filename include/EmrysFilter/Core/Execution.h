@@ -35,7 +35,7 @@ namespace Emrys
  *
  * \code
  * #include <execution>
- * filter.predict(std::execution::par, rng, dt);
+ * filter.propagate(std::execution::par, rng, dt);
  * filter.update(std::execution::par, fix);
  * upkeep(std::execution::par, filter.state(), rng);
  * auto const moments = filter.state().moments(std::execution::par);
@@ -79,7 +79,7 @@ namespace Emrys
  *     }
  * };
  *
- * filter.predict(PoolPolicy{&pool, &arena}, rng, dt);
+ * filter.propagate(PoolPolicy{&pool, &arena}, rng, dt);
  * \endcode
  *  - A for-each, which writes one element per index, gives the same result under every policy.
  *    A reduction or a scan, such as a log-sum-exp, a weighted mean, or a cumulative sum, splits
@@ -474,7 +474,7 @@ template <typename P>
 inline constexpr bool isSequential = std::same_as<std::remove_cvref_t<P>, execution::Sequential>;
 
 /** Whether the first of \a Args is an execution policy: false for none. A function whose
- * arguments are all a pack, such as a fixed-step predict(inputs...), excludes it, so that a
+ * arguments are all a pack, such as a fixed-step propagate(inputs...), excludes it, so that a
  * leading policy goes to the overload that takes one rather than being read as an input.
  */
 template <typename... Args>

@@ -116,7 +116,7 @@ makeParticles(Eigen::Index count, unsigned seed)
 struct Range : Linear<1>
 {};
 
-// A specific force measured by an accelerometer, an uncertain input of a prediction.
+// A specific force measured by an accelerometer, an uncertain input of a propagation.
 struct SpecificForce : Linear<2>
 {};
 
@@ -683,10 +683,10 @@ TEST(Batched, SigmaPointMethodsCallAMeasurementModelOncePerTransform)
     rangeCalls = 0;
     rangeColumns = 0;
     auto const position = prior.marginal<Position>();
-    auto const predicted = Emrys::transform(Emrys::methods::cubature(), batchedRangeModel(), position);
+    auto const propagated = Emrys::transform(Emrys::methods::cubature(), batchedRangeModel(), position);
     EXPECT_EQ(rangeCalls, 1);
     EXPECT_EQ(rangeColumns, 4);
-    expectSameGaussian(predicted, Emrys::transform(Emrys::methods::cubature(), rangeModel(), position));
+    expectSameGaussian(propagated, Emrys::transform(Emrys::methods::cubature(), rangeModel(), position));
 }
 
 // The iterated posterior linearization filter calls a batched measurement model once per iteration,
@@ -704,43 +704,47 @@ TEST(Batched, IteratedPosteriorLinearizationCallsAMeasurementModelOncePerIterati
 
 // A sigma-point method calls a batched process model once over its points: the state has four
 // coordinates, so the unscented transform has 2 * 4 + 1 points and cubature 2 * 4.
-TEST(Batched, SigmaPointMethodsCallAProcessModelOncePerPrediction)
+TEST(Batched, SigmaPointMethodsCallAProcessModelOncePerPropagation)
 {
     auto const prior = makePrior();
     auto const check = [&](auto const & method, int points) {
         stepCalls = 0;
         stepColumns = 0;
-        auto const predicted = Emrys::predict(method, prior, batchedVelocityModel(), 0.5);
+        auto const propagated = Emrys::propagate(method, prior, batchedVelocityModel(), 0.5);
         EXPECT_EQ(stepCalls, 1);
         EXPECT_EQ(stepColumns, points);
-        expectSameGaussian(predicted, Emrys::predict(method, prior, velocityModel(), 0.5));
+        expectSameGaussian(propagated, Emrys::propagate(method, prior, velocityModel(), 0.5));
     };
     check(Emrys::methods::unscented(), 9);
     check(Emrys::methods::cubature(), 8);
 }
 
 // The factored transform calls a batched function once over its points, differentiated in dual numbers
-// seeded on the coordinates it factors out, and predicts as the per-point form does: with Velocity and
+// seeded on the coordinates it factors out, and propagates as the per-point form does: with Velocity and
 // the specific force factored, the points spread the two coordinates of Position, 2 * 2 + 1 for the
 // unscented transform and 2 * 2 for cubature.
-TEST(Batched, FactoredTransformCallsAProcessModelOncePerPrediction)
+TEST(Batched, FactoredTransformCallsAProcessModelOncePerPropagation)
 {
     auto const prior = makePrior();
     auto const affine = Emrys::affine(Emrys::path<Velocity>, Emrys::path<SpecificForce>);
     auto const check = [&](auto const & method, int points) {
         stepCalls = 0;
         stepColumns = 0;
-        auto const predicted = Emrys::predict(method, prior, batchedForcedModel(affine), 0.5, accelerometerReading());
+        auto const propagated =
+            Emrys::propagate(method, prior, batchedForcedModel(affine), 0.5, accelerometerReading());
         EXPECT_EQ(stepCalls, 1);
         EXPECT_EQ(stepColumns, points);
-        expectSameGaussian(predicted, Emrys::predict(method, prior, forcedModel(affine), 0.5, accelerometerReading()));
+        expectSameGaussian(
+            propagated,
+            Emrys::propagate(method, prior, forcedModel(affine), 0.5, accelerometerReading())
+        );
     };
     check(Emrys::methods::unscented(), 5);
     check(Emrys::methods::cubature(), 4);
 }
 
 // The factored transform takes the Jacobians a batched function writes once for the blocks its affine()
-// names shared(path<Name>), in one call with the factored blocks wanted, and predicts as the per-point form does: the
+// names shared(path<Name>), in one call with the factored blocks wanted, and propagates as the per-point form does: the
 // identity on Velocity, which the step reads, factors out, and writes, comes from the function's rows.
 TEST(Batched, FactoredTransformTakesTheJacobiansAFunctionWrites)
 {
@@ -749,10 +753,13 @@ TEST(Batched, FactoredTransformTakesTheJacobiansAFunctionWrites)
     auto const shared = Emrys::affine(Emrys::shared(Emrys::path<Velocity>), Emrys::shared(Emrys::path<SpecificForce>));
     auto const check = [&](auto const & method) {
         stepCalls = 0;
-        auto const predicted =
-            Emrys::predict(method, prior, batchedForcedModelWithJacobians(shared), 0.5, accelerometerReading());
+        auto const propagated =
+            Emrys::propagate(method, prior, batchedForcedModelWithJacobians(shared), 0.5, accelerometerReading());
         EXPECT_EQ(stepCalls, 1);
-        expectSameGaussian(predicted, Emrys::predict(method, prior, forcedModel(affine), 0.5, accelerometerReading()));
+        expectSameGaussian(
+            propagated,
+            Emrys::propagate(method, prior, forcedModel(affine), 0.5, accelerometerReading())
+        );
     };
     check(Emrys::methods::unscented());
     check(Emrys::methods::cubature());
@@ -868,7 +875,7 @@ struct Mode : Emrys::Named<Steady, Drifting>
 
 }  // namespace
 
-// Under a switching model of batched modes, a Rao-Blackwellized particle filter predicts each
+// Under a switching model of batched modes, a Rao-Blackwellized particle filter propagates each
 // particle's hybrid by one call per mode and particle over the unscented transform's points, the rest
 // being Velocity's two coordinates, and moves the particles and their hybrids as the per-point modes
 // do from the same generator.
@@ -896,10 +903,10 @@ TEST(Batched, HybridParticlesCallABatchedModeOncePerTransform)
     };
     auto first = std::mt19937_64{31};
     auto second = std::mt19937_64{31};
-    ASSERT_TRUE(byPoint.predict(first, 0.5));
+    ASSERT_TRUE(byPoint.propagate(first, 0.5));
     stepCalls = 0;
     stepColumns = 0;
-    ASSERT_TRUE(byBatch.predict(second, 0.5));
+    ASSERT_TRUE(byBatch.propagate(second, 0.5));
     EXPECT_EQ(stepCalls, 2 * 5);
     EXPECT_EQ(stepColumns, 2 * 5 * 5);
     for (Eigen::Index i = 0; i < 5; ++i)
@@ -950,24 +957,24 @@ spreadPrior(S const & space)
 }  // namespace
 
 // A composition calls a batched part once over its rows of the unscented transform's points and its
-// other part at each point: the formation has eight coordinates, so 2 * 8 + 1 points, and predicts as
+// other part at each point: the formation has eight coordinates, so 2 * 8 + 1 points, and propagates as
 // the composition of per-point parts does.
 TEST(Batched, ACompositionCallsItsBatchedPartOncePerTransform)
 {
     auto const prior = spreadPrior(Formation{});
     auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::on<Wing>(velocityModel()));
     auto const byBatch = Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel()), Emrys::on<Wing>(velocityModel()));
-    auto const expected = Emrys::predict(Emrys::methods::unscented(), prior, byPoint, 0.5);
+    auto const expected = Emrys::propagate(Emrys::methods::unscented(), prior, byPoint, 0.5);
     stepCalls = 0;
     stepColumns = 0;
-    auto const predicted = Emrys::predict(Emrys::methods::unscented(), prior, byBatch, 0.5);
+    auto const propagated = Emrys::propagate(Emrys::methods::unscented(), prior, byBatch, 0.5);
     EXPECT_EQ(stepCalls, 1);
     EXPECT_EQ(stepColumns, 17);
-    expectSameGaussian(predicted, expected);
+    expectSameGaussian(propagated, expected);
 }
 
 // A composition of batched parts that write their Jacobians forwards them ([batched-functions]): it is
-// never differentiated, under Linearized or the factored unscented transform, and predicts as the
+// never differentiated, under Linearized or the factored unscented transform, and propagates as the
 // composition of per-point parts does, whether its parts write each block once, shared, or at each
 // column.
 TEST(Batched, ACompositionForwardsItsPartsJacobians)
@@ -981,9 +988,9 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
         auto const method = [&](auto const & m, char const * name) {
             SCOPED_TRACE(name);
             dualStepCalls = 0;
-            auto const predicted = Emrys::predict(m, prior, byBatch, 0.5);
+            auto const propagated = Emrys::propagate(m, prior, byBatch, 0.5);
             EXPECT_EQ(dualStepCalls, 0);
-            expectSameGaussian(predicted, Emrys::predict(m, prior, byPoint, 0.5));
+            expectSameGaussian(propagated, Emrys::propagate(m, prior, byPoint, 0.5));
         };
         method(Emrys::methods::linearized(), "linearized");
         method(Emrys::methods::unscented(), "unscented");
@@ -1014,17 +1021,17 @@ TEST(Batched, OnEachCallsABatchedModelOncePerRepetition)
     auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
     auto const byBatch =
         Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(batchedVelocityModel()));
-    auto const expected = Emrys::predict(Emrys::methods::unscented(), prior, byPoint, 0.5);
+    auto const expected = Emrys::propagate(Emrys::methods::unscented(), prior, byPoint, 0.5);
     stepCalls = 0;
     stepColumns = 0;
-    auto const predicted = Emrys::predict(Emrys::methods::unscented(), prior, byBatch, 0.5);
+    auto const propagated = Emrys::propagate(Emrys::methods::unscented(), prior, byBatch, 0.5);
     EXPECT_EQ(stepCalls, 3 + 3);
     EXPECT_EQ(stepColumns, 3 * 33 + 3);
-    expectSameGaussian(predicted, expected);
+    expectSameGaussian(propagated, expected);
 }
 
 // onEach() forwards the Jacobians its batched model writes, each repetition's into its rows of the
-// repeated block ([batched-functions]): the flight is never differentiated, and predicts as the
+// repeated block ([batched-functions]): the flight is never differentiated, and propagates as the
 // per-point models do.
 TEST(Batched, OnEachForwardsItsModelsJacobians)
 {
@@ -1039,9 +1046,9 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
     auto const check = [&](auto const & method, char const * name) {
         SCOPED_TRACE(name);
         dualStepCalls = 0;
-        auto const predicted = Emrys::predict(method, prior, byBatch, 0.5);
+        auto const propagated = Emrys::propagate(method, prior, byBatch, 0.5);
         EXPECT_EQ(dualStepCalls, 0);
-        expectSameGaussian(predicted, Emrys::predict(method, prior, byPoint, 0.5));
+        expectSameGaussian(propagated, Emrys::propagate(method, prior, byPoint, 0.5));
     };
     check(Emrys::methods::linearized(), "linearized");
     check(Emrys::methods::unscented(), "unscented");
@@ -1049,7 +1056,7 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
 
 // onEach() places a model whose affine() names shared(path<Name>) ([affine-coordinates]): the model
 // shares the Jacobian of every block of a repetition, so the placed model shares the repeated block's,
-// which each repetition writes once; the flight is never differentiated, and predicts as the per-point
+// which each repetition writes once; the flight is never differentiated, and propagates as the per-point
 // models do.
 TEST(Batched, OnEachPlacesAModelThatSharesItsJacobians)
 {
@@ -1063,9 +1070,9 @@ TEST(Batched, OnEachPlacesAModelThatSharesItsJacobians)
     auto const check = [&](auto const & method, char const * name) {
         SCOPED_TRACE(name);
         dualStepCalls = 0;
-        auto const predicted = Emrys::predict(method, prior, byBatch, 0.5);
+        auto const propagated = Emrys::propagate(method, prior, byBatch, 0.5);
         EXPECT_EQ(dualStepCalls, 0);
-        expectSameGaussian(predicted, Emrys::predict(method, prior, byPoint, 0.5));
+        expectSameGaussian(propagated, Emrys::propagate(method, prior, byPoint, 0.5));
     };
     check(Emrys::methods::linearized(), "linearized");
     check(Emrys::methods::unscented(), "unscented");
@@ -1089,15 +1096,18 @@ TEST(Batched, APlacedMeasurementModelCallsItsFunctionOnce)
     expectSameGaussian(updated->branches.front().posterior, expected->branches.front().posterior);
 }
 
-// A batched process model predicts as its per-point form does under every method, by autodiff and
+// A batched process model propagates as its per-point form does under every method, by autodiff and
 // with the shared Jacobian of a linear function.
 TEST(Batched, ProcessModelMatchesItsPerPointFormUnderEveryMethod)
 {
     auto const prior = makePrior();
     auto const check = [&](auto const & method) {
-        auto const expected = Emrys::predict(method, prior, velocityModel(), 0.5);
-        expectSameGaussian(Emrys::predict(method, prior, batchedVelocityModel(), 0.5), expected);
-        expectSameGaussian(Emrys::predict(method, prior, batchedVelocityModel(jacobians::perColumn()), 0.5), expected);
+        auto const expected = Emrys::propagate(method, prior, velocityModel(), 0.5);
+        expectSameGaussian(Emrys::propagate(method, prior, batchedVelocityModel(), 0.5), expected);
+        expectSameGaussian(
+            Emrys::propagate(method, prior, batchedVelocityModel(jacobians::perColumn()), 0.5),
+            expected
+        );
     };
     check(Emrys::methods::linearized());
     check(Emrys::methods::unscented());
@@ -1112,8 +1122,8 @@ TEST(Batched, ParticleFilterMatchesThePerPointModels)
     auto byBatch = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(500, 5)};
     auto first = std::mt19937_64{9};
     auto second = std::mt19937_64{9};
-    byPoint.predict(first, 0.5);
-    byBatch.predict(second, 0.5);
+    byPoint.propagate(first, 0.5);
+    byBatch.propagate(second, 0.5);
     EXPECT_LT((byBatch.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
     auto const expected = byPoint.update(observe(rangeModel(), z));
@@ -1122,7 +1132,7 @@ TEST(Batched, ParticleFilterMatchesThePerPointModels)
     EXPECT_LT((byBatch.state().logWeights() - byPoint.state().logWeights()).abs().maxCoeff(), 1e-10);
 }
 
-// The particle filter calls a batched process model once per prediction and a batched measurement
+// The particle filter calls a batched process model once per propagation and a batched measurement
 // model under additive noise once per update under Sequential, and once per chunk under another
 // policy, with every particle a column of one call; the particles and weights are Sequential's.
 TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
@@ -1134,7 +1144,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
     stepColumns = 0;
     rangeCalls = 0;
     rangeColumns = 0;
-    sequential.predict(rng, 0.5);
+    sequential.propagate(rng, 0.5);
     auto const expected = sequential.update(observe(batchedRangeModel(), z));
     EXPECT_EQ(stepCalls, 1);
     EXPECT_EQ(stepColumns, 3000);
@@ -1146,7 +1156,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
         stepCalls = 0;
         stepColumns = 0;
         rangeCalls = 0;
-        filter.predict(policy, same, 0.5);
+        filter.propagate(policy, same, 0.5);
         auto const update = filter.update(policy, observe(batchedRangeModel(), z));
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(stepColumns, 3000);
@@ -1168,7 +1178,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
     auto whole = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 29)};
     auto rng = std::mt19937_64{31};
-    whole.predict(rng, 0.5);
+    whole.propagate(rng, 0.5);
     auto const expected = whole.update(observe(batchedRangeModel(), z));
     auto bounded = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(1000)), makeParticles(3000, 29)};
     auto same = std::mt19937_64{31};
@@ -1176,7 +1186,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     stepColumns = 0;
     rangeCalls = 0;
     rangeColumns = 0;
-    bounded.predict(same, 0.5);
+    bounded.propagate(same, 0.5);
     auto const update = bounded.update(observe(batchedRangeModel(Emrys::batchSize(700)), z));
     EXPECT_EQ(stepCalls, 3);
     EXPECT_EQ(stepColumns, 3000);
@@ -1188,7 +1198,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     auto parallel = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(500)), makeParticles(3000, 29)};
     auto again = std::mt19937_64{31};
     stepCalls = 0;
-    parallel.predict(EmrysTest::ThreadsPolicy{}, again, 0.5);
+    parallel.propagate(EmrysTest::ThreadsPolicy{}, again, 0.5);
     EXPECT_EQ(stepCalls, 6);
     EXPECT_EQ(parallel.state().states(), whole.state().states());
 }
@@ -1223,14 +1233,14 @@ TEST(Batched, ParticleFilterOfAFixedStepModelCallsTheBatchedFunctionLikeTheConti
 {
     auto continuous = Emrys::ParticleFilter{batchedVelocityModel(), makeParticles(3000, 13)};
     auto rng = std::mt19937_64{17};
-    continuous.predict(rng, 0.5);
+    continuous.propagate(rng, 0.5);
     auto const check = [&](auto const & policy) {
         auto filter =
             Emrys::ParticleFilter{Emrys::FixedStepModel{batchedVelocityModel(), State{}, 0.5}, makeParticles(3000, 13)};
         auto same = std::mt19937_64{17};
         stepCalls = 0;
         stepColumns = 0;
-        filter.predict(policy, same);
+        filter.propagate(policy, same);
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(stepColumns, 3000);
         EXPECT_LT((filter.state().states() - continuous.state().states()).cwiseAbs().maxCoeff(), 1e-12);
@@ -1240,7 +1250,7 @@ TEST(Batched, ParticleFilterOfAFixedStepModelCallsTheBatchedFunctionLikeTheConti
             Emrys::ParticleFilter{Emrys::FixedStepModel{batchedVelocityModel(), State{}, 0.5}, makeParticles(3000, 13)};
         auto same = std::mt19937_64{17};
         stepCalls = 0;
-        filter.predict(same);
+        filter.propagate(same);
         EXPECT_EQ(stepCalls, 1);
         EXPECT_LT((filter.state().states() - continuous.state().states()).cwiseAbs().maxCoeff(), 1e-12);
     }
@@ -1259,8 +1269,8 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelAsPerPoint)
     auto first = std::mt19937_64{23};
     auto second = std::mt19937_64{23};
     stepCalls = 0;
-    byPoint.predict(first, 0.5, accelerometer);
-    byBatch.predict(second, 0.5, accelerometer);
+    byPoint.propagate(first, 0.5, accelerometer);
+    byBatch.propagate(second, 0.5, accelerometer);
     EXPECT_EQ(stepCalls, 1);
     EXPECT_LT((byBatch.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
 }
@@ -1273,24 +1283,24 @@ TEST(Batched, ParticleFilterDrawsInputsForABatchedModelUnderAPolicy)
     auto const accelerometer = accelerometerReading();
     auto sequential = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
     auto sequentialRng = std::mt19937_64{23};
-    sequential.predict(sequentialRng, 0.5, accelerometer);
+    sequential.propagate(sequentialRng, 0.5, accelerometer);
     auto fixedSequential =
         Emrys::ParticleFilter{Emrys::FixedStepModel{batchedForcedModel(), State{}, 0.5}, makeParticles(3000, 19)};
     auto fixedRng = std::mt19937_64{23};
-    fixedSequential.predict(fixedRng, accelerometer);
+    fixedSequential.propagate(fixedRng, accelerometer);
     EXPECT_EQ(fixedSequential.state().states(), sequential.state().states());
     auto const check = [&](auto const & policy) {
         auto filter = Emrys::ParticleFilter{batchedForcedModel(), makeParticles(3000, 19)};
         auto rng = std::mt19937_64{23};
         stepCalls = 0;
-        filter.predict(policy, rng, 0.5, accelerometer);
+        filter.propagate(policy, rng, 0.5, accelerometer);
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(filter.state().states(), sequential.state().states());
         auto fixed =
             Emrys::ParticleFilter{Emrys::FixedStepModel{batchedForcedModel(), State{}, 0.5}, makeParticles(3000, 19)};
         auto fixedPolicyRng = std::mt19937_64{23};
         stepCalls = 0;
-        fixed.predict(policy, fixedPolicyRng, accelerometer);
+        fixed.propagate(policy, fixedPolicyRng, accelerometer);
         EXPECT_EQ(stepCalls, Emrys::internal::chunkCount(3000));
         EXPECT_EQ(fixed.state().states(), sequential.state().states());
     };

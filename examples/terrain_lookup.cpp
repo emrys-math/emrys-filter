@@ -131,7 +131,7 @@ main()
         for (int k = 1; k <= steps; ++k)
         {
             truth = Emrys::simulate<State>(truth, motion, rng, dt);
-            filter.predict(rng, dt);
+            filter.propagate(rng, dt);
 
             // The simulated measurement calls the function at the one true position, a batch of one
             // column, which the counter leaves out.

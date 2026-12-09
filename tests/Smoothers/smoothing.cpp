@@ -1,9 +1,9 @@
-// The Kalman, IMM, and particle smoothers (step 14; [smoothing]). predictJoint() returns the prior, the prediction,
+// The Kalman, IMM, and particle smoothers (step 14; [smoothing]). propagateJoint() returns the prior, the propagation,
 // and their cross-covariance under every method and with a fixed-step model; the fixed-interval
 // smoother over a GaussianHistory matches the batch least-squares posterior on an affine model, the
 // unscented smoother matches the affine one there, and the fixed-lag window matches the
-// fixed-interval pass over the same steps. The IMM's predictJoint() records mode-matched
-// predictions; its smoother over a HybridGaussianHistory is the Kalman smoother with one mode,
+// fixed-interval pass over the same steps. The IMM's propagateJoint() records mode-matched
+// propagations; its smoother over a HybridGaussianHistory is the Kalman smoother with one mode,
 // matches the backward equations of Nadarajah (2009) by hand, places a maneuver where the filter
 // lags, and agrees between fixed-lag and fixed-interval. Ancestor tracing over a ParticleHistory
 // follows a genealogy written by hand, refuses two resamples between records, and on the affine
@@ -86,7 +86,7 @@ using Emrys::Named;
 using Emrys::ParticleFilter;
 using Emrys::ParticleHistory;
 using Emrys::ParticleSet;
-using Emrys::PredictedJoint;
+using Emrys::PropagatedJoint;
 using Emrys::ScalarOf;
 using Emrys::when;
 
@@ -163,7 +163,7 @@ fixAt(int k)
     return Eigen::Vector2d{1.0, 0.5} * k + 0.8 * Eigen::Vector2d{std::cos(0.7 * k), std::sin(1.3 * k)};
 }
 
-// Runs the filter over fixes at steps 0 to stepCount, recording each prediction in history, and
+// Runs the filter over fixes at steps 0 to stepCount, recording each propagation in history, and
 // returns the final posterior.
 template <typename Filter, typename History, typename Method = methods::Linearized>
 GaussianParams<State>
@@ -172,7 +172,7 @@ runForward(Filter & filter, History & history, Method const & method = {})
     EXPECT_TRUE(filter.update(makeFix(fixAt(0), method)));
     for (int k = 1; k <= stepCount; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeFix(fixAt(k), method)));
     }
     return filter.state();
@@ -218,61 +218,61 @@ batchPosterior()
 
 }  // namespace
 
-// predictJoint() under Linearized keeps the prior as given, predicts exactly as predict() does, and
+// propagateJoint() under Linearized keeps the prior as given, propagates exactly as propagate() does, and
 // gives the cross-covariance P F^T of the hand transition; under Linearized and Unscented, on this
 // affine model, it gives the same joint to rounding.
-TEST(Smoothing, PredictJointHoldsThePriorThePredictionAndTheirCross)
+TEST(Smoothing, PropagateJointHoldsThePriorThePropagationAndTheirCross)
 {
     GaussianParams<State> const prior = makeInitial();
     auto const model = makeModel();
-    PredictedJoint<State> const joint = Emrys::predictJoint(methods::linearized(), prior, model, timeStep);
-    GaussianParams<State> const predicted = Emrys::predict(methods::linearized(), prior, model, timeStep);
+    PropagatedJoint<State> const joint = Emrys::propagateJoint(methods::linearized(), prior, model, timeStep);
+    GaussianParams<State> const propagated = Emrys::propagate(methods::linearized(), prior, model, timeStep);
     EXPECT_EQ(joint.filtered.mean(), prior.mean());
     EXPECT_EQ(joint.filtered.covarianceLower(), prior.covarianceLower());
-    EXPECT_EQ(joint.predicted.mean(), predicted.mean());
-    EXPECT_EQ(joint.predicted.covarianceLower(), predicted.covarianceLower());
+    EXPECT_EQ(joint.propagated.mean(), propagated.mean());
+    EXPECT_EQ(joint.propagated.covarianceLower(), propagated.covarianceLower());
     Matrix4 const cross = prior.covarianceLower() * transitionMatrix().transpose();
     EXPECT_TRUE(joint.cross.isApprox(cross, 1e-14));
 
-    auto const linearized = Emrys::predictJoint(methods::linearized(), prior, model, timeStep);
-    auto const unscented = Emrys::predictJoint(methods::unscented(), prior, model, timeStep);
+    auto const linearized = Emrys::propagateJoint(methods::linearized(), prior, model, timeStep);
+    auto const unscented = Emrys::propagateJoint(methods::unscented(), prior, model, timeStep);
     for (auto const * other : {&linearized, &unscented})
     {
-        EXPECT_TRUE(other->predicted.mean().isApprox(predicted.mean(), 1e-12));
-        EXPECT_TRUE(other->predicted.covarianceLower().isApprox(predicted.covarianceLower(), 1e-12));
+        EXPECT_TRUE(other->propagated.mean().isApprox(propagated.mean(), 1e-12));
+        EXPECT_TRUE(other->propagated.covarianceLower().isApprox(propagated.covarianceLower(), 1e-12));
         EXPECT_TRUE(other->cross.isApprox(cross, 1e-12));
     }
 }
 
-// A fixed-step model's predictJoint() gives the joint over its step, with the cross computed
+// A fixed-step model's propagateJoint() gives the joint over its step, with the cross computed
 // from its cached transition under Linearized and through the transform under Unscented, and a
-// KalmanFilter's predictJoint() moves its state exactly as predict() does.
-TEST(Smoothing, PredictJointWithAFixedStepModelAndAFilter)
+// KalmanFilter's propagateJoint() moves its state exactly as propagate() does.
+TEST(Smoothing, PropagateJointWithAFixedStepModelAndAFilter)
 {
     GaussianParams<State> const prior = makeInitial();
-    auto const reference = Emrys::predictJoint(methods::linearized(), prior, makeModel(), timeStep);
+    auto const reference = Emrys::propagateJoint(methods::linearized(), prior, makeModel(), timeStep);
     auto const cached = FixedStepModel{makeModel(), State{}, timeStep};
     static_assert(decltype(cached)::CachesTransition);
     auto const unscented = FixedStepModel{makeModel(), State{}, timeStep, methods::unscented()};
-    for (auto const & joint : {Emrys::predictJoint(prior, cached), Emrys::predictJoint(prior, unscented)})
+    for (auto const & joint : {Emrys::propagateJoint(prior, cached), Emrys::propagateJoint(prior, unscented)})
     {
         EXPECT_EQ(joint.filtered.mean(), prior.mean());
-        EXPECT_TRUE(joint.predicted.mean().isApprox(reference.predicted.mean(), 1e-12));
-        EXPECT_TRUE(joint.predicted.covarianceLower().isApprox(reference.predicted.covarianceLower(), 1e-12));
+        EXPECT_TRUE(joint.propagated.mean().isApprox(reference.propagated.mean(), 1e-12));
+        EXPECT_TRUE(joint.propagated.covarianceLower().isApprox(reference.propagated.covarianceLower(), 1e-12));
         EXPECT_TRUE(joint.cross.isApprox(reference.cross, 1e-12));
     }
 
     auto joint = KalmanFilter{makeModel(), prior};
     auto plain = KalmanFilter{makeModel(), prior};
     auto fixed = KalmanFilter{cached, prior};
-    auto const recorded = joint.predictJoint(timeStep);
-    auto const fixedRecorded = fixed.predictJoint();
-    plain.predict(timeStep);
+    auto const recorded = joint.propagateJoint(timeStep);
+    auto const fixedRecorded = fixed.propagateJoint();
+    plain.propagate(timeStep);
     EXPECT_EQ(joint.state().mean(), plain.state().mean());
     EXPECT_EQ(joint.state().covarianceLower(), plain.state().covarianceLower());
-    EXPECT_EQ(recorded.predicted.mean(), plain.state().mean());
+    EXPECT_EQ(recorded.propagated.mean(), plain.state().mean());
     EXPECT_EQ(recorded.filtered.covarianceLower(), prior.covarianceLower());
-    EXPECT_EQ(fixedRecorded.predicted.mean(), fixed.state().mean());
+    EXPECT_EQ(fixedRecorded.propagated.mean(), fixed.state().mean());
     EXPECT_TRUE(fixed.state().covarianceLower().isApprox(plain.state().covarianceLower(), 1e-12));
 }
 
@@ -368,7 +368,7 @@ TEST(Smoothing, HistoryUsesItsAllocator)
     EXPECT_EQ(copy.get_allocator(), Pmr{&second});
     EXPECT_EQ(copy.lag(), 4);
     EXPECT_EQ(copy.size(), 4);
-    EXPECT_EQ(copy.back().joint.predicted.mean(), history.back().joint.predicted.mean());
+    EXPECT_EQ(copy.back().joint.propagated.mean(), history.back().joint.propagated.mean());
 
     GaussianHistory<State, double, Pmr> const plain = history;
     EXPECT_EQ(plain.get_allocator(), Pmr{&first});
@@ -397,7 +397,7 @@ struct FixedAncestors
     }
 };
 
-// Four particles on a line through three recorded steps: a prediction adds ten to every particle,
+// Four particles on a line through three recorded steps: a propagation adds ten to every particle,
 // a resample with the ancestors 2 2 0 1 falls before the second record, none before the third, and
 // one with the ancestors 3 3 3 0 after it. The set stores a bandwidth throughout. Returns the latest
 // set, with unequal weights.
@@ -413,16 +413,16 @@ recordGenealogy(auto & histories)
             history->push(set);
         }
     };
-    auto const predict = [&] {
+    auto const propagate = [&] {
         set.setStates((set.states().array() + 10.0).matrix());
     };
     record();  // step 0: 0 1 2 3
-    predict();
+    propagate();
     EXPECT_TRUE(set.resample(rng, FixedAncestors{{2, 2, 0, 1}}));
     record();  // step 1: 12 12 10 11
-    predict();
+    propagate();
     record();  // step 2: 22 22 20 21
-    predict();
+    propagate();
     EXPECT_TRUE(set.resample(rng, FixedAncestors{{3, 3, 3, 0}}));  // latest: 31 31 31 32
     set.setLogWeights(Eigen::Array4d{-1.0, -2.0, -3.0, -4.0});
     return set;
@@ -480,7 +480,7 @@ namespace
 {
 
 // A particle filter's run over runForward()'s fixes: the history of the particles before each
-// prediction, smoothed by the latest particles, and how many times the effective sample size fell
+// propagation, smoothed by the latest particles, and how many times the effective sample size fell
 // below half and they were resampled.
 struct ParticleRun
 {
@@ -504,7 +504,7 @@ runParticles(unsigned seed, Eigen::Index count)
     for (int k = 1; k <= stepCount; ++k)
     {
         run.history.push(filter.state());
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
         static_cast<void>(filter.update(makeFix(fixAt(k))));
         run.resampled += resampling(filter.state()).value() ? 1 : 0;
     }
@@ -611,7 +611,7 @@ backwardSimulated(unsigned seed, Eigen::Index count, Eigen::Index draws)
     for (int k = 1; k <= stepCount; ++k)
     {
         history.push(filter.state());
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
         static_cast<void>(filter.update(makeFix(fixAt(k))));
         static_cast<void>(resampling(filter.state()));
     }
@@ -797,18 +797,18 @@ makeImm()
 }
 
 // Runs the IMM over fixes at steps 0 to stepCount through one kept joint, recording each
-// prediction in history.
+// propagation in history.
 template <typename Filter, typename History>
 void
 runImm(Filter & filter, History & history)
 {
     EXPECT_TRUE(filter.update(makeFix(fixAt(0))));
-    auto joint = filter.predictJoint(timeStep);
+    auto joint = filter.propagateJoint(timeStep);
     history.push(joint);
     EXPECT_TRUE(filter.update(makeFix(fixAt(1))));
     for (int k = 2; k <= stepCount; ++k)
     {
-        filter.predictJoint(timeStep, joint);
+        filter.propagateJoint(timeStep, joint);
         history.push(joint);
         EXPECT_TRUE(filter.update(makeFix(fixAt(k))));
     }
@@ -890,31 +890,31 @@ TEST(Smoothing, ImmSmootherKeepsAModeNeverEntered)
     }
 
     // Under a chain that leaves the mode only toward the other, nothing reaches it either, so a
-    // prediction mixes it from its own Gaussian alone and leaves its probability at zero.
+    // propagation mixes it from its own Gaussian alone and leaves its probability at zero.
     auto leaving = ImmFilter{
         ContinuousTimeMarkovChain<Maneuver>::create(Eigen::Matrix2d{{0.0, 0.0}, {0.5, 0.0}}).value(),
         makeMotion(),
         HybridParams{CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{1.0, 0.0}), makeInitial()}
     };
-    leaving.predict(timeStep);
+    leaving.propagate(timeStep);
     EXPECT_EQ(leaving.state().modes().toDensity().value().probability(1), 0.0);
     EXPECT_TRUE(
         leaving.state().conditional(1).mean().isApprox(makeInitial().mean() + Vector4{1.0, 0.5, 0.0, 0.0}, 1e-12)
     );
 }
 
-// predictJoint() records the mode probabilities before the step and the chain over it and, for each mode, its
+// propagateJoint() records the mode probabilities before the step and the chain over it and, for each mode, its
 // filtered Gaussian moved through its own model, F m and F P F^T + Q_j with cross P F^T, not the
-// IMM's prediction from the mixed Gaussian; and it moves the state exactly as predict() does.
-TEST(Smoothing, ImmPredictJointRecordsModeMatchedPredictions)
+// IMM's propagation from the mixed Gaussian; and it moves the state exactly as propagate() does.
+TEST(Smoothing, ImmPropagateJointRecordsModeMatchedPropagations)
 {
     auto recording = makeImm();
     auto plain = makeImm();
     EXPECT_TRUE(recording.update(makeFix(fixAt(0))));
     EXPECT_TRUE(plain.update(makeFix(fixAt(0))));
     auto const before = recording.state();
-    auto const joint = recording.predictJoint(timeStep);
-    plain.predict(timeStep);
+    auto const joint = recording.propagateJoint(timeStep);
+    plain.propagate(timeStep);
 
     EXPECT_EQ(joint.modes.logWeights().matrix(), before.modes().logWeights().matrix());
     EXPECT_EQ(joint.transitions, chain.transition(timeStep).matrix());
@@ -926,9 +926,9 @@ TEST(Smoothing, ImmPredictJointRecordsModeMatchedPredictions)
         auto const & filtered = before.conditional(j);
         Matrix4 const q = Emrys::FixedStepModel{makeModel(j == 0 ? quiet : agile), State{}, timeStep}.noise();
         EXPECT_EQ(modeJoint.filtered.mean(), filtered.mean());
-        EXPECT_TRUE(modeJoint.predicted.mean().isApprox(f * filtered.mean(), 1e-14));
+        EXPECT_TRUE(modeJoint.propagated.mean().isApprox(f * filtered.mean(), 1e-14));
         EXPECT_TRUE(
-            modeJoint.predicted.covarianceLower().isApprox(f * filtered.covarianceLower() * f.transpose() + q, 1e-14)
+            modeJoint.propagated.covarianceLower().isApprox(f * filtered.covarianceLower() * f.transpose() + q, 1e-14)
         );
         EXPECT_TRUE(modeJoint.cross.isApprox(filtered.covarianceLower() * f.transpose(), 1e-14));
         EXPECT_EQ(recording.state().conditional(j).mean(), plain.state().conditional(j).mean());
@@ -948,10 +948,10 @@ TEST(Smoothing, ImmPredictJointRecordsModeMatchedPredictions)
         ),
         before
     };
-    auto const fixedJoint = fixed.predictJoint();
+    auto const fixedJoint = fixed.propagateJoint();
     for (std::size_t j = 0; j < 2; ++j)
     {
-        EXPECT_TRUE(fixedJoint.joints[j].predicted.mean().isApprox(joint.joints[j].predicted.mean(), 1e-14));
+        EXPECT_TRUE(fixedJoint.joints[j].propagated.mean().isApprox(joint.joints[j].propagated.mean(), 1e-14));
         EXPECT_TRUE(fixedJoint.joints[j].cross.isApprox(joint.joints[j].cross, 1e-14));
     }
 }
@@ -1024,11 +1024,11 @@ TEST(Smoothing, ImmSmootherMatchesTheBackwardEquationsByHand)
                 p0 += mixing(i) * (next[std::size_t(i)].cov + d * d.transpose());
             }
             auto const & filtered = joint.joints[std::size_t(j)].filtered;
-            Vector4 const predictedMean = f * filtered.mean();
-            Matrix4 const predictedCov = f * filtered.covarianceLower() * f.transpose() + q[std::size_t(j)];
-            Matrix4 const gain = filtered.covarianceLower() * f.transpose() * predictedCov.inverse();
-            smoothed[std::size_t(j)].mean = filtered.mean() + gain * (m0 - predictedMean);
-            smoothed[std::size_t(j)].cov = filtered.covarianceLower() + gain * (p0 - predictedCov) * gain.transpose();
+            Vector4 const propagatedMean = f * filtered.mean();
+            Matrix4 const propagatedCov = f * filtered.covarianceLower() * f.transpose() + q[std::size_t(j)];
+            Matrix4 const gain = filtered.covarianceLower() * f.transpose() * propagatedCov.inverse();
+            smoothed[std::size_t(j)].mean = filtered.mean() + gain * (m0 - propagatedMean);
+            smoothed[std::size_t(j)].cov = filtered.covarianceLower() + gain * (p0 - propagatedCov) * gain.transpose();
         }
         probabilities.setZero();
         for (int i = 0; i < 2; ++i)
@@ -1098,11 +1098,11 @@ struct ThreeManeuvers : Named<Cruise, Maneuvering, Turning>
 }  // namespace
 
 // Under a chain that never stays in a mode, b_ij is zero for j = i, and mode j's Gaussian moved
-// through every other mode's model is degenerate here, so no mode's prediction gives a smoothed
+// through every other mode's model is degenerate here, so no mode's propagation gives a smoothed
 // mean a density: the mode probabilities are left at sum_i mu_{t+1|N}^i b_ij, unweighted. The
-// same step with its predictions intact comes out elsewhere. No continuous-time chain leaves every
+// same step with its propagations intact comes out elsewhere. No continuous-time chain leaves every
 // mode surely over a step, so the models are fixed-step and the chain moves the mode once a step.
-TEST(Smoothing, ImmSmootherLeavesTheBackwardTransitionWhereNoPredictionHasADensity)
+TEST(Smoothing, ImmSmootherLeavesTheBackwardTransitionWhereNoPropagationHasADensity)
 {
     Eigen::Matrix3d const p{{0.0, 0.5, 0.5}, {0.6, 0.0, 0.4}, {0.3, 0.7, 0.0}};
     auto filter = ImmFilter{
@@ -1119,13 +1119,13 @@ TEST(Smoothing, ImmSmootherLeavesTheBackwardTransitionWhereNoPredictionHasADensi
     };
     // A step before the one recorded, so the modes' Gaussians differ and the densities matter.
     EXPECT_TRUE(filter.update(makeFix(fixAt(0))));
-    filter.predict();
+    filter.propagate();
     EXPECT_TRUE(filter.update(makeFix(fixAt(1))));
-    auto const joint = filter.predictJoint();
+    auto const joint = filter.propagateJoint();
     auto degenerate = joint;
-    for (auto & prediction : degenerate.throughOtherModels)
+    for (auto & propagation : degenerate.throughOtherModels)
     {
-        prediction.setCovariance(Matrix4::Zero());
+        propagation.setCovariance(Matrix4::Zero());
     }
     auto history = HybridGaussianHistory<State, ThreeManeuvers>{};
     auto intact = HybridGaussianHistory<State, ThreeManeuvers>{};
@@ -1212,7 +1212,7 @@ TEST(Smoothing, ImmSmootherModeProbabilitiesTrackEnumeration)
         }
     }
 
-    // The history's step k holds the smoothed state at time k, before the step's prediction; the
+    // The history's step k holds the smoothed state at time k, before the step's propagation; the
     // filter's state is the last.
     auto smoothed = std::vector<double>{};
     for (auto const & step : history)
@@ -1258,12 +1258,12 @@ TEST(Smoothing, ImmSmootherPlacesAManeuverWhereTheFilterLags)
     auto history = HybridGaussianHistory<State, Maneuver>{};
     auto filteredManeuver = std::vector<double>{};
     EXPECT_TRUE(filter.update(fix(0)));
-    auto joint = filter.predictJoint(timeStep);
+    auto joint = filter.propagateJoint(timeStep);
     for (int k = 1; k <= steps; ++k)
     {
         if (k > 1)
         {
-            filter.predictJoint(timeStep, joint);
+            filter.propagateJoint(timeStep, joint);
         }
         history.push(joint);
         EXPECT_TRUE(filter.update(fix(k)));
@@ -1272,7 +1272,7 @@ TEST(Smoothing, ImmSmootherPlacesAManeuverWhereTheFilterLags)
     history.smooth(filter.state());
 
     // filteredManeuver[k - 1] and the history's step k are both at time k, the step's state
-    // before its prediction being at time k - 1.
+    // before its propagation being at time k - 1.
     auto smoothedManeuver = std::vector<double>{};
     for (auto const & step : history)
     {
@@ -1355,7 +1355,7 @@ Eigen::Matrix<double, 3, 2> const hiddenEmissions{{0.9, 0.1}, {0.4, 0.6}, {0.15,
 Eigen::Vector3d const hiddenInitial{0.5, 0.3, 0.2};
 
 // The observations at each of five steps: one at most steps, two at step 2, and none at step 3, so
-// that the history records predictions with any number of updates between them.
+// that the history records propagations with any number of updates between them.
 std::array<std::vector<Eigen::Index>, 5> const hiddenObservations{{{0}, {1}, {1, 0}, {}, {1}}};
 
 // The joint probability of the values x and the observations, the product of the initial
@@ -1415,7 +1415,7 @@ TEST(Smoothing, HiddenMarkovSmootherMatchesEnumeration)
     {
         if (k > 0)
         {
-            history.push(filter.predictJoint());
+            history.push(filter.propagateJoint());
         }
         for (Eigen::Index const z : hiddenObservations[k])
         {
@@ -1484,7 +1484,7 @@ TEST(Smoothing, HiddenMarkovSmootherWithIdentityEmissionsIsCertain)
     {
         if (k > 0)
         {
-            history.push(filter.predictJoint());
+            history.push(filter.propagateJoint());
         }
         ASSERT_TRUE(filter.update(identity.observe(truth[k])));
     }
@@ -1519,7 +1519,7 @@ TEST(Smoothing, AValueNeverEnteredIsNeverOnThePath)
     {
         if (k > 0)
         {
-            history.push(filter.predictJoint());
+            history.push(filter.propagateJoint());
         }
         ASSERT_TRUE(filter.update(table.observe(observations[k])));
     }
@@ -1554,7 +1554,7 @@ TEST(Smoothing, HiddenMarkovFixedLagMatchesFixedIntervalOverTheWindow)
     {
         if (k > 0)
         {
-            auto joint = filter.predictJoint();
+            auto joint = filter.propagateJoint();
             full.push(joint);
             window.push(std::move(joint));
         }
@@ -1577,7 +1577,7 @@ namespace
 
 // The backward step over one joint written by hand, with a value that the filtered distribution
 // gives e^far, for a far below the logarithm of the scalar's smallest normal number. The filter's
-// own prediction can't make such a joint: it exponentiates its weights about the largest, which
+// own propagation can't make such a joint: it exponentiates its weights about the largest, which
 // gives that value none.
 template <typename Scalar>
 void
@@ -1586,14 +1586,14 @@ expectTheBackwardStepKeepsAnImprobableValue(Scalar far, Scalar tolerance)
     using Pair = Finite<2>;
     using Array2 = Eigen::Array<Scalar, 2, 1>;
     using Matrix2 = Eigen::Matrix<Scalar, 2, 2>;
-    using Joint = Emrys::CategoricalPredictedJoint<Pair, Scalar>;
+    using Joint = Emrys::CategoricalPropagatedJoint<Pair, Scalar>;
     auto const categorical = [](Scalar first, Scalar second) {
         return CategoricalParams<Pair, Scalar>{Pair{}, Array2{first, second}};
     };
     Scalar const logHalf = std::log(Scalar(0.5));
 
     // Value 0 at the start has e^far and moves to either value; value 1 moves to value 0 alone. The
-    // prediction K^T f is 1 and 0.5 e^far, and the smoothed distribution at the end is 0.5 and 0.5,
+    // propagation K^T f is 1 and 0.5 e^far, and the smoothed distribution at the end is 0.5 and 0.5,
     // so value 1 at the end, which only value 0 reaches, is as likely as value 0. With every term
     // in logs, xi_01 = f_0 K_01 s_1 / p_1 = 0.5, xi_10 = f_1 K_10 s_0 / p_0 = 0.5, xi_00 =
     // 0.25 e^far, and xi_11 = 0: the smoothed distribution at the start is 0.5 and 0.5. Dividing
@@ -1611,7 +1611,7 @@ expectTheBackwardStepKeepsAnImprobableValue(Scalar far, Scalar tolerance)
     EXPECT_TRUE(posterior.isApprox(Matrix2{{Scalar(0), Scalar(0.5)}, {Scalar(0.5), Scalar(0)}}, tolerance));
 
     // A value improbable at both ends of the step: value 1 has e^far at the start and stays with
-    // probability 0.7, the prediction gives it 0.7 e^far, and an update leaves it 0.7 e^(far - 5).
+    // probability 0.7, the propagation gives it 0.7 e^far, and an update leaves it 0.7 e^(far - 5).
     // Its smoothed probability at the start is f_1 (K_10 s_0 / p_0 + K_11 s_1 / p_1) =
     // e^far (0.3 + 0.7 e^-5), which no probability in the scalar holds and its logarithm does.
     Scalar const logStay = std::log(Scalar(0.7));
@@ -1652,7 +1652,7 @@ TEST(Smoothing, HiddenMarkovBackwardStepKeepsAValueImprobableBeyondTheScalarsRan
 TEST(Smoothing, MostProbableSequenceBreaksTiesToTheLowestValue)
 {
     using Pair = Finite<2>;
-    using Joint = Emrys::CategoricalPredictedJoint<Pair, double>;
+    using Joint = Emrys::CategoricalPropagatedJoint<Pair, double>;
     auto const categorical = [](double first, double second) {
         return CategoricalParams<Pair>::fromWeights(Pair{}, Eigen::Array2d{first, second});
     };
@@ -1681,7 +1681,7 @@ namespace
 {
 
 // A linear-Gaussian record x' = F x + w, z = x + v run in plain Eigen, recording what a history
-// records at each prediction.
+// records at each propagation.
 template <typename Scalar>
 struct PlainChain
 {
@@ -1690,14 +1690,14 @@ struct PlainChain
 
     std::vector<Vector> filteredMean;
     std::vector<Matrix> filteredCov;
-    std::vector<Vector> predictedMean;
-    std::vector<Matrix> predictedCov;
+    std::vector<Vector> propagatedMean;
+    std::vector<Matrix> propagatedCov;
     std::vector<Matrix> cross;
     Vector latestMean;
     Matrix latestCov;
 };
 
-// Runs the record over \a steps predictions, with a fix of every coordinate before each.
+// Runs the record over \a steps propagations, with a fix of every coordinate before each.
 template <typename Scalar>
 PlainChain<Scalar>
 runPlainChain(
@@ -1732,8 +1732,8 @@ runPlainChain(
         record.cross.push_back(P * F.transpose());
         m = (F * m).eval();
         P = (F * P * F.transpose() + Q).eval();
-        record.predictedMean.push_back(m);
-        record.predictedCov.push_back(P);
+        record.propagatedMean.push_back(m);
+        record.propagatedCov.push_back(P);
         update(k);
     }
     record.latestMean = m;
@@ -1751,7 +1751,7 @@ expectNear(A const & actual, B const & expected, Scalar tolerance)
 }
 
 // A GaussianHistory over Space and Scalar, over the record given by the matrices, against the
-// Rauch-Tung-Striebel recursion in plain Eigen with a pseudo-inverse of each predicted covariance:
+// Rauch-Tung-Striebel recursion in plain Eigen with a pseudo-inverse of each propagated covariance:
 // every step of the fixed-interval pass, the window of a fixed lag of three, and the one step of a
 // lag of one, which holds the newest step and smooths to the fixed-interval pass's last. Before
 // smooth() a step's smoothed Gaussian is the filtered one, also in a node that a full window
@@ -1768,7 +1768,7 @@ expectGaussianHistoryMatchesPlainSmoother(
 )
 {
     using Params = GaussianParams<Space, Scalar>;
-    using Joint = PredictedJoint<Space, Scalar>;
+    using Joint = PropagatedJoint<Space, Scalar>;
     using Vector = typename PlainChain<Scalar>::Vector;
     using Matrix = typename PlainChain<Scalar>::Matrix;
     constexpr int steps = 6;
@@ -1777,7 +1777,7 @@ expectGaussianHistoryMatchesPlainSmoother(
         auto const i = std::size_t(k);
         return Joint{
             Params{Space{}, record.filteredMean[i], record.filteredCov[i]},
-            Params{Space{}, record.predictedMean[i], record.predictedCov[i]},
+            Params{Space{}, record.propagatedMean[i], record.propagatedCov[i]},
             typename Joint::MatrixType{record.cross[i]}
         };
     };
@@ -1789,9 +1789,9 @@ expectGaussianHistoryMatchesPlainSmoother(
     for (int k = steps - 1; k >= 0; --k)
     {
         auto const i = std::size_t(k);
-        Matrix const gain = record.cross[i] * record.predictedCov[i].completeOrthogonalDecomposition().pseudoInverse();
-        mean[i] = record.filteredMean[i] + gain * (nextMean - record.predictedMean[i]);
-        cov[i] = record.filteredCov[i] + gain * (nextCov - record.predictedCov[i]) * gain.transpose();
+        Matrix const gain = record.cross[i] * record.propagatedCov[i].completeOrthogonalDecomposition().pseudoInverse();
+        mean[i] = record.filteredMean[i] + gain * (nextMean - record.propagatedMean[i]);
+        cov[i] = record.filteredCov[i] + gain * (nextCov - record.propagatedCov[i]) * gain.transpose();
         nextMean = mean[i];
         nextCov = cov[i];
     }
@@ -1896,11 +1896,11 @@ TYPED_TEST(GaussianHistoryAxes, MatchPlainEigenSmoothing)
     );
 }
 
-// A prediction whose covariance is singular: the second coordinate has no prior variance and no process
-// noise, so the predicted covariance is diag(p, 0). The history's gain, from an LDLT that leaves the zero
+// A propagation whose covariance is singular: the second coordinate has no prior variance and no process
+// noise, so the propagated covariance is diag(p, 0). The history's gain, from an LDLT that leaves the zero
 // pivot out, is the pseudo-inverse's answer here, and the smoothed Gaussians are finite and match the
 // plain recursion with the pseudo-inverse; the second coordinate keeps its prior mean and no variance.
-TEST(Smoothing, GaussianSmootherToleratesASemidefinitePrediction)
+TEST(Smoothing, GaussianSmootherToleratesASemidefinitePropagation)
 {
     using Matrix = PlainChain<double>::Matrix;
     Matrix F = Matrix::Identity(2, 2);
@@ -1928,7 +1928,7 @@ TEST(Smoothing, HiddenMarkovWindowOfOneStepHoldsTheNewestStep)
     {
         if (k > 0)
         {
-            auto joint = filter.predictJoint();
+            auto joint = filter.propagateJoint();
             full.push(joint);
             single.push(std::move(joint));
             // Before smooth(), the newest step's smoothed distribution is its filtered one, in a node
@@ -1956,18 +1956,18 @@ TEST(Smoothing, HiddenMarkovWindowOfOneStepHoldsTheNewestStep)
 // transitionPosterior() of a step in which one value has no probability before or after it: the value's
 // row and column are zero, the rest sums to one, and the row sums are smoothStep() and the column sums
 // the smoothed distribution at the end. Its smoothed probability there is zero, which the ratios take as
-// zero without reading the prediction's.
+// zero without reading the propagation's.
 TEST(Smoothing, HiddenMarkovTransitionPosteriorOfAValueWithoutProbability)
 {
     using Triple = Finite<3>;
-    using Joint = Emrys::CategoricalPredictedJoint<Triple, double>;
+    using Joint = Emrys::CategoricalPropagatedJoint<Triple, double>;
     auto const categorical = [](Eigen::Array3d const & weights) {
         return CategoricalParams<Triple>::fromWeights(Triple{}, weights);
     };
     auto const transitions = Eigen::Matrix3d{{0.5, 0.5, 0.0}, {0.25, 0.75, 0.0}, {0.3, 0.3, 0.4}};
     auto const filtered = Eigen::Array3d{0.5, 0.5, 0.0};
-    Eigen::Array3d const predicted = (transitions.transpose() * filtered.matrix()).array();
-    auto const joint = Joint{categorical(filtered), categorical(predicted), transitions};
+    Eigen::Array3d const propagated = (transitions.transpose() * filtered.matrix()).array();
+    auto const joint = Joint{categorical(filtered), categorical(propagated), transitions};
     auto const next = categorical(Eigen::Array3d{0.2, 0.8, 0.0});
 
     auto const posterior = Emrys::transitionPosterior(joint, next);
@@ -2008,7 +2008,7 @@ TEST(Smoothing, ModulatedPoissonTransitionPosteriorsKeepTheirSums)
     auto history = CategoricalHistory<Regime>{};
     for (std::size_t k = 0; k < gaps.size(); ++k)
     {
-        auto joint = filter.predictJoint(gaps[k], ArrivalInterval<Regime>{rates, k + 1 < gaps.size()});
+        auto joint = filter.propagateJoint(gaps[k], ArrivalInterval<Regime>{rates, k + 1 < gaps.size()});
         ASSERT_TRUE(joint);
         EXPECT_GT(std::abs(joint->transitions.row(0).sum() - 1.0), 0.01);
         history.push(std::move(*joint));
@@ -2051,8 +2051,8 @@ struct ListedAncestors
 
 // Particles that were not resampled since the newest record trace by the identity: the lineage starts as
 // each latest particle's own index. Here the set is resampled once, before the second record, and
-// predicted again after it with no resample before smooth(); the newest step is the latest particles'
-// own states one prediction back, and the first is traced through the second's parents. With no
+// propagated again after it with no resample before smooth(); the newest step is the latest particles'
+// own states one propagation back, and the first is traced through the second's parents. With no
 // resample at all, every step is the latest particles' own history. Before smooth() each step's smoothed
 // set is its recorded one, also in the node a window of one step refills after a smooth().
 TEST(Smoothing, ParticleHistoryTracesParticlesThatWereNotResampled)
@@ -2067,15 +2067,15 @@ TEST(Smoothing, ParticleHistoryTracesParticlesThatWereNotResampled)
         EXPECT_EQ(single.back().smoothed.states(), set.states());
         EXPECT_TRUE((single.back().smoothed.logWeights() == set.logWeights()).all());
     };
-    auto const predict = [&] {
+    auto const propagate = [&] {
         set.setStates((set.states().array() + 10.0).matrix());
     };
     record();  // step 0: 0 1 2 3
-    predict();
+    propagate();
     EXPECT_TRUE(set.resample(rng, FixedAncestors{{2, 2, 0, 1}}));
     record();  // step 1: 12 12 10 11
     single.smooth(set);
-    predict();
+    propagate();
     set.setLogWeights(Eigen::Array4d{-1.0, -2.0, -3.0, -4.0});
     history.smooth(set);
     single.smooth(set);
@@ -2123,14 +2123,14 @@ TEST(Smoothing, ParticleHistoryTracesThroughResamplesToAnotherCount)
     auto rng = std::mt19937_64{1};
     auto set = ParticleSet<Line>{Line{}, Row4{0, 1, 2, 3}};
     auto history = ParticleHistory<Line>{};
-    auto const predict = [&] {
+    auto const propagate = [&] {
         set.setStates((set.states().array() + 10.0).matrix());
     };
     history.push(set);  // step 0: 0 1 2 3
-    predict();
+    propagate();
     EXPECT_TRUE(set.resample(rng, 6, ListedAncestors{{0, 0, 1, 2, 3, 3}}));
     history.push(set);  // step 1: 10 10 11 12 13 13
-    predict();
+    propagate();
     EXPECT_TRUE(set.resample(rng, 2, ListedAncestors{{5, 1}}));  // latest: 23 20
     set.setLogWeights(Eigen::Array2d{-1.0, -2.0});
     history.smooth(set);
@@ -2211,7 +2211,7 @@ TEST(Smoothing, HybridWindowOfOneStepAndDefaultAllocatedCopies)
     EXPECT_TRUE(filter.update(makeFix(fixAt(0))));
     for (int k = 1; k <= stepCount; ++k)
     {
-        auto const joint = filter.predictJoint(timeStep);
+        auto const joint = filter.propagateJoint(timeStep);
         all.push(joint);
         single.push(joint);
         ASSERT_EQ(single.size(), 1);
@@ -2388,7 +2388,7 @@ struct ThreeModes
         EXPECT_TRUE(filter.update(fix(0)));
         for (int k = 1; k <= stepCount; ++k)
         {
-            history.push(filter.predictJoint(Scalar(timeStep)));
+            history.push(filter.propagateJoint(Scalar(timeStep)));
             EXPECT_TRUE(filter.update(fix(k)));
         }
         return {std::move(history), filter.state()};
@@ -2517,11 +2517,11 @@ TEST(Smoothing, ImmSmootherOverThreeModesMatchesTheBackwardEquationsByHand)
                 p0 += mixing(i) * (next[std::size_t(i)].cov + d * d.transpose());
             }
             auto const & filtered = joint.joints[std::size_t(j)].filtered;
-            Vector4 const predictedMean = f * filtered.mean();
-            Matrix4 const predictedCov = f * filtered.covarianceLower() * f.transpose() + q[std::size_t(j)];
-            Matrix4 const gain = filtered.covarianceLower() * f.transpose() * predictedCov.inverse();
-            smoothed[std::size_t(j)].mean = filtered.mean() + gain * (m0 - predictedMean);
-            smoothed[std::size_t(j)].cov = filtered.covarianceLower() + gain * (p0 - predictedCov) * gain.transpose();
+            Vector4 const propagatedMean = f * filtered.mean();
+            Matrix4 const propagatedCov = f * filtered.covarianceLower() * f.transpose() + q[std::size_t(j)];
+            Matrix4 const gain = filtered.covarianceLower() * f.transpose() * propagatedCov.inverse();
+            smoothed[std::size_t(j)].mean = filtered.mean() + gain * (m0 - propagatedMean);
+            smoothed[std::size_t(j)].cov = filtered.covarianceLower() + gain * (p0 - propagatedCov) * gain.transpose();
         }
         auto probabilities = Eigen::Vector3d{Eigen::Vector3d::Zero()};
         for (int i = 0; i < 3; ++i)
@@ -2666,7 +2666,7 @@ TYPED_TEST(CategoricalHistoryAxes, MatchPlainEigenSmoothing)
     {
         if (k > 0)
         {
-            history.push(filter.predictJoint());
+            history.push(filter.propagateJoint());
         }
         ASSERT_TRUE(filter.update(table.observe(observations[k])));
     }
@@ -2859,7 +2859,7 @@ TYPED_TEST(ParticleHistoryAxes, TraceTheirGenealogy)
 }
 
 // The Markov-modulated Poisson process smoothed over a record of arrivals: the joints from
-// predictJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
+// propagateJoint(dt, interval) carry the step e^{(Q - Λ)τ} Λ divided by its total, so the smoother
 // and Viterbi over them match enumeration of the chain's value at each of the ten epochs (the
 // start, eight arrivals, and the end of the record), whose joint probability is
 // π(x_0) Π_k M_k(x_k, x_{k+1}) with M_k the unnormalized step, evaluated with plain Eigen.
@@ -2885,7 +2885,7 @@ TEST(Smoothing, ModulatedPoissonSmootherMatchesEnumeration)
     for (std::size_t k = 0; k < gaps.size(); ++k)
     {
         bool const arrival = k + 1 < gaps.size();
-        auto joint = filter.predictJoint(gaps[k], ArrivalInterval<Regime>{rates, arrival});
+        auto joint = filter.propagateJoint(gaps[k], ArrivalInterval<Regime>{rates, arrival});
         ASSERT_TRUE(joint);
         history.push(std::move(*joint));
         steps[k] = (Eigen::Matrix2d{generator - Eigen::Matrix2d{rates.matrix().asDiagonal()}} * gaps[k]).exp();

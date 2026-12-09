@@ -6,7 +6,7 @@
  * byMode() of them per value of a mode axis, nested where a model depends on several axes, and over a fixed step when
  * every model is a FixedStepModel [fixed-step-models]. The interacting multiple model filter's process model, which a
  * filter over a Hybrid builds from its first two arguments, the chain and the motion. withMethod() gives one mode's
- * model a prediction method of its own, ModelWithMethod. A measurement per value of a mode axis is a ByMode of
+ * model a propagation method of its own, ModelWithMethod. A measurement per value of a mode axis is a ByMode of
  * measurements, which observe() also makes of a ByMode of models. Read Reduction.h next.
  */
 
@@ -33,18 +33,18 @@ namespace Emrys
 {
 
 /** \ingroup Models
- * \brief A process model and the prediction method that one mode of a SwitchingModel predicts it
+ * \brief A process model and the propagation method that one mode of a SwitchingModel propagates it
  * by, in place of the filter's [switching-models].
  *
- * A switching model's modes predict by the filter's method unless a mode's model carries its own,
+ * A switching model's modes propagate by the filter's method unless a mode's model carries its own,
  * as a FixedStepModel always does and a model given to withMethod() does: in
  * <tt>byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(withMethod(turn, methods::unscented())))</tt> the cruise mode
- * predicts by the filter's method, Linearized by default, and the turn mode by Unscented. It is a
+ * propagates by the filter's method, Linearized by default, and the turn mode by Unscented. It is a
  * switching model's argument only: SwitchingModel::model() returns the model it holds, and no other
  * filter takes it.
  *
  * \tparam Model_   the process model, which is not fixed-step
- * \tparam Method_  the prediction method (see TransformMethod), not an Iterated one
+ * \tparam Method_  the propagation method (see TransformMethod), not an Iterated one
  *
  * \sa withMethod(), SwitchingModel
  */
@@ -55,14 +55,14 @@ class ModelWithMethod
         !isFixedStep<Model_> && !isUnboundStep<Model_>,
         "a fixed-step model carries its own method; give the method to fixedStep() in place of withMethod()"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
 public:
 
     using ModelType = Model_;    ///< the process model
-    using MethodType = Method_;  ///< the prediction method
+    using MethodType = Method_;  ///< the propagation method
 
-    /** \a model, predicted by \a method. */
+    /** \a model, propagated by \a method. */
     ModelWithMethod(Model_ model, Method_ method)
         : m_model{std::move(model)}
         , m_method{std::move(method)}
@@ -82,7 +82,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -92,7 +92,7 @@ public:
 private:
 
     Model_ m_model;                                   ///< the process model
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
 };
 
 namespace internal
@@ -143,7 +143,7 @@ modeModel(Entry & entry)
     }
 }
 
-/** \returns the method that the switching model's entry \a entry predicts by: its own, if it is
+/** \returns the method that the switching model's entry \a entry propagates by: its own, if it is
  * a ModelWithMethod or a FixedStepModel, and \a fallback, the filter's, otherwise
  */
 template <typename Entry, typename Fallback>
@@ -163,7 +163,7 @@ modeMethod(Entry const & entry, Fallback const & fallback)
 }  // namespace internal
 
 /** \ingroup Models
- * \returns \a model, which a mode of a SwitchingModel predicts by \a method in place of the
+ * \returns \a model, which a mode of a SwitchingModel propagates by \a method in place of the
  * filter's method: <tt>byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(withMethod(turn, methods::unscented())))</tt>
  * [switching-models]. A fixed-step model takes its method from fixedStep() instead.
  */
@@ -378,19 +378,19 @@ convertMotion(Motion const & motion)
  * The chain moves the mode over the same step as the models, so its kind follows theirs
  * [switching-models]:
  *  - with models stepped by a time step, the chain is a ContinuousTimeMarkovChain, and each
- *    prediction over \f$ \Delta t \f$ moves the mode by \f$ \Pi = e^{Q \Delta t} \f$
+ *    propagation over \f$ \Delta t \f$ moves the mode by \f$ \Pi = e^{Q \Delta t} \f$
  *    (see transition()). A MarkovChain there is a compile-time error, since it would move the mode
  *    one step whatever the time step;
- *  - with fixed-step models, the chain is a MarkovChain, which moves the mode once per prediction.
+ *  - with fixed-step models, the chain is a MarkovChain, which moves the mode once per propagation.
  *    A ContinuousTimeMarkovChain given there is taken over the models' step, once.
  *
- * Each mode predicts by the filter's method, unless its model carries a method of its own: a model
+ * Each mode propagates by the filter's method, unless its model carries a method of its own: a model
  * given to withMethod() does, so that a constant-velocity mode, affine and exact under Linearized,
  * need not run through the sigma points a coordinated-turn mode beside it takes.
  *
  * The models are all FixedStepModel over one step or none are. With fixed-step models the switching
- * model is fixed-step too (isFixedStep), its filter's predict() takes no time step and no method, and
- * each mode predicts by its own model's method, which may differ from mode to mode. Models made by
+ * model is fixed-step too (isFixedStep), its filter's propagate() takes no time step and no method, and
+ * each mode propagates by its own model's method, which may differ from mode to mode. Models made by
  * fixedStep(model, dt), not yet bound to a space, are bound to the state's space by the filter given
  * the switching model.
  *
@@ -516,7 +516,7 @@ public:
         return m_chain;
     }
 
-    /** \returns the chain over a prediction of \a dt, any TimeStep (see \ref Time):
+    /** \returns the chain over a propagation of \a dt, any TimeStep (see \ref Time):
      * \f$ \Pi = e^{Q \Delta t} \f$ of the continuous-time chain
      */
     [[nodiscard]] MarkovChain<ModeSpace_, Scalar_>
@@ -526,7 +526,7 @@ public:
         return m_chain.transition(dt);
     }
 
-    /** \returns the chain over one prediction of the fixed-step models: the chain itself */
+    /** \returns the chain over one propagation of the fixed-step models: the chain itself */
     [[nodiscard]] MarkovChain<ModeSpace_, Scalar_> const &
     transition() const
         requires FixedSteps
@@ -569,7 +569,7 @@ public:
     }
 
     /** \returns \a f applied to the process model that the mode with flat index \a mode follows
-     * and to the method it predicts by: its own, if it was given to withMethod() or is a
+     * and to the method it propagates by: its own, if it was given to withMethod() or is a
      * FixedStepModel, and \a fallback, the filter's, otherwise
      */
     template <typename Fallback, typename F>
@@ -667,7 +667,7 @@ inline constexpr bool isFixedStep<SwitchingModel<ModeSpace_, Scalar_, Motion_>>{
 namespace internal
 {
 
-/** The method a SwitchingModel's filter predicts the modes by that carry none of their own:
+/** The method a SwitchingModel's filter propagates the modes by that carry none of their own:
  * Linearized, or, with fixed-step models, which each carry their own, ModelsMethod, there being no
  * such mode.
  */
@@ -682,11 +682,11 @@ struct DefaultMethodOf<SwitchingModel<ModeSpace_, Scalar_, Motion_>>
 };
 
 /** \returns ModelsMethod, the method of a filter whose switching model's modes are fixed-step and
- * each predict by their own
+ * each propagate by their own
  */
 template <typename ModeSpace_, typename Scalar_, typename Motion_>
 [[nodiscard]] ModelsMethod
-predictionMethod(SwitchingModel<ModeSpace_, Scalar_, Motion_> const &, ModelsMethod method)
+propagationMethod(SwitchingModel<ModeSpace_, Scalar_, Motion_> const &, ModelsMethod method)
 {
     return method;
 }
@@ -701,12 +701,12 @@ struct BoundStepOf<SwitchingModel<ModeSpace_, Scalar_, Motion_>, Space, Scalar, 
     using type = SwitchingModel<ModeSpace_, Scalar_, typename BoundMotionOf<Motion_, Space, Scalar, Needs>::type>;
 };
 
-/** A filter predicts a SwitchingModel by any method, which serves the modes that carry none of their
+/** A filter propagates a SwitchingModel by any method, which serves the modes that carry none of their
  * own, unless the models are fixed-step: then every mode carries its own, and the filter's method is
  * ModelsMethod.
  */
 template <typename ModeSpace_, typename Scalar_, typename Motion_, typename Method>
-inline constexpr bool predictsBy<SwitchingModel<ModeSpace_, Scalar_, Motion_>, Method>{
+inline constexpr bool propagatesBy<SwitchingModel<ModeSpace_, Scalar_, Motion_>, Method>{
     !isFixedStep<SwitchingModel<ModeSpace_, Scalar_, Motion_>> || std::is_same_v<Method, ModelsMethod>
 };
 

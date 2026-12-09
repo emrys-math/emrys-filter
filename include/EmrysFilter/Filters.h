@@ -7,8 +7,8 @@
 
 /** \defgroup Filters Filters
  *
- * The fifth layer (decisions.md [layered-headers]): a filter owns its process model and a state, predicts with
- * `predict(dt, inputs...)`, and updates with `update(measurement)` [filters-and-recursions]. A filter is named by
+ * The fifth layer (decisions.md [layered-headers]): a filter owns its process model and a state, propagates with
+ * `propagate(dt, inputs...)`, and updates with `update(measurement)` [filters-and-recursions]. A filter is named by
  * the density of its state and holds the state's parameters, which each step changes in place
  * (\ref ParamsAndDensities "Parameters and densities"). KalmanFilter.h is the
  * shape the others follow, and over a form of the %Gaussian it is the filter that
@@ -44,9 +44,9 @@
  * noise is the mixture, collapsed after each update, since mixing through identical rows starts every mode from the
  * one collapsed %Gaussian (ImmFilter.NoiseByModeIsMemorylessWhereNoModeSpaceHasItsAxis).
  *
- * A filter owns a state distribution and a recursion: a process model and a prediction method,
+ * A filter owns a state distribution and a recursion: a process model and a propagation method,
  * with any scratch the steps need, acting on a state passed in (decisions.md [filters-and-recursions]). It moves the
- * state forward with predict() and conditions it on measurements with update(), which takes any
+ * state forward with propagate() and conditions it on measurements with update(), which takes any
  * measurement (see MeasurementModel): each measurement carries its own model, noise, and transform
  * method, so one filter can take a position fix by an affine update and a range-bearing
  * measurement by an unscented one. Different sensors are different measurement types; a stream
@@ -54,7 +54,7 @@
  *
  * \code
  * auto filter = KalmanFilter{ConstantVelocity<Position, Velocity>{0.1}, initial};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * auto const updated = filter.update(fix);     // GaussianParams noise: one branch
  * auto const robust = filter.update(robustFix);  // mixture noise, collapsed
  * auto const selected = filter.update(robustFix, reductions::select());  // mixture noise, the most probable kept

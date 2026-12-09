@@ -1,7 +1,7 @@
 // ProcessModel and Measurement (steps 1, 2; [templated-measurements], [method-per-measurement], [additive-noise],
-// [weighted-branches], [continuous-time-noise], [unused-blocks], and [prediction-inputs]): blocks compose the
+// [weighted-branches], [continuous-time-noise], [unused-blocks], and [propagation-inputs]): blocks compose the
 // transition and the noise and must partition the state, a constant-velocity block takes a density matrix, each
-// method's prediction and hand-driven predict/update match the closed form, a Zero block resets whatever the step, a
+// method's propagation and hand-driven propagate/update match the closed form, a Zero block resets whatever the step, a
 // partial measurement updates the full state, noise through the function matches additive noise where it adds,
 // range-bearing on a tagged subspace, mixture noise gives one branch per component and favors the outlier component for
 // an outlier, the point-wise log-likelihood, a square-root prior, and an Ornstein-Uhlenbeck block about a mean that is
@@ -265,7 +265,7 @@ TEST(ProcessModel, PartsComposeTheTransitionAndNoise)
 }
 
 // A fixed step caches the closed-form transition matrix when every part is affine and returns its
-// Jacobian, and a model with a part that gives none caches none, so its Linearized prediction
+// Jacobian, and a model with a part that gives none caches none, so its Linearized propagation
 // differentiates the model.
 TEST(ProcessModel, TransitionMatrixFromTheParts)
 {
@@ -275,10 +275,13 @@ TEST(ProcessModel, TransitionMatrixFromTheParts)
         blockwise(ConstantAcceleration<Position, Velocity, Acceleration>{jerkDensity}, untransitioned());
     static_assert(hasTransition<decltype(makeModel())> && !hasTransition<decltype(evaluated)>);
     auto const x = makeState();
-    auto const predicted = Emrys::predict(x, Emrys::fixedStep(evaluated, timeStep, methods::linearized()));
+    auto const propagated = Emrys::propagate(x, Emrys::fixedStep(evaluated, timeStep, methods::linearized()));
     Matrix7 const f = transitionMatrix();
-    EXPECT_LT((predicted.mean() - f * x.mean()).norm(), 1e-12);
-    EXPECT_LT((predicted.covarianceLower() - (f * x.covarianceLower() * f.transpose() + processNoise())).norm(), 1e-12);
+    EXPECT_LT((propagated.mean() - f * x.mean()).norm(), 1e-12);
+    EXPECT_LT(
+        (propagated.covarianceLower() - (f * x.covarianceLower() * f.transpose() + processNoise())).norm(),
+        1e-12
+    );
 }
 
 // partitions() is false when a block is missing; two parts writing one block is a compile error
@@ -289,7 +292,7 @@ TEST(ProcessModel, PartsMustPartitionTheState)
     EXPECT_FALSE(missingBias.partitions(State{}));
 }
 
-// A model over a fixed-size space is checked from its types, so that a prediction with a missing
+// A model over a fixed-size space is checked from its types, so that a propagation with a missing
 // block fails to compile in every build; a resizable space leaves the check to run time.
 TEST(ProcessModel, PartitionKnownFromTheTypes)
 {
@@ -365,7 +368,7 @@ TEST(ProcessModel, ConstantVelocityWithADensityMatrix)
 
 // A random walk takes a block whose differences have another size than its values
 // ([continuous-time-noise]): on a quaternion attitude it holds the four values and adds Q_c T to the three rotation
-// vector rows, so the linearized and unscented predictions keep the mean and add the noise.
+// vector rows, so the linearized and unscented propagations keep the mean and add the noise.
 TEST(ProcessModel, RandomWalkOnAnAttitude)
 {
     struct Attitude : Emrys::UnitQuaternion
@@ -388,35 +391,38 @@ TEST(ProcessModel, RandomWalkOnAnAttitude)
     Eigen::Matrix4d const cov =
         Eigen::Matrix4d{{0.04, 0.01, 0.0, 0.0}, {0.01, 0.05, 0.0, 0.0}, {0.0, 0.0, 0.03, 0.0}, {0.0, 0.0, 0.0, 0.1}};
     auto const x = GaussianParams<Oriented>{mean, cov};
-    auto const linearized = Emrys::predict(methods::linearized(), x, model, timeStep);
+    auto const linearized = Emrys::propagate(methods::linearized(), x, model, timeStep);
     EXPECT_EQ(linearized.mean(), mean);
     EXPECT_LT((linearized.covarianceLower() - (cov + expectedNoise)).norm(), 1e-15);
-    auto const unscented = Emrys::predict(methods::unscented(), x, model, timeStep);
+    auto const unscented = Emrys::propagate(methods::unscented(), x, model, timeStep);
     EXPECT_LT((unscented.mean() - mean).norm(), 1e-12);
     EXPECT_LT((unscented.covarianceLower() - (cov + expectedNoise)).norm(), 1e-12);
 }
 
-// predict(method, x, model, T) matches F x and F P F' + Q for every method, since the model is
+// propagate(method, x, model, T) matches F x and F P F' + Q for every method, since the model is
 // linear.
-TYPED_TEST(ModelMethodTest, PredictMatchesClosedForm)
+TYPED_TEST(ModelMethodTest, PropagateMatchesClosedForm)
 {
     auto const x = makeState();
-    auto const predicted = Emrys::predict(TypeParam{}, x, makeModel(), timeStep);
-    static_assert(std::is_same_v<decltype(predicted), GaussianParams<State> const>);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, makeModel(), timeStep);
+    static_assert(std::is_same_v<decltype(propagated), GaussianParams<State> const>);
     Matrix7 const f = transitionMatrix();
-    EXPECT_LT((predicted.mean() - f * x.mean()).norm(), 1e-12);
-    EXPECT_LT((predicted.covarianceLower() - (f * x.covarianceLower() * f.transpose() + processNoise())).norm(), 1e-12);
+    EXPECT_LT((propagated.mean() - f * x.mean()).norm(), 1e-12);
+    EXPECT_LT(
+        (propagated.covarianceLower() - (f * x.covarianceLower() * f.transpose() + processNoise())).norm(),
+        1e-12
+    );
 }
 
-// predict() then update() with a position-plus-bias fix match a hand Kalman step: posterior,
+// propagate() then update() with a position-plus-bias fix match a hand Kalman step: posterior,
 // log-likelihood, NIS, innovation size, and a single branch of weight one.
-TYPED_TEST(ModelMethodTest, HandDrivenPredictAndUpdateMatchClosedForm)
+TYPED_TEST(ModelMethodTest, HandDrivenPropagateAndUpdateMatchClosedForm)
 {
     // CA kinematics plus an OU bias, then a fix that reads only position and bias.
     auto const x = makeState();
-    auto const predicted = Emrys::predict(TypeParam{}, x, makeModel(), timeStep);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, makeModel(), timeStep);
     auto const z = Eigen::Vector2d{11.2, -3.7};
-    auto const updated = Emrys::update(predicted, makeFix(z, TypeParam{}));
+    auto const updated = Emrys::update(propagated, makeFix(z, TypeParam{}));
     ASSERT_TRUE(updated);
     static_assert(std::is_same_v<
                   std::remove_cvref_t<decltype(updated->branches)>,
@@ -434,17 +440,17 @@ TYPED_TEST(ModelMethodTest, HandDrivenPredictAndUpdateMatchClosedForm)
     EXPECT_EQ(branch.logLikelihood(), updated->logLikelihood());
 }
 
-// A square-root form is an uncertain input by its root ([gaussian-forms]): predict() and update() of a
+// A square-root form is an uncertain input by its root ([gaussian-forms]): propagate() and update() of a
 // SqrtGaussianParams prior match those of its covariance form for every method, and give the covariance form.
 TYPED_TEST(ModelMethodTest, ASquareRootPriorMatchesItsCovarianceForm)
 {
     auto const x = makeState();
     auto const sqrt = Emrys::toSqrt(x).value();
-    auto const predicted = Emrys::predict(TypeParam{}, sqrt, makeModel(), timeStep);
-    static_assert(std::is_same_v<decltype(predicted), GaussianParams<State> const>);
-    auto const expected = Emrys::predict(TypeParam{}, x, makeModel(), timeStep);
-    EXPECT_LT((predicted.mean() - expected.mean()).norm(), 1e-12);
-    EXPECT_LT((predicted.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
+    auto const propagated = Emrys::propagate(TypeParam{}, sqrt, makeModel(), timeStep);
+    static_assert(std::is_same_v<decltype(propagated), GaussianParams<State> const>);
+    auto const expected = Emrys::propagate(TypeParam{}, x, makeModel(), timeStep);
+    EXPECT_LT((propagated.mean() - expected.mean()).norm(), 1e-12);
+    EXPECT_LT((propagated.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
 
     auto const z = Eigen::Vector2d{11.2, -3.7};
     auto const updated = Emrys::update(sqrt, makeFix(z, TypeParam{}));
@@ -727,7 +733,7 @@ TEST(Measurement, MixtureNoiseGivesOneBranchPerComponent)
     }
 }
 
-// Branch weights sum to one; an observation near the prediction favors the inlier component and one
+// Branch weights sum to one; an observation near the predicted measurement favors the inlier component and one
 // far away the outlier component.
 TEST(Measurement, AnOutlierFavorsTheOutlierComponent)
 {
@@ -941,10 +947,10 @@ accelerometerDriven()
 
 }  // namespace
 
-// predict() forwards an uncertain input (an accelerometer reading) and a known one (gravity) to a
-// hand-written block [prediction-inputs], and the result matches the closed form with the input's covariance
+// propagate() forwards an uncertain input (an accelerometer reading) and a known one (gravity) to a
+// hand-written block [propagation-inputs], and the result matches the closed form with the input's covariance
 // mapped through G.
-// A Zero block beside a constant-velocity pair predicts mean zero and variance 0.25 on each of its
+// A Zero block beside a constant-velocity pair propagates mean zero and variance 0.25 on each of its
 // coordinates, uncorrelated with the rest, over every step, zero included, by each method: the
 // transition is zero on the block.
 TYPED_TEST(ModelMethodTest, ZeroResetsItsBlockWhateverTheStep)
@@ -967,15 +973,15 @@ TYPED_TEST(ModelMethodTest, ZeroResetsItsBlockWhateverTheStep)
         q.block<2, 2>(2, 2) = jerkDensity * dt * i2;
         q.block<2, 2>(4, 4) = resetVar * i2;
 
-        auto const predicted = Emrys::predict(TypeParam{}, x, model, dt);
+        auto const propagated = Emrys::propagate(TypeParam{}, x, model, dt);
 
-        Matrix7 const cov = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-        EXPECT_LT((predicted.mean() - f * x.mean()).norm(), 1e-12) << dt;
+        Matrix7 const cov = propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
+        EXPECT_LT((propagated.mean() - f * x.mean()).norm(), 1e-12) << dt;
         EXPECT_LT((cov - (f * makeCov() * f.transpose() + q)).norm(), 1e-12) << dt;
     }
 }
 
-TYPED_TEST(ModelMethodTest, PredictTakesUncertainAndKnownInputs)
+TYPED_TEST(ModelMethodTest, PropagateTakesUncertainAndKnownInputs)
 {
     using Inertial = Composite<Position, Velocity, Bias>;
     using Vector5 = Eigen::Matrix<double, 5, 1>;
@@ -990,8 +996,8 @@ TYPED_TEST(ModelMethodTest, PredictTakesUncertainAndKnownInputs)
         OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
 
-    auto const predicted =
-        Emrys::predict(TypeParam{}, x, model, timeStep, accelerometer, Emrys::sure<Gravity>(gravity));
+    auto const propagated =
+        Emrys::propagate(TypeParam{}, x, model, timeStep, accelerometer, Emrys::sure<Gravity>(gravity));
 
     Eigen::Matrix2d const i2 = Eigen::Matrix2d::Identity();
     double const phi = std::exp(-timeStep / tau);
@@ -1003,9 +1009,9 @@ TYPED_TEST(ModelMethodTest, PredictTakesUncertainAndKnownInputs)
     g.middleRows<2>(2) = timeStep * i2;
     Matrix5 q = Matrix5::Zero();
     q(4, 4) = biasVar * (1 - phi * phi);
-    EXPECT_LT((predicted.mean() - (f * x.mean() + g * (accelerometer.mean() + gravity))).norm(), 1e-12);
+    EXPECT_LT((propagated.mean() - (f * x.mean() + g * (accelerometer.mean() + gravity))).norm(), 1e-12);
     EXPECT_LT(
-        (predicted.covarianceLower()
+        (propagated.covarianceLower()
          - (f * p0 * f.transpose() + g * accelerometer.covarianceLower() * g.transpose() + q))
             .norm(),
         1e-12
@@ -1046,7 +1052,7 @@ static_assert(std::is_same_v<OrnsteinUhlenbeck<Bias, float>::Scalar, float>);
 static_assert(std::is_same_v<OrnsteinUhlenbeck<Drift, RevertingTo<DriftOffset>>::Scalar, double>);
 static_assert(std::is_same_v<OrnsteinUhlenbeck<Drift, RevertingTo<DriftOffset>, float>::Scalar, float>);
 
-// About a sure mean m, the prediction is the zero-mean model's on x - m, moved back by m, under each method.
+// About a sure mean m, the propagation is the zero-mean model's on x - m, moved back by m, under each method.
 TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutASureMeanIsTheZeroMeanOneShifted)
 {
     auto const x = makeDrift();
@@ -1054,17 +1060,17 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutASureMeanIsTheZeroMeanOneShift
     auto const shifted = GaussianParams<DriftState>{DriftState{}, x.mean() - m, x.covarianceLower()};
     auto const zeroMean = OrnsteinUhlenbeck<Drift>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
 
-    auto const predicted = Emrys::predict(TypeParam{}, x, driftAboutOffset(), timeStep, Emrys::sure<DriftOffset>(m));
-    auto const expected = Emrys::predict(TypeParam{}, shifted, zeroMean, timeStep);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, driftAboutOffset(), timeStep, Emrys::sure<DriftOffset>(m));
+    auto const expected = Emrys::propagate(TypeParam{}, shifted, zeroMean, timeStep);
 
-    EXPECT_LT((predicted.mean() - (expected.mean() + m)).norm(), 1e-12);
-    EXPECT_LT((predicted.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
-    EXPECT_GT((predicted.mean() - x.mean()).norm(), 0.1);
+    EXPECT_LT((propagated.mean() - (expected.mean() + m)).norm(), 1e-12);
+    EXPECT_LT((propagated.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
+    EXPECT_GT((propagated.mean() - x.mean()).norm(), 0.1);
     EXPECT_EQ(driftAboutOffset().timeConstant(), driftTau);
     EXPECT_EQ(driftAboutOffset().variance(), driftVar);
 }
 
-// About a mean that a Constant block of the state holds, the joint prediction is the closed form:
+// About a mean that a Constant block of the state holds, the joint propagation is the closed form:
 // x' = phi x + (1 - phi) m, P_xm' = phi P_xm + (1 - phi) P_mm, P_mm' = P_mm, and
 // P_xx' = phi^2 P_xx + phi (1 - phi) (P_xm + P_mx) + (1 - phi)^2 P_mm + sigma^2 (1 - phi^2).
 TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutABlockOfTheStateIsTheClosedForm)
@@ -1083,7 +1089,7 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutABlockOfTheStateIsTheClosedFor
     auto const x = GaussianParams<Joint>{Joint{}, Eigen::Vector4d{1.5, -0.4, -2.0, 3.0}, p};
     auto const model = blockwise(driftAboutOffset(), Constant<DriftOffset>{});
 
-    auto const predicted = Emrys::predict(TypeParam{}, x, model, timeStep);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, model, timeStep);
 
     double const phi = std::exp(-timeStep / driftTau);
     Eigen::Matrix2d const i2 = Eigen::Matrix2d::Identity();
@@ -1096,8 +1102,8 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutABlockOfTheStateIsTheClosedFor
     expected.topRightCorner<2, 2>() = phi * pxm + (1 - phi) * pmm;
     expected.bottomLeftCorner<2, 2>() = expected.topRightCorner<2, 2>().transpose();
     expected.bottomRightCorner<2, 2>() = pmm;
-    Matrix4 const cov = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Vector4d const mean = predicted.mean();
+    Matrix4 const cov = propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Vector4d const mean = propagated.mean();
     EXPECT_LT((mean.head<2>() - (phi * x.mean().head<2>() + (1 - phi) * x.mean().tail<2>())).norm(), 1e-12);
     EXPECT_LT((mean.tail<2>() - x.mean().tail<2>()).norm(), 1e-12);
     EXPECT_LT((cov - expected).norm(), 1e-12);
@@ -1111,15 +1117,15 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutAnUncertainInputTakesItsVarian
     auto const offset =
         GaussianParams<DriftOffset>{Eigen::Vector2d{-2.0, 3.0}, Eigen::Matrix2d{{0.8, -0.2}, {-0.2, 0.6}}};
 
-    auto const predicted = Emrys::predict(TypeParam{}, x, driftAboutOffset(), timeStep, offset);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, driftAboutOffset(), timeStep, offset);
 
     double const phi = std::exp(-timeStep / driftTau);
     Eigen::Matrix2d const expected =
         phi * phi * Eigen::Matrix2d{x.covarianceLower().template selfadjointView<Eigen::Lower>()}
         + (1 - phi) * (1 - phi) * Eigen::Matrix2d{offset.covarianceLower().template selfadjointView<Eigen::Lower>()}
         + driftVar * (1 - phi * phi) * Eigen::Matrix2d::Identity();
-    Eigen::Matrix2d const cov = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((predicted.mean() - (phi * x.mean() + (1 - phi) * offset.mean())).norm(), 1e-12);
+    Eigen::Matrix2d const cov = propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((propagated.mean() - (phi * x.mean() + (1 - phi) * offset.mean())).norm(), 1e-12);
     EXPECT_LT((cov - expected).norm(), 1e-12);
 }
 
@@ -1133,7 +1139,7 @@ struct Sensor : Composite<Drift>
 }  // namespace
 
 // Placed on the sensor, the model reads its mean from the state outside the block it is placed on
-// ([model-placement]), and predicts as the model written with the drift's whole path, under each method.
+// ([model-placement]), and propagates as the model written with the drift's whole path, under each method.
 TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckPlacedOnABlockReadsItsMeanOutsideIt)
 {
     using Rig = Composite<Sensor, DriftOffset>;
@@ -1159,12 +1165,12 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckPlacedOnABlockReadsItsMeanOutsideIt
         Constant<DriftOffset>{}
     );
 
-    auto const predicted = Emrys::predict(TypeParam{}, x, placed, timeStep);
-    auto const expected = Emrys::predict(TypeParam{}, x, whole, timeStep);
+    auto const propagated = Emrys::propagate(TypeParam{}, x, placed, timeStep);
+    auto const expected = Emrys::propagate(TypeParam{}, x, whole, timeStep);
 
-    EXPECT_LT((predicted.mean() - expected.mean()).norm(), 1e-12);
-    EXPECT_LT((predicted.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
+    EXPECT_LT((propagated.mean() - expected.mean()).norm(), 1e-12);
+    EXPECT_LT((propagated.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
     double const phi = std::exp(-timeStep / driftTau);
-    Eigen::Vector4d const mean = predicted.mean();
+    Eigen::Vector4d const mean = propagated.mean();
     EXPECT_LT((mean.head<2>() - (phi * x.mean().head<2>() + (1 - phi) * x.mean().tail<2>())).norm(), 1e-12);
 }

@@ -260,7 +260,7 @@ TEST(InfoGaussianParams, MultiplyIsTheProductOfDensities)
 }
 
 // In the square-root information form a prior with no information (R = 0) multiplied by a
-// Gaussian gives that Gaussian, where the information filter's prediction could not start
+// Gaussian gives that Gaussian, where the information filter's propagation could not start
 // ([gaussian-forms]'s table).
 TEST(InfoGaussianParams, SqrtInfoFromNoInfo)
 {

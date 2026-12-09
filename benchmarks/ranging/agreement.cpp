@@ -56,8 +56,8 @@ expectAgreement()
     auto eigen = EigenRanging<D, A, C::Kind, Scalar, F>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
-        emrys.predict();
-        eigen.predict();
+        emrys.propagate();
+        eigen.propagate();
         emrys.update(ranges[k]);
         eigen.update(ranges[k]);
         double const meanScale = std::max(1.0, double(eigen.mean().norm()));
@@ -112,8 +112,8 @@ TYPED_TEST(RangingTest, FloatTracksDouble)
         auto reference = EmrysRanging<D, A, TypeParam::Kind>{scenario};
         for (std::size_t k = 0; k < ranges.size(); ++k)
         {
-            filter.predict();
-            reference.predict();
+            filter.propagate();
+            reference.propagate();
             filter.update(ranges[k]);
             reference.update(run.ranges[k]);
             double const meanScale = std::max(1.0, reference.state().mean().norm());
@@ -161,7 +161,7 @@ TYPED_TEST(RangingTest, Consistent)
         auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
-            filter.predict();
+            filter.propagate();
             filter.update(ranges[k]);
             if ((k + 1) % checkEvery == 0)
             {

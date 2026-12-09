@@ -359,7 +359,7 @@ TEST(Reset, IdentityResetsLeaveTheUpdateAsItWas)
     auto const f = [&]<typename T>(auto const & x) {
         return Eigen::Matrix<T, 2, 1>{h.cast<T>() * x};
     };
-    // The posterior on space, and the posterior on Linear<4> given the same prediction.
+    // The posterior on space, and the posterior on Linear<4> given the same propagation.
     auto const updateOn = [&](auto const & space) {
         using S = std::remove_cvref_t<decltype(space)>;
         auto const prior = GaussianParams<S>{space, mean, cov};
@@ -424,34 +424,34 @@ TEST(Reset, JosephUpdateStaysPositiveSemidefinite)
 }
 
 // One smoother step on a quaternion against a plain-Eigen transcription with the resets: the
-// smoothed next covariance carried back to the predicted mean by J_r(δ)^-1, the RTS step at the
+// smoothed next covariance carried back to the propagated mean by J_r(δ)^-1, the RTS step at the
 // filtered mean, and the result carried to the smoothed mean by J_r(Kδ), δ the correction
 // log(q_p^-1 q_s). The tolerance is rounding in the solves.
 TEST(Reset, SmootherStepMovesItsCovariancesBetweenTangentSpaces)
 {
-    using Joint = Emrys::PredictedJoint<AutoDiffQuaternion>;
+    using Joint = Emrys::PropagatedJoint<AutoDiffQuaternion>;
     Quaternion<double> const filteredMean = turned;
-    Quaternion<double> const predictedMean = multiply(turned, exponential(Eigen::Vector3d{0.1, 0.2, -0.1}));
-    Quaternion<double> const smoothedMean = multiply(predictedMean, exponential(Eigen::Vector3d{-0.5, 0.3, 0.4}));
+    Quaternion<double> const propagatedMean = multiply(turned, exponential(Eigen::Vector3d{0.1, 0.2, -0.1}));
+    Quaternion<double> const smoothedMean = multiply(propagatedMean, exponential(Eigen::Vector3d{-0.5, 0.3, 0.4}));
     Eigen::Matrix3d const filteredCov = spreadCov<3>();
-    Eigen::Matrix3d const predictedCov = filteredCov + 0.2 * Eigen::Matrix3d::Identity();
+    Eigen::Matrix3d const propagatedCov = filteredCov + 0.2 * Eigen::Matrix3d::Identity();
     Eigen::Matrix3d const smoothedCov = 0.6 * filteredCov;
     Eigen::Matrix3d const cross = 0.9 * filteredCov;
     auto const joint = Joint{
         GaussianParams<AutoDiffQuaternion>{filteredMean, filteredCov},
-        GaussianParams<AutoDiffQuaternion>{predictedMean, predictedCov},
+        GaussianParams<AutoDiffQuaternion>{propagatedMean, propagatedCov},
         cross
     };
     auto const next = GaussianParams<AutoDiffQuaternion>{smoothedMean, smoothedCov};
     auto const smoothed = Emrys::smoothStep(joint, next);
 
-    Eigen::Vector3d const correction = logarithm(multiply(conjugate(predictedMean), smoothedMean));
+    Eigen::Vector3d const correction = logarithm(multiply(conjugate(propagatedMean), smoothedMean));
     Eigen::Matrix3d const back = rightJacobian(correction).inverse();
-    Eigen::Matrix3d const gain = cross * predictedCov.inverse();
+    Eigen::Matrix3d const gain = cross * propagatedCov.inverse();
     Eigen::Vector3d const step = gain * correction;
     Eigen::Matrix3d const forwardReset = rightJacobian(step);
     Eigen::Matrix3d const atFiltered =
-        filteredCov + gain * (back * smoothedCov * back.transpose() - predictedCov) * gain.transpose();
+        filteredCov + gain * (back * smoothedCov * back.transpose() - propagatedCov) * gain.transpose();
     Eigen::Matrix3d const expected = forwardReset * atFiltered * forwardReset.transpose();
     EXPECT_TRUE(smoothed.mean().isApprox(multiply(filteredMean, exponential(step)), 1e-12));
     EXPECT_LT((smoothed.covarianceLower() - expected).norm(), 1e-12 * expected.norm());

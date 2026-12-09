@@ -50,8 +50,8 @@ expectAgreement()
     auto eigen = EigenAttitude<C::Kind, F>{scenario};
     for (std::size_t k = 0; k < run.gyro.size(); ++k)
     {
-        emrys.predict(run.gyro[k]);
-        eigen.predict(run.gyro[k]);
+        emrys.propagate(run.gyro[k]);
+        eigen.propagate(run.gyro[k]);
         emrys.update(run.gravity[k], run.magneticField[k]);
         eigen.update(run.gravity[k], run.magneticField[k]);
         Scenario::DifferenceMatrix const covError =
@@ -108,7 +108,7 @@ TYPED_TEST(AttitudeTest, Consistent)
         auto filter = EmrysAttitude<TypeParam::Kind>{scenario};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
-            filter.predict(run.gyro[k]);
+            filter.propagate(run.gyro[k]);
             filter.update(run.gravity[k], run.magneticField[k]);
             if ((k + 1) % checkEvery == 0)
             {

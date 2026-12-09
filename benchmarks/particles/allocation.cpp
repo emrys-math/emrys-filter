@@ -28,7 +28,7 @@ class ParticlesAllocation : public ::testing::Test
 TYPED_TEST_SUITE(ParticlesAllocation, Particles::Cases);
 
 // After five steps to warm up, which include at least one resample so that the resampling scratch
-// of both filters exists, twenty predict-update-housekeep steps of each implementation make no
+// of both filters exists, twenty propagate-update-housekeep steps of each implementation make no
 // heap allocation: Eigen's assertion catches its own, and the replaced operator new counts the
 // rest.
 TYPED_TEST(ParticlesAllocation, StepsDoNotAllocate)
@@ -42,10 +42,10 @@ TYPED_TEST(ParticlesAllocation, StepsDoNotAllocate)
     auto emrys = Particles::EmrysParticles<D, A, TypeParam::Kind>{scenario, initial, 3};
     auto eigen = Particles::EigenParticles<D, A>{scenario, initial, 3};
     auto const step = [&](std::size_t k) {
-        emrys.predict();
+        emrys.propagate();
         emrys.update(run.ranges[k]);
         emrys.housekeep();
-        eigen.predict();
+        eigen.propagate();
         eigen.update(run.ranges[k]);
         eigen.housekeep();
     };

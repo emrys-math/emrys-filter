@@ -2,7 +2,7 @@
 // CategoricalParams, whose weights are written
 // unchecked or built from independent axes, and checked once by toDensity(), and the Categorical view it returns;
 // normalization, entropy, events, marginals, conditionals by path, Bayes updates, run-time cardinality, and sampling, a
-// batch or one draw at a time [allocation]; MarkovChain prediction, chains from transition weights, with independent
+// batch or one draw at a time [allocation]; MarkovChain propagation, chains from transition weights, with independent
 // axes of a product, and from mean sojourn times and exit weights, the ChainError of values that fail to define one,
 // and stationary distributions. The spaces themselves are tested in tests/Spaces/discrete.cpp.
 
@@ -357,7 +357,7 @@ TEST(Categorical, ReweightsBeforeOneNormalization)
     EXPECT_EQ(accumulated.logWeights()(3), -inf);
 }
 
-// next(i) is the distribution of the value after value i, row i of the matrix, and is predict() of
+// next(i) is the distribution of the value after value i, row i of the matrix, and is propagate() of
 // the distribution certain of i; a transition of probability zero has log-weight minus infinity.
 TEST(MarkovChain, NextIsARowOfTheMatrix)
 {
@@ -365,25 +365,25 @@ TEST(MarkovChain, NextIsARowOfTheMatrix)
     CategoricalParams<Maneuver> const fromCruise = chain.next(0);
     EXPECT_TRUE(probabilitiesOf(fromCruise).isApprox(Eigen::Array2d{0.97, 0.03}, 1e-15));
     auto const certain = CategoricalParams<Maneuver>::fromWeights(1.0, 0.0);
-    EXPECT_TRUE(probabilitiesOf(fromCruise).isApprox(probabilitiesOf(predict(certain, chain)), 1e-15));
+    EXPECT_TRUE(probabilitiesOf(fromCruise).isApprox(probabilitiesOf(propagate(certain, chain)), 1e-15));
     CategoricalParams<Maneuver> const fromTurn = chain.next(valueOf<Maneuver, Turn>());
     EXPECT_EQ(fromTurn.logWeights()(1), -inf);
     EXPECT_EQ(fromTurn.toDensity().value().mostProbable(), 0);
 }
 
 // persistent(p) builds the chain that stays with probability p and spreads the rest evenly,
-// predict() applies one step and keeps the total weight, and memoryless(q) forgets the start.
-TEST(MarkovChain, PredictsOneStep)
+// propagate() applies one step and keeps the total weight, and memoryless(q) forgets the start.
+TEST(MarkovChain, PropagatesOneStep)
 {
     MarkovChain const chain = MarkovChain<Maneuver>::persistent(0.9).value();
     EXPECT_TRUE(chain.matrix().isApprox(Eigen::Matrix2d{{0.9, 0.1}, {0.1, 0.9}}));
     auto const p = CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.7, 0.3});
-    CategoricalParams<Maneuver> const next = predict(p, chain);
+    CategoricalParams<Maneuver> const next = propagate(p, chain);
     EXPECT_TRUE(next.logWeights().exp().isApprox(Eigen::Array2d{0.7 * 0.9 + 0.3 * 0.1, 0.7 * 0.1 + 0.3 * 0.9}));
 
     // Weights that don't sum to one keep their total, far below the double range too.
     auto const scaled = CategoricalParams{Maneuver{}, Eigen::Array2d{std::log(0.7) - 5000, std::log(0.3) - 5000}};
-    EXPECT_TRUE((predict(scaled, chain).logWeights() + 5000).isApprox(next.logWeights(), 1e-12));
+    EXPECT_TRUE((propagate(scaled, chain).logWeights() + 5000).isApprox(next.logWeights(), 1e-12));
 
     MarkovChain<Cell> const three = MarkovChain<Cell>::persistent(0.6).value();
     EXPECT_TRUE(three.matrix().isApprox(Eigen::Matrix3d{{0.6, 0.2, 0.2}, {0.2, 0.6, 0.2}, {0.2, 0.2, 0.6}}));
@@ -392,29 +392,29 @@ TEST(MarkovChain, PredictsOneStep)
     auto const target = CategoricalParams<Sensor>::fromWeights(Sensor{}, Eigen::Vector2d{0.9, 0.1});
     MarkovChain const memoryless = MarkovChain<Sensor>::memoryless(target.toDensity().value());
     auto const outlier = CategoricalParams<Sensor>::fromWeights(Sensor{}, Eigen::Vector2d{0, 1});
-    EXPECT_TRUE(probabilitiesOf(predict(outlier, memoryless)).isApprox(Eigen::Array2d{0.9, 0.1}));
+    EXPECT_TRUE(probabilitiesOf(propagate(outlier, memoryless)).isApprox(Eigen::Array2d{0.9, 0.1}));
 }
 
-// predict() keeps a log-weight far below the largest: a value at -900 when another is at 0 has a
+// propagate() keeps a log-weight far below the largest: a value at -900 when another is at 0 has a
 // probability below the double range, but its log-weight stays what the chain makes of it, here
 // unchanged by the identity chain and, for a value that only itself reaches, moved by its own row.
-TEST(MarkovChain, PredictKeepsLogWeightsFarBelowTheLargest)
+TEST(MarkovChain, PropagateKeepsLogWeightsFarBelowTheLargest)
 {
     auto const p = CategoricalParams<Maneuver>{Maneuver{}, Eigen::Array2d{0.0, -900.0}};
-    auto const identity = predict(p, MarkovChain<Maneuver>{});
+    auto const identity = propagate(p, MarkovChain<Maneuver>{});
     EXPECT_NEAR(identity.logWeights()(0), 0.0, 1e-14);
     EXPECT_NEAR(identity.logWeights()(1), -900.0, 1e-12);
 
     // Value 0 never leaves, and value 1 stays or moves with equal probability, so the weight of
     // value 1 is half of its own.
     auto const absorbing = MarkovChain<Maneuver>::create(Eigen::Matrix2d{{1.0, 0.0}, {0.5, 0.5}}).value();
-    auto const moved = predict(p, absorbing);
+    auto const moved = propagate(p, absorbing);
     EXPECT_NEAR(moved.logWeights()(0), std::log(1.0 + 0.5 * std::exp(-900.0)), 1e-14);
     EXPECT_NEAR(moved.logWeights()(1), std::log(0.5) - 900.0, 1e-12);
 
     // A value no weight reaches has log-weight minus infinity.
     auto const swap = MarkovChain<Maneuver>::create(Eigen::Matrix2d{{1.0, 0.0}, {1.0, 0.0}}).value();
-    EXPECT_EQ(predict(p, swap).logWeights()(1), -inf);
+    EXPECT_EQ(propagate(p, swap).logWeights()(1), -inf);
 }
 
 // An rvalue transition matrix of the stored type is moved in (same data pointer), another scalar is
@@ -461,10 +461,11 @@ TEST(MarkovChain, IndependentDimensionsOfAProduct)
         Mode{},
         Eigen::Array4d{pm(0) * ps(0), pm(0) * ps(1), pm(1) * ps(0), pm(1) * ps(1)}
     );
-    CategoricalParams<Mode> const next = predict(prior, mode);
+    CategoricalParams<Mode> const next = propagate(prior, mode);
     CategoricalParams<Maneuver> const nextManeuver =
-        predict(CategoricalParams<Maneuver>::fromWeights(Maneuver{}, pm), maneuver);
-    CategoricalParams<Sensor> const nextSensor = predict(CategoricalParams<Sensor>::fromWeights(Sensor{}, ps), sensor);
+        propagate(CategoricalParams<Maneuver>::fromWeights(Maneuver{}, pm), maneuver);
+    CategoricalParams<Sensor> const nextSensor =
+        propagate(CategoricalParams<Sensor>::fromWeights(Sensor{}, ps), sensor);
     EXPECT_TRUE(probabilitiesOf(next.marginal<Maneuver>()).isApprox(probabilitiesOf(nextManeuver)));
     EXPECT_TRUE(probabilitiesOf(next.marginal<Sensor>()).isApprox(probabilitiesOf(nextSensor)));
     EXPECT_NEAR(
@@ -578,7 +579,7 @@ TEST(MarkovChain, Stationary)
     ASSERT_TRUE(prior);
     auto const p = probabilitiesOf(*prior);
     EXPECT_TRUE(p.isApprox(Eigen::Array3d{9.0 / 11, 8.0 / 55, 2.0 / 55}, 1e-14));
-    EXPECT_TRUE(probabilitiesOf(predict(*prior, flight)).isApprox(p, 1e-14));
+    EXPECT_TRUE(probabilitiesOf(propagate(*prior, flight)).isApprox(p, 1e-14));
 
     double const a = 1e-12;
     double const b = 3e-12;
@@ -638,7 +639,7 @@ TEST(Categorical, RunTimeCardinality)
         MarkovChain<Maneuver>::persistent(0.9).value(),
         MarkovChain<Cells>::persistent(0.5, Cells{3}).value()
     );
-    EXPECT_TRUE(probabilitiesOf(predict(p, chain)).isApproxToConstant(1.0 / 6));
+    EXPECT_TRUE(probabilitiesOf(propagate(p, chain)).isApproxToConstant(1.0 / 6));
 }
 
 // 100,000 draws have empirical frequencies within 0.005 of the probabilities.

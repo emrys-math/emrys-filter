@@ -66,9 +66,9 @@ public:
     /// Moves every particle forward by the scenario's time step through the model and a draw of
     /// its noise. The step is fixed, so the model holds the noise's factor from construction.
     void
-    predict()
+    propagate()
     {
-        m_filter.predict(m_rng);
+        m_filter.propagate(m_rng);
     }
 
     /// Weights every particle by the likelihood of the ranges \a z, one per anchor.

@@ -136,8 +136,8 @@ TEST(ConsiderConsistency, ConsideringTheBiasIsConsistentAndDroppingItIsNot)
         {
             truth = Emrys::simulate(State{}, truth, model, rng, timeStep);
             Vector1 const z = Emrys::simulate(State{}, truth, makeBiasedSensor(), rng);
-            considering.predict(timeStep);
-            drop.predict(timeStep);
+            considering.propagate(timeStep);
+            drop.propagate(timeStep);
             ASSERT_TRUE(
                 considering.update(observe(methods::linearized(), makeBiasedSensor(), z, consider(path<Bias>)))
             );
@@ -155,7 +155,7 @@ TEST(ConsiderConsistency, ConsideringTheBiasIsConsistentAndDroppingItIsNot)
 // The consider filter's gain is suboptimal for the whole state, since its bias row is zero, and its
 // covariance is the covariance of its true error: P+ = (I - K H) P- (I - K H)^T + K R K^T with
 // K = [K_x; 0], K_x the x rows of P- H^T S^-1, and P- = F P F^T + Q, in plain Eigen. F is the constant
-// velocity step and Q the model's noise, read as the prediction of a Gaussian with no covariance. A
+// velocity step and Q the model's noise, read as the propagation of a Gaussian with no covariance. A
 // linear run's covariances don't depend on the data, so one run is the check; the tolerance is
 // rounding over 40 steps.
 TEST(ConsiderConsistency, TheCovarianceIsTheTrueErrorCovarianceOfTheGain)
@@ -163,7 +163,7 @@ TEST(ConsiderConsistency, TheCovarianceIsTheTrueErrorCovarianceOfTheGain)
     auto const model = makeStateModel();
     auto const prior = makePrior();
     auto const still = GaussianParams<State>{State{}, Eigen::Vector3d::Zero(), Eigen::Matrix3d::Zero()};
-    Eigen::Matrix3d const q = Emrys::predict(methods::linearized(), still, model, timeStep).covarianceLower();
+    Eigen::Matrix3d const q = Emrys::propagate(methods::linearized(), still, model, timeStep).covarianceLower();
     Eigen::Matrix3d const f{{1.0, timeStep, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
     Eigen::RowVector3d const h{1.0, 0.0, 1.0};
 
@@ -171,7 +171,7 @@ TEST(ConsiderConsistency, TheCovarianceIsTheTrueErrorCovarianceOfTheGain)
     Eigen::Matrix3d p = prior.covarianceLower();
     for (int k = 0; k < 40; ++k)
     {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         ASSERT_TRUE(
             filter.update(observe(methods::linearized(), makeBiasedSensor(), Vector1{0.1 * k}, consider(path<Bias>)))
         );

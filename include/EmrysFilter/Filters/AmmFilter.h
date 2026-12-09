@@ -31,7 +31,7 @@ namespace Emrys
  * that switches: the ImmFilter with the identity chain, which this class
  * builds from the state's modes and gives its base. The two are one algorithm, with
  * \f$ \Pi = I \f$, so every IMM step works here unchanged. Mixing through the identity gives each
- * mode its own component, and the IMM's predict() sees the identity and skips it: each mode's
+ * mode its own component, and the IMM's propagate() sees the identity and skips it: each mode's
  * component moves through its own process model as a KalmanFilter's would, and the mode
  * probabilities carry over. update() updates each component and multiplies each mode's
  * probability by \f$ p(z \mid m) \f$. The combined estimate is the collapsed() of the state's density.
@@ -39,7 +39,7 @@ namespace Emrys
  * \code
  * auto filter = AmmFilter{byMode<Regime>(when<Slow>(slow), when<Fast>(fast)),   // a model per regime
  *                         HybridGaussianParams<State, Regime>{CategoricalParams<Regime>{}, initial}};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * auto const updated = filter.update(fix);
  * upkeep::floorModes(1e-3)(filter.state());   // keep every mode recoverable
  * filter.state().modes().toDensity()->probability<Fast>();
@@ -74,7 +74,7 @@ namespace Emrys
  *                     space (see \ref Spaces)
  * \tparam Model_      a SwitchingModel over the mode space: its motion is one process model, or
  *                     a byMode() of them per value of a mode axis [by-mode]
- * \tparam Method_     the prediction method of every mode whose model carries none of its own
+ * \tparam Method_     the propagation method of every mode whose model carries none of its own
  *                    (see withMethod()); ModelsMethod with fixed-step models, which all carry one
  * \tparam Allocator_  the state's allocator (see \ref Allocation)
  * \tparam Upkeep_     the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
@@ -112,7 +112,7 @@ public:
         Upkeep_>;
 
     /** A filter whose modes follow the motion \a motion, one process model or a byMode() of them
-     * [by-mode], from the initial state \a state, with prediction method \a method, which fixed-step
+     * [by-mode], from the initial state \a state, with propagation method \a method, which fixed-step
      * models carry instead, and upkeep \a upkeep, which maintain() runs. The chain is the identity on
      * the state's modes.
      */
@@ -140,7 +140,7 @@ public:
           }
     {}
 
-    /** As AmmFilter(motion, state, method, upkeep), with the default prediction method. */
+    /** As AmmFilter(motion, state, method, upkeep), with the default propagation method. */
     template <typename Motion>
         requires(
             !std::same_as<Upkeep_, Emrys::upkeep::None>

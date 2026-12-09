@@ -23,7 +23,7 @@ namespace Emrys
  * \brief The square-root Kalman filter: a KalmanFilter whose state is a SqrtGaussianParams, a
  * mean and a lower-triangular factor of the covariance (decisions.md [gaussian-forms]).
  *
- * Prediction triangularizes \f$ [\,F S \;\; Q^{1/2}\,] \f$, with \f$ F \f$ the model's
+ * Propagation triangularizes \f$ [\,F S \;\; Q^{1/2}\,] \f$, with \f$ F \f$ the model's
  * transition or the step's Jacobian, or under Unscented the weighted deviations of sigma points
  * spread from the factor itself (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"). The update
  * triangularizes the joint array of the innovation and the state, whose factor holds the
@@ -32,11 +32,11 @@ namespace Emrys
  * statistical linearization of the measurement by its own method [covariance-update-forms]. The factor represents the
  * covariance at twice the precision and stays positive semidefinite where the covariance form's
  * subtraction can lose definiteness, which is the case of a measurement far more precise than the
- * prior. predict() returns a \c std::expected, empty only when an Unscented with a negative
- * center weight leaves the predicted covariance indefinite; update() returns one too, empty only
+ * prior. propagate() returns a \c std::expected, empty only when an Unscented with a negative
+ * center weight leaves the propagated covariance indefinite; update() returns one too, empty only
  * when the innovation's factor has a zero on its diagonal [innovation-cholesky]. Measurement
  * noise has one component and the policy is Collapse, Select, or a Gate over them; there is no
- * predictJoint().
+ * propagateJoint().
  *
  * It is the KalmanFilter it names with nothing added, as a derived class rather than an alias so
  * that its arguments deduce on every compiler [filters-and-recursions]: <tt>SqrtKalmanFilter filter{model,
@@ -44,7 +44,7 @@ namespace Emrys
  *
  * \tparam Space_   the state space (see \ref Spaces)
  * \tparam Model_   the process model, a ProcessModel or a FixedStepModel
- * \tparam Method_  the prediction method; a FixedStepModel's own
+ * \tparam Method_  the propagation method; a FixedStepModel's own
  * \tparam Scalar_  scalar type, \c double by default
  * \tparam Upkeep_  the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                  one; RepairCovariance does not apply to this form
@@ -74,7 +74,7 @@ public:
         KalmanRecursion<SqrtGaussian<Space_, Scalar_>, Model_, Method_>,
         Upkeep_>;  ///< the filter this is
 
-    /** A filter with process model \a model, initial state \a state, and prediction method \a method;
+    /** A filter with process model \a model, initial state \a state, and propagation method \a method;
      * a fixed-step model carries its own, so there is none to give. Declared rather than inherited
      * so that only the deduction guide below deduces the filter's arguments.
      */
@@ -87,7 +87,7 @@ public:
         : Base{std::move(model), std::move(state), std::move(method), std::move(upkeep)}
     {}
 
-    /** A filter with process model \a model, initial state \a state, the default prediction method,
+    /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     SqrtKalmanFilter(Model_ model, SqrtGaussianParams<Space_, Scalar_> state, std::type_identity_t<Upkeep_> upkeep)

@@ -1,5 +1,5 @@
 // The attitude of a rotating body, estimated by an extended Kalman filter over a unit quaternion
-// and the gyroscope's bias. The gyroscope's reading turns the attitude in the prediction, and an
+// and the gyroscope's bias. The gyroscope's reading turns the attitude in the propagation, and an
 // accelerometer that sees gravity and a magnetometer that sees the Earth's field correct it. The
 // program simulates the body and the readings from the same models the filter assumes, runs the
 // filter, and checks that its estimates are consistent with their covariances: the normalized
@@ -19,7 +19,7 @@
 struct Attitude : Emrys::UnitQuaternion
 {};
 
-// The gyroscope's reading, in radians per second, an input of each prediction.
+// The gyroscope's reading, in radians per second, an input of each propagation.
 struct Gyro : Emrys::Linear<3>
 {};
 
@@ -39,7 +39,7 @@ using Reading = Emrys::Linear<3>;
 // attitude, the bias, and the reading, named in reads(), and writes the attitude, named in
 // writes(); continuousNoise() adds the reading's white noise, integrated over the step, to the
 // attitude's covariance. The function computes in T, the scalar of x, which the filter supplies, so
-// the Linearized prediction finds its Jacobian by automatic differentiation. less() takes the bias
+// the Linearized propagation finds its Jacobian by automatic differentiation. less() takes the bias
 // from the reading. The rate times the step is a rotation vector in the body frame, a difference of
 // attitudes, and plus() on the attitude applies it, q Exp(turn).
 [[nodiscard]] auto
@@ -134,7 +134,7 @@ main()
             Emrys::ValueVector<Reading> const gravity = Emrys::simulate<State>(truth, accelerometer, rng);
             Emrys::ValueVector<Reading> const field = Emrys::simulate<State>(truth, magnetometer, rng);
 
-            filter.predict(dt, Emrys::sure<Gyro>(gyro));
+            filter.propagate(dt, Emrys::sure<Gyro>(gyro));
             auto const method = Emrys::methods::linearized();
             for (auto const & reading :
                  {Emrys::observe(method, accelerometer, gravity), Emrys::observe(method, magnetometer, field)})

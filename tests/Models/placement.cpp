@@ -1,5 +1,5 @@
 // Models placed in a larger state, and measurement models side by side ([model-placement]): two
-// placements of one vehicle model, one with its input renamed, predict a two-vehicle state as the model written out
+// placements of one vehicle model, one with its input renamed, propagate a two-vehicle state as the model written out
 // by hand does; a fleet placed by onEach() with an input per repetition does too; and blockwise(range, bearing) updates
 // as one radar model written as a function.
 
@@ -168,7 +168,7 @@ stateCovariance(Eigen::Index size)
 
 }  // namespace
 
-// Two placements of one vehicle model, the target's force renamed and uncertain, predict as the model written out
+// Two placements of one vehicle model, the target's force renamed and uncertain, propagate as the model written out
 // by hand over the pair does, bitwise: the placement changes where the model reads, never what it computes.
 TEST(Placement, TwoPlacementsOfOneModelMatchTheModelWrittenOut)
 {
@@ -206,16 +206,16 @@ TEST(Placement, TwoPlacementsOfOneModelMatchTheModelWrittenOut)
     auto const targetForce = GaussianParams<TargetForce>{Eigen::Vector2d{0.2, 0.3}, 0.05 * Eigen::Matrix2d::Identity()};
 
     auto const placed =
-        Emrys::predict(methods::linearized(), prior, pair, timeStep, sure<SpecificForce>(ownForce), targetForce);
+        Emrys::propagate(methods::linearized(), prior, pair, timeStep, sure<SpecificForce>(ownForce), targetForce);
     auto const written =
-        Emrys::predict(methods::linearized(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForce);
+        Emrys::propagate(methods::linearized(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForce);
     EXPECT_EQ(placed.mean(), written.mean());
     EXPECT_EQ(placed.covarianceLower(), written.covarianceLower());
 
     auto const placedUnscented =
-        Emrys::predict(methods::unscented(), prior, pair, timeStep, sure<SpecificForce>(ownForce), targetForce);
+        Emrys::propagate(methods::unscented(), prior, pair, timeStep, sure<SpecificForce>(ownForce), targetForce);
     auto const writtenUnscented =
-        Emrys::predict(methods::unscented(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForce);
+        Emrys::propagate(methods::unscented(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForce);
     EXPECT_LT((placedUnscented.mean() - writtenUnscented.mean()).norm(), 1e-12);
     EXPECT_LT((placedUnscented.covarianceLower() - writtenUnscented.covarianceLower()).norm(), 1e-12);
 }
@@ -233,7 +233,7 @@ TEST(Placement, AnInputNotRenamedIsShared)
     EXPECT_EQ(y, expected);
 }
 
-// A fleet placed by onEach(), each target with its own force from one argument over a Repeated tag, predicts as the
+// A fleet placed by onEach(), each target with its own force from one argument over a Repeated tag, propagates as the
 // model written out by hand does.
 TEST(Placement, AFleetByOnEachMatchesTheModelWrittenOut)
 {
@@ -285,9 +285,9 @@ TEST(Placement, AFleetByOnEachMatchesTheModelWrittenOut)
     };
 
     auto const placed =
-        Emrys::predict(methods::linearized(), prior, fleet, timeStep, sure<SpecificForce>(ownForce), targetForces);
+        Emrys::propagate(methods::linearized(), prior, fleet, timeStep, sure<SpecificForce>(ownForce), targetForces);
     auto const written =
-        Emrys::predict(methods::linearized(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForces);
+        Emrys::propagate(methods::linearized(), prior, byHand, timeStep, sure<SpecificForce>(ownForce), targetForces);
     EXPECT_LT((placed.mean() - written.mean()).norm(), 1e-12);
     EXPECT_LT((placed.covarianceLower() - written.covarianceLower()).norm(), 1e-12);
 }

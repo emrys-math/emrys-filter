@@ -357,7 +357,7 @@ TEST(RbHybridUpdates, APointMassFilterStopsAtTheCellWhoseUpdateFails)
     }
 }
 
-// A gate that no mode of the third particle passes, since the fix is far from every mode's prediction
+// A gate that no mode of the third particle passes, since the fix is far from every mode's propagation
 // there alone, gives that particle log-likelihood -inf and weight zero and leaves its hybrid as it
 // was; the other particles are updated and the update is accepted.
 TEST(RbHybridUpdates, AGateThatRejectsEveryModeOfAParticleLeavesItsHybrid)
@@ -497,7 +497,7 @@ expectMemorylessMixtureNoise(
 
 // Under noise of two components that every mode shares, a point's update by the filter is the IMM update
 // given the point, and its NIS is that of the most probable branch of the most probable mode: the wide
-// second branch for a fix far from the prediction, the narrow first for one near it, under Collapse and
+// second branch for a fix far from the propagation, the narrow first for one near it, under Collapse and
 // under Select.
 TEST(RbHybridUpdates, MemorylessMixtureNoiseReportsTheMostProbableBranchsNis)
 {

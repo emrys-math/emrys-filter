@@ -51,8 +51,8 @@ TYPED_TEST(RangingOpenCvTest, ImplementationsAgree)
     auto cv = Ranging::OpenCvRanging<D, A, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
-        emrys.predict();
-        cv.predict();
+        emrys.propagate();
+        cv.propagate();
         emrys.update(ranges[k]);
         cv.update(ranges[k]);
         double const meanScale = std::max(1.0, double(cv.mean().norm()));
@@ -87,7 +87,7 @@ TYPED_TEST(RangingOpenCvDisagreementTest, OnlyOpenCvStraysInFloat)
     auto const ranges = Ranging::rangesIn<float>(run);
     auto cv = CvFilter{scenario};
     Ranging::expectOnlyTheOtherStrays(scenario, run, cv, [&](CvFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     });
 }

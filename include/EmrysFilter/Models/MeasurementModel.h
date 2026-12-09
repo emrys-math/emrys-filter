@@ -1235,7 +1235,7 @@ struct NoMethod
 struct NoObservation
 {};
 
-/** The kinds of argument observe() and predict() take after their fixed ones. */
+/** The kinds of argument observe() and propagate() take after their fixed ones. */
 enum class ArgumentKind
 {
     uncertain,  ///< an uncertain input, a distribution over a tagged space
@@ -1243,7 +1243,7 @@ enum class ArgumentKind
     form,       ///< a covariance update form, updates::...
     repair,     ///< a repair of the innovation covariance, roots::ridge()
     consider,   ///< the blocks a Kalman update considers, consider()
-    reference,  ///< a linearizedAbout() reference, which a prediction's step linearizes about
+    reference,  ///< a linearizedAbout() reference, which a propagation's step linearizes about
     other       ///< none of these
 };
 
@@ -1314,7 +1314,7 @@ struct InputTagOf<T>
 template <typename T>
 using InputTag = typename InputTagOf<T>::type;
 
-/** Checks the arguments \a Args of observe() or predict() after their fixed ones: each an uncertain
+/** Checks the arguments \a Args of observe() or propagate() after their fixed ones: each an uncertain
  * input over a tagged space, a sure input, a covariance update form, a repair, a consider(), or a
  * linearizedAbout() reference; one tag at most once; and one form, one repair, one consider(), and
  * one reference at most.
@@ -1329,7 +1329,7 @@ checkArguments()
         ((argumentKind<Args> != ArgumentKind::other) && ...),
         "an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), a covariance "
         "update form such as updates::joseph(), a repair of the innovation covariance such as roots::ridge(), or the "
-        "blocks to consider, consider(path<Bias>); after a prediction's step, an uncertain or a sure input, or a "
+        "blocks to consider, consider(path<Bias>); after a propagation's step, an uncertain or a sure input, or a "
         "linearizedAbout() reference first"
     );
     static_assert(
@@ -1654,7 +1654,7 @@ namespace internal
 {
 
 /** \returns \a model, a measurement or a process model, with the call's \a args and no method or
- * observed value, as the bound, a simulation, and a prediction read a model: an Observed with
+ * observed value, as the bound, a simulation, and a propagation read a model: an Observed with
  * NoMethod and NoObservation
  */
 template <typename M, typename... Args>

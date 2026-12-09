@@ -91,7 +91,7 @@ expectPrecise(Form const & state, char const * name)
 
 }  // namespace
 
-// Under each method, in each form: the covariance form's Joseph update takes R as the prediction's N,
+// Under each method, in each form: the covariance form's Joseph update takes R as the propagation's N,
 // J_w C_w J_w^T or the sigma points' Psi_w^T Psi_w, never Sigma_yy less H P H^T, and the square-root and
 // information forms fold the same linearization.
 TEST(PreciseInputNoise, EveryFormKeepsIt)

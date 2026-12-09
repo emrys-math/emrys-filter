@@ -1,6 +1,6 @@
 # Hidden Markov filter
 
-Review notes on the hidden Markov model filter: the row of the Filters module page's table with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the prediction observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
+Review notes on the hidden Markov model filter: the row of the Filters module page's table with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the propagation observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
 
 Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/smoothing.cpp`, `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`. Roadmap step 15.
 
@@ -12,13 +12,13 @@ Every example was compiled and run with Clang (MSVC STL) and GCC 14 (w64devkit) 
 
 These are recorded in decisions.md and taken as given here.
 
-- **[emissions]: a discrete measurement is an emission model, and a modulated arrival is observed by the prediction.** An `EmissionModel` writes $\log p(z \mid v)$ for every value $v$ into a buffer the caller sizes by the cardinality. `update(prior, emission)` returns the posterior and the log-evidence, or a `WeightError`. A Markov-modulated Poisson process is not an emission, because its likelihood depends on the chain's path inside the interval, so it is observed by `predict(dt, ArrivalInterval{rates})`.
+- **[emissions]: a discrete measurement is an emission model, and a modulated arrival is observed by the propagation.** An `EmissionModel` writes $\log p(z \mid v)$ for every value $v$ into a buffer the caller sizes by the cardinality. `update(prior, emission)` returns the posterior and the log-evidence, or a `WeightError`. A Markov-modulated Poisson process is not an emission, because its likelihood depends on the chain's path inside the interval, so it is observed by `propagate(dt, ArrivalInterval{rates})`.
 - **The hidden Markov model is the hybrid core with nothing Gaussian.** The whole state is the discrete variable, Markov with $\Pi$ or a generator $Q$, handled by enumeration.
 - **[discrete-spaces]: discrete values live in their own family of spaces**, and `CategoricalParams` keeps log-weights, which the filter keeps normalized, so a long run of unlikely measurements does not underflow.
 - **[filters-and-recursions]: the filter is spelled as `KalmanFilter` is**, a class owning its chain and its state, deduced from its constructor arguments.
-- **The chain's kind decides the prediction**, as [fixed-step-models] does for a fixed-step model: `predict()` with a `MarkovChain`, `predict(dt)` with a `ContinuousTimeMarkovChain`, never both.
-- **[time-steps]: a time step is any type with a conversion to the filter's scalar**, so `predict(250ms)` and `predict(0.25)` are the same step, bit for bit (`tests/Filters/time_steps.cpp`).
-- **[smoothing]: smoothing is a backward pass over a record the caller keeps.** `predictJoint()` returns a `CategoricalPredictedJoint`, and a `CategoricalHistory` keeps them.
+- **The chain's kind decides the propagation**, as [fixed-step-models] does for a fixed-step model: `propagate()` with a `MarkovChain`, `propagate(dt)` with a `ContinuousTimeMarkovChain`, never both.
+- **[time-steps]: a time step is any type with a conversion to the filter's scalar**, so `propagate(250ms)` and `propagate(0.25)` are the same step, bit for bit (`tests/Filters/time_steps.cpp`).
+- **[smoothing]: smoothing is a backward pass over a record the caller keeps.** `propagateJoint()` returns a `CategoricalPropagatedJoint`, and a `CategoricalHistory` keeps them.
 - **[space-storage]: a fixed-size space is named, not passed.** A discrete space such as `Named<Rain, Dry>` is an empty type, so `CategoricalParams<Load>::fromWeights(weights)` takes the weights alone, beside `fromWeights(space, weights)`, which a resizable `Finite` still needs.
 - **[allocation]: nothing sized by a bounded space allocates.** The filter's steps under both chains, the arrival step included, and a fixed-lag smoother allocate nothing once warm (`tests/allocation.cpp`, `HiddenMarkovFilterAndSmootherStepWithoutAllocating`).
 
@@ -30,13 +30,13 @@ The Filters module page and `KalmanFilter.h` describe the shape every filter sha
 |---|---|---|
 | Params | `<Component, Model, Method>` | `<Space, Chain = MarkovChain<Space>, Scalar = double>` |
 | State | a Gaussian in one of its forms | `CategoricalParams<Space, Scalar>` |
-| Moved by | a process model and a method | a `MarkovChain` (`predict()`) or a `ContinuousTimeMarkovChain` (`predict(dt)`) |
+| Moved by | a process model and a method | a `MarkovChain` (`propagate()`) or a `ContinuousTimeMarkovChain` (`propagate(dt)`) |
 | Measured by | a measurement [sensors] | an emission model [emissions] |
 | `update()` returns | a diagnostic `FilterUpdate` in a `std::expected<..., GaussianError>`, `[[nodiscard]]` [innovation-cholesky] | a `HiddenMarkovFilterUpdate`, with `accepted` and `logLikelihood()`, in a `std::expected<..., WeightError>`, `[[nodiscard]]` [update-outcomes] |
 | Running total | none | `logEvidence()`, $\log p(z_{1:k})$, with `resetLogEvidence()` |
-| Recursion object [filters-and-recursions] | `KalmanRecursion` | none; the free `predict()` and `update()` |
+| Recursion object [filters-and-recursions] | `KalmanRecursion` | none; the free `propagate()` and `update()` |
 
-The filter is a thin holder of its state. Each step calls a free function that a caller can use without it: `predict(categorical, chain)` (Categorical.h), `predict(categorical, chain, dt)` (ContinuousTimeMarkovChain.h), and `update(categorical, emission)` and `predict(categorical, chain, dt, interval)` (Emission.h). What the filter adds is the log-evidence total and the choice of steps by the chain's type. `chain()` has a non-const overload, so a caller can change the chain between steps. `state()` has one too, to change the state where it is, and `setState()` replaces it, asserting that it is on the chain's space [state-access]; neither touches the log-evidence. A state given to the constructor or to `setState()` need not be normalized: its weights are written unchecked [categorical-params], and the next update normalizes them or fails with a `WeightError` if they define no distribution, leaving the state and the log-evidence alone (`ChecksTheStateWeightsAtTheUpdate`: weights of 5 and 5 give §2's first day; weights of 0 and 0 pass a prediction unchecked and fail the update with `ZeroSum`).
+The filter is a thin holder of its state. Each step calls a free function that a caller can use without it: `propagate(categorical, chain)` (Categorical.h), `propagate(categorical, chain, dt)` (ContinuousTimeMarkovChain.h), and `update(categorical, emission)` and `propagate(categorical, chain, dt, interval)` (Emission.h). What the filter adds is the log-evidence total and the choice of steps by the chain's type. `chain()` has a non-const overload, so a caller can change the chain between steps. `state()` has one too, to change the state where it is, and `setState()` replaces it, asserting that it is on the chain's space [state-access]; neither touches the log-evidence. A state given to the constructor or to `setState()` need not be normalized: its weights are written unchecked [categorical-params], and the next update normalizes them or fails with a `WeightError` if they define no distribution, leaving the state and the log-evidence alone (`ChecksTheStateWeightsAtTheUpdate`: weights of 5 and 5 give §2's first day; weights of 0 and 0 pass a propagation unchecked and fail the update with `ZeroSum`).
 
 `update()` is `[[nodiscard]]`, as every filter's is, and returns what every filter's returns [update-outcomes]: the result's `logLikelihood()` is the step's log-evidence, and `accepted` is false when the measurement was impossible under the state, every value with a nonzero probability giving it zero likelihood. The state is then left as it was, the result's log-likelihood is $-\infty$, and so is `logEvidence()` until `resetLogEvidence()`, since the measurements so far have probability zero under the model (`ImpossibleMeasurementIsRejected`). The update conditions the state where it is, through `CategoricalParams::update()`, which writes nothing when the weights after the measurement define no distribution, so the filter copies nothing to keep its prior.
 
@@ -54,7 +54,7 @@ auto wrong = HiddenMarkovFilter<Weather, MarkovChain<Weather, float>>{MarkovChai
 
 ## 2. The forward recursion, by hand
 
-The filter is the forward recursion of a hidden Markov model, kept normalized at every step. [Rabiner (1989)](../reference/bibliography.md#rabiner1989), §III-A, gives the forward variables $\alpha_k(j) = p(z_{1:k}, x_k = j)$ and the recursion $\alpha_{k+1}(j) = \left[\sum_i \alpha_k(i) \Pi_{ij}\right] b_j(z_{k+1})$; its §V-A scales each $\alpha_k$ to sum to one and recovers $\log p(z_{1:k})$ as the sum of the logs of the scale factors. The code takes exactly that: the state is the scaled $\alpha_k$, and each `update()` returns the log of its scale factor, $\log p(z_k \mid z_{1:k-1})$, and adds it to `logEvidence()`. It departs in two ways. The weights are stored as logs [discrete-spaces], and predict and update are separate calls, so the caller can predict without measuring or measure twice between predictions.
+The filter is the forward recursion of a hidden Markov model, kept normalized at every step. [Rabiner (1989)](../reference/bibliography.md#rabiner1989), §III-A, gives the forward variables $\alpha_k(j) = p(z_{1:k}, x_k = j)$ and the recursion $\alpha_{k+1}(j) = \left[\sum_i \alpha_k(i) \Pi_{ij}\right] b_j(z_{k+1})$; its §V-A scales each $\alpha_k$ to sum to one and recovers $\log p(z_{1:k})$ as the sum of the logs of the scale factors. The code takes exactly that: the state is the scaled $\alpha_k$, and each `update()` returns the log of its scale factor, $\log p(z_k \mid z_{1:k-1})$, and adds it to `logEvidence()`. It departs in two ways. The weights are stored as logs [discrete-spaces], and propagate and update are separate calls, so the caller can propagate without measuring or measure twice between propagations.
 
 Three days of the umbrella example. The weather persists with probability 0.7, an umbrella is seen on 90% of rainy days and 20% of dry ones, and the first day starts at even odds. Rabiner's unscaled forward variables, by hand:
 
@@ -80,9 +80,9 @@ auto const umbrella = table.observe(Sighting::index<Umbrella>());
 auto const none = table.observe(Sighting::index<NoUmbrella>());
 
 auto const day1 = filter.update(umbrella);  // exp: 0.55,     P(rain) 0.818182
-filter.predict();                           //               P(rain) 0.627273
+filter.propagate();                           //               P(rain) 0.627273
 auto const day2 = filter.update(umbrella);  // exp: 0.639091, P(rain) 0.883357
-filter.predict();
+filter.propagate();
 auto const day3 = filter.update(none);      // exp: 0.34266,  P(rain) 0.190668
 filter.logEvidence();                       // -2.11656
 std::cout << filter;
@@ -91,7 +91,7 @@ std::cout << filter;
 //     probabilities: 0.190668 0.809332
 ```
 
-The day-two prediction is $(0.7 \cdot 9 + 0.3 \cdot 2)/11 = 6.9/11 = 0.627273$. The test `MatchesAHandComputedForwardPass` checks the first two days to `1e-15` against the same fractions, `RunTimeCardinality` checks four steps on a `Finite<Eigen::Dynamic, 6>` against the recursion written in plain Eigen, and `IdentityEmissionRecoversTheSequence` checks that an identity table makes the state certain of the simulated value at every step, with each step's evidence the predicted probability of that value. A filter prints its name, with its state nested under it [printing-and-simulation].
+The day-two propagation is $(0.7 \cdot 9 + 0.3 \cdot 2)/11 = 6.9/11 = 0.627273$. The test `MatchesAHandComputedForwardPass` checks the first two days to `1e-15` against the same fractions, `RunTimeCardinality` checks four steps on a `Finite<Eigen::Dynamic, 6>` against the recursion written in plain Eigen, and `IdentityEmissionRecoversTheSequence` checks that an identity table makes the state certain of the simulated value at every step, with each step's evidence the propagated probability of that value. A filter prints its name, with its state nested under it [printing-and-simulation].
 
 ## 3. Emission models
 
@@ -212,7 +212,7 @@ The product is a sum, not a product, because two independent axes never jump at 
 
 ### The transition over an interval
 
-`transition(dt)` returns the `MarkovChain` with $\Pi = e^{Q \Delta t}$, from Eigen's `unsupported/Eigen/MatrixFunctions`, then clears the negative rounding off the zeros and rescales each row to sum to one. `predict(categorical, chain, dt)` is `predict(categorical, chain.transition(dt))`, exact over any interval, as a process model with `continuousNoise()` discretizes its own noise exactly [continuous-time-noise]. The time step is any `TimeStep` [time-steps].
+`transition(dt)` returns the `MarkovChain` with $\Pi = e^{Q \Delta t}$, from Eigen's `unsupported/Eigen/MatrixFunctions`, then clears the negative rounding off the zeros and rescales each row to sum to one. `propagate(categorical, chain, dt)` is `propagate(categorical, chain.transition(dt))`, exact over any interval, as a process model with `continuousNoise()` discretizes its own noise exactly [continuous-time-noise]. The time step is any `TimeStep` [time-steps].
 
 ```cpp
 struct Cruise {};
@@ -229,14 +229,14 @@ MarkovChain const step = maneuver.transition(0.5);
 // closed form of staying in cruise, (b + a e^{-(a+b)/2}) / (a + b): 0.894473
 
 auto const prior = CategoricalParams<Maneuver>::fromWeights(0.1, 0.9);
-auto const shortStep = predict(prior, maneuver, 0.5);
-auto const longStep = predict(prior, maneuver, 100.0);
+auto const shortStep = propagate(prior, maneuver, 0.5);
+auto const longStep = propagate(prior, maneuver, 100.0);
 shortStep.toDensity()->probabilities();  // 0.469343 0.530657
 longStep.toDensity()->probabilities();   // 0.8 0.2, the stationary (b, a) / (a + b)
 stationary(maneuver)->toDensity()->probabilities();  // 0.8 0.2
 
 auto filter = HiddenMarkovFilter{maneuver, prior};
-filter.predict(std::chrono::milliseconds{500});   // 0.469343 0.530657
+filter.propagate(std::chrono::milliseconds{500});   // 0.469343 0.530657
 ```
 
 By hand: $0.1 \cdot 0.894473 + 0.9 \cdot 0.422107 = 0.469343$. The two-state closed form is checked over four intervals to `1e-13` (`TwoStateTransitionMatchesClosedForm`), the persistent chain's probability of staying, $1/n + (n-1)/n \cdot e^{-n r t/(n-1)}$, to `1e-13`, and a zero interval gives the identity (`RunTimeCardinality`).
@@ -262,11 +262,11 @@ auto const mode = ContinuousTimeMarkovChain<Mode>::independent(maneuver, sensor)
 
 ### A fixed step is a MarkovChain
 
-The filter's chain decides its prediction: a `ContinuousTimeMarkovChain` filter has `predict(dt)` and no `predict()`, a `MarkovChain` filter the reverse (§7). A filter that always steps by the same interval is the [fixed-step-models] case, and it needs no fixed-step wrapper: the transition over that interval is a `MarkovChain`, computed once.
+The filter's chain decides its propagation: a `ContinuousTimeMarkovChain` filter has `propagate(dt)` and no `propagate()`, a `MarkovChain` filter the reverse (§7). A filter that always steps by the same interval is the [fixed-step-models] case, and it needs no fixed-step wrapper: the transition over that interval is a `MarkovChain`, computed once.
 
 ```cpp
 auto fixed = HiddenMarkovFilter{maneuver.transition(0.5), prior};  // a MarkovChain filter
-fixed.predict();
+fixed.propagate();
 // fixed.state().toDensity()->probabilities() == filter.state().toDensity()->probabilities(), bit for bit: 1
 ```
 
@@ -274,15 +274,15 @@ What a fixed-step filter gives up is the arrival step of §5, which needs the ge
 
 > ~~**Q7.** `SwitchingModel` takes only a `MarkovChain`, so an IMM whose modes switch in continuous time assigns `filter.model().chain() = generator.transition(dt)` before each irregular step (both accessors have non-const overloads). Roadmap step 15 says "`SwitchingModel` may later take this chain in place of $\Pi$". Is that for after 0.1, and should the IMM review show the workaround?~~
 >
-> ~~**Scheduled:** the template's shape is decided first after the soft launch, since adding a chain parameter later breaks more code; the continuous chain itself may follow (roadmap, "Launch", the **breaking** guide questions).~~ *Decided [switching-models]: a `SwitchingModel` with models stepped by `predict(dt)` takes a `ContinuousTimeMarkovChain` and moves the mode by $e^{Q \Delta t}$, with no template parameter added, the chain's kind following the models'; a `MarkovChain` with them doesn't compile.*
+> ~~**Scheduled:** the template's shape is decided first after the soft launch, since adding a chain parameter later breaks more code; the continuous chain itself may follow (roadmap, "Launch", the **breaking** guide questions).~~ *Decided [switching-models]: a `SwitchingModel` with models stepped by `propagate(dt)` takes a `ContinuousTimeMarkovChain` and moves the mode by $e^{Q \Delta t}$, with no template parameter added, the chain's kind following the models'; a `MarkovChain` with them doesn't compile.*
 
 ## 5. Modulated arrivals
 
-In a [Markov-modulated Poisson process](https://en.wikipedia.org/wiki/Markovian_arrival_process), events arrive at the rate $\lambda_v$ of the current value of a continuous-time chain, which may jump between events. Its likelihood is not an emission: an inter-arrival time says that *no* event arrived while the chain moved, which depends on the path through the interval and not only on the value at its end. [emissions] records why the roadmap's plan (Poisson emissions after an exact prediction) does not give the exact filter.
+In a [Markov-modulated Poisson process](https://en.wikipedia.org/wiki/Markovian_arrival_process), events arrive at the rate $\lambda_v$ of the current value of a continuous-time chain, which may jump between events. Its likelihood is not an emission: an inter-arrival time says that *no* event arrived while the chain moved, which depends on the path through the interval and not only on the value at its end. [emissions] records why the roadmap's plan (Poisson emissions after an exact propagation) does not give the exact filter.
 
 With $\Lambda = \mathrm{diag}(\lambda)$, the interval of length $\tau$ that ends in an event moves the unnormalized distribution as $p' = p\, e^{(Q - \Lambda)\tau} \Lambda$, and the closing interval of a record, which ends without one, as $p' = p\, e^{(Q - \Lambda)\tau}$. The product of the steps over a record is the likelihood $\pi \left[\prod_k e^{(Q - \Lambda)\tau_k} \Lambda\right] e^{(Q - \Lambda)\tau_{\text{end}}} \mathbf 1$ of [Fischer and Meier-Hellstern (1993)](../reference/bibliography.md#fischer1993). The code takes that closed form and applies it one interval at a time, normalizing after each and summing the logs of the totals, as §2 does for the forward variables. It departs in one place: the exponential is taken of $Q - \Lambda + \lambda_{\min} I$, and $\lambda_{\min} \tau$ is subtracted from the log-likelihood, so the slowest value's entries stay of order one however long the interval (`LongArrivalIntervalDoesNotUnderflow`: an arrival after $\tau = 1000$ gives $\log 0.5 - 1000$, where the unshifted survival $e^{-1000}$ would underflow).
 
-`ArrivalInterval<Space>{rates, endsInArrival = true}` names the observation, and the filter's `predict(dt, interval)`, or the free `predict(prior, chain, dt, interval)`, takes it in place of a prediction and an emission. It returns the interval's log-likelihood, or a `WeightError` with the state unchanged.
+`ArrivalInterval<Space>{rates, endsInArrival = true}` names the observation, and the filter's `propagate(dt, interval)`, or the free `propagate(prior, chain, dt, interval)`, takes it in place of a propagation and an emission. It returns the interval's log-likelihood, or a `WeightError` with the state unchanged.
 
 ```cpp
 auto const generator = Eigen::Matrix2d{{-0.4, 0.4}, {1.1, -1.1}};
@@ -293,12 +293,12 @@ auto const initial = CategoricalParams<Load>::fromWeights(0.7, 0.3);
 auto exact = HiddenMarkovFilter{chain, initial};
 for (double const tau : {0.37, 1.12, 0.05})
 {
-    auto const logLikelihood = exact.predict(tau, ArrivalInterval<Load>{rates});
+    auto const logLikelihood = exact.propagate(tau, ArrivalInterval<Load>{rates});
 }
 // arrival after 0.37: log-likelihood -0.53017326, P(busy) 0.53746652
 // arrival after 1.12: log-likelihood -1.6457168,  P(busy) 0.43650952
 // arrival after 0.05: log-likelihood 0.7758699,   P(busy) 0.87141386
-static_cast<void>(exact.predict(0.63, ArrivalInterval<Load>{rates, false}));
+static_cast<void>(exact.propagate(0.63, ArrivalInterval<Load>{rates, false}));
 exact.logEvidence();  // -3.0970058
 
 // The closed form in plain Eigen, without the shift:
@@ -316,7 +316,7 @@ A log-likelihood can be positive, as the third is: an arrival time is a density,
 
 ### The approximation by counts
 
-Counting arrivals over short steps of $h$ with a `PoissonEmission`, after an exact `predict(h)`, approximates the exact filter. A count is a probability where an arrival time is a density, so its log-evidence exceeds the exact one by $\log h$ per arrival. What is left is the error of splitting $e^{(Q - \Lambda)h}$ into $e^{Qh} e^{-\Lambda h}$, of first order in $h$:
+Counting arrivals over short steps of $h$ with a `PoissonEmission`, after an exact `propagate(h)`, approximates the exact filter. A count is a probability where an arrival time is a density, so its log-evidence exceeds the exact one by $\log h$ per arrival. What is left is the error of splitting $e^{(Q - \Lambda)h}$ into $e^{Qh} e^{-\Lambda h}$, of first order in $h$:
 
 ```cpp
 for (int const per : {100, 1000})
@@ -324,7 +324,7 @@ for (int const per : {100, 1000})
     double const h = 1.0 / per;
     auto counted = HiddenMarkovFilter{chain, initial};
     auto const countStep = [&](Eigen::Index n) {
-        counted.predict(h);
+        counted.propagate(h);
         static_cast<void>(counted.update(PoissonEmission<Load>{rates, n, h}));
     };
     // countStep(0) for every step of each gap but its last, countStep(1) for the last,
@@ -334,13 +334,13 @@ for (int const per : {100, 1000})
 // h = 0.001: counted - 3 log h - exact = 5.8329334e-05
 ```
 
-A tenfold refinement cuts the error eightfold here. `CountedArrivalsConvergeToTheExactFilter` measures 5.8e-4 and 8.8e-5 over its eight-arrival record and asserts a ratio above 5. The approximation costs a prediction and an update per step of $h$, a thousand of them per second of record at $h = 0.001$, where the exact filter takes one step per arrival.
+A tenfold refinement cuts the error eightfold here. `CountedArrivalsConvergeToTheExactFilter` measures 5.8e-4 and 8.8e-5 over its eight-arrival record and asserts a ratio above 5. The approximation costs a propagation and an update per step of $h$, a thousand of them per second of record at $h = 0.001$, where the exact filter takes one step per arrival.
 
 ## 6. Smoothing and the most probable sequence
 
-smoothing.md owns the smoother. What this document's headers supply is `predictJoint()`, in three overloads matching the three predictions: `predictJoint()` on a `MarkovChain` filter, `predictJoint(dt)` and `predictJoint(dt, interval)` on a continuous-time one. Each moves the state as its `predict()` does and returns a `CategoricalPredictedJoint{filtered, predicted, transitions}` with $\mathrm{predicted} = K^T \mathrm{filtered}$ exactly. $K$ is $\Pi$, or $e^{Q \Delta t}$, or for an arrival interval the step $e^{(Q - \Lambda)\Delta t}[\Lambda]$ divided by its total, which is no longer stochastic, since the step observed something. `predictJoint(dt, interval)` returns `std::expected`, with the same error as `predict(dt, interval)`.
+smoothing.md owns the smoother. What this document's headers supply is `propagateJoint()`, in three overloads matching the three propagations: `propagateJoint()` on a `MarkovChain` filter, `propagateJoint(dt)` and `propagateJoint(dt, interval)` on a continuous-time one. Each moves the state as its `propagate()` does and returns a `CategoricalPropagatedJoint{filtered, propagated, transitions}` with $\mathrm{propagated} = K^T \mathrm{filtered}$ exactly. $K$ is $\Pi$, or $e^{Q \Delta t}$, or for an arrival interval the step $e^{(Q - \Lambda)\Delta t}[\Lambda]$ divided by its total, which is no longer stochastic, since the step observed something. `propagateJoint(dt, interval)` returns `std::expected`, with the same error as `propagate(dt, interval)`.
 
-A `CategoricalHistory` records the joints, and `smooth(latest)`, `transitionPosterior()`, and `mostProbableSequence()` (Viterbi, [Viterbi (1967)](../reference/bibliography.md#viterbi1967) in the max-product form of Rabiner's §III-B) run over it. The smoother reads filtered and predicted distributions rather than Rabiner's backward variables, so the history keeps no measurements. Continuing §2's three days:
+A `CategoricalHistory` records the joints, and `smooth(latest)`, `transitionPosterior()`, and `mostProbableSequence()` (Viterbi, [Viterbi (1967)](../reference/bibliography.md#viterbi1967) in the max-product form of Rabiner's §III-B) run over it. The smoother reads filtered and propagated distributions rather than Rabiner's backward variables, so the history keeps no measurements. Continuing §2's three days:
 
 ```cpp
 auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
@@ -348,7 +348,7 @@ auto history = CategoricalHistory<Weather>{};
 static_cast<void>(filter.update(table.observe(Sighting::index<Umbrella>())));
 for (auto const z : {Sighting::index<Umbrella>(), Sighting::index<NoUmbrella>()})
 {
-    history.push(filter.predictJoint());
+    history.push(filter.propagateJoint());
     static_cast<void>(filter.update(table.observe(z)));
 }
 history.smooth(filter.state());
@@ -363,19 +363,19 @@ By hand, with Rabiner's backward variables: $\beta_3 = (1, 1)$, $\beta_2 = \Pi\,
 
 ## 7. What misuse looks like
 
-Predicting with the wrong chain's step fails to compile, with the constraint named:
+Propagating with the wrong chain's step fails to compile, with the constraint named:
 
 ```cpp
 auto discrete = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
-discrete.predict(0.5);
-// clang: error: no matching member function for call to 'predict'
+discrete.propagate(0.5);
+// clang: error: no matching member function for call to 'propagate'
 //   note: candidate template ignored: constraints not satisfied [with dt:auto = double]
 //   note: because 'internal::IsContinuousTimeChain<Emrys::MarkovChain<Weather>>' evaluated to false
 // gcc:   note: the expression 'IsContinuousTimeChain<Chain_> [with Chain_ = Emrys::MarkovChain<Weather, double>]'
 //          evaluated to 'false'
 
 auto continuous = HiddenMarkovFilter{ContinuousTimeMarkovChain<Weather>::persistent(1.0)};
-continuous.predict();
+continuous.propagate();
 // clang: note: because '!internal::IsContinuousTimeChain<Emrys::ContinuousTimeMarkovChain<Weather>>' evaluated to false
 ```
 
@@ -389,7 +389,7 @@ static_cast<void>(discrete.update(table));
 // gcc:   note: the required expression 'emission.logLikelihoods(space, out)' is invalid
 ```
 
-The Clang messages name `internal::IsContinuousTimeChain`, an internal name, where a reader wants "this filter's chain is a `MarkovChain`; call `predict()`". The chain on another scalar is the `static_assert` of §1. A chain or a state on a different instance of a resizable space, an observation out of range, an emission matrix whose rows do not sum to one, and a generator whose rows do not sum to zero are assertions at run time.
+The Clang messages name `internal::IsContinuousTimeChain`, an internal name, where a reader wants "this filter's chain is a `MarkovChain`; call `propagate()`". The chain on another scalar is the `static_assert` of §1. A chain or a state on a different instance of a resizable space, an observation out of range, an emission matrix whose rows do not sum to one, and a generator whose rows do not sum to zero are assertions at run time.
 
 ## 8. Smaller notes
 
@@ -401,7 +401,7 @@ The Clang messages name `internal::IsContinuousTimeChain`, an internal name, whe
 
 > **Q9.** *Settled: no longer reproduces.* ~~GCC 14 at `-O1` warns `-Wmaybe-uninitialized` inside `Categorical::fromLogWeights()`, on the empty tag space it moves into the result, when inlined into `internal::moveByKernel()` (the arrival step) and `smoothStep()`. Every program in §5 and §6 shows it; Clang is silent.~~ Since [categorical-params] the arrival step builds its posterior as a `CategoricalParams` from log-weights, without `fromLogWeights()`, and the program running §2 to §8 compiles at `-O1 -Wall` under GCC 14 with no warning on 2026-11-04. The roadmap's list of GCC 14 `-Wmaybe-uninitialized` warnings still names the arrival step and `smoothStep`, and can drop them.
 
-> **Q10.** The Doxygen comment of `predict(prior, chain, dt, interval)` in `Models/Emission.h` has a blank line inside the comment block and a line starting `* * one`, which renders as a list item, and its sentences break mid-phrase; the comments of `internal::ArrivalKernel` and `internal::arrivalKernel()` break the same way. A reformatting slip, presumably from clang-format; still there on 2026-11-04, and the roadmap lists it.
+> **Q10.** The Doxygen comment of `propagate(prior, chain, dt, interval)` in `Models/Emission.h` has a blank line inside the comment block and a line starting `* * one`, which renders as a list item, and its sentences break mid-phrase; the comments of `internal::ArrivalKernel` and `internal::arrivalKernel()` break the same way. A reformatting slip, presumably from clang-format; still there on 2026-11-04, and the roadmap lists it.
 
 ## Questions
 
@@ -411,7 +411,7 @@ The Clang messages name `internal::IsContinuousTimeChain`, an internal name, whe
 4. ~~**Q4.** `EmissionTable::observe()` on a temporary compiles and dangles; delete its `&&` overload as the view convention says? (§3)~~ *Decided: deleted.*
 5. **Q5.** The arrival emissions copy their rates into every measurement, allocating on an unbounded space; borrow them as the table does? (§3)
 6. **Q6.** `persistent()` takes a probability of staying on `MarkovChain` and a rate of leaving on `ContinuousTimeMarkovChain`; rename one? (§4)
-7. ~~**Q7.** `SwitchingModel` takes no continuous-time chain; after 0.1, and document the workaround in the IMM review? (§4)~~ *Decided [switching-models]: models stepped by `predict(dt)` take a `ContinuousTimeMarkovChain`.*
+7. ~~**Q7.** `SwitchingModel` takes no continuous-time chain; after 0.1, and document the workaround in the IMM review? (§4)~~ *Decided [switching-models]: models stepped by `propagate(dt)` take a `ContinuousTimeMarkovChain`.*
 8. **Q8.** `simulate()` draws a chain's next value; the emission models have no draw of their observation; add one? (§8)
 9. ~~**Q9.** GCC 14 `-Wmaybe-uninitialized` in `Categorical::fromLogWeights()` through the arrival step and the smoother. (§8)~~ *Settled: no longer reproduces as of 2026-11-04.*
-10. **Q10.** Doxygen comment formatting in `Models/Emission.h`'s arrival `predict()` and `arrivalKernel()`. (§8)
+10. **Q10.** Doxygen comment formatting in `Models/Emission.h`'s arrival `propagate()` and `arrivalKernel()`. (§8)

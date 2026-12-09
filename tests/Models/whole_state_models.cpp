@@ -2,11 +2,11 @@
 // [function-scalars], [whole-state-models], [sensors]), in Models/Methods.h (internal::callForm()),
 // Models/ProcessModel.h, Models/MeasurementModel.h, and Models/Batched.h: a model's function written as h(x),
 // h(inSpace, x), or h(inSpace, outSpace, x), and a process model's with dt after, with or without its scalar as a
-// template parameter, predicts and updates bitwise alike, per point and batched; a model without reads() and writes()
+// template parameter, propagates and updates bitwise alike, per point and batched; a model without reads() and writes()
 // reads and writes the whole state, with its noise over it, and a constant-velocity filter on Linear<4> written so
 // equals the tagged one on Composite<Position, Velocity>; a whole-state measurement's output space is its noise's; and
-// the matrix process model processModel(F, noise) is the textbook Kalman filter's prediction. Expected values come from
-// the tagged models, which the other tests check, and from the textbook equations written out in plain Eigen.
+// the matrix process model processModel(F, noise) is the textbook Kalman filter's propagation. Expected values come
+// from the tagged models, which the other tests check, and from the textbook equations written out in plain Eigen.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Batched.h>
@@ -317,16 +317,16 @@ static_assert(std::is_same_v<
               )),
               float>);
 
-// A process model and a measurement model written in each of the three forms predict and update bit
+// A process model and a measurement model written in each of the three forms propagate and update bit
 // for bit alike, under a linear and a sigma-point method.
-TEST(FunctionForms, ThreeFormsPredictAndUpdateAlike)
+TEST(FunctionForms, ThreeFormsPropagateAndUpdateAlike)
 {
     auto const x = prior<Tagged>();
     auto const z = Eigen::Vector2d{3.4, 1.7};
     auto const check = [&](auto const & method) {
-        auto const full = Emrys::predict(method, x, taggedProcess(), timeStep);
-        expectBitwise(Emrys::predict(method, x, taggedProcessInOneSpace(), timeStep), full);
-        expectBitwise(Emrys::predict(method, x, taggedProcessWithoutSpaces(), timeStep), full);
+        auto const full = Emrys::propagate(method, x, taggedProcess(), timeStep);
+        expectBitwise(Emrys::propagate(method, x, taggedProcessInOneSpace(), timeStep), full);
+        expectBitwise(Emrys::propagate(method, x, taggedProcessWithoutSpaces(), timeStep), full);
         auto const expected = Emrys::update(full, Emrys::observe(method, fixInFullForm(), z));
         ASSERT_TRUE(expected);
         auto const compare = [&](auto const & model) {
@@ -342,9 +342,9 @@ TEST(FunctionForms, ThreeFormsPredictAndUpdateAlike)
     check(methods::unscented());
 }
 
-// A batched function in each of its forms predicts and updates bit for bit alike, and as the
+// A batched function in each of its forms propagates and updates bit for bit alike, and as the
 // per-point form does to rounding.
-TEST(FunctionForms, BatchedFormsPredictAndUpdateAlike)
+TEST(FunctionForms, BatchedFormsPropagateAndUpdateAlike)
 {
     auto const x = prior<Tagged>();
     auto const process = [](auto f) {
@@ -390,20 +390,20 @@ TEST(FunctionForms, BatchedFormsPredictAndUpdateAlike)
     });
     auto const z = Eigen::Vector2d{3.4, 1.7};
     auto const check = [&](auto const & method) {
-        auto const predicted = Emrys::predict(method, x, full, timeStep);
-        expectBitwise(Emrys::predict(method, x, oneSpace, timeStep), predicted);
-        expectBitwise(Emrys::predict(method, x, withoutSpaces, timeStep), predicted);
-        expectSame(Emrys::predict(method, x, taggedProcess(), timeStep), predicted);
-        auto const expected = Emrys::update(predicted, Emrys::observe(method, fullFix, z));
+        auto const propagated = Emrys::propagate(method, x, full, timeStep);
+        expectBitwise(Emrys::propagate(method, x, oneSpace, timeStep), propagated);
+        expectBitwise(Emrys::propagate(method, x, withoutSpaces, timeStep), propagated);
+        expectSame(Emrys::propagate(method, x, taggedProcess(), timeStep), propagated);
+        auto const expected = Emrys::update(propagated, Emrys::observe(method, fullFix, z));
         ASSERT_TRUE(expected);
         auto const compare = [&](auto const & model) {
-            auto const updated = Emrys::update(predicted, Emrys::observe(method, model, z));
+            auto const updated = Emrys::update(propagated, Emrys::observe(method, model, z));
             ASSERT_TRUE(updated);
             expectBitwise(updated->branches.front().posterior, expected->branches.front().posterior);
         };
         compare(oneSpaceFix);
         compare(fixWithoutSpace);
-        auto const perPoint = Emrys::update(predicted, Emrys::observe(method, fixInFullForm(), z));
+        auto const perPoint = Emrys::update(propagated, Emrys::observe(method, fixInFullForm(), z));
         ASSERT_TRUE(perPoint);
         expectSame(expected->branches.front().posterior, perPoint->branches.front().posterior);
     };
@@ -412,7 +412,7 @@ TEST(FunctionForms, BatchedFormsPredictAndUpdateAlike)
 }
 
 // A whole-state constant-velocity model on Linear<4>, f(x, dt) with continuousNoise() of a matrix,
-// predicts as the tagged model does on Composite<Position, Velocity>, and so does the same model with
+// propagates as the tagged model does on Composite<Position, Velocity>, and so does the same model with
 // additiveNoise() of the discretized Gaussian over its fixed step.
 TEST(WholeStateModels, ConstantVelocityOnLinearMatchesTheTaggedModel)
 {
@@ -432,11 +432,11 @@ TEST(WholeStateModels, ConstantVelocityOnLinearMatchesTheTaggedModel)
     EXPECT_TRUE(continuous.partitions(PlainState{}));
     static_assert(decltype(continuous)::staticPartition<PlainState>() == Emrys::internal::StaticPartition::holds);
     auto const check = [&](auto const & method) {
-        auto const expected = Emrys::predict(method, prior<Tagged>(), taggedProcess(), timeStep);
-        auto const predicted = Emrys::predict(method, prior<PlainState>(), continuous, timeStep);
-        static_assert(std::is_same_v<decltype(predicted), GaussianParams<PlainState> const>);
-        expectSame(predicted, expected);
-        expectSame(Emrys::predict(prior<PlainState>(), Emrys::fixedStep(additive, timeStep, method)), expected);
+        auto const expected = Emrys::propagate(method, prior<Tagged>(), taggedProcess(), timeStep);
+        auto const propagated = Emrys::propagate(method, prior<PlainState>(), continuous, timeStep);
+        static_assert(std::is_same_v<decltype(propagated), GaussianParams<PlainState> const>);
+        expectSame(propagated, expected);
+        expectSame(Emrys::propagate(prior<PlainState>(), Emrys::fixedStep(additive, timeStep, method)), expected);
     };
     check(methods::linearized());
     check(methods::unscented());
@@ -502,7 +502,7 @@ TEST(WholeStateModels, PositionFixOnLinearMatchesTheTaggedFix)
 // The matrix process model processModel(F, noise) and the matrix fix are the textbook Kalman
 // filter: x = F x, P = F P F' + Q, then the update with K = P H' S^-1, written out in plain Eigen,
 // under a linear and a sigma-point method over its fixed step, which its additiveNoise() holds, and
-// as a KalmanFilter with no lambda written. It predicts
+// as a KalmanFilter with no lambda written. It propagates
 // as the whole-state function does, and its fixed step caches F as its transition. Its noises are
 // given by their covariances alone, Q and R, and are zero-mean.
 TEST(WholeStateModels, MatrixModelsAreTheTextbookKalmanFilter)
@@ -513,22 +513,25 @@ TEST(WholeStateModels, MatrixModelsAreTheTextbookKalmanFilter)
     auto const fix = Emrys::measurementModel(Emrys::affine(fixMatrix()), Emrys::additiveNoise(fixCovariance()));
     auto const z = Eigen::Vector2d{3.4, 1.7};
 
-    Eigen::Vector4d const predictedMean = f * priorMean();
-    Eigen::Matrix4d const predictedCov = f * priorCovariance() * f.transpose() + q;
+    Eigen::Vector4d const propagatedMean = f * priorMean();
+    Eigen::Matrix4d const propagatedCov = f * priorCovariance() * f.transpose() + q;
     Eigen::Matrix<double, 2, 4> const h = fixMatrix();
-    Eigen::Matrix2d const s = h * predictedCov * h.transpose() + fixCovariance();
-    Eigen::Matrix<double, 4, 2> const gain = predictedCov * h.transpose() * s.inverse();
-    Eigen::Vector4d const mean = predictedMean + gain * (z - h * predictedMean);
-    Eigen::Matrix4d const cov = (Eigen::Matrix4d::Identity() - gain * h) * predictedCov;
+    Eigen::Matrix2d const s = h * propagatedCov * h.transpose() + fixCovariance();
+    Eigen::Matrix<double, 4, 2> const gain = propagatedCov * h.transpose() * s.inverse();
+    Eigen::Vector4d const mean = propagatedMean + gain * (z - h * propagatedMean);
+    Eigen::Matrix4d const cov = (Eigen::Matrix4d::Identity() - gain * h) * propagatedCov;
 
     auto const check = [&](auto const & method) {
-        auto const predicted = Emrys::predict(prior<PlainState>(), Emrys::fixedStep(model, timeStep, method));
-        EXPECT_LT((predicted.mean() - predictedMean).norm(), 1e-12);
+        auto const propagated = Emrys::propagate(prior<PlainState>(), Emrys::fixedStep(model, timeStep, method));
+        EXPECT_LT((propagated.mean() - propagatedMean).norm(), 1e-12);
         EXPECT_LT(
-            (predicted.covarianceLower() - predictedCov).template triangularView<Eigen::Lower>().toDenseMatrix().norm(),
+            (propagated.covarianceLower() - propagatedCov)
+                .template triangularView<Eigen::Lower>()
+                .toDenseMatrix()
+                .norm(),
             1e-12
         );
-        auto const updated = Emrys::update(predicted, Emrys::observe(method, fix, z));
+        auto const updated = Emrys::update(propagated, Emrys::observe(method, fix, z));
         ASSERT_TRUE(updated);
         auto const & posterior = updated->branches.front().posterior;
         EXPECT_LT((posterior.mean() - mean).norm(), 1e-12);
@@ -542,13 +545,13 @@ TEST(WholeStateModels, MatrixModelsAreTheTextbookKalmanFilter)
 
     auto filter = Emrys::KalmanFilter{Emrys::fixedStep(model, timeStep), prior<PlainState>()};
     EXPECT_LT((filter.model().transition() - f).norm(), 1e-15);
-    filter.predict();
+    filter.propagate();
     ASSERT_TRUE(filter.update(Emrys::observe(fix, z)));
     EXPECT_LT((filter.state().mean() - mean).norm(), 1e-12);
 }
 
 // A whole-state batched process model writes the whole Jacobian per column, jacobian(Y, j) under
-// jacobians::perColumn(), and predicts as the matrix model does over its step, which only fixedStep() takes.
+// jacobians::perColumn(), and propagates as the matrix model does over its step, which only fixedStep() takes.
 TEST(WholeStateModels, BatchedWholeStateModelWritesTheWholeJacobian)
 {
     Eigen::Matrix4d const f = transitionMatrix();
@@ -573,8 +576,8 @@ TEST(WholeStateModels, BatchedWholeStateModelWritesTheWholeJacobian)
     auto const matrix = Emrys::processModel(Emrys::affine(f), noise);
     auto const check = [&](auto const & method) {
         expectSame(
-            Emrys::predict(method, prior<PlainState>(), batched, timeStep),
-            Emrys::predict(prior<PlainState>(), Emrys::fixedStep(matrix, timeStep, method))
+            Emrys::propagate(method, prior<PlainState>(), batched, timeStep),
+            Emrys::propagate(prior<PlainState>(), Emrys::fixedStep(matrix, timeStep, method))
         );
     };
     check(methods::linearized());

@@ -179,7 +179,7 @@ boundCovariance(Bound const & bound)
 
 // For an affine model and a linear measurement the Jacobians are constant, so the recursion is the
 // Kalman filter's on the information matrix, which the paper notes below eq. (36): over ten steps
-// of prediction and a position fix, the bound's inverse is the filter's covariance. The truths are
+// of propagation and a position fix, the bound's inverse is the filter's covariance. The truths are
 // not read, and the tolerance is rounding through two inversions per step.
 TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceForAnAffineModel)
 {
@@ -189,8 +189,8 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceForAnAffineModel)
     Vector4 const truth = initial.mean();
     for (int k = 0; k < 10; ++k)
     {
-        filter.predict(1.0);
-        ASSERT_TRUE(bound.predict(makeModel(), truth, 1.0).has_value());
+        filter.propagate(1.0);
+        ASSERT_TRUE(bound.propagate(makeModel(), truth, 1.0).has_value());
         auto const fix = makeFix(Eigen::Vector2d{double(k), 0.5 * k});
         ASSERT_TRUE(filter.update(fix).value().accepted);
         ASSERT_TRUE(bound.update(truth, makeFixModel()).has_value());
@@ -214,8 +214,8 @@ TEST(PosteriorCramerRaoBound, OneTruthIsAnExtendedKalmanFilterOnTheTruth)
     {
         Vector4 const before = truth;
         truth = Emrys::propagate(State{}, truth, model, 1.0);
-        filter.predict(1.0);
-        ASSERT_TRUE(bound.predict(model, before, 1.0).has_value());
+        filter.propagate(1.0);
+        ASSERT_TRUE(bound.propagate(model, before, 1.0).has_value());
         for (auto const & anchor : anchors)
         {
             auto const range = makeRange(anchor, rangeOf(anchor, truth));
@@ -228,9 +228,9 @@ TEST(PosteriorCramerRaoBound, OneTruthIsAnExtendedKalmanFilterOnTheTruth)
         {
             Matrix4 f = Matrix4::Identity();
             f.topRightCorner<2, 2>() = Eigen::Matrix2d::Identity();
-            Matrix4 const predicted =
+            Matrix4 const propagated =
                 f * initial.covarianceLower() * f.transpose() + Emrys::FixedStepModel{model, State{}, 1.0}.noise();
-            Matrix4 info = predicted.inverse();
+            Matrix4 info = propagated.inverse();
             for (auto const & anchor : anchors)
             {
                 Eigen::Matrix<double, 1, 4> h = Eigen::Matrix<double, 1, 4>::Zero();
@@ -268,8 +268,8 @@ TEST(PosteriorCramerRaoBound, IsInTheTangentSpaceOfAUnitQuaternion)
     {
         Eigen::Matrix<double, 8, 1> const before = truth;
         truth = Emrys::propagate(Motion{}, truth, model, 1.0);
-        filter.predict(1.0);
-        ASSERT_TRUE(bound.predict(model, before, 1.0).has_value());
+        filter.propagate(1.0);
+        ASSERT_TRUE(bound.propagate(model, before, 1.0).has_value());
         for (auto const & axis : {forward, up})
         {
             Eigen::Vector3d const observed = rotate(truth.head<4>(), axis);
@@ -294,7 +294,7 @@ TEST(PosteriorCramerRaoBound, IsInTheTangentSpaceOfAUnitQuaternion)
 }
 
 // Over several truths each expectation is the mean over the columns, taken before the recursion
-// inverts, against eqs. (21) and (34) to (36) in plain Eigen: the prediction of a model whose
+// inverts, against eqs. (21) and (34) to (36) in plain Eigen: the propagation of a model whose
 // Jacobian depends on the state, and the update by a range, whose Jacobian does too.
 TEST(PosteriorCramerRaoBound, AveragesTheJacobianProductsOverTheTruths)
 {
@@ -305,7 +305,7 @@ TEST(PosteriorCramerRaoBound, AveragesTheJacobianProductsOverTheTruths)
     Eigen::Matrix2d const prior{{2.0, 0.3}, {0.3, 1.0}};
     auto bound = PosteriorCramerRaoBound<CubicState>{CubicState{}, Eigen::Matrix2d{prior.inverse()}};
     double const dt = 0.5;
-    ASSERT_TRUE(bound.predict(model, truths, dt).has_value());
+    ASSERT_TRUE(bound.propagate(model, truths, dt).has_value());
 
     Eigen::Matrix2d const q = 0.2 * dt * Eigen::Matrix2d::Identity();
     Eigen::Matrix2d const qInverse = q.inverse();
@@ -318,15 +318,15 @@ TEST(PosteriorCramerRaoBound, AveragesTheJacobianProductsOverTheTruths)
         meanJacobian += f / 3.0;
         d11 += f.transpose() * qInverse * f / 3.0;
     }
-    Eigen::Matrix2d const predicted =
+    Eigen::Matrix2d const propagated =
         qInverse - qInverse * meanJacobian * (prior.inverse() + d11).inverse() * meanJacobian.transpose() * qInverse;
-    EXPECT_TRUE(bound.info().isApprox(predicted, 1e-12));
+    EXPECT_TRUE(bound.info().isApprox(propagated, 1e-12));
 
     // Each truth's range: the bound reads only the model's function and noise, so no observation is
     // needed.
     auto const anchor = Eigen::Vector2d{4.0, -3.0};
     ASSERT_TRUE(bound.update(truths, makeRangeModel<Cubic>(anchor)).has_value());
-    Eigen::Matrix2d updated = predicted;
+    Eigen::Matrix2d updated = propagated;
     for (Eigen::Index i = 0; i < truths.cols(); ++i)
     {
         Eigen::RowVector2d const h = (truths.col(i) - anchor).normalized().transpose();
@@ -346,9 +346,9 @@ TEST(PosteriorCramerRaoBound, AFixedStepModelStepsAsItsModel)
     auto byModel = byStep;
     auto byPolicy = byStep;
     EXPECT_EQ(byStep.space(), CubicState{});
-    ASSERT_TRUE(byStep.predict(fixed, truth).has_value());
-    ASSERT_TRUE(byModel.predict(model, truth, 0.5).has_value());
-    ASSERT_TRUE(byPolicy.predict(Emrys::execution::sequential, fixed, truth).has_value());
+    ASSERT_TRUE(byStep.propagate(fixed, truth).has_value());
+    ASSERT_TRUE(byModel.propagate(model, truth, 0.5).has_value());
+    ASSERT_TRUE(byPolicy.propagate(Emrys::execution::sequential, fixed, truth).has_value());
     EXPECT_EQ(byStep.info(), byModel.info());
     EXPECT_EQ(byPolicy.info(), byModel.info());
 }
@@ -360,16 +360,16 @@ TEST(PosteriorCramerRaoBound, StartsFromNoInfo)
     auto bound = PosteriorCramerRaoBound<State>{State{}, Matrix4::Zero()};
     Vector4 const truth = Vector4::Zero();
     EXPECT_EQ(bound.covariance().error(), GaussianError::Singular);
-    ASSERT_TRUE(bound.predict(makeModel(), truth, 1.0).has_value());
+    ASSERT_TRUE(bound.propagate(makeModel(), truth, 1.0).has_value());
     ASSERT_TRUE(bound.update(truth, makeFixModel()).has_value());
     EXPECT_EQ(bound.covariance().error(), GaussianError::Singular);
-    ASSERT_TRUE(bound.predict(makeModel(), truth, 1.0).has_value());
+    ASSERT_TRUE(bound.propagate(makeModel(), truth, 1.0).has_value());
     ASSERT_TRUE(bound.update(truth, makeFixModel()).has_value());
     EXPECT_TRUE(bound.covariance().has_value());
 }
 
 // The same over step sizes and noise densities whose terms do not cancel to exact zeros: from no
-// information a prediction leaves about epsilon times its terms where the information is zero,
+// information a propagation leaves about epsilon times its terms where the information is zero,
 // which covariance() takes for none, and the least information a second fix gives, about 233
 // epsilon of its terms at dt = 0.01 and q = 1e-6, it takes for information.
 TEST(PosteriorCramerRaoBound, TellsRoundingFromInfo)
@@ -381,11 +381,11 @@ TEST(PosteriorCramerRaoBound, TellsRoundingFromInfo)
             auto bound = PosteriorCramerRaoBound<State>{State{}, Matrix4::Zero()};
             Vector4 const truth = Vector4::Zero();
             auto const model = ConstantVelocity<Position, Velocity>{q};
-            ASSERT_TRUE(bound.predict(model, truth, dt).has_value());
+            ASSERT_TRUE(bound.propagate(model, truth, dt).has_value());
             ASSERT_TRUE(bound.update(truth, makeFixModel()).has_value());
             EXPECT_EQ(bound.covariance().error_or(GaussianError::NotPositiveDefinite), GaussianError::Singular)
                 << "dt " << dt << ", q " << q;
-            ASSERT_TRUE(bound.predict(model, truth, dt).has_value());
+            ASSERT_TRUE(bound.propagate(model, truth, dt).has_value());
             ASSERT_TRUE(bound.update(truth, makeFixModel()).has_value());
             EXPECT_TRUE(bound.covariance().has_value()) << "dt " << dt << ", q " << q;
         }
@@ -393,7 +393,7 @@ TEST(PosteriorCramerRaoBound, TellsRoundingFromInfo)
 }
 
 // A constant bias beside a constant-velocity target, both seen in one position fix: the bias block
-// has no noise, so Q is singular, and the prediction is Bergman (1999), Theorem 4.6,
+// has no noise, so Q is singular, and the propagation is Bergman (1999), Theorem 4.6,
 // J = (F J^-1 F^T + Q)^-1, which the Kalman filter's covariance equals at every step, as for a
 // positive definite Q. The first step is also checked by hand in plain Eigen.
 TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
@@ -415,14 +415,14 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
     Vector6 const truth = initial.mean();
     for (int k = 0; k < 10; ++k)
     {
-        filter.predict(1.0);
-        ASSERT_TRUE(bound.predict(model, truth, 1.0).has_value());
+        filter.propagate(1.0);
+        ASSERT_TRUE(bound.propagate(model, truth, 1.0).has_value());
         if (k == 0)
         {
             Matrix6 f = Matrix6::Identity();
             f.block<2, 2>(0, 2) = Eigen::Matrix2d::Identity();
-            Matrix6 const predicted = f * initial.covarianceLower() * f.transpose() + noise;
-            EXPECT_TRUE(bound.info().isApprox(predicted.inverse(), 1e-12));
+            Matrix6 const propagated = f * initial.covarianceLower() * f.transpose() + noise;
+            EXPECT_TRUE(bound.info().isApprox(propagated.inverse(), 1e-12));
         }
         auto const z = observe(methods::linearized(), fix, Eigen::Vector2d{double(k), 0.5 * k});
         ASSERT_TRUE(filter.update(z).value().accepted);
@@ -431,7 +431,7 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
     }
 }
 
-// Through a singular Q the prediction inverts J, so it needs information in every direction: from
+// Through a singular Q the propagation inverts J, so it needs information in every direction: from
 // none it is refused and the bound is left as it was. A model with no noise at all and the identity
 // transition leaves J as it was. A model that gives no transition matrix has only Tichavsky et al.'s
 // limit for a singular Q (Section IV, eq. (79)) and is refused.
@@ -441,11 +441,11 @@ TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
     auto const noiseless = blockwise(Constant<Position>{}, Constant<Velocity>{});
     auto bound = PosteriorCramerRaoBound<State>::create(makeInitial(truth)).value();
     Matrix4 const before = bound.info();
-    ASSERT_TRUE(bound.predict(noiseless, truth, 1.0).has_value());
+    ASSERT_TRUE(bound.propagate(noiseless, truth, 1.0).has_value());
     EXPECT_TRUE(bound.info().isApprox(before, 1e-14));
 
     auto blind = PosteriorCramerRaoBound<State>{State{}, Matrix4::Zero()};
-    EXPECT_EQ(blind.predict(noiseless, truth, 1.0).error(), GaussianError::Singular);
+    EXPECT_EQ(blind.propagate(noiseless, truth, 1.0).error(), GaussianError::Singular);
     EXPECT_EQ(blind.info(), Matrix4::Zero());
 
     auto drag = PosteriorCramerRaoBound<CubicState>{CubicState{}, Eigen::Matrix2d::Identity()};
@@ -456,7 +456,7 @@ TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
         reads(path<Cubic>),
         Emrys::writes(path<Cubic>)
     );
-    EXPECT_EQ(drag.predict(still, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(drag.propagate(still, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::NotPositiveDefinite);
     EXPECT_EQ(drag.info(), Eigen::Matrix2d::Identity());
 }
 
@@ -483,6 +483,6 @@ TEST(PosteriorCramerRaoBound, RefusesASingularNoiseOrPrior)
 
     auto blind = PosteriorCramerRaoBound<CubicState>{CubicState{}, Eigen::Matrix2d::Zero()};
     auto const stalled = cubicDrag(1.0 / 3.0, 0.2);
-    EXPECT_EQ(blind.predict(stalled, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::Singular);
+    EXPECT_EQ(blind.propagate(stalled, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::Singular);
     EXPECT_EQ(blind.info(), Eigen::Matrix2d::Zero());
 }

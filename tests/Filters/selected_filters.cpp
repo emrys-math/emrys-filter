@@ -228,14 +228,14 @@ expectSameGaussian(A const & a, B const & b, double tolerance)
 
 }  // namespace
 
-// The Kalman filter in each form predicts and updates through the selections as through the tagged blocks.
+// The Kalman filter in each form propagates and updates through the selections as through the tagged blocks.
 TEST(SelectedFilters, EachGaussianFormStepsAsTheTaggedBlocks)
 {
     {
         auto selected = Emrys::KalmanFilter{selectedMotion(), mapPrior(), methods::unscented()};
         auto byTag = Emrys::KalmanFilter{taggedMotion(), taggedPrior(), methods::unscented()};
-        selected.predict(0.5);
-        byTag.predict(0.5);
+        selected.propagate(0.5);
+        byTag.propagate(0.5);
         ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
         ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
         expectSameGaussian(selected.state(), byTag.state(), 1e-12);
@@ -243,8 +243,8 @@ TEST(SelectedFilters, EachGaussianFormStepsAsTheTaggedBlocks)
     {
         auto selected = Emrys::SqrtKalmanFilter{selectedMotion(), Emrys::toSqrt(mapPrior()).value()};
         auto byTag = Emrys::SqrtKalmanFilter{taggedMotion(), Emrys::toSqrt(taggedPrior()).value()};
-        ASSERT_TRUE(selected.predict(0.5));
-        ASSERT_TRUE(byTag.predict(0.5));
+        ASSERT_TRUE(selected.propagate(0.5));
+        ASSERT_TRUE(byTag.propagate(0.5));
         ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
         ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
         expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-11);
@@ -252,8 +252,8 @@ TEST(SelectedFilters, EachGaussianFormStepsAsTheTaggedBlocks)
     {
         auto selected = Emrys::InfoFilter{selectedMotion(), Emrys::toInfo(mapPrior()).value()};
         auto byTag = Emrys::InfoFilter{taggedMotion(), Emrys::toInfo(taggedPrior()).value()};
-        ASSERT_TRUE(selected.predict(0.5));
-        ASSERT_TRUE(byTag.predict(0.5));
+        ASSERT_TRUE(selected.propagate(0.5));
+        ASSERT_TRUE(byTag.propagate(0.5));
         ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
         ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
         expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-10);
@@ -261,8 +261,8 @@ TEST(SelectedFilters, EachGaussianFormStepsAsTheTaggedBlocks)
     {
         auto selected = Emrys::SqrtInfoFilter{selectedMotion(), Emrys::toSqrtInfo(mapPrior()).value()};
         auto byTag = Emrys::SqrtInfoFilter{taggedMotion(), Emrys::toSqrtInfo(taggedPrior()).value()};
-        ASSERT_TRUE(selected.predict(0.5));
-        ASSERT_TRUE(byTag.predict(0.5));
+        ASSERT_TRUE(selected.propagate(0.5));
+        ASSERT_TRUE(byTag.propagate(0.5));
         ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
         ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
         expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-10);
@@ -283,8 +283,8 @@ TEST(SelectedFilters, AGaussianMixtureStepsAsTheTaggedBlocks)
     }
     auto selected = Emrys::GaussianMixtureFilter{selectedMotion(), std::move(selectedMixture)};
     auto byTag = Emrys::GaussianMixtureFilter{taggedMotion(), std::move(taggedMixture)};
-    selected.predict(0.5);
-    byTag.predict(0.5);
+    selected.propagate(0.5);
+    byTag.propagate(0.5);
     ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
     ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
     ASSERT_EQ(selected.state().size(), byTag.state().size());
@@ -308,15 +308,15 @@ TEST(SelectedFilters, AParticleFilterStepsAsTheTaggedBlocks)
     auto byTag = Emrys::ParticleFilter{taggedMotion(), Emrys::ParticleSet<Tagged>{Tagged{}, states}};
     auto selectedRng = std::mt19937_64{7};
     auto taggedRng = std::mt19937_64{7};
-    selected.predict(selectedRng, 0.5);
-    byTag.predict(taggedRng, 0.5);
+    selected.propagate(selectedRng, 0.5);
+    byTag.propagate(taggedRng, 0.5);
     EXPECT_LT((selected.state().states() - byTag.state().states()).norm(), 1e-12);
     ASSERT_TRUE(selected.update(observe(selectedSighting(), observed)));
     ASSERT_TRUE(byTag.update(observe(taggedSighting(), observed)));
     EXPECT_LT((selected.state().logWeights() - byTag.state().logWeights()).matrix().norm(), 1e-10);
 }
 
-// The Rao-Blackwellized particle filter, sampling the vehicle's position, predicts each particle's
+// The Rao-Blackwellized particle filter, sampling the vehicle's position, propagates each particle's
 // Gaussian over the rest through the selected writes, and updates it through a sighting of one
 // landmark, as through the tagged blocks.
 TEST(SelectedFilters, ARaoBlackwellizedFilterStepsAsTheTaggedBlocks)
@@ -327,8 +327,8 @@ TEST(SelectedFilters, ARaoBlackwellizedFilterStepsAsTheTaggedBlocks)
         Emrys::RbParticleFilter{selectedMotion(), Emrys::drawParticleGaussian<Position>(mapPrior(), 20, selectedDraws)};
     auto byTag =
         Emrys::RbParticleFilter{taggedMotion(), Emrys::drawParticleGaussian<Position>(taggedPrior(), 20, taggedDraws)};
-    selected.predict(selectedDraws, 0.5);
-    byTag.predict(taggedDraws, 0.5);
+    selected.propagate(selectedDraws, 0.5);
+    byTag.propagate(taggedDraws, 0.5);
     ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
     ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
     auto const & a = selected.state();
@@ -361,13 +361,13 @@ TEST(SelectedFilters, AParticleFilterMovesParticlesByABatchedFunctionThatWritesA
     auto batched = Emrys::ParticleFilter{byBatch, Emrys::ParticleSet<Map>{prior.space(), states}};
     auto first = std::mt19937_64{11};
     auto second = std::mt19937_64{11};
-    byPoint.predict(first, 0.5);
-    batched.predict(second, 0.5);
+    byPoint.propagate(first, 0.5);
+    batched.propagate(second, 0.5);
     EXPECT_LT((batched.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
     EXPECT_GT((batched.state().states() - states).cwiseAbs().maxCoeff(), 1e-3);
 }
 
-// The Rao-Blackwellized point-mass filter, its grid over the vehicle's position, predicts each cell's
+// The Rao-Blackwellized point-mass filter, its grid over the vehicle's position, propagates each cell's
 // Gaussian over the rest through the selected writes, and updates it and the cells' weights through a
 // sighting of one landmark, as through the tagged blocks.
 TEST(SelectedFilters, ARaoBlackwellizedPointMassFilterStepsAsTheTaggedBlocks)
@@ -392,8 +392,8 @@ TEST(SelectedFilters, ARaoBlackwellizedPointMassFilterStepsAsTheTaggedBlocks)
         Emrys::regularGrid<Position>(Tagged{}, Eigen::Vector2d{0.0, 1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3}),
         GaussianParams<Composite<Heading, First, Second, Third>>{restMean, restCovariance}
     };
-    selected.predict(0.5);
-    byTag.predict(0.5);
+    selected.propagate(0.5);
+    byTag.propagate(0.5);
     ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
     ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
     auto const & a = selected.state();

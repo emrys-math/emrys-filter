@@ -211,11 +211,11 @@ TEST(LinearMeasurement, EveryFormGivesTheSamePosterior)
     for (int k = 0; k < 5; ++k)
     {
         Eigen::Vector3d const observed = reading + 0.3 * k * Eigen::Vector3d::Ones();
-        reference.predict(1.0);
-        kalman.predict(1.0);
-        ASSERT_TRUE(root.predict(1.0));
-        ASSERT_TRUE(info.predict(1.0));
-        ASSERT_TRUE(rootInfo.predict(1.0));
+        reference.propagate(1.0);
+        kalman.propagate(1.0);
+        ASSERT_TRUE(root.propagate(1.0));
+        ASSERT_TRUE(info.propagate(1.0));
+        ASSERT_TRUE(rootInfo.propagate(1.0));
         ASSERT_TRUE(reference.update(observe(methods::linearized(), makeFunction(makeNoise()), observed)));
         ASSERT_TRUE(kalman.update(observe(methods::linearized(), linear, observed)));
         ASSERT_TRUE(root.update(observe(methods::linearized(), linear, observed)));
@@ -274,7 +274,7 @@ TEST(LinearMeasurement, WrapsAPeriodicResidual)
     EXPECT_NEAR(a->branches[0].posterior.mean()(2), moved, 1e-12);
 }
 
-// The filters that weight points weigh by the matrix's prediction as by the function's, and a
+// The filters that weight points weigh by the matrix's propagation as by the function's, and a
 // simulation from one seed draws the same measurements from either.
 TEST(LinearMeasurement, WeighsAndSimulatesAsTheFunctionDoes)
 {

@@ -304,14 +304,14 @@ expectMatchesKalmanFiltersPerCell()
     {
         std::size_t const b = std::size_t(k) % beacons.size();
         double const z = rangeFrom(truth, b, 1.0 + 0.1 * k) + 0.3 * std::sin(k);
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const result = filter.update(makeRange(z, beacons[b]));
         ASSERT_TRUE(result);
         ASSERT_TRUE(result->accepted);
         ASSERT_TRUE(std::ranges::equal(result->cells(), filter.state().cells()));
         for (Eigen::Index c = 0; c < grid.size(); ++c)
         {
-            kalman[std::size_t(c)].predict(timeStep);
+            kalman[std::size_t(c)].propagate(timeStep);
             auto const cell = kalman[std::size_t(c)].update(makeRangeAt(z, beacons[b], grid.center(c)));
             ASSERT_TRUE(cell) << c;
             EXPECT_NEAR(result->logLikelihoods()(c), cell->logLikelihood(), 1e-9) << c;
@@ -392,10 +392,10 @@ expectFixedStepMatchesTheStep()
     {
         std::size_t const b = std::size_t(k) % beacons.size();
         double const z = rangeFrom(truth, b, 1.0 + 0.1 * k) + 0.3 * std::sin(k);
-        cached.predict();
-        continuousCached.predict(timeStep);
-        unscented.predict();
-        continuousUnscented.predict(timeStep);
+        cached.propagate();
+        continuousCached.propagate(timeStep);
+        unscented.propagate();
+        continuousUnscented.propagate(timeStep);
         ASSERT_TRUE(cached.update(makeRange(z, beacons[b])));
         ASSERT_TRUE(continuousCached.update(makeRange(z, beacons[b])));
         ASSERT_TRUE(unscented.update(makeRange(z, beacons[b])));
@@ -407,8 +407,8 @@ expectFixedStepMatchesTheStep()
 
 // With a FixedStepModel [fixed-step-models] over the grid's rest, under both covariance forms, the filter deduces
 // through the abbreviation, takes the model's method, and over four ranges matches the same filter
-// predicting over the step: exactly under Unscented, which takes the same path with the same noise,
-// and to rounding under Linearized, which predicts by the cached transition.
+// propagating over the step: exactly under Unscented, which takes the same path with the same noise,
+// and to rounding under Linearized, which propagates by the cached transition.
 TEST(RbPointMassFilter, AFixedStepModelMatchesTheStep)
 {
     expectFixedStepMatchesTheStep<SharedCovariance>();
@@ -427,7 +427,7 @@ TEST(RbPointMassFilter, SharedCovarianceUsesTheMeasurementsForm)
         for (int k = 0; k < 4; ++k)
         {
             std::size_t const b = std::size_t(k) % beacons.size();
-            filter.predict(timeStep);
+            filter.propagate(timeStep);
             EXPECT_TRUE(filter.update(makeRange(rangeFrom(truth, b, 1.0), beacons[b], methods::linearized(), form)));
         }
         return Eigen::Matrix2d{filter.state().conditional(0).covarianceLower()};
@@ -481,7 +481,7 @@ TEST(RbPointMassFilter, LocalizesOnAFineGrid)
     {
         bias += 0.05;
         std::size_t const b = std::size_t(k) % beacons.size();
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         ASSERT_TRUE(
             filter.update(makeRange(rangeFrom(truth, b, bias) + std::sqrt(rangeVariance) * normal(rng), beacons[b]))
         );
@@ -516,7 +516,7 @@ TEST(RbPointMassFilter, LocalizesOnAFineGrid)
     EXPECT_FALSE(state.find(0).has_value());
 
     // The filter goes on with the cells left.
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     auto const result = filter.update(makeRange(rangeFrom(truth, 0, bias + 0.05), beacons[0]));
     ASSERT_TRUE(result);
     EXPECT_TRUE(result->accepted);
@@ -545,7 +545,7 @@ TEST(RbPointMassFilter, PerPointCovariancesFollowACellDependentJacobian)
     {
         std::size_t const b = std::size_t(k) % beacons.size();
         double const z = (1 + scale) * (truth - beacons[b]).norm() + std::sqrt(rangeVariance) * normal(rng);
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const scaledRange = Emrys::measurementModel(
             [beacon = beacons[b]]<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 return Eigen::Matrix<T, 1, 1>{
@@ -809,7 +809,7 @@ TEST(RbPointMassFilter, RefinesACoarseGrid)
     {
         bias += 0.05;
         std::size_t const b = std::size_t(k) % beacons.size();
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const result = filter.update(makeRange(
             rangeFrom(truth, b, bias) + std::sqrt(rangeVariance) * normal(rng),
             beacons[b],
@@ -855,7 +855,7 @@ void
 checkPointMassMatchesBayes()
 {
     // With nothing left Gaussian, each cell's probability is the normalized product of the range
-    // likelihoods at its center, and predict changes nothing.
+    // likelihoods at its center, and propagate changes nothing.
     using Whole = Composite<Position>;
     auto const grid = regularGrid<Whole, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{5, 5}, {21, 21});
     auto filter = PointMassFilter{grid, Covariance{}};
@@ -874,7 +874,7 @@ checkPointMassMatchesBayes()
     for (std::size_t b = 0; b < beacons.size(); ++b)
     {
         double const z = (truth - beacons[b]).norm() + errors[b];
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const result = filter.update(makePositionRange(z, beacons[b]));
         ASSERT_TRUE(result);
         EXPECT_TRUE(result->accepted);
@@ -908,7 +908,7 @@ checkPointMassMatchesBayes()
 }
 
 // With the grid covering the whole state, each cell's probability is the normalized product of the
-// range likelihoods at its center, predict() changes nothing, the collapsed mean is the
+// range likelihoods at its center, propagate() changes nothing, the collapsed mean is the
 // probability-weighted center, and PruneBelow reduces the cell count.
 TEST(PointMassFilter, MatchesTheBayesPosteriorWithSharedCovariance)
 {
@@ -1149,7 +1149,7 @@ checkLikelihoodLeavesTheRest()
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{5, 5}, {21, 21});
     auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
     auto const truth = Eigen::Vector2d{17.3, -8.6};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     // A range to a beacon off the grid: the first beacon lies on a grid point, where the range's
     // Jacobian is undefined, so a cell with its own covariance has an innovation covariance of NaN
     // there and the update fails [innovation-cholesky].
@@ -1239,7 +1239,7 @@ TEST(GridGaussianDeathTest, ADensityReadAfterAStepFails)
     ASSERT_TRUE(before);
     EXPECT_DEATH(
         {
-            filter.predict(0.1);
+            filter.propagate(0.1);
             std::ignore = before->collapsed();
         },
         "changed while a view"
@@ -1409,7 +1409,7 @@ TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
         std::size_t const b = std::size_t(k) % beacons.size();
         double const z = rangeFrom(truth, b, 1.0 + 0.1 * k) + 0.3 * std::sin(k) + (k == 3 ? 2.5 : 0.0);
         bool const byAxis = k % 2 == 1;
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const result =
             byAxis ? filter.update(makeDelayedRange(z, beacons[b])) : filter.update(makeRange(z, beacons[b]));
         ASSERT_TRUE(result);
@@ -1418,7 +1418,7 @@ TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
         for (Eigen::Index c = 0; c < grid.size(); ++c)
         {
             auto & cellFilter = imm[std::size_t(c)];
-            cellFilter.predict(timeStep);
+            cellFilter.propagate(timeStep);
             auto const cell = byAxis ? cellFilter.update(makeDelayedRangeAt(z, beacons[b], grid.center(c)))
                                      : cellFilter.update(makeRangeAt(z, beacons[b], grid.center(c)));
             ASSERT_TRUE(cell) << c;
@@ -1445,9 +1445,9 @@ TEST(GridGaussian, HoldsAHybridPerCell)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto filter = RbPointMassFilter{makeChain(), makeMotion(), grid, initialHybrid()};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeRange(30.0, beacons[0])));
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeDelayedRange(64.0, beacons[1])));
     auto const & state = filter.state();
 
@@ -1496,14 +1496,14 @@ expectSetStateReplacesTheState(Model const & model, Conditional const & conditio
     auto filter = RbPointMassFilter{model, coarse, conditional, covariance...};
     auto reference = RbPointMassFilter{model, fine, conditional, covariance...};
     auto const range = makeRange(rangeFrom(Eigen::Vector2d{1.5, -2.0}, 0, 1.0), beacons[0]);
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(range));
 
     filter.setState(typename decltype(filter)::StateType{fine, conditional});
     ASSERT_EQ(filter.state().size(), fine.size());
     for (auto * const each : {&filter, &reference})
     {
-        each->predict(timeStep);
+        each->propagate(timeStep);
         ASSERT_TRUE(each->update(range));
     }
     EXPECT_TRUE((filter.state().logWeights() == reference.state().logWeights()).all());

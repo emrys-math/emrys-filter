@@ -414,13 +414,13 @@ linearizeReadsAt(
                 {
                     typename Problem::CrossMatrix const joint =
                         multiply(problem.covarianceLower(), jacobian.transpose());
-                    auto const y = PredictionMoments{problem.outputSpace(), mean, jacobian, joint};
+                    auto const y = PredictedMeasurementMoments{problem.outputSpace(), mean, jacobian, joint};
                     return use(y, cross, linearization);
                 }
                 else
                 {
                     auto const joint = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
-                    auto const y = PredictionMoments{problem.outputSpace(), mean, jacobian, joint};
+                    auto const y = PredictedMeasurementMoments{problem.outputSpace(), mean, jacobian, joint};
                     return use(y, cross, linearization);
                 }
             }
@@ -512,7 +512,7 @@ iteratedUpdate(
     };
 
     // The Kalman step from the prior under one linearization: delta = K r, with K and r as
-    // conditionOnPrediction() forms them for noise of one component. For a sigma-point method it
+    // conditionOnPredictedMeasurement() forms them for noise of one component. For a sigma-point method it
     // also sets spreadCov to the posterior covariance of the blocks read under that linearization,
     // P_SS - C_S S^-1 C_S^T with C_S the rows of the cross-covariance at them, carried to the
     // next iterate's chart. An S that is not positive definite is repaired as the measurement says,
@@ -608,12 +608,13 @@ iteratedUpdate(
     // MSVC can't name with decltype, since atIterate() holds a lambda.
     auto failure = std::optional<GaussianError>{};
     auto const finish = [&](auto const & y, auto const & cross, auto const & readJacobian) {
-        using Result = decltype(conditionOnPrediction<Statistics>(prior, resolved, y, cross, readJacobian, sink));
+        using Result =
+            decltype(conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink));
         if (failure)
         {
             return Result{std::unexpected{*failure}};
         }
-        auto result = conditionOnPrediction<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+        auto result = conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
         if (result)
         {
             for (auto & branch : result->branches)

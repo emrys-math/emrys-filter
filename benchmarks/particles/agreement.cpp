@@ -47,8 +47,8 @@ TYPED_TEST(ParticlesTest, ImplementationsAgree)
     auto eigen = EigenParticles<D, A>{scenario, initial, 3};
     for (std::size_t k = 0; k < run.ranges.size(); ++k)
     {
-        emrys.predict();
-        eigen.predict();
+        emrys.propagate();
+        eigen.propagate();
         emrys.update(run.ranges[k]);
         eigen.update(run.ranges[k]);
         emrys.housekeep();
@@ -99,7 +99,7 @@ TYPED_TEST(ParticlesTest, Consistent)
         auto filter = EmrysParticles<D, A, TypeParam::Kind>{scenario, initial, 300 + seed};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
-            filter.predict();
+            filter.propagate();
             filter.update(run.ranges[k]);
             filter.housekeep();
             if ((k + 1) % checkEvery == 0)

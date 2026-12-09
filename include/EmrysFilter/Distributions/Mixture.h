@@ -1131,7 +1131,7 @@ public:
     }
 
     /** Makes the current components the parents of the lineage, each its own, and counts the
-     * mark. A filter's predictJoint() calls it, so that the lineage of its state at the next
+     * mark. A filter's propagateJoint() calls it, so that the lineage of its state at the next
      * record says how each component descends from those it recorded. With a capacity, room for
      * a row per component is reserved, so that keeping the lineage allocates nothing afterward.
      */

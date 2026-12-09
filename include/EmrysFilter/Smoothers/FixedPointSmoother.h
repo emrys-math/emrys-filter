@@ -2,8 +2,8 @@
 
 /** \file
  * Fixed-point smoothing of the Kalman family (decisions.md [smoothing]): FixedPointSmoother, which
- * refines the estimate of one past state as the filter goes on, from the PredictedJoint of each
- * prediction, in constant work per step and without a history. Read GaussianHistory.h first, whose
+ * refines the estimate of one past state as the filter goes on, from the PropagatedJoint of each
+ * propagation, in constant work per step and without a history. Read GaussianHistory.h first, whose
  * Rauch-Tung-Striebel gains it chains; the design review is docs/guide/smoothing.md.
  */
 
@@ -21,18 +21,18 @@ namespace Emrys
 {
 
 /** \ingroup Smoothers
- * \brief The smoothed estimate of one past state of a Kalman filter, refined at every prediction:
+ * \brief The smoothed estimate of one past state of a Kalman filter, refined at every propagation:
  * \f$ p(x_j \mid z_{1:k}) \f$ for a fixed \f$ j \f$ as \f$ k \f$ grows.
  *
- * Made from the filter's state at the step to be smoothed, \f$ x_j \f$, it takes the PredictedJoint
- * of each later prediction by push(), and smoothed() gives the estimate of \f$ x_j \f$ given every
+ * Made from the filter's state at the step to be smoothed, \f$ x_j \f$, it takes the PropagatedJoint
+ * of each later propagation by push(), and smoothed() gives the estimate of \f$ x_j \f$ given every
  * measurement up to the filter's current state:
  *
  * \code
  * auto point = FixedPointSmoother{filter.state()};  // x_j, as of now
  * for (auto const & z : measurements)
  * {
- *     point.push(filter.predictJoint(dt));
+ *     point.push(filter.propagateJoint(dt));
  *     if (!filter.update(fix(z))) { break; }
  *     use(point.smoothed(filter.state()));          // x_{j|k}
  * }
@@ -48,13 +48,13 @@ namespace Emrys
  * which is the fixed-interval smoother's estimate of \f$ x_j \f$ over the same steps, since the
  * gains depend on the filtering results alone. The departure is the manifold, as in smoothStep():
  * each correction \f$ \hat x_{k \mid k} \boxminus \hat x_{k \mid k-1} \f$ is taken in the tangent space
- * at the prediction, with the filtered covariance carried there by the reset Jacobian, and the
+ * at the propagation, with the filtered covariance carried there by the reset Jacobian, and the
  * corrections add in the tangent space at \f$ \hat x_{j \mid j} \f$, whose step \f$ \boxplus \f$
  * gives the smoothed mean, its covariance carried to it [covariance-reset]. On a space with an
  * identity reset the estimate is the fixed-interval one to rounding; on another it differs from it
  * by where the resets are taken.
  *
- * Updates between predictions need no recording, as in a GaussianHistory: the next joint's filtered
+ * Updates between propagations need no recording, as in a GaussianHistory: the next joint's filtered
  * %Gaussian holds them, and smoothed() takes the latest posterior for those since the last push().
  * Each push() costs one gain and a product of two difference-sized matrices, and nothing is
  * allocated for a bounded space.
@@ -62,7 +62,7 @@ namespace Emrys
  * \tparam Space_   the state space
  * \tparam Scalar_  scalar type, \c double by default
  *
- * \sa GaussianHistory, smoothStep(), KalmanFilter::predictJoint(), \ref Smoothers
+ * \sa GaussianHistory, smoothStep(), KalmanFilter::propagateJoint(), \ref Smoothers
  */
 template <Space Space_, RealScalar Scalar_ = double>
 class FixedPointSmoother
@@ -72,7 +72,7 @@ public:
     using Scalar = Scalar_;                                ///< the scalar type
     using SpaceType = Space_;                              ///< the state space
     using GaussianType = GaussianParams<Space_, Scalar_>;  ///< the smoothed %Gaussian's type
-    using JointType = PredictedJoint<Space_, Scalar_>;     ///< what each push() takes
+    using JointType = PropagatedJoint<Space_, Scalar_>;    ///< what each push() takes
     using MatrixType = typename GaussianType::MatrixType;  ///< a matrix over differences
     using Index = Eigen::Index;                            ///< Eigen's index type
 
@@ -82,7 +82,7 @@ public:
      */
     explicit FixedPointSmoother(GaussianType fixed)
         : m_fixed{std::move(fixed)}
-        , m_predicted{m_fixed}
+        , m_propagated{m_fixed}
     {
         Index const n = m_fixed.differenceDimension();
         m_offset.setZero(n);
@@ -99,14 +99,14 @@ public:
         return m_fixed;
     }
 
-    /** \returns the number of predictions recorded since \f$ x_j \f$, \f$ k - j \f$ */
+    /** \returns the number of propagations recorded since \f$ x_j \f$, \f$ k - j \f$ */
     [[nodiscard]] Index
     steps() const
     {
         return m_steps;
     }
 
-    /** Takes in the prediction \a joint, which a filter's predictJoint() returned: the updates
+    /** Takes in the propagation \a joint, which a filter's propagateJoint() returned: the updates
      * since the last push() through its filtered %Gaussian, then its gain.
      */
     void
@@ -118,7 +118,7 @@ public:
         );
         fold(joint.filtered, m_offset, m_cov);
         m_chain = internal::multiply(m_chain, internal::rtsGain(joint)).eval();
-        m_predicted = joint.predicted;
+        m_propagated = joint.propagated;
         ++m_steps;
     }
 
@@ -145,26 +145,26 @@ public:
 private:
 
     /** Adds to \a offset and \a cov, in the tangent space at the fixed state's mean, what
-     * \a filtered, the posterior at the newest step, tells about \f$ x_j \f$ beyond the prediction
+     * \a filtered, the posterior at the newest step, tells about \f$ x_j \f$ beyond the propagation
      * of that step: Algorithm 10.6's correction with the gain chain so far.
      */
     void
     fold(GaussianType const & filtered, typename GaussianType::DifferenceVectorType & offset, MatrixType & cov) const
     {
-        auto const & space = m_predicted.space();
+        auto const & space = m_propagated.space();
         typename GaussianType::DifferenceVectorType const correction =
-            Emrys::minus(space, filtered.mean(), m_predicted.mean());
+            Emrys::minus(space, filtered.mean(), m_propagated.mean());
         MatrixType filteredCov = filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
-        internal::resetCovarianceAt<true>(space, m_predicted.mean(), correction, filtered.mean(), filteredCov);
-        MatrixType const predictedCov = m_predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
+        internal::resetCovarianceAt<true>(space, m_propagated.mean(), correction, filtered.mean(), filteredCov);
+        MatrixType const propagatedCov = m_propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
         offset.noalias() += internal::multiply(m_chain, correction);
         cov.noalias() +=
-            internal::multiply(internal::multiply(m_chain, filteredCov - predictedCov), m_chain.transpose());
+            internal::multiply(internal::multiply(m_chain, filteredCov - propagatedCov), m_chain.transpose());
         internal::symmetrize(cov);
     }
 
-    GaussianType m_fixed;      ///< \f$ p(x_j \mid z_{1:j}) \f$ as given
-    GaussianType m_predicted;  ///< the newest joint's prediction, \f$ p(x_k \mid z_{1:k-1}) \f$, or the fixed state
+    GaussianType m_fixed;       ///< \f$ p(x_j \mid z_{1:j}) \f$ as given
+    GaussianType m_propagated;  ///< the newest joint's propagation, \f$ p(x_k \mid z_{1:k-1}) \f$, or the fixed state
 
     /** \f$ \hat x_{j \mid k-1} \boxminus \hat x_{j \mid j} \f$, the corrections so far */
     typename GaussianType::DifferenceVectorType m_offset;

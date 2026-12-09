@@ -5,7 +5,7 @@
  * whose smooth() runs the backward pass over it, fixed-interval or fixed-lag; its smoothStep() and
  * transitionPosterior(); and mostProbableSequence(), the Viterbi path over the same record, with
  * the ValueSequence it returns (decisions.md [smoothing]). The filter is unchanged but for
- * predictJoint() (see CategoricalPredictedJoint in HiddenMarkovFilter.h). Read
+ * propagateJoint() (see CategoricalPropagatedJoint in HiddenMarkovFilter.h). Read
  * HiddenMarkovFilter.h first; the design review is docs/guide/smoothing.md.
  */
 
@@ -32,16 +32,16 @@ namespace internal
 {
 
 /** \returns \f$ \log s_j - \log \hat p_j \f$ for each value \f$ j \f$ at the end of \a joint's step,
- * with \f$ s \f$ the \a smoothedNext distribution and \f$ \hat p \f$ the prediction: the logarithm
+ * with \f$ s \f$ the \a smoothedNext distribution and \f$ \hat p \f$ the propagation: the logarithm
  * of the ratio that smoothStep() and transitionPosterior() weigh each transition into \f$ j \f$
- * by, and \f$ -\infty \f$ where \f$ s_j \f$ is zero. A value the prediction rules out has no
+ * by, and \f$ -\infty \f$ where \f$ s_j \f$ is zero. A value the propagation rules out has no
  * transition into it, so it is given \f$ -\infty \f$ too, after the assertion that \f$ s_j \f$ is
  * zero there.
  */
 template <typename Space, typename Scalar>
 [[nodiscard]] typename CategoricalParams<Space, Scalar>::ArrayType
 logSmoothingRatios(
-    CategoricalPredictedJoint<Space, Scalar> const & joint,
+    CategoricalPropagatedJoint<Space, Scalar> const & joint,
     CategoricalParams<Space, Scalar> const & smoothedNext
 )
 {
@@ -51,7 +51,7 @@ logSmoothingRatios(
     );
     Scalar const minusInfinity = -Eigen::NumTraits<Scalar>::infinity();
     auto const logNext = logProbabilitiesOf(smoothedNext);
-    auto const logPredicted = logProbabilitiesOf(joint.predicted);
+    auto const logPropagated = logProbabilitiesOf(joint.propagated);
     auto logRatios = typename CategoricalParams<Space, Scalar>::ArrayType{};
     logRatios.resize(logNext.size());
     for (Eigen::Index j = 0; j < logNext.size(); ++j)
@@ -62,9 +62,9 @@ logSmoothingRatios(
             continue;
         }
         EMRYS_FILTER_ASSERT(
-            logPredicted(j) != minusInfinity && "a value the prediction rules out has smoothed probability"
+            logPropagated(j) != minusInfinity && "a value the propagation rules out has smoothed probability"
         );
-        logRatios(j) = logPredicted(j) == minusInfinity ? minusInfinity : Scalar(logNext(j) - logPredicted(j));
+        logRatios(j) = logPropagated(j) == minusInfinity ? minusInfinity : Scalar(logNext(j) - logPropagated(j));
     }
     return logRatios;
 }
@@ -74,7 +74,7 @@ logSmoothingRatios(
 /** \ingroup Smoothers
  * \returns the smoothed distribution at the start of \a joint's step, given \a smoothedNext, the
  * smoothed distribution at its end: with \f$ f \f$ the filtered distribution, \f$ \hat p \f$ the
- * prediction, \f$ s \f$ the smoothed one at the end, and \f$ K \f$ the step's transitions,
+ * propagation, \f$ s \f$ the smoothed one at the end, and \f$ K \f$ the step's transitions,
  *
  * \f[ s'_i = f_i \sum_j K_{ij} \, \frac{s_j}{\hat p_j}. \f]
  *
@@ -86,7 +86,7 @@ logSmoothingRatios(
  * the same, since \f$ s_j / \hat p_j \f$ is the backward variable, normalized. Every term is kept
  * as its logarithm, \f$ \log K_{ij} + \log s_j - \log \hat p_j \f$, and the sum over \f$ j \f$ is
  * a log-sum-exp, so a value improbable beyond a \c double's range at either end keeps its share.
- * \a smoothedNext must have valid weights, and give no probability to a value the prediction rules
+ * \a smoothedNext must have valid weights, and give no probability to a value the propagation rules
  * out.
  *
  * \sa CategoricalHistory, transitionPosterior()
@@ -94,7 +94,7 @@ logSmoothingRatios(
 template <typename Space, typename Scalar>
 [[nodiscard]] CategoricalParams<Space, Scalar>
 smoothStep(
-    CategoricalPredictedJoint<Space, Scalar> const & joint,
+    CategoricalPropagatedJoint<Space, Scalar> const & joint,
     CategoricalParams<Space, Scalar> const & smoothedNext
 )
 {
@@ -114,7 +114,7 @@ smoothStep(
         logSmoothed(i) = logFiltered(i) + sum.value();
     }
     auto smoothed = CategoricalParams<Space, Scalar>{joint.filtered.space(), logSmoothed};
-    // A value with probability at the end was predicted from one with probability at the start.
+    // A value with probability at the end was propagated from one with probability at the start.
     [[maybe_unused]] auto const normalized = smoothed.normalize();
     EMRYS_FILTER_ASSERT(normalized && "no value smoothed at the step's end came from a value at its start");
     return smoothed;
@@ -136,9 +136,9 @@ smoothStep(
  * must meet smoothStep()'s conditions.
  */
 template <typename Space, typename Scalar>
-[[nodiscard]] typename CategoricalPredictedJoint<Space, Scalar>::MatrixType
+[[nodiscard]] typename CategoricalPropagatedJoint<Space, Scalar>::MatrixType
 transitionPosterior(
-    CategoricalPredictedJoint<Space, Scalar> const & joint,
+    CategoricalPropagatedJoint<Space, Scalar> const & joint,
     CategoricalParams<Space, Scalar> const & smoothedNext
 )
 {
@@ -146,7 +146,7 @@ transitionPosterior(
     ArrayType const logRatios = internal::logSmoothingRatios(joint, smoothedNext);
     auto const logFiltered = internal::logProbabilitiesOf(joint.filtered);
     Eigen::Index const count = logRatios.size();
-    auto posterior = typename CategoricalPredictedJoint<Space, Scalar>::MatrixType{};
+    auto posterior = typename CategoricalPropagatedJoint<Space, Scalar>::MatrixType{};
     posterior.resize(count, count);
     Scalar largest = -Eigen::NumTraits<Scalar>::infinity();
     for (Eigen::Index j = 0; j < count; ++j)
@@ -164,12 +164,12 @@ transitionPosterior(
 
 /** \ingroup Smoothers
  * \brief The record of a HiddenMarkovFilter's forward pass that a smoother runs backward over: one
- * CategoricalPredictedJoint per prediction, each with room for its smoothed distribution.
+ * CategoricalPropagatedJoint per propagation, each with room for its smoothed distribution.
  *
  * GaussianHistory for a discrete state (decisions.md [smoothing], [emissions]), with the same interface: push()
- * records the joint a filter's predictJoint() returns, smooth() takes the filter's current state
+ * records the joint a filter's propagateJoint() returns, smooth() takes the filter's current state
  * and fills every step's smoothed distribution by smoothStep(), from the newest step back, and a
- * Lag makes it a fixed-lag window that recycles its oldest node. Updates between predictions need
+ * Lag makes it a fixed-lag window that recycles its oldest node. Updates between propagations need
  * no recording. The same record gives the most probable sequence (mostProbableSequence()) and the
  * pairwise transition posteriors (transitionPosterior()).
  *
@@ -177,7 +177,7 @@ transitionPosterior(
  * CategoricalHistory<Weather> history;
  * for (auto const & z : observations)
  * {
- *     history.push(filter.predictJoint());
+ *     history.push(filter.propagateJoint());
  *     static_cast<void>(filter.update(table.observe(z)));
  * }
  * history.smooth(filter.state());
@@ -192,24 +192,24 @@ transitionPosterior(
  * \tparam Scalar_     scalar type of the probabilities, \c double by default
  * \tparam Allocator_  allocator for the steps, re-bound to the list's nodes (see \ref Allocation)
  *
- * \sa smoothStep(), CategoricalPredictedJoint, HiddenMarkovFilter::predictJoint(), \ref Smoothers
+ * \sa smoothStep(), CategoricalPropagatedJoint, HiddenMarkovFilter::propagateJoint(), \ref Smoothers
  */
 template <DiscreteSpace Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
 class CategoricalHistory
 {
 public:
 
-    using Scalar = Scalar_;                                        ///< the scalar type
-    using SpaceType = Space_;                                      ///< the discrete space
-    using CategoricalType = CategoricalParams<Space_, Scalar_>;    ///< the smoothed distribution's type
-    using JointType = CategoricalPredictedJoint<Space_, Scalar_>;  ///< what each step records
-    using allocator_type = Allocator_;                             ///< the allocator the steps come from
-    using Index = Eigen::Index;                                    ///< Eigen's index type
+    using Scalar = Scalar_;                                         ///< the scalar type
+    using SpaceType = Space_;                                       ///< the discrete space
+    using CategoricalType = CategoricalParams<Space_, Scalar_>;     ///< the smoothed distribution's type
+    using JointType = CategoricalPropagatedJoint<Space_, Scalar_>;  ///< what each step records
+    using allocator_type = Allocator_;                              ///< the allocator the steps come from
+    using Index = Eigen::Index;                                     ///< Eigen's index type
 
-    /** One recorded prediction and its smoothed distribution. */
+    /** One recorded propagation and its smoothed distribution. */
     struct Step
     {
-        JointType joint;  ///< the prediction as predictJoint() returned it
+        JointType joint;  ///< the propagation as propagateJoint() returned it
 
         /** \f$ p(x_k \mid z_{1:N}) \f$ for the step's \f$ x_k \f$ (joint.filtered), as of the last
          * smooth(); a copy of joint.filtered until then
@@ -409,8 +409,8 @@ struct ValueSequence
  * \f$ \delta_{k+1}(j) = \max_i [\delta_k(i) + \log K_{ij}] + \log L_{k+1}(j) \f$ with back-pointers,
  * then a backtrack from the best final value. The departure is where the likelihoods come from:
  * the history keeps no measurements, so \f$ L_{k+1}(j) \f$ is the ratio of the filtered to the
- * predicted probability, \f$ f_{k+1}(j) / \hat p_{k+1}(j) \f$, which is the product of every
- * update's likelihood between the two predictions divided by their evidence. The evidence is the
+ * propagated probability, \f$ f_{k+1}(j) / \hat p_{k+1}(j) \f$, which is the product of every
+ * update's likelihood between the two propagations divided by their evidence. The evidence is the
  * same for every sequence, so the argmax is unchanged, and since \f$ \delta \f$ starts from the
  * oldest step's filtered distribution, the maximum is the posterior log-probability of the
  * sequence rather than a joint density. Over a fixed-lag window the sequence is the most probable
@@ -442,12 +442,12 @@ mostProbableSequence(
     {
         auto const following = std::next(step);
         EMRYS_FILTER_ASSERT(
-            step->joint.filtered.space() == latest.space() && step->joint.predicted.space() == latest.space()
+            step->joint.filtered.space() == latest.space() && step->joint.propagated.space() == latest.space()
             && "the history and the latest distribution are on different spaces"
         );
         auto const filtered =
             internal::logProbabilitiesOf(following == history.end() ? latest : following->joint.filtered);
-        auto const predicted = internal::logProbabilitiesOf(step->joint.predicted);
+        auto const propagated = internal::logProbabilitiesOf(step->joint.propagated);
         for (Eigen::Index j = 0; j < count; ++j)
         {
             Scalar best = minusInfinity;
@@ -462,8 +462,8 @@ mostProbableSequence(
                 }
             }
             backPointers[k * std::size_t(count) + std::size_t(j)] = from;
-            bool const reachable = best != minusInfinity && predicted(j) != minusInfinity;
-            next(j) = reachable ? Scalar(best + filtered(j) - predicted(j)) : minusInfinity;
+            bool const reachable = best != minusInfinity && propagated(j) != minusInfinity;
+            next(j) = reachable ? Scalar(best + filtered(j) - propagated(j)) : minusInfinity;
         }
         delta.swap(next);
     }

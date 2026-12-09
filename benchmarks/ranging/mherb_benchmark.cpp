@@ -1,7 +1,7 @@
 // The ranging benchmark against mherb/kalman: times each EmrysFilter filter of
 // emrys_ranging_kinds.h against mherb/kalman's of mherb_ranging.h, over the planar and spatial
 // cases of benchmark.cpp, with the analytic Jacobian, the only one mherb/kalman has, and reports
-// the ratio of their time per predict-update step. benchmark.cpp times the EmrysFilter EKF against
+// the ratio of their time per propagate-update step. benchmark.cpp times the EmrysFilter EKF against
 // the plain-Eigen one, so the two tables together place the three.
 //
 // Each case first runs both filters through the same simulated run and compares them, as
@@ -14,7 +14,7 @@
 // largest distance from the double EmrysFilter EKF over the run, since mherb/kalman's explicit
 // inverse of S loses its accuracy in float. The second gives the largest distance between the two
 // libraries' UKFs in double, in the covariance and the square-root form, which differ by
-// mherb/kalman's algorithm: its update uses the sigma points its prediction moved. The third
+// mherb/kalman's algorithm: its update uses the sigma points its propagation moved. The third
 // gives each library's float UKF's largest distance from its own double UKF.
 //
 // With --count, it only runs the comparison pass of each pair, one pass of each filter through
@@ -177,7 +177,7 @@ main(int argc, char ** argv)
     if (!options.count)
     {
         Benchmark::printPreamble("Ranging Kalman filters, analytic Jacobian", "mherb/kalman");
-        std::printf("Nanoseconds per predict-update step, %d batches of each filter per case.\n\n", options.samples);
+        std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
         std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over mherb/kalman's.\n");
         std::printf("* The pair does not agree, and the difference is mherb/kalman's: the tables below give it.\n\n");
         Benchmark::printColumns("case     filter    scalar", LabelWidth, "mherb/kalman");
@@ -210,7 +210,7 @@ main(int argc, char ** argv)
 
     std::printf("\nThe UKFs: the largest distance between the two libraries' filters over %zu ", TrajectoryLength);
     std::printf("steps, in double, relative to the size of EmrysFilter's mean and covariance.\n");
-    std::printf("mherb/kalman updates with the sigma points its prediction moved, before the process noise.\n\n");
+    std::printf("mherb/kalman updates with the sigma points its propagation moved, before the process noise.\n\n");
     printDistanceColumns("UKF", "square-root UKF");
     unscentedRow<2, 4>();
     unscentedRow<2, 8>();

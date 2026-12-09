@@ -1,7 +1,7 @@
 #pragma once
 
 // The attitude problem of [benchmarks], shared by both implementations: a body turning at a varying rate
-// carries a gyroscope with a slowly drifting bias, which drives the prediction, and two
+// carries a gyroscope with a slowly drifting bias, which drives the propagation, and two
 // reference-vector sensors, an accelerometer that sees gravity and a magnetometer that sees the
 // magnetic field, which correct it. The problem is that of Markley (2003) and Solà (2017). This
 // header holds the problem's parameters and a simulator of the true attitude, the true bias, and
@@ -20,7 +20,7 @@ namespace Orientation
 {
 
 /// How an implementation linearizes the reference-vector measurements: an analytic Jacobian or
-/// automatic differentiation, the second axis of [benchmarks]'s 2×2 design. Either way the prediction
+/// automatic differentiation, the second axis of [benchmarks]'s 2×2 design. Either way the propagation
 /// through the gyroscope is linearized as each implementation must: the hand-rolled filter writes
 /// its Jacobian, and EmrysFilter differentiates the process model, which has no way to give one.
 enum class Jacobian

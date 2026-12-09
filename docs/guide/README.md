@@ -9,7 +9,7 @@ They are listed in reading order, and each builds on the ones before it.
 | # | Document | Status |
 |---|---|---|
 | 1 | [hidden-markov-filter.md](hidden-markov-filter.md): the forward recursion, emissions, continuous-time chains, and modulated arrivals | not yet reviewed; its questions list marks which are decided |
-| 2 | [particle-filter.md](particle-filter.md): sampled prediction, likelihood weighting, resampling, and roughening | not yet reviewed; its questions list marks which are decided |
+| 2 | [particle-filter.md](particle-filter.md): sampled propagation, likelihood weighting, resampling, and roughening | not yet reviewed; its questions list marks which are decided |
 | 3 | [rao-blackwellized-filters.md](rao-blackwellized-filters.md): point-mass, grid, and particle | not yet reviewed; its questions list marks which are decided |
 | 4 | [smoothing.md](smoothing.md): the record of the forward pass and the backward passes over it | not yet reviewed; its questions list marks which are decided |
 
@@ -34,7 +34,7 @@ Headers are in `include/EmrysFilter/`, in the layer directories of [layered-head
 
 ### 1. Hidden Markov filter
 
-The forward recursion over a `CategoricalParams`, emission models (`EmissionTable`, `DensityEmission`, `PoissonEmission`, `ExponentialEmission`), the continuous-time chain and its transition over an interval, and Markov-modulated arrivals observed by the prediction (`ArrivalInterval`). `MarkovChain` and `CategoricalParams` are `Distributions/Categorical.h`'s, and the smoother smoothing.md's.
+The forward recursion over a `CategoricalParams`, emission models (`EmissionTable`, `DensityEmission`, `PoissonEmission`, `ExponentialEmission`), the continuous-time chain and its transition over an interval, and Markov-modulated arrivals observed by the propagation (`ArrivalInterval`). `MarkovChain` and `CategoricalParams` are `Distributions/Categorical.h`'s, and the smoother smoothing.md's.
 
 - Decisions: [emissions]; [discrete-spaces], [filters-and-recursions], [smoothing], [fixed-step-models], [time-steps] as given.
 - Headers: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, `Distributions/ContinuousTimeMarkovChain.h`.
@@ -60,8 +60,8 @@ The shared Rao-Blackwellized core, `PointGrid` and `GridCells`, the sparse `Grid
 
 ### 4. Smoothing
 
-The record the caller keeps of the forward pass and the backward pass over it: `predictJoint()` and `PredictedJoint`, `smoothStep()`, `GaussianHistory` with `Lag` (fixed-interval and fixed-lag), `HybridGaussianHistory` for the IMM and AMM, `GaussianMixtureHistory` over `MixtureLineage`, `ParticleHistory` (ancestor tracing), `CategoricalHistory` with `transitionPosterior()` and `mostProbableSequence()`, and what has no smoother.
+The record the caller keeps of the forward pass and the backward pass over it: `propagateJoint()` and `PropagatedJoint`, `smoothStep()`, `GaussianHistory` with `Lag` (fixed-interval and fixed-lag), `HybridGaussianHistory` for the IMM and AMM, `GaussianMixtureHistory` over `MixtureLineage`, `ParticleHistory` (ancestor tracing), `CategoricalHistory` with `transitionPosterior()` and `mostProbableSequence()`, and what has no smoother.
 
 - Decisions: [smoothing]; [emissions] for the hidden Markov smoother; [allocation], [covariance-reset], [execution-policies].
-- Headers: `Smoothers/` (the Smoothers module page), and the `predictJoint()` members and joint types in `Models/ProcessModel.h`, `Filters/KalmanFilter.h`, `ImmFilter.h`, `MixtureFilter.h`, and `HiddenMarkovFilter.h`.
+- Headers: `Smoothers/` (the Smoothers module page), and the `propagateJoint()` members and joint types in `Models/ProcessModel.h`, `Filters/KalmanFilter.h`, `ImmFilter.h`, `MixtureFilter.h`, and `HiddenMarkovFilter.h`.
 - Tests: `tests/Smoothers/smoothing`, `mixture_smoothing`, and the smoothing cases in `tests/unequal_dimensions_filters`, `allocation`, `allocation_mixtures`, `allocation_particles`, and `parallel`.

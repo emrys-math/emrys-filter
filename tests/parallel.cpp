@@ -2,9 +2,9 @@
 // against the same call under Sequential: ParticleSet, the resamplers, KernelDensity,
 // GaussianMixtureParams, the upkeep actions and triggers, ParticleFilter, ParticleHistory (both smoothers) and
 // GaussianMixtureHistory (step 14, [smoothing]), the Rao-Blackwellized particle and point-mass filters,
-// GaussianMixtureFilter and its predictJoint(), fitMixture(), and the Monte Carlo divergences, over
+// GaussianMixtureFilter and its propagateJoint(), fitMixture(), and the Monte Carlo divergences, over
 // the headers they live in, and the particle filter under policies of the user's own. Roadmap step
-// 18; the evidence for [execution-policies]: a for-each (a prediction, a gather, a likelihood, a Monte Carlo term)
+// 18; the evidence for [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term)
 // gives Sequential's result bitwise, and a reduction (a total weight, an evidence, moments) matches
 // it to rounding and is the same from run to run. Counts are several chunks (internal::chunkSize)
 // so the reductions split.
@@ -398,7 +398,7 @@ TEST(Parallel, ParticleSetResampleMatchesSequential)
     EXPECT_TRUE(std::ranges::equal(parallel.ancestors(), sequential.ancestors()));
 }
 
-// A particle filter's prediction under a policy, with an uncertain input, moves every particle
+// A particle filter's propagation under a policy, with an uncertain input, moves every particle
 // exactly as Sequential does from the same seed, also for a fixed-step model. Its update's
 // likelihoods are a for-each, so the weights agree to the rounding of the evidence, with Gaussian
 // and with mixture noise.
@@ -411,8 +411,8 @@ TEST(Parallel, ParticleFilterMatchesSequential)
     auto parallel = Emrys::ParticleFilter{model, sequential.state()};
     auto first = std::mt19937_64{29};
     auto second = std::mt19937_64{29};
-    sequential.predict(first, 0.5, accelerometer);
-    parallel.predict(std::execution::par, second, 0.5, accelerometer);
+    sequential.propagate(first, 0.5, accelerometer);
+    parallel.propagate(std::execution::par, second, 0.5, accelerometer);
     expectSame(parallel.state().states(), sequential.state().states());
 
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
@@ -432,8 +432,8 @@ TEST(Parallel, ParticleFilterMatchesSequential)
 
     auto fixed = Emrys::ParticleFilter{Emrys::FixedStepModel{model, State{}, 0.5}, makeParticles(manyParticles, 31)};
     auto fixedInParallel = Emrys::ParticleFilter{fixed};
-    fixed.predict(first, accelerometer);
-    fixedInParallel.predict(std::execution::par_unseq, second, accelerometer);
+    fixed.propagate(first, accelerometer);
+    fixedInParallel.propagate(std::execution::par_unseq, second, accelerometer);
     expectSame(fixedInParallel.state().states(), fixed.state().states());
 }
 
@@ -466,7 +466,7 @@ TEST(Parallel, BatchedLikelihoodsWithAnInputMatchSequential)
 }
 
 // The same particle filter under policies of the user's own, one on threads of its own and one
-// that visits the particles in reverse, gives std::execution::par's prediction, update, and
+// that visits the particles in reverse, gives std::execution::par's propagation, update, and
 // moments bitwise: a user's policy runs the same chunked loops, so even the reductions agree.
 TEST(Parallel, ParticleFilterUnderAUsersPolicyMatchesPar)
 {
@@ -476,13 +476,13 @@ TEST(Parallel, ParticleFilterUnderAUsersPolicyMatchesPar)
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
     auto byPar = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
     auto rng = std::mt19937_64{29};
-    byPar.predict(std::execution::par, rng, 0.5, accelerometer);
+    byPar.propagate(std::execution::par, rng, 0.5, accelerometer);
     auto const update = byPar.update(std::execution::par, fix);
     auto const moments = byPar.state().moments(std::execution::par).value();
     auto const check = [&](auto const & policy) {
         auto filter = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
         auto same = std::mt19937_64{29};
-        filter.predict(policy, same, 0.5, accelerometer);
+        filter.propagate(policy, same, 0.5, accelerometer);
         expectSame(filter.state().states(), byPar.state().states());
         EXPECT_EQ(filter.update(policy, fix)->logLikelihood(), update->logLikelihood());
         expectSame(filter.state().logWeights(), byPar.state().logWeights());
@@ -627,10 +627,10 @@ TEST(Parallel, RoughenMatchesSequentialInAnOddDimension)
 }
 
 // The Rao-Blackwellized particle filter under a policy, with either covariance form: its
-// prediction draws as Sequential does and moves each particle and Gaussian as a for-each, so is
+// propagation draws as Sequential does and moves each particle and Gaussian as a for-each, so is
 // Sequential's; its update, by a Kalman update or a likelihood, agrees to the rounding of the
 // evidence; and resampling takes the same
-// ancestors and their Gaussians. A fixed-step model's prediction, through its cached transition,
+// ancestors and their Gaussians. A fixed-step model's propagation, through its cached transition,
 // is Sequential's too.
 TEST(Parallel, RbParticleFilterMatchesSequential)
 {
@@ -639,8 +639,8 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
         auto parallel = sequential;
         auto first = std::mt19937_64{59};
         auto second = std::mt19937_64{59};
-        sequential.predict(first, 1.0);
-        parallel.predict(std::execution::par, second, 1.0);
+        sequential.propagate(first, 1.0);
+        parallel.propagate(std::execution::par, second, 1.0);
         expectSame(parallel.state().particles().states(), sequential.state().particles().states());
         for (Index i : {Index{0}, Index{777}, sequential.state().size() - 1})
         {
@@ -679,8 +679,8 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
 
         auto fixed = Emrys::RbParticleFilter{Emrys::FixedStepModel{makeModel(), State{}, 1.0}, sequential.state()};
         auto fixedInParallel = fixed;
-        fixed.predict(first);
-        fixedInParallel.predict(std::execution::par, second);
+        fixed.propagate(first);
+        fixedInParallel.propagate(std::execution::par, second);
         expectSame(fixedInParallel.state().particles().states(), fixed.state().particles().states());
         for (Index i : {Index{0}, fixed.state().size() - 1})
         {
@@ -698,11 +698,11 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
     );
 }
 
-// The point-mass filter under a policy, with either covariance form: its prediction is a for-each
+// The point-mass filter under a policy, with either covariance form: its propagation is a for-each
 // over the cells, so is Sequential's, and its update, by a Kalman update or a likelihood, agrees to
 // the rounding of the evidence. The
 // grid is offset by a quarter cell so that no point sits at the origin, where the range's
-// Jacobian is undefined. A fixed-step model's prediction is Sequential's too.
+// Jacobian is undefined. A fixed-step model's propagation is Sequential's too.
 TEST(Parallel, RbPointMassFilterMatchesSequential)
 {
     using Grid = Composite<Position, Bias, Drift>;
@@ -726,8 +726,8 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     auto const check = [&](auto covariance) {
         auto sequential = Emrys::RbPointMassFilter{model, grid, rest, covariance};
         auto parallel = sequential;
-        sequential.predict(1.0);
-        parallel.predict(std::execution::par, 1.0);
+        sequential.propagate(1.0);
+        parallel.propagate(std::execution::par, 1.0);
         auto const update = sequential.update(range);
         auto const updateInParallel = parallel.update(std::execution::par, range);
         ASSERT_TRUE(update);
@@ -758,8 +758,8 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
         auto fixed =
             Emrys::RbPointMassFilter{Emrys::FixedStepModel{model, grid.restSpace(), 1.0}, grid, rest, covariance};
         auto fixedInParallel = fixed;
-        fixed.predict();
-        fixedInParallel.predict(std::execution::par);
+        fixed.propagate();
+        fixedInParallel.propagate(std::execution::par);
         for (Index i : {Index{0}, Index{3000}, fixed.state().size() - 1})
         {
             expectSame(fixedInParallel.state().conditional(i).mean(), fixed.state().conditional(i).mean());
@@ -773,7 +773,7 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     check(PerPointCovariance{});
 }
 
-// The Gaussian mixture filter under a policy predicts and updates each component as a for-each
+// The Gaussian mixture filter under a policy propagates and updates each component as a for-each
 // and reduces them in order, so its state and update are Sequential's exactly, with a fixed-step
 // model too.
 TEST(Parallel, GaussianMixtureFilterMatchesSequential)
@@ -791,8 +791,8 @@ TEST(Parallel, GaussianMixtureFilterMatchesSequential)
     }
     auto sequential = Emrys::GaussianMixtureFilter{makeModel(), prior};
     auto parallel = Emrys::GaussianMixtureFilter{makeModel(), prior};
-    sequential.predict(1.0);
-    parallel.predict(std::execution::par, 1.0);
+    sequential.propagate(1.0);
+    parallel.propagate(std::execution::par, 1.0);
     auto const fix = makeMixtureFix(Eigen::Vector2d{1.0, -1.0});
     auto const update = sequential.update(fix, Emrys::reductions::keep());
     auto const updateInParallel = parallel.update(std::execution::par, fix, Emrys::reductions::keep());
@@ -830,8 +830,8 @@ TEST(Parallel, GaussianMixtureFilterMatchesSequential)
 
     auto fixed = Emrys::GaussianMixtureFilter{Emrys::FixedStepModel{makeModel(), State{}, 1.0}, prior};
     auto fixedInParallel = fixed;
-    fixed.predict();
-    fixedInParallel.predict(std::execution::par);
+    fixed.propagate();
+    fixedInParallel.propagate(std::execution::par);
     for (Index k = 0; k < fixed.state().size(); ++k)
     {
         auto const & a = fixed.state()[k];
@@ -841,10 +841,10 @@ TEST(Parallel, GaussianMixtureFilterMatchesSequential)
     }
 }
 
-// The Gaussian mixture smoother under a policy: predictJoint() is a for-each over the components into
+// The Gaussian mixture smoother under a policy: propagateJoint() is a for-each over the components into
 // the joint's slots, and each backward step's pairs and merges a for-each over the step's
 // components, so the joints and the smoothed mixtures are Sequential's exactly, through Keep and
-// merges back to 40 components, with a fixed-step model's predictJoint() too.
+// merges back to 40 components, with a fixed-step model's propagateJoint() too.
 TEST(Parallel, GaussianMixtureSmoothingMatchesSequential)
 {
     auto rng = std::mt19937_64{71};
@@ -864,12 +864,12 @@ TEST(Parallel, GaussianMixtureSmoothingMatchesSequential)
     auto parallelHistory = Emrys::GaussianMixtureHistory<State>{};
     for (int k = 1; k <= 3; ++k)
     {
-        auto joint = sequential.predictJoint(1.0);
-        auto jointInParallel = joint;  // storage that the parallel prediction refills
-        parallel.predictJoint(std::execution::par, 1.0, jointInParallel);
+        auto joint = sequential.propagateJoint(1.0);
+        auto jointInParallel = joint;  // storage that the parallel propagation refills
+        parallel.propagateJoint(std::execution::par, 1.0, jointInParallel);
         for (std::size_t n = 0; n < joint.joints.size(); ++n)
         {
-            expectSame(jointInParallel.joints[n].predicted.mean(), joint.joints[n].predicted.mean());
+            expectSame(jointInParallel.joints[n].propagated.mean(), joint.joints[n].propagated.mean());
             expectSame(jointInParallel.joints[n].cross, joint.joints[n].cross);
         }
         sequentialHistory.push(std::move(joint));
@@ -904,14 +904,14 @@ TEST(Parallel, GaussianMixtureSmoothingMatchesSequential)
 
     auto fixed = Emrys::GaussianMixtureFilter{Emrys::FixedStepModel{makeModel(), State{}, 1.0}, prior};
     auto fixedInParallel = Emrys::GaussianMixtureFilter{Emrys::FixedStepModel{makeModel(), State{}, 1.0}, prior};
-    auto const fixedJoint = fixed.predictJoint();
+    auto const fixedJoint = fixed.propagateJoint();
     auto fixedJointInParallel = fixedJoint;
-    fixedInParallel.predictJoint(std::execution::par, fixedJointInParallel);
+    fixedInParallel.propagateJoint(std::execution::par, fixedJointInParallel);
     for (std::size_t n = 0; n < fixedJoint.joints.size(); ++n)
     {
         expectSame(
-            fixedJointInParallel.joints[n].predicted.covarianceLower(),
-            fixedJoint.joints[n].predicted.covarianceLower()
+            fixedJointInParallel.joints[n].propagated.covarianceLower(),
+            fixedJoint.joints[n].propagated.covarianceLower()
         );
         expectSame(fixedJointInParallel.joints[n].cross, fixedJoint.joints[n].cross);
     }
@@ -944,7 +944,7 @@ TEST(Parallel, FitMixtureMatchesSequential)
 }
 
 // The posterior Cramér-Rao bound (step 17g, [cramer-rao-bound]) under a policy, over several chunks of truths:
-// its expectations are reductions over the columns, so a prediction by the model's Jacobian at
+// its expectations are reductions over the columns, so a propagation by the model's Jacobian at
 // each truth (a model driven by a sure input, which declares nothing affine, is differentiated at
 // each) and an update by a range agree with Sequential's to rounding.
 TEST(Parallel, PosteriorCramerRaoBoundMatchesSequential)
@@ -966,8 +966,8 @@ TEST(Parallel, PosteriorCramerRaoBoundMatchesSequential)
     auto parallel = sequential;
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(sequential.predict(driven, truths, 1.0, force));
-        ASSERT_TRUE(parallel.predict(std::execution::par, driven, truths, 1.0, force));
+        ASSERT_TRUE(sequential.propagate(driven, truths, 1.0, force));
+        ASSERT_TRUE(parallel.propagate(std::execution::par, driven, truths, 1.0, force));
         ASSERT_TRUE(sequential.update(truths, range));
         ASSERT_TRUE(parallel.update(std::execution::par, truths, range));
         expectNear(parallel.info(), sequential.info(), 1e-10);
@@ -1093,8 +1093,8 @@ TEST(Parallel, GaussianMixtureUpdateUnderAPolicyThatKeepsOnePerComponentMatchesS
     check(mixed, Emrys::reductions::gate(0.99));
 }
 
-// predict(policy, rng, Steps, inputs...) of a particle filter over a fixed-step model takes the steps one
-// at a time, each as the prediction under the policy, so under par, par_unseq, and the user's policies the
+// propagate(policy, rng, Steps, inputs...) of a particle filter over a fixed-step model takes the steps one
+// at a time, each as the propagation under the policy, so under par, par_unseq, and the user's policies the
 // particles are Sequential's bitwise, with an uncertain input drawn for every step.
 TEST(Parallel, ParticleFilterStepsMatchSequential)
 {
@@ -1103,11 +1103,11 @@ TEST(Parallel, ParticleFilterStepsMatchSequential)
     auto const model = Emrys::FixedStepModel{accelerometerDriven<Position, Velocity>(), State{}, 0.5};
     auto sequential = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
     auto sequentialRng = std::mt19937_64{29};
-    sequential.predict(sequentialRng, Emrys::Steps{3}, accelerometer);
+    sequential.propagate(sequentialRng, Emrys::Steps{3}, accelerometer);
     auto const check = [&](auto const & policy) {
         auto filter = Emrys::ParticleFilter{model, makeParticles(manyParticles, 23)};
         auto rng = std::mt19937_64{29};
-        filter.predict(policy, rng, Emrys::Steps{3}, accelerometer);
+        filter.propagate(policy, rng, Emrys::Steps{3}, accelerometer);
         expectSame(filter.state().states(), sequential.state().states());
         EXPECT_EQ(rng(), std::mt19937_64{sequentialRng}());
     };
@@ -1149,8 +1149,8 @@ TEST(Parallel, ParticleFilterOverABoundedRepeatedBlockMatchesSequential)
     auto parallel = sequential;
     auto first = std::mt19937_64{5};
     auto second = std::mt19937_64{5};
-    sequential.predict(first, 1.0);
-    parallel.predict(std::execution::par, second, 1.0);
+    sequential.propagate(first, 1.0);
+    parallel.propagate(std::execution::par, second, 1.0);
     expectSame(parallel.state().states(), sequential.state().states());
     auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
     auto const update = sequential.update(fix);

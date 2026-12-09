@@ -60,8 +60,8 @@ implementationsAgree()
     for (int k = 0; k < 500; ++k)
     {
         Eigen::Matrix<float, A, 1> const z = simulator.step().template cast<float>();
-        emrys.predict();
-        eigen.predict();
+        emrys.propagate();
+        eigen.propagate();
         emrys.update(z);
         eigen.update(z);
         double const meanScale = std::max(1.0, double(eigen.mean().norm()));
@@ -88,8 +88,8 @@ floatTracksDouble()
     for (int k = 0; k < 500; ++k)
     {
         auto const z = simulator.step();
-        filter.predict();
-        reference.predict();
+        filter.propagate();
+        reference.propagate();
         filter.update(z.template cast<float>());
         reference.update(z);
         double const meanScale = std::max(1.0, reference.state().mean().norm());
@@ -127,7 +127,7 @@ consistent()
         for (int k = 0; k < steps; ++k)
         {
             Eigen::Matrix<float, A, 1> const z = simulator.step().template cast<float>();
-            filter.predict();
+            filter.propagate();
             filter.update(z);
             if ((k + 1) % checkEvery == 0)
             {

@@ -1,6 +1,6 @@
 // The fixed-point, two-filter, and iterated smoothers of the Kalman family (roadmap 14b; [smoothing],
 // [linearization-reference]). The fixed-point smoother's estimate of one past state is the
-// fixed-interval smoother's over the steps so far, at every step and under any prediction method; the
+// fixed-interval smoother's over the steps so far, at every step and under any propagation method; the
 // two-filter smoother, a backward InfoFilter whose information backwardInfoStep() carries through
 // each recorded joint, gives the Rauch-Tung-Striebel estimates on an affine model and passes a
 // backward update's error out; and smoothIterated() is the Rauch-Tung-Striebel smoother after one
@@ -127,7 +127,7 @@ rangeBearingPass(Method const & method, History & history, About const & about)
     EXPECT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(0), method), about(0)));
     for (int k = 1; k <= stepCount; ++k)
     {
-        history.push(filter.predictJoint(timeStep, about(k - 1)));
+        history.push(filter.propagateJoint(timeStep, about(k - 1)));
         EXPECT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(k), method), about(k)));
     }
     return filter.state();
@@ -141,7 +141,7 @@ rangeBearingPass(Method const & method, History & history)
     EXPECT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(0), method)));
     for (int k = 1; k <= stepCount; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         EXPECT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(k), method)));
     }
     return filter.state();
@@ -160,7 +160,7 @@ expectNear(GaussianParams<State> const & actual, GaussianParams<State> const & e
 // j gives that update's posterior, and after every later step gives the estimate of x_j that the
 // fixed-interval smoother over the steps so far gives, to rounding: the gains depend on the filtering
 // results alone (Särkkä 2013, Algorithm 10.6). The run mixes range-and-bearing updates under
-// Linearized with Unscented predictions, so it holds for a nonlinear measurement and any method.
+// Linearized with Unscented propagations, so it holds for a nonlinear measurement and any method.
 TEST(FixedPointSmoother, EqualsTheFixedIntervalSmootherAtEveryStep)
 {
     auto const unscented = methods::unscented();
@@ -171,7 +171,7 @@ TEST(FixedPointSmoother, EqualsTheFixedIntervalSmootherAtEveryStep)
         for (int k = 0; k < j; ++k)
         {
             ASSERT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(k), methods::linearized())));
-            history.push(filter.predictJoint(timeStep));
+            history.push(filter.propagateJoint(timeStep));
         }
         GaussianParams<State> const before = filter.state();
         auto point = FixedPointSmoother{before};
@@ -179,7 +179,7 @@ TEST(FixedPointSmoother, EqualsTheFixedIntervalSmootherAtEveryStep)
         expectNear(point.smoothed(filter.state()), filter.state(), 1e-14, j);
         for (int k = j + 1; k <= stepCount; ++k)
         {
-            auto const joint = filter.predictJoint(timeStep);
+            auto const joint = filter.propagateJoint(timeStep);
             history.push(joint);
             point.push(joint);
             ASSERT_TRUE(filter.update(makeRangeBearing(rangeBearingAt(k), methods::linearized())));
@@ -213,7 +213,7 @@ TEST(TwoFilterSmoother, EqualsRauchTungStriebelOnAnAffineModel)
     take(0);
     for (int k = 1; k <= stepCount; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         take(k);
     }
     auto rts = history;
@@ -255,10 +255,10 @@ TEST(TwoFilterSmoother, EqualsRauchTungStriebelOnAnAffineModel)
 // with its error, the steps it had not reached left as they were.
 TEST(TwoFilterSmoother, StepsNoInformationAndPassesAnErrorOut)
 {
-    auto const joint = Emrys::predictJoint(methods::linearized(), makeInitial(), makeModel(), timeStep);
+    auto const joint = Emrys::propagateJoint(methods::linearized(), makeInitial(), makeModel(), timeStep);
     auto const none = Emrys::backwardInfoStep(
         joint,
-        InfoGaussianParams<State>{State{}, joint.predicted.mean(), Matrix4::Zero(), Vector4::Zero()}
+        InfoGaussianParams<State>{State{}, joint.propagated.mean(), Matrix4::Zero(), Vector4::Zero()}
     );
     EXPECT_EQ(none.infoMatrix(), Matrix4::Zero());
     EXPECT_EQ(none.infoVector(), Vector4::Zero());
@@ -267,7 +267,7 @@ TEST(TwoFilterSmoother, StepsNoInformationAndPassesAnErrorOut)
     positionOnly.topLeftCorner<2, 2>() = fixNoise.inverse();
     auto const carried = Emrys::backwardInfoStep(
         joint,
-        InfoGaussianParams<State>{State{}, joint.predicted.mean(), positionOnly, Vector4::Zero()}
+        InfoGaussianParams<State>{State{}, joint.propagated.mean(), positionOnly, Vector4::Zero()}
     );
     Matrix4 const carriedInfo = carried.infoMatrix();
     EXPECT_GT(carriedInfo.bottomRightCorner(2, 2).trace(), 0.0);
@@ -277,7 +277,7 @@ TEST(TwoFilterSmoother, StepsNoInformationAndPassesAnErrorOut)
     ASSERT_TRUE(filter.update(makeFix(fixAt(0))));
     for (int k = 1; k <= 4; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         ASSERT_TRUE(filter.update(makeFix(fixAt(k))));
     }
     auto backward = InfoFilter{makeModel(), InfoGaussianParams<State>{}};
@@ -299,7 +299,7 @@ TEST(IteratedSmoother, OnePassOnAnAffineModelIsRauchTungStriebel)
     ASSERT_TRUE(filter.update(makeFix(fixAt(0))));
     for (int k = 1; k <= stepCount; ++k)
     {
-        history.push(filter.predictJoint(timeStep));
+        history.push(filter.propagateJoint(timeStep));
         ASSERT_TRUE(filter.update(makeFix(fixAt(k))));
     }
     auto rts = history;
@@ -309,7 +309,7 @@ TEST(IteratedSmoother, OnePassOnAnAffineModelIsRauchTungStriebel)
         EXPECT_TRUE(pass.update(makeFix(fixAt(0)), about(0)));
         for (int k = 1; k <= stepCount; ++k)
         {
-            next.push(pass.predictJoint(timeStep, about(k - 1)));
+            next.push(pass.propagateJoint(timeStep, about(k - 1)));
             EXPECT_TRUE(pass.update(makeFix(fixAt(k)), about(k)));
         }
         return pass.state();

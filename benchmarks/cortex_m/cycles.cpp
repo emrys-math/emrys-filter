@@ -3,7 +3,7 @@
 // simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
 // does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF. Each
 // implementation is a program of its own, so that the code GCC makes of one, and where it puts it,
-// does not depend on the others; cycles.py merges their rows. A step is a prediction and an update,
+// does not depend on the others; cycles.py merges their rows. A step is a propagation and an update,
 // timed by the core's cycle counter (cycle_counter.h). The simulation runs first, in double, so none
 // of its cost is in a step. A board runs nothing else, so every step of a run is counted, the first
 // included, with its cold caches. The program prints a Markdown row per case of the least, median,
@@ -106,7 +106,7 @@ measure(Ranging::Scenario<D, A> const & scenario, Run<D, A> const & run)
     for (int k = 0; k < Steps; ++k)
     {
         std::uint32_t const start = CycleCounter::now();
-        filter.predict();
+        filter.propagate();
         filter.update(run.ranges[static_cast<std::size_t>(k)]);
         cycles[static_cast<std::size_t>(k)] = CycleCounter::now() - start;
     }

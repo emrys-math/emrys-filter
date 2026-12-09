@@ -617,10 +617,10 @@ TEST(GroundMetric, BuildsTheLookAheadMap)
     EXPECT_EQ(reversed.matrix(), positionOnly);
 }
 
-// Wasserstein under the look-ahead metric is the distance between the Gaussians of the predicted
+// Wasserstein under the look-ahead metric is the distance between the Gaussians of the propagated
 // positions, a reduced-row matrix measures the same, and scaling Velocity to zero alone is the
 // distance between the position marginals.
-TEST(GroundMetric, MeasuresPredictedPosition)
+TEST(GroundMetric, MeasuresPropagatedPosition)
 {
     double const lookAhead = 2.5;
     auto pCov =
@@ -633,20 +633,20 @@ TEST(GroundMetric, MeasuresPredictedPosition)
     metric.combine<Position, Velocity>(lookAhead);
     metric.scale<Velocity>(0);
 
-    // The position predicted lookAhead ahead, p + T v, as a Gaussian of its own.
-    auto predict = Eigen::Matrix<double, 2, 4>{};
-    predict << Eigen::Matrix2d::Identity(), lookAhead * Eigen::Matrix2d::Identity();
-    auto const predictedP =
-        Plane{Eigen::Vector2d{predict * p.mean()}, Eigen::Matrix2d{predict * pCov * predict.transpose()}};
-    auto const predictedQ =
-        Plane{Eigen::Vector2d{predict * q.mean()}, Eigen::Matrix2d{predict * qCov * predict.transpose()}};
-    double const expected = handWasserstein(predictedP, predictedQ);
+    // The position propagated lookAhead ahead, p + T v, as a Gaussian of its own.
+    auto propagate = Eigen::Matrix<double, 2, 4>{};
+    propagate << Eigen::Matrix2d::Identity(), lookAhead * Eigen::Matrix2d::Identity();
+    auto const propagatedP =
+        Plane{Eigen::Vector2d{propagate * p.mean()}, Eigen::Matrix2d{propagate * pCov * propagate.transpose()}};
+    auto const propagatedQ =
+        Plane{Eigen::Vector2d{propagate * q.mean()}, Eigen::Matrix2d{propagate * qCov * propagate.transpose()}};
+    double const expected = handWasserstein(propagatedP, propagatedQ);
 
     auto const pDensity = p.toDensity();
     auto const qDensity = q.toDensity();
     EXPECT_NEAR(wasserstein(*pDensity, *qDensity, metric), expected, 1e-12);
     // A matrix of fewer rows measures the same.
-    EXPECT_NEAR(wasserstein(*pDensity, *qDensity, predict), expected, 1e-12);
+    EXPECT_NEAR(wasserstein(*pDensity, *qDensity, propagate), expected, 1e-12);
 
     // Scaling Velocity to zero alone is the distance between the position marginals.
     auto positionOnly = GroundMetric{State{}};

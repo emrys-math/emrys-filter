@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * Propagating a distribution through a function (decisions.md [method-per-measurement], [prediction-inputs],
+ * Propagating a distribution through a function (decisions.md [method-per-measurement], [propagation-inputs],
  * [affine-coordinates], [returned-jacobians], [iterated-update], [sigma-point-sets],
  * [linearization-reference], [transform-policies]): transform(), which takes a measurement model's
  * policies or a measurement model itself, the withCross() mark on its arguments, and
@@ -144,7 +144,7 @@ namespace Emrys
  *                                         Emrys::outputSpace(RangeBearing{}), withCross(state));
  * auto const updated = Emrys::condition(state, predicted, z);
  * // updated->posterior; updated->logLikelihood() and updated->innovation.nis() when wanted, or
- * // updated.error() when the predicted covariance is not positive definite
+ * // updated.error() when the predicted measurement's covariance is not positive definite
  * \endcode
  */
 
@@ -346,7 +346,7 @@ transformResult(methods::Iterated<Method, Scalar> const & /*method*/, Problem co
 {
     static_assert(
         sizeof(Method) == 0,
-        "Iterated is a measurement update's method: a transform or a prediction has no posterior to relinearize at, "
+        "Iterated is a measurement update's method: a transform or a propagation has no posterior to relinearize at, "
         "and an update given a block does not support it yet; use its inner method there"
     );
     return {};
@@ -1473,7 +1473,7 @@ private:
  * input's base point \f$ b \f$ (decisions.md [linearization-reference]): with \f$ \delta \f$ the input's
  * difference from \f$ b \f$, \f$ y \approx v \boxplus A \delta \f$, with error covariance \f$ N + \Omega \f$,
  * the parts of OutputWithCross kept apart (decisions.md [linearization-forms]). linearizeAbout() makes it, and a
- * transform, a prediction, and a form's step each fold it in.
+ * transform, a propagation, and a form's step each fold it in.
  *
  * \tparam InputSpace   the input's space
  * \tparam OutputSpace  the output's space
@@ -1736,13 +1736,13 @@ withCross(Input const && input) = delete;
  * Linearized at its mean and a sigma-point method over its spread, and the result is carried to the
  * input's chart and applied to the input's own moments.
  *
- * A transform takes it right before the input it is for, a prediction before its inputs, and an
+ * A transform takes it right before the input it is for, a propagation before its inputs, and an
  * update after its measurement:
  *
  * \code
  * // A shadow filter linearized about the main filter's state, as a tracker's shadow does.
  * auto const about = Emrys::linearizedAbout(main.state());
- * shadow.predict(dt, about);
+ * shadow.propagate(dt, about);
  * auto const report = shadow.update(measurement, about);
  * \endcode
  *
@@ -1788,7 +1788,7 @@ namespace internal
 /** \returns the distribution of \f$ y = f(\ldots) \f$ in \a outputSpace, with \a args passed to
  * \a f in order, computed by \a method (Linearized, or a sigma-point method): a %Gaussian in
  * \a outputSpace, or with an input marked by withCross(), an OutputWithCross. The positional
- * transform that every model's prediction is computed by; transform() builds on it.
+ * transform that every model's propagation is computed by; transform() builds on it.
  *
  * With a linearizedAbout() reference first among \a args, the input after it, the only one
  * withCross() may then mark, is linearized about the reference rather than over itself
@@ -2928,7 +2928,7 @@ transform(Method const & method, Policy const & policy, Args const &... args)
  * \a method, as transform(method, f, policies..., inputs...) computes it with the model's function
  * and policies: the model's predicted measurement, with its additive noise, where the inputs are
  * the blocks it reads (decisions.md [transform-policies]). A process model is refused, since its
- * step is predict()'s.
+ * step is propagate()'s.
  */
 template <typename Method, typename Model, typename... Inputs>
     requires((MeasurementModel<Model> || internal::isModel<Model>) && internal::crossCount<Inputs...> <= 1)
@@ -2938,7 +2938,7 @@ transform(Method const & method, Model const & model, Inputs const &... inputs)
     static_assert(
         MeasurementModel<Model>,
         "transform() pushes its inputs through a measurement model or a function; a process model's step is "
-        "predict()'s"
+        "propagate()'s"
     );
     static_assert(
         internal::leadingPolicies<Inputs...> == 0,

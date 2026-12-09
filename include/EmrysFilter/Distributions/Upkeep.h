@@ -42,7 +42,7 @@ namespace Emrys
  * distribution much: resampling particles whose weights have degenerated, roughening them after,
  * pruning the improbable particles, components, or cells, or repairing a covariance that rounding has
  * left not positive definite. The filters never do it on their own; the caller applies it to the
- * filter's state() where it fits the problem, such as once after the last update before a prediction.
+ * filter's state() where it fits the problem, such as once after the last update before a propagation.
  * Upkeep is not a reduction policy, which acts inside an update on the branches of one measurement
  * (decisions.md [reduction-policies]); upkeep acts between steps on the whole state.
  *

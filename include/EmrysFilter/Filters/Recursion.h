@@ -21,7 +21,7 @@ namespace Emrys
  * \brief A recursion: a filter without its state, acting in place on a state passed in
  * (decisions.md [filters-and-recursions]).
  *
- * A filter holds a state and a recursion: the process model, the prediction method, and any scratch
+ * A filter holds a state and a recursion: the process model, the propagation method, and any scratch
  * its steps need. KalmanRecursion runs the Kalman filter's steps over one component and
  * ImmRecursion the interacting multiple model's over a Hybrid; KalmanFilter and MixtureFilter take
  * theirs as their last template parameter, defaulting to the one the component names, and deduce it
@@ -40,7 +40,7 @@ namespace Emrys
  * returning the two by constant reference. The rest of the contract is what the filters call, each
  * instantiated only where it is used:
  *
- * - <tt>predict(state, dt, inputs...)</tt>, or <tt>predict(state, inputs...)</tt> for a fixed-step
+ * - <tt>propagate(state, dt, inputs...)</tt>, or <tt>propagate(state, inputs...)</tt> for a fixed-step
  *   model (see FixedStepModel), moving \a state forward in place and returning nothing, or a
  *   \c std::expected<void, E> that is empty when the state could not take the step.
  * - <tt>template \<MeasurementModel M\> using UpdateType</tt>, the \c std::expected<ResultType<M>,
@@ -59,8 +59,8 @@ namespace Emrys
  *   one result per component and refills them; a result constructible from the filter's allocator
  *   is made empty with it and filled this way, and any other is moved from
  *   <tt>update(state, measurement, policy)</tt> into its slot.
- * - <tt>predictJoint(state, dt, inputs...)</tt>, or without \a dt, returning the step as a
- *   PredictedJoint for a smoother's history, only where predictJoint() is called on the filter.
+ * - <tt>propagateJoint(state, dt, inputs...)</tt>, or without \a dt, returning the step as a
+ *   PropagatedJoint for a smoother's history, only where propagateJoint() is called on the filter.
  *
  * A MixtureFilter runs a %Gaussian component's update through the measurement's branches rather than
  * the recursion when the policy may keep several of them, adding them to the filter's output as

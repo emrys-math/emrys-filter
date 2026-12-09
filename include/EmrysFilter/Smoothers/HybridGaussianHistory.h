@@ -3,7 +3,7 @@
 /** \file
  * HybridGaussianHistory, the record of an IMM filter's forward pass, whose backward pass
  * interacts its modes as the IMM does going forward, with smoothStep() for each mode (decisions.md
- * [smoothing]). The filter is unchanged but for predictJoint() (see HybridPredictedJoint in
+ * [smoothing]). The filter is unchanged but for propagateJoint() (see HybridPropagatedJoint in
  * ImmFilter.h). Read ImmFilter.h first, and GaussianMixtureHistory.h next.
  */
 
@@ -59,10 +59,10 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         return pi(from, to) > Scalar(0) ? Scalar(Eigen::numext::log(pi(from, to))) : minusInfinity;
     };
 
-    // e_i, the predicted probability of mode i at t + 1, normalizes the backward transition
+    // e_i, the propagated probability of mode i at t + 1, normalizes the backward transition
     // b_ij = p_ji mu_t^j / e_i (8.11).
-    auto logPredicted = ArrayType{};
-    logPredicted.resize(count);
+    auto logPropagated = ArrayType{};
+    logPropagated.resize(count);
     for (Eigen::Index i = 0; i < count; ++i)
     {
         auto total = LogSumExp<Scalar>{};
@@ -70,7 +70,7 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         {
             total.add(logTransition(l, i) + logFiltered(l));
         }
-        logPredicted(i) = total.value();
+        logPropagated(i) = total.value();
     }
 
     auto logMixing = ArrayType{};
@@ -82,9 +82,9 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         // The backward mixing weights mu^{i|j} of (8.12), unnormalized: b_ij mu_{t+1|N}^i.
         for (Eigen::Index i = 0; i < count; ++i)
         {
-            logMixing(i) = logPredicted(i) == minusInfinity
+            logMixing(i) = logPropagated(i) == minusInfinity
                              ? minusInfinity
-                             : logTransition(j, i) + logFiltered(j) - logPredicted(i) + logNext(i);
+                             : logTransition(j, i) + logFiltered(j) - logPropagated(i) + logNext(i);
         }
         auto const & modeJoint = joint.joints[std::size_t(j)];
         if (logTotalWeight<Scalar>(logMixing))
@@ -112,7 +112,7 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
     // its mean approximation: p(r_t = j | r_{t+1} = i, z_{1:N}) is b_ij reweighted by the density
     // of mode i's smoothed mean at t + 1 under mode j's filtered Gaussian moved through mode i's
     // model, normalized over j, and mu_{t|N}^j is its sum over i weighted by mu_{t+1|N}^i. Where no
-    // mode's prediction gives that mean a density, b_ij is left as it is.
+    // mode's propagation gives that mean a density, b_ij is left as it is.
     auto const logAdd = [](Scalar a, Scalar b) {
         auto sum = LogSumExp<Scalar>{};
         sum.add(a);
@@ -127,21 +127,21 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
     for (Eigen::Index i = 0; i < count; ++i)
     {
         EMRYS_FILTER_ASSERT(
-            (logNext(i) == minusInfinity || logPredicted(i) != minusInfinity)
-            && "a mode the prediction rules out has smoothed probability"
+            (logNext(i) == minusInfinity || logPropagated(i) != minusInfinity)
+            && "a mode the propagation rules out has smoothed probability"
         );
-        if (logNext(i) == minusInfinity || logPredicted(i) == minusInfinity)
+        if (logNext(i) == minusInfinity || logPropagated(i) == minusInfinity)
         {
             continue;
         }
         auto const & smoothedMean = next.conditional(i).mean();
         for (Eigen::Index j = 0; j < count; ++j)
         {
-            logBackward(j) = logTransition(j, i) + logFiltered(j) - logPredicted(i);
+            logBackward(j) = logTransition(j, i) + logFiltered(j) - logPropagated(i);
             logPair(j) = minusInfinity;
             if (logBackward(j) > minusInfinity)
             {
-                if (auto const density = joint.predictedThrough(j, i).toDensity())
+                if (auto const density = joint.propagatedThrough(j, i).toDensity())
                 {
                     logPair(j) = logBackward(j) + density->logDensity(smoothedMean);
                 }
@@ -164,18 +164,18 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
 
 /** \ingroup Smoothers
  * \brief The record of an IMM filter's forward pass that its smoother runs backward over: one
- * HybridPredictedJoint per prediction, each with room for its smoothed HybridGaussian.
+ * HybridPropagatedJoint per propagation, each with room for its smoothed HybridGaussian.
  *
  * It is to an ImmFilter what GaussianHistory is to a KalmanFilter (decisions.md
- * [smoothing]): push() records the joint the filter's predictJoint() fills, and smooth() takes the
+ * [smoothing]): push() records the joint the filter's propagateJoint() fills, and smooth() takes the
  * filter's current state and fills every step's smoothed hybrid state, from the newest step back.
  *
  * \code
  * HybridGaussianHistory<State, Maneuver> history;
- * HybridPredictedJoint<State, Maneuver> joint;
+ * HybridPropagatedJoint<State, Maneuver> joint;
  * for (auto const & z : measurements)
  * {
- *     filter.predictJoint(dt, joint);
+ *     filter.propagateJoint(dt, joint);
  *     history.push(joint);
  *     if (!filter.update(fix(z))) { break; }
  * }
@@ -193,13 +193,13 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
  *   of mode \a i at \a t + 1 given mode \a j at \a t, and for each \a j the moment-matched
  *   mixture of the smoothed Gaussians at \a t + 1 under it;
  * - for each \a j, smoothStep() from mode \a j's filtered %Gaussian, through the joint of its
- *   prediction by mode \a j's own model, to that mixture;
+ *   propagation by mode \a j's own model, to that mixture;
  * - the smoothed mode probabilities \f$ \mu^j_{t \mid N} = \sum_i \mu^i_{t+1 \mid N}\,
  *   p(r_t = j \mid r_{t+1} = i, z_{1:N}) \f$, with
  *   \f$ p(r_t = j \mid r_{t+1} = i, z_{1:N}) \propto b_{ij}\, \mathcal{N}(\hat x^i_{t+1 \mid N};
  *   \hat x^{j \to i}_{t+1 \mid t}, P^{j \to i}_{t+1 \mid t}) \f$ normalized over \a j, where
  *   \f$ \hat x^{j \to i}_{t+1 \mid t}, P^{j \to i}_{t+1 \mid t} \f$ is mode \a j's filtered
- *   %Gaussian moved through mode \a i's model (HybridPredictedJoint::predictedThrough()): the
+ *   %Gaussian moved through mode \a i's model (HybridPropagatedJoint::propagatedThrough()): the
  *   expectation correction of \ref Barber2006 "Barber (2006)", (12) and (13), under its mean
  *   approximation, which evaluates the average over the smoothed %Gaussian at its mean.
  *
@@ -208,7 +208,7 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
  * McDonald, and Kirubarajan (2012)". It needs no backward-time dynamics, unlike the two-filter IMM
  * smoother, and runs one RTS step per mode, not one per pair of modes. The mode probabilities are
  * not its (8.18, 8.19), which weight each mode by \f$ \Lambda_j \f$, the density of the smoothed
- * means at \a t + 1 under its own prediction, without the smoothed mode probabilities at \a t + 1:
+ * means at \a t + 1 under its own propagation, without the smoothed mode probabilities at \a t + 1:
  * that left an autonomous multiple model filter's, which must stay at the final filtered ones,
  * drifting from 0.27 to 0.003 where all were 0.034, and made a maneuver certain where enumeration
  * gives 0.21 to 0.74. The expectation correction keeps the first exactly, since
@@ -216,22 +216,22 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
  * \c ImmSmootherModeProbabilitiesTrackEnumeration holds it to the second; it is not the smoother
  * of \ref Kim1994 "Kim (1994)", \f$ \sum_i b_{ij} \mu^i_{t+1 \mid N} \f$, which is exact for
  * \f$ \Pi = I \f$ too but loses what the later measurements say about a maneuver through the
- * continuous state. It costs a prediction per pair of modes in predictJoint(). Three departures
+ * continuous state. It costs a propagation per pair of modes in propagateJoint(). Three departures
  * in the continuous part. The thesis calls
- * \f$ \hat x^j_{t+1 \mid t}, P^j_{t+1 \mid t} \f$ the predicted mean and covariance of mode \a j;
+ * \f$ \hat x^j_{t+1 \mid t}, P^j_{t+1 \mid t} \f$ the propagated mean and covariance of mode \a j;
  * its derivation (8.2) divides by \f$ p(x_{t+1} \mid r_t = j, Z^t) \f$, which is mode \a j's
  * filtered %Gaussian moved through its own model, and its gain (8.17),
  * \f$ P^j_{t \mid t} F_j^T (P^j_{t+1 \mid t})^{-1} \f$, is consistent only with that, so that is
- * what ImmFilter::predictJoint() records, rather than the IMM's prediction
+ * what ImmFilter::propagateJoint() records, rather than the IMM's propagation
  * from the mixed %Gaussian. The smoothed covariance (8.16) is printed with a minus sign; this is
  * the RTS update, with a plus, which is what the derivation gives. And the step is written with
  * the cross-covariance and in the tangent space, as smoothStep() is, so that it serves every
- * prediction method and manifold states. The weights are kept as logarithms; a mode no smoothed
+ * propagation method and manifold states. The weights are kept as logarithms; a mode no smoothed
  * mode at \a t + 1 can have come from keeps its filtered %Gaussian.
  *
  * As with GaussianHistory, a Lag keeps the newest steps and recycles the oldest step's storage
  * once full. A full history's push() copies the joint into that storage, so with one joint kept
- * and refilled by predictJoint(dt, joint), fixed-lag smoothing allocates nothing once the window is
+ * and refilled by propagateJoint(dt, joint), fixed-lag smoothing allocates nothing once the window is
  * full. Each step's joints and smoothed Gaussians come from the history's allocator, by
  * uses-allocator construction.
  *
@@ -240,7 +240,7 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  allocator for the steps and what they hold (see \ref Allocation)
  *
- * \sa HybridPredictedJoint, ImmFilter::predictJoint(), GaussianHistory,
+ * \sa HybridPropagatedJoint, ImmFilter::propagateJoint(), GaussianHistory,
  * \ref Smoothers
  */
 template <Space Space_, DiscreteSpace ModeSpace_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
@@ -251,12 +251,12 @@ public:
     using Scalar = Scalar_;                                                              ///< the scalar type
     using SpaceType = Space_;                                                            ///< the continuous state space
     using ModeSpaceType = ModeSpace_;                                                    ///< the discrete mode space
-    using JointType = HybridPredictedJoint<Space_, ModeSpace_, Scalar_, Allocator_>;     ///< what each step records
+    using JointType = HybridPropagatedJoint<Space_, ModeSpace_, Scalar_, Allocator_>;    ///< what each step records
     using SmoothedType = HybridGaussianParams<Space_, ModeSpace_, Scalar_, Allocator_>;  ///< the smoothed state's type
     using allocator_type = Allocator_;  ///< the allocator the steps come from
     using Index = Eigen::Index;         ///< Eigen's index type
 
-    /** One recorded prediction and its smoothed hybrid state, built from the history's allocator. */
+    /** One recorded propagation and its smoothed hybrid state, built from the history's allocator. */
     class Step
     {
     public:
@@ -296,7 +296,7 @@ public:
                   std::move(other.joint.modes),
                   typename JointType::JointsType(std::move(other.joint.joints), allocator),
                   std::move(other.joint.transitions),
-                  typename JointType::PredictionsType(std::move(other.joint.throughOtherModels), allocator)
+                  typename JointType::PropagationsType(std::move(other.joint.throughOtherModels), allocator)
               }
             , smoothed{std::move(other.smoothed), allocator}
             , gains(std::move(other.gains), GainAllocator(allocator))
@@ -339,7 +339,7 @@ public:
             }
         }
 
-        JointType joint;  ///< the prediction as predictJoint() recorded it
+        JointType joint;  ///< the propagation as propagateJoint() recorded it
 
         /** \f$ p(x_t, r_t \mid z_{1:N}) \f$ as of the last smooth(); the filtered state until then */
         SmoothedType smoothed;
@@ -357,7 +357,7 @@ public:
                 recorded.modes,
                 typename JointType::JointsType(recorded.joints, allocator),
                 recorded.transitions,
-                typename JointType::PredictionsType(recorded.throughOtherModels, allocator)
+                typename JointType::PropagationsType(recorded.throughOtherModels, allocator)
             };
         }
     };

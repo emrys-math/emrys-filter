@@ -74,13 +74,13 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
  * zero for a state that nothing is known about. Each step is given the true states at its time
  * as the columns of a matrix, a SampleSet: one column for one trajectory, or one per Monte Carlo
  * run, each drawn by simulate() from its own start, so that the bound takes the expectations over
- * them. predict() and update() are the recursion of \ref Tichavsky1998 "Tichavský, Muravchik, and
+ * them. propagate() and update() are the recursion of \ref Tichavsky1998 "Tichavský, Muravchik, and
  * Nehorai (1998)", Proposition 1, eq. (21), with the matrices of eqs. (34) to (36) for additive
  * %Gaussian noise, split in two since \f$ D^{22} \f$ is a sum:
  * \f[ J \leftarrow Q^{-1} - Q^{-1} \bar F (J + D^{11})^{-1} \bar F^T Q^{-1}, \qquad
  *     J \leftarrow J + \mathrm{E}[H^T R^{-1} H], \f]
  * with \f$ \bar F = \mathrm{E}[F] \f$ and \f$ D^{11} = \mathrm{E}[F^T Q^{-1} F] \f$, each
- * expectation the mean over the columns. With one true state and no expectation the prediction
+ * expectation the mean over the columns. With one true state and no expectation the propagation
  * is \f$ (Q + F J^{-1} F^T)^{-1} \f$, an extended Kalman filter's covariance recursion with every
  * Jacobian taken at the truth, and for an affine model the Kalman filter's covariance itself.
  *
@@ -96,7 +96,7 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
  * A noiseless block, such as a Constant one, or noise that drives only some coordinates, makes
  * \f$ Q \f$ singular and the transition density with it, so the recursion above, which inverts
  * \f$ Q \f$, does not apply. For a model that gives its transition matrix \f$ F \f$ (an affine
- * model with no inputs), predict() then takes the covariance form of
+ * model with no inputs), propagate() then takes the covariance form of
  * \ref Bergman1999 "Bergman (1999)", Theorem 4.6, \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$,
  * which inverts \f$ J \f$ and never \f$ Q \f$, so the information must already have an inverse
  * (covariance()). Any other model with a singular \f$ Q \f$ is refused: a noiseless block that
@@ -109,7 +109,7 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
  * \code
  * auto bound = PosteriorCramerRaoBound<State>::create(initial);   // J = P0^-1
  * // truths: a column per Monte Carlo run, advanced by simulate() between the steps
- * bound->predict(model, truths, dt);
+ * bound->propagate(model, truths, dt);
  * bound->update(truths, rangeSensor);
  * auto const floor = bound->covariance();   // compare with the filters' mean squared error
  * \endcode
@@ -178,11 +178,11 @@ public:
      *          or GaussianError::Singular while the information leaves a direction unknown.
      *
      * A direction is unknown where its information is within rounding of zero, not only where it
-     * is exactly zero: from no information a prediction is
+     * is exactly zero: from no information a propagation is
      * \f$ Q^{-1} - Q^{-1} F (F^T Q^{-1} F)^{-1} F^T Q^{-1} = 0 \f$, which rounding leaves at about
      * \f$ \epsilon \f$ times the terms subtracted, and that is no information. So the bound keeps
      * the size \f$ s_i \f$ of the terms that formed coordinate \f$ i \f$ of \f$ J \f$, the
-     * diagonal of \f$ Q^{-1} \f$ after a prediction (of \f$ J \f$ itself after one through a
+     * diagonal of \f$ Q^{-1} \f$ after a propagation (of \f$ J \f$ itself after one through a
      * singular \f$ Q \f$, where nothing cancels), with that of each update's
      * \f$ \mathrm{E}[H^T R^{-1} H] \f$ added, and a direction is unknown unless
      * \f$ J - \tau\, \mathrm{diag}(s) \f$ is positive definite, \f$ \tau = 8 n \epsilon \f$ for
@@ -227,24 +227,24 @@ public:
     template <ProcessModel Model, typename Truths, typename... Inputs>
         requires(!ExecutionPolicy<Model>)
     [[nodiscard]] std::expected<void, GaussianError>
-    predict(
+    propagate(
         Model const & model,
         Eigen::MatrixBase<Truths> const & truths,
         TimeStep<Scalar_> auto const & dt,
         Inputs const &... inputs
     )
     {
-        return predict(execution::sequential, model, truths, dt, inputs...);
+        return propagate(execution::sequential, model, truths, dt, inputs...);
     }
 
-    /** predict(model, truths, dt, inputs...) under \a policy: the Jacobians at the columns are
+    /** propagate(model, truths, dt, inputs...) under \a policy: the Jacobians at the columns are
      * taken as a reduction (see \ref Execution), so the result depends on the count of truths but
      * not on how the work was scheduled, and with fewer than internal::chunkSize truths it is
      * Sequential's.
      */
     template <ExecutionPolicy P, ProcessModel Model, typename Truths, typename... Inputs>
     [[nodiscard]] std::expected<void, GaussianError>
-    predict(
+    propagate(
         P && policy,
         Model const & model,
         Eigen::MatrixBase<Truths> const & truths,
@@ -269,9 +269,9 @@ public:
             MatrixType const transition = resolved.template transition<Scalar_>(step);
             if (!noiseCholesky.isPositiveDefinite())
             {
-                return predictCovariance(noise, transition);
+                return propagateCovariance(noise, transition);
             }
-            return predictFrom(noiseCholesky, [&](auto const & whiten) {
+            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
                 internal::InfoSums<MatrixType> sums{whiten(transition), MatrixType{}, true};
                 sums.second.noalias() = internal::multiply(sums.first.transpose(), sums.first);
                 return sums;
@@ -290,7 +290,7 @@ public:
             using Input = internal::PointInput<Space_, Scalar_>;
             using Problem = internal::Transform<decltype(f) const, Space_, Input>;
             Eigen::Index const count = truths.cols();
-            return predictFrom(noiseCholesky, [&](auto const & whiten) {
+            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
                 return averageOver(
                     std::forward<P>(policy),
                     count,
@@ -308,7 +308,7 @@ public:
         }
     }
 
-    /** predict() over the step of the fixed-step model \a model, or of fixedStep()'s result, with
+    /** propagate() over the step of the fixed-step model \a model, or of fixedStep()'s result, with
      * its process noise.
      */
     template <typename Model, typename Truths, typename... Inputs>
@@ -317,18 +317,18 @@ public:
             && requires(Model const & m) { m.model(); }
         )
     [[nodiscard]] std::expected<void, GaussianError>
-    predict(Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
+    propagate(Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
     {
-        return predict(execution::sequential, model.model(), truths, model.timeStep(), inputs...);
+        return propagate(execution::sequential, model.model(), truths, model.timeStep(), inputs...);
     }
 
-    /** predict(model, truths, inputs...) over a fixed-step model's step under \a policy. */
+    /** propagate(model, truths, inputs...) over a fixed-step model's step under \a policy. */
     template <ExecutionPolicy P, typename Model, typename Truths, typename... Inputs>
         requires((isFixedStep<Model> || isUnboundStep<Model>) && requires(Model const & m) { m.model(); })
     [[nodiscard]] std::expected<void, GaussianError>
-    predict(P && policy, Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
+    propagate(P && policy, Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
     {
-        return predict(std::forward<P>(policy), model.model(), truths, model.timeStep(), inputs...);
+        return propagate(std::forward<P>(policy), model.model(), truths, model.timeStep(), inputs...);
     }
 
     /** Adds the information that a measurement at the true states \a truths, a column each,
@@ -348,7 +348,7 @@ public:
         return update(execution::sequential, truths, model, args...);
     }
 
-    /** update(truths, model, args...) under \a policy: a reduction over the columns, as in predict(). */
+    /** update(truths, model, args...) under \a policy: a reduction over the columns, as in propagate(). */
     template <ExecutionPolicy P, typename Truths, MeasurementModel M, typename... Args>
     [[nodiscard]] std::expected<void, GaussianError>
     update(P && policy, Eigen::MatrixBase<Truths> const & truths, M const & model, Args const &... args)
@@ -457,7 +457,7 @@ private:
         return symmetric(std::move(result));
     }
 
-    /** The prediction through the transition matrix \a transition, \f$ F \f$, with the process
+    /** The propagation through the transition matrix \a transition, \f$ F \f$, with the process
      * noise \a noise, \f$ Q \f$, positive semidefinite and singular, by the covariance form of
      * \ref Bergman1999 "Bergman (1999)", Theorem 4.6: \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$.
      * \f$ J^{-1} \f$ is covariance()'s, so a direction whose information is only rounding is
@@ -465,7 +465,7 @@ private:
      * its own diagonal.
      */
     [[nodiscard]] std::expected<void, GaussianError>
-    predictCovariance(MatrixType const & noise, MatrixType const & transition)
+    propagateCovariance(MatrixType const & noise, MatrixType const & transition)
     {
         auto const prior = covariance();
         if (!prior.has_value())
@@ -473,9 +473,9 @@ private:
             return std::unexpected{prior.error()};
         }
         MatrixType const spread = internal::multiply(transition, *prior);
-        MatrixType predicted = noise;
-        predicted.noalias() += internal::multiply(spread, transition.transpose());
-        auto const cholesky = CholeskyFactorization<MatrixType>{symmetric(std::move(predicted))};
+        MatrixType propagated = noise;
+        propagated.noalias() += internal::multiply(spread, transition.transpose());
+        auto const cholesky = CholeskyFactorization<MatrixType>{symmetric(std::move(propagated))};
         if (!cholesky.isPositiveDefinite())
         {
             return std::unexpected{GaussianError::Singular};
@@ -485,7 +485,7 @@ private:
         return {};
     }
 
-    /** The prediction from the factor \a noiseCholesky of the process noise and \a average(whiten),
+    /** The propagation from the factor \a noiseCholesky of the process noise and \a average(whiten),
      * with \a whiten(A) the whitening \f$ L^{-1} A \f$ by the Cholesky factor \f$ L L^T = Q \f$, which gives the
      * whitened mean Jacobian \f$ \bar W = L^{-1} \bar F \f$ and \f$ D^{11} \f$:
      * \f$ J \leftarrow Q^{-1} - Q^{-1} \bar F (J + D^{11})^{-1} \bar F^T Q^{-1}
@@ -495,7 +495,7 @@ private:
      */
     template <typename Average>
     [[nodiscard]] std::expected<void, GaussianError>
-    predictFrom(CholeskyFactorization<MatrixType> const & noiseCholesky, Average const & average)
+    propagateFrom(CholeskyFactorization<MatrixType> const & noiseCholesky, Average const & average)
     {
         auto const whiten = [&](MatrixType const & a) {
             MatrixType result = a;

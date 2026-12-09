@@ -1,11 +1,11 @@
-// The predictions of the Rao-Blackwellized filters that no other test runs ([rao-blackwellized-core],
+// The propagations of the Rao-Blackwellized filters that no other test runs ([rao-blackwellized-core],
 // [rb-particle-filter], [imm], [fixed-step-models]). With an uncertain input, such as an accelerometer's
-// reading, RbParticleFilter's collapsed moments match the Kalman prediction under both covariance forms
+// reading, RbParticleFilter's collapsed moments match the Kalman propagation under both covariance forms
 // and under a switching model whose modes share one model, and RbPointMassFilter's cells match a Kalman
-// filter or an IMM filter per cell given the same input. A switching model of fixed-step models predicts
+// filter or an IMM filter per cell given the same input. A switching model of fixed-step models propagates
 // Steps{n} as n steps one at a time and stops at the first that fails. A hybrid particle whose mode
-// weights cannot be normalized fails the prediction with the error and leaves the state as it was; a mode
-// the chain cannot reach is predicted from its own Gaussian, as under the identity chain. Headers under
+// weights cannot be normalized fails the propagation with the error and leaves the state as it was; a mode
+// the chain cannot reach is propagated from its own Gaussian, as under the identity chain. Headers under
 // test: Filters/RbParticleFilter.h, Filters/RbPointMassFilter.h, Filters/RbUpdate.h.
 
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -213,18 +213,18 @@ priorModes()
 }  // namespace
 
 // 40,000 particles moved through a model driven by an uncertain accelerometer reading and by noise of
-// its own have collapsed moments within five standard errors of the affine Kalman prediction, under
+// its own have collapsed moments within five standard errors of the affine Kalman propagation, under
 // the shared covariance, which propagates each mean at the input's mean and takes the covariance from
 // the most probable particle, and under a covariance per particle.
-TEST(RbPredictions, AnUncertainInputGivesTheKalmanPredictionInDistribution)
+TEST(RbPropagation, AnUncertainInputGivesTheKalmanPropagationInDistribution)
 {
     constexpr Eigen::Index count = 40000;
     auto const model = accelerometerDriven(0.05);
-    auto const expected = Emrys::predict(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
+    auto const expected = Emrys::propagate(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
     auto rng = std::mt19937_64{41};
     auto shared = RbParticleFilter{model, drawParticleGaussian<Position>(makeInitial(), count, rng)};
     static_assert(std::is_same_v<decltype(shared)::StateType::CovarianceType, SharedCovariance>);
-    shared.predict(rng, timeStep, makeAccelerometer());
+    shared.propagate(rng, timeStep, makeAccelerometer());
     expectMomentsNear(
         shared.state().toDensity()->collapsed(),
         expected.mean(),
@@ -234,7 +234,7 @@ TEST(RbPredictions, AnUncertainInputGivesTheKalmanPredictionInDistribution)
     );
     auto perPoint =
         RbParticleFilter{model, drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), count, rng)};
-    perPoint.predict(rng, timeStep, makeAccelerometer());
+    perPoint.propagate(rng, timeStep, makeAccelerometer());
     expectMomentsNear(
         perPoint.state().toDensity()->collapsed(),
         expected.mean(),
@@ -246,7 +246,7 @@ TEST(RbPredictions, AnUncertainInputGivesTheKalmanPredictionInDistribution)
 
 // With a FixedStepModel the filter moves every particle and its Gaussian as the continuous model over the
 // step does, from the same draws, with an uncertain input.
-TEST(RbPredictions, AFixedStepModelWithAnInputMatchesTheStep)
+TEST(RbPropagation, AFixedStepModelWithAnInputMatchesTheStep)
 {
     auto const model = accelerometerDriven(0.05);
     auto const check = [&](auto covariance) {
@@ -256,8 +256,8 @@ TEST(RbPredictions, AFixedStepModelWithAnInputMatchesTheStep)
         auto fixed = RbParticleFilter{Emrys::FixedStepModel{model, State{}, timeStep}, particles};
         auto continuousRng = std::mt19937_64{44};
         auto fixedRng = std::mt19937_64{44};
-        continuous.predict(continuousRng, timeStep, makeAccelerometer());
-        fixed.predict(fixedRng, makeAccelerometer());
+        continuous.propagate(continuousRng, timeStep, makeAccelerometer());
+        fixed.propagate(fixedRng, makeAccelerometer());
         EXPECT_TRUE(fixed.state().particles().states().isApprox(continuous.state().particles().states(), 1e-12));
         for (Eigen::Index i = 0; i < fixed.state().size(); ++i)
         {
@@ -274,15 +274,15 @@ TEST(RbPredictions, AFixedStepModelWithAnInputMatchesTheStep)
 }
 
 // Under a switching model whose modes share one model, the collapsed moments of 20,000 hybrid particles
-// moved through it with an uncertain input match the Kalman prediction, since the modes never part.
-TEST(RbPredictions, HybridParticlesWithAnInputGiveTheKalmanPredictionInDistribution)
+// moved through it with an uncertain input match the Kalman propagation, since the modes never part.
+TEST(RbPropagation, HybridParticlesWithAnInputGiveTheKalmanPropagationInDistribution)
 {
     constexpr Eigen::Index count = 20000;
     auto const model = accelerometerDriven(0.05);
-    auto const expected = Emrys::predict(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
+    auto const expected = Emrys::propagate(methods::linearized(), makeInitial(), model, timeStep, makeAccelerometer());
     auto rng = std::mt19937_64{45};
     auto filter = RbParticleFilter{persistentChain(), model, makeHybridParticles(count, rng, priorModes())};
-    ASSERT_TRUE(filter.predict(rng, timeStep, makeAccelerometer()));
+    ASSERT_TRUE(filter.propagate(rng, timeStep, makeAccelerometer()));
     expectMomentsNear(
         filter.state().toDensity()->collapsed(),
         expected.mean(),
@@ -293,8 +293,8 @@ TEST(RbPredictions, HybridParticlesWithAnInputGiveTheKalmanPredictionInDistribut
 }
 
 // Over a switching model of fixed-step models with an uncertain input, Steps{3} is three steps of
-// predict(), bitwise, and a fixed step matches the continuous model's.
-TEST(RbPredictions, StepsOfHybridParticlesAreStepsOneAtATime)
+// propagate(), bitwise, and a fixed step matches the continuous model's.
+TEST(RbPropagation, StepsOfHybridParticlesAreStepsOneAtATime)
 {
     auto rngSetup = std::mt19937_64{46};
     auto const particles = makeHybridParticles(50, rngSetup, priorModes());
@@ -306,10 +306,10 @@ TEST(RbPredictions, StepsOfHybridParticlesAreStepsOneAtATime)
     auto once = stepped;
     auto steppedRng = std::mt19937_64{47};
     auto onceRng = std::mt19937_64{47};
-    ASSERT_TRUE(stepped.predict(steppedRng, Steps{3}, makeAccelerometer()));
+    ASSERT_TRUE(stepped.propagate(steppedRng, Steps{3}, makeAccelerometer()));
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(once.predict(onceRng, makeAccelerometer()));
+        ASSERT_TRUE(once.propagate(onceRng, makeAccelerometer()));
     }
     EXPECT_EQ(stepped.state().particles().states(), once.state().particles().states());
     for (Eigen::Index i = 0; i < stepped.state().size(); ++i)
@@ -329,7 +329,7 @@ TEST(RbPredictions, StepsOfHybridParticlesAreStepsOneAtATime)
     auto continuousRng = std::mt19937_64{47};
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(continuous.predict(continuousRng, timeStep, makeAccelerometer()));
+        ASSERT_TRUE(continuous.propagate(continuousRng, timeStep, makeAccelerometer()));
     }
     for (Eigen::Index i = 0; i < continuous.state().size(); ++i)
     {
@@ -340,7 +340,7 @@ TEST(RbPredictions, StepsOfHybridParticlesAreStepsOneAtATime)
 
 // With a mode that has no density, Steps{3} stops at the first step, which fails with NotPositiveDefinite
 // and leaves the particles and their hybrids as they were.
-TEST(RbPredictions, StepsOfHybridParticlesStopAtTheFirstStepThatFails)
+TEST(RbPropagation, StepsOfHybridParticlesStopAtTheFirstStepThatFails)
 {
     auto rngSetup = std::mt19937_64{48};
     auto const initial = drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), 6, rngSetup);
@@ -360,7 +360,7 @@ TEST(RbPredictions, StepsOfHybridParticlesStopAtTheFirstStepThatFails)
     };
     auto const before = filter.state();
     auto rng = std::mt19937_64{49};
-    auto const moved = filter.predict(rng, Steps{3});
+    auto const moved = filter.propagate(rng, Steps{3});
     ASSERT_FALSE(moved);
     EXPECT_EQ(moved.error(), Emrys::NumericError::NotPositiveDefinite);
     EXPECT_EQ(filter.state().particles().states(), before.particles().states());
@@ -370,10 +370,10 @@ TEST(RbPredictions, StepsOfHybridParticlesStopAtTheFirstStepThatFails)
     }
 }
 
-// A hybrid particle whose mode weights cannot be normalized fails the prediction with the weights' error
+// A hybrid particle whose mode weights cannot be normalized fails the propagation with the weights' error
 // and leaves the particles and hybrids as they were: ZeroSum for weights that are all zero, NonFinite for
 // a NaN.
-TEST(RbPredictions, HybridParticlesWhoseModeWeightsFailReturnTheError)
+TEST(RbPropagation, HybridParticlesWhoseModeWeightsFailReturnTheError)
 {
     double const none = -std::numeric_limits<double>::infinity();
     double const nan = std::numeric_limits<double>::quiet_NaN();
@@ -392,7 +392,7 @@ TEST(RbPredictions, HybridParticlesWhoseModeWeightsFailReturnTheError)
         };
         auto const before = filter.state();
         auto rng = std::mt19937_64{51};
-        auto const moved = filter.predict(rng, 1.0);
+        auto const moved = filter.propagate(rng, 1.0);
         ASSERT_FALSE(moved);
         EXPECT_EQ(moved.error(), error);
         EXPECT_EQ(filter.state().particles().states(), before.particles().states());
@@ -407,9 +407,9 @@ TEST(RbPredictions, HybridParticlesWhoseModeWeightsFailReturnTheError)
 }
 
 // With a chain that leaves mode 1 for mode 0 and a state in mode 0 alone, mode 1 is a mode the chain
-// cannot reach: it keeps probability zero, is predicted from its own Gaussian, and the prediction
+// cannot reach: it keeps probability zero, is propagated from its own Gaussian, and the propagation
 // succeeds, as under the identity chain, which the two filters match, particle by particle.
-TEST(RbPredictions, AModeTheChainCannotReachIsPredictedFromItsOwnGaussian)
+TEST(RbPropagation, AModeTheChainCannotReachIsPropagatedFromItsOwnGaussian)
 {
     auto const modes = Emrys::CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{1.0, 0.0});
     auto rngSetup = std::mt19937_64{52};
@@ -423,8 +423,8 @@ TEST(RbPredictions, AModeTheChainCannotReachIsPredictedFromItsOwnGaussian)
     auto stays = RbParticleFilter{ContinuousTimeMarkovChain<Mode>{}, motion, particles};
     auto leavesRng = std::mt19937_64{53};
     auto staysRng = std::mt19937_64{53};
-    ASSERT_TRUE(leaves.predict(leavesRng, 1.0));
-    ASSERT_TRUE(stays.predict(staysRng, 1.0));
+    ASSERT_TRUE(leaves.propagate(leavesRng, 1.0));
+    ASSERT_TRUE(stays.propagate(staysRng, 1.0));
     EXPECT_TRUE(leaves.state().particles().states().isApprox(stays.state().particles().states(), 1e-12));
     for (Eigen::Index i = 0; i < leaves.state().size(); ++i)
     {
@@ -456,7 +456,7 @@ initialRest()
 // Each cell's Gaussian after three steps with an uncertain input is a Kalman filter's on the rest with
 // the same input, under the shared covariance, which propagates every mean through the model with the
 // input, and under a covariance per cell.
-TEST(RbPredictions, CellsPredictWithAnInputAsAKalmanFilterPerCellDoes)
+TEST(RbPropagation, CellsPropagateWithAnInputAsAKalmanFilterPerCellDoes)
 {
     auto const model = velocityDriven(0.05);
     auto const check = [&](auto covariance) {
@@ -464,8 +464,8 @@ TEST(RbPredictions, CellsPredictWithAnInputAsAKalmanFilterPerCellDoes)
         auto kalman = KalmanFilter{model, initialRest()};
         for (int k = 0; k < 3; ++k)
         {
-            filter.predict(timeStep, makeAccelerometer());
-            kalman.predict(timeStep, makeAccelerometer());
+            filter.propagate(timeStep, makeAccelerometer());
+            kalman.propagate(timeStep, makeAccelerometer());
         }
         for (Eigen::Index c = 0; c < cellCount; ++c)
         {
@@ -480,8 +480,8 @@ TEST(RbPredictions, CellsPredictWithAnInputAsAKalmanFilterPerCellDoes)
 }
 
 // A fixed-step model over the rest takes the input as the continuous one does, and
-// predict(Steps{3}) is three calls of predict(), under both covariance forms.
-TEST(RbPredictions, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
+// propagate(Steps{3}) is three calls of propagate(), under both covariance forms.
+TEST(RbPropagation, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
 {
     auto const model = velocityDriven(0.05);
     auto const grid = makeGrid();
@@ -496,10 +496,10 @@ TEST(RbPredictions, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
         auto once = fixed;
         for (int k = 0; k < 3; ++k)
         {
-            continuous.predict(timeStep, makeAccelerometer());
-            once.predict(makeAccelerometer());
+            continuous.propagate(timeStep, makeAccelerometer());
+            once.propagate(makeAccelerometer());
         }
-        fixed.predict(Steps{3}, makeAccelerometer());
+        fixed.propagate(Steps{3}, makeAccelerometer());
         for (Eigen::Index c = 0; c < cellCount; ++c)
         {
             EXPECT_EQ(fixed.state().conditional(c).mean(), once.state().conditional(c).mean()) << c;
@@ -513,9 +513,9 @@ TEST(RbPredictions, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
     check(PerPointCovariance{});
 }
 
-// Under a switching model, each hybrid cell predicts with an uncertain input as an IMM filter does, and a
+// Under a switching model, each hybrid cell propagates with an uncertain input as an IMM filter does, and a
 // switching model of fixed-step models takes the same steps, one at a time and as Steps{3}.
-TEST(RbPredictions, HybridCellsPredictWithAnInputAsAnImmFilterDoes)
+TEST(RbPropagation, HybridCellsPropagateWithAnInputAsAnImmFilterDoes)
 {
     auto const chain = persistentChain();
     auto const motion =
@@ -535,11 +535,11 @@ TEST(RbPredictions, HybridCellsPredictWithAnInputAsAnImmFilterDoes)
     auto imm = Emrys::ImmFilter{chain, motion, hybrid};
     for (int k = 0; k < 3; ++k)
     {
-        cells.predict(timeStep, makeAccelerometer());
-        fixedCells.predict(makeAccelerometer());
-        imm.predict(timeStep, makeAccelerometer());
+        cells.propagate(timeStep, makeAccelerometer());
+        fixedCells.propagate(makeAccelerometer());
+        imm.propagate(timeStep, makeAccelerometer());
     }
-    stepped.predict(Steps{3}, makeAccelerometer());
+    stepped.propagate(Steps{3}, makeAccelerometer());
     for (Eigen::Index c = 0; c < cellCount; ++c)
     {
         EXPECT_LE(distance(cells.state().conditional(c), imm.state()), 1e-12) << c;
@@ -549,9 +549,9 @@ TEST(RbPredictions, HybridCellsPredictWithAnInputAsAnImmFilterDoes)
 }
 
 // setState() of a hybrid filter with another number of particles rebuilds the store of the posterior
-// hybrids at the new count: after it the filter predicts as one built on the new state does, particle
+// hybrids at the new count: after it the filter propagates as one built on the new state does, particle
 // by particle and bitwise.
-TEST(RbPredictions, SetStateOfAHybridFilterTakesAnotherNumberOfParticles)
+TEST(RbPropagation, SetStateOfAHybridFilterTakesAnotherNumberOfParticles)
 {
     auto rngSetup = std::mt19937_64{54};
     auto const motion = Emrys::byMode<Mode>(
@@ -562,13 +562,13 @@ TEST(RbPredictions, SetStateOfAHybridFilterTakesAnotherNumberOfParticles)
     auto const replacement = makeHybridParticles(40, rngSetup, priorModes());
     auto reference = RbParticleFilter{persistentChain(), motion, replacement};
     auto rng = std::mt19937_64{55};
-    ASSERT_TRUE(filter.predict(rng, 1.0));
+    ASSERT_TRUE(filter.propagate(rng, 1.0));
     filter.setState(replacement);
     ASSERT_EQ(filter.state().size(), 40);
     auto filterRng = std::mt19937_64{56};
     auto referenceRng = std::mt19937_64{56};
-    ASSERT_TRUE(filter.predict(filterRng, 1.0));
-    ASSERT_TRUE(reference.predict(referenceRng, 1.0));
+    ASSERT_TRUE(filter.propagate(filterRng, 1.0));
+    ASSERT_TRUE(reference.propagate(referenceRng, 1.0));
     EXPECT_EQ(filter.state().particles().states(), reference.state().particles().states());
     for (Eigen::Index i = 0; i < 40; ++i)
     {

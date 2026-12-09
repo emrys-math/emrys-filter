@@ -51,8 +51,8 @@ TYPED_TEST(RangingTinyEkfTest, ImplementationsAgree)
     auto tiny = Ranging::TinyEkfRanging<D, A, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
-        emrys.predict();
-        tiny.predict();
+        emrys.propagate();
+        tiny.propagate();
         emrys.update(ranges[k]);
         tiny.update(ranges[k]);
         double const meanScale = std::max(1.0, double(tiny.mean().norm()));
@@ -85,7 +85,7 @@ TYPED_TEST(RangingTinyEkfDisagreementTest, OnlyTinyEkfStraysInFloat)
     auto const ranges = Ranging::rangesIn<float>(run);
     auto tiny = TinyFilter{scenario};
     Ranging::expectOnlyTheOtherStrays(scenario, run, tiny, [&](TinyFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     });
 }

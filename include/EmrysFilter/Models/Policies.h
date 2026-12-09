@@ -5,7 +5,7 @@
  * [tag-addressing]): reads(), writes(), affine(), additiveNoise(), continuousNoise(), logLikelihood(), and
  * outputSpace(), each a call returning an object of its own type, which processModel() and measurementModel() take
  * after the function in any order; the internal PolicySet, which finds each in an argument pack; the placing of
- * additive noise in an output space; and sure(), which marks a known input of predict() or observe() by the tag of
+ * additive noise in an output space; and sure(), which marks a known input of propagate() or observe() by the tag of
  * its space. Read MeasurementModel.h next.
  */
 
@@ -1394,7 +1394,7 @@ struct DiscreteNoise
     G function;  ///< \f$ Q \f$ over the step, as <tt>g(outSpace, dt)</tt>
 };
 
-/** Whether \a T is a model, a measurement or a process model: what observe(), predict(), and the
+/** Whether \a T is a model, a measurement or a process model: what observe(), propagate(), and the
  * calls that read a model with arguments take. A model type declares <tt>static constexpr bool
  * IsModel = true</tt>.
  */
@@ -1952,8 +1952,8 @@ checkReadNames()
 }  // namespace internal
 
 /** \ingroup Models
- * \brief A sure input of predict() or observe(): a known value in the tagged space \a S, as sure()
- * marks it (decisions.md [prediction-inputs], [tag-addressing]). It names the item of the model's
+ * \brief A sure input of propagate() or observe(): a known value in the tagged space \a S, as sure()
+ * marks it (decisions.md [propagation-inputs], [tag-addressing]). It names the item of the model's
  * reads() that the state lacks and has the tag of \a S, and reaches the function as a point, with no
  * spread.
  *

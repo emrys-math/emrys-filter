@@ -9,7 +9,7 @@ Before step 18 the library had no parallelism of its own: no header named a thre
 Two things already in place turn out to be most of the groundwork:
 
 - **Allocation control [allocation].** Every type that holds a run-time number of elements keeps its storage in `internal::Buffer<T, Allocator>`, rebinding the caller's allocator, and every filter owns its count-sized scratch from the same allocator and reuses it. Device memory is a question of which allocator the caller passes, not a new storage design (see "Memory" below).
-- **Per-element bodies that are already kernels.** A particle's prediction is `propagate()`, `plus()`, and a factor times a draw; its weighting is `measure()`, `minus()`, and a factorized density's `logDensity()`; a Rao-Blackwellized point's update is one Kalman update on fixed-size matrices. These bodies touch nothing shared, size nothing by the count, and are templates on the user's model, which is exactly what a GPU thread runs. The library's prediction of what parallel code looks like has, so far, been right by accident of [allocation] and [sizes-and-dimensions]; the work is to give the loops around those bodies a policy.
+- **Per-element bodies that are already kernels.** A particle's propagation is `propagate()`, `plus()`, and a factor times a draw; its weighting is `measure()`, `minus()`, and a factorized density's `logDensity()`; a Rao-Blackwellized point's update is one Kalman update on fixed-size matrices. These bodies touch nothing shared, size nothing by the count, and are templates on the user's model, which is exactly what a GPU thread runs. The library's propagation of what parallel code looks like has, so far, been right by accident of [allocation] and [sizes-and-dimensions]; the work is to give the loops around those bodies a policy.
 
 ## The loops that take a policy
 
@@ -26,8 +26,8 @@ Every loop over a run-time count of elements, in the headers today. "Shape" is t
 | `internal::weightedMomentsIn()`, `mixtureMomentsIn()` | weighted mean and covariance, two passes in a curved space | reduce with a vector, then a matrix, as the value | particles, components | the value type is a fixed-size Eigen object; the pass structure is unchanged |
 | `KernelDensity::logDensity()` | one kernel per particle at a point | reduce | particles | parallel over particles for one point, or over points for many |
 | `Roughen`, `internal::fillStandardNormal()` | a draw per particle | for-each with a generator | particles | needs the counter-based generator |
-| `RbParticleFilter::predict()` | transform, condition, draw pinned per particle | for-each | particles | normals drawn first already |
-| `RbPointMassFilter::predict()` | `predict()` per cell | for-each | cells | |
+| `RbParticleFilter::propagate()` | transform, condition, draw pinned per particle | for-each | particles | normals drawn first already |
+| `RbPointMassFilter::propagate()` | `propagate()` per cell | for-each | cells | |
 | `internal::updateGivenEach()`, `updateShared()`, `reweight()` | a Kalman update per point, then log-sum-exp and renormalize | for-each, reduce, for-each | particles, cells | the shared-covariance form does one covariance and a for-each over means |
 | `GaussianMixtureFilter::update()` | `update()` and the policy per component, log-sum-exp, add to the posterior | for-each, reduce, for-each | components | `m_posterior.add()` is a `push_back`; parallel writes need preallocated slots indexed by component |
 | `GaussianMixtureParams::logDensity()`, `moments()`, `ess()` | per component | reduce | components | `logDensity()` calls `toDensity()` per component inside the loop; factorize all first |
@@ -53,7 +53,7 @@ Two kinds of count differ in scale. Particles and grid cells run from $10^3$ to 
 
 Two phases, and the first stands alone.
 
-**Hoist the draws** (done in step 18). `RbParticleFilter::predict()` already filled a matrix of standard normals, one column per particle, before its loop. `ParticleFilter::moveParticles()` now does the same: each particle's column holds its noise's rows and then each uncertain input's, filled particle by particle in the order the old loop drew them, so the body is a pure function of the particle and its column and the caller's `std::mt19937` and the rest of the API are unchanged. The draws stay sequential: at $10^6$ particles in six dimensions that is $6 \times 10^6$ normal draws per step, a tenth of a second or so, which by Amdahl's law caps the speedup of a parallel prediction at a few times however many cores there are. Enough for a first step, not for a GPU.
+**Hoist the draws** (done in step 18). `RbParticleFilter::propagate()` already filled a matrix of standard normals, one column per particle, before its loop. `ParticleFilter::moveParticles()` now does the same: each particle's column holds its noise's rows and then each uncertain input's, filled particle by particle in the order the old loop drew them, so the body is a pure function of the particle and its column and the caller's `std::mt19937` and the rest of the API are unchanged. The draws stay sequential: at $10^6$ particles in six dimensions that is $6 \times 10^6$ normal draws per step, a tenth of a second or so, which by Amdahl's law caps the speedup of a parallel propagation at a few times however many cores there are. Enough for a first step, not for a GPU.
 
 **A counter-based generator.** Philox (Salmon, Moraes, Dror, and Shaw, 2011, "Parallel random numbers: as easy as 1, 2, 3") makes draw $j$ of particle $i$ at step $k$ a pure function $\Phi_{\text{seed}}(k, i, j)$ with no state to share, so a parallel loop draws for its own index, the result is bitwise independent of the thread count, and a GPU produces the same numbers as the CPU. C++26 adds it as `std::philox4x32` (feature-test macro `__cpp_lib_philox_engine`). The library writes no engine of its own [random-draws], so on the C++23 toolchains the engine is the caller's. A concept `CounterBasedGenerator` names what the parallel overloads need: a generator that yields an independent stream at `(step, index)`. `std::philox4x32` meets it where the standard library has it; until then a caller brings a counter-based engine, or the parallel overloads keep drawing before the loop. The sequential overloads keep accepting any `std::uniform_random_bit_generator`.
 
@@ -96,7 +96,7 @@ The question is then which runtime launches the body and supplies the five primi
 
 ### Reductions on the device, without moving the particles back
 
-Yes, entirely. After a prediction every count-sized step in the table is one of the five primitives, and Thrust, CUB, and oneDPL run all five on the device:
+Yes, entirely. After a propagation every count-sized step in the table is one of the five primitives, and Thrust, CUB, and oneDPL run all five on the device:
 
 - **Reweighting** is a for-each (add the log-likelihoods), a reduce (the log-sum-exp pair), and a for-each (subtract the evidence). The evidence is one scalar in device memory; the normalization kernel reads it there.
 - **ESS** is one reduce; the **mean and covariance** are a reduce with a fixed-size vector, then one with a fixed-size matrix, as the value type, with Eigen's `operator+` as the combine. The two-pass tangent-space mean of a curved space is two such reduces.
@@ -114,7 +114,7 @@ The caller chooses device memory by choosing the allocator, through the paramete
 ```cpp
 using DeviceParticles = ParticleSet<State, float, thrust::universal_allocator<std::byte>>;
 ParticleFilter filter{model, DeviceParticles{space, states, weights}};
-filter.predict(Emrys::Device{stream}, rng, dt);
+filter.propagate(Emrys::Device{stream}, rng, dt);
 ```
 
 CUDA managed memory (`universal_allocator`) and SYCL shared USM (`usm_allocator<..., alloc::shared>`) are host-accessible, so `internal::Buffer`, a `std::vector` over the re-bound allocator, works unchanged: `std::vector` constructs and moves its elements through host pointers, and the `Eigen::Map` accessors keep working on the host, at the cost of page migration if the host touches a buffer the device just wrote. The filter's count-sized scratch comes from the same allocator and so is device memory too, with nothing added. A backend's own scratch (CUB reduction storage) is sized at the container's capacity once, as [allocation] wants.
@@ -123,9 +123,9 @@ Device-only memory (`cudaMalloc`, `alloc::device`) is faster and never migrates,
 
 ### Where the GPU pays, and where it doesn't
 
-Each primitive is a kernel launch of several microseconds, and a particle filter step is six to ten of them, so a step costs on the order of a hundred microseconds before any particle moves. Against the CPU's parallel path the device wins from roughly $10^4$ to $10^5$ particles upward, earlier for an expensive model, and never for a mixture filter with a hundred components. The Rao-Blackwellized particle filter, with a Kalman update per particle, is the best case: more work per element, the same launch count. The grid filters are next: a regular grid's prediction is a convolution, the most GPU-shaped operation there is, though the library's point-mass filter moves Gaussians through the model rather than convolving probabilities. The benchmark of step 19 measures the crossover rather than guessing it.
+Each primitive is a kernel launch of several microseconds, and a particle filter step is six to ten of them, so a step costs on the order of a hundred microseconds before any particle moves. Against the CPU's parallel path the device wins from roughly $10^4$ to $10^5$ particles upward, earlier for an expensive model, and never for a mixture filter with a hundred components. The Rao-Blackwellized particle filter, with a Kalman update per particle, is the best case: more work per element, the same launch count. The grid filters are next: a regular grid's propagation is a convolution, the most GPU-shaped operation there is, though the library's point-mass filter moves Gaussians through the model rather than convolving probabilities. The benchmark of step 19 measures the crossover rather than guessing it.
 
-A longer-term direction, not a plan: C++26's `std::execution` (senders and receivers) expresses a filter step as a pipeline whose stages a scheduler may fuse, which is how a prediction and the update that follows it would become one launch without a `predictAndUpdate()` in the API. NVHPC 26.3 ships a draft implementation; the library can look again when two toolchains do.
+A longer-term direction, not a plan: C++26's `std::execution` (senders and receivers) expresses a filter step as a pipeline whose stages a scheduler may fuse, which is how a propagation and the update that follows it would become one launch without a `propagateAndUpdate()` in the API. NVHPC 26.3 ships a draft implementation; the library can look again when two toolchains do.
 
 ## What to find out first
 

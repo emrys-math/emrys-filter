@@ -5,12 +5,12 @@
 // measurement far more precise than the prior they stay positive definite where the covariance
 // form's posterior variance is exactly zero; the square-root Kalman filter equals KalmanFilter on a
 // measurement with more outputs than the state has differences, with correlated noise and with a
-// noiseless reading; the square-root information filter predicts from no
+// noiseless reading; the square-root information filter propagates from no
 // information at all, where the information filter cannot, and reaches the least-squares estimate;
-// an Unscented with a negative center weight predicts through the factorized covariance; and on a
+// an Unscented with a negative center weight propagates through the factorized covariance; and on a
 // state with a unit quaternion both equal the Kalman filter's reset; and a model that returns its
-// Jacobian with its step predicts by it in all three forms as differentiation would
-// [returned-jacobians], and so does a fixed-step model of it with a sure input. A prediction through a
+// Jacobian with its step propagates by it in all three forms as differentiation would
+// [returned-jacobians], and so does a fixed-step model of it with a sure input. A propagation through a
 // transition with no inverse fails in each form that needs the inverse or the covariance it
 // leaves, and an IMM and a mixture filter over the square-root form fail with it. Headers under
 // test: Filters/SqrtKalmanFilter.h, Filters/SqrtInfoFilter.h, Models/FormSteps.h,
@@ -64,11 +64,11 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-// Whether a prediction of Model in GyroState by Method with the inputs Inputs goes by the Jacobian
-// the function returns, with no differentiation, as a prediction over a step given at each call or
+// Whether a propagation of Model in GyroState by Method with the inputs Inputs goes by the Jacobian
+// the function returns, with no differentiation, as a propagation over a step given at each call or
 // over a fixed step of Model decides.
 template <typename Method, typename Model, typename... Inputs>
-constexpr bool predictsByReturnedJacobian = Emrys::internal::predictsByJacobian<
+constexpr bool propagatesByReturnedJacobian = Emrys::internal::propagatesByJacobian<
     Method,
     Emrys::internal::ResolvedProcess<
         decltype(Emrys::internal::
@@ -92,25 +92,25 @@ using Methods = ::testing::Types<
     Emrys::methods::GaussHermite<3>>;
 
 // Runs steps of a position fix by method on the Kalman filter and on both square-root filters,
-// predicting each with predict, and checks their states, log-likelihoods, and NIS against the
+// propagating each with propagate, and checks their states, log-likelihoods, and NIS against the
 // Kalman filter's at each step.
-template <typename Kalman, typename Root, typename Info, typename Method, typename Predict>
+template <typename Kalman, typename Root, typename Info, typename Method, typename Propagate>
 void
 expectBothMatchTheKalmanFilter(
     Kalman & kalman,
     Root & root,
     Info & info,
     Method const & method,
-    Predict predict,
+    Propagate propagate,
     int steps,
     double tolerance
 )
 {
     for (int k = 1; k <= steps; ++k)
     {
-        predict(kalman);
-        ASSERT_TRUE(predict(root));
-        ASSERT_TRUE(predict(info));
+        propagate(kalman);
+        ASSERT_TRUE(propagate(root));
+        ASSERT_TRUE(propagate(info));
         auto const expected = kalman.update(makeFix(fixAt(k), method));
         auto const fromRoot = root.update(makeFix(fixAt(k), method));
         auto const fromInfo = info.update(makeFix(fixAt(k), method));
@@ -125,7 +125,7 @@ expectBothMatchTheKalmanFilter(
     }
 }
 
-// expectBothMatchTheKalmanFilter() over a model that takes a step, on filters predicting by method.
+// expectBothMatchTheKalmanFilter() over a model that takes a step, on filters propagating by method.
 template <typename Model, typename Method>
 void
 expectBothMatchOverTheStep(Model const & model, Method const & method, int steps, double tolerance)
@@ -139,7 +139,7 @@ expectBothMatchOverTheStep(Model const & model, Method const & method, int steps
         info,
         method,
         [](auto & filter) {
-            return filter.predict(timeStep);
+            return filter.propagate(timeStep);
         },
         steps,
         tolerance
@@ -187,7 +187,7 @@ TEST(SqrtFilters, DeduceTheirTypesAndHoldTheirParts)
     EXPECT_TRUE(info.state().precision()->isApprox(makeInitial().covarianceLower().inverse(), 1e-12));
 }
 
-// Over five fixes, each method's predict() and update() in both square-root filters equal the
+// Over five fixes, each method's propagate() and update() in both square-root filters equal the
 // Kalman filter's state, log-likelihood, and NIS to rounding: the triangularizations factor the
 // same covariances the Kalman filter forms.
 TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnAnAffineModel)
@@ -210,10 +210,10 @@ TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnRangeBearing)
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 6; ++k)
     {
-        kalman.predict(timeStep);
-        ASSERT_TRUE(root.predict(timeStep));
-        ASSERT_TRUE(rootInfo.predict(timeStep));
-        ASSERT_TRUE(info.predict(timeStep));
+        kalman.propagate(timeStep);
+        ASSERT_TRUE(root.propagate(timeStep));
+        ASSERT_TRUE(rootInfo.propagate(timeStep));
+        ASSERT_TRUE(info.propagate(timeStep));
         if (k % 2 == 0)
         {
             auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
@@ -240,7 +240,7 @@ TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnRangeBearing)
     }
 }
 
-// With a FixedStepModel both filters take the model's method and predict over its step, matching
+// With a FixedStepModel both filters take the model's method and propagate over its step, matching
 // the Kalman filter under the cached transition, whose factor is triangularized directly, and
 // under Unscented.
 TEST(SqrtFilters, AFixedStepModelMatchesTheKalmanFilter)
@@ -255,7 +255,7 @@ TEST(SqrtFilters, AFixedStepModelMatchesTheKalmanFilter)
             info,
             method,
             [](auto & filter) {
-                return filter.predict();
+                return filter.propagate();
             },
             4,
             1e-10
@@ -337,8 +337,8 @@ TEST(SqrtFilters, MoreOutputsThanDifferencesMatchTheKalmanFilter)
         auto root = SqrtKalmanFilter{makeModel(), toSqrt(makeInitial()).value()};
         for (int k = 1; k <= 4; ++k)
         {
-            kalman.predict(timeStep);
-            ASSERT_TRUE(root.predict(timeStep));
+            kalman.propagate(timeStep);
+            ASSERT_TRUE(root.propagate(timeStep));
             Vector6 const z = a * Vector4{fixAt(k)(0), fixAt(k)(1), 1.0, 0.5} + 0.1 * Vector6::Constant(double(k));
             auto const expected = kalman.update(observe(methods::linearized(), model, z));
             auto const fromRoot = root.update(observe(methods::linearized(), model, z));
@@ -351,12 +351,12 @@ TEST(SqrtFilters, MoreOutputsThanDifferencesMatchTheKalmanFilter)
 }
 
 // From no information at all (R = 0) and with no process noise, the square-root information
-// filter predicts through the inverse transition, takes a fix, predicts, and takes another, and
+// filter propagates through the inverse transition, takes a fix, propagates, and takes another, and
 // then holds the least-squares estimate of the two fixes, x_2 = (z_2, (z_2 - z_1) / dt) with
 // covariance (H^T R^{-1} H)^{-1} for H = [[I, -dt I], [I, 0]], computed here in plain Eigen. The
-// first innovation has infinite covariance and a zero NIS; the information filter cannot predict
+// first innovation has infinite covariance and a zero NIS; the information filter cannot propagate
 // from the same start.
-TEST(SqrtFilters, TheSqrtInfoFilterPredictsFromNoInfo)
+TEST(SqrtFilters, TheSqrtInfoFilterPropagatesFromNoInfo)
 {
     auto const first = Eigen::Vector2d{1.0, 2.0};
     auto const second = Eigen::Vector2d{2.0, 2.5};
@@ -369,7 +369,7 @@ TEST(SqrtFilters, TheSqrtInfoFilterPredictsFromNoInfo)
     EXPECT_TRUE(std::isinf(flat->logLikelihood()) && flat->logLikelihood() < 0);
     EXPECT_NEAR(flat->branches[0].nis(), 0.0, 1e-20);
     EXPECT_EQ(filter.state().mean().error(), GaussianError::Singular);
-    ASSERT_TRUE(filter.predict(timeStep));
+    ASSERT_TRUE(filter.propagate(timeStep));
     EXPECT_EQ(filter.state().mean().error(), GaussianError::Singular);
     auto const determined = filter.update(makeFix<Position>(second));
     ASSERT_TRUE(determined);
@@ -391,7 +391,7 @@ TEST(SqrtFilters, TheSqrtInfoFilterPredictsFromNoInfo)
     auto info =
         InfoFilter{makeModel(0.0), Emrys::InfoGaussianParams<State>{Vector4::Zero(), Matrix4::Zero(), Vector4::Zero()}};
     ASSERT_TRUE(info.update(makeFix<Position>(first)));
-    EXPECT_EQ(info.predict(timeStep).error(), GaussianError::Singular);
+    EXPECT_EQ(info.propagate(timeStep).error(), GaussianError::Singular);
 }
 
 namespace
@@ -433,32 +433,32 @@ forget(double density)
 
 }  // namespace
 
-// A prediction through a transition with no inverse fails where a form needs one or needs the
+// A propagation through a transition with no inverse fails where a form needs one or needs the
 // covariance it leaves: the square-root information form inverts the transition, and a fixed step
-// caches no inverse; without noise the prediction has no covariance, which the information forms
+// caches no inverse; without noise the propagation has no covariance, which the information forms
 // cannot hold and the square-root form cannot factor under sigma points with a negative center
 // weight, which form it, nor can an IMM or a mixture filter over it; and an information form
 // with no information has no Gaussian for sigma points to move.
-TEST(SqrtFilters, PredictionsThroughASingularTransitionFail)
+TEST(SqrtFilters, PropagationsThroughASingularTransitionFail)
 {
     auto const prior = Emrys::GaussianParams<Held>{Held{}, Vector1{1.0}, Vector1{2.0}};
     auto const noisy = forget(0.5);
     auto const exact = forget(0.0);
 
     auto rootInfo = SqrtInfoFilter{noisy, toSqrtInfo(prior).value()};
-    EXPECT_EQ(rootInfo.predict(1.0).error(), GaussianError::Singular);
+    EXPECT_EQ(rootInfo.propagate(1.0).error(), GaussianError::Singular);
     auto fixedRootInfo = SqrtInfoFilter{FixedStepModel{noisy, Held{}, 1.0}, toSqrtInfo(prior).value()};
     EXPECT_FALSE(fixedRootInfo.model().transitionInverse());
-    EXPECT_EQ(fixedRootInfo.predict().error(), GaussianError::Singular);
+    EXPECT_EQ(fixedRootInfo.propagate().error(), GaussianError::Singular);
 
     auto info = InfoFilter{exact, toInfo(prior).value(), methods::unscented()};
-    EXPECT_FALSE(info.predict(1.0));
+    EXPECT_FALSE(info.propagate(1.0));
     auto fixedInfo = InfoFilter{FixedStepModel{exact, Held{}, 1.0, methods::unscented()}, toInfo(prior).value()};
-    EXPECT_FALSE(fixedInfo.predict());
+    EXPECT_FALSE(fixedInfo.propagate());
     auto unscentedRootInfo = SqrtInfoFilter{exact, toSqrtInfo(prior).value(), methods::unscented()};
-    EXPECT_FALSE(unscentedRootInfo.predict(1.0));
+    EXPECT_FALSE(unscentedRootInfo.propagate(1.0));
     auto root = SqrtKalmanFilter{exact, toSqrt(prior).value(), methods::unscented<0.5, 0.0>()};
-    EXPECT_EQ(root.predict(1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(root.propagate(1.0).error(), GaussianError::NotPositiveDefinite);
     auto imm = Emrys::ImmFilter{
         Emrys::ContinuousTimeMarkovChain<Single>{},
         exact,
@@ -468,27 +468,27 @@ TEST(SqrtFilters, PredictionsThroughASingularTransitionFail)
         },
         methods::unscented<0.5, 0.0>()
     };
-    EXPECT_EQ(imm.predict(1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(imm.propagate(1.0).error(), GaussianError::NotPositiveDefinite);
     auto roots = Emrys::MixtureParams<Emrys::SqrtGaussian<Held>>{Held{}};
     roots.add(0.0, toSqrt(prior).value());
     auto mixture = Emrys::MixtureFilter{exact, roots, methods::unscented<0.5, 0.0>()};
-    EXPECT_EQ(mixture.predict(1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(mixture.propagate(1.0).error(), GaussianError::NotPositiveDefinite);
 
     auto const noInfo = Emrys::InfoGaussianParams<Held>{Vector1::Zero(), Vector1::Zero(), Vector1::Zero()};
     auto blind = InfoFilter{FixedStepModel{noisy, Held{}, 1.0, methods::unscented()}, noInfo};
-    EXPECT_EQ(blind.predict().error(), GaussianError::Singular);
+    EXPECT_EQ(blind.propagate().error(), GaussianError::Singular);
     auto rootBlind = SqrtInfoFilter{
         noisy,
         SqrtInfoGaussianParams<Held>{Vector1::Zero(), Vector1::Zero(), Vector1::Zero()},
         methods::unscented()
     };
-    EXPECT_EQ(rootBlind.predict(1.0).error(), GaussianError::Singular);
+    EXPECT_EQ(rootBlind.propagate(1.0).error(), GaussianError::Singular);
 }
 
 // An Unscented with alpha 0.5 and beta 0 gives the center point a negative covariance weight, so
-// the square-root prediction subtracts its term from the formed covariance and factorizes that;
+// the square-root propagation subtracts its term from the formed covariance and factorizes that;
 // the result still equals the Kalman filter's under the same method.
-TEST(SqrtFilters, ANegativeCenterWeightPredictsThroughTheFactorizedCovariance)
+TEST(SqrtFilters, ANegativeCenterWeightPropagatesThroughTheFactorizedCovariance)
 {
     auto const method = methods::unscented<0.5, 0.0>();
     auto const weights = Emrys::internal::sigmaWeights<double, 4>(method, 4);
@@ -506,9 +506,9 @@ TEST(SqrtFilters, ResetOnAnAttitude)
     auto info = SqrtInfoFilter{makeAttitudeModel(), toSqrtInfo(makeAttitudeInitial()).value()};
     for (int k = 1; k <= 4; ++k)
     {
-        kalman.predict(1.0);
-        ASSERT_TRUE(root.predict(1.0));
-        ASSERT_TRUE(info.predict(1.0));
+        kalman.propagate(1.0);
+        ASSERT_TRUE(root.propagate(1.0));
+        ASSERT_TRUE(info.propagate(1.0));
         auto const expected = kalman.update(makeDirection(k));
         auto const fromRoot = root.update(makeDirection(k));
         auto const fromInfo = info.update(makeDirection(k));
@@ -522,11 +522,11 @@ TEST(SqrtFilters, ResetOnAnAttitude)
 }
 
 // A model that returns its Jacobian with its step [returned-jacobians], a gyroscope turning an
-// attitude by a sure rate less a bias, predicts by that Jacobian under Linearized and needs no
+// attitude by a sure rate less a bias, propagates by that Jacobian under Linearized and needs no
 // differentiation: the Kalman filter equals the one that differentiates the same model without it,
 // to rounding, and both square-root filters equal the Kalman filter, over four steps of large turns
 // with a direction update after each. An uncertain rate goes through the transform, which with no
-// uncertainty in the rate gives the same prediction, and so does any method other than Linearized.
+// uncertainty in the rate gives the same propagation, and so does any method other than Linearized.
 TEST(SqrtFilters, AReturnedJacobianMatchesDifferentiation)
 {
     using Rate = Eigen::Vector3d;
@@ -534,10 +534,10 @@ TEST(SqrtFilters, AReturnedJacobianMatchesDifferentiation)
     using UncertainRate = GaussianParams<GyroRate>;
     using Model = decltype(makeGyroModel<GyroTurn>());
     using Differentiated = decltype(makeGyroModel<DifferentiatedGyroTurn>());
-    static_assert(predictsByReturnedJacobian<methods::Linearized, Model, SureRate>);
-    static_assert(!predictsByReturnedJacobian<methods::Linearized, Differentiated, SureRate>);
-    static_assert(!predictsByReturnedJacobian<methods::Linearized, Model, UncertainRate>);
-    static_assert(!predictsByReturnedJacobian<methods::Unscented<>, Model, SureRate>);
+    static_assert(propagatesByReturnedJacobian<methods::Linearized, Model, SureRate>);
+    static_assert(!propagatesByReturnedJacobian<methods::Linearized, Differentiated, SureRate>);
+    static_assert(!propagatesByReturnedJacobian<methods::Linearized, Model, UncertainRate>);
+    static_assert(!propagatesByReturnedJacobian<methods::Unscented<>, Model, SureRate>);
 
     auto const expectSame = [](GaussianParams<GyroState> const & actual, GaussianParams<GyroState> const & expected) {
         EXPECT_LT(Emrys::minus(GyroState{}, actual.mean(), expected.mean()).norm(), 1e-12);
@@ -553,11 +553,11 @@ TEST(SqrtFilters, AReturnedJacobianMatchesDifferentiation)
         auto const rate = Emrys::sure<GyroRate>(turning);
         auto const uncertain = UncertainRate{turning, Eigen::Matrix3d::Zero()};
         auto const throughTheTransform =
-            Emrys::predict(methods::linearized(), kalman.state(), kalman.model(), 0.5, uncertain);
-        kalman.predict(0.5, rate);
-        differentiated.predict(0.5, rate);
-        ASSERT_TRUE(root.predict(0.5, rate));
-        ASSERT_TRUE(info.predict(0.5, rate));
+            Emrys::propagate(methods::linearized(), kalman.state(), kalman.model(), 0.5, uncertain);
+        kalman.propagate(0.5, rate);
+        differentiated.propagate(0.5, rate);
+        ASSERT_TRUE(root.propagate(0.5, rate));
+        ASSERT_TRUE(info.propagate(0.5, rate));
         expectSame(differentiated.state(), kalman.state());
         expectSame(throughTheTransform, kalman.state());
         expectSameState(root.state(), kalman.state(), 1e-9);
@@ -575,15 +575,15 @@ TEST(SqrtFilters, AReturnedJacobianMatchesDifferentiation)
     }
 }
 
-// A fixed-step model whose function returns the Jacobian of its step [returned-jacobians] predicts
+// A fixed-step model whose function returns the Jacobian of its step [returned-jacobians] propagates
 // by it with a sure input, as the same model given its step at each call does: the arithmetic is
 // the same, the cached process noise being the model's own over the step, so the Kalman filter
-// equals that filter exactly in place. predict() equals it to rounding, since the compiler may
+// equals that filter exactly in place. propagate() equals it to rounding, since the compiler may
 // fuse its multiply-adds otherwise, as GCC does on arm64, and so does the information filter.
 // The fixed step differentiates where the function returns no Jacobian, a rate is
 // uncertain, or the method is not Linearized, and differentiation gives the Jacobian to rounding.
 // Four steps of large turns, with a direction update after each.
-TEST(SqrtFilters, AFixedStepModelPredictsByTheJacobianItsFunctionReturns)
+TEST(SqrtFilters, AFixedStepModelPropagatesByTheJacobianItsFunctionReturns)
 {
     using Rate = Eigen::Vector3d;
     using SureRate = decltype(Emrys::sure<GyroRate>(Rate{}));
@@ -593,10 +593,10 @@ TEST(SqrtFilters, AFixedStepModelPredictsByTheJacobianItsFunctionReturns)
     using Differentiated = FixedStepModel<GyroState, decltype(makeGyroModel<DifferentiatedGyroTurn>())>;
     using Unscented = FixedStepModel<GyroState, Model, methods::Unscented<>>;
     static_assert(!Fixed::ReadsOnlyState && !Fixed::CachesTransition);
-    static_assert(predictsByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, SureRate>);
-    static_assert(!predictsByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, UncertainRate>);
-    static_assert(!predictsByReturnedJacobian<Differentiated::MethodType, Differentiated::ModelType, SureRate>);
-    static_assert(!predictsByReturnedJacobian<Unscented::MethodType, Unscented::ModelType, SureRate>);
+    static_assert(propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, SureRate>);
+    static_assert(!propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, UncertainRate>);
+    static_assert(!propagatesByReturnedJacobian<Differentiated::MethodType, Differentiated::ModelType, SureRate>);
+    static_assert(!propagatesByReturnedJacobian<Unscented::MethodType, Unscented::ModelType, SureRate>);
 
     constexpr double dt = 0.5;
     auto const fixed = Fixed{makeGyroModel<GyroTurn>(), GyroState{}, dt};
@@ -608,11 +608,11 @@ TEST(SqrtFilters, AFixedStepModelPredictsByTheJacobianItsFunctionReturns)
     for (int k = 1; k <= 4; ++k)
     {
         auto const rate = Emrys::sure<GyroRate>(Rate{0.4 * k * Rate{0.6, -0.3, 0.8}});
-        auto const returned = Emrys::predict(fixedKalman.state(), fixed, rate);
-        kalman.predict(dt, rate);
-        fixedKalman.predict(rate);
-        differentiated.predict(rate);
-        ASSERT_TRUE(info.predict(rate));
+        auto const returned = Emrys::propagate(fixedKalman.state(), fixed, rate);
+        kalman.propagate(dt, rate);
+        fixedKalman.propagate(rate);
+        differentiated.propagate(rate);
+        ASSERT_TRUE(info.propagate(rate));
         EXPECT_EQ(fixedKalman.state().mean(), kalman.state().mean());
         EXPECT_EQ(fixedKalman.state().covarianceLower(), kalman.state().covarianceLower());
         expectSameState(returned, kalman.state(), 1e-12);
@@ -629,7 +629,7 @@ namespace
 {
 
 // A model that doubles its value at every step, with no noise, so that the sigma points' deviations double and
-// the predicted covariance is four times the prior's.
+// the propagated covariance is four times the prior's.
 auto
 doubling()
 {
@@ -645,7 +645,7 @@ doubling()
     );
 }
 
-// The mixture of two components, the second known exactly: its predicted covariance is zero, which an unscented step
+// The mixture of two components, the second known exactly: its propagated covariance is zero, which an unscented step
 // with a negative center weight cannot factor, while the first's is positive definite.
 auto
 rootsWithAKnownOne()
@@ -658,12 +658,12 @@ rootsWithAKnownOne()
 
 }  // namespace
 
-// A mixture of square-root components is the one whose prediction can report an error, as its recursion's predict()
+// A mixture of square-root components is the one whose propagation can report an error, as its recursion's propagate()
 // does: a component that cannot take the step keeps its prior while the others move, under Sequential and under a
 // policy that runs the components on several threads, the error returned being the one a component reported. Over a
-// fixed-step model predict(Steps{n}) stops at the first step that reports an error, so the first component has moved
+// fixed-step model propagate(Steps{n}) stops at the first step that reports an error, so the first component has moved
 // once, not n times, under each policy; where every step succeeds it takes the n steps, as n calls do.
-TEST(SqrtFilters, AMixtureOfRootsPredictsEachComponentAndStopsAtAnError)
+TEST(SqrtFilters, AMixtureOfRootsPropagatesEachComponentAndStopsAtAnError)
 {
     auto const method = methods::unscented<0.5, 0.0>();
     auto const expectMovedOnce = [](auto const & filter, int steps) {
@@ -677,24 +677,24 @@ TEST(SqrtFilters, AMixtureOfRootsPredictsEachComponentAndStopsAtAnError)
     };
 
     auto sequential = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
-    EXPECT_EQ(sequential.predict(1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(sequential.propagate(1.0).error(), GaussianError::NotPositiveDefinite);
     expectMovedOnce(sequential, 1);
 
     auto threaded = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
-    EXPECT_EQ(threaded.predict(EmrysTest::ThreadsPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(threaded.propagate(EmrysTest::ThreadsPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
     expectMovedOnce(threaded, 1);
 
     auto reversed = Emrys::MixtureFilter{doubling(), rootsWithAKnownOne(), method};
-    EXPECT_EQ(reversed.predict(EmrysTest::ReversedPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(reversed.propagate(EmrysTest::ReversedPolicy{}, 1.0).error(), GaussianError::NotPositiveDefinite);
     expectMovedOnce(reversed, 1);
 
     auto const fixed = FixedStepModel{doubling(), Held{}, 1.0, method};
     auto counted = Emrys::MixtureFilter{fixed, rootsWithAKnownOne()};
-    EXPECT_EQ(counted.predict(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(counted.propagate(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
     expectMovedOnce(counted, 1);
     auto countedThreaded = Emrys::MixtureFilter{fixed, rootsWithAKnownOne()};
     EXPECT_EQ(
-        countedThreaded.predict(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}).error(),
+        countedThreaded.propagate(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}).error(),
         GaussianError::NotPositiveDefinite
     );
     expectMovedOnce(countedThreaded, 1);
@@ -704,14 +704,14 @@ TEST(SqrtFilters, AMixtureOfRootsPredictsEachComponentAndStopsAtAnError)
     roots.add(std::log(0.4), SqrtGaussianParams<Held>{Vector1{1.0}, Vector1{std::sqrt(2.0)}});
     roots.add(std::log(0.6), SqrtGaussianParams<Held>{Vector1{3.0}, Vector1{1.0}});
     auto taken = Emrys::MixtureFilter{fixed, roots};
-    ASSERT_TRUE(taken.predict(Emrys::Steps{3}));
+    ASSERT_TRUE(taken.propagate(Emrys::Steps{3}));
     auto once = Emrys::MixtureFilter{fixed, roots};
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(once.predict());
+        ASSERT_TRUE(once.propagate());
     }
     auto threadedSteps = Emrys::MixtureFilter{fixed, roots};
-    ASSERT_TRUE(threadedSteps.predict(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}));
+    ASSERT_TRUE(threadedSteps.propagate(EmrysTest::ThreadsPolicy{}, Emrys::Steps{3}));
     for (Eigen::Index i = 0; i < 2; ++i)
     {
         EXPECT_EQ(taken.state()[i].component.mean(), once.state()[i].component.mean());
@@ -737,10 +737,10 @@ struct Pace : Emrys::Named<Calm, Rough>
 
 }  // namespace
 
-// An IMM filter of fixed-step models over square-root components predicts as the covariance form does, by predict() and
-// by predict(Steps{3}), which equals three calls; the square-root form's prediction returns its error, so that the
-// count stops at the first step that reports one, and the filter keeps what that step left, as one call does.
-TEST(SqrtFilters, AnImmOfFixedStepModelsPredictsRootsAsCovariancesAndStopsAtAnError)
+// An IMM filter of fixed-step models over square-root components propagates as the covariance form does, by propagate()
+// and by propagate(Steps{3}), which equals three calls; the square-root form's propagation returns its error, so that
+// the count stops at the first step that reports one, and the filter keeps what that step left, as one call does.
+TEST(SqrtFilters, AnImmOfFixedStepModelsPropagatesRootsAsCovariancesAndStopsAtAnError)
 {
     auto const chain = Emrys::ContinuousTimeMarkovChain<Pace>::persistent(0.2);
     auto const motion = Emrys::byMode<Pace>(
@@ -774,16 +774,16 @@ TEST(SqrtFilters, AnImmOfFixedStepModelsPredictsRootsAsCovariancesAndStopsAtAnEr
     static_assert(
         std::is_same_v<std::remove_cvref_t<decltype(root.state().conditional(0))>, SqrtGaussianParams<State>>
     );
-    covariance.predict();
-    ASSERT_TRUE(root.predict());
+    covariance.propagate();
+    ASSERT_TRUE(root.propagate());
     expectSame(root, covariance);
 
     auto counted = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, roots}};
-    ASSERT_TRUE(counted.predict(Emrys::Steps{3}));
+    ASSERT_TRUE(counted.propagate(Emrys::Steps{3}));
     auto once = Emrys::ImmFilter{chain, motion, Emrys::HybridParams{probabilities, roots}};
     for (int k = 0; k < 3; ++k)
     {
-        ASSERT_TRUE(once.predict());
+        ASSERT_TRUE(once.propagate());
     }
     EXPECT_EQ(counted.state().modes().logWeights().matrix(), once.state().modes().logWeights().matrix());
     for (Eigen::Index m = 0; m < 2; ++m)
@@ -791,7 +791,7 @@ TEST(SqrtFilters, AnImmOfFixedStepModelsPredictsRootsAsCovariancesAndStopsAtAnEr
         EXPECT_EQ(counted.state().conditional(m).mean(), once.state().conditional(m).mean());
         EXPECT_EQ(counted.state().conditional(m).root(), once.state().conditional(m).root());
     }
-    ASSERT_TRUE(root.predict(Emrys::Steps{0}));
+    ASSERT_TRUE(root.propagate(Emrys::Steps{0}));
 
     // A mode known exactly cannot take a step of the unscented method with a negative center weight: the count returns
     // the error of the first step, and the state is the one a single call leaves.
@@ -802,8 +802,8 @@ TEST(SqrtFilters, AnImmOfFixedStepModelsPredictsRootsAsCovariancesAndStopsAtAnEr
         Emrys::HybridParams<Emrys::SqrtGaussian<Held>, Single>{Emrys::CategoricalParams<Single>{}, known};
     auto failing = Emrys::ImmFilter{Emrys::ContinuousTimeMarkovChain<Single>{}, doubled, hybrid};
     auto single = Emrys::ImmFilter{Emrys::ContinuousTimeMarkovChain<Single>{}, doubled, hybrid};
-    EXPECT_EQ(failing.predict(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
-    EXPECT_EQ(single.predict().error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(failing.propagate(Emrys::Steps{3}).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(single.propagate().error(), GaussianError::NotPositiveDefinite);
     EXPECT_EQ(failing.state().conditional(0).mean(), single.state().conditional(0).mean());
     EXPECT_EQ(failing.state().conditional(0).root(), single.state().conditional(0).root());
 }

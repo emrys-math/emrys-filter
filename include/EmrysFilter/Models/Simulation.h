@@ -31,7 +31,7 @@ namespace internal
 /** \returns \a moved, a propagated state in \a space, with a draw from \f$ \mathcal{N}(0, Q) \f$
  * added by \f$ \boxplus \f$, for the process noise \a noise: the body of simulate(). The draw is
  * \f$ F z \f$ for standard normals \f$ z \f$ drawn in order from \a rng and the semidefinite
- * factor \f$ F F^T = Q \f$, as a particle filter's prediction moves a particle, so a noiseless
+ * factor \f$ F F^T = Q \f$, as a particle filter's propagation moves a particle, so a noiseless
  * block stays exact.
  */
 template <typename Space_, typename Vector, typename Noise, typename G>
@@ -108,13 +108,13 @@ drawStep(R const & resolved, Eigen::MatrixBase<Derived> const & x, Scalar step, 
  * for (int k = 0; k < steps; ++k)
  * {
  *     truth = simulate(space, truth, model, rng, 0.1);
- *     filter.predict(0.1);
+ *     filter.propagate(0.1);
  *     filter.update(observe(methods::linearized(), gps, simulate(space, truth, gps, rng)));
  * }
  * \endcode
  *
  * \a dt is any TimeStep, converted to the state's scalar (see \ref Time), which must be a standard
- * floating-point type. \a args are the call's inputs as predict() takes them: a sure input, such
+ * floating-point type. \a args are the call's inputs as propagate() takes them: a sure input, such
  * as a control, reaches the model as it is, and an uncertain one is drawn from its distribution,
  * the inputs in the order the model reads them and the process noise last, so that a seed fixes
  * the run within one standard library: the standard normals come from \c std::normal_distribution,

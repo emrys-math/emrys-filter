@@ -2,13 +2,13 @@
 
 /** \file
  * KalmanRecursion and KalmanFilter (decisions.md [templated-measurements] and [filters-and-recursions]): the Kalman
- * steps over one component as a recursion, a process model and a prediction method acting on a state passed in, and the
- * filter that owns a component and runs that recursion on it, with updates by any measurement reduced to one component
- * by a policy. The shape every other filter follows, and internal::RecursionFor, which names the recursion a filter
- * over a component runs unless it is given one of the user's own (Recursion.h). Its predictJoint() records a step
- * for the smoother in GaussianHistory.h [smoothing]. Over a
- * square-root or information form of the %Gaussian the same recursion runs that form's steps (FormSteps.h,
- * [gaussian-forms]), which InfoFilter.h, SqrtKalmanFilter.h, and SqrtInfoFilter.h spell. Read MixtureFilter.h next.
+ * steps over one component as a recursion, a process model and a propagation method acting on a state passed in, and
+ * the filter that owns a component and runs that recursion on it, with updates by any measurement reduced to one
+ * component by a policy. The shape every other filter follows, and internal::RecursionFor, which names the recursion a
+ * filter over a component runs unless it is given one of the user's own (Recursion.h). Its propagateJoint() records a
+ * step for the smoother in GaussianHistory.h [smoothing]. Over a square-root or information form of the %Gaussian the
+ * same recursion runs that form's steps (FormSteps.h, [gaussian-forms]), which InfoFilter.h, SqrtKalmanFilter.h, and
+ * SqrtInfoFilter.h spell. Read MixtureFilter.h next.
  */
 
 #include <concepts>
@@ -87,7 +87,7 @@ kalmanUpdateType()
 
 /** \ingroup Filters
  * \brief The Kalman filter's steps over one component, without the state: a process model and a
- * prediction method, acting on a component passed in (decisions.md [filters-and-recursions]).
+ * propagation method, acting on a component passed in (decisions.md [filters-and-recursions]).
  *
  * KalmanFilter owns a component and runs this on it; MixtureFilter runs it on each %Gaussian of a
  * mixture, and ImmFilter mixes around it. It holds no scratch, so its steps
@@ -104,15 +104,15 @@ kalmanUpdateType()
  * under Collapse, Select, or a Gate over them conditions the state where it is, the gate deciding on
  * the NIS before the state is written, so a rejected measurement copies nothing [update-outcomes].
  * Over a square-root or information form of the %Gaussian [gaussian-forms] the steps are the form's
- * own (FormSteps.h): predict() then returns a \c std::expected that says whether the form could take
+ * own (FormSteps.h): propagate() then returns a \c std::expected that says whether the form could take
  * the step, update() takes measurement noise of one component and those policies alone, and there is
- * no predictJoint(), since the smoother's history holds the covariance form.
+ * no propagateJoint(), since the smoother's history holds the covariance form.
  *
  * \tparam Component_  the component the steps act on (see Component), such as a Gaussian, or a
  *                     form of the %Gaussian (see GaussianForm)
  * \tparam Model_      the process model, a ProcessModel or a FixedStepModel, which
  *                     partition the component's space
- * \tparam Method_     the prediction method; a FixedStepModel's own
+ * \tparam Method_     the propagation method; a FixedStepModel's own
  *
  * \sa KalmanFilter
  */
@@ -120,10 +120,10 @@ template <KalmanState Component_, typename Model_, typename Method_ = DefaultMet
 class KalmanRecursion
 {
     static_assert(
-        internal::predictsBy<Model_, Method_>,
-        "a filter with a fixed-step model predicts by the model's method"
+        internal::propagatesBy<Model_, Method_>,
+        "a filter with a fixed-step model propagates by the model's method"
     );
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
     /// whether the state is a square-root or information form, whose steps are FormSteps.h's
     static constexpr bool IsForm = internal::isOtherGaussianForm<Params<Component_>>;
@@ -133,7 +133,7 @@ public:
     using Scalar = typename Params<Component_>::Scalar;        ///< the scalar type
     using SpaceType = typename Params<Component_>::SpaceType;  ///< the state space
     using ModelType = Model_;                                  ///< the process model
-    using MethodType = Method_;                                ///< the prediction method
+    using MethodType = Method_;                                ///< the propagation method
     using StateType = Params<Component_>;                      ///< the state the steps act on
     static constexpr bool Reentrant = true;                    ///< the steps hold no scratch
 
@@ -145,12 +145,12 @@ public:
     template <Measurement M>
     using ResultType = typename UpdateType<M>::value_type;
 
-    /** The recursion with process model \a model and prediction method \a method; a fixed-step
+    /** The recursion with process model \a model and propagation method \a method; a fixed-step
      * model carries its own, so there is none to give.
      */
     explicit KalmanRecursion(Model_ model, MethodFor<Model_, Method_> method = {})
         : m_model{std::move(model)}
-        , m_method{internal::predictionMethod(m_model, std::move(method))}
+        , m_method{internal::propagationMethod(m_model, std::move(method))}
     {}
 
     /** \returns the process model */
@@ -167,7 +167,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -182,58 +182,58 @@ public:
     }
 
     /** Moves \a state forward by \a dt, any TimeStep (see \ref Time), through the process model,
-     * with \a inputs passed to its model as in Emrys::predict(): an uncertain input carries its
+     * with \a inputs passed to its model as in Emrys::propagate(): an uncertain input carries its
      * uncertainty through the dynamics, and anything else is known.
      *
      * \returns nothing for a Gaussian; for a form of the %Gaussian, a \c std::expected that is
      *          empty when the form could not take the step (decisions.md [gaussian-forms]), such as an
-     *          information form with no information asked to predict through its moments
+     *          information form with no information asked to propagate through its moments
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(Params<Component_> & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs) const
+    propagate(Params<Component_> & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs) const
     {
-        return internal::predictInPlace(m_method, state, m_model, internal::toScalarTime<Scalar>(dt), inputs...);
+        return internal::propagateInPlace(m_method, state, m_model, internal::toScalarTime<Scalar>(dt), inputs...);
     }
 
     /** Moves \a state forward by the fixed-step model's step, with \a inputs passed as in
-     * Emrys::predict(), returning as predict(state, dt, inputs...) does.
+     * Emrys::propagate(), returning as propagate(state, dt, inputs...) does.
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(Params<Component_> & state, Inputs const &... inputs) const
+    propagate(Params<Component_> & state, Inputs const &... inputs) const
     {
-        return internal::predictInPlace(state, m_model, inputs...);
+        return internal::propagateInPlace(state, m_model, inputs...);
     }
 
-    /** Moves \a state forward as predict(state, dt, inputs...) does.
+    /** Moves \a state forward as propagate(state, dt, inputs...) does.
      *
-     * \returns the step as a PredictedJoint: the state before it, the state after it, and their
+     * \returns the step as a PropagatedJoint: the state before it, the state after it, and their
      * cross-covariance, for a GaussianHistory to record
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_> && !IsForm)
-    [[nodiscard]] PredictedJoint<SpaceType, Scalar>
-    predictJoint(Params<Component_> & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs) const
+    [[nodiscard]] PropagatedJoint<SpaceType, Scalar>
+    propagateJoint(Params<Component_> & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs) const
     {
-        auto joint = Emrys::predictJoint(m_method, state, m_model, dt, inputs...);
-        state = joint.predicted;
+        auto joint = Emrys::propagateJoint(m_method, state, m_model, dt, inputs...);
+        state = joint.propagated;
         return joint;
     }
 
-    /** Moves \a state forward as predict(state, inputs...) does with a fixed-step model.
+    /** Moves \a state forward as propagate(state, inputs...) does with a fixed-step model.
      *
-     * \returns the step as a PredictedJoint, as predictJoint(state, dt, inputs...) does
+     * \returns the step as a PropagatedJoint, as propagateJoint(state, dt, inputs...) does
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !IsForm)
-    [[nodiscard]] PredictedJoint<SpaceType, Scalar>
-    predictJoint(Params<Component_> & state, Inputs const &... inputs) const
+    [[nodiscard]] PropagatedJoint<SpaceType, Scalar>
+    propagateJoint(Params<Component_> & state, Inputs const &... inputs) const
     {
-        auto joint = Emrys::predictJoint(state, m_model, inputs...);
-        state = joint.predicted;
+        auto joint = Emrys::propagateJoint(state, m_model, inputs...);
+        state = joint.propagated;
         return joint;
     }
 
@@ -450,7 +450,7 @@ private:
     }
 
     Model_ m_model;                                   ///< the process model
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
 };
 
 namespace internal
@@ -474,10 +474,10 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
 }  // namespace internal
 
 /** \ingroup Filters
- * \brief A Kalman filter: a %Gaussian state and the KalmanRecursion that predicts it through a
+ * \brief A Kalman filter: a %Gaussian state and the KalmanRecursion that propagates it through a
  * process model and conditions it on measurements.
  *
- * Prediction uses \a Method (Linearized or a sigma-point method; Linearized is exact for the
+ * Propagation uses \a Method (Linearized or a sigma-point method; Linearized is exact for the
  * built-in models). Each update uses its measurement's own method, and its branches are
  * reduced to one %Gaussian by a policy, Collapse by default. With %Gaussian measurement noise
  * there is one branch and the policy has nothing to do; with mixture noise, such as an
@@ -489,12 +489,12 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  * 6). Mixture noise with Collapse is the probabilistic data association filter of
  * \ref BarShalom1975 "Bar-Shalom and Tse (1975)".
  *
- * With a FixedStepModel the filter predicts over the model's step, by the model's method, and
- * predict() takes no time step. Given fixedStep(model, dt), it binds the step to its state's space:
+ * With a FixedStepModel the filter propagates over the model's step, by the model's method, and
+ * propagate() takes no time step. Given fixedStep(model, dt), it binds the step to its state's space:
  *
  * \code
  * auto filter = KalmanFilter{fixedStep(ConstantVelocity<Position, Velocity>{0.1}, 0.01), initial};
- * filter.predict();
+ * filter.propagate();
  * \endcode
  *
  * The filter adds nothing to the free update() of its state but storage, so what it doesn't do is
@@ -526,7 +526,7 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  *
  * \code
  * auto filter = KalmanFilter{model, initial, upkeep::repairCovariance()};
- * filter.predict(dt);
+ * filter.propagate(dt);
  * (void)filter.update(fix);
  * auto const repaired = filter.maintain();
  * \endcode
@@ -544,13 +544,13 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  *                     \ref Spaces), or a form of the %Gaussian (see GaussianForm)
  * \tparam Model_      the process model, a ProcessModel or a FixedStepModel, which
  *                     partition the space
- * \tparam Method_     the prediction method; a FixedStepModel's own
+ * \tparam Method_     the propagation method; a FixedStepModel's own
  * \tparam Recursion_  the recursion that runs the steps (see Recursion): the KalmanRecursion over the
  *                     component unless given one, as <tt>KalmanFilter{recursion, state}</tt> deduces
  * \tparam Upkeep_     the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                     one
  *
- * \sa predict(), update(), KalmanRecursion, Recursion, \ref Filters
+ * \sa propagate(), update(), KalmanRecursion, Recursion, \ref Filters
  */
 template <
     KalmanState Component_,
@@ -573,7 +573,7 @@ public:
     using Scalar = typename Params<Component_>::Scalar;        ///< the scalar type
     using SpaceType = typename Params<Component_>::SpaceType;  ///< the state space
     using ModelType = Model_;                                  ///< the process model
-    using MethodType = Method_;                                ///< the prediction method
+    using MethodType = Method_;                                ///< the propagation method
     using StateType = Params<Component_>;                      ///< the state the filter owns
     using RecursionType = Recursion_;                          ///< the steps it runs (see Recursion)
 
@@ -585,7 +585,7 @@ public:
     template <Measurement M>
     using ResultType = typename UpdateType<M>::value_type;
 
-    /** A filter with process model \a model, initial state \a state, prediction method \a method, and
+    /** A filter with process model \a model, initial state \a state, propagation method \a method, and
      * upkeep \a upkeep, which maintain() runs; a fixed-step model carries its own method, so there is
      * none to give.
      */
@@ -602,7 +602,7 @@ public:
         internal::assertPartitions(m_recursion.model(), m_state.space());
     }
 
-    /** A filter with process model \a model, initial state \a state, the default prediction method,
+    /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     KalmanFilter(Model_ model, Params<Component_> state, std::type_identity_t<Upkeep_> upkeep)
@@ -670,7 +670,7 @@ public:
         return m_recursion.model();
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -678,61 +678,61 @@ public:
     }
 
     /** Moves the state forward by \a dt, any TimeStep (see \ref Time), through the process model,
-     * with \a inputs passed to its model as in Emrys::predict(): an uncertain input carries its
+     * with \a inputs passed to its model as in Emrys::propagate(): an uncertain input carries its
      * uncertainty through the dynamics, and anything else is known. A linearizedAbout() reference
      * first among \a inputs linearizes the step about it rather than at the state
      * (decisions.md [linearization-reference]), as a shadow filter's step is linearized about another
      * filter's state.
      *
      * \returns nothing for a Gaussian; for a form of the %Gaussian, a \c std::expected that is
-     *          empty when the form could not take the step (see KalmanRecursion::predict())
+     *          empty when the form could not take the step (see KalmanRecursion::propagate())
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_>)
     [[nodiscard]] auto
-    predict(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        return m_recursion.predict(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
+        return m_recursion.propagate(m_state, internal::toScalarTime<Scalar>(dt), inputs...);
     }
 
     /** Moves the state forward by the fixed-step model's step, with \a inputs passed as in
-     * Emrys::predict(), returning as predict(dt, inputs...) does.
+     * Emrys::propagate(), returning as propagate(dt, inputs...) does.
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
     [[nodiscard]] auto
-    predict(Inputs const &... inputs)
+    propagate(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return m_recursion.predict(m_state, inputs...);
+        return m_recursion.propagate(m_state, inputs...);
     }
 
     /** Moves the state forward by \a steps of the fixed-step model, as that many calls of
-     * predict(inputs...) do, with \a inputs at every step.
+     * propagate(inputs...) do, with \a inputs at every step.
      *
-     * \returns as predict(inputs...) does; where that is a \c std::expected, as a form's is and a
+     * \returns as propagate(inputs...) does; where that is a \c std::expected, as a form's is and a
      *          recursion of the user's own may be (see Recursion), the error of the first step that
      *          could not be taken, which leaves the state as that step left it, with no step taken after it
      */
     template <typename... Inputs>
         requires isFixedStep<Model_>
     [[nodiscard]] auto
-    predict(Steps steps, Inputs const &... inputs)
+    propagate(Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
-        using Result = decltype(m_recursion.predict(m_state, inputs...));
+        using Result = decltype(m_recursion.propagate(m_state, inputs...));
         if constexpr (std::is_void_v<Result>)
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                m_recursion.predict(m_state, inputs...);
+                m_recursion.propagate(m_state, inputs...);
             }
         }
         else
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
-                if (Result result = m_recursion.predict(m_state, inputs...); !result)
+                if (Result result = m_recursion.propagate(m_state, inputs...); !result)
                 {
                     return result;
                 }
@@ -741,30 +741,30 @@ public:
         }
     }
 
-    /** Moves the state forward as predict(dt, inputs...) does.
+    /** Moves the state forward as propagate(dt, inputs...) does.
      *
-     * \returns the step as a PredictedJoint: the state before it, the state after it, and their
+     * \returns the step as a PropagatedJoint: the state before it, the state after it, and their
      * cross-covariance, for a GaussianHistory to record
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_> && !IsForm)
-    [[nodiscard]] PredictedJoint<SpaceType, Scalar>
-    predictJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    [[nodiscard]] PropagatedJoint<SpaceType, Scalar>
+    propagateJoint(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        return m_recursion.predictJoint(m_state, dt, inputs...);
+        return m_recursion.propagateJoint(m_state, dt, inputs...);
     }
 
-    /** Moves the state forward as predict(inputs...) does with a fixed-step model.
+    /** Moves the state forward as propagate(inputs...) does with a fixed-step model.
      *
-     * \returns the step as a PredictedJoint, as predictJoint(dt, inputs...) does
+     * \returns the step as a PropagatedJoint, as propagateJoint(dt, inputs...) does
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !IsForm && !internal::leadsWithSteps<Inputs...>)
-    [[nodiscard]] PredictedJoint<SpaceType, Scalar>
-    predictJoint(Inputs const &... inputs)
+    [[nodiscard]] PropagatedJoint<SpaceType, Scalar>
+    propagateJoint(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        return m_recursion.predictJoint(m_state, inputs...);
+        return m_recursion.propagateJoint(m_state, inputs...);
     }
 
     /** Conditions the state on \a measurement, by the measurement's own method, and reduces the
@@ -790,7 +790,7 @@ public:
     /** Conditions the state on \a measurement as update(measurement, policy) does, with the
      * measurement linearized about \a about, a point or a distribution (see linearizedAbout()),
      * rather than at the state (decisions.md [linearization-reference]): a shadow filter's update about
-     * another filter's state, which with predict(dt, about) runs the shadow's whole step about it.
+     * another filter's state, which with propagate(dt, about) runs the shadow's whole step about it.
      *
      * \returns as update(measurement, policy) does
      */

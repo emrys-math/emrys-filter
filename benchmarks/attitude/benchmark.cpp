@@ -1,6 +1,6 @@
 // The attitude benchmark: times the EmrysFilter multiplicative EKF of emrys_attitude.h against the
 // plain-Eigen one of eigen_attitude.h, under both linearizations of the reference vectors, and
-// reports the ratio of their time per step, a prediction through the gyroscope and an update by
+// reports the ratio of their time per step, a propagation through the gyroscope and an update by
 // each of the two reference vectors. It does so twice: against the plain-Eigen EKF that
 // factorizes the innovation covariance as the library does, which measures the library's
 // overhead, and then against the one that factorizes it by Eigen's LLT, as a user of Eigen writes
@@ -98,7 +98,7 @@ benchmarkCase(Options const & options, Benchmark::PairTiming & lltTiming)
         return EigenAttitude<K, Factorization::EigenLlt>{scenario};
     };
     auto const step = [&](auto & filter, std::size_t k) {
-        filter.predict(run.gyro[k]);
+        filter.propagate(run.gyro[k]);
         filter.update(run.gravity[k], run.magneticField[k]);
     };
 
@@ -149,7 +149,7 @@ main(int argc, char ** argv)
     {
         Benchmark::printPreamble("Attitude EKF");
         std::printf(
-            "Nanoseconds per step (a prediction and two reference-vector updates), %d batches of each filter "
+            "Nanoseconds per step (a propagation and two reference-vector updates), %d batches of each filter "
             "per case.\n\n",
             options.samples
         );

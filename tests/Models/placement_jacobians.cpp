@@ -344,9 +344,9 @@ TEST(PlacementJacobians, OnEachPlacesAReturnedJacobianAndAnInputOutsideTheRepeat
                   typename Placed::template Policy<Emrys::internal::PolicyKind::affine>,
                   Emrys::Affine<Drifts, DriftOffset>>);
     auto const check = [&](auto const & method) {
-        auto const predicted = Emrys::predict(method, prior, field, timeStep);
-        EXPECT_LT((predicted.mean() - mean).norm(), 1e-12);
-        Eigen::MatrixXd const actual = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
+        auto const propagated = Emrys::propagate(method, prior, field, timeStep);
+        EXPECT_LT((propagated.mean() - mean).norm(), 1e-12);
+        Eigen::MatrixXd const actual = propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
         EXPECT_LT((actual - cov).norm(), 1e-12);
     };
     check(methods::linearized());

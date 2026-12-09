@@ -644,7 +644,7 @@ gaussHermite()
  *
  * Unscented and FourthMomentUnscented are the library's. One of the user's own is any type with
  * the static member below, with nothing of the library's specialized, and is then a
- * TransformMethod: a measurement's method and a filter's prediction method, which spreads its
+ * TransformMethod: a measurement's method and a filter's propagation method, which spreads its
  * points over the coordinates a model's affine() does not name (decisions.md
  * [user-extension-points], [affine-coordinates]). usage.md, "Choosing the unscented parameters by the
  * dimension", writes one.
@@ -671,7 +671,7 @@ concept UnscentedRule = requires(Eigen::Index n) {
  *
  * Cubature, SphericalSimplex, and GaussHermite are the library's (decisions.md [sigma-point-sets]).
  * One of the user's own is any type with the two static members below, with nothing of the library's
- * specialized, and is then a TransformMethod: a measurement's method and a filter's prediction
+ * specialized, and is then a TransformMethod: a measurement's method and a filter's propagation
  * method (decisions.md [user-extension-points]). usage.md, "Writing a
  * sigma-point set", writes one.
  *
@@ -704,7 +704,7 @@ namespace methods
  * withCross(), or to the first uncertain input when none is marked; the other inputs take the
  * default, and an input that holds a root of its own, as a square-root form's blocks do, gives it to
  * the axes as a factor. Wherever a rule is a method, a spread rule is: a measurement's method, a filter's
- * prediction method, and the method an Iterated relinearizes.
+ * propagation method, and the method an Iterated relinearizes.
  *
  * A transform returns no \c std::expected, so axes that can fail are refused there at compile time,
  * with a message naming roots::pivoted() to append and roots::squareRoot() for a caller who wants the
@@ -941,7 +941,7 @@ namespace methods
  * the update reports which (UpdateBranch::iterations and UpdateBranch::converged). One iteration is
  * \a Method's update exactly.
  *
- * A sensor takes it as its method [method-per-measurement]; a transform or a prediction has no posterior to
+ * A sensor takes it as its method [method-per-measurement]; a transform or a propagation has no posterior to
  * relinearize at and refuses it, as do the updates given a block of the Rao-Blackwellized filters.
  * With mixture noise each component's branch iterates on its own, since its posterior is its own.
  *

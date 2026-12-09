@@ -99,7 +99,7 @@ TEST(Allocation, GaussianFormsFactorOperationsAllocateNothing)
     });
 }
 
-// The three filters over the forms predict and update without allocating, under Linearized,
+// The three filters over the forms propagate and update without allocating, under Linearized,
 // Iterated over Linearized and over Cubature, Unscented, and the sigma-point sets of step 17e, and
 // with a fixed-step model under Linearized and Unscented, as the Kalman filter does.
 TEST(Allocation, FormFiltersStepWithoutAllocating)
@@ -107,17 +107,17 @@ TEST(Allocation, FormFiltersStepWithoutAllocating)
     auto const check = [](auto & filter, auto const & method) {
         using Model = typename std::remove_cvref_t<decltype(filter)>::ModelType;
         expectStepsAllocateNothing([&](int k) {
-            auto const predicted = [&] {
+            auto const propagated = [&] {
                 if constexpr (Emrys::isFixedStep<Model>)
                 {
-                    return filter.predict();
+                    return filter.propagate();
                 }
                 else
                 {
-                    return filter.predict(timeStep);
+                    return filter.propagate(timeStep);
                 }
             }();
-            use(predicted.has_value());
+            use(propagated.has_value());
             auto const updated = filter.update(makeFix(fixAt(k), method));
             if constexpr (requires { updated.has_value(); })
             {
@@ -163,7 +163,7 @@ TEST(Allocation, FormFiltersStepOverABoundedBlockWithoutAllocating)
 {
     auto const check = [](auto & filter, auto const & method) {
         expectStepsAllocateNothing([&](int k) {
-            use(filter.predict(timeStep).has_value());
+            use(filter.propagate(timeStep).has_value());
             auto const updated = filter.update(makeOffsetFix(fixAt(k), method));
             use(updated.has_value());
         });

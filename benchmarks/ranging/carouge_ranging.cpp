@@ -150,7 +150,7 @@ CarougeRanging<Dimension, AnchorCount, Scalar>::~CarougeRanging() = default;
 
 template <int Dimension, int AnchorCount, typename Scalar>
 void
-CarougeRanging<Dimension, AnchorCount, Scalar>::predict()
+CarougeRanging<Dimension, AnchorCount, Scalar>::propagate()
 {
     m_filter->filter.predict();
 }

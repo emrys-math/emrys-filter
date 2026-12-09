@@ -2,13 +2,13 @@
 
 /** \file
  * Process models as functions with reads and writes (decisions.md [model-policies], [continuous-time-noise],
- * [prediction-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its policies;
+ * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its policies;
  * the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration, OrnsteinUhlenbeck,
  * Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the ProcessModel
- * concept; predict(), which moves a %Gaussian through one by any transform method with the discretized process noise
- * added, and predictJoint(), which also keeps the %Gaussian it started from and its cross-covariance with the
- * prediction, a PredictedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free step; and
- * FixedStepModel, a model over one step with the work that depends only on the step done once. How a prediction
+ * concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized process noise
+ * added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance with the
+ * propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free step; and
+ * FixedStepModel, a model over one step with the work that depends only on the step done once. How a propagation
  * reads a model is internal::ResolvedProcess, built on ResolvedReads.h. Read Measurement.h next.
  */
 
@@ -52,7 +52,7 @@ namespace internal
 
 /** Counts how many of a process model's written blocks own each value coordinate of a space, as
  * the blocks' rows are pushed, in storage sized by the space: a bounded space's needs no heap, so
- * the partition check that predict() asserts allocates nothing.
+ * the partition check that propagate() asserts allocates nothing.
  */
 template <typename Space>
 class RowCoverage
@@ -551,7 +551,7 @@ checkProcessPolicies()
 
 /** The function of a linear whole-state process model, \f$ x_{k+1} = F x_k \f$ for the matrix
  * \a Matrix over the state (decisions.md [whole-state-models]): its value with \f$ F \f$ beside it as
- * its Jacobian, so that nothing is differentiated and every method predicts it exactly.
+ * its Jacobian, so that nothing is differentiated and every method propagates it exactly.
  */
 template <typename Matrix>
 class LinearStep
@@ -667,7 +667,7 @@ inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); 
  * \tparam F         the function
  * \tparam Policies  the policies, each at most once
  *
- * \sa processModel(), predict(), ProcessModel
+ * \sa processModel(), propagate(), ProcessModel
  */
 template <typename F, typename... Policies>
 class ProcessFunction
@@ -773,7 +773,7 @@ public:
             static_assert(
                 !internal::isGaussianMixture<typename Placed::Distribution>,
                 "a process model's additive noise is one Gaussian; a mixture over the step is a mixture argument of "
-                "predict() (roadmap 17z)"
+                "propagate() (roadmap 17z)"
             );
             auto const & distribution = placed.distribution();
             q = internal::symmetricFromLower<Matrix>(distribution.covarianceLower().template cast<Scalar>());
@@ -915,7 +915,7 @@ processModelOfMatrix(Matrix && matrix, Policies &&... policies);
  * <tt>processModel(affine(F), additiveNoise(Q))</tt>, the whole state's step \f$ F x \f$; or of
  * constant items, <tt>processModel(affine(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>),
  * ...)</tt>, the blocks writes() names as \f$ \sum_k H_k x_k + c \f$. Either holds one step, so only
- * fixedStep() predicts it, and FixedStepModel caches its \f$ F \f$.
+ * fixedStep() propagates it, and FixedStepModel caches its \f$ F \f$.
  */
 template <internal::ModelPolicy... Policies>
 [[nodiscard]] auto
@@ -963,7 +963,7 @@ namespace internal
 
 /** \returns the linear whole-state process model \f$ x_{k+1} = F x_k \f$ of the matrix \a matrix over
  * the state's coordinates, with \a policies, its noise (decisions.md [whole-state-models]): its
- * function returns \f$ F x \f$ with \f$ F \f$ as its Jacobian, so every method predicts it exactly,
+ * function returns \f$ F x \f$ with \f$ F \f$ as its Jacobian, so every method propagates it exactly,
  * as the matrix measurement model updates exactly. The state's coordinates must add their values, as
  * a Linear state's do, and \f$ F \f$ is the same over every step; a model whose matrix depends on the
  * step is a function.
@@ -1297,7 +1297,7 @@ struct ZeroNoise
  * as well to a block whose differences have another size than its values: a random walk on a
  * UnitQuaternion attitude holds the attitude and adds the noise to its rotation vector
  * (decisions.md [continuous-time-noise]). It is the exact discretization of a Wiener process. The model is affine in
- * its block and returns its Jacobian, the identity, so Linearized predicts it exactly without differentiating.
+ * its block and returns its Jacobian, the identity, so Linearized propagates it exactly without differentiating.
  *
  * \a Scalar_ is the type of \f$ Q_c \f$. The step computes in the scalar of the step it is given,
  * the filter's, converting \f$ Q_c \f$ to it where the two differ.
@@ -1377,7 +1377,7 @@ public:
  * \f[ Q_{ij} = \frac{\Delta t^{k}}{k \, (N-1-i)! \, (N-1-j)!} \, Q_c, \qquad k = 2N - 1 - i - j, \f]
  * the exact discretization of white noise with spectral density \f$ Q_c \f$ (a \f$ d \times d \f$
  * matrix) on the last derivative. The model is affine in its blocks and returns its Jacobian, so
- * Linearized predicts it exactly without differentiating.
+ * Linearized propagates it exactly without differentiating.
  *
  * These are the continuous white noise acceleration and jerk models of
  * \ref BarShalom2001 "Bar-Shalom, Li, and Kirubarajan (2001)", for any number of derivatives:
@@ -3150,7 +3150,7 @@ compositionBase(void const *);
 
 /** \ingroup Models
  * \brief A process model: what processModel() returns, a built-in model, or a composition of
- * process models (decisions.md [model-policies]). A filter owns one, and predict() moves a
+ * process models (decisions.md [model-policies]). A filter owns one, and propagate() moves a
  * %Gaussian through one.
  */
 template <typename M>
@@ -3314,7 +3314,7 @@ processNoise(Model const & model, S const & space, Scalar dt)
  * its reads() resolved against the state and the arguments (ResolvedReads), its output space
  * built from the state's blocks, and its function called on the whole state, with its input
  * gathered once per evaluation and its result written into the next state by block, a returned
- * Jacobian expanded to the whole state's differences and split by uncertain input. A prediction
+ * Jacobian expanded to the whole state's differences and split by uncertain input. A propagation
  * resolves its model once, at its start, and reads this. Valid while the call and the space are.
  */
 template <typename Call, typename Space>
@@ -3451,7 +3451,7 @@ public:
     }
 
     /** \returns the process noise \f$ Q \f$ over \a dt, in \a Scalar over the state's differences: what
-     * every prediction over a step it is given takes, and so where a model that holds one step is
+     * every propagation over a step it is given takes, and so where a model that holds one step is
      * refused (internal::holdsOneStep); FixedStepModel computes its \f$ Q \f$ by processNoise().
      */
     template <typename Scalar>
@@ -3461,7 +3461,7 @@ public:
         static_assert(
             !holdsOneStep<std::remove_cvref_t<decltype(model())>>,
             "a process model with additiveNoise(), the Q of one step, or a constant item in affine(), whose "
-            "coefficient follows no step, holds one step, so only fixedStep(model, dt) predicts it; give "
+            "coefficient follows no step, holds one step, so only fixedStep(model, dt) propagates it; give "
             "continuousNoise() and a function of the step for a step that varies"
         );
         using Matrix = typename Moments<Space, Scalar>::MatrixType;
@@ -4208,7 +4208,7 @@ withReference(F && f, Args const &... args)
 {
     static_assert(
         !referenceAfterFirst<Args...>,
-        "a prediction's linearizedAbout() reference comes first among the arguments after the step, once"
+        "a propagation's linearizedAbout() reference comes first among the arguments after the step, once"
     );
     if constexpr (leadsWithReference<Args...>)
     {
@@ -4248,7 +4248,7 @@ propagate(
 /** \ingroup Models
  * The matrices a FixedStepModel computes once beside \f$ Q \f$ and \f$ F \f$, for the forms that read
  * them: a factor of the noise, which the square-root forms and the particle filter add the noise
- * through, and the inverse of the transition, which the square-root information form predicts
+ * through, and the inverse of the transition, which the square-root information form propagates
  * through. A filter keeps the ones its form reads (decisions.md [fixed-step-models]), so a set is
  * named by hand only to read one from a model made outside a filter. The values combine with \c |.
  */
@@ -4289,7 +4289,7 @@ template <
 class FixedStepModel;
 
 /** \ingroup Models
- * Whether \a Model is a FixedStepModel, whose predictions take no time step.
+ * Whether \a Model is a FixedStepModel, whose propagations take no time step.
  */
 template <typename Model>
 inline constexpr bool isFixedStep = false;
@@ -4317,10 +4317,10 @@ template <typename Model_, typename Method_, typename Time_>
 inline constexpr bool isUnboundStep<UnboundFixedStep<Model_, Method_, Time_>>{true};
 
 /** \ingroup Models
- * \brief One prediction step as a joint: the %Gaussian the step started from, the %Gaussian it
- * predicted, and the cross-covariance between them.
+ * \brief One propagation step as a joint: the %Gaussian the step started from, the %Gaussian it
+ * propagated, and the cross-covariance between them.
  *
- * predictJoint() returns it, and a filter's predictJoint() moves its state as predict() does and
+ * propagateJoint() returns it, and a filter's propagateJoint() moves its state as propagate() does and
  * returns it too. With \f$ x_k \f$ the state before the step and \f$ x_{k+1} \f$ after it, given
  * the measurements \f$ z_{1:k} \f$ so far, it holds \f$ p(x_k \mid z_{1:k}) \f$,
  * \f$ p(x_{k+1} \mid z_{1:k}) \f$, and \f$ C_k = \mathrm{Cov}(x_k, x_{k+1} \mid z_{1:k}) \f$ in
@@ -4332,15 +4332,15 @@ inline constexpr bool isUnboundStep<UnboundFixedStep<Model_, Method_, Time_>>{tr
  * \tparam Scalar_  scalar type, \c double by default
  */
 template <Space Space_, RealScalar Scalar_ = double>
-struct PredictedJoint
+struct PropagatedJoint
 {
     using Scalar = Scalar_;                                ///< the scalar type
     using SpaceType = Space_;                              ///< the state space
     using GaussianType = GaussianParams<Space_, Scalar_>;  ///< the type of either %Gaussian
     using MatrixType = typename GaussianType::MatrixType;  ///< the cross-covariance's type, over differences
 
-    GaussianType filtered;   ///< \f$ p(x_k \mid z_{1:k}) \f$, the state the step started from
-    GaussianType predicted;  ///< \f$ p(x_{k+1} \mid z_{1:k}) \f$, process noise included
+    GaussianType filtered;    ///< \f$ p(x_k \mid z_{1:k}) \f$, the state the step started from
+    GaussianType propagated;  ///< \f$ p(x_{k+1} \mid z_{1:k}) \f$, process noise included
 
     /** \f$ C_k \f$: a row per difference coordinate of \f$ x_k \f$, a column per one of
      * \f$ x_{k+1} \f$
@@ -4351,12 +4351,12 @@ struct PredictedJoint
 namespace internal
 {
 
-/** Whether predict() by \a Method through the resolved model \a R moves a state by the Jacobian of
+/** Whether propagate() by \a Method through the resolved model \a R moves a state by the Jacobian of
  * the model's step at the mean, which the model's function returns: the Linearized method, no
  * uncertain inputs, and a function that returns its Jacobian [returned-jacobians].
  */
 template <typename Method, typename R>
-inline constexpr bool predictsByJacobian =
+inline constexpr bool propagatesByJacobian =
     std::is_same_v<Method, methods::Linearized> && R::InputCount == 0 && R::ReturnsJacobian;
 
 /** \returns \a prior, an UncertainInput or one marked by withCross(), moved forward by \a dt
@@ -4388,7 +4388,7 @@ transformStep(Method const & method, SpaceType const & space, Prior const & prio
     );
 }
 
-/** \returns \a prior copied into a %Gaussian, as PredictedJoint::filtered holds it */
+/** \returns \a prior copied into a %Gaussian, as PropagatedJoint::filtered holds it */
 template <UncertainInput Prior>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
 gaussianOf(Prior const & prior)
@@ -4408,39 +4408,39 @@ gaussianOf(Prior const & prior)
     }
 }
 
-/** \returns the PredictedJoint of \a prior and \a step, the step's output with \a noise added to its
+/** \returns the PropagatedJoint of \a prior and \a step, the step's output with \a noise added to its
  * covariance, and its cross-covariance
  */
 template <UncertainInput Prior, typename Form, typename Noise>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
 jointOf(
     Prior const & prior,
     OutputWithCross<typename Prior::SpaceType, typename Prior::SpaceType, Form, typename Prior::Scalar> step,
     Noise const & noise
 )
 {
-    using Matrix = typename PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
+    using Matrix = typename PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
     Matrix cross = step.crossCovariance();
-    auto predicted = std::move(step).output();
-    predicted.setCovariance(predicted.covarianceLower() + noise);
-    return {gaussianOf(prior), std::move(predicted), std::move(cross)};
+    auto propagated = std::move(step).output();
+    propagated.setCovariance(propagated.covarianceLower() + noise);
+    return {gaussianOf(prior), std::move(propagated), std::move(cross)};
 }
 
-/** \returns the PredictedJoint of \a prior and \a step, whose output already holds the process noise */
+/** \returns the PropagatedJoint of \a prior and \a step, whose output already holds the process noise */
 template <UncertainInput Prior, typename Form>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
 jointOf(
     Prior const & prior,
     OutputWithCross<typename Prior::SpaceType, typename Prior::SpaceType, Form, typename Prior::Scalar> step
 )
 {
-    using Matrix = typename PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
+    using Matrix = typename PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
     Matrix cross = step.crossCovariance();
     return {gaussianOf(prior), std::move(step).output(), std::move(cross)};
 }
 
 /** \returns the step of the resolved model \a resolved over \a dt at \a x with its Jacobian at
- * \a x over the state's differences, as a WithJacobian, where predictsByJacobian says the function
+ * \a x over the state's differences, as a WithJacobian, where propagatesByJacobian says the function
  * gives it
  */
 template <typename R, typename Derived, typename TimeScalar>
@@ -4451,14 +4451,14 @@ stepWithJacobian(R const & resolved, Eigen::MatrixBase<Derived> const & x, TimeS
 }
 
 /** Moves \a state forward by \a dt through the resolved model \a resolved by the Jacobian \f$ F \f$ of
- * its step at the mean, which the function gives (see predictsByJacobian): \f$ x' = f(x) \f$,
+ * its step at the mean, which the function gives (see propagatesByJacobian): \f$ x' = f(x) \f$,
  * \f$ P' = F P F^T + Q \f$, with the covariance's lower triangle mirrored first (decisions.md
  * [borrowed-intermediates]), and \f$ Q \f$ added by \a addNoise, called with \f$ F P F^T \f$: the
  * model's own over \a dt for a step given at each call, the cached one for a fixed step.
  */
 template <typename Space, typename Scalar, typename R, typename AddNoise>
 void
-predictInPlaceByJacobianWithNoise(
+propagateInPlaceByJacobianWithNoise(
     GaussianParams<Space, Scalar> & state,
     R const & resolved,
     Scalar dt,
@@ -4479,22 +4479,22 @@ predictInPlaceByJacobianWithNoise(
     normalizeValues(space, moments.mean());
 }
 
-/** predictInPlaceByJacobianWithNoise() of \a state over \a dt through \a resolved, with the model's
+/** propagateInPlaceByJacobianWithNoise() of \a state over \a dt through \a resolved, with the model's
  * own process noise over \a dt
  */
 template <typename Space, typename Scalar, typename R>
 void
-predictInPlaceByJacobian(GaussianParams<Space, Scalar> & state, R const & resolved, Scalar dt)
+propagateInPlaceByJacobian(GaussianParams<Space, Scalar> & state, R const & resolved, Scalar dt)
 {
     auto const addNoise = [&](typename GaussianParams<Space, Scalar>::MatrixType & cov) {
         cov += resolved.template noise<Scalar>(dt);
     };
-    predictInPlaceByJacobianWithNoise(state, resolved, dt, addNoise);
+    propagateInPlaceByJacobianWithNoise(state, resolved, dt, addNoise);
 }
 
 /** \returns the LinearizationAbout of the resolved model \a resolved's step over \a dt in \a space
  * by \a method, about \a about in the chart of \a base (decisions.md [linearization-reference]):
- * where predictsByJacobian says the function gives the Jacobian of its step, that Jacobian and the
+ * where propagatesByJacobian says the function gives the Jacobian of its step, that Jacobian and the
  * step at the reference's point, which leave nothing unexplained; otherwise linearizeAbout() of the
  * step, with the call's uncertain inputs after the state.
  */
@@ -4511,7 +4511,7 @@ linearizeStepAbout(
 {
     using Scalar = typename Base::Scalar;
     using Result = LinearizationAbout<Space, Space, Scalar>;
-    if constexpr (predictsByJacobian<Method, R>)
+    if constexpr (propagatesByJacobian<Method, R>)
     {
         typename Moments<Space, Scalar>::VectorType const point = about.mean();
         auto step = stepWithJacobian(resolved, point, dt);
@@ -4553,7 +4553,7 @@ linearizeStepAbout(
 
 /** \returns \a prior moved forward by \a dt through the resolved model \a resolved by \a method
  * linearized about \a about (see linearizedAbout()), with the process noise \a noise added, and the
- * prior's cross-covariance with the prediction (decisions.md [linearization-reference]): from the
+ * prior's cross-covariance with the propagation (decisions.md [linearization-reference]): from the
  * LinearizationAbout \f$ (v, F, \Omega) \f$ of the step in the prior's chart
  * (linearizeStepAbout()), the mean \f$ v \f$, the covariance \f$ F P F^T + N + \Omega \f$, with
  * \f$ Q \f$ in \f$ N \f$, and \f$ C = P F^T \f$, in the Jacobian form.
@@ -4564,7 +4564,7 @@ template <typename Method, UncertainInput Prior, typename R, typename Derived, t
     typename Prior::SpaceType,
     JacobianForm,
     typename Prior::Scalar>
-predictAbout(
+propagateAbout(
     Method const & method,
     Prior const & prior,
     R const & resolved,
@@ -4597,12 +4597,12 @@ predictAbout(
 }
 
 /** \returns \a prior moved forward by \a dt through the resolved model \a resolved by \a method, with
- * the process noise \a noise added: the body of both forms of predict(). With a reference other
- * than NoReference, the step is linearized about it (predictAbout()).
+ * the process noise \a noise added: the body of both forms of propagate(). With a reference other
+ * than NoReference, the step is linearized about it (propagateAbout()).
  */
 template <typename Method, UncertainInput Prior, typename R, typename Derived, typename Reference = NoReference>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
-predictWithNoise(
+propagateWithNoise(
     Method const & method,
     Prior const & prior,
     R const & resolved,
@@ -4613,20 +4613,20 @@ predictWithNoise(
 {
     if constexpr (isLinearizedAbout<Reference>)
     {
-        return predictAbout(method, prior, resolved, dt, noise, reference).output();
+        return propagateAbout(method, prior, resolved, dt, noise, reference).output();
     }
     else
     {
-        auto predicted = transformStep(method, prior.space(), prior, resolved, dt);
-        predicted.setCovariance(predicted.covarianceLower() + noise);
-        return predicted;
+        auto propagated = transformStep(method, prior.space(), prior, resolved, dt);
+        propagated.setCovariance(propagated.covarianceLower() + noise);
+        return propagated;
     }
 }
 
-/** \returns predictWithNoise() as a PredictedJoint: the body of both forms of predictJoint() */
+/** \returns propagateWithNoise() as a PropagatedJoint: the body of both forms of propagateJoint() */
 template <typename Method, UncertainInput Prior, typename R, typename Derived, typename Reference = NoReference>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
-predictJointWithNoise(
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+propagateJointWithNoise(
     Method const & method,
     Prior const & prior,
     R const & resolved,
@@ -4637,7 +4637,7 @@ predictJointWithNoise(
 {
     if constexpr (isLinearizedAbout<Reference>)
     {
-        return jointOf(prior, predictAbout(method, prior, resolved, dt, noise, reference));
+        return jointOf(prior, propagateAbout(method, prior, resolved, dt, noise, reference));
     }
     else
     {
@@ -4646,12 +4646,12 @@ predictJointWithNoise(
 }
 
 /** \returns \a prior moved forward by \a dt through the resolved model \a resolved by \a method with
- * the process noise \a noise added: by the function's Jacobian at the mean where predictsByJacobian
+ * the process noise \a noise added: by the function's Jacobian at the mean where propagatesByJacobian
  * says it gives one and no reference is given, and otherwise through the transform
  */
 template <typename Method, UncertainInput Prior, typename R, typename Derived, typename Reference>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
-predictResolved(
+propagateResolved(
     Method const & method,
     Prior const & prior,
     R const & resolved,
@@ -4661,58 +4661,58 @@ predictResolved(
 )
 {
     using Result = GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>;
-    if constexpr (!isLinearizedAbout<Reference> && predictsByJacobian<Method, R>)
+    if constexpr (!isLinearizedAbout<Reference> && propagatesByJacobian<Method, R>)
     {
-        // The function gives its Jacobian at the mean, so the Linearized prediction needs no
+        // The function gives its Jacobian at the mean, so the Linearized propagation needs no
         // differentiation: x' = f(x), P' = F P F^T + Q.
         auto result = Result{
             prior.space(),
             typename Result::VectorType{prior.mean()},
             typename Result::MatrixType{covarianceLowerOf(prior)}
         };
-        predictInPlaceByJacobianWithNoise(result, resolved, dt, [&](typename Result::MatrixType & cov) {
+        propagateInPlaceByJacobianWithNoise(result, resolved, dt, [&](typename Result::MatrixType & cov) {
             cov += noise;
         });
         return result;
     }
     else
     {
-        return predictWithNoise(method, prior, resolved, dt, noise, reference);
+        return propagateWithNoise(method, prior, resolved, dt, noise, reference);
     }
 }
 
-/** Whether a filter with process model \a Model may predict by \a Method: any method, unless the
+/** Whether a filter with process model \a Model may propagate by \a Method: any method, unless the
  * model is a FixedStepModel, which carries its own.
  */
 template <typename Model, typename Method>
-inline constexpr bool predictsBy = true;
+inline constexpr bool propagatesBy = true;
 
-/** A FixedStepModel predicts by its own method only. */
+/** A FixedStepModel propagates by its own method only. */
 template <typename Space_, typename Model_, typename ModelMethod, typename Scalar_, StepCaches Caches_, typename Method>
-inline constexpr bool predictsBy<FixedStepModel<Space_, Model_, ModelMethod, Scalar_, Caches_>, Method>{
+inline constexpr bool propagatesBy<FixedStepModel<Space_, Model_, ModelMethod, Scalar_, Caches_>, Method>{
     std::is_same_v<ModelMethod, Method>
 };
 
-/** Refuses an Iterated prediction method at compile time, where a filter or a fixed-step model
- * names it rather than at its first prediction: a prediction has no posterior to relinearize at
- * (decisions.md [iterated-update]). Each class that takes a prediction method calls it inside a
+/** Refuses an Iterated propagation method at compile time, where a filter or a fixed-step model
+ * names it rather than at its first propagation: a propagation has no posterior to relinearize at
+ * (decisions.md [iterated-update]). Each class that takes a propagation method calls it inside a
  * static_assert, so that the class's type is enough to refuse it.
  *
  * \returns true, when it compiles
  */
 template <typename Method>
 [[nodiscard]] consteval bool
-checkPredictionMethod()
+checkPropagationMethod()
 {
     static_assert(
         !isIterated<Method>,
-        "Iterated is a measurement update's method: a prediction has no posterior to relinearize at, so give the "
+        "Iterated is a measurement update's method: a propagation has no posterior to relinearize at, so give the "
         "filter or the fixed-step model its inner method"
     );
     return true;
 }
 
-/** The prediction method of a filter with process model \a Model, unless it is given one:
+/** The propagation method of a filter with process model \a Model, unless it is given one:
  * Linearized.
  */
 template <typename Model>
@@ -4731,7 +4731,7 @@ struct DefaultMethodOf<FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>
 }  // namespace internal
 
 /** \ingroup Models
- * The prediction method of a filter with process model \a Model, unless it is given one:
+ * The propagation method of a filter with process model \a Model, unless it is given one:
  * Linearized, a FixedStepModel's own, or, for a SwitchingModel of fixed-step models, which each carry
  * their own, ModelsMethod. The filters default their method parameter to it, so their deduction guides need no form of
  * their own for a fixed-step model, and a filter's type is spelled with it (<tt>KalmanFilter<Gaussian<State>, Model,
@@ -4741,7 +4741,7 @@ template <typename Model>
 using DefaultMethodFor = typename internal::DefaultMethodOf<Model>::type;
 
 /** \ingroup Models
- * What a filter with a fixed-step model takes in place of a prediction method: nothing, since
+ * What a filter with a fixed-step model takes in place of a propagation method: nothing, since
  * the model carries its own.
  */
 struct ModelsMethod
@@ -4765,7 +4765,7 @@ namespace internal
 template <typename Model, typename Method>
     requires(!std::is_same_v<Method, ModelsMethod>)
 [[nodiscard]] Method
-predictionMethod(Model const &, Method method)
+propagationMethod(Model const &, Method method)
 {
     return method;
 }
@@ -4773,7 +4773,7 @@ predictionMethod(Model const &, Method method)
 /** \returns a FixedStepModel's own method */
 template <typename Space_, typename Model_, typename Method_, typename Scalar_, StepCaches Caches_>
 [[nodiscard]] Method_
-predictionMethod(FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model, ModelsMethod)
+propagationMethod(FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model, ModelsMethod)
 {
     return model.method();
 }
@@ -4804,7 +4804,7 @@ struct NoCache
  * with \f$ G_i \f$ the Jacobian in uncertain input \f$ i \f$.
  *
  * \a args are the call's inputs, in any order, each matched to an item of the model's reads() that
- * the state lacks by its tag (decisions.md [prediction-inputs], [model-policies]): an uncertain
+ * the state lacks by its tag (decisions.md [propagation-inputs], [model-policies]): an uncertain
  * input (see UncertainInput) over a tagged space, such as an inertial measurement with its noise,
  * whose uncertainty is carried through the dynamics; or <tt>sure<Tag>(value)</tt> for one known
  * exactly, such as a control. An item the state lacks must be given, and an argument the model does
@@ -4822,11 +4822,11 @@ struct NoCache
  * A linearizedAbout() reference first among \a args linearizes the step about it rather than at
  * the prior (decisions.md [linearization-reference]): the step's Jacobian \f$ F \f$ and value at
  * the reference's point, or its statistical linearization over the reference's distribution, are
- * carried to the prior's chart, and the prediction is \f$ v \f$, the affine model's value at the
+ * carried to the prior's chart, and the propagation is \f$ v \f$, the affine model's value at the
  * prior mean, with covariance \f$ F P F^T + \Omega + Q \f$. A model that gives its Jacobian gives
  * it at the reference.
  *
- * The prediction step of \ref Kalman1960 "Kalman (1960)", with the transform standing in for
+ * The propagation step of \ref Kalman1960 "Kalman (1960)", with the transform standing in for
  * the transition matrix where the dynamics are not affine (\ref Sarkka2013 "Särkkä (2013)",
  * §4.3, §5.2, and §5.5 for the three methods).
  *
@@ -4834,7 +4834,7 @@ struct NoCache
  */
 template <typename Method, UncertainInput Prior, ProcessModel Model, typename... Args>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
-predict(
+propagate(
     Method const & method,
     Prior const & prior,
     Model const & model,
@@ -4844,7 +4844,7 @@ predict(
 {
     if constexpr (!requires { prior.covarianceLower(); })
     {
-        return predict(method, internal::withCovariance(prior), model, time, args...);
+        return propagate(method, internal::withCovariance(prior), model, time, args...);
     }
     else
     {
@@ -4856,7 +4856,7 @@ predict(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::predictResolved(
+                return internal::propagateResolved(
                     method,
                     prior,
                     resolved,
@@ -4871,20 +4871,20 @@ predict(
 }
 
 /** \ingroup Models
- * \returns predict(method, prior, model, dt, args...) as a PredictedJoint: \a prior, the
- * prediction, and their cross-covariance \f$ C_k \f$, which transform() gives with \a prior marked
+ * \returns propagate(method, prior, model, dt, args...) as a PropagatedJoint: \a prior, the
+ * propagation, and their cross-covariance \f$ C_k \f$, which transform() gives with \a prior marked
  * by withCross(), for every method. The process noise and any uncertain inputs are independent of
- * \a prior, so they add to the prediction's covariance and not to \f$ C_k \f$.
+ * \a prior, so they add to the propagation's covariance and not to \f$ C_k \f$.
  *
  * The forward half of the %Gaussian smoother of \ref Sarkka2013 "Särkkä (2013)", chapter 10, which
  * writes the Rauch-Tung-Striebel gain in terms of this cross-covariance so that it needs no
  * Jacobian (see smoothStep()).
  *
- * \sa PredictedJoint, \ref Models
+ * \sa PropagatedJoint, \ref Models
  */
 template <typename Method, UncertainInput Prior, ProcessModel Model, typename... Args>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
-predictJoint(
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+propagateJoint(
     Method const & method,
     Prior const & prior,
     Model const & model,
@@ -4894,7 +4894,7 @@ predictJoint(
 {
     if constexpr (!requires { prior.covarianceLower(); })
     {
-        return predictJoint(method, internal::withCovariance(prior), model, time, args...);
+        return propagateJoint(method, internal::withCovariance(prior), model, time, args...);
     }
     else
     {
@@ -4906,7 +4906,7 @@ predictJoint(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::predictJointWithNoise(
+                return internal::propagateJointWithNoise(
                     method,
                     prior,
                     resolved,
@@ -4930,7 +4930,7 @@ predictJoint(
  * the space they are given, as the model and its step.
  *
  * \tparam Model_   the process model
- * \tparam Method_  the prediction method
+ * \tparam Method_  the propagation method
  * \tparam Time_    the time step's type, any TimeStep (see \ref Time)
  *
  * \sa fixedStep(), FixedStepModel, \ref Models
@@ -4941,10 +4941,10 @@ class UnboundFixedStep
 public:
 
     using ModelType = Model_;    ///< the process model taken over the step
-    using MethodType = Method_;  ///< the prediction method
+    using MethodType = Method_;  ///< the propagation method
     using TimeType = Time_;      ///< the time step's type
 
-    /** \a model taken over the step \a dt, predicting by \a method */
+    /** \a model taken over the step \a dt, propagating by \a method */
     UnboundFixedStep(Model_ model, Time_ dt, Method_ method)
         : m_model{std::move(model)}
         , m_method{std::move(method)}
@@ -4958,7 +4958,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -4993,7 +4993,7 @@ public:
 private:
 
     Model_ m_model;                                   ///< the process model taken over the step
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
     Time_ m_timeStep;                                 ///< \f$ \Delta t \f$, as it was given
 };
 
@@ -5027,9 +5027,9 @@ boundSpace()
  * of the call, as the built-in models are. Otherwise, and under the other methods, which depend on
  * the state, the model caches only \f$ Q \f$.
  *
- * Its predictions take no time step: predict(prior, model, args...), and a filter that owns one
- * has <tt>predict(args...)</tt> in place of <tt>predict(dt, args...)</tt>. The model carries
- * the prediction method, so a filter that owns one takes its method from it. The model doesn't
+ * Its propagations take no time step: propagate(prior, model, args...), and a filter that owns one
+ * has <tt>propagate(args...)</tt> in place of <tt>propagate(dt, args...)</tt>. The model carries
+ * the propagation method, so a filter that owns one takes its method from it. The model doesn't
  * change after construction; to change its step or its parameters, assign a new one.
  *
  * A filter given fixedStep(model, dt) makes the one over its state's space, so the space is named
@@ -5037,7 +5037,7 @@ boundSpace()
  *
  * \code
  * auto filter = KalmanFilter{fixedStep(ConstantVelocity<Position, Velocity>{0.1}, 0.01), initial};
- * filter.predict();
+ * filter.propagate();
  * \endcode
  *
  * Built directly, <tt>FixedStepModel{model, space, dt}</tt>, it gives its cached matrices to read.
@@ -5045,14 +5045,14 @@ boundSpace()
  * The factor of \f$ Q \f$ and the inverse of \f$ F \f$ are computed only where \a Caches_ names them,
  * none by default (StepCaches). A filter keeps the model with the ones its form reads, converted
  * from the one it is given, so a filter in covariance form holds neither and links neither
- * factorization. A prediction that reads one from a model without it fails to compile.
+ * factorization. A propagation that reads one from a model without it fails to compile.
  *
- * With \f$ F \f$ and \f$ Q \f$ fixed, an affine model's prediction is the time-invariant case of
+ * With \f$ F \f$ and \f$ Q \f$ fixed, an affine model's propagation is the time-invariant case of
  * \ref Kalman1960 "Kalman (1960)": \f$ \mu' = F \mu \f$ and \f$ P' = F P F^T + Q \f$.
  *
  * \tparam Space_   the state space (see \ref Spaces)
  * \tparam Model_   the process model, which writes every block of the space
- * \tparam Method_  the prediction method, Linearized by default
+ * \tparam Method_  the propagation method, Linearized by default
  * \tparam Scalar_  scalar type of the cached matrices, \c double by default
  * \tparam Caches_  the matrices computed once beside \f$ Q \f$ and \f$ F \f$, none by default
  *
@@ -5062,14 +5062,14 @@ template <Space Space_, typename Model_, typename Method_, RealScalar Scalar_, S
 class FixedStepModel
 {
     static_assert(ProcessModel<Model_>, "a fixed-step model is a process model taken over one step");
-    static_assert(internal::checkPredictionMethod<Method_>());
+    static_assert(internal::checkPropagationMethod<Method_>());
 
 public:
 
     using Scalar = Scalar_;                                            ///< the scalar type
     using SpaceType = Space_;                                          ///< the state space
     using ModelType = Model_;                                          ///< the process model taken over the step
-    using MethodType = Method_;                                        ///< the prediction method
+    using MethodType = Method_;                                        ///< the propagation method
     using MatrixType = typename Moments<Space_, Scalar_>::MatrixType;  ///< \f$ F \f$ and \f$ Q \f$, over differences
 
     /// whether the model reads blocks of the state alone, so a step needs no input of the call
@@ -5094,7 +5094,7 @@ public:
     static constexpr bool HoldsTransitionInverse =
         CachesTransition && internal::holds(Caches_, StepCaches::TransitionInverse);
 
-    /** \a model taken over the step \a dt in \a space, predicting by \a method. The step is any
+    /** \a model taken over the step \a dt in \a space, propagating by \a method. The step is any
      * TimeStep, converted once to \a Scalar_ (see \ref Time).
      */
     FixedStepModel(Model_ model, Space_ const & space, TimeStep<Scalar_> auto const & dt, Method_ method = {})
@@ -5152,7 +5152,7 @@ public:
         return m_model;
     }
 
-    /** \returns the prediction method */
+    /** \returns the propagation method */
     [[nodiscard]] Method_ const &
     method() const
     {
@@ -5183,7 +5183,7 @@ public:
 
     /** \returns a factor \f$ G \f$ of the noise, \f$ G G^T = Q \f$, computed once (see
      * internal::defaultRoot()): what the square-root forms and the particle filter add the noise
-     * through, so a fixed step factorizes it once rather than on every prediction. Held where the
+     * through, so a fixed step factorizes it once rather than on every propagation. Held where the
      * caches name it (StepCaches::NoiseRoot).
      */
     [[nodiscard]] MatrixType const &
@@ -5194,7 +5194,7 @@ public:
     }
 
     /** \returns the inverse of the transition, computed once, or nothing if the transition is
-     * singular: what the square-root information form predicts through. Held where the model caches
+     * singular: what the square-root information form propagates through. Held where the model caches
      * the transition and the caches name it (StepCaches::TransitionInverse).
      */
     [[nodiscard]] std::optional<MatrixType> const &
@@ -5333,7 +5333,7 @@ private:
     }
 
     Model_ m_model;                                   ///< the process model taken over the step
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the prediction method
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
     Scalar_ m_timeStep;                               ///< \f$ \Delta t \f$, as a scalar
     MatrixType m_noise;                               ///< \f$ Q \f$
 
@@ -5362,7 +5362,7 @@ FixedStepModel(Model, Space, Time, Method) -> FixedStepModel<Space, Model, Metho
 /// \endcond
 
 /** \ingroup Models
- * \returns \a model taken over the step \a dt, predicting by \a method: the UnboundFixedStep
+ * \returns \a model taken over the step \a dt, propagating by \a method: the UnboundFixedStep
  * that a filter binds to its state's space, <tt>KalmanFilter{fixedStep(model, dt), initial}</tt>,
  * as the FixedStepModel over that space and the state's scalar.
  */
@@ -5377,17 +5377,17 @@ fixedStep(Model model, Time dt, Method method = {})
 namespace internal
 {
 
-/** The caches of a FixedStepModel that the fixed-step predictions of the state \a Params read
+/** The caches of a FixedStepModel that the fixed-step propagations of the state \a Params read
  * (decisions.md [fixed-step-models]): none, as the covariance and information forms read none.
- * FormSteps.h names the square-root forms', beside the predictions that read them, and a filter
+ * FormSteps.h names the square-root forms', beside the propagations that read them, and a filter
  * whose own steps read one, as the particle filter's do, names it itself.
  */
 template <typename Params>
 inline constexpr StepCaches stepCachesRead = StepCaches::None;
 
 /** \returns the caches of a FixedStepModel that a filter over the state \a Params reads: those its
- * components' predictions read (stepCachesRead), for a hybrid or a mixture, whose components are
- * each predicted, and otherwise those of \a Params itself
+ * components' propagations read (stepCachesRead), for a hybrid or a mixture, whose components are
+ * each propagated, and otherwise those of \a Params itself
  */
 template <typename Params>
 [[nodiscard]] consteval StepCaches
@@ -5454,9 +5454,9 @@ namespace internal
 {
 
 /** \returns \a prior moved forward by \a model's cached transition \f$ F \f$, with its noise
- * \f$ Q \f$ added, and the cross-covariance \f$ P F^T \f$: the body of predictJoint() for a
- * FixedStepModel that caches its transition, given no inputs. predict(), which keeps no
- * cross-covariance, is predictInPlaceByTransition().
+ * \f$ Q \f$ added, and the cross-covariance \f$ P F^T \f$: the body of propagateJoint() for a
+ * FixedStepModel that caches its transition, given no inputs. propagate(), which keeps no
+ * cross-covariance, is propagateInPlaceByTransition().
  */
 template <
     UncertainInput Prior,
@@ -5467,7 +5467,7 @@ template <
     StepCaches Caches_>
     requires FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>::CachesTransition
 [[nodiscard]] OutputWithCross<Space_, Space_, JacobianForm, Scalar_>
-predictByTransition(Prior const & prior, FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model)
+propagateByTransition(Prior const & prior, FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model)
 {
     using MatrixType = typename FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>::MatrixType;
     auto const & space = prior.space();
@@ -5492,16 +5492,16 @@ predictByTransition(Prior const & prior, FixedStepModel<Space_, Model_, Method_,
 }
 
 /** Moves \a state forward by \a model's cached transition \f$ F \f$ where it is: the propagated
- * mean, and \f$ P' = F P F^T + Q \f$ formed as predictInPlaceByJacobianWithNoise() forms it, with
+ * mean, and \f$ P' = F P F^T + Q \f$ formed as propagateInPlaceByJacobianWithNoise() forms it, with
  * the covariance's lower triangle mirrored first (decisions.md [borrowed-intermediates]). It keeps
  * no cross-covariance and copies neither the transition nor the noise, so it differs from
- * predictByTransition()'s output by rounding. The body of predict() for a FixedStepModel that
+ * propagateByTransition()'s output by rounding. The body of propagate() for a FixedStepModel that
  * caches its transition, given no inputs.
  */
 template <typename Space_, typename Model_, typename Method_, typename Scalar_, StepCaches Caches_>
     requires FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>::CachesTransition
 void
-predictInPlaceByTransition(
+propagateInPlaceByTransition(
     GaussianParams<Space_, Scalar_> & state,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model
 )
@@ -5525,12 +5525,12 @@ predictInPlaceByTransition(
 
 /** \ingroup Models
  * \returns \a prior moved forward by \a model's step, by its method, with its process noise
- * added, as predict(method, prior, model, dt, args...) would.
+ * added, as propagate(method, prior, model, dt, args...) would.
  *
  * Under a cached transition (FixedStepModel::CachesTransition) and with no arguments, the mean is
  * the propagated mean and the covariance \f$ F P F^T + Q \f$, with no transform, returned
- * symmetric (internal::predictInPlaceByTransition(), then its lower triangle mirrored). Otherwise it goes
- * as predict() goes, with the cached \f$ Q \f$: by the function's Jacobian at the mean where it
+ * symmetric (internal::propagateInPlaceByTransition(), then its lower triangle mirrored). Otherwise it goes
+ * as propagate() goes, with the cached \f$ Q \f$: by the function's Jacobian at the mean where it
  * returns one and no input is uncertain, and through the transform where an uncertain input needs
  * its own Jacobian.
  *
@@ -5545,7 +5545,7 @@ template <
     StepCaches Caches_,
     typename... Args>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
-predict(
+propagate(
     Prior const & prior,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
@@ -5559,9 +5559,9 @@ predict(
     if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
     {
         auto result = internal::gaussianOf(prior);
-        internal::predictInPlaceByTransition(result, model);
+        internal::propagateInPlaceByTransition(result, model);
         // What is returned is symmetric: the upper triangle is the lower's, which a filter that
-        // predicts in place leaves for its next step to mirror.
+        // propagates in place leaves for its next step to mirror.
         auto & cov = internal::GaussianAccess::moments(result).covarianceLower();
         cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
         return result;
@@ -5572,7 +5572,7 @@ predict(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model.model()), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::predictResolved(
+                return internal::propagateResolved(
                     model.method(),
                     prior,
                     resolved,
@@ -5587,11 +5587,11 @@ predict(
 }
 
 /** \ingroup Models
- * \returns predict(prior, model, args...) as a PredictedJoint, as
- * predictJoint(method, prior, model, dt, args...) gives one. Under a cached transition and with
- * no arguments, \f$ C_k = P F^T \f$, which the prediction computes on the way to \f$ F P F^T \f$.
+ * \returns propagate(prior, model, args...) as a PropagatedJoint, as
+ * propagateJoint(method, prior, model, dt, args...) gives one. Under a cached transition and with
+ * no arguments, \f$ C_k = P F^T \f$, which the propagation computes on the way to \f$ F P F^T \f$.
  *
- * \sa FixedStepModel, PredictedJoint, \ref Models
+ * \sa FixedStepModel, PropagatedJoint, \ref Models
  */
 template <
     UncertainInput Prior,
@@ -5601,8 +5601,8 @@ template <
     typename Scalar_,
     StepCaches Caches_,
     typename... Args>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
-predictJoint(
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+propagateJoint(
     Prior const & prior,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
@@ -5615,7 +5615,7 @@ predictJoint(
     internal::assertPartitions(model, space);
     if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
     {
-        return internal::jointOf(prior, internal::predictByTransition(prior, model));
+        return internal::jointOf(prior, internal::propagateByTransition(prior, model));
     }
     else
     {
@@ -5623,7 +5623,7 @@ predictJoint(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model.model()), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::predictJointWithNoise(
+                return internal::propagateJointWithNoise(
                     model.method(),
                     prior,
                     resolved,
@@ -5656,43 +5656,43 @@ boundToPrior(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const
 }  // namespace internal
 
 /** \ingroup Models
- * \returns predict(prior, model, args...) over the FixedStepModel that \a step, fixedStep()'s
+ * \returns propagate(prior, model, args...) over the FixedStepModel that \a step, fixedStep()'s
  * result, makes over \a prior's space and scalar, as a filter given it binds it:
- * <tt>predict(prior, fixedStep(model, dt))</tt>. The model is made on every call, so its
- * \f$ Q \f$ is computed each time; to predict over the step again and again, keep a FixedStepModel
+ * <tt>propagate(prior, fixedStep(model, dt))</tt>. The model is made on every call, so its
+ * \f$ Q \f$ is computed each time; to propagate over the step again and again, keep a FixedStepModel
  * or give the step to a filter.
  *
  * \sa fixedStep(), FixedStepModel, \ref Models
  */
 template <UncertainInput Prior, typename Model_, typename Method_, typename Time_, typename... Args>
 [[nodiscard]] GaussianParams<typename Prior::SpaceType, typename Prior::Scalar>
-predict(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const & step, Args const &... args)
+propagate(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const & step, Args const &... args)
 {
-    return Emrys::predict(prior, internal::boundToPrior(prior, step), args...);
+    return Emrys::propagate(prior, internal::boundToPrior(prior, step), args...);
 }
 
 /** \ingroup Models
- * \returns predictJoint(prior, model, args...) over the FixedStepModel that \a step, fixedStep()'s
- * result, makes over \a prior's space and scalar, as predict(prior, step, args...) binds it.
+ * \returns propagateJoint(prior, model, args...) over the FixedStepModel that \a step, fixedStep()'s
+ * result, makes over \a prior's space and scalar, as propagate(prior, step, args...) binds it.
  *
- * \sa fixedStep(), FixedStepModel, PredictedJoint, \ref Models
+ * \sa fixedStep(), FixedStepModel, PropagatedJoint, \ref Models
  */
 template <UncertainInput Prior, typename Model_, typename Method_, typename Time_, typename... Args>
-[[nodiscard]] PredictedJoint<typename Prior::SpaceType, typename Prior::Scalar>
-predictJoint(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const & step, Args const &... args)
+[[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
+propagateJoint(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const & step, Args const &... args)
 {
-    return Emrys::predictJoint(prior, internal::boundToPrior(prior, step), args...);
+    return Emrys::propagateJoint(prior, internal::boundToPrior(prior, step), args...);
 }
 
 namespace internal
 {
 
-/** predict() of \a state into itself: where it is when the model's function gives the Jacobian of
- * its step (see predictInPlaceByJacobian()), and otherwise by assignment.
+/** propagate() of \a state into itself: where it is when the model's function gives the Jacobian of
+ * its step (see propagateInPlaceByJacobian()), and otherwise by assignment.
  */
 template <typename Method, typename Space, typename Scalar, ProcessModel Model, typename... Args>
 void
-predictInPlace(
+propagateInPlace(
     Method const & method,
     GaussianParams<Space, Scalar> & state,
     Model const & model,
@@ -5705,23 +5705,24 @@ predictInPlace(
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
             using R = std::remove_cvref_t<decltype(resolved)>;
-            if constexpr (!isLinearizedAbout<std::remove_cvref_t<decltype(reference)>> && predictsByJacobian<Method, R>)
+            if constexpr (!isLinearizedAbout<std::remove_cvref_t<decltype(reference)>>
+                          && propagatesByJacobian<Method, R>)
             {
                 assertPartitions(model, state.space());
-                predictInPlaceByJacobian(state, resolved, dt);
+                propagateInPlaceByJacobian(state, resolved, dt);
             }
             else
             {
-                state = Emrys::predict(method, state, model, dt, args...);
+                state = Emrys::propagate(method, state, model, dt, args...);
             }
         },
         args...
     );
 }
 
-/** predict() of \a state into itself over \a model's fixed step: where it is when the transition is
- * cached (predictInPlaceByTransition()) or the model's function gives the Jacobian of its step, and
- * otherwise through the copy predict() returns
+/** propagate() of \a state into itself over \a model's fixed step: where it is when the transition is
+ * cached (propagateInPlaceByTransition()) or the model's function gives the Jacobian of its step, and
+ * otherwise through the copy propagate() returns
  */
 template <
     typename Space,
@@ -5733,7 +5734,7 @@ template <
     StepCaches Caches_,
     typename... Args>
 void
-predictInPlace(
+propagateInPlace(
     GaussianParams<Space, Scalar> & state,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Args const &... args
@@ -5745,7 +5746,7 @@ predictInPlace(
     if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
     {
         assertPartitions(model, state.space());
-        predictInPlaceByTransition(state, model);
+        propagateInPlaceByTransition(state, model);
     }
     else
     {
@@ -5755,16 +5756,16 @@ predictInPlace(
                 auto const resolved = resolveProcess(call, state.space());
                 using R = std::remove_cvref_t<decltype(resolved)>;
                 if constexpr (!isLinearizedAbout<std::remove_cvref_t<decltype(reference)>>
-                              && predictsByJacobian<Method_, R>)
+                              && propagatesByJacobian<Method_, R>)
                 {
                     assertPartitions(model, state.space());
-                    predictInPlaceByJacobianWithNoise(state, resolved, model.timeStep(), [&](auto & cov) {
+                    propagateInPlaceByJacobianWithNoise(state, resolved, model.timeStep(), [&](auto & cov) {
                         cov += model.noise();
                     });
                 }
                 else
                 {
-                    state = Emrys::predict(state, model, args...);
+                    state = Emrys::propagate(state, model, args...);
                 }
             },
             args...

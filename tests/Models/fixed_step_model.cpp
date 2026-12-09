@@ -1,7 +1,7 @@
 // FixedStepModel (step 13d; [fixed-step-models], amending [continuous-time-noise]; [returned-jacobians]): the cached
-// noise and transition are the closed form over the step, predict(prior, model) matches predict(method, prior, model,
-// dt) under every method, over many steps and with inputs, a model caches no transition where the method or the model
-// says not to, and a cached transition handles a periodic block across its seam. Headers under test:
+// noise and transition are the closed form over the step, propagate(prior, model) matches propagate(method, prior,
+// model, dt) under every method, over many steps and with inputs, a model caches no transition where the method or the
+// model says not to, and a cached transition handles a periodic block across its seam. Headers under test:
 // Models/ProcessModel.h.
 
 #include <EmrysFilter/Models/ProcessModel.h>
@@ -194,18 +194,18 @@ static_assert(std::is_same_v<Emrys::DefaultMethodFor<FixedUnscented>, methods::U
 static_assert(std::is_same_v<Emrys::MethodFor<Continuous, methods::Unscented<>>, methods::Unscented<>>);
 static_assert(std::is_same_v<Emrys::MethodFor<FixedUnscented, methods::Unscented<0.5>>, Emrys::ModelsMethod>);
 
-// Over twenty steps, predicting by the fixed-step model matches predicting by the method over the
-// step. Linearized takes its cached transition, as the continuous prediction takes the model's
+// Over twenty steps, propagating by the fixed-step model matches propagating by the method over the
+// step. Linearized takes its cached transition, as the continuous propagation takes the model's
 // transition(), so the two agree to rounding; the other methods take the same path with the same noise.
-TYPED_TEST(FixedStepMethodTest, PredictionMatchesTheContinuousModel)
+TYPED_TEST(FixedStepMethodTest, PropagationMatchesTheContinuousModel)
 {
     auto const model = FixedStepModel{makeModel(), State{}, timeStep, TypeParam{}};
     GaussianParams<State> fixed = makeState();
     GaussianParams<State> continuous = makeState();
     for (int k = 0; k < 20; ++k)
     {
-        fixed = Emrys::predict(fixed, model);
-        continuous = Emrys::predict(TypeParam{}, continuous, makeModel(), timeStep);
+        fixed = Emrys::propagate(fixed, model);
+        continuous = Emrys::propagate(TypeParam{}, continuous, makeModel(), timeStep);
     }
     double const scale = continuous.covarianceLower().norm();
     EXPECT_LT((fixed.mean() - continuous.mean()).norm(), 1e-12 * continuous.mean().norm());
@@ -213,10 +213,10 @@ TYPED_TEST(FixedStepMethodTest, PredictionMatchesTheContinuousModel)
     EXPECT_EQ(fixed.covarianceLower(), fixed.covarianceLower().transpose());
 }
 
-// With an uncertain input (an accelerometer reading) and a known one (gravity), the prediction goes
+// With an uncertain input (an accelerometer reading) and a known one (gravity), the propagation goes
 // through the transform under every method, with the cached noise, and matches the continuous one
 // exactly, since the arithmetic is the same.
-TYPED_TEST(FixedStepMethodTest, PredictionTakesUncertainAndKnownInputs)
+TYPED_TEST(FixedStepMethodTest, PropagationTakesUncertainAndKnownInputs)
 {
     using Inertial = Composite<Position, Velocity, Bias>;
     using Vector5 = Eigen::Matrix<double, 5, 1>;
@@ -235,33 +235,33 @@ TYPED_TEST(FixedStepMethodTest, PredictionTakesUncertainAndKnownInputs)
     );
     auto const model = FixedStepModel{continuous, Inertial{}, timeStep, TypeParam{}};
 
-    auto const fixed = Emrys::predict(x, model, accelerometer, gravity);
-    auto const expected = Emrys::predict(TypeParam{}, x, continuous, timeStep, accelerometer, gravity);
+    auto const fixed = Emrys::propagate(x, model, accelerometer, gravity);
+    auto const expected = Emrys::propagate(TypeParam{}, x, continuous, timeStep, accelerometer, gravity);
     EXPECT_EQ(fixed.mean(), expected.mean());
     EXPECT_EQ(fixed.covarianceLower(), expected.covarianceLower());
 
     auto const step = Emrys::fixedStep(continuous, timeStep, TypeParam{});
-    auto const unbound = Emrys::predict(x, step, accelerometer, gravity);
+    auto const unbound = Emrys::propagate(x, step, accelerometer, gravity);
     EXPECT_EQ(unbound.mean(), fixed.mean());
     EXPECT_EQ(unbound.covarianceLower(), fixed.covarianceLower());
 }
 
-// predict() and predictJoint() given fixedStep()'s result bind it to the prior's space and scalar,
-// as a filter does, and predict as the FixedStepModel over them built by hand, bitwise; a float
+// propagate() and propagateJoint() given fixedStep()'s result bind it to the prior's space and scalar,
+// as a filter does, and propagate as the FixedStepModel over them built by hand, bitwise; a float
 // prior binds a step given as a double in float.
 TEST(FixedStepModel, AnUnboundStepBindsToThePrior)
 {
     auto const prior = makeState();
     auto const step = Emrys::fixedStep(makeModel(), timeStep);
     auto const byHand = FixedStepModel{makeModel(), State{}, timeStep};
-    auto const predicted = Emrys::predict(prior, step);
-    auto const expected = Emrys::predict(prior, byHand);
-    EXPECT_EQ(predicted.mean(), expected.mean());
-    EXPECT_EQ(predicted.covarianceLower(), expected.covarianceLower());
+    auto const propagated = Emrys::propagate(prior, step);
+    auto const expected = Emrys::propagate(prior, byHand);
+    EXPECT_EQ(propagated.mean(), expected.mean());
+    EXPECT_EQ(propagated.covarianceLower(), expected.covarianceLower());
 
-    auto const joint = Emrys::predictJoint(prior, step);
-    auto const expectedJoint = Emrys::predictJoint(prior, byHand);
-    EXPECT_EQ(joint.predicted.mean(), expectedJoint.predicted.mean());
+    auto const joint = Emrys::propagateJoint(prior, step);
+    auto const expectedJoint = Emrys::propagateJoint(prior, byHand);
+    EXPECT_EQ(joint.propagated.mean(), expectedJoint.propagated.mean());
     EXPECT_EQ(joint.cross, expectedJoint.cross);
 
     auto const single = blockwise(
@@ -269,14 +269,14 @@ TEST(FixedStepModel, AnUnboundStepBindsToThePrior)
         Emrys::Constant<Bias>{}
     );
     auto const priorf = GaussianParams<State, float>{State{}, prior.mean().cast<float>(), makeCov().cast<float>()};
-    auto const predictedf = Emrys::predict(priorf, Emrys::fixedStep(single, timeStep));
-    static_assert(std::is_same_v<decltype(predictedf), GaussianParams<State, float> const>);
-    auto const expectedf = Emrys::predict(
+    auto const propagatedf = Emrys::propagate(priorf, Emrys::fixedStep(single, timeStep));
+    static_assert(std::is_same_v<decltype(propagatedf), GaussianParams<State, float> const>);
+    auto const expectedf = Emrys::propagate(
         priorf,
         FixedStepModel<State, decltype(single), methods::Linearized, float>{single, State{}, timeStep}
     );
-    EXPECT_EQ(predictedf.mean(), expectedf.mean());
-    EXPECT_EQ(predictedf.covarianceLower(), expectedf.covarianceLower());
+    EXPECT_EQ(propagatedf.mean(), expectedf.mean());
+    EXPECT_EQ(propagatedf.covarianceLower(), expectedf.covarianceLower());
 }
 
 // A constant-rate heading on a periodic block: the cached transition, from the model's transition(), carries
@@ -296,8 +296,8 @@ TEST(FixedStepModel, ACachedTransitionWrapsAPeriodicBlock)
     auto const x =
         GaussianParams<Turning>{Turning{}, Eigen::Vector2d{3.0, 0.6}, Eigen::Matrix2d{{0.01, 0.002}, {0.002, 0.04}}};
 
-    auto const fixed = Emrys::predict(x, model);
-    auto const expected = Emrys::predict(methods::linearized(), x, continuous, timeStep);
+    auto const fixed = Emrys::propagate(x, model);
+    auto const expected = Emrys::propagate(methods::linearized(), x, continuous, timeStep);
     EXPECT_NEAR(fixed.mean()(0), 3.3 - 2 * std::numbers::pi, 1e-14);
     EXPECT_LT((fixed.mean() - expected.mean()).norm(), 1e-14);
     EXPECT_LT((fixed.covarianceLower() - expected.covarianceLower()).norm(), 1e-14);
@@ -312,9 +312,9 @@ struct BiasOffset : Linear<1>
 
 }  // namespace
 
-// An Ornstein-Uhlenbeck block about a mean predicts over a fixed step as over the same step given
-// to predict(), under every method, with the mean a block of the state and with it a sure input.
-TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPredictsAsTheContinuousModel)
+// An Ornstein-Uhlenbeck block about a mean propagates over a fixed step as over the same step given
+// to propagate(), under every method, with the mean a block of the state and with it a sure input.
+TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPropagatesAsTheContinuousModel)
 {
     using Biased = Composite<Bias, BiasOffset>;
     auto const reverting =
@@ -323,15 +323,15 @@ TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPredictsAsTheContinuo
         GaussianParams<Biased>{Biased{}, Eigen::Vector2d{0.3, -0.5}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
     auto const continuous = blockwise(reverting, Emrys::Constant<BiasOffset>{});
     auto const model = FixedStepModel{continuous, Biased{}, timeStep, TypeParam{}};
-    auto expected = Emrys::predict(TypeParam{}, x, continuous, timeStep);
+    auto expected = Emrys::propagate(TypeParam{}, x, continuous, timeStep);
     for (int k = 0; k < 3; ++k)
     {
-        expected = Emrys::predict(TypeParam{}, expected, continuous, timeStep);
+        expected = Emrys::propagate(TypeParam{}, expected, continuous, timeStep);
     }
-    auto fixed = Emrys::predict(x, model);
+    auto fixed = Emrys::propagate(x, model);
     for (int k = 0; k < 3; ++k)
     {
-        fixed = Emrys::predict(fixed, model);
+        fixed = Emrys::propagate(fixed, model);
     }
     EXPECT_LT((fixed.mean() - expected.mean()).norm(), 1e-12);
     EXPECT_LT((fixed.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
@@ -341,8 +341,8 @@ TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPredictsAsTheContinuo
         GaussianParams<Alone>{Alone{}, Eigen::Matrix<double, 1, 1>{0.3}, Eigen::Matrix<double, 1, 1>{0.2}};
     auto const offset = Emrys::sure<BiasOffset>(Eigen::Matrix<double, 1, 1>{-0.5});
     auto const step = FixedStepModel{reverting, Alone{}, timeStep, TypeParam{}};
-    auto const fixedInput = Emrys::predict(lone, step, offset);
-    auto const expectedInput = Emrys::predict(TypeParam{}, lone, reverting, timeStep, offset);
+    auto const fixedInput = Emrys::propagate(lone, step, offset);
+    auto const expectedInput = Emrys::propagate(TypeParam{}, lone, reverting, timeStep, offset);
     double const phi = std::exp(-timeStep / tau);
     EXPECT_LT(std::abs(fixedInput.mean()(0) - (phi * 0.3 - (1 - phi) * 0.5)), 1e-12);
     EXPECT_LT((fixedInput.mean() - expectedInput.mean()).norm(), 1e-12);
@@ -350,7 +350,7 @@ TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPredictsAsTheContinuo
 }
 
 // A process model whose function writes its Jacobians by block, writesJacobians() ([returned-jacobians]),
-// predicts under Linearized as the closed form F P F', and a step that reads its value alone,
+// propagates under Linearized as the closed form F P F', and a step that reads its value alone,
 // propagate(), asks it for no Jacobian. It lives here, not in models.cpp, where MSVC 19.50 crashes
 // (C1001) on such a model.
 TEST(FixedStepModel, AFunctionWritesTheJacobiansAskedFor)
@@ -394,10 +394,10 @@ TEST(FixedStepModel, AFunctionWritesTheJacobiansAskedFor)
     Eigen::Matrix4d f = Eigen::Matrix4d::Identity();
     f.topRightCorner<2, 2>() = timeStep * Eigen::Matrix2d::Identity();
 
-    auto const predicted = Emrys::predict(methods::linearized(), x, model, timeStep);
+    auto const propagated = Emrys::propagate(methods::linearized(), x, model, timeStep);
     Eigen::Matrix4d const p = x.covarianceLower().selfadjointView<Eigen::Lower>();
-    Eigen::Matrix4d const cov = predicted.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((predicted.mean() - f * x.mean()).norm(), 1e-12);
+    Eigen::Matrix4d const cov = propagated.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((propagated.mean() - f * x.mean()).norm(), 1e-12);
     EXPECT_LT((cov - f * p * f.transpose()).norm(), 1e-12);
     EXPECT_EQ(asked, calls);
     EXPECT_GE(calls, 1);

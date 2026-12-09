@@ -52,7 +52,7 @@ The Cortex-M programs are a project of their own, [benchmarks/cortex_m/](../benc
 
 ## Ranging EKF
 
-A receiver moving at nearly constant velocity measures its range to fixed anchors. The state is position and velocity, 4 numbers in 2D and 6 in 3D, and each step is one prediction and one update by every range.
+A receiver moving at nearly constant velocity measures its range to fixed anchors. The state is position and velocity, 4 numbers in 2D and 6 in 3D, and each step is one propagation and one update by every range.
 
 | Instructions per step | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
 |---|---|---|---|---|---|---|
@@ -98,7 +98,7 @@ At 3D with 6 anchors a step on Linux takes about as long in `float` as in `doubl
 
 ## Attitude EKF
 
-A unit quaternion attitude and a gyroscope bias, predicted by a 100 Hz gyroscope and updated by gravity and a magnetic field. The hand code is the multiplicative EKF of Markley (2003) with a 6×6 error covariance and a covariance reset.
+A unit quaternion attitude and a gyroscope bias, propagated by a 100 Hz gyroscope and updated by gravity and a magnetic field. The hand code is the multiplicative EKF of Markley (2003) with a 6×6 error covariance and a covariance reset.
 
 | Instructions per step | Hand code | Hand code with Eigen's LLT | EmrysFilter | Ratio | Ratio, against Eigen's LLT |
 |---|---|---|---|---|---|
@@ -164,7 +164,7 @@ The library's EKF takes 1.86 to 1.90 times the hand-written Eigen EKF's code and
 
 ## Cycles per step on Cortex-M
 
-The ranging EKF at 2D with 4 anchors and at 3D with 6, in `float` with the analytic Jacobian, each implementation stepped over the same 200 simulated steps on a NUCLEO-F446RE (Cortex-M4F at 180 MHz, 5 flash wait states, the flash's ART cache and prefetch on) and a NUCLEO-F767ZI (Cortex-M7 at 216 MHz, 7 flash wait states, the core's L1 caches on, data and stack in DTCM). A step is a prediction and an update, timed by the core's cycle counter. Each implementation is a program of its own, so that the code GCC makes of one, and where it puts it, does not depend on the others. Each cell is the median cycles of a step, and in parentheses its ratio to the hand code's median. The least step of a run is within 1% of its median, and the most within 4% on the M4F and up to 1.6 times the median on the M7, in Release. Every estimate ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `cycles` target).
+The ranging EKF at 2D with 4 anchors and at 3D with 6, in `float` with the analytic Jacobian, each implementation stepped over the same 200 simulated steps on a NUCLEO-F446RE (Cortex-M4F at 180 MHz, 5 flash wait states, the flash's ART cache and prefetch on) and a NUCLEO-F767ZI (Cortex-M7 at 216 MHz, 7 flash wait states, the core's L1 caches on, data and stack in DTCM). A step is a propagation and an update, timed by the core's cycle counter. Each implementation is a program of its own, so that the code GCC makes of one, and where it puts it, does not depend on the others. Each cell is the median cycles of a step, and in parentheses its ratio to the hand code's median. The least step of a run is within 1% of its median, and the most within 4% on the M4F and up to 1.6 times the median on the M7, in Release. Every estimate ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `cycles` target).
 
 In MinSizeRel (`-Os`):
 
@@ -284,7 +284,7 @@ The largest distance over the timed run, relative to the size of the mean and of
   - *Its EKF in `float`* forms the gain with an explicit inverse of the innovation covariance (`S.inverse()`), which loses accuracy while the prior is wide. With that one line changed to solve by the Cholesky factor of $S$, it stays within 6e-5 of the `double` estimate at every size.
   - *Its two UKFs* compute the innovation and cross covariances from sigma points drawn before the process noise was added, so both leave the process noise out. On a linear problem, where a UKF gives the Kalman filter's estimate, its UKF agrees with its own EKF to 1e-12 without process noise and differs by 2e-3 in the covariance with this problem's. Without process noise the two libraries' UKFs agree on the ranging problem to 1e-5 in 2D and 1e-3 in 3D.
   - *Its UKF in `float`* also strays from its own `double` UKF, by up to 1e-2 in the mean, likely because it too forms the gain with an explicit inverse.
-  - Its square-root UKF allocates on the heap in its prediction, so its times include its allocator.
+  - Its square-root UKF allocates on the heap in its propagation, so its times include its allocator.
 - **TinyEKF** (`ba0d2a9`, 2026-04-09) runs in `float` unless `_float_t` is defined. Its estimate strays in `float` while the prior is wide, from three of its choices together: the gain through an explicit inverse of $S$, the covariance updated as $(I - G H) P$, and no triangle mirrored. With all three changed it stays within 4e-5 of the `double` estimate; no one of them alone suffices.
 - **OpenCV** 4.14.0 (core, imgproc, and video built from source in Release with its default CPU flags). `cv::KalmanFilter` is linear, and runs as an EKF by the pseudo-measurement $z - h(x) + H x$.
   - *In `double`* it never makes its covariance symmetric again, and the asymmetry grows until the filter diverges, somewhere between steps 400 and 504. So it is timed over runs of 300 steps that start over, untimed, at their end.

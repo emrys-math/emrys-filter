@@ -3,12 +3,12 @@
 // The ranging problem solved with OpenCV's cv::KalmanFilter (https://opencv.org, the video
 // module), another implementation of [benchmarks]. Its filter is linear: predict() forms A x and
 // A P A^T + Q, and correct() takes a measurement z and forms z - H x. Its users run an EKF through
-// it the way this does: after each prediction they set its measurement matrix H to the Jacobian at
-// the predicted mean x, and pass correct() the pseudo-measurement z - h(x) + H x, whose innovation
+// it the way this does: after each predict() they set its measurement matrix H to the Jacobian at
+// the propagated mean x, and pass correct() the pseudo-measurement z - h(x) + H x, whose innovation
 // z - h(x) + H x - H x is the EKF's. The motion here is linear, so the transition matrix is set
 // once. Like mherb_ranging.h, it keeps the library's own arithmetic, which is what its users run:
 // correct() solves S K^T = H P for the gain by a singular value decomposition of S, then updates
-// the covariance as P - K (H P), with no triangle mirrored, and predict() copies its prediction
+// the covariance as P - K (H P), with no triangle mirrored, and predict() copies its result
 // into the posterior, for a step without a measurement. Every matrix is a cv::Mat, sized at run
 // time. There is no automatic differentiation, so the Jacobian is analytic only. Compare
 // emrys_ranging_kinds.h's EKF.
@@ -79,13 +79,13 @@ public:
 
     /// Moves the estimate forward by the scenario's time step.
     void
-    predict()
+    propagate()
     {
         m_filter.predict();
     }
 
     /// Conditions the estimate on the ranges \a z, one per anchor: sets the measurement matrix to
-    /// the Jacobian of the ranges at the predicted mean, and corrects by the pseudo-measurement.
+    /// the Jacobian of the ranges at the propagated mean, and corrects by the pseudo-measurement.
     void
     update(Ranges const & z)
     {

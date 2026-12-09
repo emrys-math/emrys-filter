@@ -86,10 +86,10 @@ TEST(FloatScalar, ACramerRaoBoundTellsRoundingFromInformation)
     auto bound = PosteriorCramerRaoBound<State, float>{State{}, Matrix4f::Zero().eval()};
     Eigen::Vector4f const truth = Eigen::Vector4f::Zero();
     EXPECT_EQ(bound.covariance().error(), GaussianError::Singular);
-    ASSERT_TRUE(bound.predict(model, truth, 1.0f).has_value());
+    ASSERT_TRUE(bound.propagate(model, truth, 1.0f).has_value());
     ASSERT_TRUE(bound.update(truth, fix).has_value());
     EXPECT_EQ(bound.covariance().error_or(GaussianError::NotPositiveDefinite), GaussianError::Singular);
-    ASSERT_TRUE(bound.predict(model, truth, 1.0f).has_value());
+    ASSERT_TRUE(bound.propagate(model, truth, 1.0f).has_value());
     ASSERT_TRUE(bound.update(truth, fix).has_value());
     auto const covariance = bound.covariance();
     ASSERT_TRUE(covariance.has_value());
@@ -99,7 +99,7 @@ TEST(FloatScalar, ACramerRaoBoundTellsRoundingFromInformation)
     auto const exactFix = positionFix<double>();
     for (int k = 0; k < 2; ++k)
     {
-        ASSERT_TRUE(exact.predict(exactModel, Eigen::Vector4d::Zero().eval(), 1.0).has_value());
+        ASSERT_TRUE(exact.propagate(exactModel, Eigen::Vector4d::Zero().eval(), 1.0).has_value());
         ASSERT_TRUE(exact.update(Eigen::Vector4d::Zero().eval(), exactFix).has_value());
     }
     auto const expected = exact.covariance();

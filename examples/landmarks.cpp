@@ -137,7 +137,7 @@ main()
         for (int k = 0; k < steps; ++k)
         {
             truth = Emrys::simulate(space, truth, motion, rng, dt);
-            filter.predict(dt);
+            filter.propagate(dt);
 
             // The vehicle sights the landmarks in turn, one a step.
             sighted = Eigen::Index(k) % count;

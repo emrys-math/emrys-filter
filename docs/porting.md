@@ -20,7 +20,7 @@ A port that follows this order has something that runs and passes tests at the e
 
 | Kind | Decisions | In a port |
 |---|---|---|
-| The design | [templated-measurements], [method-per-measurement], [additive-noise], [weighted-branches], [reduction-policies], [switching-models], [sensors], [linear-sensors], [measurement-space-functions], [likelihood-measurements], [continuous-time-noise], [prediction-inputs], [composed-features], [affine-coordinates], [mixture-filter], [discrete-spaces], [imm], [rb-point-mass], [upkeep], [rao-blackwellized-core], [rb-particle-filter], [sizes-and-dimensions], [tag-addressing], [difference-spaces], [tangent-gaussians], [lie-groups], [density-names], [categorical-params], [product-factors], [conditional-evidence], [smoothing], [divergences], [covariance-update-forms], [covariance-repair], [fixed-step-models], [innovation-statistics], [returned-jacobians], [emissions], [covariance-reset], [unit-quaternion], [uniform-mixtures], [filters-and-recursions], [user-extension-points], [gaussian-forms], [form-densities], [iterated-update], [autonomous-multiple-model], [sigma-point-sets], [batched-functions], [linear-space], [no-bounded-coordinates], [cramer-rao-bound], [several-resizable-blocks], [returned-jacobians], and [innovation-cholesky] | Keep. These are what the library is. |
+| The design | [templated-measurements], [method-per-measurement], [additive-noise], [weighted-branches], [reduction-policies], [switching-models], [sensors], [linear-sensors], [measurement-space-functions], [likelihood-measurements], [continuous-time-noise], [propagation-inputs], [composed-features], [affine-coordinates], [mixture-filter], [discrete-spaces], [imm], [rb-point-mass], [upkeep], [rao-blackwellized-core], [rb-particle-filter], [sizes-and-dimensions], [tag-addressing], [difference-spaces], [tangent-gaussians], [lie-groups], [density-names], [categorical-params], [product-factors], [conditional-evidence], [smoothing], [divergences], [covariance-update-forms], [covariance-repair], [fixed-step-models], [innovation-statistics], [returned-jacobians], [emissions], [covariance-reset], [unit-quaternion], [uniform-mixtures], [filters-and-recursions], [user-extension-points], [gaussian-forms], [form-densities], [iterated-update], [autonomous-multiple-model], [sigma-point-sets], [batched-functions], [linear-space], [no-bounded-coordinates], [cramer-rao-bound], [several-resizable-blocks], [returned-jacobians], and [innovation-cholesky] | Keep. These are what the library is. |
 | An intent with a C++ mechanism | [templated-measurements], [filters-and-recursions], [allocation], [index-names], [layered-headers], [embedded-builds], [checked-factories], [borrowed-intermediates], [element-marginals], [execution-policies], [component-first], [view-stamp], [time-steps], [printing-and-simulation], [params-and-density], [coordinate-parameters], [space-storage], [random-draws] | Keep the intent and use the target language's mechanism; see below. |
 | Only C++ | [forwarded-matrices] | Drop. |
 | How the project is run | [analysis-project], [benchmarks], [coverage], [check-stages], [cmake-package], [user-skills], [eigen-partner], [published-algorithms-only], [splitting-hooks], [distributed-fusion] | Not code. Read them for context. |
@@ -60,7 +60,7 @@ Each sketch below is the C++ example
 
 ```cpp
 auto filter = KalmanFilter{motion, initial};
-filter.predict(dt);
+filter.propagate(dt);
 // std::expected; an error if S is not positive definite [innovation-cholesky]
 auto const stats = filter.update(rangeAt(z));
 ```
@@ -82,7 +82,7 @@ State = Composite(
     position=Linear(3), velocity=Linear(3), attitude=UnitQuaternion()
 )
 estimator = KalmanFilter(motion, initial)
-estimator = estimator.predict(dt)
+estimator = estimator.propagate(dt)
 estimator, stats, ok = estimator.update(range_at(z))
 ```
 
@@ -108,7 +108,7 @@ struct State {
 }
 
 let mut filter = KalmanFilter::new(motion, initial);
-filter.predict(dt);
+filter.propagate(dt);
 let stats = filter.update(&range_at(z))?;
 let position = filter.state().marginal::<State::Position>();
 ```
@@ -129,7 +129,7 @@ The users are on Android and in robotics; WPILib's Java filters, with dimensions
 
 ```kotlin
 val filter = KalmanFilter(motion, initial)
-filter.predict(dt)
+filter.propagate(dt)
 when (val stats = filter.update(rangeAt(z))) {
     is Ok -> log(stats.value.nis())
     // NotPositiveDefinite; the state is unchanged [innovation-cholesky]

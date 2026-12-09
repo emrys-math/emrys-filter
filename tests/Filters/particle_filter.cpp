@@ -1,5 +1,5 @@
 // ParticleFilter (steps 7, 9a, 13d; [upkeep], [fixed-step-models], [likelihood-measurements]): point-wise
-// log-likelihoods match the likelihood, deduction and accessors, prediction matches the Kalman prediction in
+// log-likelihoods match the likelihood, deduction and accessors, propagation matches the Kalman propagation in
 // distribution, a fixed-step model moves the particles as the step does, a noiseless block moves only by its
 // dynamics, periodic coordinates wrap, an update multiplies each weight by its likelihood and rejects what no particle
 // can explain, a measurement known only by its likelihood, or one that supplies its own, is weighted by that
@@ -304,7 +304,7 @@ TEST(ParticleFilter, SetStateReplacesTheParticles)
     auto filter = ParticleFilter{makeModel(), drawParticles(makeInitial(), 10, rng)};
     auto reference = ParticleFilter{makeModel(), replacement};
     auto const fix = makeFix(Eigen::Vector2d{1.0, 0.5});
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     static_cast<void>(filter.update(fix));
 
     filter.setState(replacement);
@@ -312,7 +312,7 @@ TEST(ParticleFilter, SetStateReplacesTheParticles)
     for (auto * const each : {&filter, &reference})
     {
         auto stepRng = std::mt19937_64{4};
-        each->predict(stepRng, timeStep);
+        each->propagate(stepRng, timeStep);
         EXPECT_TRUE(each->update(fix)->accepted);
     }
     EXPECT_EQ(filter.state().states(), reference.state().states());
@@ -321,27 +321,27 @@ TEST(ParticleFilter, SetStateReplacesTheParticles)
 
 // 40,000 equal-weight particles moved through an accelerometer-driven model with an uncertain input
 // and process noise have sample moments within five standard errors of the affine Kalman
-// prediction.
-TEST(ParticleFilter, PredictMatchesTheKalmanPredictionInDistribution)
+// propagation.
+TEST(ParticleFilter, PropagateMatchesTheKalmanPropagationInDistribution)
 {
     // Equal-weight particles drawn from a Gaussian, moved through a model driven by an uncertain
-    // accelerometer reading and process noise of its own, are a draw from the Kalman prediction.
+    // accelerometer reading and process noise of its own, are a draw from the Kalman propagation.
     constexpr Eigen::Index count = 40000;
     auto const accelerometer =
         GaussianParams<SpecificForce>{Eigen::Vector2d{0.3, -0.1}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
     auto const model = accelerometerDriven<Position, Velocity>();
     auto rng = std::mt19937_64{11};
     auto filter = ParticleFilter{model, drawParticles(makeInitial(), count, rng)};
-    filter.predict(rng, 2.0, accelerometer);
+    filter.propagate(rng, 2.0, accelerometer);
 
-    auto const expected = Emrys::predict(methods::linearized(), makeInitial(), model, 2.0, accelerometer);
+    auto const expected = Emrys::propagate(methods::linearized(), makeInitial(), model, 2.0, accelerometer);
     expectMomentsNear(weightedMoments(filter.state()), expected.mean(), expected.covarianceLower(), double(count), 5.0);
 }
 
 // A known input, sure<Tag>(value), takes no draws: its value is read from the call's arguments and no
-// rows of a particle's standard normals are taken for it. From the same particles and seed, a prediction
+// rows of a particle's standard normals are taken for it. From the same particles and seed, a propagation
 // with the force known moves every particle as a model with that force fixed in its function does,
-// and leaves the generator where that prediction leaves it.
+// and leaves the generator where that propagation leaves it.
 TEST(ParticleFilter, AKnownInputTakesNoDraws)
 {
     Eigen::Vector2d const force{0.3, -0.1};
@@ -365,14 +365,14 @@ TEST(ParticleFilter, AKnownInputTakesNoDraws)
     auto byHand = ParticleFilter{fixed, particles};
     auto knownRng = std::mt19937_64{31};
     auto handRng = std::mt19937_64{31};
-    known.predict(knownRng, 2.0, Emrys::sure<SpecificForce>(force));
-    byHand.predict(handRng, 2.0);
+    known.propagate(knownRng, 2.0, Emrys::sure<SpecificForce>(force));
+    byHand.propagate(handRng, 2.0);
     EXPECT_TRUE(known.state().states().isApprox(byHand.state().states(), 1e-12));
     EXPECT_EQ(knownRng(), handRng());
 }
 
 // With a FixedStepModel [fixed-step-models], from the same particles, input, and seed, the filter moves every
-// particle exactly as one predicting over the step does: the noise and the draws are the same.
+// particle exactly as one propagating over the step does: the noise and the draws are the same.
 TEST(ParticleFilter, AFixedStepModelMovesParticlesAsTheStepDoes)
 {
     auto const accelerometer =
@@ -388,8 +388,8 @@ TEST(ParticleFilter, AFixedStepModelMovesParticlesAsTheStepDoes)
     auto fixedRng = std::mt19937_64{23};
     for (int k = 0; k < 3; ++k)
     {
-        continuous.predict(continuousRng, 2.0, accelerometer);
-        fixed.predict(fixedRng, accelerometer);
+        continuous.propagate(continuousRng, 2.0, accelerometer);
+        fixed.propagate(fixedRng, accelerometer);
     }
     for (Eigen::Index i = 0; i < fixed.state().size(); ++i)
     {
@@ -409,14 +409,14 @@ TEST(ParticleFilter, ANoiselessBlockMovesOnlyByItsDynamics)
     auto rng = std::mt19937_64{5};
     auto filter = ParticleFilter{model, drawParticles(initial, 100, rng)};
     Eigen::MatrixXd const before = filter.state().states();
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     EXPECT_EQ(filter.state().states().row(4), before.row(4));
     EXPECT_GT((filter.state().states().topRows(4) - before.topRows(4)).cwiseAbs().minCoeff(), 0.0);
 }
 
-// Predicting headings near pi keeps them in [-pi, pi), most having crossed the seam, with the
+// Propagating headings near pi keeps them in [-pi, pi), most having crossed the seam, with the
 // tangent-space mean just past it.
-TEST(ParticleFilter, PredictWrapsAPeriodicCoordinate)
+TEST(ParticleFilter, PropagateWrapsAPeriodicCoordinate)
 {
     struct Heading : RadiansPi<1>
     {};
@@ -430,7 +430,7 @@ TEST(ParticleFilter, PredictWrapsAPeriodicCoordinate)
         GaussianParams<Turning>{Turning{}, Eigen::Vector2d{pi - 0.05, 0.2}, Eigen::Matrix2d{{0.01, 0}, {0, 0.001}}};
     auto rng = std::mt19937_64{7};
     auto filter = ParticleFilter{model, drawParticles(initial, 1000, rng)};
-    filter.predict(rng, 1.0);
+    filter.propagate(rng, 1.0);
     auto const headings = filter.state().states().row(0);
     EXPECT_GE(headings.minCoeff(), -pi);
     EXPECT_LT(headings.maxCoeff(), pi);
@@ -555,8 +555,8 @@ runLinear(unsigned seed, Eigen::Index count)
     {
         truth = transitionMatrix() * truth;
         Eigen::Vector2d const z = truth.head<2>() + 0.8 * Eigen::Vector2d{std::cos(2.4 * step), std::sin(2.4 * step)};
-        kalman.predict(timeStep);
-        particles.predict(rng, timeStep);
+        kalman.propagate(timeStep);
+        particles.propagate(rng, timeStep);
         auto const exact = kalman.update(makeFix(z));
         auto const sampled = particles.update(makeFix(z));
         EXPECT_TRUE(sampled->accepted);
@@ -628,8 +628,8 @@ TEST(ParticleFilter, MixtureNoiseRidesOutInjectedOutliers)
         bool const outlier = step % 7 == 0;
         Eigen::Vector2d const z = truth.head<2>() + Eigen::Vector2d{gaussian(rng), gaussian(rng)}
                                 + (outlier ? Eigen::Vector2d{60.0, 0.0} : Eigen::Vector2d::Zero());
-        robust.predict(rng, timeStep);
-        plain.predict(rng, timeStep);
+        robust.propagate(rng, timeStep);
+        plain.propagate(rng, timeStep);
         ASSERT_TRUE(robust.update(makeFix(z, robustNoise))->accepted);
         ASSERT_TRUE(plain.update(makeFix(z, plainNoise))->accepted);
         ASSERT_TRUE(resampling(robust.state()));
@@ -678,7 +678,7 @@ TEST(ParticleFilter, CarriesAnAmbiguityUntilAMeasurementResolvesIt)
     for (int step = 1; step <= 5; ++step)
     {
         truth += Eigen::Vector2d{0.5, 0.0};
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
         ASSERT_TRUE(filter.update(makeRange(truth.norm()))->accepted);
         ASSERT_TRUE(resampling(filter.state()));
         EXPECT_NEAR(rightWeight(), 0.5, 0.1) << "step " << step;

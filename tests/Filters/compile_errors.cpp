@@ -165,15 +165,15 @@ everyCaseSharesThis()
     [[maybe_unused]] auto const gridLikelihood = grid.update(makeLikelihood<Position>());
 }
 
-// A filter with a fixed-step model predicts by the model's method, so another is an error.
+// A filter with a fixed-step model propagates by the model's method, so another is an error.
 
-#if defined(KALMAN_FIXED_STEP_METHOD)  // static_assert: KalmanFilter.h: a filter with a fixed-step model predicts by
+#if defined(KALMAN_FIXED_STEP_METHOD)  // static_assert: KalmanFilter.h: a filter with a fixed-step model propagates by
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::KalmanFilter<Emrys::Gaussian<State>, Fixed, Emrys::methods::Unscented<>>);
 #endif
 
-#if defined(IMM_FIXED_STEP_METHOD)  // static_assert: ImmFilter.h: a filter with fixed-step models predicts each mode
-// Each fixed-step mode predicts by its own method, so the filter's is ModelsMethod, and any other
+#if defined(IMM_FIXED_STEP_METHOD)  // static_assert: ImmFilter.h: a filter with fixed-step models propagates each mode
+// Each fixed-step mode propagates by its own method, so the filter's is ModelsMethod, and any other
 // method named in its type is an error, even the one every mode's model carries.
 [[maybe_unused]] constexpr auto size = sizeof(
     Emrys::
@@ -181,7 +181,8 @@ everyCaseSharesThis()
 );
 #endif
 
-#if defined(MIXTURE_FIXED_STEP_METHOD)  // static_assert: MixtureFilter.h: a filter with a fixed-step model predicts by
+#if defined(MIXTURE_FIXED_STEP_METHOD)  // static_assert: MixtureFilter.h: a filter with a fixed-step model propagates
+                                        // by
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::MixtureFilter<Emrys::Gaussian<State>, Fixed, Emrys::methods::Unscented<>>);
 #endif
@@ -200,33 +201,34 @@ everyCaseSharesThis()
            Emrys::methods::Unscented<>>);
 #endif
 
-// Iterated is a measurement update's method, so a filter or a fixed-step model that predicts by it is
-// an error at its type, before any prediction.
+// Iterated is a measurement update's method, so a filter or a fixed-step model that propagates by it is
+// an error at its type, before any propagation.
 
-#if defined(KALMAN_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to relinearize
+#if defined(KALMAN_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
+                                          // relinearize
 [[maybe_unused]] void
-kalmanIteratedPrediction()
+kalmanIteratedPropagation()
 {
     [[maybe_unused]] auto filter = Emrys::KalmanFilter{makeModel(), makeInitial(), Emrys::methods::iterated()};
 }
 #endif
 
-#if defined(IMM_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to relinearize
+#if defined(IMM_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to relinearize
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::ImmRecursion<Emrys::Gaussian<State>, Model, Emrys::methods::Iterated<>>);
 #endif
 
-#if defined(MIXTURE_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to
+#if defined(MIXTURE_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::MixtureFilter<Emrys::Gaussian<State>, Model, Emrys::methods::Iterated<>>);
 #endif
 
-#if defined(RB_PARTICLE_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to
+#if defined(RB_PARTICLE_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::RbParticleFilter<State, Position, Model, Emrys::SharedCovariance, Emrys::methods::Iterated<>>);
 #endif
 
-#if defined(RB_POINT_MASS_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to
+#if defined(RB_POINT_MASS_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
 [[maybe_unused]] constexpr auto size =
     sizeof(Emrys::RbPointMassFilter<
            decltype(Emrys::regularGrid<Position>(State{}, Eigen::Vector2d{}, Eigen::Vector2d{}, {3, 4})),
@@ -235,19 +237,19 @@ kalmanIteratedPrediction()
            Emrys::methods::Iterated<>>);
 #endif
 
-#if defined(FIXED_STEP_ITERATED_PREDICTION)  // static_assert: ProcessModel.h: a prediction has no posterior to
+#if defined(FIXED_STEP_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::FixedStepModel<State, Model, Emrys::methods::Iterated<>>);
 #endif
 
-#if defined(POINT_MASS_PREDICT_INPUT)  // static_assert: RbPointMassFilter.h: a point-mass filter over the whole state
+#if defined(POINT_MASS_PROPAGATE_INPUT)  // static_assert: RbPointMassFilter.h: a point-mass filter over the whole state
 [[maybe_unused]] void
-pointMassPredictInput()
+pointMassPropagateInput()
 {
     using Whole = Emrys::Composite<Position>;
     auto filter = Emrys::PointMassFilter{
         Emrys::regularGrid<Position>(Whole{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4})
     };
-    filter.predict(1.0, Emrys::sure<Velocity>(Eigen::Vector2d::Zero()));
+    filter.propagate(1.0, Emrys::sure<Velocity>(Eigen::Vector2d::Zero()));
 }
 #endif
 
@@ -342,7 +344,7 @@ mixtureOfImmsInParallel()
         Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeModel()), Emrys::when<Turn>(makeModel())),
         Emrys::MixtureParams<Emrys::Hybrid<Emrys::Gaussian<State>, Maneuver>>{}
     };
-    bank.predict(InOrder{}, 1.0);
+    bank.propagate(InOrder{}, 1.0);
 }
 #endif
 
@@ -378,7 +380,7 @@ rbPointMassHybridInParallel()
             Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
         }
     };
-    filter.predict(InOrder{}, 1.0);
+    filter.propagate(InOrder{}, 1.0);
 }
 #endif
 
@@ -417,7 +419,7 @@ rbParticleHybridInParallel()
         )
     };
     auto rng = std::mt19937_64{1};
-    [[maybe_unused]] auto const moved = filter.predict(InOrder{}, rng, 1.0);
+    [[maybe_unused]] auto const moved = filter.propagate(InOrder{}, rng, 1.0);
 }
 #endif
 
@@ -663,7 +665,7 @@ rbPointMassLikelihoodPolicy()
 fixedStepGivenAStep()
 {
     auto filter = Emrys::KalmanFilter{Emrys::FixedStepModel{makeModel(), State{}, 1.0}, makeInitial()};
-    filter.predict(1.0);
+    filter.propagate(1.0);
 }
 #endif
 
@@ -741,7 +743,7 @@ sqrtFixedStepWithoutRoot()
         Fixed{makeModel(), State{}, 1.0},
         Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
     };
-    [[maybe_unused]] auto const predicted = filter.predict();
+    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 
@@ -752,7 +754,7 @@ sqrtInfoFixedStepWithoutInverse()
     using Root = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, double, Emrys::StepCaches::NoiseRoot>;
     auto filter =
         Emrys::SqrtInfoFilter<State, Root>{Root{makeModel(), State{}, 1.0}, Emrys::toSqrtInfo(makeInitial()).value()};
-    [[maybe_unused]] auto const predicted = filter.predict();
+    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 
@@ -764,7 +766,7 @@ particleFixedStepWithoutRoot()
         Fixed{makeModel(), State{}, 1.0},
         Emrys::ParticleSet<State>{State{}, Eigen::Matrix<double, 4, 3>::Zero()}
     };
-    filter.predict(rng);
+    filter.propagate(rng);
 }
 #endif
 

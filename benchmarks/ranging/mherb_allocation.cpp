@@ -1,7 +1,7 @@
 // The heap allocations in the steps of the ranging benchmark against mherb/kalman: each of the four
 // filters, with EmrysFilter (emrys_ranging_kinds.h) and with mherb/kalman (mherb_ranging.h), in
 // double and in float. EmrysFilter's make none, and neither do mherb/kalman's but its square-root
-// UKF, whose prediction downdates its factor by Eigen's LLT::rankUpdate(), which allocates a
+// UKF, whose propagation downdates its factor by Eigen's LLT::rankUpdate(), which allocates a
 // temporary vector of dynamic size on each call. That filter's timings include its allocator, as its
 // users' do, and no other timing contains one. The target is built with EIGEN_RUNTIME_NO_MALLOC, so
 // Eigen asserts on any heap allocation while it is forbidden, and heap_counter.cpp's operator new
@@ -30,9 +30,9 @@ class RangingMherbAllocation : public ::testing::Test
 
 TYPED_TEST_SUITE(RangingMherbAllocation, Ranging::MherbCases);
 
-// After one step to warm up, twenty predict-update steps of each implementation make no heap
+// After one step to warm up, twenty propagate-update steps of each implementation make no heap
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
-// mherb/kalman's square-root UKF runs with Eigen's allocations allowed, since its prediction makes
+// mherb/kalman's square-root UKF runs with Eigen's allocations allowed, since its propagation makes
 // one in LLT::rankUpdate(); the replaced operator new still counts anything else it asks for.
 TYPED_TEST(RangingMherbAllocation, StepsDoNotAllocate)
 {
@@ -45,9 +45,9 @@ TYPED_TEST(RangingMherbAllocation, StepsDoNotAllocate)
     auto const mherbRanges = Mherb::rangesOf(ranges);
     auto emrys = Ranging::EmrysRangingKind<D, A, TypeParam::Kind, Scalar>{scenario};
     auto mherb = Mherb{scenario};
-    emrys.predict();
+    emrys.propagate();
     emrys.update(ranges[0]);
-    mherb.predict();
+    mherb.propagate();
     mherb.update(mherbRanges[0]);
 
     Benchmark::heapAllocations = 0;
@@ -55,13 +55,13 @@ TYPED_TEST(RangingMherbAllocation, StepsDoNotAllocate)
     Benchmark::countingHeap = true;
     for (std::size_t k = 1; k < ranges.size(); ++k)
     {
-        emrys.predict();
+        emrys.propagate();
         emrys.update(ranges[k]);
         if constexpr (TypeParam::Kind == Ranging::FilterKind::SqrtUkf)
         {
             Eigen::internal::set_is_malloc_allowed(true);
         }
-        mherb.predict();
+        mherb.propagate();
         mherb.update(mherbRanges[k]);
         Eigen::internal::set_is_malloc_allowed(false);
     }

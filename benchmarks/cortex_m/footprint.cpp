@@ -76,7 +76,7 @@ program()
     for (int k = 0; k < Steps; ++k)
     {
         Eigen::Matrix<float, AnchorCount, 1> const z = simulator.step().template cast<float>();
-        filter.predict();
+        filter.propagate();
         filter.update(z);
     }
     Eigen::Vector3d const position = meanOf(filter).template head<Dimension>().template cast<double>();

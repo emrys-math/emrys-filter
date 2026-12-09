@@ -22,13 +22,13 @@ namespace Emrys
 namespace internal
 {
 
-/** Whether \a U, given to a filter's constructor where a prediction method may stand, is the filter's
+/** Whether \a U, given to a filter's constructor where a propagation method may stand, is the filter's
  * upkeep instead: anything but a transform method, or what a fixed-step model takes in place of one.
  */
 template <typename U>
 concept UpkeepArgument = !TransformMethod<U> && !std::same_as<std::remove_cvref_t<U>, ModelsMethod>;
 
-/** The prediction method a filter with process model \a Model is given by an argument \a X that is a
+/** The propagation method a filter with process model \a Model is given by an argument \a X that is a
  * method or an upkeep: \a X, or the model's default. One deduction guide takes both, rather than one
  * guide each, since MSVC forms the type a guide names before it checks the guide's constraints.
  */

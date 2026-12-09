@@ -69,7 +69,7 @@ struct IteratedSmoothing
  * GaussianHistory like \a history, and returns its latest state, or a \c std::expected of it. In it,
  * <tt>about(k)</tt> is a linearizedAbout() reference to the last smoothed estimate of the state at
  * step \a k, counted from 0 at the first recorded step to size() for \a latest's: it goes first
- * among the inputs of the prediction from step \a k and after each measurement at step \a k's time.
+ * among the inputs of the propagation from step \a k and after each measurement at step \a k's time.
  *
  * \code
  * auto const result = smoothIterated(history, filter.state(), [&](auto & next, auto const & about) {
@@ -77,7 +77,7 @@ struct IteratedSmoothing
  *     static_cast<void>(pass.update(fix(z[0]), about(0)));
  *     for (Eigen::Index k = 1; k < count; ++k)
  *     {
- *         next.push(pass.predictJoint(dt, about(k - 1)));
+ *         next.push(pass.propagateJoint(dt, about(k - 1)));
  *         static_cast<void>(pass.update(fix(z[k]), about(k)));
  *     }
  *     return pass.state();

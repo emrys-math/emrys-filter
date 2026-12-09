@@ -30,7 +30,7 @@ filterRun(
 #endif
     for (auto const & z : run.ranges)
     {
-        filter.predict();
+        filter.propagate();
         filter.update(z);
         filter.housekeep();
     }

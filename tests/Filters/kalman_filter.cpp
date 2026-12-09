@@ -1,5 +1,5 @@
 // KalmanFilter (step 2, 2b, 13d, 17zr; [reduction-policies], [templated-measurements], [filters-and-recursions],
-// [composed-features], [fixed-step-models], [borrowed-intermediates], [upkeep]): deduction and accessors, predict and
+// [composed-features], [fixed-step-models], [borrowed-intermediates], [upkeep]): deduction and accessors, propagate and
 // update match the closed form under every method, a fixed-step model fixes the step and the method, the in-place steps
 // read only the covariance's lower triangle, upkeep repairs its covariance, measurements of different types and methods
 // through one filter, Collapse
@@ -192,7 +192,7 @@ struct Moments4
 };
 
 Moments4
-predictByHand(Moments4 const & x)
+propagateByHand(Moments4 const & x)
 {
     Matrix4 const f = transitionMatrix();
     return {f * x.mean, f * x.cov * f.transpose() + processNoise()};
@@ -268,7 +268,7 @@ TEST(KalmanFilter, DeducesItsTypeAndHoldsItsParts)
 
     // The model's parameters can change between steps.
     filter.model() = ConstantVelocity<Position, Velocity>{2 * accelDensity};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     Matrix4 const f = transitionMatrix();
     EXPECT_LT(
         (filter.state().covarianceLower() - (f * makeInitial().covarianceLower() * f.transpose() + 2 * processNoise()))
@@ -285,33 +285,33 @@ TEST(KalmanFilter, DeducesItsTypeAndHoldsItsParts)
     filter.state().setCovariance(inflated);
     EXPECT_EQ(filter.state().covarianceLower(), inflated);
     EXPECT_EQ(filter.state().mean(), makeInitial().mean());
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     EXPECT_LT((filter.state().covarianceLower() - (f * inflated * f.transpose() + 2 * processNoise())).norm(), 1e-12);
 }
 
-// Over three fixes, every method's predict() and update() match the hand Kalman recursion in state,
+// Over three fixes, every method's propagate() and update() match the hand Kalman recursion in state,
 // log-likelihood, and NIS, with one branch and the update accepted.
-TYPED_TEST(KalmanFilterMethodTest, PredictAndUpdateMatchClosedForm)
+TYPED_TEST(KalmanFilterMethodTest, PropagateAndUpdateMatchClosedForm)
 {
-    // Every method is exact for an affine model, in prediction and in update.
+    // Every method is exact for an affine model, in propagation and in update.
     auto filter = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
     auto expected = Moments4{makeInitial().mean(), makeInitial().covarianceLower()};
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.4}, {1.9, 1.1}, {3.2, 1.4}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const updated = filter.update(makeFix(z, TypeParam{}));
         ASSERT_TRUE(updated);
         static_assert(std::is_same_v<
                       std::remove_cvref_t<decltype(updated->branches)>,
                       std::array<Emrys::FilterBranch<Linear<2>>, 1>>);
 
-        Moments4 const predicted = predictByHand(expected);
-        Eigen::Matrix2d const s = H * predicted.cov * H.transpose() + R;
-        Eigen::Vector2d const innovation = z - H * predicted.mean;
+        Moments4 const propagated = propagateByHand(expected);
+        Eigen::Matrix2d const s = H * propagated.cov * H.transpose() + R;
+        Eigen::Vector2d const innovation = z - H * propagated.mean;
         double const logLikelihood =
             -0.5 * (2 * std::log(2 * pi) + std::log(s.determinant()) + innovation.dot(s.inverse() * innovation));
-        expected = updateByHand(predicted, innovation, H, R);
+        expected = updateByHand(propagated, innovation, H, R);
         expectState(filter, expected, 1e-10);
         EXPECT_NEAR(updated->logLikelihood(), logLikelihood, 1e-10);
         EXPECT_NEAR(updated->branches[0].nis(), innovation.dot(s.inverse() * innovation), 1e-10);
@@ -320,8 +320,8 @@ TYPED_TEST(KalmanFilterMethodTest, PredictAndUpdateMatchClosedForm)
 }
 
 // With a FixedStepModel [fixed-step-models] the filter deduces the model's method, with its parameters, and
-// predict() takes no step. Over three fixes it matches the hand Kalman recursion under Linearized,
-// which predicts by the cached transition, and matches a filter predicting over the step exactly
+// propagate() takes no step. Over three fixes it matches the hand Kalman recursion under Linearized,
+// which propagates by the cached transition, and matches a filter propagating over the step exactly
 // under Unscented, which takes the same path with the same noise.
 TEST(KalmanFilter, AFixedStepModelFixesTheStepAndTheMethod)
 {
@@ -342,24 +342,24 @@ TEST(KalmanFilter, AFixedStepModelFixesTheStepAndTheMethod)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.4}, {1.9, 1.1}, {3.2, 1.4}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        cached.predict();
+        cached.propagate();
         ASSERT_TRUE(cached.update(makeFix(z, methods::linearized())));
-        Moments4 const predicted = predictByHand(expected);
-        expected = updateByHand(predicted, z - H * predicted.mean, H, R);
+        Moments4 const propagated = propagateByHand(expected);
+        expected = updateByHand(propagated, z - H * propagated.mean, H, R);
         expectState(cached, expected, 1e-10);
 
-        unscented.predict();
+        unscented.propagate();
         ASSERT_TRUE(unscented.update(makeFix(z, methods::unscented())));
-        continuous.predict(timeStep);
+        continuous.propagate(timeStep);
         ASSERT_TRUE(continuous.update(makeFix(z, methods::unscented())));
         EXPECT_EQ(unscented.state().mean(), continuous.state().mean());
         EXPECT_EQ(unscented.state().covarianceLower(), continuous.state().covarianceLower());
     }
 }
 
-// The filter predicts and updates its state where it is [borrowed-intermediates] reading only the lower triangle of
+// The filter propagates and updates its state where it is [borrowed-intermediates] reading only the lower triangle of
 // the covariance: from a correlated state whose strict upper triangle holds garbage, an update and
-// a predict each match the hand recursion on the true covariance, and leave it symmetric.
+// a propagate each match the hand recursion on the true covariance, and leave it symmetric.
 TEST(KalmanFilter, StepsInPlaceFromTheLowerTriangle)
 {
     auto const mean = Vector4{0.0, 0.0, 1.0, 0.5};
@@ -369,7 +369,7 @@ TEST(KalmanFilter, StepsInPlaceFromTheLowerTriangle)
     Matrix4 garbage = cov;
     garbage.triangularView<Eigen::StrictlyUpper>().setConstant(99.0);
 
-    // Updating first conditions the state as given, with no predict to have mirrored it.
+    // Updating first conditions the state as given, with no propagate to have mirrored it.
     auto updatedFirst = KalmanFilter{makeModel(), GaussianParams<State>{State{}, mean, garbage}};
     auto const z = Eigen::Vector2d{1.2, 0.4};
     ASSERT_TRUE(updatedFirst.update(makeFix(z, methods::linearized())));
@@ -378,16 +378,16 @@ TEST(KalmanFilter, StepsInPlaceFromTheLowerTriangle)
     Matrix4 const updatedCov = updatedFirst.state().covarianceLower();
     EXPECT_LT((updatedCov - updatedCov.transpose()).norm(), 1e-14);
 
-    auto predictedFirst = KalmanFilter{makeModel(), GaussianParams<State>{State{}, mean, garbage}};
-    predictedFirst.predict(timeStep);
-    expectState(predictedFirst, predictByHand({mean, cov}), 1e-12);
-    Matrix4 const predictedCov = predictedFirst.state().covarianceLower();
-    EXPECT_LT((predictedCov - predictedCov.transpose()).norm(), 1e-14);
+    auto propagatedFirst = KalmanFilter{makeModel(), GaussianParams<State>{State{}, mean, garbage}};
+    propagatedFirst.propagate(timeStep);
+    expectState(propagatedFirst, propagateByHand({mean, cov}), 1e-12);
+    Matrix4 const propagatedCov = propagatedFirst.state().covarianceLower();
+    EXPECT_LT((propagatedCov - propagatedCov.transpose()).norm(), 1e-14);
 }
 
 // Upkeep applies to a Kalman filter's state() between steps [upkeep]: a covariance that has lost positive
 // definiteness, here a velocity variance set below zero in place, is repaired by upkeep::repairCovariance() with
-// a ridge on the diagonal, and the filter then predicts and updates with a state whose density can be read.
+// a ridge on the diagonal, and the filter then propagates and updates with a state whose density can be read.
 TEST(KalmanFilter, UpkeepRepairsItsCovariance)
 {
     auto filter = KalmanFilter{makeModel(), makeInitial()};
@@ -405,7 +405,7 @@ TEST(KalmanFilter, UpkeepRepairsItsCovariance)
     EXPECT_GT(filter.state().covarianceLower()(3, 3), 0.0);
     EXPECT_TRUE(filter.state().toDensity().has_value());
 
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix(Eigen::Vector2d{1.2, 0.4}, methods::linearized())));
     EXPECT_TRUE(filter.state().toDensity().has_value());
 }
@@ -420,14 +420,14 @@ TEST(KalmanFilter, TakesMeasurementsOfDifferentTypesAndMethods)
     auto const fix = Eigen::Vector2d{1.2, 0.4};
     auto const rangeBearing = Eigen::Vector2d{2.4, 0.4};
 
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix(fix, methods::linearized())));
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeRangeBearing(rangeBearing, methods::linearized())));
 
-    Moments4 expected = predictByHand({makeInitial().mean(), makeInitial().covarianceLower()});
+    Moments4 expected = propagateByHand({makeInitial().mean(), makeInitial().covarianceLower()});
     expected = updateByHand(expected, fix - H * expected.mean, H, R);
-    expected = rangeBearingByHand(predictByHand(expected), rangeBearing);
+    expected = rangeBearingByHand(propagateByHand(expected), rangeBearing);
     expectState(filter, expected, 1e-10);
 
     // The same stream, mixed in a variant and dispatched by the caller.
@@ -440,7 +440,7 @@ TEST(KalmanFilter, TakesMeasurementsOfDifferentTypesAndMethods)
     auto visited = KalmanFilter{makeModel(), makeInitial()};
     for (auto const & measurement : stream)
     {
-        visited.predict(timeStep);
+        visited.propagate(timeStep);
         std::visit(
             [&](auto const & m) {
                 EXPECT_TRUE(visited.update(m));
@@ -450,12 +450,12 @@ TEST(KalmanFilter, TakesMeasurementsOfDifferentTypesAndMethods)
     }
     expectState(visited, expected, 1e-10);
 
-    // An unscented fix (exact, since the fix is affine) between unscented predictions, then the
+    // An unscented fix (exact, since the fix is affine) between unscented propagations, then the
     // extended range and bearing.
     auto unscented = KalmanFilter{makeModel(), makeInitial(), methods::unscented()};
-    unscented.predict(timeStep);
+    unscented.propagate(timeStep);
     ASSERT_TRUE(unscented.update(makeFix(fix, methods::unscented())));
-    unscented.predict(timeStep);
+    unscented.propagate(timeStep);
     ASSERT_TRUE(unscented.update(makeRangeBearing(rangeBearing, methods::linearized())));
     expectState(unscented, expected, 1e-10);
 }
@@ -559,10 +559,10 @@ TEST(KalmanFilter, MixturesAndGatesRejectInjectedOutliers)
         Eigen::Vector2d const z = truth.head<2>() + Eigen::Vector2d{gaussian(rng), gaussian(rng)}
                                 + (outlier ? Eigen::Vector2d{60.0, 0.0} : Eigen::Vector2d::Zero());
 
-        plain.predict(timeStep);
-        collapsing.predict(timeStep);
-        selecting.predict(timeStep);
-        gated.predict(timeStep);
+        plain.propagate(timeStep);
+        collapsing.propagate(timeStep);
+        selecting.propagate(timeStep);
+        gated.propagate(timeStep);
         ASSERT_TRUE(plain.update(makeFix(z, methods::linearized(), plainNoise)));
         auto const soft = collapsing.update(makeFix(z, methods::linearized(), robustNoise));
         auto const hard = selecting.update(makeFix(z, methods::linearized(), robustNoise), reductions::select());
@@ -613,7 +613,7 @@ TEST(Gate, RejectsAnImprobableInnovation)
     EXPECT_NEAR(reductions::gate(0.99f).threshold(2), -2 * std::log(0.01f), 1e-5f);
     EXPECT_NEAR(reductions::gate(0.99).threshold<float>(2), -2 * std::log(0.01f), 1e-5f);
 
-    // Near the prediction: accepted, and the same update as without the gate.
+    // Near the propagation: accepted, and the same update as without the gate.
     auto near = initial;
     auto const accepted =
         near.update(makeFix(expected + Eigen::Vector2d{1.0, -0.5}, methods::linearized()), reductions::gate(0.99));
@@ -759,7 +759,7 @@ TEST(NisMonitor, FlagsMistunedMeasurementNoise)
         Eigen::Vector2d const z = truth.head<2>() + draw(R);
         for (std::size_t i = 0; i < 3; ++i)
         {
-            filters[i].predict(timeStep);
+            filters[i].propagate(timeStep);
             monitors[i].add(
                 filters[i]
                     .update(makeFix(
@@ -807,7 +807,7 @@ TEST(NeesMonitor, FlagsMistunedProcessNoise)
             Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
             for (auto & filter : filters)
             {
-                filter.predict(timeStep);
+                filter.propagate(timeStep);
                 EXPECT_TRUE(filter.update(makeFix(z, methods::linearized())).value().accepted);
             }
         }
@@ -854,7 +854,7 @@ TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
             Eigen::Vector2d const z = truth.head<2>() + Emrys::drawSamples(fixDensity, 1, rng);
             for (std::size_t i = 0; i < 2; ++i)
             {
-                filters[i].predict(timeStep);
+                filters[i].propagate(timeStep);
                 monitors[i].add(filters[i].update(makeFix(z, methods::linearized())).value());
             }
         }
@@ -870,7 +870,7 @@ TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
 
 // A recursion of the user's own, FadingMemory over a KalmanRecursion (tests/user_recursion.h), meets Recursion by its
 // interface alone, is deduced from the constructor as the filter's last argument, and runs the filter's steps: after a
-// prediction the covariance is the plain filter's times alpha squared, and the update is the plain filter's on that
+// propagation the covariance is the plain filter's times alpha squared, and the update is the plain filter's on that
 // prior [filters-and-recursions], [user-extension-points].
 TEST(KalmanFilter, UserRecursionRunsTheSteps)
 {
@@ -892,8 +892,8 @@ TEST(KalmanFilter, UserRecursionRunsTheSteps)
     auto plain = KalmanFilter{makeModel(), makeInitial()};
     static_assert(std::is_same_v<decltype(plain), KalmanFilter<Gaussian<State>, Model>>);
 
-    filter.predict(timeStep);
-    plain.predict(timeStep);
+    filter.propagate(timeStep);
+    plain.propagate(timeStep);
     EXPECT_LT((filter.state().mean() - plain.state().mean()).norm(), 1e-12);
     EXPECT_LT((filter.state().covarianceLower() - alpha * alpha * plain.state().covarianceLower()).norm(), 1e-12);
 
@@ -908,13 +908,13 @@ TEST(KalmanFilter, UserRecursionRunsTheSteps)
     EXPECT_LT((filter.state().covarianceLower() - plain.state().covarianceLower()).norm(), 1e-12);
 }
 
-// A recursion of the user's own runs a fixed-step model's steps and records a joint, and its predict() may return
-// nothing or a std::expected (Recursion.h). FadingMemory, whose predict() returns nothing, predicts over a
-// FixedStepModel by predict() and by predict(Steps{n}), which is n calls of it. Guarded (tests/user_recursion.h), whose
-// predict() returns a std::expected, has it returned by both: predict(Steps{n}) stops at the first step the guard
-// refuses, with the state as the steps before it left it, and returns the error, which a filter that chose its return
-// by the state's form discarded. predictJoint(), over a time step and over a fixed step, returns the recursion's joint,
-// here the plain filter's.
+// A recursion of the user's own runs a fixed-step model's steps and records a joint, and its propagate() may return
+// nothing or a std::expected (Recursion.h). FadingMemory, whose propagate() returns nothing, propagates over a
+// FixedStepModel by propagate() and by propagate(Steps{n}), which is n calls of it. Guarded (tests/user_recursion.h),
+// whose propagate() returns a std::expected, has it returned by both: propagate(Steps{n}) stops at the first step the
+// guard refuses, with the state as the steps before it left it, and returns the error, which a filter that chose its
+// return by the state's form discarded. propagateJoint(), over a time step and over a fixed step, returns the
+// recursion's joint, here the plain filter's.
 TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
 {
     using Emrys::FixedStepModel;
@@ -928,20 +928,20 @@ TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     auto fading = KalmanFilter{EmrysTest::FadingMemory{Inner{model}, alpha}, makeInitial()};
     auto counted = fading;
     auto plain = KalmanFilter{model, makeInitial()};
-    static_assert(std::is_void_v<decltype(fading.predict())>);
-    static_assert(std::is_void_v<decltype(fading.predict(Steps{3}))>);
+    static_assert(std::is_void_v<decltype(fading.propagate())>);
+    static_assert(std::is_void_v<decltype(fading.propagate(Steps{3}))>);
     // The variance of the first position coordinate after each plain step, which the guard below reads.
     auto variances = std::vector<double>{};
     auto unfaded = plain;
     for (int k = 0; k < 3; ++k)
     {
-        fading.predict();
-        plain.predict();
+        fading.propagate();
+        plain.propagate();
         plain.state().setCovariance(alpha * alpha * plain.state().covarianceLower());
-        unfaded.predict();
+        unfaded.propagate();
         variances.push_back(unfaded.state().covarianceLower()(0, 0));
     }
-    counted.predict(Steps{3});
+    counted.propagate(Steps{3});
     EXPECT_EQ(counted.state().mean(), fading.state().mean());
     EXPECT_EQ(counted.state().covarianceLower(), fading.state().covarianceLower());
     EXPECT_LT((fading.state().mean() - plain.state().mean()).norm(), 1e-12);
@@ -949,31 +949,31 @@ TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
 
     // The guard accepts the first two steps and refuses the third.
     double const limit = (variances[1] + variances[2]) / 2;
-    auto const withinLimit = [limit](GaussianParams<State> const & predicted) {
-        return predicted.covarianceLower()(0, 0) < limit;
+    auto const withinLimit = [limit](GaussianParams<State> const & propagated) {
+        return propagated.covarianceLower()(0, 0) < limit;
     };
     auto guarded = KalmanFilter{EmrysTest::Guarded{Inner{model}, withinLimit}, makeInitial()};
-    static_assert(std::is_same_v<decltype(guarded.predict()), std::expected<void, Emrys::GaussianError>>);
-    static_assert(std::is_same_v<decltype(guarded.predict(Steps{2})), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(guarded.propagate()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(guarded.propagate(Steps{2})), std::expected<void, Emrys::GaussianError>>);
     auto twoSteps = KalmanFilter{model, makeInitial()};
-    twoSteps.predict(Steps{2});
+    twoSteps.propagate(Steps{2});
     auto accepted = guarded;
-    EXPECT_TRUE(accepted.predict(Steps{2}));
+    EXPECT_TRUE(accepted.propagate(Steps{2}));
     EXPECT_EQ(accepted.state().covarianceLower(), twoSteps.state().covarianceLower());
-    auto const refused = guarded.predict(Steps{5});
+    auto const refused = guarded.propagate(Steps{5});
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(), Emrys::GaussianError::NotPositiveDefinite);
     EXPECT_EQ(guarded.state().mean(), twoSteps.state().mean());
     EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
-    EXPECT_FALSE(guarded.predict());
+    EXPECT_FALSE(guarded.propagate());
     EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
 
     // The joint over a fixed step, from the state the guard stopped at, and over a time step.
-    auto const joint = guarded.predictJoint();
-    auto const expected = twoSteps.predictJoint();
+    auto const joint = guarded.propagateJoint();
+    auto const expected = twoSteps.propagateJoint();
     static_assert(std::is_same_v<decltype(joint), decltype(expected)>);
     EXPECT_EQ(joint.filtered.mean(), expected.filtered.mean());
-    EXPECT_EQ(joint.predicted.covarianceLower(), expected.predicted.covarianceLower());
+    EXPECT_EQ(joint.propagated.covarianceLower(), expected.propagated.covarianceLower());
     EXPECT_EQ(joint.cross, expected.cross);
     EXPECT_EQ(guarded.state().covarianceLower(), twoSteps.state().covarianceLower());
 
@@ -983,12 +983,12 @@ TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     };
     auto timed = KalmanFilter{EmrysTest::Guarded{Timed{makeModel()}, always}, makeInitial()};
     auto timedPlain = KalmanFilter{makeModel(), makeInitial()};
-    auto const timedJoint = timed.predictJoint(timeStep);
-    auto const timedExpected = timedPlain.predictJoint(timeStep);
-    EXPECT_EQ(timedJoint.predicted.mean(), timedExpected.predicted.mean());
+    auto const timedJoint = timed.propagateJoint(timeStep);
+    auto const timedExpected = timedPlain.propagateJoint(timeStep);
+    EXPECT_EQ(timedJoint.propagated.mean(), timedExpected.propagated.mean());
     EXPECT_EQ(timedJoint.cross, timedExpected.cross);
     EXPECT_EQ(timed.state().covarianceLower(), timedPlain.state().covarianceLower());
-    EXPECT_TRUE(timed.predict(timeStep));
+    EXPECT_TRUE(timed.propagate(timeStep));
 }
 
 // The policies meet ReductionPolicy, the contract the recursion's update() requires of its policy: Collapse, Select,

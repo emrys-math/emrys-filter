@@ -106,7 +106,7 @@ expectMeansNear(Filter const & filter, G const & expected, double sigmas)
 
 }  // namespace
 
-// In float and in double, three predictions and updates of 20,000 particles leave the weighted mean
+// In float and in double, three propagations and updates of 20,000 particles leave the weighted mean
 // within five standard errors of a Kalman filter's of the same scalar, and the particles are of that
 // scalar. The float filter is the double one's with the rounding of float, as the Kalman filter's is
 // ([coverage]'s scalar axis).
@@ -133,8 +133,8 @@ TYPED_TEST(ParticleFilterScalars, TrackAKalmanFilterInDistribution)
     auto kalman = KalmanFilter{model, initial};
     for (int k = 1; k <= 3; ++k)
     {
-        filter.predict(rng, Scalar(1));
-        kalman.predict(Scalar(1));
+        filter.propagate(rng, Scalar(1));
+        kalman.propagate(Scalar(1));
         auto const fix = makeFix<Scalar>(Eigen::Matrix<Scalar, 2, 1>{Scalar(0.1 * k), Scalar(0.05 * k)});
         ASSERT_TRUE(filter.update(fix));
         ASSERT_TRUE(kalman.update(fix));
@@ -168,7 +168,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
     auto filter =
         ParticleFilter{model, ParticleSet<Map>{space, Emrys::drawSamples(prior.toDensity().value(), count, rng)}};
     ASSERT_EQ(filter.state().states().rows(), 8);
-    filter.predict(rng, 1.0);
+    filter.propagate(rng, 1.0);
     auto const fix = makeFix<double>(Eigen::Vector2d{0.5, -0.2});
     ASSERT_TRUE(filter.update(fix));
 
@@ -176,7 +176,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
         RandomWalk<Position>{density},
         GaussianParams<Position>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
     };
-    kalman.predict(1.0);
+    kalman.propagate(1.0);
     ASSERT_TRUE(kalman.update(fix));
     auto const moments = filter.state().moments().value();
     double const ess = filter.state().ess().value();
@@ -192,7 +192,7 @@ TEST(ParticleFilterAxes, AStateOfUnboundedRunTimeSizeMovesAndWeighsByItsBlocks)
     }
 }
 
-// A known input, sure<Tag>(value), is taken from the call's arguments in a particle filter's prediction
+// A known input, sure<Tag>(value), is taken from the call's arguments in a particle filter's propagation
 // and has no draw of its own, as the unreachable-branch review of ParticleFilter.h found; the test of it is
 // ParticleFilter.AKnownInputTakesNoDraws.
 
@@ -211,6 +211,6 @@ TEST(ParticleFilterDeathTest, ASetWithoutParticlesAndANegativeStepCountFail)
         ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
     };
     EXPECT_DEATH(filter.setState(none), "the particle set must have a particle");
-    EXPECT_DEATH(filter.predict(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");
+    EXPECT_DEATH(filter.propagate(rng, Emrys::Steps{-1}), "the number of steps must be nonnegative");
 }
 #endif

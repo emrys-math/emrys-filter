@@ -1,6 +1,6 @@
 // The ranging benchmark: times the EmrysFilter EKF of emrys_ranging.h against the plain-Eigen EKF
 // of eigen_ranging.h, over planar and spatial cases with growing anchor counts, both
-// linearizations, and double and float, and reports the ratio of their time per predict-update
+// linearizations, and double and float, and reports the ratio of their time per propagate-update
 // step. It does so twice: against the plain-Eigen EKF that factorizes the innovation covariance as
 // the library does, which measures the library's overhead, and then against the one that
 // factorizes it by Eigen's LLT, as a user of Eigen writes it.
@@ -141,7 +141,7 @@ benchmarkCase(Options const & options)
         return EigenRanging<D, A, K, Scalar, Factorization::EigenLlt>{scenario};
     };
     auto const step = [&](auto & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
     char label[LabelWidth + 1];
@@ -207,7 +207,7 @@ main(int argc, char ** argv)
     if (!options.count)
     {
         Benchmark::printPreamble("Ranging EKF");
-        std::printf("Nanoseconds per predict-update step, %d batches of each filter per case.\n\n", options.samples);
+        std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
         std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over Eigen's.\n\n");
         Benchmark::printColumns("case     Jacobian  scalar", LabelWidth);
     }

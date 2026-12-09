@@ -4,7 +4,7 @@
  * The continuous-time chain on a discrete space: ContinuousTimeMarkovChain, built from a generator
  * of rates, from independent chains on the axes of a product, as persistent, or from mean sojourn
  * times and exit weights; its transition over an interval as a MarkovChain, through the matrix
- * exponential; predict() over an interval; and stationary(), its stationary distribution
+ * exponential; propagate() over an interval; and stationary(), its stationary distribution
  * (decisions.md [emissions]). Models/Emission.h's ArrivalInterval observes a Markov-modulated
  * Poisson process through it. Read Statistics.h next.
  */
@@ -38,7 +38,7 @@ namespace Emrys
  * transition over an interval \f$ \Delta t \f$ is the MarkovChain with
  * \f$ \Pi = e^{Q \Delta t} \f$, which transition() computes with Eigen's matrix exponential, by the
  * scaling and squaring method of \ref Higham2005 "Higham (2005)", and
- * predict() moves a CategoricalParams over the interval exactly, as each process model discretizes its
+ * propagate() moves a CategoricalParams over the interval exactly, as each process model discretizes its
  * own noise [continuous-time-noise].
  *
  * create() builds a chain from its rates off the diagonal, and fromSojournTimes() from mean
@@ -54,7 +54,7 @@ namespace Emrys
  * ContinuousTimeMarkovChain const maneuver = ContinuousTimeMarkovChain<Maneuver>::persistent(0.1);
  * ContinuousTimeMarkovChain const sensor = ContinuousTimeMarkovChain<Sensor>::persistent(2.0);
  * auto const mode = ContinuousTimeMarkovChain<Mode>::independent(maneuver, sensor);
- * p = predict(p, mode, 0.5);   // p e^{Q/2}
+ * p = propagate(p, mode, 0.5);   // p e^{Q/2}
  * \endcode
  *
  * \tparam Space_   the discrete space (see \ref Discrete)
@@ -287,13 +287,13 @@ private:
  */
 template <typename Scalar, typename Space>
 [[nodiscard]] CategoricalParams<Space, Scalar>
-predict(
+propagate(
     CategoricalParams<Space, Scalar> const & prior,
     ContinuousTimeMarkovChain<Space, Scalar> const & chain,
     TimeStep<Scalar> auto const & dt
 )
 {
-    return predict(prior, chain.transition(dt));
+    return propagate(prior, chain.transition(dt));
 }
 
 /** \ingroup Distributions

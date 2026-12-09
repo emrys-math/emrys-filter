@@ -15,7 +15,7 @@
  * concept and constants and scalar functions in any such scalar (Math.h), the concept that lets
  * a function move a matrix argument it stores (Forwarding.h, [forwarded-matrices]), the allocator conventions and
  * buffers (Allocation.h, [allocation]), the execution policies and the primitives that run loops over a
- * count under them (Execution.h, [execution-policies]), the time steps a prediction takes and their conversion to
+ * count under them (Execution.h, [execution-policies]), the time steps a propagation takes and their conversion to
  * a scalar (Time.h, [time-steps]), log-weights and their normalization (Weights.h), the resamplers
  * (Resampling.h), the chi-squared distribution's CDF and quantile (ChiSquared.h), the
  * triangularization that the square-root forms of the %Gaussian are built on

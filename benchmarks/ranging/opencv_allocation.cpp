@@ -36,7 +36,7 @@ TYPED_TEST_SUITE(RangingOpenCvAllocation, Ranging::OpenCvCases);
 /// The steps after warm-up that each test counts.
 constexpr std::size_t CountedSteps = 20;
 
-// After one step to warm up, twenty predict-update steps of EmrysFilter's EKF make no heap
+// After one step to warm up, twenty propagate-update steps of EmrysFilter's EKF make no heap
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingOpenCvAllocation, EmrysFilterStepsDoNotAllocate)
 {
@@ -46,7 +46,7 @@ TYPED_TEST(RangingOpenCvAllocation, EmrysFilterStepsDoNotAllocate)
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, int(CountedSteps) + 1, 1));
     auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
-    emrys.predict();
+    emrys.propagate();
     emrys.update(ranges[0]);
 
     Benchmark::heapAllocations = 0;
@@ -54,7 +54,7 @@ TYPED_TEST(RangingOpenCvAllocation, EmrysFilterStepsDoNotAllocate)
     Benchmark::countingHeap = true;
     for (std::size_t k = 1; k < ranges.size(); ++k)
     {
-        emrys.predict();
+        emrys.propagate();
         emrys.update(ranges[k]);
     }
     Benchmark::countingHeap = false;
@@ -73,14 +73,14 @@ TYPED_TEST(RangingOpenCvAllocation, OpenCvStepsAreCounted)
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, int(CountedSteps) + 1, 1));
     auto cv = Ranging::OpenCvRanging<D, A, Scalar>{scenario};
-    cv.predict();
+    cv.propagate();
     cv.update(ranges[0]);
 
     Benchmark::heapAllocations = 0;
     Benchmark::countingHeap = true;
     for (std::size_t k = 1; k < ranges.size(); ++k)
     {
-        cv.predict();
+        cv.propagate();
         cv.update(ranges[k]);
     }
     Benchmark::countingHeap = false;

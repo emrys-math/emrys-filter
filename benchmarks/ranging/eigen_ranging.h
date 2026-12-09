@@ -55,7 +55,7 @@ public:
     /// Moves the estimate forward by the scenario's time step: x = F x, P = F P F^T + Q, with F and
     /// Q built once at construction, since the step is fixed.
     void
-    predict()
+    propagate()
     {
         m_mean.template head<Dimension>() += m_timeStep * m_mean.template tail<Dimension>();
         StateMatrix propagated;

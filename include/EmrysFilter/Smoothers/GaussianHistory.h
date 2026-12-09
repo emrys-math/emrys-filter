@@ -5,7 +5,7 @@
  * backward step in the tangent space; and GaussianHistory, the record of a Kalman filter's forward
  * pass that a caller keeps, whose smooth() runs the backward pass over it, fixed-interval or
  * fixed-lag, by Rauch-Tung-Striebel or, with backwardInfoStep(), by two filters. The filter is
- * unchanged but for predictJoint() (see PredictedJoint in ProcessModel.h). The other histories
+ * unchanged but for propagateJoint() (see PropagatedJoint in ProcessModel.h). The other histories
  * follow its shape. Read KalmanFilter.h first, and HybridGaussianHistory.h next; the design review
  * is docs/guide/smoothing.md.
  */
@@ -46,21 +46,21 @@ namespace Emrys
  * The smoother of \ref Rauch1965 "Rauch, Tung, and Striebel (1965)", in the form of the %Gaussian
  * smoother of \ref Sarkka2013 "Särkkä (2013)", chapter 10, which writes the gain in terms of the
  * cross-covariance so that the same step serves the affine, linearized, and unscented
- * predictions. The departure is the manifold: the residual is \f$ \boxminus \f$ and the step
+ * propagations. The departure is the manifold: the residual is \f$ \boxminus \f$ and the step
  * \f$ \boxplus \f$, so a unit quaternion's smoothed mean stays unit, and each covariance is moved to
  * the tangent space it is combined in (decisions.md [covariance-reset]). \f$ P_{k+1 \mid N} \f$, about the
- * smoothed mean, is carried back to the tangent space at the predicted mean by the inverse of the
- * reset Jacobian at the predicted mean and the correction, and the smoothed covariance, formed at
+ * smoothed mean, is carried back to the tangent space at the propagated mean by the inverse of the
+ * reset Jacobian at the propagated mean and the correction, and the smoothed covariance, formed at
  * the filtered mean, is carried to the smoothed mean by resetCovariance(). On a space with an
  * identity reset both are nothing. \f$ P_{k+1 \mid k} \f$ is factorized by LDLT, which tolerates a
- * semidefinite prediction.
+ * semidefinite propagation.
  *
- * \sa GaussianHistory, PredictedJoint, \ref Smoothers
+ * \sa GaussianHistory, PropagatedJoint, \ref Smoothers
  */
 template <typename Space_, typename Scalar_>
 [[nodiscard]] GaussianParams<Space_, Scalar_>
 smoothStep(
-    PredictedJoint<Space_, Scalar_> const & joint,
+    PropagatedJoint<Space_, Scalar_> const & joint,
     typename GaussianParams<Space_, Scalar_>::MatrixType const & gain,
     GaussianParams<Space_, Scalar_> const & smoothedNext
 )
@@ -70,24 +70,24 @@ smoothStep(
     auto const & space = joint.filtered.space();
     EMRYS_FILTER_ASSERT(
         joint.cross.rows() == joint.filtered.differenceDimension()
-        && joint.cross.cols() == joint.predicted.differenceDimension()
+        && joint.cross.cols() == joint.propagated.differenceDimension()
         && "the joint's cross-covariance has the wrong shape"
     );
     EMRYS_FILTER_ASSERT(
-        gain.rows() == joint.filtered.differenceDimension() && gain.cols() == joint.predicted.differenceDimension()
+        gain.rows() == joint.filtered.differenceDimension() && gain.cols() == joint.propagated.differenceDimension()
         && "the gain has the wrong shape"
     );
     EMRYS_FILTER_ASSERT(
-        smoothedNext.differenceDimension() == joint.predicted.differenceDimension()
-        && "the smoothed Gaussian must be over the space the joint predicted"
+        smoothedNext.differenceDimension() == joint.propagated.differenceDimension()
+        && "the smoothed Gaussian must be over the space the joint propagated"
     );
-    MatrixType const predictedCov = joint.predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
+    MatrixType const propagatedCov = joint.propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
     MatrixType nextCov = smoothedNext.covarianceLower().template selfadjointView<Eigen::Lower>();
     typename GaussianType::DifferenceVectorType const correction =
-        Emrys::minus(joint.predicted.space(), smoothedNext.mean(), joint.predicted.mean());
+        Emrys::minus(joint.propagated.space(), smoothedNext.mean(), joint.propagated.mean());
     internal::resetCovarianceAt<true>(
-        joint.predicted.space(),
-        joint.predicted.mean(),
+        joint.propagated.space(),
+        joint.propagated.mean(),
         correction,
         smoothedNext.mean(),
         nextCov
@@ -95,7 +95,7 @@ smoothStep(
     typename GaussianType::DifferenceVectorType const step = internal::multiply(gain, correction);
     typename GaussianType::VectorType mean = Emrys::plus(space, joint.filtered.mean(), step);
     MatrixType cov = joint.filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
-    cov.noalias() += internal::multiply(internal::multiply(gain, nextCov - predictedCov), gain.transpose());
+    cov.noalias() += internal::multiply(internal::multiply(gain, nextCov - propagatedCov), gain.transpose());
     internal::symmetrize(cov);
     internal::resetCovarianceAt(space, joint.filtered.mean(), step, mean, cov);
     return {space, std::move(mean), std::move(cov)};
@@ -106,22 +106,22 @@ namespace internal
 
 /** \returns the Rauch-Tung-Striebel gain of \a joint,
  * \f$ C_k = P_{k, k+1 \mid k} \, P_{k+1 \mid k}^{-1} \f$ from its cross-covariance and its
- * predicted covariance, which an LDLT factorizes, tolerating a semidefinite prediction. It depends
+ * propagated covariance, which an LDLT factorizes, tolerating a semidefinite propagation. It depends
  * on the joint alone, so a history computes it once when it records the joint and applies it at
- * every smooth() rather than factorizing the prediction again each time (see \ref Allocation).
+ * every smooth() rather than factorizing the propagation again each time (see \ref Allocation).
  */
 template <typename Space_, typename Scalar_>
 [[nodiscard]] typename GaussianParams<Space_, Scalar_>::MatrixType
-rtsGain(PredictedJoint<Space_, Scalar_> const & joint)
+rtsGain(PropagatedJoint<Space_, Scalar_> const & joint)
 {
     using MatrixType = typename GaussianParams<Space_, Scalar_>::MatrixType;
     EMRYS_FILTER_ASSERT(
         joint.cross.rows() == joint.filtered.differenceDimension()
-        && joint.cross.cols() == joint.predicted.differenceDimension()
+        && joint.cross.cols() == joint.propagated.differenceDimension()
         && "the joint's cross-covariance has the wrong shape"
     );
-    MatrixType const predictedCov = joint.predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-    auto const ldlt = Eigen::LDLT<MatrixType>{predictedCov};
+    MatrixType const propagatedCov = joint.propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
+    auto const ldlt = Eigen::LDLT<MatrixType>{propagatedCov};
     return internal::transposedSolve<MatrixType>(ldlt, joint.cross.transpose());
 }
 
@@ -133,21 +133,21 @@ rtsGain(PredictedJoint<Space_, Scalar_> const & joint)
  */
 template <typename Space_, typename Scalar_>
 [[nodiscard]] GaussianParams<Space_, Scalar_>
-smoothStep(PredictedJoint<Space_, Scalar_> const & joint, GaussianParams<Space_, Scalar_> const & smoothedNext)
+smoothStep(PropagatedJoint<Space_, Scalar_> const & joint, GaussianParams<Space_, Scalar_> const & smoothedNext)
 {
     return smoothStep(joint, internal::rtsGain(joint), smoothedNext);
 }
 
 /** \ingroup Smoothers
  * \returns the information about the state at the start of \a joint's step that \a next holds
- * about the state at its end: the prediction step of the backward information filter of a
+ * about the state at its end: the propagation step of the backward information filter of a
  * two-filter smoother, about the joint's filtered mean.
  *
  * \a next is information from the measurements after the step, \f$ p(z_{k+1:N} \mid x_{k+1}) \f$ up
  * to a constant, possibly none at all. The step is the joint's statistical linearization,
  * \f$ x_{k+1} \boxminus \hat x_{k+1 \mid k} = A (x_k \boxminus \hat x_{k \mid k}) + e \f$ with
  * \f$ A = C_k^T P_{k \mid k}^{-1} \f$ and \f$ e \sim N(0, Q) \f$, \f$ Q = P_{k+1 \mid k} - A C_k \f$,
- * which on an affine model is its transition and process noise. With \a next about the predicted
+ * which on an affine model is its transition and process noise. With \a next about the propagated
  * mean, precision \f$ \Lambda \f$ and information vector \f$ \eta \f$, integrating out \f$ e \f$ gives
  *
  * \f[ \Lambda_k = A^T (I + \Lambda Q)^{-1} \Lambda A, \qquad \eta_k = A^T (I + \Lambda Q)^{-1} \eta, \f]
@@ -157,32 +157,32 @@ smoothStep(PredictedJoint<Space_, Scalar_> const & joint, GaussianParams<Space_,
  * \ref Sarkka2013 "Särkkä (2013)", §8.3, eqs. (8.18) and (8.20), for a linear step.
  * \f$ I + \Lambda Q \f$ is invertible whenever both are positive semidefinite, so a singular process
  * noise and a backward filter with no information need no inverse of either. The departures: the step is the forward
- * pass's linearization, taken from the joint, rather than the model's, so any prediction method
+ * pass's linearization, taken from the joint, rather than the model's, so any propagation method
  * serves; and \f$ P_{k \mid k} \f$ must be positive definite, since \f$ A \f$ is solved with it.
  *
  * \sa GaussianHistory::smoothByTwoFilters(), InfoFilter, \ref Smoothers
  */
 template <typename Space_, typename Scalar_>
 [[nodiscard]] InfoGaussianParams<Space_, Scalar_>
-backwardInfoStep(PredictedJoint<Space_, Scalar_> const & joint, InfoGaussianParams<Space_, Scalar_> next)
+backwardInfoStep(PropagatedJoint<Space_, Scalar_> const & joint, InfoGaussianParams<Space_, Scalar_> next)
 {
     using MatrixType = typename GaussianParams<Space_, Scalar_>::MatrixType;
     using DifferenceVectorType = typename GaussianParams<Space_, Scalar_>::DifferenceVectorType;
     EMRYS_FILTER_ASSERT(
         joint.cross.rows() == joint.filtered.differenceDimension()
-        && joint.cross.cols() == joint.predicted.differenceDimension()
+        && joint.cross.cols() == joint.propagated.differenceDimension()
         && "the joint's cross-covariance has the wrong shape"
     );
     EMRYS_FILTER_ASSERT(
-        next.differenceDimension() == joint.predicted.differenceDimension()
-        && "the backward information must be over the space the joint predicted"
+        next.differenceDimension() == joint.propagated.differenceDimension()
+        && "the backward information must be over the space the joint propagated"
     );
-    next.setReference(joint.predicted.mean());
+    next.setReference(joint.propagated.mean());
     MatrixType const filteredCov = joint.filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
-    MatrixType const predictedCov = joint.predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
+    MatrixType const propagatedCov = joint.propagated.covarianceLower().template selfadjointView<Eigen::Lower>();
     // A^T = P_{k|k}^{-1} C_k, and the noise the linearization leaves, P_{k+1|k} - C_k^T A^T.
     MatrixType const transitionTransposed = Eigen::LDLT<MatrixType>{filteredCov}.solve(joint.cross);
-    MatrixType noise = predictedCov - internal::multiply(joint.cross.transpose(), transitionTransposed);
+    MatrixType noise = propagatedCov - internal::multiply(joint.cross.transpose(), transitionTransposed);
     internal::symmetrize(noise);
     MatrixType const precision = next.infoMatrix().template selfadjointView<Eigen::Lower>();
     MatrixType widened = internal::multiply(precision, noise);
@@ -200,19 +200,19 @@ backwardInfoStep(PredictedJoint<Space_, Scalar_> const & joint, InfoGaussianPara
 
 /** \ingroup Smoothers
  * \brief The record of a Kalman filter's forward pass that a smoother runs backward over: one
- * PredictedJoint per prediction, each with room for its smoothed %Gaussian.
+ * PropagatedJoint per propagation, each with room for its smoothed %Gaussian.
  *
- * The caller keeps it, outside the filter (decisions.md [smoothing]): push() records the PredictedJoint
- * a filter's predictJoint() returns, and smooth() takes the filter's current state, the latest
+ * The caller keeps it, outside the filter (decisions.md [smoothing]): push() records the PropagatedJoint
+ * a filter's propagateJoint() returns, and smooth() takes the filter's current state, the latest
  * posterior, and fills every step's smoothed %Gaussian by smoothStep(), from the newest step back.
- * Updates between predictions need no recording: a step's filtered %Gaussian is the posterior at
- * the moment of the prediction that follows them.
+ * Updates between propagations need no recording: a step's filtered %Gaussian is the posterior at
+ * the moment of the propagation that follows them.
  *
  * \code
  * GaussianHistory<State> history;
  * for (auto const & z : measurements)
  * {
- *     history.push(filter.predictJoint(dt));
+ *     history.push(filter.propagateJoint(dt));
  *     if (!filter.update(fix(z))) { break; }
  * }
  * history.smooth(filter.state());
@@ -237,7 +237,7 @@ backwardInfoStep(PredictedJoint<Space_, Scalar_> const & joint, InfoGaussianPara
  * \tparam Scalar_     scalar type, \c double by default
  * \tparam Allocator_  allocator for the steps, re-bound to the list's nodes (see \ref Allocation)
  *
- * \sa smoothStep(), PredictedJoint, KalmanFilter::predictJoint(), \ref Smoothers
+ * \sa smoothStep(), PropagatedJoint, KalmanFilter::propagateJoint(), \ref Smoothers
  */
 template <Space Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
 class GaussianHistory
@@ -247,14 +247,14 @@ public:
     using Scalar = Scalar_;                                ///< the scalar type
     using SpaceType = Space_;                              ///< the state space
     using GaussianType = GaussianParams<Space_, Scalar_>;  ///< the smoothed %Gaussian's type
-    using JointType = PredictedJoint<Space_, Scalar_>;     ///< what each step records
+    using JointType = PropagatedJoint<Space_, Scalar_>;    ///< what each step records
     using allocator_type = Allocator_;                     ///< the allocator the steps come from
     using Index = Eigen::Index;                            ///< Eigen's index type
 
-    /** One recorded prediction and its smoothed %Gaussian. */
+    /** One recorded propagation and its smoothed %Gaussian. */
     struct Step
     {
-        JointType joint;  ///< the prediction as predictJoint() returned it
+        JointType joint;  ///< the propagation as propagateJoint() returned it
 
         /** \f$ p(x_k \mid z_{1:N}) \f$ for the step's \f$ x_k \f$ (joint.filtered), as of the last
          * smooth(); a copy of joint.filtered until then

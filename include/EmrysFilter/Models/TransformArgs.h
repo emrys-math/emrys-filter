@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * The arguments of transform() and the joint input they form (decisions.md [prediction-inputs],
+ * The arguments of transform() and the joint input they form (decisions.md [propagation-inputs],
  * [affine-coordinates], [linearization-reference]): the types of the withCross() and linearizedAbout()
  * marks, CrossMarked and LinearizedAbout, and, in the internal
  * namespace, how each argument reaches the function, as uncertain or known, and the Transform that
@@ -245,7 +245,7 @@ inline constexpr bool isLinearizedAbout<LinearizedAbout<Reference>>{true};
 
 /// \endcond
 
-/** Whether the first of \a Args is a LinearizedAbout: the reference a transform or a prediction is
+/** Whether the first of \a Args is a LinearizedAbout: the reference a transform or a propagation is
  * given before its inputs.
  */
 template <typename... Args>

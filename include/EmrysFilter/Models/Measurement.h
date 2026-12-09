@@ -95,7 +95,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
 
     if constexpr (isLinearizedAbout<Reference>)
     {
-        // One linearization about the reference serves every noise component, which conditionOnPrediction()
+        // One linearization about the reference serves every noise component, which conditionOnPredictedMeasurement()
         // then branches on as it does for one at the prior.
         static_assert(checkReference<Method, Reference, Space>());
         using Vector = typename GaussianParams<Space, Scalar>::VectorType;
@@ -110,7 +110,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         ReadVector const readMean = read.mean();
         ReadDifference const readStep = step(reads.differenceIndices());
         auto const condition = [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
-            return conditionOnPrediction<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+            return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
         };
         if constexpr (isLinearMethod<Method>)
         {
@@ -161,7 +161,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
     {
         if constexpr (R::MixtureNoise)
         {
-            // Each component's branch is its own Iterated update, weighted as conditionOnPrediction()
+            // Each component's branch is its own Iterated update, weighted as conditionOnPredictedMeasurement()
             // weights the branches of one linearization.
             static_assert(!isIntoPrior<Sink>, "conditioning in place takes noise of one component");
             auto const & noise = resolved.noise().distribution();
@@ -231,16 +231,32 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             {
                 typename Problem::CrossMatrix const joint =
                     internal::multiply(problem.covarianceLower(), jacobian.transpose());
-                auto const y = internal::PredictionMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
-                return internal::conditionOnPrediction<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+                auto const y =
+                    internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
+                return internal::conditionOnPredictedMeasurement<Statistics>(
+                    prior,
+                    resolved,
+                    y,
+                    cross,
+                    readJacobian,
+                    sink
+                );
             }
             else
             {
                 // The blocks read are the only uncertain input, so P_SS J^T is the rows of
                 // P_xS J^T at them, borrowed rather than formed again (decisions.md [borrowed-intermediates]).
                 auto const joint = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
-                auto const y = internal::PredictionMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
-                return internal::conditionOnPrediction<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+                auto const y =
+                    internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
+                return internal::conditionOnPredictedMeasurement<Statistics>(
+                    prior,
+                    resolved,
+                    y,
+                    cross,
+                    readJacobian,
+                    sink
+                );
             }
         };
         return internal::linearizeMeasurement(resolved, method, f, read, condition);
@@ -270,7 +286,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                                                         predicted.inputsCovariance() + predicted.unexplainedCovariance()
                                                     };
                                                 }};
-                return internal::conditionOnPrediction<Statistics>(
+                return internal::conditionOnPredictedMeasurement<Statistics>(
                     prior,
                     resolved,
                     predicted.output(),
@@ -475,7 +491,7 @@ template <
     typename Jacobian,
     typename Sink>
 [[nodiscard]] decltype(auto)
-conditionOnPrediction(
+conditionOnPredictedMeasurement(
     Prior const & prior,
     R const & resolved,
     Output const & y,
@@ -495,7 +511,7 @@ conditionOnPrediction(
     // updates::Joseph's H and linearization error, once for every noise component: of the measurement
     // before additive noise, which each component then adds back as its own R. H is the measurement's
     // Jacobian in the columns its ReadLinearization names, and the error the N + Omega it gives, a
-    // product of the prediction's, never Sigma_yy less H P H^T (decisions.md [linearization-forms]).
+    // product of the propagation's, never Sigma_yy less H P H^T (decisions.md [linearization-forms]).
     auto const & form = resolved.covarianceUpdate();
     using Form = std::remove_cvref_t<decltype(form)>;
     auto const linearization = [&] {
@@ -1253,17 +1269,17 @@ updateBranchesWith(Prior const & prior, PinnedMeasurement<Space, P, M, Selection
     auto const & method = resolved.method();
     auto const predicted = std::apply(
         [&](auto const &... inputs) {
-            return internal::transformPrediction(resolved, method, f, withCross(prior), value, inputs...);
+            return internal::transformMeasurementOver(resolved, method, f, withCross(prior), value, inputs...);
         },
         resolved.inputs()
     );
-    // The measurement reads the whole prior, so its linearization is the prediction's own.
+    // The measurement reads the whole prior, so its linearization is the predicted measurement's own.
     constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;
     constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;
     auto const all = internal::consecutiveIndices<N, NMax>(0, prior.differenceDimension());
     using Predicted = std::remove_cvref_t<decltype(predicted)>;
     auto const & cross = predicted.crossCovariance();
-    return internal::conditionOnPrediction<Statistics>(
+    return internal::conditionOnPredictedMeasurement<Statistics>(
         prior,
         resolved,
         predicted.output(),

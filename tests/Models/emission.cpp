@@ -1,6 +1,6 @@
 // The measurement of a discrete state (step 15, [emissions]): the EmissionModel concept and update() of a
 // Categorical by one; EmissionTable, DensityEmission, PoissonEmission, and ExponentialEmission
-// against their closed forms; and ArrivalInterval's predict(), the exact step of a
+// against their closed forms; and ArrivalInterval's propagate(), the exact step of a
 // Markov-modulated Poisson process, against a plain-Eigen evaluation of the same matrix product.
 // Header under test: Models/Emission.h.
 
@@ -203,7 +203,7 @@ TEST(Emission, ExponentialEmissionMatchesTheClosedForm)
 
 // An interval ending in an arrival moves the distribution as p e^{(Q - Λ)τ} Λ, and the log of its
 // total is the interval's log-likelihood; without the arrival it is p e^{(Q - Λ)τ}. The reference
-// evaluates the product with Eigen directly, without the shift predict() applies.
+// evaluates the product with Eigen directly, without the shift propagate() applies.
 TEST(Emission, ArrivalIntervalIsTheModulatedStep)
 {
     auto const generator = Eigen::Matrix2d{{-0.4, 0.4}, {1.5, -1.5}};
@@ -221,7 +221,7 @@ TEST(Emission, ArrivalIntervalIsTheModulatedStep)
         {
             moved = moved * rates.matrix().asDiagonal();
         }
-        auto const stepped = predict(prior, chain, tau, ArrivalInterval<Weather>{rates, arrival});
+        auto const stepped = propagate(prior, chain, tau, ArrivalInterval<Weather>{rates, arrival});
         ASSERT_TRUE(stepped);
         EXPECT_NEAR(stepped->logEvidence, std::log(moved.sum()), 1e-13);
         EXPECT_NEAR(stepped->posterior.toDensity().value().probability<Rain>(), moved(0) / moved.sum(), 1e-13);
@@ -236,7 +236,7 @@ TEST(Emission, LongArrivalIntervalDoesNotUnderflow)
 {
     auto const still = ContinuousTimeMarkovChain<Weather>{};
     auto const stepped =
-        predict(CategoricalParams<Weather>{}, still, 1000.0, ArrivalInterval<Weather>{Eigen::Array2d{1.0, 5.0}});
+        propagate(CategoricalParams<Weather>{}, still, 1000.0, ArrivalInterval<Weather>{Eigen::Array2d{1.0, 5.0}});
     ASSERT_TRUE(stepped);
     EXPECT_NEAR(stepped->logEvidence, std::log(0.5) - 1000.0, 1e-9);
     EXPECT_DOUBLE_EQ(stepped->posterior.toDensity().value().probability<Rain>(), 1.0);
@@ -249,7 +249,7 @@ TEST(Emission, ImpossibleArrivalIsAnError)
     auto const still = ContinuousTimeMarkovChain<Weather>{};
     auto const rainOnly = CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0});
     auto const onlyDryArrives = ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}};
-    EXPECT_EQ(predict(rainOnly, still, 1.0, onlyDryArrives).error(), Emrys::WeightError::ZeroSum);
+    EXPECT_EQ(propagate(rainOnly, still, 1.0, onlyDryArrives).error(), Emrys::WeightError::ZeroSum);
     auto const zero = CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{0.0, 0.0});
-    EXPECT_EQ(predict(zero, still, 1.0, onlyDryArrives).error(), Emrys::WeightError::ZeroSum);
+    EXPECT_EQ(propagate(zero, still, 1.0, onlyDryArrives).error(), Emrys::WeightError::ZeroSum);
 }

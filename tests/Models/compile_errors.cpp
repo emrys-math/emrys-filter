@@ -230,7 +230,7 @@ makeFix(auto method)
 [[maybe_unused]] void
 everyCaseSharesThis()
 {
-    [[maybe_unused]] auto const predicted = Emrys::predict(makeInitial(), makeFixed());
+    [[maybe_unused]] auto const propagated = Emrys::propagate(makeInitial(), makeFixed());
     [[maybe_unused]] auto const updated = Emrys::update(makeInitial(), makeFix(Emrys::methods::linearized()));
     [[maybe_unused]] auto const moved = Emrys::transform(
         Emrys::methods::unscented(),
@@ -241,7 +241,7 @@ everyCaseSharesThis()
     );
     [[maybe_unused]] auto const read = Emrys::transform(Emrys::methods::unscented(), readPosition, makeNoise());
     [[maybe_unused]] auto const wholeStep =
-        Emrys::predict(Emrys::methods::linearized(), makeInitial(), makeWholeStep(), 1.0);
+        Emrys::propagate(Emrys::methods::linearized(), makeInitial(), makeWholeStep(), 1.0);
     [[maybe_unused]] auto const wholeFix = Emrys::update(
         makeInitial(),
         Emrys::observe(Emrys::methods::linearized(), makeWholeFix(), Eigen::Vector2d::Zero())
@@ -478,8 +478,8 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::Kinematic<double, Attitude, Spin>);
 #endif
 
-#if defined(PREDICT_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) predicts it
-[[maybe_unused]] auto const predicted = Emrys::predict(
+#if defined(PROPAGATE_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) propagates it
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     methods::linearized(),
     makeInitial(),
     Emrys::processModel(
@@ -492,8 +492,9 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
 );
 #endif
 
-#if defined(PREDICT_COMPOSED_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) predicts it
-[[maybe_unused]] auto const predicted = Emrys::predict(
+#if defined(PROPAGATE_COMPOSED_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) propagates
+                                                // it
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     methods::linearized(),
     makeInitial(),
     Emrys::blockwise(
@@ -511,8 +512,8 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
 );
 #endif
 
-#if defined(FILTER_PREDICT_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) predicts it
-[[maybe_unused]] auto const predicted = [] {
+#if defined(FILTER_PROPAGATE_ADDITIVE_NOISE)  // static_assert: ProcessModel.h: only fixedStep(model, dt) propagates it
+[[maybe_unused]] auto const propagated = [] {
     auto filter = Emrys::KalmanFilter{
         Emrys::processModel(
             [](auto const & x, auto) {
@@ -522,7 +523,7 @@ struct Landmarks : Emrys::Linear<Eigen::Dynamic, 8>
         ),
         makeInitial()
     };
-    filter.predict(1.0);
+    filter.propagate(1.0);
     return filter.state().mean();
 }();
 #endif
@@ -615,8 +616,8 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const parts = Emrys::offset(Emrys::on<Emrys::TagPath<Position, Fix>>(Eigen::Vector2d::Zero()));
 #endif
 
-#if defined(PREDICT_CONSTANT_ITEM)  // static_assert: ProcessModel.h: only fixedStep(model, dt) predicts it
-[[maybe_unused]] auto const predicted = Emrys::predict(
+#if defined(PROPAGATE_CONSTANT_ITEM)  // static_assert: ProcessModel.h: only fixedStep(model, dt) propagates it
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     methods::linearized(),
     makeInitial(),
     Emrys::blockwise(
@@ -790,7 +791,7 @@ updatedBy(Model const & model)
 
 #if defined(MATRIX_PROCESS_MODEL_NOT_SQUARE)  // static_assert: ProcessModel.h: a matrix process model's matrix is
                                               // square
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     makeInitial(),
     Emrys::fixedStep(
         Emrys::processModel(Emrys::affine(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()})),
@@ -801,7 +802,7 @@ updatedBy(Model const & model)
 
 #if defined(MATRIX_PROCESS_MODEL_OF_A_QUATERNION)  // static_assert: ProcessModel.h: a matrix process model moves a
                                                    // state
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<Attitude>{Eigen::Vector4d{1.0, 0.0, 0.0, 0.0}, Eigen::Matrix3d::Identity()},
     Emrys::fixedStep(Emrys::processModel(Emrys::affine(Eigen::Matrix4d{Eigen::Matrix4d::Identity()})), 1.0)
 );
@@ -919,7 +920,7 @@ updatedBy(Model const & model)
 
 #if defined(PROCESS_MODEL_MIXTURE_NOISE)  // static_assert: ProcessModel.h: a process model's additive noise is one
 // Over fixedStep(), since additiveNoise() holds a process model to one step.
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<Emrys::Composite<Position>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
     Emrys::fixedStep(
         Emrys::processModel(
@@ -934,7 +935,7 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(CONTINUOUS_NOISE_ON_EACH)  // static_assert: ProcessModel.h: continuousNoise() takes no onEach<Path>(q)
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     Emrys::GaussianParams<Emrys::Composite<Position>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
     Emrys::processModel(
@@ -986,14 +987,14 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(FIXED_STEP_OTHER_SPACE)  // static_assert: ProcessModel.h: the model must be over the prior's space
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<Swapped>{Swapped{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()},
     makeFixed()
 );
 #endif
 
 #if defined(FIXED_STEP_OTHER_SCALAR)  // static_assert: ProcessModel.h: the model's scalar must be the prior's
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<State, float>{State{}, Eigen::Vector4f::Zero(), Eigen::Matrix4f::Identity()},
     makeFixed()
 );
@@ -1007,7 +1008,7 @@ squareRootOtherSpace()
         makeFixed(),
         Emrys::SqrtGaussianParams<Swapped>{Swapped{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
     };
-    [[maybe_unused]] auto const predicted = filter.predict();
+    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 
@@ -1019,7 +1020,7 @@ squareRootOtherScalar()
         makeFixed(),
         Emrys::SqrtGaussianParams<State, float>{State{}, Eigen::Vector4f::Zero(), Eigen::Matrix4f::Identity()}
     };
-    [[maybe_unused]] auto const predicted = filter.predict();
+    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 
@@ -1213,13 +1214,13 @@ squareRootWithoutMethod()
 }
 #endif
 
-#if defined(SQUARE_ROOT_PREDICT_ITERATED)  // static_assert: Transform.h: Iterated is a measurement update's method
+#if defined(SQUARE_ROOT_PROPAGATE_ITERATED)  // static_assert: Transform.h: Iterated is a measurement update's method
 [[maybe_unused]] void
-squareRootPredictIterated()
+squareRootPropagateIterated()
 {
     auto state = Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()};
-    [[maybe_unused]] auto const predicted =
-        Emrys::internal::predictInPlace(methods::iterated(), state, makeModel(), 1.0);
+    [[maybe_unused]] auto const propagated =
+        Emrys::internal::propagateInPlace(methods::iterated(), state, makeModel(), 1.0);
 }
 #endif
 
@@ -1498,7 +1499,7 @@ boundUncertainInput()
 {
     auto bound = Emrys::PosteriorCramerRaoBound<State>::create(makeInitial()).value();
     Eigen::Matrix<double, 4, 3> const truths = Eigen::Matrix<double, 4, 3>::Zero();
-    [[maybe_unused]] auto const predicted = bound.predict(makeModel(), truths, 1.0, makeNoise());
+    [[maybe_unused]] auto const propagated = bound.propagate(makeModel(), truths, 1.0, makeNoise());
 }
 #endif
 
@@ -1647,7 +1648,7 @@ modelMissesABlock()
         Eigen::Matrix<double, 5, 1>::Zero(),
         Eigen::Matrix<double, 5, 5>::Identity()
     };
-    [[maybe_unused]] auto const predicted = Emrys::predict(Emrys::methods::linearized(), prior, makeModel(), 1.0);
+    [[maybe_unused]] auto const propagated = Emrys::propagate(Emrys::methods::linearized(), prior, makeModel(), 1.0);
 }
 #endif
 
@@ -1680,8 +1681,9 @@ linearizedAboutTwice()
 }
 #endif
 
-#if defined(PREDICT_REFERENCE_TWICE)  // static_assert: ProcessModel.h: a prediction's linearizedAbout() reference comes
-[[maybe_unused]] auto const predicted = Emrys::predict(
+#if defined(PROPAGATE_REFERENCE_TWICE)  // static_assert: ProcessModel.h: a propagation's linearizedAbout() reference
+                                        // comes
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeInitial(),
     makeModel(),
@@ -2054,7 +2056,7 @@ makeFleetPrior()
 using FleetPosition = Emrys::TagPath<Fleet, Position>;
 
 #if defined(RANDOM_WALK_INSIDE_REPETITIONS)  // static_assert: TagPath.h: this path continues inside a repeated block
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeFleetPrior(),
     Emrys::blockwise(Emrys::RandomWalk<FleetPosition>{0.1}, Emrys::RandomWalk<Emrys::TagPath<Fleet, Velocity>>{0.1}),
@@ -2063,7 +2065,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #endif
 
 #if defined(KINEMATIC_INSIDE_REPETITIONS)  // static_assert: TagPath.h: this path continues inside a repeated block
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeFleetPrior(),
     Emrys::ConstantVelocity<FleetPosition, Emrys::TagPath<Fleet, Velocity>>{0.1},
@@ -2072,7 +2074,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #endif
 
 #if defined(ORNSTEIN_UHLENBECK_INSIDE_REPETITIONS)  // static_assert: TagPath.h: this path continues inside a
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeFleetPrior(),
     Emrys::blockwise(
@@ -2084,7 +2086,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 #endif
 
 #if defined(ZERO_INSIDE_REPETITIONS)  // static_assert: TagPath.h: this path continues inside a repeated block
-[[maybe_unused]] auto const predicted = Emrys::predict(
+[[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeFleetPrior(),
     Emrys::blockwise(Emrys::Zero<FleetPosition>{1.0}, Emrys::Constant<Emrys::TagPath<Fleet, Velocity>>{}),

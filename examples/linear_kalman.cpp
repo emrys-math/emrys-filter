@@ -71,7 +71,7 @@ main()
         {
             truth = Emrys::simulate<State>(truth, motion, rng);
             Eigen::Vector2d const z = Emrys::simulate<State>(truth, fix, rng);
-            filter.predict();
+            filter.propagate();
             auto const updated = filter.update(Emrys::observe(fix, z));
             if (!updated)
             {

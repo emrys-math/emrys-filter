@@ -2,7 +2,7 @@
 
 // The ranging problem solved with EmrysFilter by each of the four filters mherb/kalman has, so
 // that mherb_ranging.h has a counterpart for each: the extended and the unscented Kalman filter,
-// each over a covariance (KalmanFilter) or a square root of it (SqrtKalmanFilter). The prediction
+// each over a covariance (KalmanFilter) or a square root of it (SqrtKalmanFilter). The propagation
 // is the fixed-step constant-velocity model of emrys_ranging.h in every kind, which is exact for
 // this linear model as sigma points through it are. The extended kinds update by the ranges'
 // analytic Jacobian over the position, as emrys_ranging.h does. The unscented kinds update by
@@ -45,22 +45,22 @@ public:
         , m_filter{makeFilter(scenario)}
     {}
 
-    /// Moves the estimate forward by the scenario's time step. The square-root filter's prediction
-    /// fails only for sigma points with a negative center weight, which a linearized prediction
+    /// Moves the estimate forward by the scenario's time step. The square-root filter's propagation
+    /// fails only for sigma points with a negative center weight, which a linearized propagation
     /// has none of, so a failure stops the program.
     void
-    predict()
+    propagate()
     {
         if constexpr (isSqrt(Kind))
         {
-            if (!m_filter.predict())
+            if (!m_filter.propagate())
             {
                 std::abort();
             }
         }
         else
         {
-            m_filter.predict();
+            m_filter.propagate();
         }
     }
 

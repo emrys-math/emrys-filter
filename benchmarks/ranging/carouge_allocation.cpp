@@ -29,7 +29,7 @@ class RangingCarougeAllocation : public ::testing::Test
 
 TYPED_TEST_SUITE(RangingCarougeAllocation, Ranging::CarougeCases);
 
-// After one step to warm up, twenty predict-update steps of each implementation make no heap
+// After one step to warm up, twenty propagate-update steps of each implementation make no heap
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingCarougeAllocation, StepsDoNotAllocate)
 {
@@ -40,9 +40,9 @@ TYPED_TEST(RangingCarougeAllocation, StepsDoNotAllocate)
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 21, 1));
     auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
     auto carouge = Ranging::CarougeRanging<D, A, Scalar>{scenario};
-    emrys.predict();
+    emrys.propagate();
     emrys.update(ranges[0]);
-    carouge.predict();
+    carouge.propagate();
     carouge.update(ranges[0]);
 
     Benchmark::heapAllocations = 0;
@@ -50,9 +50,9 @@ TYPED_TEST(RangingCarougeAllocation, StepsDoNotAllocate)
     Benchmark::countingHeap = true;
     for (std::size_t k = 1; k < ranges.size(); ++k)
     {
-        emrys.predict();
+        emrys.propagate();
         emrys.update(ranges[k]);
-        carouge.predict();
+        carouge.propagate();
         carouge.update(ranges[k]);
     }
     Benchmark::countingHeap = false;

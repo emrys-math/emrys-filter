@@ -2,7 +2,7 @@
 // (step 14, [smoothing]), and the Rao-Blackwellized particle and point-mass filters over pmr states take
 // their allocators and step within their resources after warm-up, with fixed-step models too
 // [fixed-step-models], the particle filter under a user's policy that brings its memory, off the global heap
-// [execution-policies], its prediction with an uncertain input from construction on, Roughen, the kernel density
+// [execution-policies], its propagation with an uncertain input from construction on, Roughen, the kernel density
 // estimate, drawSample() and drawSampleWithLogDensity() between steps, and a Monte Carlo divergence from the
 // estimate, every resampler, the prunes of the particle states, the Rao-Blackwellized states'
 // collapsed(), and a batched likelihood widened by an uncertain input, whose dual numbers take the
@@ -57,9 +57,9 @@ using Emrys::SharedCovariance;
 namespace resamplers = Emrys::resamplers;
 namespace upkeep = Emrys::upkeep;
 
-template <typename Model, typename Predict>
+template <typename Model, typename Propagate>
 void
-expectParticleFilterStepsWithinItsResource(Model const & model, Predict const & predict)
+expectParticleFilterStepsWithinItsResource(Model const & model, Propagate const & propagate)
 {
     auto resource = CountingResource{arenaBytes};
     auto const allocator = Pmr{&resource};
@@ -77,7 +77,7 @@ expectParticleFilterStepsWithinItsResource(Model const & model, Predict const & 
     auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
     expectStepsAllocateNothing(
         [&](int k) {
-            predict(filter, rng);
+            propagate(filter, rng);
             static_cast<void>(filter.update(makeFix(fixAt(k))));
             static_cast<void>(resampling(filter.state()));
         },
@@ -86,17 +86,17 @@ expectParticleFilterStepsWithinItsResource(Model const & model, Predict const & 
     EXPECT_EQ(filter.state().size(), particleCount);
 }
 
-// A ParticleFilter over a pmr ParticleSet with a set capacity takes its allocator, and predict,
+// A ParticleFilter over a pmr ParticleSet with a set capacity takes its allocator, and propagate,
 // update, and resampling allocate nothing after warm-up, with a fixed-step model too.
 TEST(Allocation, ParticleFilterStepsWithinItsResource)
 {
     expectParticleFilterStepsWithinItsResource(makeModel(), [](auto & filter, auto & rng) {
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
     });
     expectParticleFilterStepsWithinItsResource(
         FixedStepModel{makeModel(), State{}, timeStep},
         [](auto & filter, auto & rng) {
-            filter.predict(rng);
+            filter.propagate(rng);
         }
     );
 }
@@ -163,7 +163,7 @@ batchedBiasedFix(Eigen::Vector2d const & z)
 }  // namespace
 
 // A particle filter whose process and measurement models are batched keeps each batch's input and
-// output in scratch from its own resource, so its predict and update allocate nothing after warm-up,
+// output in scratch from its own resource, so its propagate and update allocate nothing after warm-up,
 // and so does an update whose uncertain input widens the likelihood, whose dual numbers, a column per
 // particle, go into the same scratch ([batched-functions], [allocation]).
 TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
@@ -180,7 +180,7 @@ TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
     auto filter = ParticleFilter{batchedModel(), std::move(particles)};
     expectStepsAllocateNothing(
         [&](int k) {
-            filter.predict(rng, timeStep);
+            filter.propagate(rng, timeStep);
             static_cast<void>(filter.update(batchedFix(fixAt(k))));
             static_cast<void>(filter.update(batchedBiasedFix(fixAt(k))));
         },
@@ -209,17 +209,17 @@ TEST(Allocation, ParticleFilterSetStateFollowsTheAllocator)
     kept.setState(draw(Pmr{&other}, 2 * particleCount));
     EXPECT_EQ(kept.get_allocator(), Pmr{&resource});
     EXPECT_EQ(kept.state().size(), 2 * particleCount);
-    kept.predict(rng, timeStep);
+    kept.propagate(rng, timeStep);
     EXPECT_TRUE(kept.update(makeFix(fixAt(1)))->accepted);
 
     using Allocator = Propagating<std::byte>;
     auto filter = ParticleFilter{makeModel(), draw(Allocator{1}, particleCount)};
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     EXPECT_TRUE(filter.update(makeFix(fixAt(0)))->accepted);
     filter.setState(draw(Allocator{2}, 2 * particleCount));
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     auto const before = propagatingAllocations;
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     EXPECT_TRUE(filter.update(makeFix(fixAt(1)))->accepted);
     EXPECT_TRUE(upkeep::resample(rng)(filter.state()));
     EXPECT_EQ(propagatingAllocations[1], before[1]);
@@ -325,7 +325,7 @@ struct PolicyWithMemory : EmrysTest::ReversedPolicy
 
 }  // namespace
 
-// Under a user's policy with an allocator, a particle filter of several chunks predicts, updates,
+// Under a user's policy with an allocator, a particle filter of several chunks propagates, updates,
 // resamples when its effective sample size falls, and reads its moments without the global heap,
 // as under Sequential: its own buffers come from its resource after warm-up, and the primitives'
 // scratch from the policy's memory, which a pool reuses after warm-up.
@@ -347,7 +347,7 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyStaysOffTheHeap)
     auto filter = ParticleFilter{makeModel(), std::move(particles)};
     auto const resampling = upkeep::whenEss(policy, std::less{}, 0.5, upkeep::resample(policy, rng));
     auto const step = [&](int k) {
-        filter.predict(policy, rng, timeStep);
+        filter.propagate(policy, rng, timeStep);
         static_cast<void>(filter.update(policy, makeFix(fixAt(k))));
         static_cast<void>(resampling(filter.state()));
         EXPECT_TRUE(filter.state().moments(policy));
@@ -434,10 +434,10 @@ makeBatchedLaplaceFix(Eigen::Vector2d const & z)
 
 }  // namespace
 
-// A particle filter predicting with an uncertain input under Sequential draws one particle's
-// normals at a time, so from its first prediction on it asks neither its resource nor the heap for
+// A particle filter propagating with an uncertain input under Sequential draws one particle's
+// normals at a time, so from its first propagation on it asks neither its resource nor the heap for
 // memory: no warm-up is excused, since nothing grows to hold the input's rows [allocation].
-TEST(Allocation, ParticleFilterPredictsWithAnUncertainInputFromConstructionOn)
+TEST(Allocation, ParticleFilterPropagatesWithAnUncertainInputFromConstructionOn)
 {
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{7};
@@ -456,7 +456,7 @@ TEST(Allocation, ParticleFilterPredictsWithAnUncertainInputFromConstructionOn)
         auto const watch = HeapWatch{};
         for (int k = 0; k < 100; ++k)
         {
-            filter.predict(rng, timeStep, accelerometer);
+            filter.propagate(rng, timeStep, accelerometer);
         }
         heap = watch.allocations();
     }
@@ -464,8 +464,8 @@ TEST(Allocation, ParticleFilterPredictsWithAnUncertainInputFromConstructionOn)
     EXPECT_EQ(resource.allocations(), constructed) << "allocations from the resource after construction";
 }
 
-// Under a user's policy with an allocator, the same prediction draws every particle's normals,
-// the input's rows among them, into the filter's own scratch, which the first prediction grows
+// Under a user's policy with an allocator, the same propagation draws every particle's normals,
+// the input's rows among them, into the filter's own scratch, which the first propagation grows
 // past the noise's rows it was reserved for; after that one, neither the filter's resource, the
 // policy's memory, nor the heap gives anything [allocation], [execution-policies].
 TEST(Allocation, ParticleFilterUnderAUsersPolicyReusesItsDrawsForAnUncertainInput)
@@ -485,11 +485,11 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyReusesItsDrawsForAnUncertainInpu
     auto filter = ParticleFilter{accelerated(), std::move(particles)};
     auto const accelerometer = makeAccelerometer();
     auto const step = [&](int) {
-        filter.predict(policy, rng, timeStep, accelerometer);
+        filter.propagate(policy, rng, timeStep, accelerometer);
     };
     int const constructed = resource.allocations();
     step(0);
-    EXPECT_GT(resource.allocations(), constructed) << "the first prediction grows the draws";
+    EXPECT_GT(resource.allocations(), constructed) << "the first propagation grows the draws";
     int const warmed = scratch.allocations();
     expectStepsAllocateNothing(step, &resource);
     EXPECT_EQ(scratch.allocations(), warmed) << "allocations from the policy's memory after warm-up";
@@ -598,7 +598,7 @@ TEST(Allocation, CopiesKeepTheirSourcesResourceAndCapacity)
             auto const watch = HeapWatch{};
             for (int k = 0; k < 10; ++k)
             {
-                stepped.predict(rng, timeStep);
+                stepped.propagate(rng, timeStep);
                 static_cast<void>(stepped.update(makeFix(fixAt(k))));
                 static_cast<void>(resampling(stepped.state()));
             }
@@ -641,7 +641,7 @@ TEST(Allocation, FixedLagParticleSmoothingStepsWithinItsResource)
     auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
     auto const step = [&](int k) {
         window.push(filter.state());
-        filter.predict(rng, timeStep);
+        filter.propagate(rng, timeStep);
         static_cast<void>(filter.update(makeFix(fixAt(k))));
         static_cast<void>(resampling(filter.state()));
         window.smooth(filter.state());
@@ -687,7 +687,7 @@ expectRbpFilterStepsWithinItsResource(Model const & model)
     auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng), upkeep::roughen(rng, 0.2));
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter, rng);
+            propagateOverTheStep(filter, rng);
             EXPECT_TRUE(updateInto(makeFix<Position>(fixAt(k))));
             EXPECT_TRUE(updateInto(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
             EXPECT_TRUE(filter.update(makeLaplaceFix(fixAt(k)), result));
@@ -702,8 +702,8 @@ expectRbpFilterStepsWithinItsResource(Model const & model)
 }
 
 // An RbParticleFilter over a pmr ParticleGaussian, under both covariance forms, takes its allocator and runs
-// predict, two updates and two likelihoods, the second batched, into one result, and resampling and roughening without
-// allocating after warm-up, with a fixed-step model too, whose prediction given each particle takes the cached
+// propagate, two updates and two likelihoods, the second batched, into one result, and resampling and roughening
+// without allocating after warm-up, with a fixed-step model too, whose propagation given each particle takes the cached
 // transition.
 TEST(Allocation, RbpFilterStepsWithinItsResource)
 {
@@ -728,7 +728,7 @@ TEST(Allocation, RbpFilterOverABoundedRestStepsWithoutAllocating)
         auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
         auto const resampling = upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng));
         expectStepsAllocateNothing([&](int k) {
-            filter.predict(rng, timeStep);
+            filter.propagate(rng, timeStep);
             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(covariance)>, SharedCovariance>)
             {
                 EXPECT_TRUE(filter.update(makeOffsetFix(fixAt(k)), result));
@@ -769,7 +769,7 @@ TEST(Allocation, ParticlePrunesStayWithinTheResource)
     auto filter = ParticleFilter{makeModel(), std::move(particles)};
     expectStepsAllocateNothing(
         [&](int k) {
-            filter.predict(rng, timeStep);
+            filter.propagate(rng, timeStep);
             static_cast<void>(filter.update(makeFix(fixAt(k))));
             prune(filter.state(), rng);
         },
@@ -785,7 +785,7 @@ TEST(Allocation, ParticlePrunesStayWithinTheResource)
     auto result = typename decltype(rbFilter)::UpdateType{rbFilter.get_allocator()};
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(rbFilter, rng);
+            propagateOverTheStep(rbFilter, rng);
             EXPECT_TRUE(rbFilter.update(makeFix<Position>(fixAt(k)), result));
             prune(rbFilter.state(), rng);
         },
@@ -807,13 +807,13 @@ expectRbpFilterScratchFollowsAPropagatingAllocator()
         return Emrys::drawParticleGaussian<Position>(makeInitial(), count, rng, Covariance{}, Allocator{id});
     };
     auto filter = RbParticleFilter{makeModel(), draw(1, particleCount)};
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(0))));
     filter.setState(draw(2, 2 * particleCount));
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.state().size(), 2 * particleCount);
     auto const before = propagatingAllocations;
-    filter.predict(rng, timeStep);
+    filter.propagate(rng, timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(1))));
     ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
     EXPECT_TRUE(upkeep::resample(rng)(filter.state()));
@@ -866,7 +866,7 @@ expectRbpmFilterStepsWithinItsResource()
 
     expectStepsAllocateNothing(
         [&](int k) {
-            predictOverTheStep(filter);
+            propagateOverTheStep(filter);
             EXPECT_TRUE(updateInto(makeFix<Position>(Eigen::Vector2d{0.5, -0.5} + 0.1 * fixAt(k) / (k + 1))));
             EXPECT_TRUE(updateInto(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
             EXPECT_TRUE(filter.update(makeLaplaceFix(Eigen::Vector2d{0.5, -0.5}), result));
@@ -878,7 +878,7 @@ expectRbpmFilterStepsWithinItsResource()
 }
 
 // An RbPointMassFilter over a pmr grid moved in, under both covariance forms, takes its allocator and runs
-// predict, two updates and a likelihood into one result, and PruneBelow without allocating after warm-up, with a
+// propagate, two updates and a likelihood into one result, and PruneBelow without allocating after warm-up, with a
 // fixed-step model over the rest too.
 TEST(Allocation, RbpmFilterStepsWithinItsResource)
 {
@@ -908,13 +908,13 @@ expectRbpmFilterScratchFollowsAPropagatingAllocator()
     using Rest = typename decltype(makeGrid(1, 3))::RestSpace;
     auto const velocity = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d::Identity()};
     auto filter = RbPointMassFilter{RandomWalk<Velocity>{0.01}, makeGrid(1, 3), velocity, Covariance{}};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
     filter.setState(typename decltype(filter)::StateType{makeGrid(2, 5), velocity});
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.state().size(), 25);
     auto const before = propagatingAllocations;
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
     ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
     EXPECT_EQ(propagatingAllocations[1], before[1]);
@@ -1008,13 +1008,13 @@ TEST(Allocation, HybridRbpFilterScratchFollowsAPropagatingAllocator)
         Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeModel(0.01)), Emrys::when<Maneuvering>(makeModel(4.0))),
         draw(1, particleCount)
     };
-    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.propagate(rng, timeStep));
     ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(0))));
     filter.setState(draw(2, 2 * particleCount));
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.state().size(), 2 * particleCount);
     auto const before = propagatingAllocations;
-    ASSERT_TRUE(filter.predict(rng, timeStep));
+    ASSERT_TRUE(filter.propagate(rng, timeStep));
     ASSERT_TRUE(filter.update(makeFix<Position>(fixAt(1))));
     ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
     EXPECT_TRUE(upkeep::resample(rng)(filter.state()));
@@ -1053,13 +1053,13 @@ TEST(Allocation, HybridRbpmFilterScratchFollowsAPropagatingAllocator)
         makeGrid(1, 3),
         hybridIn(1)
     };
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
     filter.setState(typename decltype(filter)::StateType{makeGrid(2, 5), hybridIn(2)});
     EXPECT_EQ(filter.get_allocator(), Allocator{2});
     EXPECT_EQ(filter.state().size(), 25);
     auto const before = propagatingAllocations;
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
     ASSERT_TRUE(filter.update(makeFix<Velocity>(Eigen::Vector2d{1.0, 0.5})));
     EXPECT_EQ(propagatingAllocations[1], before[1]);

@@ -3,7 +3,7 @@
 // reads() select repetitions of a repeated block, and on<Path>() of such a model. As in
 // selected_reads.cpp, a state written with one tag per repetition, Composite<Position, Heading, First,
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,
-// in the same order, so an update or a prediction through a selection must equal the one through the
+// in the same order, so an update or a propagation through a selection must equal the one through the
 // tagged blocks; the two differ only in the sizes Eigen fixes at compile time, hence the tolerance.
 // Also covered: the selections a composition and a placement hold, parts that spell one selection in
 // two ways, and the assertion on parts that read different repetitions under one name, in a
@@ -360,11 +360,11 @@ expectSamePosterior(Selected const & selected, ByTag const & byTag, Prior const 
     EXPECT_GT((a.mean() - prior).norm(), 1e-3);
 }
 
-// Two predictions agree in their means and in their covariances' lower triangles, and the
-// prediction moved the state from the mean \a prior.
+// Two propagations agree in their means and in their covariances' lower triangles, and the
+// propagation moved the state from the mean \a prior.
 template <typename Selected, typename ByTag, typename Prior>
 void
-expectSamePrediction(Selected const & selected, ByTag const & byTag, Prior const & prior)
+expectSamePropagation(Selected const & selected, ByTag const & byTag, Prior const & prior)
 {
     EXPECT_LT((selected.mean() - byTag.mean()).norm(), 1e-12);
     Eigen::MatrixXd const lowerA = selected.covarianceLower().template triangularView<Eigen::Lower>();
@@ -528,40 +528,40 @@ TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
 }
 
 // A composition of process models whose parts read a list of repetitions under one name, in an
-// order that is not the state's, predicts as the composition that reads the tagged blocks in that
+// order that is not the state's, propagates as the composition that reads the tagged blocks in that
 // order, by linearization and by sigma points.
 TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
 {
     auto const order = std::array{2, 0, 1};
     auto const selected = mapProcess(order, order);
     auto const byTag = taggedProcess();
-    expectSamePrediction(
-        Emrys::predict(methods::linearized(), mapPrior(), selected, 0.5),
-        Emrys::predict(methods::linearized(), taggedPrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::linearized(), mapPrior(), selected, 0.5),
+        Emrys::propagate(methods::linearized(), taggedPrior(), byTag, 0.5),
         mapMean()
     );
-    expectSamePrediction(
-        Emrys::predict(methods::unscented(), mapPrior(), selected, 0.5),
-        Emrys::predict(methods::unscented(), taggedPrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::unscented(), mapPrior(), selected, 0.5),
+        Emrys::propagate(methods::unscented(), taggedPrior(), byTag, 0.5),
         mapMean()
     );
 }
 
 // A composition of process models placed on a block selects in that block: the map's model placed
-// on the map of a larger state predicts as the tagged model placed on the tagged map.
+// on the map of a larger state propagates as the tagged model placed on the tagged map.
 TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
 {
     auto const order = std::array{2, 0, 1};
     auto const selected = blockwise(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(order, order)));
     auto const byTag = blockwise(RandomWalk<Drift>{0.02}, on<TaggedSurvey>(taggedProcess()));
-    expectSamePrediction(
-        Emrys::predict(methods::linearized(), sitePrior(), selected, 0.5),
-        Emrys::predict(methods::linearized(), taggedSitePrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::linearized(), sitePrior(), selected, 0.5),
+        Emrys::propagate(methods::linearized(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
-    expectSamePrediction(
-        Emrys::predict(methods::unscented(), sitePrior(), selected, 0.5),
-        Emrys::predict(methods::unscented(), taggedSitePrior(), byTag, 0.5),
+    expectSamePropagation(
+        Emrys::propagate(methods::unscented(), sitePrior(), selected, 0.5),
+        Emrys::propagate(methods::unscented(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
 }
@@ -591,7 +591,7 @@ TEST(SelectedPlacement, PartsThatDisagreeAssert)
     auto const process =
         blockwise(RandomWalk<Drift>{0.02}, on<Survey>(mapProcess(std::array{2, 0, 1}, std::array{0, 1, 2})));
     EXPECT_DEATH(
-        std::ignore = Emrys::predict(methods::linearized(), sitePrior(), process, 0.5),
+        std::ignore = Emrys::propagate(methods::linearized(), sitePrior(), process, 0.5),
         "select the same ones"
     );
 }

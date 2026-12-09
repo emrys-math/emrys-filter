@@ -977,7 +977,7 @@ observedResidual(R const & resolved, Space const & space, Eigen::MatrixBase<Pred
  */
 template <typename R, typename Method, typename F, typename... Args>
 [[nodiscard]] auto
-transformPrediction(R const & resolved, Method const & method, F const & f, Args const &... args)
+transformMeasurementOver(R const & resolved, Method const & method, F const & f, Args const &... args)
 {
     return transformBy(method, f, resolved.space(), args...);
 }
@@ -998,18 +998,18 @@ transformMeasurementBy(R const & resolved, Method const & method, F const & f, R
                     resolved.template affineCoordinates<false>(),
                     resolved.affineShared()
                 };
-                return transformPrediction(resolved, factored, f, withCross(read), inputs...);
+                return transformMeasurementOver(resolved, factored, f, withCross(read), inputs...);
             }
             else
             {
-                return transformPrediction(resolved, method, f, withCross(read), inputs...);
+                return transformMeasurementOver(resolved, method, f, withCross(read), inputs...);
             }
         },
         resolved.inputs()
     );
 }
 
-/** transformPrediction() of the blocks read, \a read, marked for the cross-covariance, and of the
+/** transformMeasurementOver() of the blocks read, \a read, marked for the cross-covariance, and of the
  * call's uncertain inputs after it, with the coordinates the model's affine() names factored out
  * of a sigma-point method (decisions.md [affine-coordinates]). A method spread by axes that can fail
  * takes their root of the blocks read first, and the result is then a \c std::expected, with the
@@ -1096,14 +1096,14 @@ struct ValueOfOutcome<std::expected<T, E>>
  */
 template <typename R, typename Method, typename F, typename G, typename... Args>
 [[nodiscard]] decltype(auto)
-linearizePrediction(R const & resolved, Method const & method, F const & f, G const & g, Args const &... args)
+linearizeMeasurementOver(R const & resolved, Method const & method, F const & f, G const & g, Args const &... args)
 {
     using Problem = Transform<F const, typename R::Out, Args...>;
     auto const problem = Problem{f, resolved.space(), args...};
     return g(problem, linearizeAt(method, problem));
 }
 
-/** linearizePrediction() of the blocks read, \a read, marked for the cross-covariance, and of the
+/** linearizeMeasurementOver() of the blocks read, \a read, marked for the cross-covariance, and of the
  * call's uncertain inputs after it, as transformMeasurement() lays them out.
  */
 template <typename R, typename Method, typename F, typename Read, typename G>
@@ -1112,26 +1112,31 @@ linearizeMeasurement(R const & resolved, Method const & method, F const & f, Rea
 {
     return std::apply(
         [&](auto const &... inputs) -> decltype(auto) {
-            return linearizePrediction(resolved, method, f, g, withCross(read), inputs...);
+            return linearizeMeasurementOver(resolved, method, f, g, withCross(read), inputs...);
         },
         resolved.inputs()
     );
 }
 
 /** A linearized predicted measurement's space, mean, and covariance \f$ J \Sigma_{xy} \f$ as its two factors,
- * which conditionOnPrediction() reads as it would a %Gaussian's, without one being assembled. The
+ * which conditionOnPredictedMeasurement() reads as it would a %Gaussian's, without one being assembled. The
  * covariance is formed only when asked for, so that covariancePlus() can accumulate it into the noise.
  * Valid while its parts are.
  */
 template <typename Space, typename Vector, typename Jacobian, typename Cross>
-class PredictionMoments
+class PredictedMeasurementMoments
 {
 public:
 
     /** The predicted measurement in \a space with mean \a mean and covariance \a jacobian times
      * \a cross, the Jacobian in the joint input and that input's cross-covariance with the measurement.
      */
-    PredictionMoments(Space const & space, Vector const & mean, Jacobian const & jacobian, Cross const & cross)
+    PredictedMeasurementMoments(
+        Space const & space,
+        Vector const & mean,
+        Jacobian const & jacobian,
+        Cross const & cross
+    )
         : m_space{space}
         , m_mean{mean}
         , m_jacobian{jacobian}
@@ -1145,21 +1150,21 @@ public:
         return m_space;
     }
 
-    /** \returns the predicted mean */
+    /** \returns the predicted measurement's mean */
     [[nodiscard]] Vector const &
     mean() const
     {
         return m_mean;
     }
 
-    /** \returns the predicted covariance, as an expression */
+    /** \returns the predicted measurement's covariance, as an expression */
     [[nodiscard]] auto
     covarianceLower() const
     {
         return multiply(m_jacobian, m_cross);
     }
 
-    /** \returns the predicted covariance plus \a noise, as a \a Matrix, with the product accumulated
+    /** \returns the predicted measurement's covariance plus \a noise, as a \a Matrix, with the product accumulated
      * into a copy of \a noise; or, where every size is fixed and a column of \a Matrix is not a
      * whole number of 16-byte packets (internal::paddedSize), in one pass, the noise added to each
      * coefficient of the product. There the copy is read back by the accumulation in packets other
@@ -1207,13 +1212,13 @@ public:
 private:
 
     Space const & m_space;        ///< the measurement space
-    Vector const & m_mean;        ///< the predicted mean
+    Vector const & m_mean;        ///< the predicted measurement's mean
     Jacobian const & m_jacobian;  ///< the Jacobian in the joint input
     Cross const & m_cross;        ///< the joint input's cross-covariance with the measurement
 };
 
 /** \returns the covariance of the predicted measurement \a y plus the noise covariance \a noise, as
- * a \a Matrix: by PredictionMoments::covariancePlus() when \a y has it, and otherwise as \a y's
+ * a \a Matrix: by PredictedMeasurementMoments::covariancePlus() when \a y has it, and otherwise as \a y's
  * covariance added to a copy of \a noise.
  */
 template <typename Matrix, typename Output, typename Noise>
@@ -1339,7 +1344,7 @@ mixtureOutcome(Update & update)
 /** What updates::Joseph takes from a measurement's linearization (decisions.md [linearization-forms]): its Jacobian
  * \f$ H_S \f$ in the prior's difference coordinates \a indices, zero outside them, and \a error, a
  * callable returning \f$ N + \Omega \f$, the covariance the linearization leaves unexplained before
- * additive noise, which only that form calls. Each method gives both from its prediction's parts,
+ * additive noise, which only that form calls. Each method gives both from its propagation's parts,
  * as products, so that the update needs no factorization of the prior and recovers no noise by
  * subtraction: the linear methods their Jacobian and the inputs' \f$ \sum_k J_k C_k J_k^T \f$, the
  * sigma-point methods \f$ \Psi^T S^{-1} \f$ and their \f$ N + \Omega \f$. The indices are the
@@ -1360,7 +1365,7 @@ ReadLinearization(Jacobian, Indices const &, Error) -> ReadLinearization<Jacobia
 
 /// \endcond
 
-/** \returns \f$ N \f$ of a linear method's prediction of \a resolved, whose joint Jacobian over the
+/** \returns \f$ N \f$ of a linear method's propagation of \a resolved, whose joint Jacobian over the
  * Transform \a problem is \a jacobian, as a \a Matrix: \f$ \sum_k J_k C_k J_k^T \f$ over the call's
  * uncertain inputs, which follow the blocks read among the problem's inputs, and zero without them.
  * \a covariances are the \f$ C_k \f$, symmetric, as symmetricInputCovariances() makes them.
@@ -1600,7 +1605,7 @@ template <
     typename Jacobian,
     typename Sink>
 [[nodiscard]] decltype(auto)
-conditionOnPrediction(
+conditionOnPredictedMeasurement(
     Prior const & prior,
     R const & resolved,
     Output const & y,

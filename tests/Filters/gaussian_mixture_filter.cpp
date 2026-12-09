@@ -149,7 +149,7 @@ struct Moments4
 };
 
 Moments4
-predictByHand(Moments4 const & x)
+propagateByHand(Moments4 const & x)
 {
     Matrix4 const f = transitionMatrix();
     return {f * x.mean, f * x.cov * f.transpose() + processNoise()};
@@ -219,8 +219,8 @@ using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>>;
 
 TYPED_TEST_SUITE(GaussianMixtureFilterMethodTest, Methods);
 
-// The deduction guide picks the space and model, the accessors work, prediction moves each
-// component by the hand prediction and leaves the weights alone, and the state can be pruned in
+// The deduction guide picks the space and model, the accessors work, propagation moves each
+// component by the hand propagation and leaves the weights alone, and the state can be pruned in
 // place between steps.
 TEST(GaussianMixtureFilter, DeducesItsTypeAndHoldsItsParts)
 {
@@ -234,12 +234,12 @@ TEST(GaussianMixtureFilter, DeducesItsTypeAndHoldsItsParts)
     EXPECT_EQ(&std::as_const(filter).model(), &filter.model());
     EXPECT_EQ(&filter.recursion().model(), &filter.model());
 
-    // Prediction moves each component and leaves the weights alone.
-    filter.predict(timeStep);
+    // Propagation moves each component and leaves the weights alone.
+    filter.propagate(timeStep);
     auto it = filter.state().begin();
     for (auto const & component : prior)
     {
-        Moments4 const expected = predictByHand({component.component.mean(), component.component.covarianceLower()});
+        Moments4 const expected = propagateByHand({component.component.mean(), component.component.covarianceLower()});
         EXPECT_LT((it->component.mean() - expected.mean).norm(), 1e-12);
         EXPECT_LT((it->component.covarianceLower() - expected.cov).norm(), 1e-12);
         EXPECT_EQ(it->logWeight, component.logWeight);
@@ -262,14 +262,14 @@ TEST(GaussianMixtureFilter, SetStateReplacesTheState)
     auto const fix = makeFix(Eigen::Vector2d{1.2, 0.4}, methods::linearized());
     auto filter = GaussianMixtureFilter{makeModel(), first};
     auto reference = GaussianMixtureFilter{makeModel(), second};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(fix, reductions::keep()));
 
     filter.setState(second);
     ASSERT_EQ(filter.state().size(), 3);
     for (auto * const each : {&filter, &reference})
     {
-        each->predict(timeStep);
+        each->propagate(timeStep);
         ASSERT_TRUE(each->update(fix, reductions::keep()));
     }
     ASSERT_EQ(filter.state().size(), reference.state().size());
@@ -284,9 +284,9 @@ TEST(GaussianMixtureFilter, SetStateReplacesTheState)
 }
 
 // With a FixedStepModel [fixed-step-models] the filter deduces the model's method, with its parameters, and
-// predict() takes no step. Over three fixes it matches a filter predicting over the step: exactly
+// propagate() takes no step. Over three fixes it matches a filter propagating over the step: exactly
 // under Unscented, which takes the same path with the same noise, and to rounding under Linearized,
-// which predicts by the cached transition.
+// which propagates by the cached transition.
 TEST(GaussianMixtureFilter, AFixedStepModelFixesTheStepAndTheMethod)
 {
     using Emrys::FixedStepModel;
@@ -315,10 +315,10 @@ TEST(GaussianMixtureFilter, AFixedStepModelFixesTheStepAndTheMethod)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.4}, {1.9, 1.1}, {3.2, 1.4}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        cached.predict();
-        continuousCached.predict(timeStep);
-        unscented.predict();
-        continuousUnscented.predict(timeStep);
+        cached.propagate();
+        continuousCached.propagate(timeStep);
+        unscented.propagate();
+        continuousUnscented.propagate(timeStep);
         ASSERT_TRUE(cached.update(makeFix(z, methods::linearized())));
         ASSERT_TRUE(continuousCached.update(makeFix(z, methods::linearized())));
         ASSERT_TRUE(unscented.update(makeFix(z, methods::unscented())));
@@ -338,8 +338,8 @@ TYPED_TEST(GaussianMixtureFilterMethodTest, OneComponentMatchesTheKalmanFilter)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.4}, {1.9, 1.1}, {3.2, 1.4}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        mixture.predict(timeStep);
-        single.predict(timeStep);
+        mixture.propagate(timeStep);
+        single.propagate(timeStep);
         auto const mixed = mixture.update(makeFix(z, TypeParam{}));
         auto const expected = single.update(makeFix(z, TypeParam{}));
         ASSERT_TRUE(mixed);
@@ -368,7 +368,7 @@ TEST(GaussianMixtureFilter, ReweightsEachComponentByItsLikelihood)
     auto filter =
         GaussianMixtureFilter{makeModel(), makeMixture({{priorWeights[0], means[0]}, {priorWeights[1], means[1]}})};
     auto const z = Eigen::Vector2d{2.0, 0.5};
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     auto const result = filter.update(makeFix(z, methods::linearized()));
     ASSERT_TRUE(result);
 
@@ -376,8 +376,8 @@ TEST(GaussianMixtureFilter, ReweightsEachComponentByItsLikelihood)
     auto logJoint = std::vector<double>{};
     for (std::size_t i = 0; i < 2; ++i)
     {
-        Moments4 const predicted = predictByHand({means[i], Matrix4{initialVariances.asDiagonal()}});
-        expected[i] = updateByHand(predicted, z, Eigen::Vector2d::Zero(), R);
+        Moments4 const propagated = propagateByHand({means[i], Matrix4{initialVariances.asDiagonal()}});
+        expected[i] = updateByHand(propagated, z, Eigen::Vector2d::Zero(), R);
         logJoint.push_back(std::log(priorWeights[i]) + expected[i].logLikelihood);
         EXPECT_NEAR(result->components[i].logLikelihood(), expected[i].logLikelihood, 1e-12);
     }
@@ -431,7 +431,7 @@ TEST(GaussianMixtureFilter, KeepMatchesTheExactPosteriorUnderMixtureNoise)
     double totalLogLikelihood = 0;
     for (Eigen::Vector2d const & z : fixes)
     {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         auto const result = filter.update(makeFix(z, methods::linearized(), noise), reductions::keep());
         ASSERT_TRUE(result);
         totalLogLikelihood += result->logLikelihood();
@@ -439,10 +439,10 @@ TEST(GaussianMixtureFilter, KeepMatchesTheExactPosteriorUnderMixtureNoise)
         auto next = std::vector<Branch>{};
         for (Branch const & branch : exact)
         {
-            Moments4 const predicted = predictByHand(branch.moments);
+            Moments4 const propagated = propagateByHand(branch.moments);
             for (std::size_t k = 0; k < 2; ++k)
             {
-                auto const updated = updateByHand(predicted, z, offsets[k], noiseCovs[k]);
+                auto const updated = updateByHand(propagated, z, offsets[k], noiseCovs[k]);
                 next.push_back(
                     {branch.logWeight + std::log(noiseWeights[k]) + updated.logLikelihood, updated.posterior}
                 );
@@ -486,7 +486,7 @@ TEST(GaussianMixtureFilter, CarriesAnAmbiguityUntilAMeasurementResolvesIt)
     for (int step = 0; step < 5; ++step)
     {
         truth = transitionMatrix() * truth;
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         ASSERT_TRUE(filter.update(makeRange(truth.head<2>().norm(), methods::unscented())));
         auto const weights = normalizedWeights(filter.state());
         EXPECT_NEAR(weights[0], 0.5, 1e-9) << "step " << step;
@@ -498,7 +498,7 @@ TEST(GaussianMixtureFilter, CarriesAnAmbiguityUntilAMeasurementResolvesIt)
     EXPECT_LT(std::abs(blended.mean()(0)), 1e-6);
 
     truth = transitionMatrix() * truth;
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix(truth.head<2>(), methods::unscented())));
     auto const weights = normalizedWeights(filter.state());
     EXPECT_GT(weights[0], 1 - 1e-12);
@@ -720,7 +720,7 @@ TEST(GaussianMixtureFilter, KeepWithTruncationRejectsInjectedOutliers)
         bool const outlier = step % 7 == 0;
         Eigen::Vector2d const z = truth.head<2>() + Eigen::Vector2d{gaussian(rng), gaussian(rng)}
                                 + (outlier ? Eigen::Vector2d{60.0, 0.0} : Eigen::Vector2d::Zero());
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         ASSERT_TRUE(filter.update(makeFix(z, methods::linearized(), robustNoise), reductions::keep()));
         ASSERT_TRUE(filter.state().pruneToSize(maxComponents));
         EXPECT_LE(filter.state().size(), maxComponents);
@@ -838,7 +838,7 @@ TEST(GaussianMixtureFilter, APolicyOfTheUsersOwnAddsTheBranchesItKeeps)
 }
 
 // A recursion of the user's own (tests/user_recursion.h) runs on each component: MixtureFilter deduces it from the
-// constructor as its last argument, after a prediction every component's covariance is the plain mixture filter's
+// constructor as its last argument, after a propagation every component's covariance is the plain mixture filter's
 // times alpha squared with the means and weights unchanged, and an update on that prior matches the plain filter's
 // [filters-and-recursions], [user-extension-points].
 TEST(GaussianMixtureFilter, UserRecursionRunsOnEachComponent)
@@ -858,8 +858,8 @@ TEST(GaussianMixtureFilter, UserRecursionRunsOnEachComponent)
     auto plain = GaussianMixtureFilter{makeModel(), initial};
     static_assert(std::is_same_v<decltype(plain)::RecursionType, Inner>);
 
-    filter.predict(timeStep);
-    plain.predict(timeStep);
+    filter.propagate(timeStep);
+    plain.propagate(timeStep);
     ASSERT_EQ(filter.state().size(), plain.state().size());
     for (Eigen::Index i = 0; i < filter.state().size(); ++i)
     {
@@ -891,12 +891,12 @@ TEST(GaussianMixtureFilter, UserRecursionRunsOnEachComponent)
 }
 
 // A recursion of the user's own runs a fixed-step model's steps on each component and records their joints, and its
-// predict() may return a std::expected (Recursion.h). Guarded (tests/user_recursion.h) here refuses a step that takes
-// a component's first variance past a limit. Of two components, the wider is refused at once: predict() returns the
-// error, that component keeps its prior, and the other moves, as MixtureFilter::predict() documents; and
-// predict(Steps{n}) stops at the first step that reports an error, so the other component moves once more, not n times.
-// FadingMemory, whose predict() returns nothing, advances by a count as that many calls do. predictJoint(), over a
-// fixed step and over a time step, records the recursion's joints, here the plain filter's.
+// propagate() may return a std::expected (Recursion.h). Guarded (tests/user_recursion.h) here refuses a step that takes
+// a component's first variance past a limit. Of two components, the wider is refused at once: propagate() returns the
+// error, that component keeps its prior, and the other moves, as MixtureFilter::propagate() documents; and
+// propagate(Steps{n}) stops at the first step that reports an error, so the other component moves once more, not n
+// times. FadingMemory, whose propagate() returns nothing, advances by a count as that many calls do. propagateJoint(),
+// over a fixed step and over a time step, records the recursion's joints, here the plain filter's.
 TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
 {
     using Emrys::FixedStepModel;
@@ -913,16 +913,16 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
 
     // The narrow component's first variance is 5.03 after one step, 8.27 after two, and 13.9 after
     // three; the wide one's is 20.03 after one.
-    auto const withinLimit = [](GaussianParams<State> const & predicted) {
-        return predicted.covarianceLower()(0, 0) < 10.0;
+    auto const withinLimit = [](GaussianParams<State> const & propagated) {
+        return propagated.covarianceLower()(0, 0) < 10.0;
     };
     auto filter = Emrys::MixtureFilter{EmrysTest::Guarded{Inner{model}, withinLimit}, initial};
-    static_assert(std::is_same_v<decltype(filter.predict()), std::expected<void, Emrys::GaussianError>>);
-    static_assert(std::is_same_v<decltype(filter.predict(Steps{3})), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(filter.propagate()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(filter.propagate(Steps{3})), std::expected<void, Emrys::GaussianError>>);
     auto alone = KalmanFilter{model, narrow};
 
-    auto const first = filter.predict();
-    alone.predict();
+    auto const first = filter.propagate();
+    alone.propagate();
     ASSERT_FALSE(first);
     EXPECT_EQ(first.error(), Emrys::GaussianError::NotPositiveDefinite);
     ASSERT_EQ(filter.state().size(), 2);
@@ -933,8 +933,8 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     EXPECT_EQ(filter.state()[0].logWeight, std::log(0.25));
     EXPECT_EQ(filter.state()[1].logWeight, std::log(0.75));
 
-    EXPECT_FALSE(filter.predict(Steps{3}));
-    alone.predict();
+    EXPECT_FALSE(filter.propagate(Steps{3}));
+    alone.propagate();
     EXPECT_EQ(filter.state()[0].component.mean(), alone.state().mean());
     EXPECT_EQ(filter.state()[0].component.covarianceLower(), alone.state().covarianceLower());
     EXPECT_EQ(filter.state()[1].component.covarianceLower(), wide.covarianceLower());
@@ -945,8 +945,8 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     };
     auto accepting = Emrys::MixtureFilter{EmrysTest::Guarded{Inner{model}, always}, initial};
     auto plain = GaussianMixtureFilter{model, initial};
-    EXPECT_TRUE(accepting.predict(Steps{2}));
-    plain.predict(Steps{2});
+    EXPECT_TRUE(accepting.propagate(Steps{2}));
+    plain.propagate(Steps{2});
     for (Eigen::Index i = 0; i < 2; ++i)
     {
         EXPECT_EQ(accepting.state()[i].component.mean(), plain.state()[i].component.mean());
@@ -956,10 +956,10 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     constexpr double alpha = 1.1;
     auto fading = Emrys::MixtureFilter{EmrysTest::FadingMemory{Inner{model}, alpha}, initial};
     auto counted = fading;
-    static_assert(std::is_void_v<decltype(fading.predict(Steps{2}))>);
-    fading.predict();
-    fading.predict();
-    counted.predict(Steps{2});
+    static_assert(std::is_void_v<decltype(fading.propagate(Steps{2}))>);
+    fading.propagate();
+    fading.propagate();
+    counted.propagate(Steps{2});
     for (Eigen::Index i = 0; i < 2; ++i)
     {
         EXPECT_EQ(counted.state()[i].component.covarianceLower(), fading.state()[i].component.covarianceLower());
@@ -971,20 +971,20 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
         {
             EXPECT_EQ(joint.logWeights[i], expected.logWeights[i]);
             EXPECT_EQ(joint.joints[i].filtered.mean(), expected.joints[i].filtered.mean());
-            EXPECT_EQ(joint.joints[i].predicted.mean(), expected.joints[i].predicted.mean());
-            EXPECT_EQ(joint.joints[i].predicted.covarianceLower(), expected.joints[i].predicted.covarianceLower());
+            EXPECT_EQ(joint.joints[i].propagated.mean(), expected.joints[i].propagated.mean());
+            EXPECT_EQ(joint.joints[i].propagated.covarianceLower(), expected.joints[i].propagated.covarianceLower());
             EXPECT_EQ(joint.joints[i].cross, expected.joints[i].cross);
         }
     };
-    expectSameJoints(accepting.predictJoint(), plain.predictJoint());
+    expectSameJoints(accepting.propagateJoint(), plain.propagateJoint());
     EXPECT_EQ(accepting.state()[1].component.covarianceLower(), plain.state()[1].component.covarianceLower());
 
     using Timed = Emrys::KalmanRecursion<Emrys::Gaussian<State>, decltype(makeModel())>;
     auto timed = Emrys::MixtureFilter{EmrysTest::Guarded{Timed{makeModel()}, always}, initial};
     auto timedPlain = GaussianMixtureFilter{makeModel(), initial};
-    expectSameJoints(timed.predictJoint(timeStep), timedPlain.predictJoint(timeStep));
+    expectSameJoints(timed.propagateJoint(timeStep), timedPlain.propagateJoint(timeStep));
     EXPECT_EQ(timed.state()[1].component.covarianceLower(), timedPlain.state()[1].component.covarianceLower());
-    EXPECT_TRUE(timed.predict(timeStep));
+    EXPECT_TRUE(timed.propagate(timeStep));
 }
 
 // A policy of the user's own that adds a branch's component by copy, as a const reference, leaves the same components

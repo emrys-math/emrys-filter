@@ -63,10 +63,10 @@ TEST(Time, TimeStepAdmitsFloatingPointDurationsAndTheScalar)
     static_assert(!TimeStep<Eigen::Vector2d, double>);
 }
 
-// What a fixed-step filter's predict(inputs...) rejects as a leading argument: a number of any type
+// What a fixed-step filter's propagate(inputs...) rejects as a leading argument: a number of any type
 // or a duration, which it would take as an input and ignore ([fixed-step-models]), but not a vector, a
-// Steps, which goes to predict(Steps, ...), or nothing.
-TEST(Time, FixedStepPredictionRejectsALeadingStep)
+// Steps, which goes to propagate(Steps, ...), or nothing.
+TEST(Time, FixedStepPropagationRejectsALeadingStep)
 {
     using Emrys::internal::leadsWithTimeStep;
     static_assert(leadsWithTimeStep<double> && leadsWithTimeStep<float const &, Eigen::Vector2d>);

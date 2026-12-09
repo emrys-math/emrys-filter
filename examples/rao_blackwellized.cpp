@@ -110,8 +110,8 @@ main()
             truth = Emrys::simulate<State>(truth, motion, rng, dt);
             Emrys::ValueVector<Ranges> const z = Emrys::simulate<State>(truth, ranges, rng);
 
-            // Unlike a Kalman filter's, the prediction draws new positions, so it takes the generator.
-            filter.predict(rng, dt);
+            // Unlike a Kalman filter's, the propagation draws new positions, so it takes the generator.
+            filter.propagate(rng, dt);
             auto const updated = filter.update(Emrys::observe(Emrys::methods::linearized(), ranges, z));
             if (!updated || !updated->accepted)
             {

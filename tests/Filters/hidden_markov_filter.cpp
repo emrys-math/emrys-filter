@@ -94,25 +94,25 @@ TEST(HiddenMarkovFilter, DeducesFromTheChain)
 }
 
 // setState() replaces the state and chain() the chain between steps: from certain rain, a chain
-// that keeps the weather with probability 0.9 predicts rain with 0.9. A mutable state() changes the
-// state where it is: from certain dry weather, the chain predicts rain with 0.1.
+// that keeps the weather with probability 0.9 propagates rain with 0.9. A mutable state() changes the
+// state where it is: from certain dry weather, the chain propagates rain with 0.1.
 TEST(HiddenMarkovFilter, ReplacesItsStateAndChain)
 {
     auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value()};
     EXPECT_EQ(std::as_const(filter).chain().matrix(), MarkovChain<Weather>::persistent(0.7).value().matrix());
     filter.setState(CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0}));
     filter.chain() = MarkovChain<Weather>::persistent(0.9).value();
-    filter.predict();
+    filter.propagate();
     EXPECT_DOUBLE_EQ(filter.state().toDensity().value().probability<Rain>(), 0.9);
 
     EXPECT_EQ(&filter.state(), &std::as_const(filter).state());
     filter.state().setWeights(Eigen::Vector2d{0.0, 1.0});
-    filter.predict();
+    filter.propagate();
     EXPECT_DOUBLE_EQ(filter.state().toDensity().value().probability<Rain>(), 0.1);
 }
 
 // Two days with an umbrella, Π = [[0.7, 0.3], [0.3, 0.7]], from even odds. By hand: day one's
-// evidence is 0.55 and the posterior of rain 9/11; day two predicts rain with
+// evidence is 0.55 and the posterior of rain 9/11; day two propagates rain with
 // (0.7 · 9 + 0.3 · 2) / 11 = 6.9/11, its evidence is (6.9 · 0.9 + 4.1 · 0.2) / 11 = 7.03/11, and the
 // posterior of rain is 6.21/7.03. The log-evidence is the sum of the two days'.
 TEST(HiddenMarkovFilter, MatchesAHandComputedForwardPass)
@@ -126,7 +126,7 @@ TEST(HiddenMarkovFilter, MatchesAHandComputedForwardPass)
     EXPECT_NEAR(first->logLikelihood(), std::log(0.55), 1e-15);
     EXPECT_NEAR(filter.state().toDensity().value().probability<Rain>(), 9.0 / 11.0, 1e-15);
 
-    filter.predict();
+    filter.propagate();
     EXPECT_NEAR(filter.state().toDensity().value().probability<Rain>(), 6.9 / 11.0, 1e-15);
     auto const second = filter.update(umbrella);
     ASSERT_TRUE(second);
@@ -139,7 +139,7 @@ TEST(HiddenMarkovFilter, MatchesAHandComputedForwardPass)
 }
 
 // A starting state's weights need not sum to one: weights of 5 and 5 give the hand-computed pass
-// above, the update normalizing them. Weights of zero are carried through a prediction unchecked
+// above, the update normalizing them. Weights of zero are carried through a propagation unchecked
 // and fail the update with ZeroSum, which leaves the state and the log-evidence as they were.
 TEST(HiddenMarkovFilter, ChecksTheStateWeightsAtTheUpdate)
 {
@@ -153,7 +153,7 @@ TEST(HiddenMarkovFilter, ChecksTheStateWeightsAtTheUpdate)
     EXPECT_NEAR(weighted.state().toDensity().value().probability<Rain>(), 9.0 / 11.0, 1e-15);
 
     auto zero = HiddenMarkovFilter{chain, CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{0, 0})};
-    zero.predict();
+    zero.propagate();
     EXPECT_EQ(zero.update(umbrella).error(), WeightError::ZeroSum);
     EXPECT_EQ(zero.state().logTotalWeight().error(), WeightError::ZeroSum);
     EXPECT_EQ(zero.logEvidence(), 0.0);
@@ -161,7 +161,7 @@ TEST(HiddenMarkovFilter, ChecksTheStateWeightsAtTheUpdate)
 
 // With an identity emission table every observation names the value, so the filter's state is
 // certain of the true value at every step of a simulated run, and each step's evidence is the
-// predicted probability of the value observed.
+// propagated probability of the value observed.
 TEST(HiddenMarkovFilter, IdentityEmissionRecoversTheSequence)
 {
     using Space = Finite<4>;
@@ -175,12 +175,12 @@ TEST(HiddenMarkovFilter, IdentityEmissionRecoversTheSequence)
         if (k > 0)
         {
             value = Emrys::simulate(value, chain, rng);
-            filter.predict();
+            filter.propagate();
         }
-        double const predicted = filter.state().toDensity().value().probability(value);
+        double const propagated = filter.state().toDensity().value().probability(value);
         auto const evidence = filter.update(identity.observe(value));
         ASSERT_TRUE(evidence);
-        EXPECT_NEAR(evidence->logLikelihood(), std::log(predicted), 1e-14);
+        EXPECT_NEAR(evidence->logLikelihood(), std::log(propagated), 1e-14);
         EXPECT_EQ(filter.state().toDensity().value().mostProbable(), value);
         EXPECT_DOUBLE_EQ(filter.state().toDensity().value().probability(value), 1.0);
     }
@@ -220,7 +220,7 @@ TEST(HiddenMarkovFilter, ImpossibleArrivalLeavesTheState)
     auto const still = ContinuousTimeMarkovChain<Weather>{};
     auto filter =
         HiddenMarkovFilter{still, CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0})};
-    auto const joint = filter.predictJoint(1.0, ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}});
+    auto const joint = filter.propagateJoint(1.0, ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}});
     ASSERT_FALSE(joint);
     EXPECT_EQ(joint.error(), WeightError::ZeroSum);
     EXPECT_EQ(filter.state().toDensity().value().probability<Rain>(), 1.0);
@@ -241,7 +241,7 @@ TEST(HiddenMarkovFilter, RunTimeCardinality)
     double logEvidence = 0;
     for (Eigen::Index const z : {0, 1, 1, 0})
     {
-        filter.predict();
+        filter.propagate();
         reference = chain.matrix().transpose() * reference;
         ASSERT_TRUE(filter.update(table.observe(z)));
         reference = reference.cwiseProduct(emission.col(z));
@@ -283,19 +283,19 @@ TEST(HiddenMarkovFilter, ModulatedPoissonMatchesTheClosedFormLikelihood)
     for (int const gap : mmppGaps)
     {
         double const tau = gap / 100.0;
-        ASSERT_TRUE(filter.predict(tau, ArrivalInterval<Weather>{mmppRates}));
+        ASSERT_TRUE(filter.propagate(tau, ArrivalInterval<Weather>{mmppRates}));
         forward = forward * Eigen::Matrix2d{(subGenerator * tau).exp()} * rates;
         logLikelihood += std::log(forward.sum());
         forward /= forward.sum();
         EXPECT_NEAR(filter.state().toDensity().value().probability<Rain>(), forward(0), 1e-12);
     }
-    ASSERT_TRUE(filter.predict(mmppClosingGap / 100.0, ArrivalInterval<Weather>{mmppRates, false}));
+    ASSERT_TRUE(filter.propagate(mmppClosingGap / 100.0, ArrivalInterval<Weather>{mmppRates, false}));
     forward = forward * Eigen::Matrix2d{(subGenerator * (mmppClosingGap / 100.0)).exp()};
     logLikelihood += std::log(forward.sum());
     EXPECT_NEAR(filter.logEvidence(), logLikelihood, 1e-11);
 }
 
-// The approximate filter predicts over short steps of h and counts the arrivals in each with a
+// The approximate filter propagates over short steps of h and counts the arrivals in each with a
 // PoissonEmission. A count is a probability where an arrival time is a density, so its
 // log-evidence exceeds the exact one by the number of arrivals times log h, and what is left is
 // the error of splitting e^{(Q - Λ)h} into e^{Qh} e^{-Λh}, of first order in h. The tolerances
@@ -308,9 +308,9 @@ TEST(HiddenMarkovFilter, CountedArrivalsConvergeToTheExactFilter)
     auto exact = HiddenMarkovFilter{chain, initial};
     for (int const gap : mmppGaps)
     {
-        ASSERT_TRUE(exact.predict(gap / 100.0, ArrivalInterval<Weather>{mmppRates}));
+        ASSERT_TRUE(exact.propagate(gap / 100.0, ArrivalInterval<Weather>{mmppRates}));
     }
-    ASSERT_TRUE(exact.predict(mmppClosingGap / 100.0, ArrivalInterval<Weather>{mmppRates, false}));
+    ASSERT_TRUE(exact.propagate(mmppClosingGap / 100.0, ArrivalInterval<Weather>{mmppRates, false}));
 
     auto errors = std::array<double, 2>{};
     for (std::size_t const refinement : {std::size_t{0}, std::size_t{1}})
@@ -319,7 +319,7 @@ TEST(HiddenMarkovFilter, CountedArrivalsConvergeToTheExactFilter)
         double const h = 0.01 / stepsPerHundredth;
         auto counted = HiddenMarkovFilter{chain, initial};
         auto const countStep = [&](Eigen::Index count) {
-            counted.predict(h);
+            counted.propagate(h);
             ASSERT_TRUE(counted.update(PoissonEmission<Weather>{mmppRates, count, h}));
         };
         for (int const gap : mmppGaps)
@@ -348,24 +348,24 @@ TEST(HiddenMarkovFilter, CountedArrivalsConvergeToTheExactFilter)
 }
 
 // The ordinary step over an interval ending in an arrival the state makes impossible fails as the step that records
-// its joint does: predict(dt, interval) returns ZeroSum, and the state and the log-evidence are as they were. From
+// its joint does: propagate(dt, interval) returns ZeroSum, and the state and the log-evidence are as they were. From
 // certain rain, an interval whose arrival rate is zero in rain and positive in dry weather, on a chain that never
 // leaves rain, has probability zero.
-TEST(HiddenMarkovFilter, AnImpossibleArrivalFailsThePredictionAndLeavesTheState)
+TEST(HiddenMarkovFilter, AnImpossibleArrivalFailsThePropagationAndLeavesTheState)
 {
     auto const still = ContinuousTimeMarkovChain<Weather>{};
     auto filter =
         HiddenMarkovFilter{still, CategoricalParams<Weather>::fromWeights(Weather{}, Eigen::Vector2d{1.0, 0.0})};
     auto const before = filter.state().logWeights();
-    auto const predicted = filter.predict(1.0, ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}});
-    ASSERT_FALSE(predicted);
-    EXPECT_EQ(predicted.error(), WeightError::ZeroSum);
+    auto const propagated = filter.propagate(1.0, ArrivalInterval<Weather>{Eigen::Array2d{0.0, 5.0}});
+    ASSERT_FALSE(propagated);
+    EXPECT_EQ(propagated.error(), WeightError::ZeroSum);
     EXPECT_TRUE(filter.state().logWeights().matrix() == before.matrix());
     EXPECT_EQ(filter.state().toDensity().value().probability<Rain>(), 1.0);
     EXPECT_EQ(filter.logEvidence(), 0.0);
 }
 
-// A filter over float chains follows the double filter through predictions and updates, and a continuous-time
+// A filter over float chains follows the double filter through propagations and updates, and a continuous-time
 // chain's, over intervals, which is where the log weights underflow sooner and the normalization at each update is
 // what keeps them in range: the log-likelihoods, the probabilities, and the log-evidence agree to 4e-6 relative to
 // their size (relative_difference.h), where the worst seen is 3.7e-7, and a wrong step is of order one.
@@ -379,8 +379,8 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
     double const bound = 4e-6;
     for (Eigen::Index const z : {0, 0, 1, 0, 1, 1, 0, 0, 0, 1})
     {
-        doubled.predict();
-        floated.predict();
+        doubled.propagate();
+        floated.propagate();
         auto const exact = doubled.update(umbrellaTable.observe(z));
         auto const rounded = floated.update(table.observe(z));
         ASSERT_TRUE(exact && rounded);
@@ -403,11 +403,11 @@ TEST(HiddenMarkovFilter, AFloatFilterTracksTheDoubleFilter)
     static_assert(std::is_same_v<decltype(continuousFloat)::Scalar, float>);
     for (double const dt : {0.5, 0.25, 2.0})
     {
-        continuous.predict(dt);
-        continuousFloat.predict(float(dt));
+        continuous.propagate(dt);
+        continuousFloat.propagate(float(dt));
     }
-    ASSERT_TRUE(continuous.predict(0.5, ArrivalInterval<Weather>{Eigen::Array2d{0.5, 6.0}}));
-    ASSERT_TRUE(continuousFloat.predict(0.5F, ArrivalInterval<Weather, float>{Eigen::Array2f{0.5F, 6.0F}}));
+    ASSERT_TRUE(continuous.propagate(0.5, ArrivalInterval<Weather>{Eigen::Array2d{0.5, 6.0}}));
+    ASSERT_TRUE(continuousFloat.propagate(0.5F, ArrivalInterval<Weather, float>{Eigen::Array2f{0.5F, 6.0F}}));
     EXPECT_LE(
         EmrysTest::relativeDifference(
             continuousFloat.state().toDensity().value().probability<Rain>(),

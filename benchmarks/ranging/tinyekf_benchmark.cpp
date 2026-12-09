@@ -1,7 +1,7 @@
 // The ranging benchmark against TinyEKF: times EmrysFilter's EKF of emrys_ranging_kinds.h against
 // TinyEKF's of tinyekf_ranging.h, over the planar and spatial cases of benchmark.cpp, with the
 // analytic Jacobian, the only one TinyEKF has, and reports the ratio of their time per
-// predict-update step. TinyEKF is written for microcontrollers, where the claim it backs is
+// propagate-update step. TinyEKF is written for microcontrollers, where the claim it backs is
 // measured in code size and cycles (docs/design/benchmarks.md, claim 6); this runner is its desktop
 // half, beside mherb_benchmark.cpp's table.
 //
@@ -64,11 +64,11 @@ benchmarkCase(Options const & options)
         return TinyFilter{scenario};
     };
     auto const emrysStep = [&](EmrysFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
     auto const tinyStep = [&](TinyFilter & filter, std::size_t k) {
-        filter.predict();
+        filter.propagate();
         filter.update(ranges[k]);
     };
 
@@ -137,9 +137,9 @@ floatRow()
     auto worstTiny = Distance{0, 0};
     for (std::size_t k = 0; k < TrajectoryLength; ++k)
     {
-        reference.predict();
-        emrys.predict();
-        tiny.predict();
+        reference.propagate();
+        emrys.propagate();
+        tiny.propagate();
         reference.update(run.ranges[k]);
         emrys.update(floatRanges[k]);
         tiny.update(floatRanges[k]);
@@ -177,7 +177,7 @@ main(int argc, char ** argv)
     if (!options.count)
     {
         Benchmark::printPreamble("Ranging EKF, analytic Jacobian", "TinyEKF");
-        std::printf("Nanoseconds per predict-update step, %d batches of each filter per case.\n\n", options.samples);
+        std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
         std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over TinyEKF's.\n");
         std::printf("* The pair does not agree, and the difference is TinyEKF's: the float table below gives it.\n\n");
         Benchmark::printColumns("case     scalar", TimingLabelWidth, "TinyEKF");

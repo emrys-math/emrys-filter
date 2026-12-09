@@ -2,7 +2,7 @@
 // collapsing over modes and by dimension, one mode is a Kalman filter, a hand-computed IMM step with Markov outlier
 // states, noise by mode axis read as memoryless outliers by a Kalman filter and matched by an IMM with a memoryless
 // chain, a measurement per value of a mode axis, fixed-step models fix the step and the method, the mode moves by the
-// chain over each step, fixed-step models take a continuous-time chain over their step, each mode predicts by its own
+// chain over each step, fixed-step models take a continuous-time chain over their step, each mode propagates by its own
 // method, rejected modes lose their probability, a maneuver is detected, a cruise mode that resets the acceleration it
 // doesn't use hands the maneuvering mode none after a maneuver, a burst of outliers is ridden out, and a recursion of
 // the user's own runs the steps ([filters-and-recursions], [user-extension-points]).
@@ -152,7 +152,7 @@ Eigen::Matrix2d const R{{1.0, 0.2}, {0.2, 0.8}};
 constexpr double outlierScale = 100;
 
 // Constant velocity slowed by a drag quadratic in each velocity coordinate, v' = v - c dt v * v: a
-// model that isn't affine, so that Linearized and Unscented predict it differently.
+// model that isn't affine, so that Linearized and Unscented propagate it differently.
 auto
 makeDragModel(double density)
 {
@@ -248,11 +248,11 @@ densityOf(std::size_t mode)
     return mode / 2 == 0 ? quiet : agile;
 }
 
-// Mixes by the chain over the step, \a transitions, and predicts each mode over \a dt with the
+// Mixes by the chain over the step, \a transitions, and propagates each mode over \a dt with the
 // noise density density(mode).
 template <typename Density>
 void
-predictByHandWith(HandImm & imm, Eigen::Matrix4d const & transitions, Density density, double dt = timeStep)
+propagateByHandWith(HandImm & imm, Eigen::Matrix4d const & transitions, Density density, double dt = timeStep)
 {
     std::size_t const n = imm.probabilities.size();
     auto next = HandImm{std::vector<double>(n, 0.0), std::vector<Vector4>(n), std::vector<Matrix4>(n)};
@@ -283,11 +283,11 @@ predictByHandWith(HandImm & imm, Eigen::Matrix4d const & transitions, Density de
     imm = next;
 }
 
-// predictByHandWith() with each mode's density by its maneuver, densityOf(mode).
+// propagateByHandWith() with each mode's density by its maneuver, densityOf(mode).
 void
-predictByHand(HandImm & imm, Eigen::Matrix4d const & transitions, double dt = timeStep)
+propagateByHand(HandImm & imm, Eigen::Matrix4d const & transitions, double dt = timeStep)
 {
-    predictByHandWith(imm, transitions, densityOf, dt);
+    propagateByHandWith(imm, transitions, densityOf, dt);
 }
 
 // Updates each mode with noise scale noiseScale(mode) and the predicted measurement offset by
@@ -471,8 +471,8 @@ TEST(ImmFilter, OneModeIsAKalmanFilter)
     EXPECT_TRUE(imm.recursion().partitions(State{}));
     for (int k = 1; k <= 3; ++k)
     {
-        imm.predict(timeStep);
-        kalman.predict(timeStep);
+        imm.propagate(timeStep);
+        kalman.propagate(timeStep);
         auto const fix = makeFix(Eigen::Vector2d{1.1 * k, 0.4 * k});
         auto const immUpdate = imm.update(fix);
         auto const kalmanUpdate = kalman.update(fix);
@@ -489,7 +489,7 @@ TEST(ImmFilter, OneModeIsAKalmanFilter)
 // A recursion of the user's own over the hybrid, FadingModes over an ImmRecursion
 // (tests/user_recursion.h), meets Recursion by its interface alone, is deduced from
 // ImmFilter{recursion, state} as the filter's recursion argument, with an upkeep after it too, and
-// runs the filter's steps: after a prediction each mode's mean and probability are the plain IMM's
+// runs the filter's steps: after a propagation each mode's mean and probability are the plain IMM's
 // and its covariance the plain IMM's times alpha squared, and the update, returned or into a
 // result from emptyUpdate(), is the plain IMM's on that prior. The tolerance is rounding: the two
 // run the same arithmetic [filters-and-recursions], [user-extension-points].
@@ -528,8 +528,8 @@ TEST(ImmFilter, UserRecursionRunsTheSteps)
     static_assert(std::is_same_v<decltype(result), decltype(plain.update(fix))::value_type>);
     for (int k = 1; k <= 3; ++k)
     {
-        filter.predict(timeStep);
-        plain.predict(timeStep);
+        filter.propagate(timeStep);
+        plain.propagate(timeStep);
         for (Eigen::Index m = 0; m < 2; ++m)
         {
             EXPECT_LT((filter.state().conditional(m).mean() - plain.state().conditional(m).mean()).norm(), 1e-12);
@@ -571,11 +571,11 @@ TEST(ImmFilter, UserRecursionRunsTheSteps)
     }
 }
 
-// A recursion of the user's own over the hybrid runs fixed-step models' steps and records a joint, and its predict()
-// may return a std::expected (Recursion.h). FadingModes, whose predict() returns nothing, advances by a count as that
+// A recursion of the user's own over the hybrid runs fixed-step models' steps and records a joint, and its propagate()
+// may return a std::expected (Recursion.h). FadingModes, whose propagate() returns nothing, advances by a count as that
 // many calls do. Guarded over an ImmRecursion (tests/user_recursion.h) here refuses a step that takes a mode's first
-// variance past a limit: predict() returns its error, and predict(Steps{n}) stops at the first step refused, with the
-// state as the steps before it left it. predictJoint() returns the recursion's joint, here the plain IMM's.
+// variance past a limit: propagate() returns its error, and propagate(Steps{n}) stops at the first step refused, with
+// the state as the steps before it left it. propagateJoint() returns the recursion's joint, here the plain IMM's.
 TEST(ImmFilter, UserRecursionRunsFixedStepModelsAndRecordsAJoint)
 {
     using Emrys::FixedStepModel;
@@ -612,24 +612,24 @@ TEST(ImmFilter, UserRecursionRunsFixedStepModelsAndRecordsAJoint)
     constexpr double alpha = 1.1;
     auto fading = ImmFilter{EmrysTest::FadingModes{Inner{switching}, alpha}, initial};
     auto counted = fading;
-    static_assert(std::is_void_v<decltype(fading.predict())>);
-    static_assert(std::is_void_v<decltype(fading.predict(Steps{3}))>);
+    static_assert(std::is_void_v<decltype(fading.propagate())>);
+    static_assert(std::is_void_v<decltype(fading.propagate(Steps{3}))>);
     for (int k = 0; k < 3; ++k)
     {
-        fading.predict();
+        fading.propagate();
     }
-    counted.predict(Steps{3});
+    counted.propagate(Steps{3});
     expectSame(counted, fading);
 
     // The largest first variance among the modes after each of the plain IMM's steps: the guard
     // accepts the first two steps and refuses the third.
     auto plain = ImmFilter{chain, motion, initial};
     auto twoSteps = plain;
-    twoSteps.predict(Steps{2});
+    twoSteps.propagate(Steps{2});
     auto largest = std::vector<double>{};
     for (int k = 0; k < 3; ++k)
     {
-        plain.predict();
+        plain.propagate();
         largest.push_back(
             std::max(
                 plain.state().conditional(0).covarianceLower()(0, 0),
@@ -638,35 +638,35 @@ TEST(ImmFilter, UserRecursionRunsFixedStepModelsAndRecordsAJoint)
         );
     }
     double const limit = (largest[1] + largest[2]) / 2;
-    auto const withinLimit = [limit](StateType const & predicted) {
-        return predicted.conditional(0).covarianceLower()(0, 0) < limit
-            && predicted.conditional(1).covarianceLower()(0, 0) < limit;
+    auto const withinLimit = [limit](StateType const & propagated) {
+        return propagated.conditional(0).covarianceLower()(0, 0) < limit
+            && propagated.conditional(1).covarianceLower()(0, 0) < limit;
     };
     auto guarded = ImmFilter{EmrysTest::Guarded{Inner{switching}, withinLimit}, initial};
-    static_assert(std::is_same_v<decltype(guarded.predict()), std::expected<void, Emrys::GaussianError>>);
-    static_assert(std::is_same_v<decltype(guarded.predict(Steps{2})), std::expected<void, Emrys::GaussianError>>);
-    auto const refused = guarded.predict(Steps{5});
+    static_assert(std::is_same_v<decltype(guarded.propagate()), std::expected<void, Emrys::GaussianError>>);
+    static_assert(std::is_same_v<decltype(guarded.propagate(Steps{2})), std::expected<void, Emrys::GaussianError>>);
+    auto const refused = guarded.propagate(Steps{5});
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(), Emrys::GaussianError::NotPositiveDefinite);
     expectSame(guarded, twoSteps);
-    EXPECT_FALSE(guarded.predict());
+    EXPECT_FALSE(guarded.propagate());
     expectSame(guarded, twoSteps);
 
-    auto const joint = guarded.predictJoint();
-    auto const expected = twoSteps.predictJoint();
+    auto const joint = guarded.propagateJoint();
+    auto const expected = twoSteps.propagateJoint();
     static_assert(std::is_same_v<decltype(joint), decltype(expected)>);
     EXPECT_EQ(joint.transitions, expected.transitions);
     ASSERT_EQ(joint.joints.size(), 2u);
     for (std::size_t m = 0; m < 2; ++m)
     {
-        EXPECT_EQ(joint.joints[m].predicted.mean(), expected.joints[m].predicted.mean());
+        EXPECT_EQ(joint.joints[m].propagated.mean(), expected.joints[m].propagated.mean());
         EXPECT_EQ(joint.joints[m].cross, expected.joints[m].cross);
     }
     expectSame(guarded, twoSteps);
 }
 
-// Over four modes (maneuver times sensor state), predict() matches the hand IMM mixing by the chain
-// over the step and prediction, an update with inlier/outlier noise by the Sensor axis matches the hand update with
+// Over four modes (maneuver times sensor state), propagate() matches the hand IMM mixing by the chain
+// over the step and propagation, an update with inlier/outlier noise by the Sensor axis matches the hand update with
 // each mode's noise component and labels its branches, the outlier modes take the probability after a jump, and
 // a plain Gaussian fix updates every mode alike.
 TEST(ImmFilter, MatchesAHandComputedImmWithMarkovOutliers)
@@ -700,8 +700,8 @@ TEST(ImmFilter, MatchesAHandComputedImmWithMarkovOutliers)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.1}, {2.0, 0.5}, {9.0, -4.0}, {3.9, 0.9}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        filter.predict(timeStep);
-        predictByHand(hand, transitions);
+        filter.propagate(timeStep);
+        propagateByHand(hand, transitions);
         expectMatches(filter, hand, 1e-12);
 
         auto const update = filter.update(makeMarkovFix(z));
@@ -726,8 +726,8 @@ TEST(ImmFilter, MatchesAHandComputedImmWithMarkovOutliers)
     }
 
     // A fix with ordinary Gaussian noise updates every mode the same way.
-    filter.predict(timeStep);
-    predictByHand(hand, transitions);
+    filter.propagate(timeStep);
+    propagateByHand(hand, transitions);
     auto const plain = filter.update(makeFix(Eigen::Vector2d{5.0, 1.0}));
     ASSERT_TRUE(plain);
     EXPECT_NEAR(
@@ -751,7 +751,7 @@ TEST(ImmFilter, MatchesAHandComputedImmWithMarkovOutliers)
 // guide measured 1e-16): mixing with identical rows starts every mode from the collapsed Gaussian
 // that Collapse hands the Kalman filter, and each mode's likelihood is its component's. No
 // continuous-time chain has identical rows over a finite step, so the IMM's model is fixed-step,
-// predicting by its cached transition over the Kalman filters' step.
+// propagating by its cached transition over the Kalman filters' step.
 TEST(ImmFilter, NoiseByModeIsMemorylessWhereNoModeSpaceHasItsAxis)
 {
     GaussianParams<State> const initial = makeGaussian(Vector4{0, 0, 10, 0}, Vector4{10, 10, 4, 4});
@@ -764,9 +764,9 @@ TEST(ImmFilter, NoiseByModeIsMemorylessWhereNoModeSpaceHasItsAxis)
     {
         // A target at 10 m/s along x, with exact fixes but the fourth, 25 m off.
         Eigen::Vector2d const z{10.0 * k * timeStep, k == 4 ? 25.0 : 0.0};
-        imm.predict();
-        kalman.predict(timeStep);
-        robust.predict(timeStep);
+        imm.propagate();
+        kalman.propagate(timeStep);
+        robust.propagate(timeStep);
         auto const markov = imm.update(makeMarkovFix(z));
         auto const read = kalman.update(makeMarkovFix(z));
         auto const unmarked = robust.update(makeRobustFix(z));
@@ -824,9 +824,9 @@ TEST(ImmFilter, UpdatesEachModeByTheMeasurementItsValueSelects)
     EXPECT_GE(result.modes.capacity(), 4u);
     for (Eigen::Vector2d const & z : fixes)
     {
-        filter.predict(timeStep);
-        refilled.predict(timeStep);
-        predictByHand(hand, transitions);
+        filter.propagate(timeStep);
+        refilled.propagate(timeStep);
+        propagateByHand(hand, transitions);
 
         auto const update = filter.update(switchingFix(z));
         double const logEvidence = updateByHand(
@@ -862,8 +862,8 @@ TEST(ImmFilter, UpdatesEachModeByTheMeasurementItsValueSelects)
     hand = handStart;
     for (Eigen::Vector2d const & z : fixes)
     {
-        byManeuver.predict(timeStep);
-        predictByHand(hand, transitions);
+        byManeuver.propagate(timeStep);
+        propagateByHand(hand, transitions);
         auto const update = byManeuver.update(
             byMode<Maneuver>(when<Maneuvering>(makeBiasedFix(z, bias, 4.0)), when<Cruise>(makeFix(z)))
         );
@@ -920,9 +920,9 @@ TEST(ImmFilter, ChoosesTheModelByEachAxisItDependsOn)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.1}, {2.0, 0.5}, {9.0, -4.0}, {3.9, 0.9}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        nested.predict(timeStep);
-        flat.predict(timeStep);
-        predictByHandWith(hand, transitions, [&](std::size_t m) {
+        nested.propagate(timeStep);
+        flat.propagate(timeStep);
+        propagateByHandWith(hand, transitions, [&](std::size_t m) {
             return densities[m];
         });
         ASSERT_TRUE(nested.update(makeFix(z)));
@@ -979,9 +979,9 @@ TEST(ImmFilter, ChoosesTheMeasurementByOneAxisAndItsNoiseByAnother)
     auto const fixes = std::vector<Eigen::Vector2d>{{1.2, 0.1}, {2.0, 0.5}, {9.0, -4.0}, {3.9, 0.9}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        filter.predict(timeStep);
-        models.predict(timeStep);
-        predictByHand(hand, transitions);
+        filter.propagate(timeStep);
+        models.propagate(timeStep);
+        propagateByHand(hand, transitions);
 
         auto const fix = byMode<Maneuver>(
             when<Maneuvering>(makeBiasedFixWith(z, bias, sensorNoise(4.0, outlier))),
@@ -1020,9 +1020,9 @@ TEST(ImmFilter, ChoosesTheMeasurementByOneAxisAndItsNoiseByAnother)
 }
 
 // With fixed-step models [fixed-step-models], the IMM over four modes deduces through the abbreviation, takes
-// ModelsMethod as its method, each mode predicting by its model's, and predicts with no step. Over four fixes with
-// Markov outliers it matches the same filter predicting over the step: to rounding under Linearized, where each mode
-// predicts by its cached transition, and exactly under Unscented, which takes the same path with the same noise, also
+// ModelsMethod as its method, each mode propagating by its model's, and propagates with no step. Over four fixes with
+// Markov outliers it matches the same filter propagating over the step: to rounding under Linearized, where each mode
+// propagates by its cached transition, and exactly under Unscented, which takes the same path with the same noise, also
 // when the update refills one result.
 TEST(ImmFilter, FixedStepModelsFixTheStepAndTheMethod)
 {
@@ -1091,10 +1091,10 @@ TEST(ImmFilter, FixedStepModelsFixTheStepAndTheMethod)
     auto refilled = AxisUpdate{};
     for (Eigen::Vector2d const & z : fixes)
     {
-        cached.predict();
-        continuousCached.predict(timeStep);
-        unscented.predict();
-        continuousUnscented.predict(timeStep);
+        cached.propagate();
+        continuousCached.propagate(timeStep);
+        unscented.propagate();
+        continuousUnscented.propagate(timeStep);
         expectSame(cached, continuousCached, 1e-12);
         expectSame(unscented, continuousUnscented, 0.0);
         ASSERT_TRUE(cached.update(makeMarkovFix(z)));
@@ -1107,7 +1107,7 @@ TEST(ImmFilter, FixedStepModelsFixTheStepAndTheMethod)
     }
 }
 
-// The mode moves by the chain over each step, Pi = e^{Q dt}: predicted over half a step and then
+// The mode moves by the chain over each step, Pi = e^{Q dt}: propagated over half a step and then
 // over two, the IMM matches the hand IMM mixing by chain.transition(dt) for each, which for these
 // independent axes is the Kronecker product of each two-value chain's closed form, with
 // d = e^{-(a + b) dt}: [[b + a d, a (1 - d)], [b (1 - d), a + b d]] / (a + b).
@@ -1156,8 +1156,8 @@ TEST(ImmFilter, MovesTheModeByTheChainOverEachStep)
             }
         }
 
-        filter.predict(dt);
-        predictByHand(hand, transitions, dt);
+        filter.propagate(dt);
+        propagateByHand(hand, transitions, dt);
         expectMatches(filter, hand, 1e-12);
 
         Eigen::Vector2d const & z = fixes[k];
@@ -1172,9 +1172,9 @@ TEST(ImmFilter, MovesTheModeByTheChainOverEachStep)
 }
 
 // A switching model of fixed-step models given a continuous-time chain stores that chain over
-// their step, e^{Q dt}, and its IMM's predict() matches, to rounding, the IMM of the models stepped
-// by a time step predicting over that step with the continuous-time chain: each mode of the first
-// predicts by its cached transition.
+// their step, e^{Q dt}, and its IMM's propagate() matches, to rounding, the IMM of the models stepped
+// by a time step propagating over that step with the continuous-time chain: each mode of the first
+// propagates by its cached transition.
 TEST(ImmFilter, FixedStepModelsTakeTheContinuousTimeChainOverTheirStep)
 {
     constexpr double step = 0.5;
@@ -1219,8 +1219,8 @@ TEST(ImmFilter, FixedStepModelsTakeTheContinuousTimeChainOverTheirStep)
     auto const fixes = std::vector<Eigen::Vector2d>{{0.6, 0.1}, {1.1, -0.2}, {1.4, 0.3}, {2.2, 0.1}};
     for (Eigen::Vector2d const & z : fixes)
     {
-        fixed.predict();
-        timed.predict(step);
+        fixed.propagate();
+        timed.propagate(step);
         expectSame();
         ASSERT_TRUE(fixed.update(makeFix(z)));
         ASSERT_TRUE(timed.update(makeFix(z)));
@@ -1228,7 +1228,7 @@ TEST(ImmFilter, FixedStepModelsTakeTheContinuousTimeChainOverTheirStep)
     }
 }
 
-// With a method per mode [switching-models], each mode predicts by its
+// With a method per mode [switching-models], each mode propagates by its
 // model's own method where it carries one and by the filter's otherwise. On the chain that never
 // moves the modes don't mix, so over four fixes each matches a Kalman filter with its model and method, to
 // rounding: a constant-velocity mode under the filter's Linearized, and a drag mode given Unscented
@@ -1236,8 +1236,8 @@ TEST(ImmFilter, FixedStepModelsTakeTheContinuousTimeChainOverTheirStep)
 // so the match shows the mode took its own method. Fixed-step models with different methods, which a
 // filter refused before Q14, match the same Kalman filters, and the filter's method is ModelsMethod.
 // Under a chain that mixes, from one Gaussian shared by both modes, whose mixing gives that Gaussian
-// back, the first prediction matches too.
-TEST(ImmFilter, EachModePredictsByItsOwnMethod)
+// back, the first propagation matches too.
+TEST(ImmFilter, EachModePropagatesByItsOwnMethod)
 {
     using Emrys::FixedStepModel;
     using Emrys::withMethod;
@@ -1286,12 +1286,12 @@ TEST(ImmFilter, EachModePredictsByItsOwnMethod)
             << step;
     };
 
-    mixing.predict(timeStep);
-    filter.predict(timeStep);
-    fixed.predict();
-    cruise.predict(timeStep);
-    drag.predict(timeStep);
-    linearizedDrag.predict(timeStep);
+    mixing.propagate(timeStep);
+    filter.propagate(timeStep);
+    fixed.propagate();
+    cruise.propagate(timeStep);
+    drag.propagate(timeStep);
+    linearizedDrag.propagate(timeStep);
     expectMatches(mixing, cruise, drag, 0);
     EXPECT_GE((linearizedDrag.state().mean() - drag.state().mean()).tail<2>().cwiseAbs().minCoeff(), 0.19);
 
@@ -1300,10 +1300,10 @@ TEST(ImmFilter, EachModePredictsByItsOwnMethod)
     {
         if (k > 0)
         {
-            filter.predict(timeStep);
-            fixed.predict();
-            cruise.predict(timeStep);
-            drag.predict(timeStep);
+            filter.propagate(timeStep);
+            fixed.propagate();
+            cruise.propagate(timeStep);
+            drag.propagate(timeStep);
         }
         expectMatches(filter, cruise, drag, k);
         expectMatches(fixed, cruise, drag, k);
@@ -1338,7 +1338,7 @@ TEST(ImmFilter, ReturnsTheErrorOfModeProbabilitiesThatCannotBeNormalized)
 }
 
 // Under a Gate, a mode whose update is rejected keeps its Gaussian and gets probability zero, the
-// chain brings it back at the next prediction, and a fix rejected in every mode leaves the state
+// chain brings it back at the next propagation, and a fix rejected in every mode leaves the state
 // unchanged.
 TEST(ImmFilter, RejectedModesLoseTheirProbability)
 {
@@ -1360,9 +1360,9 @@ TEST(ImmFilter, RejectedModesLoseTheirProbability)
     EXPECT_EQ(filter.state().conditional<Cruise>().mean(), before.conditional<Cruise>().mean());
     EXPECT_GT(filter.state().conditional<Maneuvering>().mean()(0), 25.0);
 
-    // The chain brings the rejected mode back at the next prediction, with the probability of
+    // The chain brings the rejected mode back at the next propagation, with the probability of
     // jumping to it over the step, (1 - e^{-0.2}) / 2.
-    filter.predict(timeStep);
+    filter.propagate(timeStep);
     EXPECT_NEAR(
         filter.state().modes().toDensity().value().probability<Cruise>(),
         chain.transition(timeStep).matrix()(1, 0),
@@ -1411,8 +1411,8 @@ TEST(ImmFilter, DetectsAManeuver)
         truth(3) += accel * timeStep;
         Eigen::Vector2d const z = truth.head<2>() + noiseFactor.matrixL() * Eigen::Vector2d{normal(rng), normal(rng)};
 
-        imm.predict(timeStep);
-        cruiseOnly.predict(timeStep);
+        imm.propagate(timeStep);
+        cruiseOnly.propagate(timeStep);
         ASSERT_TRUE(imm.update(makeFix(z)));
         ASSERT_TRUE(cruiseOnly.update(makeFix(z)));
 
@@ -1479,7 +1479,7 @@ runAccelerationImm(AccelerationModel const & cruiseAcceleration)
         truth.head<2>() += truth.tail<2>() * timeStep + Eigen::Vector2d{0, 0.5 * accel};
         truth(3) += accel * timeStep;
         Eigen::Vector2d const z = truth.head<2>() + noiseFactor.matrixL() * Eigen::Vector2d{normal(rng), normal(rng)};
-        imm.predict(timeStep);
+        imm.propagate(timeStep);
         EXPECT_TRUE(imm.update(makeFix(z)));
 
         Vector6 const cruiseMean = imm.state().template conditional<Cruise>().mean();
@@ -1555,9 +1555,9 @@ TEST(ImmFilter, RidesOutABurstOfOutliers)
         bool const burst = k > 20 && k <= 25;
         Eigen::Vector2d const z = truth.head<2>() + noiseFactor.matrixL() * Eigen::Vector2d{normal(rng), normal(rng)}
                                 + (burst ? Eigen::Vector2d{0, 50} : Eigen::Vector2d::Zero());
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         ASSERT_TRUE(filter.update(makeMarkovFix(z)));
-        plain.predict(timeStep);
+        plain.propagate(timeStep);
         ASSERT_TRUE(plain.update(makeFix(z)));
         if (burst)
         {
@@ -1633,7 +1633,7 @@ TEST(ImmFilter, AnUpdateOnlyAModeOfProbabilityZeroAcceptsIsRejected)
     }
 }
 
-// An IMM filter holds the prediction method of its modes' models that carry none of their own, and returns it.
+// An IMM filter holds the propagation method of its modes' models that carry none of their own, and returns it.
 TEST(ImmFilter, ReturnsItsMethod)
 {
     auto const initial = HybridParams{
@@ -1670,6 +1670,6 @@ TEST(ImmFilterDeathTest, ANegativeNumberOfStepsFails)
             }
         }
     };
-    EXPECT_DEATH(filter.predict(Emrys::Steps{-1}), "the number of steps must be nonnegative");
+    EXPECT_DEATH(filter.propagate(Emrys::Steps{-1}), "the number of steps must be nonnegative");
 }
 #endif

@@ -111,7 +111,7 @@ TEST(IteratedUpdate, NoInformationLinearizesOnceAtTheReference)
     );
 }
 
-// A NaN in the information ends an update or a prediction with NonFinite, not with the Singular
+// A NaN in the information ends an update or a propagation with NonFinite, not with the Singular
 // that an information form without information in some direction may go on from.
 TEST(IteratedUpdate, NonFiniteInformationFails)
 {
@@ -124,8 +124,8 @@ TEST(IteratedUpdate, NonFiniteInformationFails)
     auto const nanRoot = Emrys::SqrtInfoGaussianParams<State>{reference, nan, Vector4::Zero()};
     auto rootInfo = Emrys::SqrtInfoFilter{makeModel(), nanRoot};
     EXPECT_EQ(rootInfo.update(makeFix(Eigen::Vector2d{0.5, 0.2})).error(), nonFinite);
-    EXPECT_EQ(rootInfo.predict(timeStep).error(), nonFinite);
+    EXPECT_EQ(rootInfo.propagate(timeStep).error(), nonFinite);
     auto fixed = Emrys::SqrtInfoFilter{Emrys::FixedStepModel{makeModel(), State{}, timeStep}, nanRoot};
-    EXPECT_EQ(fixed.predict().error(), nonFinite);
-    EXPECT_EQ(fixed.predict(Emrys::Steps{2}).error(), nonFinite);
+    EXPECT_EQ(fixed.propagate().error(), nonFinite);
+    EXPECT_EQ(fixed.propagate(Emrys::Steps{2}).error(), nonFinite);
 }

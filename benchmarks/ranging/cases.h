@@ -66,8 +66,8 @@ using MherbCases = ::testing::Types<
 /// The cases in which mherb/kalman's filter agrees with EmrysFilter's, and is timed without a mark:
 /// the EKF in double, and the square-root EKF in double and in float. The others are timed with
 /// one [benchmarks]: MherbDisagreementCases, and both UKFs in either scalar, since mherb/kalman's
-/// update uses the sigma points its prediction moved, which leave out the process noise, rather
-/// than points drawn from the predicted covariance, a difference of 7 to 13 mm in the mean.
+/// update uses the sigma points its propagation moved, which leave out the process noise, rather
+/// than points drawn from the propagated covariance, a difference of 7 to 13 mm in the mean.
 using MherbAgreementCases = ::testing::Types<
     KindCase<2, 4, FilterKind::Ekf>,
     KindCase<3, 6, FilterKind::Ekf>,

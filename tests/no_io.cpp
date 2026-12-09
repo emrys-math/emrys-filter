@@ -29,7 +29,7 @@ concept Streamable = requires(std::ostream & stream, T const & value) { stream <
 
 }  // namespace
 
-// Nothing the library defines streams or formats, and a filter still predicts.
+// Nothing the library defines streams or formats, and a filter still propagates.
 TEST(NoIo, LeavesOutPrinting)
 {
     static_assert(!Streamable<Emrys::GaussianParams<State>>);
@@ -42,6 +42,6 @@ TEST(NoIo, LeavesOutPrinting)
         Model{Emrys::ConstantVelocity<Position, Velocity>{0.1}},
         Emrys::GaussianParams<State>{State{}, Eigen::Vector4d{0, 0, 1, 0}, Eigen::Matrix4d::Identity()}
     };
-    filter.predict(1.0);
+    filter.propagate(1.0);
     EXPECT_DOUBLE_EQ(filter.state().mean()(0), 1.0);
 }

@@ -30,7 +30,7 @@ main()
     };
 
     auto filter = Emrys::KalmanFilter{motion, prior};
-    filter.predict(0.5);
+    filter.propagate(0.5);
     if (!filter.update(Emrys::observe(gps, Emrys::ValueVector<Position>{0.6, 0.2})))
     {
         std::println("the update failed");

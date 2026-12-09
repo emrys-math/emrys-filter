@@ -29,7 +29,7 @@ main()
     };
 
     auto filter = Emrys::KalmanFilter{model, prior};
-    filter.predict(0.5);
+    filter.propagate(0.5);
     if (!filter.update(Emrys::observe(Emrys::methods::linearized(), gps, Eigen::Vector2d{0.6, 0.2})))
     {
         return 1;

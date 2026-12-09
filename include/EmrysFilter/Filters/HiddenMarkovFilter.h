@@ -28,7 +28,7 @@ namespace Emrys
 namespace internal
 {
 
-/** Whether \a Chain is a ContinuousTimeMarkovChain, which predicts over an interval. */
+/** Whether \a Chain is a ContinuousTimeMarkovChain, which propagates over an interval. */
 template <typename Chain>
 inline constexpr bool IsContinuousTimeChain = false;
 
@@ -39,11 +39,11 @@ inline constexpr bool IsContinuousTimeChain<ContinuousTimeMarkovChain<Space, Sca
 }  // namespace internal
 
 /** \ingroup Filters
- * \brief One prediction of a HiddenMarkovFilter as a smoother needs it: the distribution the step
- * started from, the prediction, and the matrix that moved one to the other.
+ * \brief One propagation of a HiddenMarkovFilter as a smoother needs it: the distribution the step
+ * started from, the propagation, and the matrix that moved one to the other.
  *
- * The discrete counterpart of PredictedJoint (decisions.md [smoothing]): with \f$ K \f$ the transitions,
- * \f$ \mathrm{predicted} = K^T \mathrm{filtered} \f$ exactly, so the joint of the values before
+ * The discrete counterpart of PropagatedJoint (decisions.md [smoothing]): with \f$ K \f$ the transitions,
+ * \f$ \mathrm{propagated} = K^T \mathrm{filtered} \f$ exactly, so the joint of the values before
  * and after the step is \f$ \mathrm{filtered}_i K_{ij} \f$. For a MarkovChain \f$ K \f$ is
  * \f$ \Pi \f$; for a ContinuousTimeMarkovChain over \f$ \Delta t \f$ it is \f$ e^{Q \Delta t} \f$;
  * and for an ArrivalInterval it is the step \f$ e^{(Q - \Lambda) \Delta t} [\Lambda] \f$ divided
@@ -54,13 +54,13 @@ inline constexpr bool IsContinuousTimeChain<ContinuousTimeMarkovChain<Space, Sca
  * \tparam Scalar  scalar type of the probabilities
  */
 template <DiscreteSpace Space, RealScalar Scalar>
-struct CategoricalPredictedJoint
+struct CategoricalPropagatedJoint
 {
     using MatrixType = typename MarkovChain<Space, Scalar>::MatrixType;  ///< the transitions' type
 
-    CategoricalParams<Space, Scalar> filtered;   ///< \f$ p(x_k \mid z_{1:k}) \f$, the state before the step
-    CategoricalParams<Space, Scalar> predicted;  ///< the state after it, before the next update
-    MatrixType transitions;                      ///< \f$ K \f$, with predicted \f$ = K^T \f$ filtered
+    CategoricalParams<Space, Scalar> filtered;    ///< \f$ p(x_k \mid z_{1:k}) \f$, the state before the step
+    CategoricalParams<Space, Scalar> propagated;  ///< the state after it, before the next update
+    MatrixType transitions;                       ///< \f$ K \f$, with propagated \f$ = K^T \f$ filtered
 };
 
 /** \ingroup Filters
@@ -105,14 +105,14 @@ private:
  * fail to define a distribution. An update conditions the state where it is, and a measurement no
  * value explains is rejected and leaves it as it was [update-outcomes].
  *
- * With a MarkovChain, predict() takes one step of the chain. With a ContinuousTimeMarkovChain,
- * predict(dt) moves the state over an interval exactly, and predict(dt, interval) does so while
+ * With a MarkovChain, propagate() takes one step of the chain. With a ContinuousTimeMarkovChain,
+ * propagate(dt) moves the state over an interval exactly, and propagate(dt, interval) does so while
  * observing an ArrivalInterval, which makes the filter the Markov-modulated Poisson process
  * filter. update() takes any EmissionModel.
  *
  * \code
  * auto filter = HiddenMarkovFilter{MarkovChain<Weather>::persistent(0.7).value(), CategoricalParams<Weather>{}};
- * filter.predict();
+ * filter.propagate();
  * auto const updated = filter.update(table.observe(Activity::index<Walk>()));   // or a WeightError
  * filter.state().toDensity()->probability<Rainy>();
  * filter.logEvidence();
@@ -224,20 +224,20 @@ public:
 
     /** Moves the state one step of a MarkovChain: \f$ p' = p\, \Pi \f$. */
     void
-    predict()
+    propagate()
         requires(!internal::IsContinuousTimeChain<Chain_>)
     {
-        m_state = Emrys::predict(m_state, m_chain);
+        m_state = Emrys::propagate(m_state, m_chain);
     }
 
     /** Moves the state over an interval of \a dt, any TimeStep (see \ref Time), of a
      * ContinuousTimeMarkovChain: \f$ p' = p\, e^{Q \Delta t} \f$.
      */
     void
-    predict(TimeStep<Scalar> auto const & dt)
+    propagate(TimeStep<Scalar> auto const & dt)
         requires internal::IsContinuousTimeChain<Chain_>
     {
-        m_state = Emrys::predict(m_state, m_chain, dt);
+        m_state = Emrys::propagate(m_state, m_chain, dt);
     }
 
     /** Moves the state over an interval of \a dt of a ContinuousTimeMarkovChain while observing
@@ -248,47 +248,47 @@ public:
      * under the state, which is then unchanged
      */
     [[nodiscard]] std::expected<Scalar, WeightError>
-    predict(TimeStep<Scalar> auto const & dt, ArrivalInterval<Space_, Scalar_> const & interval)
+    propagate(TimeStep<Scalar> auto const & dt, ArrivalInterval<Space_, Scalar_> const & interval)
         requires internal::IsContinuousTimeChain<Chain_>
     {
-        return apply(Emrys::predict(m_state, m_chain, dt, interval));
+        return apply(Emrys::propagate(m_state, m_chain, dt, interval));
     }
 
-    /** Moves the state one step of a MarkovChain, as predict(), and returns the step's joint for
+    /** Moves the state one step of a MarkovChain, as propagate(), and returns the step's joint for
      * a CategoricalHistory.
      */
-    [[nodiscard]] CategoricalPredictedJoint<Space_, Scalar_>
-    predictJoint()
+    [[nodiscard]] CategoricalPropagatedJoint<Space_, Scalar_>
+    propagateJoint()
         requires(!internal::IsContinuousTimeChain<Chain_>)
     {
-        auto predicted = Emrys::predict(m_state, m_chain);
-        auto joint = CategoricalPredictedJoint<Space_, Scalar_>{std::move(m_state), predicted, m_chain.matrix()};
-        m_state = std::move(predicted);
+        auto propagated = Emrys::propagate(m_state, m_chain);
+        auto joint = CategoricalPropagatedJoint<Space_, Scalar_>{std::move(m_state), propagated, m_chain.matrix()};
+        m_state = std::move(propagated);
         return joint;
     }
 
-    /** Moves the state over an interval of \a dt of a ContinuousTimeMarkovChain, as predict(dt),
+    /** Moves the state over an interval of \a dt of a ContinuousTimeMarkovChain, as propagate(dt),
      * and returns the step's joint for a CategoricalHistory.
      */
-    [[nodiscard]] CategoricalPredictedJoint<Space_, Scalar_>
-    predictJoint(TimeStep<Scalar> auto const & dt)
+    [[nodiscard]] CategoricalPropagatedJoint<Space_, Scalar_>
+    propagateJoint(TimeStep<Scalar> auto const & dt)
         requires internal::IsContinuousTimeChain<Chain_>
     {
         auto step = m_chain.transition(dt);
-        auto predicted = Emrys::predict(m_state, step);
-        auto joint = CategoricalPredictedJoint<Space_, Scalar_>{std::move(m_state), predicted, step.matrix()};
-        m_state = std::move(predicted);
+        auto propagated = Emrys::propagate(m_state, step);
+        auto joint = CategoricalPropagatedJoint<Space_, Scalar_>{std::move(m_state), propagated, step.matrix()};
+        m_state = std::move(propagated);
         return joint;
     }
 
     /** Moves the state over an interval of \a dt while observing \a interval, as
-     * predict(dt, interval), and returns the step's joint for a CategoricalHistory.
+     * propagate(dt, interval), and returns the step's joint for a CategoricalHistory.
      *
      * \returns the joint, or a WeightError if the observation is impossible under the state,
      * which is then unchanged
      */
-    [[nodiscard]] std::expected<CategoricalPredictedJoint<Space_, Scalar_>, WeightError>
-    predictJoint(TimeStep<Scalar> auto const & dt, ArrivalInterval<Space_, Scalar_> const & interval)
+    [[nodiscard]] std::expected<CategoricalPropagatedJoint<Space_, Scalar_>, WeightError>
+    propagateJoint(TimeStep<Scalar> auto const & dt, ArrivalInterval<Space_, Scalar_> const & interval)
         requires internal::IsContinuousTimeChain<Chain_>
     {
         auto step = internal::arrivalKernel(m_chain, internal::toScalarTime<Scalar>(dt), interval);
@@ -298,10 +298,10 @@ public:
             return std::unexpected{moved.error()};
         }
         // Divide the kernel by the step's total, so that it moves the filtered state onto the
-        // normalized prediction exactly.
+        // normalized propagation exactly.
         step.kernel /= Eigen::numext::exp(Scalar(moved->logEvidence - step.logScale));
         auto joint =
-            CategoricalPredictedJoint<Space_, Scalar_>{std::move(m_state), moved->posterior, std::move(step.kernel)};
+            CategoricalPropagatedJoint<Space_, Scalar_>{std::move(m_state), moved->posterior, std::move(step.kernel)};
         m_state = std::move(moved->posterior);
         m_logEvidence += moved->logEvidence;
         return joint;

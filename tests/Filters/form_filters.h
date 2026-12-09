@@ -228,7 +228,7 @@ turnAttitude(In const & inSpace, Out const & outSpace, X const & x, TimeScalar d
 }
 
 // The model that turns the attitude by the rate less the bias with no Jacobian of its own, so that
-// the Linearized prediction differentiates it.
+// the Linearized propagation differentiates it.
 struct DifferentiatedGyroTurn
 {
     static auto

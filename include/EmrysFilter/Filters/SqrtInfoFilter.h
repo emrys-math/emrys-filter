@@ -29,13 +29,13 @@ namespace Emrys
  * whitened rows of the measurement's statistical linearization [covariance-update-forms] under the data array and
  * triangularizes, which never forms a precision or a covariance; the residual it leaves is the
  * innovation's NIS. Whitening needs $ S_0 $ positive definite, and the update returns
- * GaussianError::NotPositiveDefinite where it is not [innovation-cholesky]. Under Linearized the prediction runs the
+ * GaussianError::NotPositiveDefinite where it is not [innovation-cholesky]. Under Linearized the propagation runs the
  * time update through the inverse of the step's Jacobian, so it starts from a state with no information at all
- * (\f$ R = 0 \f$), where InfoFilter cannot predict, and fails instead on a singular
- * Jacobian; a sigma-point prediction, and a sigma-point update, go through the moments and return
+ * (\f$ R = 0 \f$), where InfoFilter cannot propagate, and fails instead on a singular
+ * Jacobian; a sigma-point propagation, and a sigma-point update, go through the moments and return
  * GaussianError::Singular while the state has no information in some direction. Each step
  * returns a \c std::expected. Measurement noise has one component and the policy is Collapse;
- * there is no predictJoint().
+ * there is no propagateJoint().
  *
  * It is the KalmanFilter it names with nothing added, as a derived class rather than an alias so
  * that its arguments deduce on every compiler [filters-and-recursions]: <tt>SqrtInfoFilter
@@ -43,7 +43,7 @@ namespace Emrys
  *
  * \tparam Space_   the state space (see \ref Spaces)
  * \tparam Model_   the process model, a ProcessModel or a FixedStepModel
- * \tparam Method_  the prediction method; a FixedStepModel's own
+ * \tparam Method_  the propagation method; a FixedStepModel's own
  * \tparam Scalar_  scalar type, \c double by default
  * \tparam Upkeep_  the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                  one; RepairCovariance does not apply to this form
@@ -74,7 +74,7 @@ public:
         KalmanRecursion<SqrtInfoGaussian<Space_, Scalar_>, Model_, Method_>,
         Upkeep_>;
 
-    /** A filter with process model \a model, initial state \a state, and prediction method \a method;
+    /** A filter with process model \a model, initial state \a state, and propagation method \a method;
      * a fixed-step model carries its own, so there is none to give. Declared rather than inherited
      * so that only the deduction guide below deduces the filter's arguments.
      */
@@ -87,7 +87,7 @@ public:
         : Base{std::move(model), std::move(state), std::move(method), std::move(upkeep)}
     {}
 
-    /** A filter with process model \a model, initial state \a state, the default prediction method,
+    /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     SqrtInfoFilter(Model_ model, SqrtInfoGaussianParams<Space_, Scalar_> state, std::type_identity_t<Upkeep_> upkeep)

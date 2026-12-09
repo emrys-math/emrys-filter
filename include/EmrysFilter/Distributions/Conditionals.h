@@ -880,7 +880,7 @@ struct PinnedConditioning
  * zero.
  *
  * The conditional %Gaussian of internal::conditionMoments() with the block as the given
- * coordinates, factored so that the Rao-Blackwellized particle filter's prediction
+ * coordinates, factored so that the Rao-Blackwellized particle filter's propagation
  * (\ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)", §IV) can draw the block and
  * condition the rest on every particle with one factorization.
  */

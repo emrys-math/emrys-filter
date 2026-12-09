@@ -1,5 +1,5 @@
 // The heading of a vehicle, integrated from a gyroscope whose bias is known only from its
-// calibration, and corrected by a compass fix once a second. The bias enters through the prediction:
+// calibration, and corrected by a compass fix once a second. The bias enters through the propagation:
 // the heading turns by the reading less the bias. Three filters run on the same readings. One
 // estimates the bias, one considers it (the Schmidt-Kalman update: it keeps the bias's mean and
 // variance as calibrated and carries the heading's covariance with it), and one leaves it out. The
@@ -18,7 +18,7 @@
 struct Heading : Emrys::RadiansPi<1>
 {};
 
-// The gyroscope's reading, in radians per second, an input of each prediction: the rate of change
+// The gyroscope's reading, in radians per second, an input of each propagation: the rate of change
 // of the heading.
 struct Gyro : Emrys::Linear<1>
 {};
@@ -127,9 +127,9 @@ main()
         {
             auto const gyro = Emrys::ValueVector<Gyro>{0.2 * std::sin(0.4 * k * dt)};
             truth = Emrys::simulate<State>(truth, motion, rng, dt, Emrys::sure<Gyro>(gyro));
-            estimating.predict(dt, Emrys::sure<Gyro>(gyro));
-            considering.predict(dt, Emrys::sure<Gyro>(gyro));
-            dropping.predict(dt, Emrys::sure<Gyro>(gyro));
+            estimating.propagate(dt, Emrys::sure<Gyro>(gyro));
+            considering.propagate(dt, Emrys::sure<Gyro>(gyro));
+            dropping.propagate(dt, Emrys::sure<Gyro>(gyro));
             if (k % fixEvery != 0)
             {
                 continue;

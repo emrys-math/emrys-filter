@@ -39,19 +39,19 @@ namespace reductions = Emrys::reductions;
 namespace
 {
 
-// Predicts filter over one step, as every form can from makeInitial(). \returns whether it could.
+// Propagates filter over one step, as every form can from makeInitial(). \returns whether it could.
 template <typename Filter>
 bool
-predictOnce(Filter & filter)
+propagateOnce(Filter & filter)
 {
-    if constexpr (std::is_void_v<decltype(filter.predict(timeStep))>)
+    if constexpr (std::is_void_v<decltype(filter.propagate(timeStep))>)
     {
-        filter.predict(timeStep);
+        filter.propagate(timeStep);
         return true;
     }
     else
     {
-        return filter.predict(timeStep).has_value();
+        return filter.propagate(timeStep).has_value();
     }
 }
 
@@ -83,7 +83,7 @@ forEachForm(Check const & check)
 
 }  // namespace
 
-// A fix at (40, 0.5) after one prediction has a NIS of 180.5 under the covariance form, far beyond
+// A fix at (40, 0.5) after one propagation has a NIS of 180.5 under the covariance form, far beyond
 // the 0.99 threshold of 9.21 for two coordinates. Every form rejects it before writing its state,
 // which stays as it was, and reports the NIS and log-likelihood the covariance form's Collapse
 // computes for the same fix. The tolerance is rounding in the forms' own arithmetic; the covariance
@@ -92,13 +92,13 @@ TEST(UpdateOutcomes, AGateRejectsInEveryFormAndWritesNothing)
 {
     auto const fix = makeFix(Eigen::Vector2d{40.0, 0.5});
     auto reference = KalmanFilter{makeModel(), makeInitial()};
-    reference.predict(timeStep);
+    reference.propagate(timeStep);
     auto const collapsed = reference.update(fix);
     ASSERT_TRUE(collapsed);
     EXPECT_GT(collapsed->branches[0].nis(), reductions::gate(0.99).threshold(2));
 
     forEachForm([&](auto filter) {
-        ASSERT_TRUE(predictOnce(filter));
+        ASSERT_TRUE(propagateOnce(filter));
         auto const before = filter.state();
         auto const gated = filter.update(fix, reductions::gate(0.99));
         ASSERT_TRUE(gated);
@@ -115,13 +115,13 @@ TEST(UpdateOutcomes, AGateRejectsInEveryFormAndWritesNothing)
     });
 }
 
-// A fix near the prediction passes the gate, and every form's state is then the state Collapse gives
+// A fix near the propagation passes the gate, and every form's state is then the state Collapse gives
 // the same form, since one branch is its own collapse; the covariance form's is the same exactly.
 TEST(UpdateOutcomes, AGatePassesAFixAsCollapseDoes)
 {
     auto const fix = makeFix(fixAt(1));
     forEachForm([&](auto filter) {
-        ASSERT_TRUE(predictOnce(filter));
+        ASSERT_TRUE(propagateOnce(filter));
         auto collapsed = filter;
         auto const plain = collapsed.update(fix);
         auto const gated = filter.update(fix, reductions::gate(0.99));
@@ -142,7 +142,7 @@ TEST(UpdateOutcomes, AGatePassesAFixAsCollapseDoes)
 TEST(UpdateOutcomes, AGateOverSelectRejectsInPlace)
 {
     auto filter = SqrtKalmanFilter{makeModel(), toSqrt(makeInitial()).value()};
-    ASSERT_TRUE(filter.predict(timeStep));
+    ASSERT_TRUE(filter.propagate(timeStep));
     auto const before = filter.state();
     auto const gated = filter.update(makeFix(Eigen::Vector2d{40.0, 0.5}), reductions::gate(0.99, reductions::select()));
     ASSERT_TRUE(gated);

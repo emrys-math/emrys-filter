@@ -6,13 +6,13 @@
 // a system model and a measurement model written as its own examples write them. Unlike
 // eigen_ranging.h, it keeps the library's own arithmetic, which is what its users run:
 //
-// - the EKF predicts F P F^T + W Q W^T with W the identity, forms the gain P H^T S^-1 through an
+// - the EKF propagates F P F^T + W Q W^T with W the identity, forms the gain P H^T S^-1 through an
 //   explicit inverse of S, and updates the covariance by P - K H P, with no triangle mirrored;
-// - the square-root EKF predicts the factor by a QR decomposition, and updates by forming
+// - the square-root EKF propagates the factor by a QR decomposition, and updates by forming
 //   P - K H P from the factor and factorizing it again;
 // - both UKFs spread 2n + 1 sigma points over the whole state with alpha = 1, beta = 2, kappa = 0,
-//   the defaults of both libraries, and update with the points the prediction moved, drawn
-//   before the process noise was added, rather than with points drawn from the predicted
+//   the defaults of both libraries, and update with the points the propagation moved, drawn
+//   before the process noise was added, rather than with points drawn from the propagated
 //   covariance; the covariance form inverts S explicitly, and the square-root form downdates its
 //   factor one column of K S_y at a time.
 //
@@ -41,7 +41,7 @@ namespace Ranging
 /// The constant-velocity model in \a Dimension dimensions as a mherb/kalman system model over
 /// \a Base, Kalman::StandardBase or Kalman::SquareRootBase. Its step is fixed, so F, W, and Q are
 /// set once in the constructor, and updateJacobians(), which the extended filters call before
-/// every prediction, has nothing to do.
+/// every propagation, has nothing to do.
 template <int Dimension, typename Scalar, template <class> class Base>
 class MherbConstantVelocity
     : public Kalman::LinearizedSystemModel<Kalman::Vector<Scalar, 2 * Dimension>, Kalman::Vector<Scalar, 1>, Base>
@@ -105,7 +105,7 @@ public:
 
     /// Moves the estimate forward by the scenario's time step.
     void
-    predict()
+    propagate()
     {
         m_filter.predict(m_system);
     }

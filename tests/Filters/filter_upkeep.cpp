@@ -535,8 +535,8 @@ TEST(FilterUpkeep, AnImmFilterDeducesFromASwitchingModelAndAnUpkeepAfterEachOfIt
 
     // The filter the primary guide deduces is the one the parts do, and runs a step as it does.
     auto fromParts = ImmFilter{chain, motion, hybrid};
-    whole.predict(1.0);
-    fromParts.predict(1.0);
+    whole.propagate(1.0);
+    fromParts.propagate(1.0);
     EXPECT_EQ(whole.state().modes().logWeights().matrix(), fromParts.state().modes().logWeights().matrix());
     EXPECT_EQ(whole.state().conditional(0).mean(), fromParts.state().conditional(0).mean());
     ASSERT_TRUE(wholeKept.maintain());

@@ -1,7 +1,7 @@
 // The continuous-time chain on a discrete space (step 15, [emissions]): ContinuousTimeMarkovChain built
 // from a generator's rates, with the ChainError of rates that fail to define one, as persistent, from mean sojourn
 // times and exit weights, and from independent axes of a product by the Kronecker sum; its transition over an interval
-// through the matrix exponential; predict() over an interval; and its stationary distribution. Header under test:
+// through the matrix exponential; propagate() over an interval; and its stationary distribution. Header under test:
 // Distributions/ContinuousTimeMarkovChain.h.
 
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -112,18 +112,18 @@ TEST(ContinuousTimeMarkovChain, ProductIsTheKroneckerSum)
     EXPECT_TRUE(mode.transition(t).matrix().isApprox(product.matrix(), 1e-12));
 }
 
-// predict() over an interval is the prediction through the transition over it, and over a long
+// propagate() over an interval is the propagation through the transition over it, and over a long
 // interval it reaches the stationary distribution (b, a) / (a + b) of the two-state chain.
-TEST(ContinuousTimeMarkovChain, PredictMovesOverTheInterval)
+TEST(ContinuousTimeMarkovChain, PropagateMovesOverTheInterval)
 {
     double const a = 0.3;
     double const b = 1.2;
     auto const chain = ContinuousTimeMarkovChain<Maneuver>::create(Eigen::Matrix2d{{-a, a}, {b, -b}}).value();
     auto const prior = CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.1, 0.9});
-    auto const predicted = predict(prior, chain, 0.5);
-    auto const through = predict(prior, chain.transition(0.5));
-    EXPECT_TRUE(predicted.logWeights().isApprox(through.logWeights(), 1e-15));
-    auto const stationaryWeights = predict(prior, chain, 100.0);
+    auto const propagated = propagate(prior, chain, 0.5);
+    auto const through = propagate(prior, chain.transition(0.5));
+    EXPECT_TRUE(propagated.logWeights().isApprox(through.logWeights(), 1e-15));
+    auto const stationaryWeights = propagate(prior, chain, 100.0);
     auto const stationary = stationaryWeights.toDensity().value();
     EXPECT_NEAR(stationary.probability<Cruise>(), b / (a + b), 1e-12);
     EXPECT_NEAR(stationary.probability<Turn>(), a / (a + b), 1e-12);

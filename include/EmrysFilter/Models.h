@@ -16,7 +16,7 @@
  * Measurement.h, with the measurement models of MeasurementModel.h, the policies of Policies.h, and the placements
  * and compositions of Placement.h, are the models [model-policies], [model-placement], [affine-coordinates],
  * [templated-measurements], [method-per-measurement], [additive-noise], [sensors], [continuous-time-noise],
- * [weighted-branches], and [prediction-inputs]; SwitchingModel.h adds a mode chain [switching-models], [imm],
+ * [weighted-branches], and [propagation-inputs]; SwitchingModel.h adds a mode chain [switching-models], [imm],
  * and ByMode.h a part per value of a mode axis [by-mode];
  * Emission.h measures a discrete state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test
  * them [weighted-branches], [reduction-policies], [composed-features], and Simulation.h draws the true states that
@@ -47,7 +47,7 @@
  *
  * auto const model = blockwise(ConstantAcceleration<Position, Velocity, Acceleration>{0.1},
  *                            OrnsteinUhlenbeck<Bias>{TimeConstant{60.0}, StationaryVariance{0.25}});
- * auto const predicted = predict(methods::linearized(), state, model, dt);
+ * auto const propagated = propagate(methods::linearized(), state, model, dt);
  * \endcode
  *
  * A model of the user's own reads the blocks it names with <tt>block<Name>(inSpace, x)</tt>, writes the
@@ -68,7 +68,7 @@
  *     },
  *     reads(path<Position>, path<Velocity>, path<SpecificForce>, path<Gravity>),
  *     writes(path<Position>, path<Velocity>));
- * auto const predicted = predict(methods::unscented(), state, blockwise(driven, RandomWalk<Bias>{1e-8}), dt,
+ * auto const propagated = propagate(methods::unscented(), state, blockwise(driven, RandomWalk<Bias>{1e-8}), dt,
  *                                accelerometer, sure<Gravity>(g));
  * \endcode
  *
@@ -86,7 +86,7 @@
  * unit of the models' continuous-time parameters, seconds when it was a \c std::chrono duration. The
  * function is generic in the scalar of \c x, which the Linearized method differentiates
  * automatically, or writes its Jacobian with its value (writesJacobians(), [returned-jacobians]), as
- * the built-in models do, so that Linearized predicts them with no differentiation.
+ * the built-in models do, so that Linearized propagates them with no differentiation.
  *
  * A model reads its blocks by name wherever they sit in the state, so one model serves every place
  * that has them: on<Ownship>(vehicle) places a model on a block, prefixing every path into the state
@@ -150,7 +150,7 @@
  * {
  *     for (Eigen::Index i = 0; i < truths.cols(); ++i)
  *         truths.col(i) = simulate<State>(truths.col(i), motion, rng, dt);
- *     bound.predict(motion, truths, dt).value();
+ *     bound.propagate(motion, truths, dt).value();
  *     bound.update(truths, range).value();
  * }
  * auto const floor = bound.covariance().value();  // no filter's mean squared error is below it

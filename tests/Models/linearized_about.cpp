@@ -1,10 +1,10 @@
-// linearizedAbout() of Models/Transform.h: a transform, a prediction (Models/ProcessModel.h), and an
+// linearizedAbout() of Models/Transform.h: a transform, a propagation (Models/ProcessModel.h), and an
 // update (Models/Measurement.h, and the forms' steps of Models/FormSteps.h) linearized about a point or
 // a distribution other than their input, and a KalmanFilter shadowing another (roadmap step 17g;
 // decisions.md [linearization-reference]). About the input itself each step is the step without a
 // reference; about a point, Linearized is the affine model there, by hand; about an update's posterior,
 // the update is an Iterated update's next iteration, by Linearized and by Cubature, on a vector state
-// and on a unit quaternion; mixture noise branches from the one linearization; an affine model predicts
+// and on a unit quaternion; mixture noise branches from the one linearization; an affine model propagates
 // the same about any point; a model's own Jacobian and the differentiated one agree about a point on a
 // unit quaternion; and the square-root and information filters shadowing a main filter agree with a
 // Kalman filter shadowing it.
@@ -184,7 +184,7 @@ TEST(LinearizedAbout, TransformLoopIsTheIteratedUpdate)
 {
     GaussianParams<State> const prior = makePoorPrior();
     GaussianParams<State> current = prior;
-    // The noise as additive noise, which the prediction keeps apart as its N.
+    // The noise as additive noise, which the propagation keeps apart as its N.
     auto const noise = GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), rangeBearingNoise};
     for (int i = 0; i < 3; ++i)
     {
@@ -272,20 +272,20 @@ TEST(LinearizedAbout, MixtureNoiseBranchesFromOneLinearization)
     }
 }
 
-// An affine model predicts the same about any point and about any distribution: its affine model is
-// itself, so f(p) + F (mu - p) = F mu. The prediction and its cross-covariance with the prior match the
-// prediction without a reference to rounding.
-TEST(LinearizedAbout, AnAffineModelPredictsTheSameAboutAnyPoint)
+// An affine model propagates the same about any point and about any distribution: its affine model is
+// itself, so f(p) + F (mu - p) = F mu. The propagation and its cross-covariance with the prior match the
+// propagation without a reference to rounding.
+TEST(LinearizedAbout, AnAffineModelPropagatesTheSameAboutAnyPoint)
 {
     GaussianParams<State> const prior = makeInitial();
     auto const model = makeModel();
-    auto const plain = Emrys::predictJoint(methods::linearized(), prior, model, timeStep);
+    auto const plain = Emrys::propagateJoint(methods::linearized(), prior, model, timeStep);
     auto const elsewhere = GaussianParams<State>{State{}, nearTarget, 0.5 * Matrix4::Identity()};
     auto const check = [&](auto const & method, auto const & about) {
-        auto const moved = Emrys::predictJoint(method, prior, model, timeStep, about);
-        expectSameGaussian(moved.predicted, plain.predicted, 1e-12);
+        auto const moved = Emrys::propagateJoint(method, prior, model, timeStep, about);
+        expectSameGaussian(moved.propagated, plain.propagated, 1e-12);
         EXPECT_LT((moved.cross - plain.cross).norm(), 1e-12);
-        expectSameGaussian(Emrys::predict(method, prior, model, timeStep, about), plain.predicted, 1e-12);
+        expectSameGaussian(Emrys::propagate(method, prior, model, timeStep, about), plain.propagated, 1e-12);
     };
     check(methods::linearized(), linearizedAbout(nearTarget));
     check(methods::linearized(), linearizedAbout(elsewhere));
@@ -295,8 +295,8 @@ TEST(LinearizedAbout, AnAffineModelPredictsTheSameAboutAnyPoint)
 
 // On a unit quaternion a gyroscope-driven step about a point away from the mean takes its Jacobian
 // there: a model that returns it [returned-jacobians] and the same model differentiated agree to
-// rounding, and about the mean itself the prediction is the prediction without a reference.
-TEST(LinearizedAbout, PredictAboutAPointOnAUnitQuaternion)
+// rounding, and about the mean itself the propagation is the propagation without a reference.
+TEST(LinearizedAbout, PropagateAboutAPointOnAUnitQuaternion)
 {
     GaussianParams<GyroState> const prior = makeGyroInitial();
     auto const rate = Emrys::sure<GyroRate>(Eigen::Vector3d{0.3, -0.2, 0.5});
@@ -306,14 +306,14 @@ TEST(LinearizedAbout, PredictAboutAPointOnAUnitQuaternion)
     Eigen::Matrix<double, 7, 1> const point = Emrys::plus(prior.space(), prior.mean(), step);
     auto const about = linearizedAbout(point);
 
-    auto const given = Emrys::predict(methods::linearized(), prior, makeGyroModel<GyroTurn>(), dt, about, rate);
+    auto const given = Emrys::propagate(methods::linearized(), prior, makeGyroModel<GyroTurn>(), dt, about, rate);
     auto const differentiated =
-        Emrys::predict(methods::linearized(), prior, makeGyroModel<DifferentiatedGyroTurn>(), dt, about, rate);
+        Emrys::propagate(methods::linearized(), prior, makeGyroModel<DifferentiatedGyroTurn>(), dt, about, rate);
     EXPECT_LT(Emrys::minus(prior.space(), given.mean(), differentiated.mean()).norm(), 1e-12);
     EXPECT_LT((given.covarianceLower() - differentiated.covarianceLower()).norm(), 1e-12);
 
-    auto const plain = Emrys::predict(methods::linearized(), prior, makeGyroModel<GyroTurn>(), dt, rate);
-    auto const atMean = Emrys::predict(
+    auto const plain = Emrys::propagate(methods::linearized(), prior, makeGyroModel<GyroTurn>(), dt, rate);
+    auto const atMean = Emrys::propagate(
         methods::linearized(),
         prior,
         makeGyroModel<GyroTurn>(),
@@ -323,11 +323,11 @@ TEST(LinearizedAbout, PredictAboutAPointOnAUnitQuaternion)
     );
     EXPECT_LT(Emrys::minus(prior.space(), atMean.mean(), plain.mean()).norm(), 1e-12);
     EXPECT_LT((atMean.covarianceLower() - plain.covarianceLower()).norm(), 1e-12);
-    // The point moved the prediction: the step is not affine in the bias.
+    // The point moved the propagation: the step is not affine in the bias.
     EXPECT_GT((given.covarianceLower() - plain.covarianceLower()).norm(), 1e-9);
 }
 
-// A shadow filter in each form, predicting and updating about a main filter's state as a tracker's
+// A shadow filter in each form, propagating and updating about a main filter's state as a tracker's
 // shadow does: by Linearized, the square-root and information filters equal the Kalman filter, as their
 // own steps do (form_filters.h); by Cubature over the main state, every form spreads from the Cholesky
 // factor of the main state's covariance, the default axes, and they agree to rounding.
@@ -345,14 +345,14 @@ TEST(LinearizedAbout, ShadowFiltersInEveryForm)
         {
             GaussianParams<State> const filtered = main.state();
             auto const before = linearizedAbout(filtered);
-            kalman.predict(timeStep, before);
-            ASSERT_TRUE(root.predict(timeStep, before));
-            ASSERT_TRUE(info.predict(timeStep, before));
-            ASSERT_TRUE(rootInfo.predict(timeStep, before));
-            main.predict(timeStep);
+            kalman.propagate(timeStep, before);
+            ASSERT_TRUE(root.propagate(timeStep, before));
+            ASSERT_TRUE(info.propagate(timeStep, before));
+            ASSERT_TRUE(rootInfo.propagate(timeStep, before));
+            main.propagate(timeStep);
 
-            GaussianParams<State> const predicted = main.state();
-            auto const about = linearizedAbout(predicted);
+            GaussianParams<State> const propagated = main.state();
+            auto const about = linearizedAbout(propagated);
             auto const measurement = makeRangeBearing(rangeBearingAt(k), method);
             auto const expected = kalman.update(measurement, about);
             auto const fromRoot = root.update(measurement, about);

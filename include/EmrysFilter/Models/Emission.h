@@ -5,7 +5,7 @@
  * per value; update() of a CategoricalParams by one, returning its CategoricalUpdate; the emission
  * models EmissionTable, DensityEmission, PoissonEmission, and ExponentialEmission; and
  * ArrivalInterval, the exact observation of a Markov-modulated Poisson process over a
- * ContinuousTimeMarkovChain's interval, with its predict() (decisions.md [emissions]). Read
+ * ContinuousTimeMarkovChain's interval, with its propagate() (decisions.md [emissions]). Read
  * Distributions/ContinuousTimeMarkovChain.h first, and Filters/HiddenMarkovFilter.h next.
  */
 
@@ -491,7 +491,7 @@ private:
  * \f$ p' = p\, e^{(Q - \Lambda) \tau} \Lambda \f$, and the closing interval of a record, which
  * ends without one, as \f$ p' = p\, e^{(Q - \Lambda) \tau} \f$. The product of the steps over a
  * record is its likelihood, the closed form of \ref Fischer1993 "Fischer and Meier-Hellstern (1993)",
- * so predict() with an ArrivalInterval in place of predict() and an emission is the exact
+ * so propagate() with an ArrivalInterval in place of propagate() and an emission is the exact
  * Markov-modulated Poisson process filter.
  *
  * \tparam Space   the discrete space
@@ -608,7 +608,7 @@ moveByKernel(CategoricalParams<Space, Scalar> const & prior, Kernel const & kern
  */
 template <typename Scalar, typename Space>
 [[nodiscard]] std::expected<CategoricalUpdate<Space, Scalar>, WeightError>
-predict(
+propagate(
     CategoricalParams<Space, Scalar> const & prior,
     ContinuousTimeMarkovChain<Space, Scalar> const & chain,
     TimeStep<Scalar> auto const & dt,
