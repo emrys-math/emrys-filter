@@ -1,9 +1,9 @@
 #pragma once
 
 /** \file
- * Measurement models and their observations (decisions.md [model-policies], [sensors], [linear-sensors],
+ * Measurement models and their observations (decisions.md [model-arguments], [sensors], [linear-sensors],
  * [measurement-space-functions], [templated-measurements], [method-per-measurement]): the MeasurementFunction that
- * measurementModel() builds from a function and its policies, from affine() alone, or from a likelihood alone;
+ * measurementModel() builds from a function and its named arguments, from affine() alone, or from a likelihood alone;
  * CountFrom, a measurement space that repeats with a block of the state; the MeasurementModel concept; Observed,
  * what observe() makes of a model, a method, an observation, and the call's inputs, and the Measurement concept a
  * filter's update() takes. How an update reads one is in MeasurementReads.h. Read Measurement.h next.
@@ -25,7 +25,7 @@
 #include <EmrysFilter/Models/Condition.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/PointOutput.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/TransformArgs.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -135,8 +135,8 @@ struct CountFrom
 };
 
 /** \ingroup Models
- * \brief A measurement model: a function \f$ h \f$ of its input, with the policies that say what it
- * reads, what it writes, and what it is affine in, and its noise (decisions.md [model-policies]).
+ * \brief A measurement model: a function \f$ h \f$ of its input, with the named arguments that say what it
+ * reads, what it writes, and what it is affine in, and its noise (decisions.md [model-arguments]).
  *
  * measurementModel() builds one; a user never spells the type. The function is called as
  * <tt>h(inSpace, outSpace, x)</tt>, <tt>h(inSpace, x)</tt>, or <tt>h(x)</tt>, whichever it takes, with \a inSpace the
@@ -150,15 +150,15 @@ struct CountFrom
  * (logLikelihood()) and no function serves the filters that weight points.
  *
  * \tparam F         the function, or internal::NoFunction
- * \tparam Policies  the policies, each at most once
+ * \tparam NamedArguments  the named arguments, each at most once
  *
  * \sa measurementModel(), observe(), MeasurementModel
  */
-template <typename F, typename... Policies>
+template <typename F, typename... NamedArguments>
 class MeasurementFunction
 {
-    /** The policies, found by kind. */
-    using Set = internal::PolicySet<Policies...>;
+    /** The named arguments, found by kind. */
+    using Set = internal::NamedArgumentSet<NamedArguments...>;
 
 public:
 
@@ -169,18 +169,18 @@ public:
     /// whether the model has a function; a model known by its likelihood alone has none
     static constexpr bool HasFunction = !std::is_same_v<F, internal::NoFunction>;
 
-    /** Whether the policy of kind \a K was given. */
-    template <internal::PolicyKind K>
+    /** Whether the named argument of kind \a K was given. */
+    template <internal::NamedArgumentKind K>
     static constexpr bool has = Set::template has<K>;
 
-    /** The policy of kind \a K, or internal::NoPolicy. */
-    template <internal::PolicyKind K>
-    using Policy = typename Set::template Type<K>;
+    /** The named argument of kind \a K, or internal::NoNamedArgument. */
+    template <internal::NamedArgumentKind K>
+    using NamedArgumentType = typename Set::template Type<K>;
 
-    /** The model of \a function with \a policies. */
-    explicit MeasurementFunction(F function, Policies... policies)
+    /** The model of \a function with \a namedArguments. */
+    explicit MeasurementFunction(F function, NamedArguments... namedArguments)
         : m_function{std::move(function)}
-        , m_policies{std::move(policies)...}
+        , m_namedArguments{std::move(namedArguments)...}
     {}
 
     /** \returns the function */
@@ -190,25 +190,25 @@ public:
         return m_function;
     }
 
-    /** \returns the policy of kind \a K, which the model must have */
-    template <internal::PolicyKind K>
-    [[nodiscard]] Policy<K> const &
-    policy() const
+    /** \returns the named argument of kind \a K, which the model must have */
+    template <internal::NamedArgumentKind K>
+    [[nodiscard]] NamedArgumentType<K> const &
+    namedArgument() const
     {
-        return Set::template get<K>(m_policies);
+        return Set::template get<K>(m_namedArguments);
     }
 
-    /** \returns every policy, as given */
-    [[nodiscard]] std::tuple<Policies...> const &
-    policies() const
+    /** \returns every named argument, as given */
+    [[nodiscard]] std::tuple<NamedArguments...> const &
+    namedArguments() const
     {
-        return m_policies;
+        return m_namedArguments;
     }
 
 private:
 
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS F m_function;  ///< the function
-    std::tuple<Policies...> m_policies;           ///< the policies
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS F m_function;     ///< the function
+    std::tuple<NamedArguments...> m_namedArguments;  ///< the named arguments
 };
 
 namespace internal
@@ -219,15 +219,15 @@ template <typename T>
 inline constexpr bool isMeasurementFunction = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename F, typename... Policies>
-inline constexpr bool isMeasurementFunction<MeasurementFunction<F, Policies...>>{true};
+template <typename F, typename... NamedArguments>
+inline constexpr bool isMeasurementFunction<MeasurementFunction<F, NamedArguments...>>{true};
 /// \endcond
 
 }  // namespace internal
 
 /** \ingroup Models
  * \brief A measurement model: what measurementModel() returns, or a composition of such models
- * (decisions.md [model-policies]). observe() makes the Measurement a filter takes from one, an
+ * (decisions.md [model-arguments]). observe() makes the Measurement a filter takes from one, an
  * observation, and a method.
  */
 template <typename M>
@@ -708,11 +708,11 @@ private:
     Columns<Placed...> m_columns;  ///< \f$ H \f$, by its columns
 };
 
-/** Whether any of \a Policies is of the kind \a K. */
-template <PolicyKind K, typename... Policies>
-inline constexpr bool hasPolicy = ((policyKind<std::remove_cvref_t<Policies>> == K) || ...);
+/** Whether any of \a NamedArguments is of the kind \a K. */
+template <NamedArgumentKind K, typename... NamedArguments>
+inline constexpr bool hasNamedArgument = ((namedArgumentKind<std::remove_cvref_t<NamedArguments>> == K) || ...);
 
-/** \returns the reads() policy of \a columns: the blocks its matrices are placed on, with the
+/** \returns the reads() named argument of \a columns: the blocks its matrices are placed on, with the
  * repetitions each selects, in order
  */
 template <typename... Placed>
@@ -727,7 +727,7 @@ columnsReads(Columns<Placed...> const & columns)
     );
 }
 
-/** Checks the policies \a Set of a measurement model: no continuousNoise(), which is a process
+/** Checks the named arguments \a Set of a measurement model: no continuousNoise(), which is a process
  * model's, and no affine() without reads(), since a whole-state model's input has no names
  * (decisions.md [whole-state-models]).
  *
@@ -735,18 +735,19 @@ columnsReads(Columns<Placed...> const & columns)
  */
 template <typename Set>
 [[nodiscard]] consteval bool
-checkMeasurementPolicies()
+checkMeasurementNamedArguments()
 {
     static_assert(
-        !Set::template has<PolicyKind::continuousNoise>,
+        !Set::template has<NamedArgumentKind::continuousNoise>,
         "continuousNoise() is a process model's; a measurement model's noise is additiveNoise()"
     );
     static_assert(
-        !Set::template has<PolicyKind::affine> || Set::template has<PolicyKind::reads>,
+        !Set::template has<NamedArgumentKind::affine> || Set::template has<NamedArgumentKind::reads>,
         "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
     static_assert(
-        !Set::template has<PolicyKind::writes> || !isWritesItems<typename Set::template Type<PolicyKind::writes>>,
+        !Set::template has<NamedArgumentKind::writes>
+            || !isWritesItems<typename Set::template Type<NamedArgumentKind::writes>>,
         "a measurement model's writes() names blocks of its measurement space, each written whole under its own tag, "
         "so it takes no selection of repetitions and no on<Name>()"
     );
@@ -812,7 +813,7 @@ struct CallArityOf<R (C::*)(A...) const & noexcept> : ArityOfParameters<A...>
 
 /// \endcond
 
-/** The output space a measurement model of the function \a F and the policies \a Set has before it
+/** The output space a measurement model of the function \a F and the named arguments \a Set has before it
  * meets a state, wrapped: the Composite of writes(), or the space a matrix's rows give; void where
  * it is outputSpace()'s, which takes the state's space, or the noise's, or the function's result.
  */
@@ -820,13 +821,13 @@ template <typename F, typename Set>
 [[nodiscard]] consteval auto
 knownOutputType()
 {
-    if constexpr (Set::template has<PolicyKind::outputSpace>)
+    if constexpr (Set::template has<NamedArgumentKind::outputSpace>)
     {
         return std::type_identity<void>{};
     }
-    else if constexpr (Set::template has<PolicyKind::writes>)
+    else if constexpr (Set::template has<NamedArgumentKind::writes>)
     {
-        return std::type_identity<typename Set::template Type<PolicyKind::writes>::OutputSpace>{};
+        return std::type_identity<typename Set::template Type<NamedArgumentKind::writes>::OutputSpace>{};
     }
     else if constexpr (requires { typename F::OutputSpaceType; })
     {
@@ -945,7 +946,7 @@ noiseFits(AdditiveNoise<Parts...> const *)
     return (noisePartFits<Out>(static_cast<std::remove_cvref_t<Parts> const *>(nullptr)) && ...);
 }
 
-/** Checks what a measurement model of the function \a F and the policies \a Set can be checked for
+/** Checks what a measurement model of the function \a F and the named arguments \a Set can be checked for
  * before it meets a state: that a function whose parameters its type gives takes one of the three
  * forms, and that additive noise has a row for each difference coordinate of an output space known
  * without the state, the Composite of writes() or the space of a matrix's rows, a part placed with
@@ -969,15 +970,17 @@ checkMeasurementFunction()
         "the input space"
     );
     static_assert(
-        !Set::template has<PolicyKind::sample>,
+        !Set::template has<NamedArgumentKind::sample>,
         "a measurement model with a function draws its observation through the function and its noise, so sample(g) "
         "is for a model known by its likelihood alone"
     );
     using Known = typename decltype(knownOutputType<F, Set>())::type;
-    if constexpr (!std::is_void_v<Known> && Set::template has<PolicyKind::additiveNoise>)
+    if constexpr (!std::is_void_v<Known> && Set::template has<NamedArgumentKind::additiveNoise>)
     {
         static_assert(
-            noiseFits<Known>(static_cast<typename Set::template Type<PolicyKind::additiveNoise> const *>(nullptr)),
+            noiseFits<Known>(
+                static_cast<typename Set::template Type<NamedArgumentKind::additiveNoise> const *>(nullptr)
+            ),
             "a measurement model's additive noise has a row for each difference coordinate of the output space, from "
             "writes() or the matrix's rows, or of the block it is placed on"
         );
@@ -988,9 +991,10 @@ checkMeasurementFunction()
 }  // namespace internal
 
 /** \ingroup Models
- * \returns the measurement model whose function is \a function, with \a policies, each a call such
- * as reads(), writes(), affine(), additiveNoise(), logLikelihood(), or outputSpace(), in any order
- * and each at most once (decisions.md [model-policies]). The function takes <tt>h(x)</tt>,
+ * \returns the measurement model whose function is \a function, with \a namedArguments, each a call such
+ * as reads(), writes(), affine(), additiveNoise(), logLikelihood(), outputSpace(), batched(), or
+ * writesJacobians(), in any order
+ * and each at most once (decisions.md [model-arguments]). The function takes <tt>h(x)</tt>,
  * <tt>h(inSpace, x)</tt>, or <tt>h(inSpace, outSpace, x)</tt>, told apart by the count of its arguments. A model
  * reads what reads() names; a model without reads() reads the whole state of the filter it is given
  * to, its input space the state's (decisions.md [whole-state-models]), and is not composed or placed.
@@ -1015,12 +1019,12 @@ checkMeasurementFunction()
  *     additiveNoise(on<Range>(r)));
  * \endcode
  */
-template <typename F, typename... Policies>
-    requires(!MatrixExpression<F> && !internal::ModelPolicy<F> && !internal::isColumns<std::remove_cvref_t<F>>)
+template <typename F, typename... NamedArguments>
+    requires(!MatrixExpression<F> && !internal::NamedArgument<F> && !internal::isColumns<std::remove_cvref_t<F>>)
 [[nodiscard]] auto
-measurementModel(F && function, Policies &&... policies)
+measurementModel(F && function, NamedArguments &&... namedArguments)
 {
-    if constexpr ((internal::isFunctionCall<Policies> || ...))
+    if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
         // batched() and writesJacobians() wrap the function before affine() rewrites it.
         return internal::withFunctionCall(
@@ -1028,21 +1032,21 @@ measurementModel(F && function, Policies &&... policies)
                 return measurementModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
             },
             std::forward<F>(function),
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         );
     }
-    else if constexpr (internal::hasAffineShared<Policies...>)
+    else if constexpr (internal::hasAffineShared<NamedArguments...>)
     {
-        // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
+        // shared() items of affine() are a named argument of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
             [](auto && made, auto const &... split) {
                 return measurementModel(std::forward<decltype(made)>(made), split...);
             },
             std::forward<F>(function),
-            policies...
+            namedArguments...
         );
     }
-    else if constexpr (internal::hasAffineConstants<Policies...>)
+    else if constexpr (internal::hasAffineConstants<NamedArguments...>)
     {
         // Constant items of affine() become inputs read and factored as any affine one, and the
         // function adds their term (Models/AffineConstants.h).
@@ -1054,17 +1058,17 @@ measurementModel(F && function, Policies &&... policies)
                 );
             },
             std::forward<F>(function),
-            policies...
+            namedArguments...
         );
     }
     else
     {
-        using Set = internal::PolicySet<std::remove_cvref_t<Policies>...>;
-        static_assert(internal::checkMeasurementPolicies<Set>());
+        using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+        static_assert(internal::checkMeasurementNamedArguments<Set>());
         static_assert(internal::checkMeasurementFunction<std::decay_t<F>, Set>());
-        return MeasurementFunction<std::decay_t<F>, std::remove_cvref_t<Policies>...>{
+        return MeasurementFunction<std::decay_t<F>, std::remove_cvref_t<NamedArguments>...>{
             std::forward<F>(function),
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         };
     }
 }
@@ -1074,8 +1078,8 @@ namespace internal
 
 /** \returns the linear measurement model \f$ z = H x \boxplus v \f$ of the matrix \a matrix over the
  * blocks that reads() names, stacked in that order as \f$ x \f$, or over the whole state without
- * reads() (decisions.md [linear-sensors], [whole-state-models]), with \a policies as
- * measurementModel(function, policies...) takes them. The blocks must add their values, as Linear
+ * reads() (decisions.md [linear-sensors], [whole-state-models]), with \a namedArguments as
+ * measurementModel(function, named arguments...) takes them. The blocks must add their values, as Linear
  * and Periodic ones do, and the model's update is the Kalman filter's exact step, with nothing
  * differentiated.
  *
@@ -1083,17 +1087,17 @@ namespace internal
  * auto const fix = measurementModel(affine(H), additiveNoise(R));  // H is 2 by 4, R 2 by 2
  * \endcode
  */
-template <MatrixExpression Matrix, typename... Policies>
+template <MatrixExpression Matrix, typename... NamedArguments>
 [[nodiscard]] auto
-measurementModelOfMatrix(Matrix && matrix, Policies &&... policies)
+measurementModelOfMatrix(Matrix && matrix, NamedArguments &&... namedArguments)
 {
     using Plain = internal::PlainResult<std::remove_cvref_t<Matrix>>;
-    using Set = internal::PolicySet<std::remove_cvref_t<Policies>...>;
-    static_assert(internal::checkMeasurementPolicies<Set>());
+    using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+    static_assert(internal::checkMeasurementNamedArguments<Set>());
     static_assert(internal::checkMeasurementFunction<internal::LinearFunction<Plain>, Set>());
-    return MeasurementFunction<internal::LinearFunction<Plain>, std::remove_cvref_t<Policies>...>{
+    return MeasurementFunction<internal::LinearFunction<Plain>, std::remove_cvref_t<NamedArguments>...>{
         internal::LinearFunction<Plain>{Plain{std::forward<Matrix>(matrix)}},
-        std::forward<Policies>(policies)...
+        std::forward<NamedArguments>(namedArguments)...
     };
 }
 
@@ -1107,18 +1111,19 @@ namespace internal
  * [linear-sensors]). If the columns repeat, with onEach(), and no outputSpace() is given, the
  * measurement space is a Repeated block of Linear coordinates with the block's count at each update.
  */
-template <typename... Placed, typename... Policies>
+template <typename... Placed, typename... NamedArguments>
 [[nodiscard]] auto
-measurementModelOfColumns(Columns<Placed...> columns, Policies &&... policies)
+measurementModelOfColumns(Columns<Placed...> columns, NamedArguments &&... namedArguments)
 {
     using ColumnsType = Columns<Placed...>;
     static_assert(
-        !internal::hasPolicy<internal::PolicyKind::reads, Policies...>,
+        !internal::hasNamedArgument<internal::NamedArgumentKind::reads, NamedArguments...>,
         "a model without a function reads the blocks its affine() names, so it takes no reads()"
     );
     auto const read = internal::columnsReads(columns);
     using Function = internal::ColumnsFunction<Placed...>;
-    if constexpr (ColumnsType::Repeats && !internal::hasPolicy<internal::PolicyKind::outputSpace, Policies...>)
+    if constexpr (ColumnsType::Repeats
+                  && !internal::hasNamedArgument<internal::NamedArgumentKind::outputSpace, NamedArguments...>)
     {
         static_assert(
             ColumnsType::Rows != Eigen::Dynamic,
@@ -1126,30 +1131,34 @@ measurementModelOfColumns(Columns<Placed...> columns, Policies &&... policies)
             "compile time, or give it outputSpace() with a function such as CountFrom"
         );
         auto const space = outputSpace(internal::repeatedColumnsSpace(columns));
-        using Set = internal::PolicySet<
+        using Set = internal::NamedArgumentSet<
             std::remove_cvref_t<decltype(read)>,
             std::remove_cvref_t<decltype(space)>,
-            std::remove_cvref_t<Policies>...>;
+            std::remove_cvref_t<NamedArguments>...>;
         static_assert(internal::checkMeasurementFunction<Function, Set>());
         return MeasurementFunction<
             Function,
             std::remove_cvref_t<decltype(read)>,
             std::remove_cvref_t<decltype(space)>,
-            std::remove_cvref_t<Policies>...>{
+            std::remove_cvref_t<NamedArguments>...>{
             Function{std::move(columns)},
             read,
             space,
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         };
     }
     else
     {
-        using Set = internal::PolicySet<std::remove_cvref_t<decltype(read)>, std::remove_cvref_t<Policies>...>;
+        using Set =
+            internal::NamedArgumentSet<std::remove_cvref_t<decltype(read)>, std::remove_cvref_t<NamedArguments>...>;
         static_assert(internal::checkMeasurementFunction<Function, Set>());
-        return MeasurementFunction<Function, std::remove_cvref_t<decltype(read)>, std::remove_cvref_t<Policies>...>{
+        return MeasurementFunction<
+            Function,
+            std::remove_cvref_t<decltype(read)>,
+            std::remove_cvref_t<NamedArguments>...>{
             Function{std::move(columns)},
             read,
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         };
     }
 }
@@ -1163,31 +1172,31 @@ measurementModelOfColumns(Columns<Placed...> columns, Policies &&... policies)
  * such as a quantization convolved with %Gaussian noise, is in the likelihood alone. Given
  * sample(g) too, a draw of the observation at a state, simulate() draws its observations.
  */
-template <internal::ModelPolicy... Policies>
+template <internal::NamedArgument... NamedArguments>
 [[nodiscard]] auto
-measurementModel(Policies &&... policies)
+measurementModel(NamedArguments &&... namedArguments)
 {
     static_assert(
-        !internal::PolicySet<std::remove_cvref_t<Policies>...>::callsFunction,
+        !internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>::callsFunction,
         "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
         "neither"
     );
-    if constexpr (internal::hasAffineMap<Policies...>)
+    if constexpr (internal::hasAffineMap<NamedArguments...>)
     {
         // A model without a function: affine() is its whole map (decisions.md [linear-sensors]).
-        auto const & affinePolicy = internal::affineMapAmong(policies...);
-        using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
-        auto const others = internal::othersThanAffine(policies...);
-        if constexpr (internal::isAffineMatrix<AffinePolicy>)
+        auto const & affineArgument = internal::affineMapAmong(namedArguments...);
+        using AffineArgument = std::remove_cvref_t<decltype(affineArgument)>;
+        auto const others = internal::othersThanAffine(namedArguments...);
+        if constexpr (internal::isAffineMatrix<AffineArgument>)
         {
             return std::apply(
                 [&](auto const &... other) {
-                    return internal::measurementModelOfMatrix(affinePolicy.matrix, other...);
+                    return internal::measurementModelOfMatrix(affineArgument.matrix, other...);
                 },
                 others
             );
         }
-        else if constexpr (AffinePolicy::NoOffset && AffinePolicy::NoPoints)
+        else if constexpr (AffineArgument::NoOffset && AffineArgument::NoPoints)
         {
             return std::apply(
                 [&](auto const &... other) {
@@ -1195,7 +1204,7 @@ measurementModel(Policies &&... policies)
                         [&](auto const &... constant) {
                             return internal::measurementModelOfColumns(internal::Columns{constant...}, other...);
                         },
-                        affinePolicy.constants
+                        affineArgument.constants
                     );
                 },
                 others
@@ -1205,8 +1214,8 @@ measurementModel(Policies &&... policies)
         {
             return internal::modelOfAffineMap(
                 [](auto && function, auto &&... made) {
-                    using Set = internal::PolicySet<std::remove_cvref_t<decltype(made)>...>;
-                    static_assert(internal::checkMeasurementPolicies<Set>());
+                    using Set = internal::NamedArgumentSet<std::remove_cvref_t<decltype(made)>...>;
+                    static_assert(internal::checkMeasurementNamedArguments<Set>());
                     return MeasurementFunction<
                         std::remove_cvref_t<decltype(function)>,
                         std::remove_cvref_t<decltype(made)>...>{
@@ -1214,26 +1223,26 @@ measurementModel(Policies &&... policies)
                         std::forward<decltype(made)>(made)...
                     };
                 },
-                affinePolicy,
+                affineArgument,
                 others
             );
         }
     }
     else
     {
-        using Set = internal::PolicySet<std::remove_cvref_t<Policies>...>;
-        static_assert(internal::checkMeasurementPolicies<Set>());
+        using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+        static_assert(internal::checkMeasurementNamedArguments<Set>());
         static_assert(
-            Set::template has<internal::PolicyKind::logLikelihood>,
+            Set::template has<internal::NamedArgumentKind::logLikelihood>,
             "a measurement model without a function is known by its likelihood alone, so it takes logLikelihood(g)"
         );
         static_assert(
-            !Set::template has<internal::PolicyKind::additiveNoise>,
+            !Set::template has<internal::NamedArgumentKind::additiveNoise>,
             "a measurement model known by its likelihood alone has no function to add noise to"
         );
-        return MeasurementFunction<internal::NoFunction, std::remove_cvref_t<Policies>...>{
+        return MeasurementFunction<internal::NoFunction, std::remove_cvref_t<NamedArguments>...>{
             internal::NoFunction{},
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         };
     }
 }
@@ -1432,7 +1441,7 @@ argumentOfKind(std::tuple<Args...> const & args, Default const & fallback)
 /** \ingroup Models
  * \brief An observation of a measurement model: the observed value, the model, the method that
  * pushes the state through it, and the inputs of the call, as observe() makes it (decisions.md
- * [templated-measurements], [method-per-measurement], [model-policies]). What a filter's update()
+ * [templated-measurements], [method-per-measurement], [model-arguments]). What a filter's update()
  * takes (see Measurement).
  *
  * \tparam Method       the transform method, or internal::NoMethod
@@ -1569,7 +1578,8 @@ inline constexpr bool hasOwnLikelihood = false;
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename M>
     requires requires { typename std::remove_cvref_t<M>::ModelType; }
-inline constexpr bool hasOwnLikelihood<M> = std::remove_cvref_t<M>::ModelType::template has<PolicyKind::logLikelihood>;
+inline constexpr bool hasOwnLikelihood<M> =
+    std::remove_cvref_t<M>::ModelType::template has<NamedArgumentKind::logLikelihood>;
 
 /// \endcond
 
@@ -1614,7 +1624,7 @@ using MethodWithoutOne =
  * <tt>sure<Tag>(value)</tt> for one known exactly; a covariance update form (updates::joseph()); and
  * a repair of an innovation covariance that is not positive definite (roots::ridge()). The model is
  * held by copy, or for <tt>std::cref(model)</tt> by reference to one that outlives the measurement
- * (decisions.md [method-per-measurement], [model-policies]).
+ * (decisions.md [method-per-measurement], [model-arguments]).
  *
  * \code
  * filter.update(observe(methods::unscented(), range, z, GaussianParams<ScaleNoise>{zero, s}));

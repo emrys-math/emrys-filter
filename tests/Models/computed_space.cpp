@@ -1,5 +1,5 @@
 // Measurement spaces computed from the state's space, and additive noise placed by tag path, of
-// Models/MeasurementModel.h, Models/Policies.h, and Models/MeasurementReads.h (decisions.md
+// Models/MeasurementModel.h, Models/NamedArguments.h, and Models/MeasurementReads.h (decisions.md
 // [measurement-space-functions], [product-factors]): a model whose output space is a function of the state's, such
 // as CountFrom, updates, weights points, simulates, and conditions every Gaussian form exactly as the same
 // measurement built by hand for one count does, follows a new count without being rebuilt, and passes its function

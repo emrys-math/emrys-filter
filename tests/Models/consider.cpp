@@ -1,4 +1,4 @@
-// The consider, or Schmidt-Kalman, update: consider() of Models/Policies.h, an argument of observe()
+// The consider, or Schmidt-Kalman, update: consider() of Models/NamedArguments.h, an argument of observe()
 // (Models/MeasurementModel.h), carried out by kalmanConditionInPlace() of Models/Condition.h and by the
 // iterated update of Models/IteratedUpdate.h (roadmap step 17v; decisions.md [consider-states]). The
 // considered block keeps the prior's mean and covariance block, and every other row of the posterior,

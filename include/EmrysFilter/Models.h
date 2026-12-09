@@ -13,24 +13,24 @@
  * density (\ref ParamsAndDensities "Parameters and densities"). Transform.h propagates a
  * distribution with the methods of Methods.h, over the arguments of TransformArgs.h, into the
  * results of Linearization.h, which Condition.h conditions on an observation; ProcessModel.h and
- * Measurement.h, with the measurement models of MeasurementModel.h, the policies of Policies.h, and the placements
- * and compositions of Placement.h, are the models [model-policies], [model-placement], [affine-coordinates],
- * [templated-measurements], [method-per-measurement], [additive-noise], [sensors], [continuous-time-noise],
- * [weighted-branches], and [propagation-inputs]; SwitchingModel.h adds a mode chain [switching-models], [imm],
- * and ByMode.h a part per value of a mode axis [by-mode];
- * Emission.h measures a discrete state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test
- * them [weighted-branches], [reduction-policies], [composed-features], and Simulation.h draws the true states that
- * Consistency.h's nees() tests a filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along
- * them [cramer-rao-bound]; FormSteps.h holds the steps of the square-root and information forms of the %Gaussian
- * [gaussian-forms]; and Batched.h marks a function that takes every point at once [batched-functions].
+ * Measurement.h, with the measurement models of MeasurementModel.h, the named arguments of NamedArguments.h, and the
+ * placements and compositions of Placement.h, are the models [model-arguments], [model-placement],
+ * [affine-coordinates], [templated-measurements], [method-per-measurement], [additive-noise], [sensors],
+ * [continuous-time-noise], [weighted-branches], and [propagation-inputs]; SwitchingModel.h adds a mode chain
+ * [switching-models], [imm], and ByMode.h a part per value of a mode axis [by-mode]; Emission.h measures a discrete
+ * state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test them [weighted-branches],
+ * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
+ * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound];
+ * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian [gaussian-forms]; and Batched.h
+ * marks a function that takes every point at once [batched-functions].
  *
  * A process model moves the whole state forward in time; a measurement model relates part
  * of the state to an observation. They are separate kinds of object: a filter owns its
  * process model, and a measurement arrives carrying its own model and noise.
  *
- * Both kinds of model are functions with reads and writes (decisions.md [model-policies]): a
+ * Both kinds of model are functions with reads and writes (decisions.md [model-arguments]): a
  * function <tt>f(inSpace, outSpace, x[, dt])</tt>, <tt>f(inSpace, x[, dt])</tt>, or <tt>f(x[, dt])</tt> over Eigen
- * vectors, and policies given as calls in any order. A model without reads() and writes() reads and
+ * vectors, and named arguments given as calls in any order. A model without reads() and writes() reads and
  * writes the whole state (decisions.md [whole-state-models]), so the textbook Kalman filter on
  * <tt>Linear<4></tt> is <tt>fixedStep(processModel(affine(F), additiveNoise(q)), dt)</tt> and
  * <tt>measurementModel(affine(H), additiveNoise(r))</tt>. A process model is processModel(), a built-in model, or
@@ -177,7 +177,7 @@
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/Placement.h>
 #include <EmrysFilter/Models/PointOutput.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/Simulation.h>

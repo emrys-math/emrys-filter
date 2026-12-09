@@ -839,9 +839,9 @@ struct Asked
 struct Tilt : Linear<1>
 {};
 
-template <typename... Policies>
+template <typename... NamedArguments>
 auto
-productMeasurement(Asked & asked, Policies const &... policies)
+productMeasurement(Asked & asked, NamedArguments const &... namedArguments)
 {
     return measurementModel(
         [&asked](auto const & inSpace, auto const &, auto const & x, auto & y) {
@@ -864,7 +864,7 @@ productMeasurement(Asked & asked, Policies const &... policies)
         reads(path<Scale>, path<Value>),
         outputSpace(Linear<1>{}),
         additiveNoise(GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.1}}),
-        policies...
+        namedArguments...
     );
 }
 

@@ -37,7 +37,7 @@ auto range(double z, Eigen::Vector2d const & beacon, Method const & method = {})
 // noise of standard deviation sigma (1 by default), observed by methods::linearized().
 ```
 
-Process models and measurements are the Models module page's [model-policies]; transforms, `withCross()`, and the covariance update forms are the Transforms module page's; `ParticleSet`, resamplers, and `Roughen` belong to the particle filter and upkeep reviews. Reduction policies (`Collapse`, `Select`, `Gate`) and the shape every filter shares are the Kalman filter review's. Execution policies, allocation, time, and printing in general are the Core module page's. This document uses them without explaining them again.
+Process models and measurements are the Models module page's [model-arguments]; transforms, `withCross()`, and the covariance update forms are the Transforms module page's; `ParticleSet`, resamplers, and `Roughen` belong to the particle filter and upkeep reviews. Reduction policies (`Collapse`, `Select`, `Gate`) and the shape every filter shares are the Kalman filter review's. Execution policies, allocation, time, and printing in general are the Core module page's. This document uses them without explaining them again.
 
 ## Decisions so far
 

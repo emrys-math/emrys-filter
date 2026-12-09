@@ -225,11 +225,11 @@ struct MeasurementModeAxisOf
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename M>
-    requires(M::ModelType::template has<PolicyKind::additiveNoise>)
+    requires(M::ModelType::template has<NamedArgumentKind::additiveNoise>)
 struct MeasurementModeAxisOf<M>
 {
     /// the noise's mode axis, or \c void
-    using type = NoiseModeAxis<typename M::ModelType::template Policy<PolicyKind::additiveNoise>>;
+    using type = NoiseModeAxis<typename M::ModelType::template NamedArgumentType<NamedArgumentKind::additiveNoise>>;
 };
 
 /// \endcond
@@ -270,7 +270,7 @@ withThresholdsFor(Policy const & policy, M const & measurement, Space const & sp
 template <typename M>
 using ModeNoiseComponent = std::remove_cvref_t<decltype(std::declval<M const &>()
                                                             .model()
-                                                            .template policy<PolicyKind::additiveNoise>()
+                                                            .template namedArgument<NamedArgumentKind::additiveNoise>()
                                                             .components()
                                                             .begin()
                                                             ->component)>;
@@ -1073,8 +1073,9 @@ private:
             {
                 auto const located = internal::locateAxisByPath<Axis>(state.modeSpace());
                 Eigen::Index const values = located.second->cardinality();
-                auto const & noise =
-                    measurement.model().template policy<internal::PolicyKind::additiveNoise>().components();
+                auto const & noise = measurement.model()
+                                         .template namedArgument<internal::NamedArgumentKind::additiveNoise>()
+                                         .components();
                 EMRYS_FILTER_ASSERT(
                     noise.size() == values && "the noise needs one component per value of the mode axis"
                 );

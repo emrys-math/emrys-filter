@@ -141,7 +141,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/linearized_about.cpp
     Models/sigma_points.cpp
     Models/models.cpp
-    Models/model_policies.cpp
+    Models/model_arguments.cpp
     Models/batched.cpp
     Models/measurement_model.cpp
     Models/whole_state_models.cpp

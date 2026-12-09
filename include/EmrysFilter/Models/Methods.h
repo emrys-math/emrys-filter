@@ -147,7 +147,7 @@ callWithScalar(F & f, Args &&... args)
     return callEvaluated(supplied, std::forward<Args>(args)...);
 }
 
-/** The form a model's function \a F takes (decisions.md [model-policies]), told by the count of its
+/** The form a model's function \a F takes (decisions.md [model-arguments]), told by the count of its
  * arguments: 3 for the full form <tt>f(inSpace, outSpace, x, rest...)</tt>, 2 for <tt>f(inSpace, x, rest...)</tt>,
  * 1 for <tt>f(x, rest...)</tt>, and 0 when it is invocable in none. \a In and \a Out are the input and
  * output spaces, \a X the input vector, and \a Rest what follows it: a process model's step, a

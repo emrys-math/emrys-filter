@@ -1,5 +1,5 @@
 // transform() and the methods Linearized and Unscented of Models/Transform.h (steps 1, 2, and 17zb;
-// [method-per-measurement], [returned-jacobians], [transform-policies], [whole-state-models]): a linear step matches
+// [method-per-measurement], [returned-jacobians], [transform-arguments], [whole-state-models]): a linear step matches
 // the closed form, with its inputs matched to reads() by tag and a sure input; the cross-covariance with a marked
 // input, which may be any input; condition() is the Kalman update and takes an observation; autodiff Jacobians match
 // one a function returns over its whole input; the unscented transform is exact for a quadratic and averages across a
@@ -175,7 +175,7 @@ TYPED_TEST(TransformMethodTest, LinearProcessMatchesClosedForm)
     Eigen::Matrix4d const expected = F * makeCov() * F.transpose() + G * w.covarianceLower() * G.transpose();
     EXPECT_LT((predicted.covarianceLower() - expected).norm(), 1e-12);
 
-    // The inputs are matched by tag, so their order after the policies is free; it orders the joint
+    // The inputs are matched by tag, so their order after the named arguments is free; it orders the joint
     // input, and so the sums, which agree to rounding.
     auto const reordered = Emrys::transform(
         TypeParam{},
@@ -407,7 +407,7 @@ TEST(Transform, OutputSpaceDefaultsToLinear)
 
 // The output space is outputSpace()'s, else the Composite of writes(), else the noise's: the three
 // give one result, each in its space, and the noise adds its covariance whichever names the space.
-TEST(Transform, OutputSpaceFromItsPolicies)
+TEST(Transform, OutputSpaceFromItsNamedArguments)
 {
     auto const x = makeState();
     auto const v = makeFixNoise();

@@ -1,6 +1,6 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
-// Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h, Policies.h):
-// each case below is a misuse that must fail to compile with the static_assert it names, checked by
+// Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
+// NamedArguments.h): each case below is a misuse that must fail to compile with the static_assert it names, checked by
 // tests/compile_errors.cmake. Without a case the file compiles, which checks what the cases share. The evidence for
 // [coverage]'s negative compile tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and
 // the refusals of [consider-states].
@@ -393,7 +393,7 @@ affineNotDifferentiable()
     Emrys::transform(Emrys::methods::unscented(), makeLikelihoodModel(), makePosition());
 #endif
 
-#if defined(TRANSFORM_POLICY_AFTER_INPUT)  // static_assert: Transform.h: transform() takes its policies before its
+#if defined(TRANSFORM_ARGUMENT_AFTER_INPUT)  // static_assert: Transform.h: transform() takes its named arguments before
 [[maybe_unused]] auto const moved =
     Emrys::transform(Emrys::methods::unscented(), readPosition, makeNoise(), Emrys::outputSpace(Position{}));
 #endif
@@ -402,7 +402,7 @@ affineNotDifferentiable()
 [[maybe_unused]] auto const moved = Emrys::transform(Emrys::methods::unscented(), makeModel(), makeInitial());
 #endif
 
-#if defined(TRANSFORM_MODEL_WITH_POLICIES)  // static_assert: Transform.h: transform() of a model takes the model's own
+#if defined(TRANSFORM_MODEL_WITH_ARGUMENTS)  // static_assert: Transform.h: transform() of a model takes the model's own
 [[maybe_unused]] auto const moved =
     Emrys::transform(Emrys::methods::unscented(), makeFixModel(), Emrys::outputSpace(Position{}), makePosition());
 #endif
@@ -585,7 +585,7 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(AFFINE_CONSTANT_NAMED_TWICE)  // static_assert: Policies.h: gives each input one item
+#if defined(AFFINE_CONSTANT_NAMED_TWICE)  // static_assert: NamedArguments.h: gives each input one item
 [[maybe_unused]] auto const affine =
     Emrys::affine(Emrys::path<Velocity>, Emrys::on<Velocity>(Eigen::Matrix2d::Identity()));
 #endif
@@ -602,17 +602,17 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(OFFSET_TWO)  // static_assert: Policies.h: affine() takes one offset()
+#if defined(OFFSET_TWO)  // static_assert: NamedArguments.h: affine() takes one offset()
 [[maybe_unused]] auto const affine =
     Emrys::affine(Emrys::offset(Eigen::Vector2d::Zero()), Emrys::offset(Eigen::Vector2d::Zero()));
 #endif
 
-#if defined(OFFSET_BLOCK_TWICE)  // static_assert: Policies.h: offset() gives each block of the output one part
+#if defined(OFFSET_BLOCK_TWICE)  // static_assert: NamedArguments.h: offset() gives each block of the output one part
 [[maybe_unused]] auto const parts =
     Emrys::offset(Emrys::on<Fix>(Eigen::Vector2d::Zero()), Emrys::on<Fix>(Eigen::Vector2d::Zero()));
 #endif
 
-#if defined(OFFSET_BY_PATH)  // static_assert: Policies.h: on a block of the output by its one tag, on<Block>(c)
+#if defined(OFFSET_BY_PATH)  // static_assert: NamedArguments.h: on a block of the output by its one tag, on<Block>(c)
 [[maybe_unused]] auto const parts = Emrys::offset(Emrys::on<Emrys::TagPath<Position, Fix>>(Eigen::Vector2d::Zero()));
 #endif
 
@@ -677,7 +677,7 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(PROCESS_WITHOUT_A_MAP)  // static_assert: ProcessModel.h: or affine() of its matrices with its policies
+#if defined(PROCESS_WITHOUT_A_MAP)  // static_assert: ProcessModel.h: or affine() of its matrices with its named
 [[maybe_unused]] auto const model = Emrys::processModel(Emrys::additiveNoise(makeNoise()));
 #endif
 
@@ -688,7 +688,7 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(TRANSFORM_MAP_POLICY_AFTER)  // static_assert: Transform.h: takes the rest of its policies before its inputs
+#if defined(TRANSFORM_MAP_ARGUMENT_AFTER)  // static_assert: Transform.h: takes the rest of its named arguments before
 [[maybe_unused]] auto const transformed = Emrys::transform(
     methods::unscented(),
     Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
@@ -750,7 +750,7 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(SHARED_BY_PATH)  // static_assert: Policies.h: shared(path<Name>) names an input of the model by the one
+#if defined(SHARED_BY_PATH)  // static_assert: NamedArguments.h: shared(path<Name>) names an input of the model by the
 [[maybe_unused]] auto const item = Emrys::shared(Emrys::path<Fixes, Fix>);
 #endif
 
@@ -979,9 +979,9 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(COMPOSITION_POLICY_MISSING)  // static_assert: ProcessModel.h: the composition was not given this policy
+#if defined(COMPOSITION_ARGUMENT_MISSING)  // static_assert: ProcessModel.h: the composition was not given this named
 [[maybe_unused]] auto const & noise = Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::Constant<Velocity>{})
-                                          .policy<Emrys::internal::PolicyKind::continuousNoise>();
+                                          .namedArgument<Emrys::internal::NamedArgumentKind::continuousNoise>();
 #endif
 
 #if defined(FIXED_STEP_NOT_A_MODEL)  // static_assert: ProcessModel.h: a fixed-step model is a process model taken
@@ -1120,7 +1120,7 @@ squareRootOtherScalar()
     Emrys::measurementModel(positionOf, Emrys::reads(Emrys::path<Position>), Emrys::continuousNoise(0.1));
 #endif
 
-#if defined(NOISE_COVARIANCE_SIZE)  // static_assert: Policies.h: additiveNoise(R) is over the output's differences
+#if defined(NOISE_COVARIANCE_SIZE)  // static_assert: NamedArguments.h: additiveNoise(R) is over the output's
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
     Emrys::observe(
@@ -1135,7 +1135,7 @@ squareRootOtherScalar()
 );
 #endif
 
-#if defined(NOISE_COVARIANCE_ON_EACH_UNREPEATED)  // static_assert: Policies.h: onEach<Path>(R) in additiveNoise()
+#if defined(NOISE_COVARIANCE_ON_EACH_UNREPEATED)  // static_assert: NamedArguments.h: onEach<Path>(R) in additiveNoise()
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
     Emrys::observe(
@@ -1833,7 +1833,7 @@ auto const reference = makeNoise();
 );
 #endif
 
-// The policies of a model (Policies.h) and the marks on a step's arguments.
+// The named arguments of a model (NamedArguments.h) and the marks on a step's arguments.
 
 struct Ownship : Emrys::Composite<Position, Velocity>
 {};
@@ -1848,11 +1848,11 @@ struct Target : Emrys::Composite<Position, Velocity>
 );
 #endif
 
-#if defined(READS_NOT_A_PATH)  // static_assert: Policies.h: reads() takes paths, path<Tags...> or a tag's value
+#if defined(READS_NOT_A_PATH)  // static_assert: NamedArguments.h: reads() takes paths, path<Tags...> or a tag's value
 [[maybe_unused]] auto const r = Emrys::reads(3);
 #endif
 
-#if defined(READS_SELECTION_WITHOUT_A_TAG)  // static_assert: Policies.h: the repetitions this item of reads() selects
+#if defined(READS_SELECTION_WITHOUT_A_TAG)  // static_assert: NamedArguments.h: the repetitions this item of reads()
 // One repetition of a block that repeats a library space, which has no tag to be read under.
 struct Untagged : Emrys::Repeated<Emrys::Linear<2>, 4>
 {};
@@ -1860,30 +1860,30 @@ struct Untagged : Emrys::Repeated<Emrys::Linear<2>, 4>
 [[maybe_unused]] auto const selected = Emrys::reads(Emrys::path<Untagged>[1]);
 #endif
 
-#if defined(READS_SHARED_NAME)  // static_assert: Policies.h: two items of reads() share a name
+#if defined(READS_SHARED_NAME)  // static_assert: NamedArguments.h: two items of reads() share a name
 [[maybe_unused]] auto const r = Emrys::reads(Emrys::path<Ownship, Position>, Emrys::path<Target, Position>);
 #endif
 
-#if defined(WRITES_NOTHING)  // static_assert: Policies.h: writes() names at least one block
+#if defined(WRITES_NOTHING)  // static_assert: NamedArguments.h: writes() names at least one block
 [[maybe_unused]] auto const w = Emrys::writes();
 #endif
 
-#if defined(WRITES_A_BLOCK_TWICE)  // static_assert: Policies.h: writes() names each block once
+#if defined(WRITES_A_BLOCK_TWICE)  // static_assert: NamedArguments.h: writes() names each block once
 [[maybe_unused]] auto const w = Emrys::writes(Emrys::path<Position>, Position{});
 #endif
 
-#if defined(WRITES_SOMETHING_ELSE)  // static_assert: Policies.h: writes() takes paths, path<Tags...> or a tag's value
+#if defined(WRITES_SOMETHING_ELSE)  // static_assert: NamedArguments.h: writes() takes paths, path<Tags...> or a tag's
 [[maybe_unused]] auto const w = Emrys::writes(Emrys::path<Position>, 3);
 #endif
 
-#if defined(WRITES_SELECTION_WITHOUT_A_TAG)  // static_assert: Policies.h: this item of writes() selects have a space
+#if defined(WRITES_SELECTION_WITHOUT_A_TAG)  // static_assert: NamedArguments.h: this item of writes() selects have a
 struct Bare : Emrys::Repeated<Emrys::Linear<2>, 4>
 {};
 
 [[maybe_unused]] auto const w = Emrys::writes(Emrys::path<Bare>[1]);
 #endif
 
-#if defined(WRITES_TWO_ITEMS_UNDER_ONE_NAME)  // static_assert: Policies.h: two items of writes() share a name
+#if defined(WRITES_TWO_ITEMS_UNDER_ONE_NAME)  // static_assert: NamedArguments.h: two items of writes() share a name
 [[maybe_unused]] auto const w = Emrys::writes(Emrys::path<Fixes>[0], Emrys::path<Fixes>[1]);
 #endif
 
@@ -1892,77 +1892,75 @@ struct Bare : Emrys::Repeated<Emrys::Linear<2>, 4>
     Emrys::measurementModel(positionOf, Emrys::reads(Emrys::path<Position>), Emrys::writes(Emrys::path<Fixes>[1]));
 #endif
 
-#if defined(AFFINE_IN_A_PATH)  // static_assert: Policies.h: affine() names an input of the model by the one tag
+#if defined(AFFINE_IN_A_PATH)  // static_assert: NamedArguments.h: affine() names an input of the model by the one tag
 [[maybe_unused]] auto const a = Emrys::affine(Emrys::path<Ownship, Position>);
 #endif
 
-#if defined(AFFINE_IN_AN_INPUT_TWICE)  // static_assert: Policies.h: affine() names each input once
+#if defined(AFFINE_IN_AN_INPUT_TWICE)  // static_assert: NamedArguments.h: affine() names each input once
 [[maybe_unused]] auto const a = Emrys::affine(Position{}, Emrys::path<Position>);
 #endif
 
-#if defined(ADDITIVE_NOISE_NOTHING)  // static_assert: Policies.h: additiveNoise() takes a distribution, or parts placed
+#if defined(ADDITIVE_NOISE_NOTHING)  // static_assert: NamedArguments.h: additiveNoise() takes a distribution, or parts
 [[maybe_unused]] auto const n = Emrys::additiveNoise();
 #endif
 
-#if defined(ADDITIVE_NOISE_UNPLACED_BESIDE_PLACED)  // static_assert: Policies.h: additiveNoise() with no placement
+#if defined(ADDITIVE_NOISE_UNPLACED_BESIDE_PLACED)  // static_assert: NamedArguments.h: additiveNoise() with no
                                                     // covers
 [[maybe_unused]] auto const n = Emrys::additiveNoise(makeNoise(), Emrys::on<Position>(makeNoise()));
 #endif
 
-#if defined(ADDITIVE_NOISE_PLACED_MIXTURE)  // static_assert: Policies.h: a mixture is additive noise over the whole
+#if defined(ADDITIVE_NOISE_PLACED_MIXTURE)  // static_assert: NamedArguments.h: a mixture is additive noise over the
 [[maybe_unused]] auto const n = Emrys::additiveNoise(Emrys::on<Position>(makeMixtureNoise()));
 #endif
 
-#if defined(CONTINUOUS_NOISE_NOTHING)  // static_assert: Policies.h: continuousNoise() takes a spectral density
+#if defined(CONTINUOUS_NOISE_NOTHING)  // static_assert: NamedArguments.h: continuousNoise() takes a spectral density
 [[maybe_unused]] auto const q = Emrys::continuousNoise();
 #endif
 
-#if defined(CONTINUOUS_NOISE_UNPLACED_BESIDE_PLACED)  // static_assert: Policies.h: continuousNoise() with no placement
+#if defined(CONTINUOUS_NOISE_UNPLACED_BESIDE_PLACED)  // static_assert: NamedArguments.h: continuousNoise() with no
 [[maybe_unused]] auto const q = Emrys::continuousNoise(0.1, Emrys::on<Position>(0.2));
 #endif
 
-#if defined(OUTPUT_SPACE_OF_ANOTHER_ARGUMENT)  // static_assert: Policies.h: a model's outputSpace() function takes
+#if defined(OUTPUT_SPACE_OF_OTHER)  // static_assert: NamedArguments.h: a model's outputSpace() function takes
 [[maybe_unused]] auto const space = Emrys::outputSpace([](int) {
                                         return Pose{};
                                     }).in(State{});
 #endif
 
-#if defined(OUTPUT_SPACE_RETURNS_NO_SPACE)  // static_assert: Policies.h: a model's outputSpace() function returns
+#if defined(OUTPUT_SPACE_RETURNS_NO_SPACE)  // static_assert: NamedArguments.h: a model's outputSpace() function returns
 [[maybe_unused]] auto const space = Emrys::outputSpace([](State const &) {
                                         return 1;
                                     }).in(State{});
 #endif
 
-#if defined(POLICY_NOT_A_POLICY)  // static_assert: Policies.h: a model takes its function and then its policies
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::internal::PolicySet<int>);
+#if defined(NOT_A_NAMED_ARGUMENT)  // static_assert: NamedArguments.h: a model takes its function and then its named
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::internal::NamedArgumentSet<int>);
 #endif
 
-#if defined(POLICY_TWICE)  // static_assert: Policies.h: a model takes each policy at most once
+#if defined(NAMED_ARGUMENT_TWICE)  // static_assert: NamedArguments.h: a model takes each named argument at most once
 [[maybe_unused]] constexpr auto size =
-    sizeof(Emrys::internal::PolicySet<decltype(Emrys::writes(Position{})), decltype(Emrys::writes(Velocity{}))>);
+    sizeof(Emrys::internal::NamedArgumentSet<decltype(Emrys::writes(Position{})), decltype(Emrys::writes(Velocity{}))>);
 #endif
 
-#if defined(POLICY_MISSING)  // static_assert: Policies.h: the model was not given this policy
-[[maybe_unused]] auto const & missing =
-    Emrys::internal::PolicySet<decltype(Emrys::writes(Position{}))>::get<Emrys::internal::PolicyKind::reads>(
-        std::tuple{Emrys::writes(Position{})}
-    );
+#if defined(NAMED_ARGUMENT_MISSING)  // static_assert: NamedArguments.h: the model was not given this named argument
+[[maybe_unused]] auto const & missing = Emrys::internal::NamedArgumentSet<decltype(Emrys::writes(Position{}))>::get<
+    Emrys::internal::NamedArgumentKind::reads>(std::tuple{Emrys::writes(Position{})});
 #endif
 
-#if defined(READ_NAME_OF_ANOTHER_LEAF)  // static_assert: Policies.h: a name given by on<Name>() in reads() must have
+#if defined(READ_NAME_OF_ANOTHER_LEAF)  // static_assert: NamedArguments.h: a name given by on<Name>() in reads() must
 [[maybe_unused]] constexpr bool checked =
     Emrys::internal::checkReadNames<decltype(Emrys::reads(Emrys::on<Heading>(Emrys::path<Position>))), State>();
 #endif
 
-#if defined(SURE_UNTAGGED)  // static_assert: Policies.h: a sure input is named by a tag
+#if defined(SURE_UNTAGGED)  // static_assert: NamedArguments.h: a sure input is named by a tag
 [[maybe_unused]] auto const g = Emrys::sure<Emrys::Linear<2>>(Eigen::Vector2d::Zero());
 #endif
 
-#if defined(SURE_MATRIX)  // static_assert: Policies.h: a sure input is a column vector
+#if defined(SURE_MATRIX)  // static_assert: NamedArguments.h: a sure input is a column vector
 [[maybe_unused]] auto const g = Emrys::sure<Position>(Eigen::Matrix2d::Identity());
 #endif
 
-#if defined(SURE_ROWS)  // static_assert: Policies.h: a sure input's rows do not match its space's dimension
+#if defined(SURE_ROWS)  // static_assert: NamedArguments.h: a sure input's rows do not match its space's dimension
 [[maybe_unused]] auto const g = Emrys::sure<Position>(Eigen::Vector3d::Zero());
 #endif
 
@@ -2021,7 +2019,7 @@ pushed()
 // A measurement of one scalar block from the position.
 template <typename Out>
 [[maybe_unused]] auto
-scalarOf(auto... policies)
+scalarOf(auto... namedArguments)
 {
     return Emrys::measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
@@ -2029,7 +2027,7 @@ scalarOf(auto... policies)
         },
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Out>),
-        policies...
+        namedArguments...
     );
 }
 
@@ -2330,11 +2328,11 @@ struct BatchOffset : Emrys::Linear<1>
 
 // The consider update [consider-states].
 
-#if defined(CONSIDER_NOTHING)  // static_assert: Policies.h: consider() names at least one block of the state
+#if defined(CONSIDER_NOTHING)  // static_assert: NamedArguments.h: consider() names at least one block of the state
 [[maybe_unused]] auto const considered = Emrys::consider();
 #endif
 
-#if defined(CONSIDER_TWICE)  // static_assert: Policies.h: consider() names each block once
+#if defined(CONSIDER_TWICE)  // static_assert: NamedArguments.h: consider() names each block once
 [[maybe_unused]] auto const considered = Emrys::consider(Emrys::path<Velocity>, Velocity{});
 #endif
 
@@ -2481,13 +2479,13 @@ struct Cells : Emrys::Finite<2>
     Emrys::byMode<Maneuver>(Emrys::when<Cruise>(1.0).weight(0.5), Emrys::when<Turn>(2.0));
 #endif
 
-#if defined(BY_MODE_NOISE_TYPES)  // static_assert: Policies.h: additiveNoise(byMode<Axis>(...)) takes one
+#if defined(BY_MODE_NOISE_TYPES)  // static_assert: NamedArguments.h: additiveNoise(byMode<Axis>(...)) takes one
                                   // GaussianParams type
 [[maybe_unused]] auto const noise =
     Emrys::additiveNoise(Emrys::byMode<Sensor>(Emrys::when<Inlier>(makeNoise()), Emrys::when<Outlier>(makeOffset())));
 #endif
 
-#if defined(BY_MODE_NOISE_NOT_GAUSSIAN)  // static_assert: Policies.h: additiveNoise(byMode<Axis>(...)) takes a
+#if defined(BY_MODE_NOISE_NOT_GAUSSIAN)  // static_assert: NamedArguments.h: additiveNoise(byMode<Axis>(...)) takes a
                                          // GaussianParams per
 [[maybe_unused]] auto const noise = Emrys::additiveNoise(
     Emrys::byMode<Sensor>(

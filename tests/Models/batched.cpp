@@ -294,10 +294,10 @@ columnVelocityModel()
 }
 
 // Velocity driven by a measured specific force, an uncertain input, per point and batched, with any
-// further policies, such as affine().
-template <typename... Policies>
+// further named arguments, such as affine().
+template <typename... NamedArguments>
 auto
-forcedModel(Policies... policies)
+forcedModel(NamedArguments... namedArguments)
 {
     return Emrys::processModel(
         []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
@@ -311,13 +311,13 @@ forcedModel(Policies... policies)
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
-        policies...
+        namedArguments...
     );
 }
 
-template <typename... Policies>
+template <typename... NamedArguments>
 auto
-batchedForcedModel(Policies... policies)
+batchedForcedModel(NamedArguments... namedArguments)
 {
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
@@ -333,16 +333,16 @@ batchedForcedModel(Policies... policies)
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
-        policies...
+        namedArguments...
     );
 }
 
 // The forced model batched with the one Jacobian of its linear step, given writesJacobians() and
 // written once for the blocks the affine() it is given names shared(path<Name>), each block's written
 // where it is wanted.
-template <typename... Policies>
+template <typename... NamedArguments>
 auto
-batchedForcedModelWithJacobians(Policies... policies)
+batchedForcedModelWithJacobians(NamedArguments... namedArguments)
 {
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
@@ -375,7 +375,7 @@ batchedForcedModelWithJacobians(Policies... policies)
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
-        policies...
+        namedArguments...
     );
 }
 
@@ -1055,7 +1055,8 @@ TEST(Batched, OnEachPlacesAModelThatSharesItsJacobians)
     auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
     auto const prior = spreadPrior(flight);
     auto const placed = Emrys::onEach<Escorts>(batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians()));
-    using Shared = typename decltype(placed)::template Policy<Emrys::internal::PolicyKind::sharedJacobians>;
+    using Shared =
+        typename decltype(placed)::template NamedArgumentType<Emrys::internal::NamedArgumentKind::sharedJacobians>;
     static_assert(Emrys::internal::sharedNames<Shared, Escorts>);
     auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
     auto const byBatch =

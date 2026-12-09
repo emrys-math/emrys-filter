@@ -18,7 +18,7 @@
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/PointOutput.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/TransformArgs.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -596,7 +596,7 @@ private:
     Offset m_offset;                       ///< the offset
 };
 
-/** Whether the policy \a T is an AffineConstants. */
+/** Whether the named argument \a T is an AffineConstants. */
 template <typename T>
 inline constexpr bool isAffineConstants = false;
 
@@ -604,23 +604,23 @@ inline constexpr bool isAffineConstants = false;
 template <typename Points, typename Offset, typename... Constants>
 inline constexpr bool isAffineConstants<AffineConstants<Points, Offset, Constants...>> = true;
 
-/** Whether one of \a Policies is affine() with constant items. */
-template <typename... Policies>
-inline constexpr bool hasAffineConstants = (isAffineConstants<std::remove_cvref_t<Policies>> || ... || false);
+/** Whether one of \a NamedArguments is affine() with constant items. */
+template <typename... NamedArguments>
+inline constexpr bool hasAffineConstants = (isAffineConstants<std::remove_cvref_t<NamedArguments>> || ... || false);
 
-/** Whether \a T is a reads() policy. */
+/** Whether \a T is a reads() named argument. */
 template <typename T>
-inline constexpr bool isReadsPolicy = false;
+inline constexpr bool isReadsArgument = false;
 
 /** A Reads is one. */
 template <typename... Items>
-inline constexpr bool isReadsPolicy<Reads<Items...>> = true;
+inline constexpr bool isReadsArgument<Reads<Items...>> = true;
 
 /** Whether \a Name is the name of one of the read items \a Items. */
 template <typename Name, typename... Items>
 inline constexpr bool isReadName = (std::is_same_v<Name, typename Items::NameType> || ... || false);
 
-/** \returns the reads() policy \a reads with an item for each constant name \a Names, each read by
+/** \returns the reads() named argument \a reads with an item for each constant name \a Names, each read by
  * its one tag
  */
 template <typename... Names, typename... Items>
@@ -642,38 +642,38 @@ readsWithConstants(Reads<Items...> const & reads)
     }(std::index_sequence_for<Items...>{});
 }
 
-/** \returns the policy \a policy as the model with constant items takes it: reads() with the
+/** \returns the named argument \a named as the model with constant items takes it: reads() with the
  * constant names added, affine() with them as names, any other as it is
  */
-template <typename AffinePolicy, typename Policy>
+template <typename AffineArgument, typename Named>
 [[nodiscard]] auto
-rewrittenPolicy(Policy const & policy)
+rewrittenArgument(Named const & named)
 {
-    using Names = typename AffinePolicy::ConstantNames;
-    if constexpr (isReadsPolicy<Policy>)
+    using Names = typename AffineArgument::ConstantNames;
+    if constexpr (isReadsArgument<Named>)
     {
         return [&]<typename... N>(std::tuple<N...> *) {
-            return readsWithConstants<N...>(policy);
+            return readsWithConstants<N...>(named);
         }(static_cast<Names *>(nullptr));
     }
-    else if constexpr (isAffineConstants<Policy>)
+    else if constexpr (isAffineConstants<Named>)
     {
-        return typename Policy::AllNames{};
+        return typename Named::AllNames{};
     }
     else
     {
-        return policy;
+        return named;
     }
 }
 
-/** \returns the reads() policy among \a policies */
-template <typename... Policies>
+/** \returns the reads() named argument among \a namedArguments */
+template <typename... NamedArguments>
 [[nodiscard]] auto const &
-readsAmong(Policies const &... policies)
+readsAmong(NamedArguments const &... namedArguments)
 {
-    auto const all = std::tie(policies...);
+    auto const all = std::tie(namedArguments...);
     constexpr std::size_t I = [] {
-        constexpr bool found[] = {isReadsPolicy<Policies>...};
+        constexpr bool found[] = {isReadsArgument<NamedArguments>...};
         std::size_t i = 0;
         while (!found[i])
         {
@@ -684,14 +684,14 @@ readsAmong(Policies const &... policies)
     return std::get<I>(all);
 }
 
-/** \returns the affine() policy with constant items among \a policies */
-template <typename... Policies>
+/** \returns the affine() named argument with constant items among \a namedArguments */
+template <typename... NamedArguments>
 [[nodiscard]] auto const &
-affineConstantsAmong(Policies const &... policies)
+affineConstantsAmong(NamedArguments const &... namedArguments)
 {
-    auto const all = std::tie(policies...);
+    auto const all = std::tie(namedArguments...);
     constexpr std::size_t I = [] {
-        constexpr bool found[] = {isAffineConstants<Policies>...};
+        constexpr bool found[] = {isAffineConstants<NamedArguments>...};
         std::size_t i = 0;
         while (!found[i])
         {
@@ -702,30 +702,30 @@ affineConstantsAmong(Policies const &... policies)
     return std::get<I>(all);
 }
 
-/** \returns \a make called with the function of \a function and \a policies as a model with
+/** \returns \a make called with the function of \a function and \a namedArguments as a model with
  * constant items in affine() takes them: the ConstantAffineFunction of \a function, and the
- * policies with the constant names in reads() and affine()
+ * named arguments with the constant names in reads() and affine()
  */
-template <typename Make, typename F, typename... Policies>
+template <typename Make, typename F, typename... NamedArguments>
 [[nodiscard]] auto
-withAffineConstants(Make const & make, F && function, Policies const &... policies)
+withAffineConstants(Make const & make, F && function, NamedArguments const &... namedArguments)
 {
     static_assert(
-        (isReadsPolicy<Policies> || ...),
+        (isReadsArgument<NamedArguments> || ...),
         "a model with constant items in affine() names what its function reads with reads()"
     );
-    auto const & affinePolicy = affineConstantsAmong(policies...);
-    using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
+    auto const & affineArgument = affineConstantsAmong(namedArguments...);
+    using AffineArgument = std::remove_cvref_t<decltype(affineArgument)>;
     static_assert(
-        AffinePolicy::PlainConstants,
+        AffineArgument::PlainConstants,
         "a model with a function takes on<Name>(H) of one input in affine(); onEach() and a selection of "
         "repetitions are a model's without one"
     );
-    using InnerIn = typename std::remove_cvref_t<decltype(readsAmong(policies...))>::InputSpace;
-    using Function = typename AffinePolicy::template FunctionOf<std::decay_t<F>, InnerIn>;
+    using InnerIn = typename std::remove_cvref_t<decltype(readsAmong(namedArguments...))>::InputSpace;
+    using Function = typename AffineArgument::template FunctionOf<std::decay_t<F>, InnerIn>;
     return make(
-        Function{std::forward<F>(function), affinePolicy.constants, affinePolicy.offset},
-        rewrittenPolicy<AffinePolicy>(policies)...
+        Function{std::forward<F>(function), affineArgument.constants, affineArgument.offset},
+        rewrittenArgument<AffineArgument>(namedArguments)...
     );
 }
 
@@ -737,38 +737,38 @@ inline constexpr bool isAffineMatrix = false;
 template <typename Matrix>
 inline constexpr bool isAffineMatrix<AffineMatrix<Matrix>> = true;
 
-/** Whether one of \a Policies is an affine() that a model without a function takes as its map: of
+/** Whether one of \a NamedArguments is an affine() that a model without a function takes as its map: of
  * constant items, or of a matrix.
  */
-template <typename... Policies>
+template <typename... NamedArguments>
 inline constexpr bool hasAffineMap =
-    hasAffineConstants<Policies...> || (isAffineMatrix<std::remove_cvref_t<Policies>> || ... || false);
+    hasAffineConstants<NamedArguments...> || (isAffineMatrix<std::remove_cvref_t<NamedArguments>> || ... || false);
 
-/** \returns the policies among \a policies other than affine(), as a tuple of copies */
-template <typename... Policies>
+/** \returns the named arguments among \a namedArguments other than affine(), as a tuple of copies */
+template <typename... NamedArguments>
 [[nodiscard]] auto
-othersThanAffine(Policies const &... policies)
+othersThanAffine(NamedArguments const &... namedArguments)
 {
     return std::tuple_cat([&]() {
-        if constexpr (isAffineConstants<Policies> || isAffineMatrix<Policies>)
+        if constexpr (isAffineConstants<NamedArguments> || isAffineMatrix<NamedArguments>)
         {
             return std::tuple<>{};
         }
         else
         {
-            return std::tuple<Policies>{policies};
+            return std::tuple<NamedArguments>{namedArguments};
         }
     }()...);
 }
 
-/** \returns the affine() that is a model's map among \a policies */
-template <typename... Policies>
+/** \returns the affine() that is a model's map among \a namedArguments */
+template <typename... NamedArguments>
 [[nodiscard]] auto const &
-affineMapAmong(Policies const &... policies)
+affineMapAmong(NamedArguments const &... namedArguments)
 {
-    auto const all = std::tie(policies...);
+    auto const all = std::tie(namedArguments...);
     constexpr std::size_t I = [] {
-        constexpr bool found[] = {(isAffineConstants<Policies> || isAffineMatrix<Policies>)...};
+        constexpr bool found[] = {(isAffineConstants<NamedArguments> || isAffineMatrix<NamedArguments>)...};
         std::size_t i = 0;
         while (!found[i])
         {
@@ -779,74 +779,74 @@ affineMapAmong(Policies const &... policies)
     return std::get<I>(all);
 }
 
-/** \returns \a make called with the function and the policies of the model without a function whose
+/** \returns \a make called with the function and the named arguments of the model without a function whose
  * map is the affine() \a affine, the constant items on one input each and an offset: the
  * ConstantAffineFunction of no function, reads() of the constant names, and affine() of them, with
- * \a others, the model's other policies, after them
+ * \a others, the model's other named arguments, after them
  */
-template <typename Make, typename AffinePolicy, typename... Others>
+template <typename Make, typename AffineArgument, typename... Others>
 [[nodiscard]] auto
-modelOfAffineMap(Make const & make, AffinePolicy const & affinePolicy, std::tuple<Others...> const & others)
+modelOfAffineMap(Make const & make, AffineArgument const & affineArgument, std::tuple<Others...> const & others)
 {
     static_assert(
-        AffinePolicy::NoPoints,
+        AffineArgument::NoPoints,
         "a model without a function has no coefficient to give at each point, so its affine() takes on<Name>(H), "
         "not path<Name>"
     );
     static_assert(
-        AffinePolicy::PlainConstants,
+        AffineArgument::PlainConstants,
         "a model without a function whose affine() has an offset() takes on<Name>(H) of one input each; onEach() "
         "and a selection of repetitions take no offset() yet"
     );
-    using Function = typename AffinePolicy::template FunctionOf<NoAffineFunction, NoAffineFunction>;
+    using Function = typename AffineArgument::template FunctionOf<NoAffineFunction, NoAffineFunction>;
     return [&]<typename... Names>(std::tuple<Names...> *) {
         return std::apply(
             [&](auto const &... other) {
                 return make(
-                    Function{NoAffineFunction{}, affinePolicy.constants, affinePolicy.offset},
+                    Function{NoAffineFunction{}, affineArgument.constants, affineArgument.offset},
                     Reads<ReadItem<TagPath<Names>, Names>...>{},
-                    typename AffinePolicy::AllNames{},
+                    typename AffineArgument::AllNames{},
                     other...
                 );
             },
             others
         );
-    }(static_cast<typename AffinePolicy::ConstantNames *>(nullptr));
+    }(static_cast<typename AffineArgument::ConstantNames *>(nullptr));
 }
 
-/** Whether one of \a Policies is affine() with shared() items. */
-template <typename... Policies>
-inline constexpr bool hasAffineShared = (isAffineWithShared<std::remove_cvref_t<Policies>> || ... || false);
+/** Whether one of \a NamedArguments is affine() with shared() items. */
+template <typename... NamedArguments>
+inline constexpr bool hasAffineShared = (isAffineWithShared<std::remove_cvref_t<NamedArguments>> || ... || false);
 
-/** \returns \a policy as the tuple of the policies a model takes of it: an affine() with shared()
+/** \returns \a named as the tuple of the named arguments a model takes of it: an affine() with shared()
  * items as its affine() and its SharedJacobians, any other as it is
  */
-template <typename Policy>
+template <typename Named>
 [[nodiscard]] auto
-splitShared(Policy const & policy)
+splitShared(Named const & named)
 {
-    if constexpr (isAffineWithShared<Policy>)
+    if constexpr (isAffineWithShared<Named>)
     {
-        return std::tuple{policy.affine, policy.shared};
+        return std::tuple{named.affine, named.shared};
     }
     else
     {
-        return std::tuple<Policy>{policy};
+        return std::tuple<Named>{named};
     }
 }
 
-/** \returns \a make called with \a function and \a policies, an affine() with shared() items given
+/** \returns \a make called with \a function and \a namedArguments, an affine() with shared() items given
  * as its affine() and its SharedJacobians
  */
-template <typename Make, typename F, typename... Policies>
+template <typename Make, typename F, typename... NamedArguments>
 [[nodiscard]] auto
-withSharedSplit(Make const & make, F && function, Policies const &... policies)
+withSharedSplit(Make const & make, F && function, NamedArguments const &... namedArguments)
 {
     return std::apply(
         [&](auto const &... split) {
             return make(std::forward<F>(function), split...);
         },
-        std::tuple_cat(splitShared(policies)...)
+        std::tuple_cat(splitShared(namedArguments)...)
     );
 }
 

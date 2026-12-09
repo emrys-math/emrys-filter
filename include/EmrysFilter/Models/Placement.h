@@ -2,11 +2,11 @@
 
 /** \file
  * Models placed in a larger state and measurement models side by side (decisions.md [model-placement],
- * [model-policies], [composed-selections]): on<Path>(model), which places a process or a measurement model on the block
- * that a path names, prefixing every path into the state it reads and writes, each with the selection of repetitions it
- * holds; onEach<Path>(model), which places one copy of a process model on every repetition of a repeated block; and
- * blockwise() of measurement models, whose output is their outputs side by side. blockwise() of process models is in
- * ProcessModel.h. Read Measurement.h next.
+ * [model-arguments], [composed-selections]): on<Path>(model), which places a process or a measurement model on the
+ * block that a path names, prefixing every path into the state it reads and writes, each with the selection of
+ * repetitions it holds; onEach<Path>(model), which places one copy of a process model on every repetition of a repeated
+ * block; and blockwise() of measurement models, whose output is their outputs side by side. blockwise() of process
+ * models is in ProcessModel.h. Read Measurement.h next.
  */
 
 #include <array>
@@ -20,7 +20,7 @@
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/ResolvedReads.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -133,7 +133,7 @@ struct RenamesAnInput<OnPath<X, New>, S, std::tuple<Items...>>
 
 /// \endcond
 
-/** The names of the Affine \a A as a tuple type, or none for NoPolicy. */
+/** The names of the Affine \a A as a tuple type, or none for NoNamedArgument. */
 template <typename A>
 struct AffineNamesOf
 {
@@ -151,9 +151,10 @@ struct AffineNamesOf<Affine<Names...>>
 
 /** The affine names of the model \a Model, as a tuple type. */
 template <typename Model>
-using AffineNamesOfModel = typename AffineNamesOf<typename Model::template Policy<PolicyKind::affine>>::type;
+using AffineNamesOfModel =
+    typename AffineNamesOf<typename Model::template NamedArgumentType<NamedArgumentKind::affine>>::type;
 
-/** The names of the SharedJacobians \a S as a tuple type, or none for NoPolicy. */
+/** The names of the SharedJacobians \a S as a tuple type, or none for NoNamedArgument. */
 template <typename S>
 struct SharedNamesOf
 {
@@ -171,7 +172,8 @@ struct SharedNamesOf<SharedJacobians<Names...>>
 
 /** The names of the model \a Model whose Jacobian is shared, as a tuple type. */
 template <typename Model>
-using SharedNamesOfModel = typename SharedNamesOf<typename Model::template Policy<PolicyKind::sharedJacobians>>::type;
+using SharedNamesOfModel =
+    typename SharedNamesOf<typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>>::type;
 
 /** Whether the model \a Model names \a Name in its affine(). */
 template <typename Model, typename Name>
@@ -251,9 +253,10 @@ struct Placement
     /// whether the model is placed on one repetition, which every item in its block then selects
     static constexpr bool Selected = !std::is_same_v<Selection, NoSelection>;
 
-    using PrefixSpace = PlacedBlock<Prefix, Selection>;                     ///< the block the model is placed on
-    using InnerReads = typename Model::template Policy<PolicyKind::reads>;  ///< the model's own reads()
-    using InnerItems = typename ItemsOf<InnerReads>::type;                  ///< and its items
+    using PrefixSpace = PlacedBlock<Prefix, Selection>;  ///< the block the model is placed on
+    using InnerReads =
+        typename Model::template NamedArgumentType<NamedArgumentKind::reads>;  ///< the model's own reads()
+    using InnerItems = typename ItemsOf<InnerReads>::type;                     ///< and its items
 
     static_assert(
         (isRename<Renames> && ...),
@@ -300,7 +303,7 @@ struct Placement
     };
 
     /** The placed reads(). */
-    using ReadsPolicy = typename decltype([]<typename... Items>(std::tuple<Items...> *) {
+    using ReadsArgument = typename decltype([]<typename... Items>(std::tuple<Items...> *) {
         return std::type_identity<Reads<typename OuterItemOf<Items>::type...>>{};
     }(static_cast<InnerItems *>(nullptr)))::type;
 
@@ -313,17 +316,17 @@ struct Placement
     }(static_cast<InnerItems *>(nullptr)))::type;
 
     /** The placed affine(). */
-    using AffinePolicy = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
+    using AffineArgument = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
         return std::type_identity<Affine<OuterName<Names>...>>{};
     }(static_cast<AffineNamesOfModel<Model> *>(nullptr)))::type;
 
     /** The placed names whose Jacobian is shared, renamed as the affine ones are. */
-    using SharedPolicy = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
+    using SharedArgument = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
         return std::type_identity<SharedJacobians<OuterName<Names>...>>{};
     }(static_cast<SharedNamesOfModel<Model> *>(nullptr)))::type;
 };
 
-/** \returns the reads() policy \a Target of a model placed on a block, from the model's \a reads:
+/** \returns the reads() named argument \a Target of a model placed on a block, from the model's \a reads:
  * each item holds the model's selection, or, where the model is placed on one repetition, \a where,
  * the repetition, if the item is in it, which is where the model's item selects none and the placed
  * one does
@@ -366,8 +369,9 @@ public:
     /// whether the model placed holds one step (holdsOneStep)
     static constexpr bool HoldsOneStep = holdsOneStep<Model>;
 
-    using InnerIn = typename Model::template Policy<PolicyKind::reads>::InputSpace;  ///< the model's input
-    using InnerOut = OutputSpaceOf<Model>;                                           ///< and its output
+    using InnerIn =
+        typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace;  ///< the model's input
+    using InnerOut = OutputSpaceOf<Model>;                                                 ///< and its output
 
     /** The function of \a model placed. */
     explicit PlacedStep(Model model)
@@ -564,11 +568,12 @@ struct EachPlacement
 
     static_assert(IsRepeated<RepeatedTag>, "onEach<Path>(model) places a model on a repeated block of the state");
 
-    using Block = RepeatedBlock<RepeatedTag>;                               ///< one repetition
-    using InnerReads = typename Model::template Policy<PolicyKind::reads>;  ///< the model's own reads()
-    using InnerItems = typename ItemsOf<InnerReads>::type;                  ///< and its items
-    using InnerIn = typename InnerReads::InputSpace;                        ///< the model's input
-    using InnerOut = OutputSpaceOf<Model>;                                  ///< and its output
+    using Block = RepeatedBlock<RepeatedTag>;  ///< one repetition
+    using InnerReads =
+        typename Model::template NamedArgumentType<NamedArgumentKind::reads>;  ///< the model's own reads()
+    using InnerItems = typename ItemsOf<InnerReads>::type;                     ///< and its items
+    using InnerIn = typename InnerReads::InputSpace;                           ///< the model's input
+    using InnerOut = OutputSpaceOf<Model>;                                     ///< and its output
 
     static constexpr std::size_t ItemCount = std::tuple_size_v<InnerItems>;  ///< the model's items
 
@@ -653,7 +658,7 @@ struct EachPlacement
     /** The placed reads(): the repeated block, or the repetitions selected, then each item outside
      * one repetition.
      */
-    using ReadsPolicy = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
+    using ReadsArgument = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
         return std::type_identity<decltype(std::tuple_cat(
             std::tuple<ReadItem<Prefix, RepeatedTag, Selection>>{},
             std::conditional_t<kind<K>() == EachKind::state, std::tuple<>, std::tuple<OuterItem<K>>>{}...
@@ -663,7 +668,7 @@ struct EachPlacement
     /** The placed reads(), as a Reads. */
     using ReadsOfEach = typename decltype([]<typename... Items>(std::tuple<Items...> *) {
         return std::type_identity<Reads<Items...>>{};
-    }(static_cast<ReadsPolicy *>(nullptr)))::type;
+    }(static_cast<ReadsArgument *>(nullptr)))::type;
 
     /** The placed writes(): the repeated block, or the repetitions selected, under its tag. */
     using WritesOfEach =
@@ -734,7 +739,7 @@ struct EachPlacement
      * under its new name.
      */
     using SharedNames = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
-        using InnerShared = typename Model::template Policy<PolicyKind::sharedJacobians>;
+        using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
         constexpr bool anyState = ((kind<K>() == EachKind::state) || ...);
         constexpr bool blockShared =
             anyState
@@ -754,7 +759,7 @@ struct EachPlacement
     /** The placed affine(): the repeated block where the model is affine in every block of one
      * repetition it reads, and each input the model is affine in.
      */
-    using AffinePolicy = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
+    using AffineArgument = typename decltype([]<std::size_t... K>(std::index_sequence<K...>) {
         constexpr bool blockAffine =
             ((kind<K>() != EachKind::state || declaresAffine<Model, typename InnerItem<K>::NameType>) && ...);
         return std::type_identity<decltype(std::tuple_cat(
@@ -768,7 +773,7 @@ struct EachPlacement
     /** The placed affine(), as an Affine. */
     using AffineOfEach = typename decltype([]<typename... Names>(std::tuple<Names...> *) {
         return std::type_identity<Affine<Names...>>{};
-    }(static_cast<AffinePolicy *>(nullptr)))::type;
+    }(static_cast<AffineArgument *>(nullptr)))::type;
 };
 
 /** The function of a process model placed on every repetition of a repeated block (see onEach()):
@@ -855,7 +860,7 @@ public:
             }
             else
             {
-                return NoPolicy{};
+                return NoNamedArgument{};
             }
         }();
         InnerIn const innerIn{};
@@ -1048,7 +1053,7 @@ private:
         auto wanted = std::array<bool, IK>{};
         auto shared = std::array<bool, IK>{};
         [&]<std::size_t... K>(std::index_sequence<K...>) {
-            using InnerShared = typename Model::template Policy<PolicyKind::sharedJacobians>;
+            using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
             ((wanted[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
                   Emrys::wantsJacobian<WholeName<K>>(y),
               shared[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
@@ -1350,8 +1355,8 @@ struct PlacedOutputSpace
     }
 };
 
-/** \returns the policy \a policy of a measurement model placed on the block that \a Prefix names,
- * with reads \a ReadsPolicy and affine names \a AffinePolicy: the reads() placed, holding the
+/** \returns the named argument \a named of a measurement model placed on the block that \a Prefix names,
+ * with reads \a ReadsArgument and affine names \a AffineArgument: the reads() placed, holding the
  * selections that the model's holds or \a where, the repetition it is placed on (placedReads()), the
  * affine() placed, a likelihood, a draw, or an output space function given the placed input or the
  * block's space, and anything else as it is
@@ -1359,54 +1364,54 @@ struct PlacedOutputSpace
 template <
     typename Prefix,
     typename InnerIn,
-    typename ReadsPolicy,
-    typename AffinePolicy,
-    typename SharedPolicy,
-    typename Policy,
+    typename ReadsArgument,
+    typename AffineArgument,
+    typename SharedArgument,
+    typename Named,
     typename Selection>
 [[nodiscard]] auto
-placedPolicy(Policy const & policy, [[maybe_unused]] Selection const & where)
+placedArgument(Named const & named, [[maybe_unused]] Selection const & where)
 {
-    constexpr std::optional<PolicyKind> kind = policyKind<Policy>;
-    if constexpr (kind == PolicyKind::reads)
+    constexpr std::optional<NamedArgumentKind> kind = namedArgumentKind<Named>;
+    if constexpr (kind == NamedArgumentKind::reads)
     {
-        return placedReads<ReadsPolicy>(policy, where);
+        return placedReads<ReadsArgument>(named, where);
     }
-    else if constexpr (kind == PolicyKind::affine)
+    else if constexpr (kind == NamedArgumentKind::affine)
     {
-        return AffinePolicy{};
+        return AffineArgument{};
     }
-    else if constexpr (kind == PolicyKind::sharedJacobians)
+    else if constexpr (kind == NamedArgumentKind::sharedJacobians)
     {
-        return SharedPolicy{};
+        return SharedArgument{};
     }
-    else if constexpr (kind == PolicyKind::logLikelihood)
+    else if constexpr (kind == NamedArgumentKind::logLikelihood)
     {
-        using G = std::remove_cvref_t<decltype(policy.function)>;
-        return LogLikelihood<PlacedLikelihood<G, InnerIn>>{PlacedLikelihood<G, InnerIn>{policy.function}};
+        using G = std::remove_cvref_t<decltype(named.function)>;
+        return LogLikelihood<PlacedLikelihood<G, InnerIn>>{PlacedLikelihood<G, InnerIn>{named.function}};
     }
-    else if constexpr (kind == PolicyKind::sample)
+    else if constexpr (kind == NamedArgumentKind::sample)
     {
-        using G = std::remove_cvref_t<decltype(policy.function)>;
-        return Sample<PlacedSample<G, InnerIn>>{PlacedSample<G, InnerIn>{policy.function}};
+        using G = std::remove_cvref_t<decltype(named.function)>;
+        return Sample<PlacedSample<G, InnerIn>>{PlacedSample<G, InnerIn>{named.function}};
     }
-    else if constexpr (kind == PolicyKind::outputSpace)
+    else if constexpr (kind == NamedArgumentKind::outputSpace)
     {
-        if constexpr (Policy::Computed)
+        if constexpr (Named::Computed)
         {
-            using G = std::remove_cvref_t<decltype(policy.value)>;
+            using G = std::remove_cvref_t<decltype(named.value)>;
             return OutputSpace<PlacedOutputSpace<Prefix, G, Selection>>{
-                PlacedOutputSpace<Prefix, G, Selection>{policy.value}
+                PlacedOutputSpace<Prefix, G, Selection>{named.value}
             };
         }
         else
         {
-            return policy;
+            return named;
         }
     }
     else
     {
-        return policy;
+        return named;
     }
 }
 
@@ -1544,7 +1549,7 @@ private:
             ((block<Names>(pout, pz) = block<Names>(outSpace, z)), ...);
         }(static_cast<CompositeBlocks<PartOut> *>(nullptr));
         return callWithScalar<typename X::Scalar>(
-            std::get<I>(parts).template policy<PolicyKind::logLikelihood>().function,
+            std::get<I>(parts).template namedArgument<NamedArgumentKind::logLikelihood>().function,
             pin,
             px,
             pz
@@ -1560,16 +1565,16 @@ template <typename Model>
 [[nodiscard]] auto
 placedNoiseParts(Model const & model)
 {
-    if constexpr (!Model::template has<PolicyKind::additiveNoise>)
+    if constexpr (!Model::template has<NamedArgumentKind::additiveNoise>)
     {
         return std::tuple<>{};
     }
     else
     {
-        using Noise = typename Model::template Policy<PolicyKind::additiveNoise>;
+        using Noise = typename Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>;
         if constexpr (Noise::Placed)
         {
-            return model.template policy<PolicyKind::additiveNoise>().parts();
+            return model.template namedArgument<NamedArgumentKind::additiveNoise>().parts();
         }
         else
         {
@@ -1578,9 +1583,9 @@ placedNoiseParts(Model const & model)
                 "a part of a composition whose additiveNoise() covers its whole output writes one block; place each "
                 "part of its noise with on<Path>() to write several"
             );
-            return std::tuple{on<WritePathAt<Model, 0>>(
-                typename Noise::Distribution{model.template policy<PolicyKind::additiveNoise>().distribution()}
-            )};
+            return std::tuple{on<WritePathAt<Model, 0>>(typename Noise::Distribution{
+                model.template namedArgument<NamedArgumentKind::additiveNoise>().distribution()
+            })};
         }
     }
 }
@@ -1597,15 +1602,15 @@ placeProcess(Selection const & where, Model const & model, Renames const &...)
     using Step = PlacedStep<Prefix, Model, Selection>;
     return ProcessFunction<
         Step,
-        typename Placement::ReadsPolicy,
+        typename Placement::ReadsArgument,
         PlacedWrites<Prefix, Model, Selection>,
-        typename Placement::AffinePolicy,
-        typename Placement::SharedPolicy>{
+        typename Placement::AffineArgument,
+        typename Placement::SharedArgument>{
         Step{model},
-        placedReads<typename Placement::ReadsPolicy>(model.template policy<PolicyKind::reads>(), where),
+        placedReads<typename Placement::ReadsArgument>(model.template namedArgument<NamedArgumentKind::reads>(), where),
         placedWrites<Prefix>(model, where),
-        typename Placement::AffinePolicy{},
-        typename Placement::SharedPolicy{}
+        typename Placement::AffineArgument{},
+        typename Placement::SharedArgument{}
     };
 }
 
@@ -1618,10 +1623,10 @@ placeMeasurement(Selection const & where, Model const & model, Renames const &..
 {
     static_assert(wholeStateRefused<Model>);
     using Placement = internal::Placement<Prefix, Selection, Model, Renames...>;
-    using InnerIn = typename Model::template Policy<PolicyKind::reads>::InputSpace;
-    using ReadsPolicy = typename Placement::ReadsPolicy;
-    using AffinePolicy = typename Placement::AffinePolicy;
-    using SharedPolicy = typename Placement::SharedPolicy;
+    using InnerIn = typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace;
+    using ReadsArgument = typename Placement::ReadsArgument;
+    using AffineArgument = typename Placement::AffineArgument;
+    using SharedArgument = typename Placement::SharedArgument;
     auto const function = [&] {
         if constexpr (Model::HasFunction)
         {
@@ -1633,15 +1638,18 @@ placeMeasurement(Selection const & where, Model const & model, Renames const &..
         }
     }();
     return std::apply(
-        [&](auto const &... policies) {
+        [&](auto const &... namedArguments) {
             return MeasurementFunction<
                 std::remove_cvref_t<decltype(function)>,
-                decltype(placedPolicy<Prefix, InnerIn, ReadsPolicy, AffinePolicy, SharedPolicy>(policies, where))...>{
+                decltype(placedArgument<Prefix, InnerIn, ReadsArgument, AffineArgument, SharedArgument>(
+                    namedArguments,
+                    where
+                ))...>{
                 function,
-                placedPolicy<Prefix, InnerIn, ReadsPolicy, AffinePolicy, SharedPolicy>(policies, where)...
+                placedArgument<Prefix, InnerIn, ReadsArgument, AffineArgument, SharedArgument>(namedArguments, where)...
             };
         },
-        model.policies()
+        model.namedArguments()
     );
 }
 
@@ -1663,7 +1671,7 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
             typename Each::WritesOfEach,
             typename Each::AffineOfEach>{
             Step{model},
-            Each::makeReads(model.template policy<PolicyKind::reads>(), where),
+            Each::makeReads(model.template namedArgument<NamedArgumentKind::reads>(), where),
             Each::makeWrites(where),
             typename Each::AffineOfEach{}
         };
@@ -1677,7 +1685,7 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
             typename Each::AffineOfEach,
             typename Each::SharedOfEach>{
             Step{model},
-            Each::makeReads(model.template policy<PolicyKind::reads>(), where),
+            Each::makeReads(model.template namedArgument<NamedArgumentKind::reads>(), where),
             Each::makeWrites(where),
             typename Each::AffineOfEach{},
             typename Each::SharedOfEach{}
@@ -1827,7 +1835,7 @@ composeMeasurements(Models... models)
     static_assert((wholeStateRefused<Models> && ...));
     // A whole-state model has no writes() either, which its own refusal says.
     static_assert(
-        ((Models::template has<PolicyKind::writes> || readsWholeState<Models>) && ...),
+        ((Models::template has<NamedArgumentKind::writes> || readsWholeState<Models>) && ...),
         "blockwise() takes measurement models that name their output with writes()"
     );
     static_assert(
@@ -1835,24 +1843,25 @@ composeMeasurements(Models... models)
         "blockwise() takes measurement models with a function; one known by its likelihood alone has no output"
     );
     static_assert(
-        (!Models::template has<PolicyKind::outputSpace> && ...),
+        (!Models::template has<NamedArgumentKind::outputSpace> && ...),
         "blockwise() takes measurement models whose output writes() fixes, without outputSpace()"
     );
-    constexpr std::size_t likelihoods = (std::size_t{Models::template has<PolicyKind::logLikelihood>} + ...);
+    constexpr std::size_t likelihoods = (std::size_t{Models::template has<NamedArgumentKind::logLikelihood>} + ...);
     static_assert(
         likelihoods == 0 || likelihoods == sizeof...(Models),
         "in a composition of measurement models, every model gives logLikelihood() or none does"
     );
     using AllItems = decltype(std::tuple_cat(std::declval<ReadItemsOf<Models>>()...));
-    using ReadsPolicy = typename ReadUnionOf<AllItems>::type;
-    using WritesPolicy = typename WritesOfTuple<
+    using ReadsArgument = typename ReadUnionOf<AllItems>::type;
+    using WritesArgument = typename WritesOfTuple<
         decltype(std::tuple_cat(std::declval<typename PathsOf<WritePathsOf<Models>>::type>()...)),
         decltype(std::tuple_cat(std::declval<CompositeBlocks<OutputSpaceOf<Models>>>()...))>::type;
-    using AffinePolicy = typename AffineOf<ReadsPolicy, std::tuple<Models...>>::type;
-    using SharedPolicy = typename SharedOf<ReadsPolicy, std::tuple<Models...>>::type;
+    using AffineArgument = typename AffineOf<ReadsArgument, std::tuple<Models...>>::type;
+    using SharedArgument = typename SharedOf<ReadsArgument, std::tuple<Models...>>::type;
     using Function = MeasurementParts<Models...>;
     auto const noise = std::tuple_cat(placedNoiseParts(models)...);
-    auto const base = std::tuple{unionReads<ReadsPolicy>(models...), WritesPolicy{}, AffinePolicy{}, SharedPolicy{}};
+    auto const base =
+        std::tuple{unionReads<ReadsArgument>(models...), WritesArgument{}, AffineArgument{}, SharedArgument{}};
     auto const withNoise = [&] {
         if constexpr (std::tuple_size_v<std::remove_cvref_t<decltype(noise)>> > 0)
         {
@@ -1871,10 +1880,10 @@ composeMeasurements(Models... models)
             return base;
         }
     }();
-    auto const policies = [&] {
+    auto const namedArguments = [&] {
         if constexpr (likelihoods > 0)
         {
-            using Sum = SumOfLikelihoods<typename WritesPolicy::OutputSpace, Models...>;
+            using Sum = SumOfLikelihoods<typename WritesArgument::OutputSpace, Models...>;
             return std::tuple_cat(withNoise, std::tuple{LogLikelihood<Sum>{Sum{std::tuple{models...}}}});
         }
         else
@@ -1889,7 +1898,7 @@ composeMeasurements(Models... models)
                 each...
             };
         },
-        policies
+        namedArguments
     );
 }
 

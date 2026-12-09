@@ -1,15 +1,15 @@
 #pragma once
 
 /** \file
- * Process models as functions with reads and writes (decisions.md [model-policies], [continuous-time-noise],
- * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its policies;
- * the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration, OrnsteinUhlenbeck,
- * Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the ProcessModel
- * concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized process noise
- * added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance with the
- * propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free step; and
- * FixedStepModel, a model over one step with the work that depends only on the step done once. How a propagation
- * reads a model is internal::ResolvedProcess, built on ResolvedReads.h. Read Measurement.h next.
+ * Process models as functions with reads and writes (decisions.md [model-arguments], [continuous-time-noise],
+ * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its named
+ * arguments; the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration,
+ * OrnsteinUhlenbeck, Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the
+ * ProcessModel concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized
+ * process noise added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance
+ * with the propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free
+ * step; and FixedStepModel, a model over one step with the work that depends only on the step done once. How a
+ * propagation reads a model is internal::ResolvedProcess, built on ResolvedReads.h. Read Measurement.h next.
  */
 
 #include <array>
@@ -35,7 +35,7 @@
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/PointOutput.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ResolvedReads.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -213,17 +213,17 @@ struct PathsOf<TagPaths<Paths...>>
  * no reads() either (decisions.md [whole-state-models]).
  */
 template <typename Model>
-inline constexpr bool writesWholeState = !Model::template has<PolicyKind::writes>;
+inline constexpr bool writesWholeState = !Model::template has<NamedArgumentKind::writes>;
 
-/** The paths a model \a Model writes, a TagPaths, from its writes() policy. */
+/** The paths a model \a Model writes, a TagPaths, from its writes() named argument. */
 template <typename Model>
-using WritePathsOf = typename Model::template Policy<PolicyKind::writes>::PathList;
+using WritePathsOf = typename Model::template NamedArgumentType<NamedArgumentKind::writes>::PathList;
 
-/** The output space of a model \a Model, from its writes() policy: the Composite of the blocks'
+/** The output space of a model \a Model, from its writes() named argument: the Composite of the blocks'
  * names, one per path written.
  */
 template <typename Model>
-using OutputSpaceOf = typename Model::template Policy<PolicyKind::writes>::OutputSpace;
+using OutputSpaceOf = typename Model::template NamedArgumentType<NamedArgumentKind::writes>::OutputSpace;
 
 /** The path written at position \a K by \a Model. */
 template <typename Model, std::size_t K>
@@ -237,7 +237,7 @@ using WriteNameAt = std::tuple_element_t<K, CompositeBlocks<OutputSpaceOf<Model>
 template <typename Model>
 inline constexpr std::size_t writeCount = std::tuple_size_v<typename PathsOf<WritePathsOf<Model>>::type>;
 
-/** The items of the writes() policy \a W as a tuple type of ReadItem, each a path, the name it is
+/** The items of the writes() named argument \a W as a tuple type of ReadItem, each a path, the name it is
  * written under, and the type of its selection of repetitions: a Writes, whose blocks are whole and
  * named by their paths' last tags; a WritesAs, whose blocks are whole under the names of its output
  * space; or a WritesItems, which holds its items.
@@ -270,25 +270,27 @@ struct WriteItemsOf<WritesItems<Items...>>
 
 /** The item written at position \a K by \a Model: its path, its name, and its selection's type. */
 template <typename Model, std::size_t K>
-using WriteItemAt =
-    std::tuple_element_t<K, typename WriteItemsOf<typename Model::template Policy<PolicyKind::writes>>::type>;
+using WriteItemAt = std::tuple_element_t<
+    K,
+    typename WriteItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::writes>>::type>;
 
 /** Whether an item of the writes() of \a Model selects repetitions of a repeated block, so that its
  * path names more than it writes; false for a whole-state model.
  */
 template <typename Model>
-inline constexpr bool writesSelected = requires { requires Model::template Policy<PolicyKind::writes>::Selected; };
+inline constexpr bool writesSelected =
+    requires { requires Model::template NamedArgumentType<NamedArgumentKind::writes>::Selected; };
 
-/** \returns the selection that the writes() policy \a policy holds for its item at position \a K,
- * or NoSelection for a policy of whole blocks
+/** \returns the selection that the writes() named argument \a named holds for its item at position \a K,
+ * or NoSelection for a named argument of whole blocks
  */
 template <std::size_t K, typename W>
 [[nodiscard]] decltype(auto)
-writeSelection([[maybe_unused]] W const & policy)
+writeSelection([[maybe_unused]] W const & named)
 {
-    if constexpr (requires { policy.template selection<K>(); })
+    if constexpr (requires { named.template selection<K>(); })
     {
-        return (policy.template selection<K>());
+        return (named.template selection<K>());
     }
     else
     {
@@ -312,7 +314,7 @@ template <typename Model, typename Space>
 writesPartition(Model const & model, Space const & space)
 {
     auto coverage = RowCoverage<Space>{space};
-    auto const & writes = model.template policy<PolicyKind::writes>();
+    auto const & writes = model.template namedArgument<NamedArgumentKind::writes>();
     [&]<std::size_t... K>(std::index_sequence<K...>) {
         (
             [&] {
@@ -383,7 +385,7 @@ outputOf([[maybe_unused]] Model const & model, Space const & space)
     }
     else
     {
-        auto const & writes = model.template policy<PolicyKind::writes>();
+        auto const & writes = model.template namedArgument<NamedArgumentKind::writes>();
         return [&]<std::size_t... K>(std::index_sequence<K...>) {
             return OutputSpaceOf<Model>{
                 nameOf<WriteNameAt<Model, K>>(itemSpace<WriteItemAt<Model, K>>(space, writeSelection<K>(writes)))...
@@ -503,7 +505,7 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
     }
 }
 
-/** Checks the policies \a Set of a process model: reads() and writes() both or neither; no
+/** Checks the named arguments \a Set of a process model: reads() and writes() both or neither; no
  * logLikelihood() or outputSpace(), which are a measurement model's; one kind of noise; and no
  * affine() without reads(), since a whole-state model's input has no names (decisions.md
  * [whole-state-models]).
@@ -512,37 +514,37 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
  */
 template <typename Set>
 [[nodiscard]] consteval bool
-checkProcessPolicies()
+checkProcessNamedArguments()
 {
     static_assert(
-        Set::template has<PolicyKind::reads> || !Set::template has<PolicyKind::writes>,
+        Set::template has<NamedArgumentKind::reads> || !Set::template has<NamedArgumentKind::writes>,
         "a process model that writes blocks with writes() says what it reads with reads(); give neither to read and "
         "write the whole state"
     );
     static_assert(
-        Set::template has<PolicyKind::writes> || !Set::template has<PolicyKind::reads>,
+        Set::template has<NamedArgumentKind::writes> || !Set::template has<NamedArgumentKind::reads>,
         "a process model that reads blocks with reads() says which blocks of the state it writes with writes(); give "
         "neither to read and write the whole state"
     );
     static_assert(
-        Set::template has<PolicyKind::reads> || !Set::template has<PolicyKind::affine>,
+        Set::template has<NamedArgumentKind::reads> || !Set::template has<NamedArgumentKind::affine>,
         "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
     static_assert(
-        !Set::template has<PolicyKind::logLikelihood>,
+        !Set::template has<NamedArgumentKind::logLikelihood>,
         "logLikelihood(g) is a measurement model's; a process model has no observation to weight points by"
     );
     static_assert(
-        !Set::template has<PolicyKind::sample>,
+        !Set::template has<NamedArgumentKind::sample>,
         "sample(g) is a measurement model's; a process model's draw is its step and its noise"
     );
     static_assert(
-        !Set::template has<PolicyKind::outputSpace>,
+        !Set::template has<NamedArgumentKind::outputSpace>,
         "a process model's output is the blocks of the state it writes, whose spaces the state has, so it takes no "
         "outputSpace()"
     );
     static_assert(
-        !(Set::template has<PolicyKind::continuousNoise> && Set::template has<PolicyKind::additiveNoise>),
+        !(Set::template has<NamedArgumentKind::continuousNoise> && Set::template has<NamedArgumentKind::additiveNoise>),
         "a process model's noise is continuousNoise(), discretized over the step, or additiveNoise(), a fixed Q, not "
         "both"
     );
@@ -608,8 +610,8 @@ private:
     Matrix m_matrix;  ///< \f$ F \f$
 };
 
-/** What a process model writes, from its writes() policy \a Writes: its paths and the Composite
- * of its blocks. A specialization rather than a branch, so that a whole-state model's NoPolicy is
+/** What a process model writes, from its writes() named argument \a Writes: its paths and the Composite
+ * of its blocks. A specialization rather than a branch, so that a whole-state model's NoNamedArgument is
  * never asked for either.
  */
 template <bool Whole, typename Writes>
@@ -646,9 +648,9 @@ inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); 
 }  // namespace internal
 
 /** \ingroup Models
- * \brief A process model: a function \f$ f \f$ of its input and the step, with the policies that say
+ * \brief A process model: a function \f$ f \f$ of its input and the step, with the named arguments that say
  * what it reads, what it writes, and what it is affine in, and its noise (decisions.md
- * [model-policies], [continuous-time-noise]).
+ * [model-arguments], [continuous-time-noise]).
  *
  * processModel() builds one, and the built-in models are ones; a user never spells the type. The
  * function is called as <tt>f(inSpace, outSpace, x, dt)</tt>, <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>,
@@ -665,15 +667,15 @@ inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); 
  * the state's (decisions.md [whole-state-models]).
  *
  * \tparam F         the function
- * \tparam Policies  the policies, each at most once
+ * \tparam NamedArguments  the named arguments, each at most once
  *
  * \sa processModel(), propagate(), ProcessModel
  */
-template <typename F, typename... Policies>
+template <typename F, typename... NamedArguments>
 class ProcessFunction
 {
-    /** The policies, found by kind. */
-    using Set = internal::PolicySet<Policies...>;
+    /** The named arguments, found by kind. */
+    using Set = internal::NamedArgumentSet<NamedArguments...>;
 
 public:
 
@@ -683,37 +685,39 @@ public:
     static constexpr bool IsModel = true;      ///< a model, for internal::isModel
     static constexpr bool HasFunction = true;  ///< a process model always has a function
 
-    /** Whether the policy of kind \a K was given. */
-    template <internal::PolicyKind K>
+    /** Whether the named argument of kind \a K was given. */
+    template <internal::NamedArgumentKind K>
     static constexpr bool has = Set::template has<K>;
 
-    /** The policy of kind \a K, or internal::NoPolicy. */
-    template <internal::PolicyKind K>
-    using Policy = typename Set::template Type<K>;
+    /** The named argument of kind \a K, or internal::NoNamedArgument. */
+    template <internal::NamedArgumentKind K>
+    using NamedArgumentType = typename Set::template Type<K>;
 
     // processModel() and the placements give both reads() and writes(), or neither.
-    static_assert(has<internal::PolicyKind::reads> == has<internal::PolicyKind::writes>);
+    static_assert(has<internal::NamedArgumentKind::reads> == has<internal::NamedArgumentKind::writes>);
 
     /// whether the model reads and writes the whole state (decisions.md [whole-state-models])
-    static constexpr bool Whole = !has<internal::PolicyKind::writes>;
+    static constexpr bool Whole = !has<internal::NamedArgumentKind::writes>;
 
     /** Whether the model holds one step: its additiveNoise() is a \f$ Q \f$ of one step, or a part's
      * is, so that only fixedStep() takes it (decisions.md [fixed-step-models]).
      */
-    static constexpr bool HoldsOneStep = has<internal::PolicyKind::additiveNoise> || internal::holdsOneStep<F>;
+    static constexpr bool HoldsOneStep = has<internal::NamedArgumentKind::additiveNoise> || internal::holdsOneStep<F>;
 
     /** The paths of the blocks written, a TagPaths; the whole space for a whole-state model. */
-    using WritePaths = typename internal::ProcessWrites<Whole, Policy<internal::PolicyKind::writes>>::Paths;
+    using WritePaths =
+        typename internal::ProcessWrites<Whole, NamedArgumentType<internal::NamedArgumentKind::writes>>::Paths;
 
     /** The output space: the Composite of the blocks written, in order; for a whole-state model,
      * which has its state's space as its output, internal::WholeSpace.
      */
-    using OutputSpace = typename internal::ProcessWrites<Whole, Policy<internal::PolicyKind::writes>>::OutputSpace;
+    using OutputSpace =
+        typename internal::ProcessWrites<Whole, NamedArgumentType<internal::NamedArgumentKind::writes>>::OutputSpace;
 
-    /** The model of \a function with \a policies. */
-    explicit ProcessFunction(F function, Policies... policies)
+    /** The model of \a function with \a namedArguments. */
+    explicit ProcessFunction(F function, NamedArguments... namedArguments)
         : m_function{std::move(function)}
-        , m_policies{std::move(policies)...}
+        , m_namedArguments{std::move(namedArguments)...}
     {}
 
     /** \returns the function */
@@ -723,19 +727,19 @@ public:
         return m_function;
     }
 
-    /** \returns the policy of kind \a K, which the model must have */
-    template <internal::PolicyKind K>
-    [[nodiscard]] Policy<K> const &
-    policy() const
+    /** \returns the named argument of kind \a K, which the model must have */
+    template <internal::NamedArgumentKind K>
+    [[nodiscard]] NamedArgumentType<K> const &
+    namedArgument() const
     {
-        return Set::template get<K>(m_policies);
+        return Set::template get<K>(m_namedArguments);
     }
 
-    /** \returns every policy, as given */
-    [[nodiscard]] std::tuple<Policies...> const &
-    policies() const
+    /** \returns every named argument, as given */
+    [[nodiscard]] std::tuple<NamedArguments...> const &
+    namedArguments() const
     {
-        return m_policies;
+        return m_namedArguments;
     }
 
     /** \returns the process noise \f$ Q \f$ over the step \a dt, a matrix in \a Scalar over the
@@ -753,22 +757,23 @@ public:
         {
             q = m_function.template noiseOver<Scalar>(outSpace, dt);
         }
-        else if constexpr (has<internal::PolicyKind::discreteNoise>)
+        else if constexpr (has<internal::NamedArgumentKind::discreteNoise>)
         {
-            q = policy<internal::PolicyKind::discreteNoise>().function(outSpace, dt);
+            q = namedArgument<internal::NamedArgumentKind::discreteNoise>().function(outSpace, dt);
         }
-        else if constexpr (has<internal::PolicyKind::continuousNoise>)
+        else if constexpr (has<internal::NamedArgumentKind::continuousNoise>)
         {
             std::apply(
                 [&](auto const &... parts) {
                     (internal::addContinuousPart(outSpace, q, parts, dt), ...);
                 },
-                policy<internal::PolicyKind::continuousNoise>().parts()
+                namedArgument<internal::NamedArgumentKind::continuousNoise>().parts()
             );
         }
-        else if constexpr (has<internal::PolicyKind::additiveNoise>)
+        else if constexpr (has<internal::NamedArgumentKind::additiveNoise>)
         {
-            auto const placed = internal::placeNoise(outSpace, policy<internal::PolicyKind::additiveNoise>());
+            auto const placed =
+                internal::placeNoise(outSpace, namedArgument<internal::NamedArgumentKind::additiveNoise>());
             using Placed = std::remove_cvref_t<decltype(placed)>;
             static_assert(
                 !internal::isGaussianMixture<typename Placed::Distribution>,
@@ -817,19 +822,19 @@ public:
 
 private:
 
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS F m_function;  ///< the function
-    std::tuple<Policies...> m_policies;           ///< the policies
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS F m_function;     ///< the function
+    std::tuple<NamedArguments...> m_namedArguments;  ///< the named arguments
 };
 
 /** \ingroup Models
  * \returns the process model whose function is \a function, <tt>f(inSpace, outSpace, x, dt)</tt>,
  * <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>, told apart by the count of its arguments, with
- * \a policies, each a call such as reads(), writes(), affine(), continuousNoise(), or
- * additiveNoise(), in any order and each at most once (decisions.md [model-policies]). A model reads
- * what reads() names and writes the blocks of the state that writes() names; a model with neither
- * reads and writes the whole state of the filter it is given to, its noise over the whole state, and
- * takes no inputs of the call, nor is it composed or placed (decisions.md [whole-state-models]). A
- * model with no noise policy adds no noise, as one driven by a measured input does.
+ * \a namedArguments, each a call such as reads(), writes(), affine(), continuousNoise(),
+ * additiveNoise(), batched(), or writesJacobians(), in any order and each at most once (decisions.md
+ * [model-arguments]). A model reads what reads() names and writes the blocks of the state that writes() names; a model
+ * with neither reads and writes the whole state of the filter it is given to, its noise over the whole state, and takes
+ * no inputs of the call, nor is it composed or placed (decisions.md [whole-state-models]). A model with no noise named
+ * argument adds no noise, as one driven by a measured input does.
  *
  * \code
  * // Constant velocity on a Linear<4> state of position and velocity, as a whole-state model.
@@ -857,12 +862,12 @@ private:
  *     continuousNoise(on<Velocity>(q)));
  * \endcode
  */
-template <typename F, typename... Policies>
-    requires(!MatrixExpression<F> && !internal::ModelPolicy<F>)
+template <typename F, typename... NamedArguments>
+    requires(!MatrixExpression<F> && !internal::NamedArgument<F>)
 [[nodiscard]] auto
-processModel(F && function, Policies &&... policies)
+processModel(F && function, NamedArguments &&... namedArguments)
 {
-    if constexpr ((internal::isFunctionCall<Policies> || ...))
+    if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
         // batched() and writesJacobians() wrap the function before affine() rewrites it.
         return internal::withFunctionCall(
@@ -870,21 +875,21 @@ processModel(F && function, Policies &&... policies)
                 return processModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
             },
             std::forward<F>(function),
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         );
     }
-    else if constexpr (internal::hasAffineShared<Policies...>)
+    else if constexpr (internal::hasAffineShared<NamedArguments...>)
     {
-        // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
+        // shared() items of affine() are a named argument of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
             [](auto && made, auto const &... split) {
                 return processModel(std::forward<decltype(made)>(made), split...);
             },
             std::forward<F>(function),
-            policies...
+            namedArguments...
         );
     }
-    else if constexpr (internal::hasAffineConstants<Policies...>)
+    else if constexpr (internal::hasAffineConstants<NamedArguments...>)
     {
         // Constant items of affine() become inputs read and factored as any affine one, and the
         // function adds their term (Models/AffineConstants.h); the model then holds one step.
@@ -896,16 +901,16 @@ processModel(F && function, Policies &&... policies)
                 );
             },
             std::forward<F>(function),
-            policies...
+            namedArguments...
         );
     }
     else
     {
-        using Set = internal::PolicySet<std::remove_cvref_t<Policies>...>;
-        static_assert(internal::checkProcessPolicies<Set>());
-        return ProcessFunction<std::decay_t<F>, std::remove_cvref_t<Policies>...>{
+        using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+        static_assert(internal::checkProcessNamedArguments<Set>());
+        return ProcessFunction<std::decay_t<F>, std::remove_cvref_t<NamedArguments>...>{
             std::forward<F>(function),
-            std::forward<Policies>(policies)...
+            std::forward<NamedArguments>(namedArguments)...
         };
     }
 }
@@ -914,41 +919,41 @@ namespace internal
 {
 
 /** Declared here, defined below: the linear whole-state model of a matrix. */
-template <MatrixExpression Matrix, typename... Policies>
+template <MatrixExpression Matrix, typename... NamedArguments>
 [[nodiscard]] auto
-processModelOfMatrix(Matrix && matrix, Policies &&... policies);
+processModelOfMatrix(Matrix && matrix, NamedArguments &&... namedArguments);
 
 }  // namespace internal
 
 /** \ingroup Models
- * \returns the process model without a function whose map is affine() among \a policies
+ * \returns the process model without a function whose map is affine() among \a namedArguments
  * (decisions.md [whole-state-models], [affine-coordinates]): of one matrix,
  * <tt>processModel(affine(F), additiveNoise(Q))</tt>, the whole state's step \f$ F x \f$; or of
  * constant items, <tt>processModel(affine(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>),
  * ...)</tt>, the blocks writes() names as \f$ \sum_k H_k x_k + c \f$. Either holds one step, so only
  * fixedStep() propagates it, and FixedStepModel caches its \f$ F \f$.
  */
-template <internal::ModelPolicy... Policies>
+template <internal::NamedArgument... NamedArguments>
 [[nodiscard]] auto
-processModel(Policies &&... policies)
+processModel(NamedArguments &&... namedArguments)
 {
     static_assert(
-        !internal::PolicySet<std::remove_cvref_t<Policies>...>::callsFunction,
+        !internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>::callsFunction,
         "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
         "neither"
     );
     static_assert(
-        internal::hasAffineMap<Policies...>,
-        "a process model is a function with its policies, or affine() of its matrices with its policies"
+        internal::hasAffineMap<NamedArguments...>,
+        "a process model is a function with its named arguments, or affine() of its matrices with its named arguments"
     );
-    auto const & affinePolicy = internal::affineMapAmong(policies...);
-    using AffinePolicy = std::remove_cvref_t<decltype(affinePolicy)>;
-    auto const others = internal::othersThanAffine(policies...);
-    if constexpr (internal::isAffineMatrix<AffinePolicy>)
+    auto const & affineArgument = internal::affineMapAmong(namedArguments...);
+    using AffineArgument = std::remove_cvref_t<decltype(affineArgument)>;
+    auto const others = internal::othersThanAffine(namedArguments...);
+    if constexpr (internal::isAffineMatrix<AffineArgument>)
     {
         return std::apply(
             [&](auto const &... other) {
-                return internal::processModelOfMatrix(affinePolicy.matrix, other...);
+                return internal::processModelOfMatrix(affineArgument.matrix, other...);
             },
             others
         );
@@ -956,19 +961,19 @@ processModel(Policies &&... policies)
     else
     {
         static_assert(
-            internal::hasPolicy<internal::PolicyKind::writes, Policies...>,
+            internal::hasNamedArgument<internal::NamedArgumentKind::writes, NamedArguments...>,
             "a process model without a function names the blocks its affine() gives with writes()"
         );
         return internal::modelOfAffineMap(
             [](auto && function, auto &&... made) {
-                using Set = internal::PolicySet<std::remove_cvref_t<decltype(made)>...>;
-                static_assert(internal::checkProcessPolicies<Set>());
+                using Set = internal::NamedArgumentSet<std::remove_cvref_t<decltype(made)>...>;
+                static_assert(internal::checkProcessNamedArguments<Set>());
                 return ProcessFunction<std::remove_cvref_t<decltype(function)>, std::remove_cvref_t<decltype(made)>...>{
                     std::forward<decltype(function)>(function),
                     std::forward<decltype(made)>(made)...
                 };
             },
-            affinePolicy,
+            affineArgument,
             others
         );
     }
@@ -978,7 +983,7 @@ namespace internal
 {
 
 /** \returns the linear whole-state process model \f$ x_{k+1} = F x_k \f$ of the matrix \a matrix over
- * the state's coordinates, with \a policies, its noise (decisions.md [whole-state-models]): its
+ * the state's coordinates, with \a namedArguments, its noise (decisions.md [whole-state-models]): its
  * function returns \f$ F x \f$ with \f$ F \f$ as its Jacobian, so every method propagates it exactly,
  * as the matrix measurement model updates exactly. The state's coordinates must add their values, as
  * a Linear state's do, and \f$ F \f$ is the same over every step; a model whose matrix depends on the
@@ -988,21 +993,22 @@ namespace internal
  * auto const cv = fixedStep(processModel(affine(F), additiveNoise(Q)), dt);  // F and Q are 4 by 4
  * \endcode
  */
-template <MatrixExpression Matrix, typename... Policies>
+template <MatrixExpression Matrix, typename... NamedArguments>
 [[nodiscard]] auto
-processModelOfMatrix(Matrix && matrix, Policies &&... policies)
+processModelOfMatrix(Matrix && matrix, NamedArguments &&... namedArguments)
 {
     using Plain = internal::PlainResult<std::remove_cvref_t<Matrix>>;
-    using Set = internal::PolicySet<std::remove_cvref_t<Policies>...>;
+    using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
     static_assert(
-        !Set::template has<internal::PolicyKind::reads> && !Set::template has<internal::PolicyKind::writes>,
+        !Set::template has<internal::NamedArgumentKind::reads>
+            && !Set::template has<internal::NamedArgumentKind::writes>,
         "a matrix process model is over the whole state, so it takes no reads() or writes(); give a function for a "
         "model of some blocks"
     );
-    static_assert(internal::checkProcessPolicies<Set>());
-    return ProcessFunction<internal::LinearStep<Plain>, std::remove_cvref_t<Policies>...>{
+    static_assert(internal::checkProcessNamedArguments<Set>());
+    return ProcessFunction<internal::LinearStep<Plain>, std::remove_cvref_t<NamedArguments>...>{
         internal::LinearStep<Plain>{Plain{std::forward<Matrix>(matrix)}},
-        std::forward<Policies>(policies)...
+        std::forward<NamedArguments>(namedArguments)...
     };
 }
 
@@ -1012,23 +1018,23 @@ namespace internal
 {
 
 /** Declared, never defined: true for a pointer to a ProcessFunction or a type derived from one. */
-template <typename F, typename... Policies>
+template <typename F, typename... NamedArguments>
 std::true_type
-processFunctionBase(ProcessFunction<F, Policies...> const *);
+processFunctionBase(ProcessFunction<F, NamedArguments...> const *);
 
 /** The fallback for anything else. */
 std::false_type
 processFunctionBase(void const *);
 
-/** The reads() policy of one block, the path \a Path, read under its last tag. */
+/** The reads() named argument of one block, the path \a Path, read under its last tag. */
 template <typename Path>
 using ReadsOne = Reads<ReadItem<AsTagPath<Path>, PathTag<Path>>>;
 
-/** The reads() policy of the blocks \a Paths, each read under its last tag. */
+/** The reads() named argument of the blocks \a Paths, each read under its last tag. */
 template <typename... Paths>
 using ReadsOf = Reads<ReadItem<AsTagPath<Paths>, PathTag<Paths>>...>;
 
-/** The writes() policy of the blocks \a Paths. */
+/** The writes() named argument of the blocks \a Paths. */
 template <typename... Paths>
 using WritesOf = Writes<AsTagPath<Paths>...>;
 
@@ -1376,7 +1382,7 @@ public:
     [[nodiscard]] SpectralDensityMatrix const &
     spectralDensity() const
     {
-        return this->template policy<internal::PolicyKind::discreteNoise>().function.spectralDensity;
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.spectralDensity;
     }
 };
 
@@ -1491,7 +1497,7 @@ public:
     [[nodiscard]] SpectralDensityMatrix const &
     spectralDensity() const
     {
-        return this->template policy<internal::PolicyKind::discreteNoise>().function.spectralDensity;
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.spectralDensity;
     }
 };
 
@@ -1583,9 +1589,9 @@ struct OrnsteinUhlenbeckScalar<RevertingTo<Mean>>
 template <typename Path, typename Second, typename Scalar>
 struct OrnsteinUhlenbeckForm
 {
-    using Step = OrnsteinUhlenbeckStep<Scalar>;  ///< \f$ y = \phi x \f$
-    using ReadsType = ReadsOne<Path>;            ///< the block
-    using AffinePolicy = Affine<PathTag<Path>>;  ///< in the block
+    using Step = OrnsteinUhlenbeckStep<Scalar>;    ///< \f$ y = \phi x \f$
+    using ReadsType = ReadsOne<Path>;              ///< the block
+    using AffineArgument = Affine<PathTag<Path>>;  ///< in the block
 };
 
 /** The form about the mean \a Mean, which reads the block and the mean and is affine in both. */
@@ -1610,7 +1616,7 @@ struct OrnsteinUhlenbeckForm<Path, RevertingTo<Mean>, Scalar>
 
     using Step = OrnsteinUhlenbeckMeanStep<Scalar, PathTag<Path>, PathTag<Mean>>;  ///< \f$ \phi x + (1 - \phi) m \f$
     using ReadsType = ReadsOf<Path, Mean>;                                         ///< the block and the mean
-    using AffinePolicy = Affine<PathTag<Path>, PathTag<Mean>>;                     ///< in both
+    using AffineArgument = Affine<PathTag<Path>, PathTag<Mean>>;                   ///< in both
 };
 
 }  // namespace internal
@@ -1655,7 +1661,7 @@ class OrnsteinUhlenbeck
           typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::Step,
           typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::ReadsType,
           internal::WritesOf<Path>,
-          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::AffinePolicy,
+          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::AffineArgument,
           internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>
 {
     /** The step, reads(), and affine() of the form, about zero or about a mean. */
@@ -1666,7 +1672,7 @@ class OrnsteinUhlenbeck
         typename Form::Step,
         typename Form::ReadsType,
         internal::WritesOf<Path>,
-        typename Form::AffinePolicy,
+        typename Form::AffineArgument,
         internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>;
 
 public:
@@ -1680,7 +1686,7 @@ public:
               typename Form::Step{timeConstant.value},
               typename Form::ReadsType{},
               internal::WritesOf<Path>{},
-              typename Form::AffinePolicy{},
+              typename Form::AffineArgument{},
               internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>{
                   internal::OrnsteinUhlenbeckNoise<Scalar_>{timeConstant.value, variance.value}
               }
@@ -1701,7 +1707,7 @@ public:
     [[nodiscard]] Scalar_
     variance() const
     {
-        return this->template policy<internal::PolicyKind::discreteNoise>().function.variance;
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.variance;
     }
 };
 
@@ -1805,14 +1811,14 @@ public:
     [[nodiscard]] Scalar_
     variance() const
     {
-        return this->template policy<internal::PolicyKind::discreteNoise>().function.variance;
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.variance;
     }
 };
 
 namespace internal
 {
 
-/** The items of the reads() policy \a R as a tuple type. */
+/** The items of the reads() named argument \a R as a tuple type. */
 template <typename R>
 struct ItemsOf;
 
@@ -1928,13 +1934,13 @@ template <typename Model>
 [[nodiscard]] auto
 writeSelectionsOf(Model const & model)
 {
-    auto const & writes = model.template policy<PolicyKind::writes>();
+    auto const & writes = model.template namedArgument<NamedArgumentKind::writes>();
     return [&]<std::size_t... K>(std::index_sequence<K...>) {
         return std::tuple{writeSelection<K>(writes)...};
     }(std::make_index_sequence<writeCount<Model>>{});
 }
 
-/** \returns the writes() policy \a W of a composition of \a parts: one that holds nothing, or the
+/** \returns the writes() named argument \a W of a composition of \a parts: one that holds nothing, or the
  * WritesItems of the parts' items with their selections in order
  */
 template <typename W, typename... Parts>
@@ -1971,12 +1977,13 @@ inline constexpr bool itemsName<std::tuple<Items...>, Name> = (std::is_same_v<ty
 /** Whether the model \a Model reads the name \a Name. */
 template <typename Model, typename Name>
 inline constexpr bool modelReads =
-    itemsName<typename ItemsOf<typename Model::template Policy<PolicyKind::reads>>::type, Name>;
+    itemsName<typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type, Name>;
 
 /** Whether the model \a Model names \a Name in its affine(), or does not read it. */
 template <typename Model, typename Name>
 inline constexpr bool modelAffineIn =
-    !modelReads<Model, Name> || affineNames<typename Model::template Policy<PolicyKind::affine>, Name>;
+    !modelReads<Model, Name>
+    || affineNames<typename Model::template NamedArgumentType<NamedArgumentKind::affine>, Name>;
 
 /** The names among \a Names that every one of \a Models reading them declares affine, as an
  * Affine: the affine set of a composition (decisions.md [affine-coordinates]).
@@ -2004,7 +2011,8 @@ struct AffineUnion<Affine<Kept...>, std::tuple<Models...>, First, Rest...>
 /** Whether \a Model shares the Jacobian of the block it reads under \a Name, or doesn't read it. */
 template <typename Model, typename Name>
 inline constexpr bool modelShares =
-    !modelReads<Model, Name> || sharedNames<typename Model::template Policy<PolicyKind::sharedJacobians>, Name>;
+    !modelReads<Model, Name>
+    || sharedNames<typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>, Name>;
 
 /** The names among \a Names whose Jacobian every one of \a Models reading them shares, as a
  * SharedJacobians: the shared set of a composition (decisions.md [affine-coordinates]).
@@ -2062,10 +2070,11 @@ struct AffineOf<Reads<Items...>, Models>
 template <typename Model, typename Scalar, typename... Extra>
 inline constexpr bool returnsJacobianWith = isWithJacobian<std::remove_cvref_t<decltype(callForm(
     std::declval<typename Model::FunctionType const &>(),
-    std::declval<typename Model::template Policy<PolicyKind::reads>::InputSpace const &>(),
+    std::declval<typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace const &>(),
     std::declval<OutputSpaceOf<Model> const &>(),
-    std::declval<
-        typename Moments<typename Model::template Policy<PolicyKind::reads>::InputSpace, Scalar>::VectorType const &>(),
+    std::declval<typename Moments<
+        typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace,
+        Scalar>::VectorType const &>(),
     std::declval<Extra>()...
 ))>>;
 
@@ -2098,7 +2107,7 @@ inline constexpr bool returnsStepJacobianIn = [] {
 
 /** The items of the model \a Model's reads(), as a tuple type. */
 template <typename Model>
-using ReadItemsOf = typename ItemsOf<typename Model::template Policy<PolicyKind::reads>>::type;
+using ReadItemsOf = typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type;
 
 /** \returns the position among the items in the tuple type \a Items of the one read under the name
  * \a Name, or their count if none is
@@ -2118,7 +2127,7 @@ itemNamed()
     }(static_cast<Items *>(nullptr));
 }
 
-/** \returns the reads() policy \a Target whose items are those of \a reads one for one, under other
+/** \returns the reads() named argument \a Target whose items are those of \a reads one for one, under other
  * paths and names as a placement gives them, holding each item's selection of \a reads
  */
 template <typename Target, typename... Items>
@@ -2140,7 +2149,7 @@ selectionReadAs(First const & first, [[maybe_unused]] Rest const &... rest)
     constexpr std::size_t item = itemNamed<ReadItemsOf<First>, Name>();
     if constexpr (item < std::tuple_size_v<ReadItemsOf<First>>)
     {
-        return (first.template policy<PolicyKind::reads>().template selection<item>());
+        return (first.template namedArgument<NamedArgumentKind::reads>().template selection<item>());
     }
     else
     {
@@ -2149,7 +2158,7 @@ selectionReadAs(First const & first, [[maybe_unused]] Rest const &... rest)
     }
 }
 
-/** \returns the reads() policy \a Union of a composition of \a parts, the union of theirs
+/** \returns the reads() named argument \a Union of a composition of \a parts, the union of theirs
  * (ReadUnion): each item holds the selection of the first part that reads its name
  */
 template <typename Union, typename... Parts>
@@ -2184,8 +2193,8 @@ itemSelectionAgrees([[maybe_unused]] Space const & space, [[maybe_unused]] A con
         {
             return sameRepetitions<typename Item::PathType>(
                 space,
-                a.template policy<PolicyKind::reads>().template selection<I>(),
-                b.template policy<PolicyKind::reads>().template selection<other>()
+                a.template namedArgument<NamedArgumentKind::reads>().template selection<I>(),
+                b.template namedArgument<NamedArgumentKind::reads>().template selection<other>()
             );
         }
         else
@@ -2254,7 +2263,7 @@ template <typename Part, typename In>
 [[nodiscard]] auto
 partIn(In const & inSpace)
 {
-    using PartIn = typename Part::template Policy<PolicyKind::reads>::InputSpace;
+    using PartIn = typename Part::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace;
     return [&]<typename... Items>(std::tuple<Items...> *) {
         return PartIn{pathBlock<typename Items::NameType>(inSpace)...};
     }(static_cast<ReadItemsOf<Part> *>(nullptr));
@@ -2370,7 +2379,7 @@ stepPart(
     using Names = CompositeBlocks<OutputSpaceOf<Part>>;
     [&]<typename... Rows>(std::tuple<Rows...> *) {
         ((block<Rows>(outSpace, y) = block<Rows>(pout, value)), ...);
-        if constexpr (!std::is_same_v<J, NoPolicy> && !std::is_same_v<J, ValuesOnly>)
+        if constexpr (!std::is_same_v<J, NoNamedArgument> && !std::is_same_v<J, ValuesOnly>)
         {
             (partJacobianRow<Rows>(
                  outSpace,
@@ -2445,7 +2454,7 @@ stepPartsWanted(
         }
         else
         {
-            return NoPolicy{};
+            return NoNamedArgument{};
         }
     }();
     [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -2601,9 +2610,9 @@ stepPartJacobians(
     std::array<Eigen::Index, PK> offsets{};
     Eigen::Index pw = 0;
     [&]<std::size_t... B>(std::index_sequence<B...>) {
-        using SharedPolicy = typename Part::template Policy<PolicyKind::sharedJacobians>;
+        using SharedArgument = typename Part::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
         ((wanted[B] = Emrys::wantsJacobian<std::tuple_element_t<B, PBlocks>>(y),
-          shared[B] = sharedNames<SharedPolicy, std::tuple_element_t<B, PBlocks>>,
+          shared[B] = sharedNames<SharedArgument, std::tuple_element_t<B, PBlocks>>,
           offsets[B] = pw,
           pw += wanted[B] ? inputBlockRows<std::tuple_element_t<B, PBlocks>>(pin).size : 0),
          ...);
@@ -2848,7 +2857,7 @@ struct FirstScalarOr<std::tuple<First, Rest...>>
 }  // namespace internal
 
 /** \ingroup Models
- * \brief Process models side by side, as blockwise() puts them (decisions.md [model-policies],
+ * \brief Process models side by side, as blockwise() puts them (decisions.md [model-arguments],
  * [model-placement]): one model whose reads are the union of the parts', gathered once, whose writes
  * are the parts' together, which must write every block of the state once, whose noise is
  * block-diagonal, and whose affine set is the names every part reading them declares affine.
@@ -2885,8 +2894,8 @@ private:
 
     /** The parts' reads(), concatenated. */
     using AllItems = decltype(std::tuple_cat(
-        std::declval<
-            typename internal::ItemsOf<typename Models::template Policy<internal::PolicyKind::reads>>::type>()...
+        std::declval<typename internal::ItemsOf<
+            typename Models::template NamedArgumentType<internal::NamedArgumentKind::reads>>::type>()...
     ));
 
     /** The parts' writes(), concatenated. */
@@ -2908,66 +2917,66 @@ public:
     static constexpr bool HasFunction = true;  ///< a process model always has a function
 
     /** The reads() of the whole: the union of the parts', in order of first appearance. */
-    using ReadsPolicy = typename internal::ReadUnionOf<AllItems>::type;
+    using ReadsArgument = typename internal::ReadUnionOf<AllItems>::type;
 
     /** The writes() of the whole: the parts', in order. */
-    using WritesPolicy = typename internal::CompositionWritesOf<
+    using WritesArgument = typename internal::CompositionWritesOf<
         (internal::writesSelected<Models> || ...),
         AllPaths,
         AllNames,
         decltype(std::tuple_cat(
             std::declval<typename internal::WriteItemsOf<
-                typename Models::template Policy<internal::PolicyKind::writes>>::type>()...
+                typename Models::template NamedArgumentType<internal::NamedArgumentKind::writes>>::type>()...
         ))>::type;
 
     /** The affine() of the whole. */
-    using AffinePolicy = typename internal::AffineOf<ReadsPolicy, std::tuple<Models...>>::type;
+    using AffineArgument = typename internal::AffineOf<ReadsArgument, std::tuple<Models...>>::type;
 
     /** The names whose Jacobian the whole shares: those every part reading them shares. */
-    using SharedPolicy = typename internal::SharedOf<ReadsPolicy, std::tuple<Models...>>::type;
+    using SharedArgument = typename internal::SharedOf<ReadsArgument, std::tuple<Models...>>::type;
 
-    /** Whether the policy of kind \a K is one the whole has: reads(), writes(), affine(), and the
+    /** Whether the named argument of kind \a K is one the whole has: reads(), writes(), affine(), and the
      * names shared where any are.
      */
-    template <internal::PolicyKind K>
-    static constexpr bool has =
-        K == internal::PolicyKind::reads || K == internal::PolicyKind::writes || K == internal::PolicyKind::affine
-        || (K == internal::PolicyKind::sharedJacobians && SharedPolicy::Count > 0);
+    template <internal::NamedArgumentKind K>
+    static constexpr bool has = K == internal::NamedArgumentKind::reads || K == internal::NamedArgumentKind::writes
+                             || K == internal::NamedArgumentKind::affine
+                             || (K == internal::NamedArgumentKind::sharedJacobians && SharedArgument::Count > 0);
 
-    /** The policy of kind \a K, or internal::NoPolicy. */
-    template <internal::PolicyKind K>
-    using Policy = std::conditional_t<
-        K == internal::PolicyKind::reads,
-        ReadsPolicy,
+    /** The named argument of kind \a K, or internal::NoNamedArgument. */
+    template <internal::NamedArgumentKind K>
+    using NamedArgumentType = std::conditional_t<
+        K == internal::NamedArgumentKind::reads,
+        ReadsArgument,
         std::conditional_t<
-            K == internal::PolicyKind::writes,
-            WritesPolicy,
+            K == internal::NamedArgumentKind::writes,
+            WritesArgument,
             std::conditional_t<
-                K == internal::PolicyKind::affine,
-                AffinePolicy,
+                K == internal::NamedArgumentKind::affine,
+                AffineArgument,
                 std::conditional_t<
-                    K == internal::PolicyKind::sharedJacobians && SharedPolicy::Count != 0,
-                    SharedPolicy,
-                    internal::NoPolicy>>>>;
+                    K == internal::NamedArgumentKind::sharedJacobians && SharedArgument::Count != 0,
+                    SharedArgument,
+                    internal::NoNamedArgument>>>>;
 
     /** The paths of the blocks written, a TagPaths. */
-    using WritePaths = typename WritesPolicy::PathList;
+    using WritePaths = typename WritesArgument::PathList;
 
     /** The output space: the Composite of the blocks written, in order. */
-    using OutputSpace = typename WritesPolicy::OutputSpace;
+    using OutputSpace = typename WritesArgument::OutputSpace;
 
     /** The composition of \a models. */
     explicit Blockwise(Models... models)
         : m_parts{std::move(models)...}
         , m_reads{std::apply(
               [](Models const &... parts) {
-                  return internal::unionReads<ReadsPolicy>(parts...);
+                  return internal::unionReads<ReadsArgument>(parts...);
               },
               m_parts
           )}
         , m_writes{std::apply(
               [](Models const &... parts) {
-                  return internal::compositionWrites<WritesPolicy>(parts...);
+                  return internal::compositionWrites<WritesArgument>(parts...);
               },
               m_parts
           )}
@@ -2980,26 +2989,26 @@ public:
         return *this;
     }
 
-    /** \returns the policy of kind \a K, which the whole must have: its reads(), which holds the
+    /** \returns the named argument of kind \a K, which the whole must have: its reads(), which holds the
      * selection of each item that reads repetitions of a repeated block, the first part's that
      * reads its name, or the writes() or affine(), which hold nothing
      */
-    template <internal::PolicyKind K>
-    [[nodiscard]] Policy<K> const &
-    policy() const
+    template <internal::NamedArgumentKind K>
+    [[nodiscard]] NamedArgumentType<K> const &
+    namedArgument() const
     {
-        static_assert(has<K>, "the composition was not given this policy");
-        if constexpr (K == internal::PolicyKind::reads)
+        static_assert(has<K>, "the composition was not given this named argument");
+        if constexpr (K == internal::NamedArgumentKind::reads)
         {
             return m_reads;
         }
-        else if constexpr (K == internal::PolicyKind::writes)
+        else if constexpr (K == internal::NamedArgumentKind::writes)
         {
             return m_writes;
         }
         else
         {
-            static constexpr Policy<K> value{};
+            static constexpr NamedArgumentType<K> value{};
             return value;
         }
     }
@@ -3144,9 +3153,9 @@ private:
         ((diffBlock<Row, Columns>(outSpace, outSpace, q) = diffBlock<Row, Columns>(pout, pout, partNoise)), ...);
     }
 
-    std::tuple<Models...> m_parts;                         ///< the parts, in order
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS ReadsPolicy m_reads;    ///< the reads() of the whole, with its selections
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS WritesPolicy m_writes;  ///< the writes() of the whole, with its selections
+    std::tuple<Models...> m_parts;                           ///< the parts, in order
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS ReadsArgument m_reads;    ///< the reads() of the whole, with its selections
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS WritesArgument m_writes;  ///< the writes() of the whole, with its selections
 };
 
 namespace internal
@@ -3165,7 +3174,7 @@ compositionBase(void const *);
 
 /** \ingroup Models
  * \brief A process model: what processModel() returns, a built-in model, or a composition of
- * process models (decisions.md [model-policies]). A filter owns one, and propagate() moves a
+ * process models (decisions.md [model-arguments]). A filter owns one, and propagate() moves a
  * %Gaussian through one.
  */
 template <typename M>
@@ -3243,7 +3252,9 @@ readsOnlyState()
                 }(static_cast<typename Items::PathType *>(nullptr))
                 && ... && true
             );
-        }(static_cast<typename ItemsOf<typename Model::template Policy<PolicyKind::reads>>::type *>(nullptr));
+        }(static_cast<typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type *>(
+                   nullptr
+               ));
     }
 }
 
@@ -3263,7 +3274,7 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
     using Matrix = typename Moments<S, Scalar>::MatrixType;
     auto const outSpace = outputOf(model, space);
     auto const partial = model.template noiseOver<Scalar>(outSpace, dt);
-    auto const & writes = model.template policy<PolicyKind::writes>();
+    auto const & writes = model.template namedArgument<NamedArgumentKind::writes>();
     Eigen::Index const n = differenceDimension(space);
     Matrix q = Matrix::Zero(n, n);
     [&]<std::size_t... K>(std::index_sequence<K...>) {
@@ -3325,7 +3336,7 @@ processNoise(Model const & model, S const & space, Scalar dt)
 }
 
 /** A call of a process model \a Call (an Observed of the model and the call's arguments, with no
- * method or observation) resolved against the state space \a Space (decisions.md [model-policies]):
+ * method or observation) resolved against the state space \a Space (decisions.md [model-arguments]):
  * its reads() resolved against the state and the arguments (ResolvedReads), its output space
  * built from the state's blocks, and its function called on the whole state, with its input
  * gathered once per evaluation and its result written into the next state by block, a returned
@@ -3417,7 +3428,7 @@ public:
         }
         else
         {
-            auto const & writes = call.model().template policy<PolicyKind::writes>();
+            auto const & writes = call.model().template namedArgument<NamedArgumentKind::writes>();
             [&]<std::size_t... K>(std::index_sequence<K...>) {
                 ((m_outRows[K] = blockRows<WriteNameAt<Model, K>>(m_out),
                   m_outDifferenceRows[K] = differenceBlockRows<WriteNameAt<Model, K>>(m_out)),
@@ -4830,7 +4841,7 @@ struct NoCache
  * with \f$ G_i \f$ the Jacobian in uncertain input \f$ i \f$.
  *
  * \a args are the call's inputs, in any order, each matched to an item of the model's reads() that
- * the state lacks by its tag (decisions.md [propagation-inputs], [model-policies]): an uncertain
+ * the state lacks by its tag (decisions.md [propagation-inputs], [model-arguments]): an uncertain
  * input (see UncertainInput) over a tagged space, such as an inertial measurement with its noise,
  * whose uncertainty is carried through the dynamics; or <tt>sure<Tag>(value)</tt> for one known
  * exactly, such as a control. An item the state lacks must be given, and an argument the model does

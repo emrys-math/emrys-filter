@@ -5,7 +5,7 @@
 // order, so a model placed on a repetition must propagate or update as the model placed on its tagged block;
 // the two differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: models
 // placed on one repetition that each write a block of it, an input with a value per repetition selected,
-// the selections the placed model's policies hold, and items outside the block placed on, which are read
+// the selections the placed model's named arguments hold, and items outside the block placed on, which are read
 // from the state, path and selection kept ([model-placement]).
 
 #include <EmrysFilter/Distributions/Gaussian.h>
@@ -287,13 +287,13 @@ expectSamePropagations(
 TEST(PlacedRepetitions, OnOneRepetitionHoldsIt)
 {
     auto const placed = on(path<Fleet>[1], turning());
-    auto const & placedReads = placed.policy<Emrys::internal::PolicyKind::reads>();
+    auto const & placedReads = placed.namedArgument<Emrys::internal::NamedArgumentKind::reads>();
     using Item = std::remove_cvref_t<decltype(placedReads)>::Item<0>;
     static_assert(std::is_same_v<Item::PathType, Emrys::TagPath<Fleet, Position>>);
     static_assert(std::is_same_v<Item::SelectionType, Eigen::Index>);
     EXPECT_EQ(placedReads.selection<0>(), 1);
     EXPECT_EQ(placedReads.selection<1>(), 1);
-    auto const & placedWrites = placed.policy<Emrys::internal::PolicyKind::writes>();
+    auto const & placedWrites = placed.namedArgument<Emrys::internal::NamedArgumentKind::writes>();
     EXPECT_EQ(placedWrites.selection<0>(), 1);
     EXPECT_EQ(placedWrites.selection<1>(), 1);
 }
@@ -577,7 +577,7 @@ TEST(PlacedRepetitions, AnItemOutsideThePlacedBlockIsReadFromTheState)
     // The placed model's item outside the block keeps its path and its selection, which placing the
     // model on vehicle 1 leaves as it was.
     auto const placed = on(path<Fleet>[1], relativeFix(path<Position>, on<Beacon>(path<Fleet, Position>[2])));
-    auto const & placedReads = placed.policy<Emrys::internal::PolicyKind::reads>();
+    auto const & placedReads = placed.namedArgument<Emrys::internal::NamedArgumentKind::reads>();
     using Outside = std::remove_cvref_t<decltype(placedReads)>::Item<1>;
     static_assert(std::is_same_v<Outside::PathType, Emrys::TagPath<Fleet, Position>>);
     static_assert(std::is_same_v<Outside::NameType, Beacon>);

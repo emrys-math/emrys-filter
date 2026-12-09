@@ -4,7 +4,7 @@
 // coordinates of a Fleet of three vehicles, in the same order, so a propagation whose model writes a
 // selection must equal the propagation whose model writes the tagged blocks, under every method; the two
 // differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: a returned
-// Jacobian whose rows reach a written list, a composition placed on a block, the policy's names and
+// Jacobian whose rows reach a written list, a composition placed on a block, the named argument's names and
 // selections, and the assertion on writes that do not partition the state.
 
 #include <EmrysFilter/Distributions/Gaussian.h>

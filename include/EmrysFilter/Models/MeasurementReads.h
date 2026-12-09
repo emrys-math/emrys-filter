@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * How an update reads a measurement, all internal (decisions.md [model-policies], [measurement-space-functions],
+ * How an update reads a measurement, all internal (decisions.md [model-arguments], [measurement-space-functions],
  * [additive-noise], [method-per-measurement]): ResolvedMeasurement, an observation resolved against a state space,
  * which builds on ResolvedReads.h's resolution of the model's reads() against the state and the call's arguments,
  * builds the output space, places the additive noise, calls the function with its input gathered once per evaluation,
@@ -36,7 +36,7 @@
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/MeasurementUpdate.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ResolvedReads.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -57,14 +57,14 @@ struct NoNoise
 {};
 
 /** An observation \a M (an Observed) resolved against the state space \a Space (decisions.md
- * [model-policies]): its model's reads() resolved against the state and the call's arguments
+ * [model-arguments]): its model's reads() resolved against the state and the call's arguments
  * (ResolvedReads), its output space, the additive noise placed in the output space, and the
  * function called with its input gathered once per evaluation, a returned Jacobian split by input.
  * An update resolves its measurement once, at its start, and reads this. Valid while the
  * observation and the space are.
  *
  * \a M may also wrap an observation with noise of its own (WithNoiseComponent), marked by \c OwnNoise,
- * whose noise() is then read in place of the model's policy.
+ * whose noise() is then read in place of the model's named argument.
  */
 template <typename M, typename Space>
 class ResolvedMeasurement : public ResolvedReads<typename M::ModelType, typename M::ArgumentsType, Space>
@@ -84,29 +84,29 @@ public:
     static constexpr bool HasObservation = M::HasObservation;    ///< whether an observed value was given
     static constexpr bool OwnNoise = requires { M::OwnNoise; };  ///< whether \a M brings its own noise
 
-    /// whether the measurement has additive noise, from the model's policy or its own
-    static constexpr bool HasAdditiveNoise = OwnNoise || Model::template has<PolicyKind::additiveNoise>;
+    /// whether the measurement has additive noise, from the model's named argument or its own
+    static constexpr bool HasAdditiveNoise = OwnNoise || Model::template has<NamedArgumentKind::additiveNoise>;
 
     // A filter that tracks the noise's mode axis gives each mode its own component (OwnNoise); any other
     // reads the alternatives as a mixture, by their weights [by-mode].
     static_assert(
-        OwnNoise || !Model::template has<PolicyKind::additiveNoise>
-            || !isUnweightedModeNoise<typename Model::template Policy<PolicyKind::additiveNoise>>,
+        OwnNoise || !Model::template has<NamedArgumentKind::additiveNoise>
+            || !isUnweightedModeNoise<typename Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>>,
         "a filter without the noise's mode axis reads its alternatives as a mixture, so give each a weight: "
         "when<Value>(noise).weight(probability)"
     );
 
     /// whether the model has a likelihood of its own, logLikelihood(g)
-    static constexpr bool HasLogLikelihood = Model::template has<PolicyKind::logLikelihood>;
+    static constexpr bool HasLogLikelihood = Model::template has<NamedArgumentKind::logLikelihood>;
 
     /// whether the model has a draw of its observation, sample(g)
-    static constexpr bool HasSample = Model::template has<PolicyKind::sample>;
+    static constexpr bool HasSample = Model::template has<NamedArgumentKind::sample>;
 
     /// whether that likelihood is batched, logLikelihood(g, batched()) (decisions.md [batched-functions])
     static constexpr bool BatchedLikelihood = [] {
         if constexpr (HasLogLikelihood)
         {
-            return isBatched<decltype(Model::template Policy<PolicyKind::logLikelihood>::function)>;
+            return isBatched<decltype(Model::template NamedArgumentType<NamedArgumentKind::logLikelihood>::function)>;
         }
         else
         {
@@ -154,13 +154,14 @@ private:
 
     /// whether the output space is the space of the model's one unplaced additive noise
     static constexpr bool OutputFromNoise = [] {
-        if constexpr (Model::template has<PolicyKind::outputSpace> || Model::template has<PolicyKind::writes>)
+        if constexpr (Model::template has<NamedArgumentKind::outputSpace>
+                      || Model::template has<NamedArgumentKind::writes>)
         {
             return false;
         }
-        else if constexpr (Model::template has<PolicyKind::additiveNoise>)
+        else if constexpr (Model::template has<NamedArgumentKind::additiveNoise>)
         {
-            return Model::template Policy<PolicyKind::additiveNoise>::HasOwnSpace;
+            return Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>::HasOwnSpace;
         }
         else
         {
@@ -175,19 +176,20 @@ private:
     [[nodiscard]] static consteval auto
     outputType()
     {
-        if constexpr (Model::template has<PolicyKind::outputSpace>)
+        if constexpr (Model::template has<NamedArgumentKind::outputSpace>)
         {
-            using Policy = typename Model::template Policy<PolicyKind::outputSpace>;
-            return std::type_identity<decltype(std::declval<Policy const &>().in(std::declval<Space const &>()))>{};
+            using Named = typename Model::template NamedArgumentType<NamedArgumentKind::outputSpace>;
+            return std::type_identity<decltype(std::declval<Named const &>().in(std::declval<Space const &>()))>{};
         }
-        else if constexpr (Model::template has<PolicyKind::writes>)
+        else if constexpr (Model::template has<NamedArgumentKind::writes>)
         {
-            return std::type_identity<typename Model::template Policy<PolicyKind::writes>::OutputSpace>{};
+            return std::type_identity<
+                typename Model::template NamedArgumentType<NamedArgumentKind::writes>::OutputSpace>{};
         }
         else if constexpr (OutputFromNoise)
         {
-            return std::type_identity<
-                typename Model::template Policy<PolicyKind::additiveNoise>::Distribution::SpaceType>{};
+            return std::type_identity<typename Model::template NamedArgumentType<
+                NamedArgumentKind::additiveNoise>::Distribution::SpaceType>{};
         }
         else if constexpr (requires { typename Function::OutputSpaceType; })
         {
@@ -244,7 +246,7 @@ public:
             );
             return std::type_identity<decltype(placeNoise(
                 std::declval<Out const &>(),
-                std::declval<Model const &>().template policy<PolicyKind::additiveNoise>()
+                std::declval<Model const &>().template namedArgument<NamedArgumentKind::additiveNoise>()
             ))>{};
         }
         else
@@ -426,7 +428,7 @@ public:
     }
 
     /** \returns the model's own \f$ \log p(z \mid x) \f$ at the whole state \a state, from its
-     * logLikelihood() policy, <tt>g(inSpace, x, z)</tt>, with each uncertain input at its mean
+     * logLikelihood() named argument, <tt>g(inSpace, x, z)</tt>, with each uncertain input at its mean
      */
     template <typename State>
     [[nodiscard]] auto
@@ -464,7 +466,7 @@ public:
         else
         {
             return callWithScalar<T>(
-                model().template policy<PolicyKind::logLikelihood>().function,
+                model().template namedArgument<NamedArgumentKind::logLikelihood>().function,
                 m_in,
                 this->template gatherFromRows<T>(rows, start, std::tuple<>{}),
                 m_measurement.observation()
@@ -473,7 +475,7 @@ public:
     }
 
     /** \returns a draw of the observation at the whole state \a state from \a rng, by the model's
-     * sample() policy, <tt>g(inSpace, x, rng)</tt>, with the uncertain inputs at the vectors \a inputs,
+     * sample() named argument, <tt>g(inSpace, x, rng)</tt>, with the uncertain inputs at the vectors \a inputs,
      * one per input, or at their means when none is given
      */
     template <typename State, typename G, typename... Inputs>
@@ -487,7 +489,7 @@ public:
         );
         using T = typename State::Scalar;
         return callWithScalar<T>(
-            model().template policy<PolicyKind::sample>().function,
+            model().template namedArgument<NamedArgumentKind::sample>().function,
             m_in,
             this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...}),
             rng
@@ -528,7 +530,7 @@ public:
     likelihoodBatchSize() const
         requires BatchedLikelihood
     {
-        return batchSizeOf(model().template policy<PolicyKind::logLikelihood>().function);
+        return batchSizeOf(model().template namedArgument<NamedArgumentKind::logLikelihood>().function);
     }
 
     /** Calls the batched function once over \a x, the inputs of a batch, a column per point, writing
@@ -675,7 +677,7 @@ public:
         requires(BatchedLikelihood && HasObservation)
     {
         using T = typename X::Scalar;
-        using Likelihood = typename Model::template Policy<PolicyKind::logLikelihood>;
+        using Likelihood = typename Model::template NamedArgumentType<NamedArgumentKind::logLikelihood>;
         using Output = BatchedOutput<In, Linear<1>, T, typename decltype(Likelihood::function)::MarkType>;
         EMRYS_FILTER_ASSERT(result.size() == x.cols() && "give one entry per column of the batch");
         auto y = Output{
@@ -685,7 +687,7 @@ public:
             {}
         };
         callWithScalar<T>(
-            model().template policy<PolicyKind::logLikelihood>().function.function,
+            model().template namedArgument<NamedArgumentKind::logLikelihood>().function.function,
             m_in,
             x,
             m_measurement.observation(),
@@ -701,13 +703,16 @@ private:
     [[nodiscard]] static Out
     makeOut([[maybe_unused]] M const & measurement, [[maybe_unused]] Space const & space)
     {
-        if constexpr (Model::template has<PolicyKind::outputSpace>)
+        if constexpr (Model::template has<NamedArgumentKind::outputSpace>)
         {
-            return measurement.model().template policy<PolicyKind::outputSpace>().in(space);
+            return measurement.model().template namedArgument<NamedArgumentKind::outputSpace>().in(space);
         }
         else if constexpr (OutputFromNoise)
         {
-            return measurement.model().template policy<PolicyKind::additiveNoise>().distribution().space();
+            return measurement.model()
+                .template namedArgument<NamedArgumentKind::additiveNoise>()
+                .distribution()
+                .space();
         }
         else if constexpr (FixedSizeSpace<Out> || !HasOutputSpace)
         {
@@ -735,7 +740,7 @@ private:
         }
         else if constexpr (HasAdditiveNoise)
         {
-            return placeNoise(m_out, measurement.model().template policy<PolicyKind::additiveNoise>());
+            return placeNoise(m_out, measurement.model().template namedArgument<NamedArgumentKind::additiveNoise>());
         }
         else
         {

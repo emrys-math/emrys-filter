@@ -5,7 +5,7 @@
  * <tt>byMode<Axis>(when<Value>(part), ...)</tt>, with each alternative labeled by the value it serves. A filter whose
  * mode space has the axis gives each mode the alternative its value names; additiveNoise() of alternatives is the
  * Markov outlier model (ModeNoise), and alternatives that are measurements are a measurement per value of the axis.
- * Read Policies.h next.
+ * Read NamedArguments.h next.
  */
 
 #include <array>

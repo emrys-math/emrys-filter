@@ -3,8 +3,8 @@
 /** \file
  * Propagating a distribution through a function (decisions.md [method-per-measurement], [propagation-inputs],
  * [affine-coordinates], [returned-jacobians], [iterated-update], [sigma-point-sets],
- * [linearization-reference], [transform-policies]): transform(), which takes a measurement model's
- * policies or a measurement model itself, the withCross() mark on its arguments, and
+ * [linearization-reference], [transform-arguments]): transform(), which takes a measurement model's
+ * named arguments or a measurement model itself, the withCross() mark on its arguments, and
  * linearizedAbout() for a step linearized about a point or a distribution the caller gives. The internal
  * namespace holds each method's computation of the output's moments and linearization. It includes what
  * it builds on: Linearization.h (what a transform returns), Condition.h (the Kalman update of a marked
@@ -57,14 +57,14 @@ namespace Emrys
  * \ingroup Models
  *
  * transform() pushes independent uncertain inputs through a function \f$ y = f(x) \boxplus v \f$
- * and returns the distribution of \f$ y \f$ as a %Gaussian (decisions.md [transform-policies]). A
+ * and returns the distribution of \f$ y \f$ as a %Gaussian (decisions.md [transform-arguments]). A
  * process model maps a state to a later state; a measurement model maps a state to a measurement
  * in its measurement space, whose minus() forms the residual of an observation. The function and
- * its policies are a measurement model's: \a f takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or
- * <tt>f(inSpace, outSpace, x)</tt>, and the policies, each a call before the inputs, are reads(), writes()
+ * its named arguments are a measurement model's: \a f takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or
+ * <tt>f(inSpace, outSpace, x)</tt>, and the named arguments, each a call before the inputs, are reads(), writes()
  * or outputSpace(), affine(), and additiveNoise(), one %Gaussian \f$ v \f$. A measurement model is
  * a transform with its inputs left unbound, and <tt>transform(method, model, inputs...)</tt> takes
- * one in place of the function and its policies.
+ * one in place of the function and its named arguments.
  *
  * The inputs reach \a f as one vector \f$ x \f$:
  *  - without reads(), \f$ x \f$ is the one uncertain input (see UncertainInput: a GaussianParams,
@@ -1900,27 +1900,27 @@ struct TransformInputTagOf<Sure<S, Vector>>
 template <typename T>
 using TransformInputTag = typename TransformInputTagOf<T>::type;
 
-/** The number of leading arguments of \a Args that are a model's policies: transform()'s policies,
+/** The number of leading arguments of \a Args that are a model's named arguments: transform()'s named arguments,
  * before its inputs.
  */
 template <typename... Args>
-inline constexpr std::size_t leadingPolicies = [] {
-    constexpr std::array<bool, sizeof...(Args) + 1> policies{ModelPolicy<Args>..., false};
+inline constexpr std::size_t leadingNamedArguments = [] {
+    constexpr std::array<bool, sizeof...(Args) + 1> namedArguments{NamedArgument<Args>..., false};
     std::size_t n = 0;
-    while (policies[n])
+    while (namedArguments[n])
     {
         ++n;
     }
     return n;
 }();
 
-/** Whether a policy of \a Args follows an input. */
+/** Whether a named argument of \a Args follows an input. */
 template <typename... Args>
-inline constexpr bool policyAfterInput = [] {
-    constexpr std::array<bool, sizeof...(Args) + 1> policies{ModelPolicy<Args>..., false};
-    for (std::size_t i = leadingPolicies<Args...>; i < sizeof...(Args); ++i)
+inline constexpr bool namedArgumentAfterInput = [] {
+    constexpr std::array<bool, sizeof...(Args) + 1> namedArguments{NamedArgument<Args>..., false};
+    for (std::size_t i = leadingNamedArguments<Args...>; i < sizeof...(Args); ++i)
     {
-        if (policies[i])
+        if (namedArguments[i])
         {
             return true;
         }
@@ -1962,13 +1962,13 @@ struct UncertainScalarOf<true, A>
 
 /// \endcond
 
-/** \returns, as a std::type_identity, the reads() policy of the measurement model \a Model applied
+/** \returns, as a std::type_identity, the reads() named argument of the measurement model \a Model applied
  * to \a Inputs by transform(), or ReadsWhole of the one input's space for a model without reads():
- * ModelTransform's ReadsPolicy, computed outside the class so that no lambda sits in its body.
+ * ModelTransform's ReadsArgument, computed outside the class so that no lambda sits in its body.
  */
 template <typename Model, typename... Inputs>
 [[nodiscard]] consteval auto
-transformReadsPolicy()
+transformReadsArgument()
 {
     if constexpr (readsWholeState<Model>)
     {
@@ -1981,7 +1981,7 @@ transformReadsPolicy()
     }
     else
     {
-        return std::type_identity<typename Model::template Policy<PolicyKind::reads>>{};
+        return std::type_identity<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>{};
     }
 }
 
@@ -1993,13 +1993,13 @@ template <typename Model>
 [[nodiscard]] consteval bool
 transformOutputFromNoise()
 {
-    if constexpr (Model::template has<PolicyKind::outputSpace> || Model::template has<PolicyKind::writes>)
+    if constexpr (Model::template has<NamedArgumentKind::outputSpace> || Model::template has<NamedArgumentKind::writes>)
     {
         return false;
     }
-    else if constexpr (Model::template has<PolicyKind::additiveNoise>)
+    else if constexpr (Model::template has<NamedArgumentKind::additiveNoise>)
     {
-        return Model::template Policy<PolicyKind::additiveNoise>::HasOwnSpace;
+        return Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>::HasOwnSpace;
     }
     else
     {
@@ -2018,19 +2018,19 @@ template <typename Model, typename In, bool OutputFromNoise>
 transformOutputSpace()
 {
     using Function = typename Model::FunctionType;
-    if constexpr (Model::template has<PolicyKind::outputSpace>)
+    if constexpr (Model::template has<NamedArgumentKind::outputSpace>)
     {
-        using Policy = typename Model::template Policy<PolicyKind::outputSpace>;
-        return std::type_identity<decltype(std::declval<Policy const &>().in(std::declval<In const &>()))>{};
+        using Named = typename Model::template NamedArgumentType<NamedArgumentKind::outputSpace>;
+        return std::type_identity<decltype(std::declval<Named const &>().in(std::declval<In const &>()))>{};
     }
-    else if constexpr (Model::template has<PolicyKind::writes>)
+    else if constexpr (Model::template has<NamedArgumentKind::writes>)
     {
-        return std::type_identity<typename Model::template Policy<PolicyKind::writes>::OutputSpace>{};
+        return std::type_identity<typename Model::template NamedArgumentType<NamedArgumentKind::writes>::OutputSpace>{};
     }
     else if constexpr (OutputFromNoise)
     {
         return std::type_identity<
-            typename Model::template Policy<PolicyKind::additiveNoise>::Distribution::SpaceType>{};
+            typename Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>::Distribution::SpaceType>{};
     }
     else if constexpr (requires { typename Function::OutputSpaceType; })
     {
@@ -2051,7 +2051,7 @@ transformOutputSpace()
 }
 
 /** A measurement model \a Model applied to the inputs \a Inputs of a transform() (decisions.md
- * [transform-policies]): the model's input space built from the inputs it reads, matched to reads() by
+ * [transform-arguments]): the model's input space built from the inputs it reads, matched to reads() by
  * tag, or from the one input of a model without reads(); its output space; and the function the
  * positional transform calls, which gathers the model's input vector from the arguments it is given,
  * calls the model's function in the form it takes, and splits a returned Jacobian by uncertain input.
@@ -2088,30 +2088,30 @@ private:
     static_assert(
         ((!std::is_void_v<TransformInputTag<Inputs>>) && ...),
         "an input of transform() is an uncertain input, one marked by withCross() or linearizedAbout(reference, "
-        "input), or sure<Tag>(value); its output space is a policy, outputSpace(space), before the inputs"
+        "input), or sure<Tag>(value); its output space is a named argument, outputSpace(space), before the inputs"
     );
     static_assert(
         distinctTypes<TransformInputTag<Inputs>...>(),
         "two inputs of transform() have one tag; an input's tag names it once"
     );
 
-    /** The reads() policy, or ReadsWhole of the one input's space. */
-    using ReadsPolicy = typename decltype(transformReadsPolicy<Model, Inputs...>())::type;
+    /** The reads() named argument, or ReadsWhole of the one input's space. */
+    using ReadsArgument = typename decltype(transformReadsArgument<Model, Inputs...>())::type;
 
 public:
 
-    static constexpr std::size_t ItemCount = ReadsPolicy::Count;  ///< the items read
+    static constexpr std::size_t ItemCount = ReadsArgument::Count;  ///< the items read
 
     /** Item \a I of reads(). */
     template <std::size_t I>
-    using Item = typename ReadsPolicy::template Item<I>;
+    using Item = typename ReadsArgument::template Item<I>;
 
     /** The name item \a I is read under. */
     template <std::size_t I>
     using Name = typename Item<I>::NameType;
 
     /** The model's input space: the Composite of the names, or the one input's space. */
-    using In = typename ReadsPolicy::InputSpace;
+    using In = typename ReadsArgument::InputSpace;
 
     /** A vector in the input space, in \a T. */
     template <typename T>
@@ -2385,9 +2385,9 @@ public:
         std::array<bool, Blocks> wanted{};
         if constexpr (!Whole && Blocks == ItemCount)
         {
-            using SharedPolicy = typename Model::template Policy<PolicyKind::sharedJacobians>;
+            using SharedArgument = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
-                ((wanted[I] = itemFactored<I>() && (Shared || !sharedNames<SharedPolicy, Name<I>>)), ...);
+                ((wanted[I] = itemFactored<I>() && (Shared || !sharedNames<SharedArgument, Name<I>>)), ...);
             }(std::make_index_sequence<ItemCount>{});
         }
         else
@@ -2408,9 +2408,9 @@ public:
         std::array<bool, Blocks> shared{};
         if constexpr (!Whole && Blocks == ItemCount)
         {
-            using SharedPolicy = typename Model::template Policy<PolicyKind::sharedJacobians>;
+            using SharedArgument = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
-                ((shared[I] = sharedNames<SharedPolicy, Name<I>>), ...);
+                ((shared[I] = sharedNames<SharedArgument, Name<I>>), ...);
             }(std::make_index_sequence<ItemCount>{});
         }
         return shared;
@@ -2454,8 +2454,8 @@ public:
     [[nodiscard]] static consteval bool
     itemFactored()
     {
-        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
-        return affineNames<AffinePolicy, Name<I>> && isLinear<Name<I>> && uncertain(inputOfItem<I>());
+        using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
+        return affineNames<AffineArgument, Name<I>> && isLinear<Name<I>> && uncertain(inputOfItem<I>());
     }
 
     /** \returns whether any item is factored out */
@@ -2567,13 +2567,13 @@ public:
     [[nodiscard]] auto
     withNoise(Result && result) const
     {
-        if constexpr (!Model::template has<PolicyKind::additiveNoise>)
+        if constexpr (!Model::template has<NamedArgumentKind::additiveNoise>)
         {
             return std::forward<Result>(result);
         }
         else
         {
-            auto const placed = placeNoise(m_out, m_model.template policy<PolicyKind::additiveNoise>());
+            auto const placed = placeNoise(m_out, m_model.template namedArgument<NamedArgumentKind::additiveNoise>());
             auto const & noise = placed.distribution();
             static_assert(
                 !isGaussianMixture<std::remove_cvref_t<decltype(noise)>>,
@@ -2624,13 +2624,13 @@ private:
     [[nodiscard]] Out
     makeOut() const
     {
-        if constexpr (Model::template has<PolicyKind::outputSpace>)
+        if constexpr (Model::template has<NamedArgumentKind::outputSpace>)
         {
-            return m_model.template policy<PolicyKind::outputSpace>().in(m_in);
+            return m_model.template namedArgument<NamedArgumentKind::outputSpace>().in(m_in);
         }
         else if constexpr (OutputFromNoise)
         {
-            return m_model.template policy<PolicyKind::additiveNoise>().distribution().space();
+            return m_model.template namedArgument<NamedArgumentKind::additiveNoise>().distribution().space();
         }
         else if constexpr (!FixedSizeSpace<Out> && requires(Function const & f) { f.outputRows(); })
         {
@@ -2952,12 +2952,12 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
 
 /** \ingroup Transforms
  * \returns the distribution of \f$ y = f(x) \boxplus v \f$ computed by \a method (Linearized, or a
- * sigma-point method), with \a f a function and \a args its policies followed by its inputs
- * (decisions.md [transform-policies]): a %Gaussian in the output space, or with an input marked by
+ * sigma-point method), with \a f a function and \a args its named arguments followed by its inputs
+ * (decisions.md [transform-arguments]): a %Gaussian in the output space, or with an input marked by
  * withCross(), an OutputWithCross.
  *
  * The function takes <tt>f(x)</tt>, <tt>f(inSpace, x)</tt>, or <tt>f(inSpace, outSpace, x)</tt>, as a measurement
- * model's does, and the policies are a measurement model's, each a call before the inputs:
+ * model's does, and the named arguments are a measurement model's, each a call before the inputs:
  * reads(), whose items each name an input by its tag; writes() or outputSpace() for the output space;
  * affine(), the inputs the function is affine in, which a sigma-point method factors out
  * (decisions.md [affine-coordinates]); and additiveNoise(), one %Gaussian \f$ v \f$ added to the
@@ -2986,53 +2986,54 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  */
 template <typename Method, typename F, typename... Args>
     requires(
-        !MeasurementModel<F> && !internal::isModel<F> && !internal::ModelPolicy<F> && internal::crossCount<Args...> <= 1
+        !MeasurementModel<F> && !internal::isModel<F> && !internal::NamedArgument<F>
+        && internal::crossCount<Args...> <= 1
     )
 [[nodiscard]] auto
 transform(Method const & method, F const & f, Args const &... args)
 {
     static_assert(
-        !internal::policyAfterInput<Args...>,
-        "transform() takes its policies before its inputs: transform(method, f, reads(...), additiveNoise(...), "
+        !internal::namedArgumentAfterInput<Args...>,
+        "transform() takes its named arguments before its inputs: transform(method, f, reads(...), additiveNoise(...), "
         "inputs...)"
     );
-    constexpr std::size_t Policies = internal::leadingPolicies<Args...>;
+    constexpr std::size_t NamedArguments = internal::leadingNamedArguments<Args...>;
     auto const all = std::tuple<Args const &...>{args...};
     return [&]<std::size_t... P, std::size_t... I>(std::index_sequence<P...>, std::index_sequence<I...>) {
         auto const model = measurementModel(f, std::get<P>(all)...);
-        return internal::transformModel(method, model, std::get<Policies + I>(all)...);
-    }(std::make_index_sequence<Policies>{}, std::make_index_sequence<sizeof...(Args) - Policies>{});
+        return internal::transformModel(method, model, std::get<NamedArguments + I>(all)...);
+    }(std::make_index_sequence<NamedArguments>{}, std::make_index_sequence<sizeof...(Args) - NamedArguments>{});
 }
 
 /** \ingroup Transforms
- * \returns transform(method, f, policies..., inputs...) of the map without a function that the
- * affine() among \a policy and \a args gives (decisions.md [transform-policies]):
+ * \returns transform(method, f, named arguments..., inputs...) of the map without a function that the
+ * affine() among \a named and \a args gives (decisions.md [transform-arguments]):
  * <tt>transform(method, affine(on<Position>(H), offset(c)), position)</tt>, whose update is exact
  * under every method.
  */
-template <typename Method, internal::ModelPolicy Policy, typename... Args>
+template <typename Method, internal::NamedArgument Named, typename... Args>
     requires(internal::crossCount<Args...> <= 1)
 [[nodiscard]] auto
-transform(Method const & method, Policy const & policy, Args const &... args)
+transform(Method const & method, Named const & named, Args const &... args)
 {
     static_assert(
-        !internal::policyAfterInput<Args...>,
-        "transform(method, affine(...), ...) takes the rest of its policies before its inputs: "
+        !internal::namedArgumentAfterInput<Args...>,
+        "transform(method, affine(...), ...) takes the rest of its named arguments before its inputs: "
         "transform(method, affine(...), additiveNoise(...), inputs...)"
     );
-    constexpr std::size_t Policies = internal::leadingPolicies<Args...>;
+    constexpr std::size_t NamedArguments = internal::leadingNamedArguments<Args...>;
     auto const all = std::tuple<Args const &...>{args...};
     return [&]<std::size_t... P, std::size_t... I>(std::index_sequence<P...>, std::index_sequence<I...>) {
-        auto const model = measurementModel(policy, std::get<P>(all)...);
-        return internal::transformModel(method, model, std::get<Policies + I>(all)...);
-    }(std::make_index_sequence<Policies>{}, std::make_index_sequence<sizeof...(Args) - Policies>{});
+        auto const model = measurementModel(named, std::get<P>(all)...);
+        return internal::transformModel(method, model, std::get<NamedArguments + I>(all)...);
+    }(std::make_index_sequence<NamedArguments>{}, std::make_index_sequence<sizeof...(Args) - NamedArguments>{});
 }
 
 /** \ingroup Transforms
  * \returns the distribution of the measurement model \a model's output at \a inputs, computed by
- * \a method, as transform(method, f, policies..., inputs...) computes it with the model's function
- * and policies: the model's predicted measurement, with its additive noise, where the inputs are
- * the blocks it reads (decisions.md [transform-policies]). A process model is refused, since its
+ * \a method, as transform(method, f, named arguments..., inputs...) computes it with the model's function
+ * and named arguments: the model's predicted measurement, with its additive noise, where the inputs are
+ * the blocks it reads (decisions.md [transform-arguments]). A process model is refused, since its
  * step is propagate()'s.
  */
 template <typename Method, typename Model, typename... Inputs>
@@ -3046,8 +3047,8 @@ transform(Method const & method, Model const & model, Inputs const &... inputs)
         "propagate()'s"
     );
     static_assert(
-        internal::leadingPolicies<Inputs...> == 0,
-        "transform() of a model takes the model's own policies, so give the inputs alone after it"
+        internal::leadingNamedArguments<Inputs...> == 0,
+        "transform() of a model takes the model's own named arguments, so give the inputs alone after it"
     );
     return internal::transformModel(method, model, inputs...);
 }

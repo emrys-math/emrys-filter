@@ -1,14 +1,14 @@
-// The policies of Models/Policies.h (roadmap step 17z, decisions.md [model-policies], [tag-addressing],
+// The named arguments of Models/NamedArguments.h (roadmap step 17z, decisions.md [model-arguments], [tag-addressing],
 // [additive-noise]): reads() and the input space it names, with items renamed by on<Name>(); writes() and its output
 // space; affine(); additiveNoise() unplaced, by reference, and placed by tag path, and its placing in an output
 // space as one Gaussian; continuousNoise(); logLikelihood(); outputSpace() given an instance or a function; the
-// internal PolicySet that finds each in a pack; and sure(), the mark on a known input. Expected covariances are
+// internal NamedArgumentSet that finds each in a pack; and sure(), the mark on a known input. Expected covariances are
 // written out by hand. The compile errors are in tests/Models/compile_errors.cpp.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/TagPath.h>
@@ -97,7 +97,7 @@ using Map = Composite<Position, Landmarks>;
 
 // reads() keeps each item's path and reads it under its last tag, or under the tag on<Name>() gives;
 // a bare tag's value is a path of one tag; and the input space is the Composite of the names, in order.
-TEST(Policies, ReadsNamesItsItems)
+TEST(NamedArguments, ReadsNamesItsItems)
 {
     [[maybe_unused]] auto const r =
         reads(on<SensorPosition>(path<Ownship, Position>), path<Target, Position>, ScaleNoise{});
@@ -117,7 +117,7 @@ TEST(Policies, ReadsNamesItsItems)
 }
 
 // writes() keeps the blocks written, and the output space is their Composite in order.
-TEST(Policies, WritesNamesItsBlocks)
+TEST(NamedArguments, WritesNamesItsBlocks)
 {
     [[maybe_unused]] auto const w = writes(path<Range>, Bearing{});
     using W = decltype(w);
@@ -129,7 +129,7 @@ TEST(Policies, WritesNamesItsBlocks)
 }
 
 // affine() keeps the names, each the tag an input is read under.
-TEST(Policies, AffineNamesInputs)
+TEST(NamedArguments, AffineNamesInputs)
 {
     [[maybe_unused]] auto const a = affine(path<ScaleNoise>, Position{});
     static_assert(std::is_same_v<decltype(a), Emrys::Affine<ScaleNoise, Position> const>);
@@ -139,7 +139,7 @@ TEST(Policies, AffineNamesInputs)
 // additiveNoise() of one distribution holds a copy, or a reference for std::cref(), and a mixture as
 // it is; placed parts are kept as placed, and placing them in the output space gives one Gaussian
 // over its differences with each part's covariance on its block.
-TEST(Policies, AdditiveNoiseHoldsAndPlacesItsParts)
+TEST(NamedArguments, AdditiveNoiseHoldsAndPlacesItsParts)
 {
     auto const r = GaussianParams<Linear<2>>{Eigen::Vector2d{0.1, -0.1}, Eigen::Matrix2d{{0.5, 0.1}, {0.1, 0.4}}};
     auto const copied = additiveNoise(r);
@@ -188,7 +188,7 @@ TEST(Policies, AdditiveNoiseHoldsAndPlacesItsParts)
 // additiveNoise() of a covariance alone is zero-mean noise: a matrix expression is held evaluated,
 // it has no space of its own, and placing it gives the zero-mean Gaussian over the output's
 // differences, unplaced, on a block, on each repetition, or beside a placed distribution.
-TEST(Policies, AdditiveNoiseOfACovarianceIsZeroMean)
+TEST(NamedArguments, AdditiveNoiseOfACovarianceIsZeroMean)
 {
     Eigen::Matrix2d const r{{0.5, 0.1}, {0.1, 0.4}};
     auto const zeroMean = additiveNoise(2.0 * r);
@@ -226,7 +226,7 @@ TEST(Policies, AdditiveNoiseOfACovarianceIsZeroMean)
 // continuousNoise() keeps its parts, placed or one for the whole output; logLikelihood() keeps its
 // function; outputSpace() keeps an instance or a function of the state's space, and gives the
 // space in a state's space either way.
-TEST(Policies, TheOtherPoliciesHoldWhatTheyAreGiven)
+TEST(NamedArguments, TheOtherNamedArgumentsHoldWhatTheyAreGiven)
 {
     auto const q = continuousNoise(on<Velocity>(0.1), on<Heading>(Eigen::Matrix<double, 1, 1>{0.01}));
     static_assert(decltype(q)::Placed);
@@ -249,30 +249,33 @@ TEST(Policies, TheOtherPoliciesHoldWhatTheyAreGiven)
     EXPECT_EQ(counted.in(Map{Position{}, Landmarks{Landmark{}, 5}}).count(), 5);
 }
 
-// PolicySet finds each policy of a pack by its kind, in any order, and says which are missing.
-TEST(Policies, PolicySetFindsEachPolicyByKind)
+// NamedArgumentSet finds each named argument of a pack by its kind, in any order, and says which are missing.
+TEST(NamedArguments, NamedArgumentSetFindsEachArgumentByKind)
 {
-    using internal::PolicyKind;
+    using internal::NamedArgumentKind;
     auto const r = reads(path<Position>);
     auto const w = writes(path<Range>);
     auto const n =
         additiveNoise(GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}});
-    auto const policies = std::tuple{n, w, r};
-    using Set = internal::PolicySet<decltype(n), decltype(w), decltype(r)>;
-    static_assert(Set::has<PolicyKind::reads> && Set::has<PolicyKind::writes> && Set::has<PolicyKind::additiveNoise>);
-    static_assert(!Set::has<PolicyKind::affine> && !Set::has<PolicyKind::logLikelihood>);
-    static_assert(std::is_same_v<Set::Type<PolicyKind::reads>, decltype(r)>);
-    static_assert(std::is_same_v<Set::Type<PolicyKind::affine>, internal::NoPolicy>);
-    EXPECT_EQ(&Set::get<PolicyKind::additiveNoise>(policies), &std::get<0>(policies));
-    EXPECT_EQ(&Set::get<PolicyKind::reads>(policies), &std::get<2>(policies));
+    auto const namedArguments = std::tuple{n, w, r};
+    using Set = internal::NamedArgumentSet<decltype(n), decltype(w), decltype(r)>;
     static_assert(
-        internal::ModelPolicy<decltype(r)> && !internal::ModelPolicy<int> && !internal::ModelPolicy<Position>
+        Set::has<NamedArgumentKind::reads> && Set::has<NamedArgumentKind::writes>
+        && Set::has<NamedArgumentKind::additiveNoise>
+    );
+    static_assert(!Set::has<NamedArgumentKind::affine> && !Set::has<NamedArgumentKind::logLikelihood>);
+    static_assert(std::is_same_v<Set::Type<NamedArgumentKind::reads>, decltype(r)>);
+    static_assert(std::is_same_v<Set::Type<NamedArgumentKind::affine>, internal::NoNamedArgument>);
+    EXPECT_EQ(&Set::get<NamedArgumentKind::additiveNoise>(namedArguments), &std::get<0>(namedArguments));
+    EXPECT_EQ(&Set::get<NamedArgumentKind::reads>(namedArguments), &std::get<2>(namedArguments));
+    static_assert(
+        internal::NamedArgument<decltype(r)> && !internal::NamedArgument<int> && !internal::NamedArgument<Position>
     );
 }
 
 // sure<Tag>(value) holds a copy of the value as a point of the tagged space, with its size checked
 // against the space, and sure(space, value) takes a resizable instance.
-TEST(Policies, SureMarksAKnownInput)
+TEST(NamedArguments, SureMarksAKnownInput)
 {
     auto const gravity = sure<Position>(Eigen::Vector2d{0.0, -9.8});
     static_assert(std::is_same_v<decltype(gravity), Emrys::Sure<Position, Eigen::Vector2d> const>);
@@ -290,7 +293,7 @@ TEST(Policies, SureMarksAKnownInput)
 
 // The names a model reads a block under must retract as the block does: a tag over the block's own
 // library space, the block's tag, or a tag derived from it; a composite or repeated tag by its parts.
-TEST(Policies, NamesMatchBlocksByTheirLeaf)
+TEST(NamedArguments, NamesMatchBlocksByTheirLeaf)
 {
     struct Derived : Position
     {};

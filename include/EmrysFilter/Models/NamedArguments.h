@@ -1,10 +1,10 @@
 #pragma once
 
 /** \file
- * The policies a model is built from, and the marks on a step's arguments (decisions.md [model-policies],
+ * The named arguments a model is built from, and the marks on a step's arguments (decisions.md [model-arguments],
  * [tag-addressing]): reads(), writes(), affine(), additiveNoise(), continuousNoise(), logLikelihood(), and
  * outputSpace(), each a call returning an object of its own type, which processModel() and measurementModel() take
- * after the function in any order; the internal PolicySet, which finds each in an argument pack; the placing of
+ * after the function in any order; the internal NamedArgumentSet, which finds each in an argument pack; the placing of
  * additive noise in an output space; and sure(), which marks a known input of propagate() or observe() by the tag of
  * its space. Read MeasurementModel.h next.
  */
@@ -153,7 +153,7 @@ readSelection(OnPath<SelectedPath<Path, Selection>, Name> const & item)
 }
 
 /** The selection of the item at position \a I of a reads(), held in a base of its own, so that an
- * item without one adds nothing to the policy's size.
+ * item without one adds nothing to the named argument's size.
  */
 template <std::size_t I, typename Selection>
 struct ItemSelection
@@ -278,7 +278,7 @@ inline constexpr bool sameLeaf = std::derived_from<Name, Block> || std::derived_
 
 /** \ingroup Models
  * \brief What a model reads, as reads() declares it: the items, each a path into the state or the tag
- * of an input of the call, under a name (decisions.md [model-policies]).
+ * of an input of the call, under a name (decisions.md [model-arguments]).
  *
  * The model's input space is the Composite of the items' names, in the order given, and the
  * function reads its input vector with <tt>block<Name>(inSpace, x)</tt>. An item is a path value,
@@ -289,7 +289,7 @@ inline constexpr bool sameLeaf = std::derived_from<Name, Block> || std::derived_
  * repetitions of the repeated block it runs through, <tt>path<Landmarks>[k]</tt> (SelectedPath):
  * one repetition is read under the repetition's tag, as the block that is repeated, and a sequence
  * or a list of them under the repeated block's own tag, as that block with their count (decisions.md
- * [selected-reads]). The policy holds each selection by value.
+ * [selected-reads]). The named argument holds each selection by value.
  *
  * \tparam Items  the items, as internal::ReadItem
  *
@@ -310,12 +310,12 @@ struct Reads : internal::ReadSelections<std::index_sequence_for<Items...>, Items
     template <std::size_t I>
     using Item = std::tuple_element_t<I, std::tuple<Items...>>;
 
-    /** The policy of items that read whole blocks; one with a selection is made from its selections. */
+    /** The named argument of items that read whole blocks; one with a selection is made from its selections. */
     constexpr Reads()
         requires(!Selected)
     = default;
 
-    /** The policy whose items hold \a selections, one for each in order, internal::NoSelection for
+    /** The named argument whose items hold \a selections, one for each in order, internal::NoSelection for
      * an item that reads its whole block.
      */
     explicit Reads(std::in_place_t, typename Items::SelectionType const &... selections)
@@ -332,7 +332,7 @@ struct Reads : internal::ReadSelections<std::index_sequence_for<Items...>, Items
 };
 
 /** \ingroup Models
- * \returns the reads() policy of \a items: each a path value, <tt>path<Tags...></tt> or a tag's
+ * \returns the reads() named argument of \a items: each a path value, <tt>path<Tags...></tt> or a tag's
  * value, read under its last tag, a selected path, <tt>path<Landmarks>[k]</tt>, read under the tag
  * of the repetitions' space, or <tt>on<Name>(path)</tt> of either, read under \a Name. Two items
  * that would share a name are refused, with a message that points at on<Name>(), and so is a
@@ -370,7 +370,7 @@ reads(Items const &... items)
 
 /** \ingroup Models
  * \brief What a model writes, as writes() declares it: the blocks its function's result fills
- * (decisions.md [model-policies]). For a process model they are paths into the state, for a
+ * (decisions.md [model-arguments]). For a process model they are paths into the state, for a
  * measurement model blocks of the measurement space, and the output space is their Composite, in
  * the order given.
  *
@@ -448,7 +448,7 @@ struct WritesItems : internal::ReadSelections<std::index_sequence_for<Items...>,
     template <std::size_t I>
     using Item = std::tuple_element_t<I, std::tuple<Items...>>;
 
-    /** The policy whose items hold \a selections, one for each in order, internal::NoSelection for
+    /** The named argument whose items hold \a selections, one for each in order, internal::NoSelection for
      * an item that writes its whole block.
      */
     explicit WritesItems(std::in_place_t, typename Items::SelectionType const &... selections)
@@ -512,7 +512,7 @@ wholeBlocksDistinct()
 }  // namespace internal
 
 /** \ingroup Models
- * \returns the writes() policy of \a items, the blocks of the state that a process model's function
+ * \returns the writes() named argument of \a items, the blocks of the state that a process model's function
  * fills, or the blocks of its measurement space for a measurement model: each a path value,
  * <tt>path<Tags...></tt> or a tag's value, written under its last tag. For a process model an item
  * may also be a selected path, <tt>path<Fleet>[k]</tt>, written under the tag of the repetitions'
@@ -566,7 +566,7 @@ writes(Items const &... items)
 
 /** \ingroup Models
  * \brief The input names a model's function is affine in, given the rest, as affine() declares
- * them (decisions.md [model-policies], [affine-coordinates]): a sigma-point method factors those
+ * them (decisions.md [model-arguments], [affine-coordinates]): a sigma-point method factors those
  * coordinates out and spreads its points over the others alone.
  *
  * \tparam Names  the names, each a tag of the model's reads()
@@ -578,7 +578,7 @@ struct Affine
 };
 
 /** \ingroup Models
- * \returns the affine() policy of \a names, each the one tag an item of reads() is read under, as
+ * \returns the affine() named argument of \a names, each the one tag an item of reads() is read under, as
  * a path value of one tag
  */
 template <PathValue... Names>
@@ -763,7 +763,7 @@ struct AffineOfNames;
 template <typename... Names>
 struct AffineOfNames<std::tuple<Names...>>
 {
-    using type = Affine<Names...>;  ///< the policy
+    using type = Affine<Names...>;  ///< the named argument
 };
 
 }  // namespace internal
@@ -882,17 +882,17 @@ struct SharedJacobiansOf;
 template <typename... Names>
 struct SharedJacobiansOf<std::tuple<Names...>>
 {
-    using type = SharedJacobians<Names...>;  ///< the policy
+    using type = SharedJacobians<Names...>;  ///< the named argument
 };
 
-/** affine() with shared() items: the affine() of every name, \a AffinePolicy, and the names shared,
- * \a Shared, which measurementModel() and processModel() give the model as two policies.
+/** affine() with shared() items: the affine() of every name, \a AffineArgument, and the names shared,
+ * \a Shared, which measurementModel() and processModel() give the model as two named arguments.
  */
-template <typename AffinePolicy, typename Shared>
+template <typename AffineArgument, typename Shared>
 struct AffineWithShared
 {
-    AffinePolicy affine;  ///< the affine(), shared names among its own
-    Shared shared;        ///< the names shared, a SharedJacobians
+    AffineArgument affine;  ///< the affine(), shared names among its own
+    Shared shared;          ///< the names shared, a SharedJacobians
 };
 
 /** Whether \a T is an AffineWithShared. */
@@ -900,10 +900,10 @@ template <typename T>
 inline constexpr bool isAffineWithShared = false;
 
 /** An AffineWithShared is one. */
-template <typename AffinePolicy, typename Shared>
-inline constexpr bool isAffineWithShared<AffineWithShared<AffinePolicy, Shared>> = true;
+template <typename AffineArgument, typename Shared>
+inline constexpr bool isAffineWithShared<AffineWithShared<AffineArgument, Shared>> = true;
 
-/** Whether the names \a Shared, a SharedJacobians, include \a Name; none do of NoPolicy. */
+/** Whether the names \a Shared, a SharedJacobians, include \a Name; none do of NoNamedArgument. */
 template <typename Shared, typename Name>
 inline constexpr bool sharedNames = false;
 
@@ -974,7 +974,7 @@ offset(C const & c)
 }
 
 /** \ingroup Models
- * \returns the affine() policy of \a items with constant items among them (decisions.md
+ * \returns the affine() named argument of \a items with constant items among them (decisions.md
  * [affine-coordinates]): each path value <tt>path<Name></tt> an input whose coefficient the function
  * gives at each point, each <tt>on<Name>(H)</tt> an input the function does not read, whose columns
  * are the matrix \f$ H \f$ over every row of the output, and at most one offset(), the constant term.
@@ -1108,7 +1108,7 @@ inline constexpr bool placesMixture<OnEach<X, Path, Selection>> = isGaussianMixt
 
 /** \ingroup Models
  * \brief Noise added to a model's output, \f$ z = h(x) \boxplus v \f$, as additiveNoise() declares
- * it (decisions.md [additive-noise], [model-policies]): the function is transformed once, and the
+ * it (decisions.md [additive-noise], [model-arguments]): the function is transformed once, and the
  * noise only widens and shifts the result.
  *
  * One unplaced part covers the whole output space: a covariance matrix \f$ R \f$ over the output's
@@ -1301,7 +1301,7 @@ additiveNoise(ByMode<P, Alternatives...> const & noise)
 }
 
 /** \ingroup Models
- * \returns the additiveNoise() policy of \a parts (see AdditiveNoise): one covariance, zero-mean
+ * \returns the additiveNoise() named argument of \a parts (see AdditiveNoise): one covariance, zero-mean
  * noise, or one distribution, either held by copy, or for <tt>std::cref(noise)</tt> by reference to
  * one that must outlive the model, or parts placed by tag path with on<Path>() and onEach<Path>()
  *
@@ -1326,7 +1326,7 @@ additiveNoise(Parts &&... parts)
 /** \ingroup Models
  * \brief A process model's white-noise spectral density, as continuousNoise() declares it, placed
  * by tag path on blocks of the output and discretized over the step by the model (decisions.md
- * [continuous-time-noise], [model-policies]): \f$ Q_c \, \Delta t \f$ on each block's differences.
+ * [continuous-time-noise], [model-arguments]): \f$ Q_c \, \Delta t \f$ on each block's differences.
  *
  * Each part is <tt>on<Velocity>(q)</tt> or <tt>onEach<Fleet>(q)</tt>, with \f$ Q_c \f$ a scalar,
  * the density of every axis, or a matrix over the block's differences; one unplaced \f$ Q_c \f$
@@ -1370,7 +1370,7 @@ private:
 };
 
 /** \ingroup Models
- * \returns the continuousNoise() policy of \a parts (see ContinuousNoise): spectral densities placed
+ * \returns the continuousNoise() named argument of \a parts (see ContinuousNoise): spectral densities placed
  * by tag path, <tt>continuousNoise(on<Velocity>(q))</tt>, or one for the whole output
  */
 template <typename... Parts>
@@ -1408,7 +1408,7 @@ inline constexpr bool isModel = requires { requires std::remove_cvref_t<T>::IsMo
 /** \ingroup Models
  * \brief A measurement model's own \f$ \log p(z \mid x) \f$ at a state point, as logLikelihood()
  * declares it, for the filters that weight points (decisions.md [likelihood-measurements],
- * [model-policies]): a function <tt>g(inSpace, x, z)</tt> of the model's input space instance, its
+ * [model-arguments]): a function <tt>g(inSpace, x, z)</tt> of the model's input space instance, its
  * input vector, and the observation.
  *
  * \tparam G  the function
@@ -1422,7 +1422,7 @@ struct LogLikelihood
 };
 
 /** \ingroup Models
- * \returns the logLikelihood() policy of \a function, <tt>g(inSpace, x, z)</tt> (see LogLikelihood):
+ * \returns the logLikelihood() named argument of \a function, <tt>g(inSpace, x, z)</tt> (see LogLikelihood):
  * what a particle or grid filter weights by when the model's noise is not additive, or is not
  * %Gaussian
  */
@@ -1435,7 +1435,7 @@ logLikelihood(G && function)
 }
 
 /** \ingroup Models
- * \returns the logLikelihood() policy of \a function given batched(), which takes every point at
+ * \returns the logLikelihood() named argument of \a function given batched(), which takes every point at
  * once, <tt>g(inSpace, X, z, Y)</tt>, and writes one log-likelihood per column of \c X into \c Y
  * (decisions.md [batched-functions])
  */
@@ -1450,7 +1450,7 @@ logLikelihood(G && function, Batched batched)
 /** \ingroup Models
  * \brief A draw of the observation that a measurement model known by its likelihood alone makes of
  * a state, as sample() declares it, for simulate() (decisions.md [likelihood-measurements],
- * [model-policies]): a function <tt>g(inSpace, x, rng)</tt> of the model's input space instance, its
+ * [model-arguments]): a function <tt>g(inSpace, x, rng)</tt> of the model's input space instance, its
  * input vector, and the caller's generator, returning the observation.
  *
  * \tparam G  the function
@@ -1464,7 +1464,7 @@ struct Sample
 };
 
 /** \ingroup Models
- * \returns the sample() policy of \a function, <tt>g(inSpace, x, rng)</tt> (see Sample): what simulate()
+ * \returns the sample() named argument of \a function, <tt>g(inSpace, x, rng)</tt> (see Sample): what simulate()
  * draws an observation by for a model known by its likelihood alone, whose logLikelihood() it must
  * agree with
  */
@@ -1478,7 +1478,7 @@ sample(G && function)
 
 /** \ingroup Models
  * \brief A model's output space given by its instance, or computed from the state's space, as
- * outputSpace() declares it (decisions.md [measurement-space-functions], [model-policies]): for an
+ * outputSpace() declares it (decisions.md [measurement-space-functions], [model-arguments]): for an
  * output with a resizable block, whose size the type does not fix.
  *
  * \tparam X  a Space instance, or a function from the state's space instance to the output's
@@ -1518,7 +1518,7 @@ struct OutputSpace
 };
 
 /** \ingroup Models
- * \returns the outputSpace() policy of \a x (see OutputSpace): the output space instance, or a
+ * \returns the outputSpace() named argument of \a x (see OutputSpace): the output space instance, or a
  * function of the state's space instance that computes it, such as CountFrom
  */
 template <typename X>
@@ -1532,8 +1532,8 @@ outputSpace(X && x)
 namespace internal
 {
 
-/** The kinds of policy a model takes. */
-enum class PolicyKind
+/** The kinds of named argument a model takes. */
+enum class NamedArgumentKind
 {
     reads,
     writes,
@@ -1554,7 +1554,7 @@ enum class PolicyKind
  */
 template <typename Model, typename Name>
 inline constexpr bool sameJacobianAtEachPoint =
-    sharedNames<typename Model::template Policy<PolicyKind::sharedJacobians>, Name> || [] {
+    sharedNames<typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>, Name> || [] {
         if constexpr (requires { typename Model::FunctionType; })
         {
             return constantColumns<typename Model::FunctionType, Name>;
@@ -1565,22 +1565,22 @@ inline constexpr bool sameJacobianAtEachPoint =
         }
     }();
 
-/** The kind of the policy type \a T, or nothing for a type that is no policy. */
+/** The kind of the named argument type \a T, or nothing for a type that is no named argument. */
 template <typename T>
-inline constexpr std::optional<PolicyKind> policyKind = std::nullopt;
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind = std::nullopt;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename... Items>
-inline constexpr std::optional<PolicyKind> policyKind<Reads<Items...>>{PolicyKind::reads};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<Reads<Items...>>{NamedArgumentKind::reads};
 
 template <typename... Paths>
-inline constexpr std::optional<PolicyKind> policyKind<Writes<Paths...>>{PolicyKind::writes};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<Writes<Paths...>>{NamedArgumentKind::writes};
 
 template <typename Paths, typename Out>
-inline constexpr std::optional<PolicyKind> policyKind<WritesAs<Paths, Out>>{PolicyKind::writes};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesAs<Paths, Out>>{NamedArgumentKind::writes};
 
 template <typename... Items>
-inline constexpr std::optional<PolicyKind> policyKind<WritesItems<Items...>>{PolicyKind::writes};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesItems<Items...>>{NamedArgumentKind::writes};
 /// \endcond
 
 /** Whether \a T is a WritesItems, the writes() of a process model with a selection or a name of its own. */
@@ -1592,57 +1592,69 @@ template <typename... Items>
 inline constexpr bool isWritesItems<WritesItems<Items...>> = true;
 
 template <typename... Names>
-inline constexpr std::optional<PolicyKind> policyKind<Affine<Names...>>{PolicyKind::affine};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<Affine<Names...>>{NamedArgumentKind::affine};
 
 template <typename Points, typename Offset, typename... Constants>
-inline constexpr std::optional<PolicyKind> policyKind<AffineConstants<Points, Offset, Constants...>>{
-    PolicyKind::affine
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<AffineConstants<Points, Offset, Constants...>>{
+    NamedArgumentKind::affine
 };
 
 template <typename Matrix>
-inline constexpr std::optional<PolicyKind> policyKind<AffineMatrix<Matrix>>{PolicyKind::affine};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<AffineMatrix<Matrix>>{NamedArgumentKind::affine};
 
-template <typename AffinePolicy, typename Shared>
-inline constexpr std::optional<PolicyKind> policyKind<AffineWithShared<AffinePolicy, Shared>>{PolicyKind::affine};
+template <typename AffineArgument, typename Shared>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<AffineWithShared<AffineArgument, Shared>>{
+    NamedArgumentKind::affine
+};
 
 template <typename... Names>
-inline constexpr std::optional<PolicyKind> policyKind<SharedJacobians<Names...>>{PolicyKind::sharedJacobians};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<SharedJacobians<Names...>>{
+    NamedArgumentKind::sharedJacobians
+};
 
 template <typename... Parts>
-inline constexpr std::optional<PolicyKind> policyKind<AdditiveNoise<Parts...>>{PolicyKind::additiveNoise};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<AdditiveNoise<Parts...>>{
+    NamedArgumentKind::additiveNoise
+};
 
 template <typename Axis, typename Part, bool Weighted>
-inline constexpr std::optional<PolicyKind> policyKind<ModeNoise<Axis, Part, Weighted>>{PolicyKind::additiveNoise};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ModeNoise<Axis, Part, Weighted>>{
+    NamedArgumentKind::additiveNoise
+};
 
 template <typename... Parts>
-inline constexpr std::optional<PolicyKind> policyKind<ContinuousNoise<Parts...>>{PolicyKind::continuousNoise};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ContinuousNoise<Parts...>>{
+    NamedArgumentKind::continuousNoise
+};
 
 template <typename G>
-inline constexpr std::optional<PolicyKind> policyKind<LogLikelihood<G>>{PolicyKind::logLikelihood};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<LogLikelihood<G>>{NamedArgumentKind::logLikelihood};
 
 template <typename G>
-inline constexpr std::optional<PolicyKind> policyKind<Sample<G>>{PolicyKind::sample};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<Sample<G>>{NamedArgumentKind::sample};
 
 template <typename X>
-inline constexpr std::optional<PolicyKind> policyKind<OutputSpace<X>>{PolicyKind::outputSpace};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<OutputSpace<X>>{NamedArgumentKind::outputSpace};
 
 template <typename G>
-inline constexpr std::optional<PolicyKind> policyKind<DiscreteNoise<G>>{PolicyKind::discreteNoise};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<DiscreteNoise<G>>{NamedArgumentKind::discreteNoise};
 
 template <>
-inline constexpr std::optional<PolicyKind> policyKind<Batched>{PolicyKind::batched};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<Batched>{NamedArgumentKind::batched};
 
 template <>
-inline constexpr std::optional<PolicyKind> policyKind<WritesJacobians>{PolicyKind::writesJacobians};
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesJacobians>{
+    NamedArgumentKind::writesJacobians
+};
 /// \endcond
 
-/** Whether \a T is a policy a model takes. */
+/** Whether \a T is a named argument a model takes. */
 template <typename T>
-concept ModelPolicy = policyKind<std::remove_cvref_t<T>>.has_value();
+concept NamedArgument = namedArgumentKind<std::remove_cvref_t<T>>.has_value();
 
 /** Whether \a T is an AdditiveNoise. */
 template <typename T>
-inline constexpr bool isAdditiveNoise = policyKind<std::remove_cvref_t<T>> == PolicyKind::additiveNoise;
+inline constexpr bool isAdditiveNoise = namedArgumentKind<std::remove_cvref_t<T>> == NamedArgumentKind::additiveNoise;
 
 /** The path to the mode axis whose values the components of the additive noise \a Noise are, as
  * \c type: a ModeNoise's axis, or \c void for other noise.
@@ -1681,27 +1693,29 @@ inline constexpr bool isUnweightedModeNoise<ModeNoise<Axis, Part, false>> = true
 template <typename Noise>
 using NoiseModeAxis = typename NoiseModeAxisOf<Noise>::type;
 
-/** What holds a policy's place in a PolicySet that lacks it. */
-struct NoPolicy
+/** What holds a named argument's place in a NamedArgumentSet that lacks it. */
+struct NoNamedArgument
 {};
 
-/** The policies \a Policies given to a model, each at most once, found by kind. */
-template <typename... Policies>
-struct PolicySet
+/** The named arguments \a NamedArguments given to a model, each at most once, found by kind. */
+template <typename... NamedArguments>
+struct NamedArgumentSet
 {
     static_assert(
-        (ModelPolicy<Policies> && ...),
-        "a model takes its function and then its policies, in any order: reads(), writes(), affine(), "
+        (NamedArgument<NamedArguments> && ...),
+        "a model takes its function and then its named arguments, in any order: reads(), writes(), affine(), "
         "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), and "
         "writesJacobians()"
     );
 
     /** The kinds given, in order. */
-    static constexpr std::array<PolicyKind, sizeof...(Policies)> kinds{*policyKind<std::remove_cvref_t<Policies>>...};
+    static constexpr std::array<NamedArgumentKind, sizeof...(NamedArguments)> kinds{
+        *namedArgumentKind<std::remove_cvref_t<NamedArguments>>...
+    };
 
-    /** \returns the position of the policy of kind \a kind, or the number of policies if none is */
+    /** \returns the position of the named argument of kind \a kind, or the number of named arguments if none is */
     [[nodiscard]] static consteval std::size_t
-    position(PolicyKind kind)
+    position(NamedArgumentKind kind)
     {
         for (std::size_t i = 0; i < kinds.size(); ++i)
         {
@@ -1730,61 +1744,63 @@ struct PolicySet
         return true;
     }
 
-    static_assert(distinct(), "a model takes each policy at most once");
+    static_assert(distinct(), "a model takes each named argument at most once");
 
     /** Whether batched() or writesJacobians() is given, which say how the model's function is called. */
-    static constexpr bool callsFunction = position(PolicyKind::batched) < sizeof...(Policies)
-                                       || position(PolicyKind::writesJacobians) < sizeof...(Policies);
+    static constexpr bool callsFunction = position(NamedArgumentKind::batched) < sizeof...(NamedArguments)
+                                       || position(NamedArgumentKind::writesJacobians) < sizeof...(NamedArguments);
 
-    /** Whether the policy of kind \a K is given. */
-    template <PolicyKind K>
-    static constexpr bool has = position(K) < sizeof...(Policies);
+    /** Whether the named argument of kind \a K is given. */
+    template <NamedArgumentKind K>
+    static constexpr bool has = position(K) < sizeof...(NamedArguments);
 
-    /** The policy of kind \a K, or NoPolicy. */
-    template <PolicyKind K>
+    /** The named argument of kind \a K, or NoNamedArgument. */
+    template <NamedArgumentKind K>
     using Type = std::conditional_t<
         has<K>,
-        std::tuple_element_t<has<K> ? position(K) : 0, std::tuple<Policies..., NoPolicy>>,
-        NoPolicy>;
+        std::tuple_element_t<has<K> ? position(K) : 0, std::tuple<NamedArguments..., NoNamedArgument>>,
+        NoNamedArgument>;
 
-    /** \returns the policy of kind \a K in \a policies, a tuple of the pack, which must hold it */
-    template <PolicyKind K, typename Tuple>
+    /** \returns the named argument of kind \a K in \a namedArguments, a tuple of the pack, which must hold it */
+    template <NamedArgumentKind K, typename Tuple>
     [[nodiscard]] static auto const &
-    get(Tuple const & policies)
+    get(Tuple const & namedArguments)
     {
-        static_assert(has<K>, "the model was not given this policy");
-        return std::get<has<K> ? position(K) : 0>(policies);
+        static_assert(has<K>, "the model was not given this named argument");
+        return std::get<has<K> ? position(K) : 0>(namedArguments);
     }
 };
 
-/** Whether \a Policy is batched() or writesJacobians(), which say how a model's function is called. */
-template <typename Policy>
-inline constexpr bool isFunctionCall = policyKind<std::remove_cvref_t<Policy>> == PolicyKind::batched
-                                    || policyKind<std::remove_cvref_t<Policy>> == PolicyKind::writesJacobians;
+/** Whether \a Named is batched() or writesJacobians(), which say how a model's function is called. */
+template <typename Named>
+inline constexpr bool isFunctionCall =
+    namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::batched
+    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::writesJacobians;
 
-/** \returns \a make called with \a function as batched() and writesJacobians() among \a policies say
- * it is called, a BatchedFunction or a WritesJacobiansFunction, and the other policies: how a model
+/** \returns \a make called with \a function as batched() and writesJacobians() among \a namedArguments say
+ * it is called, a BatchedFunction or a WritesJacobiansFunction, and the other named arguments: how a model
  * given its function takes them (decisions.md [argument-wrappers], [batched-functions])
  */
-template <typename Make, typename F, typename... Policies>
+template <typename Make, typename F, typename... NamedArguments>
 [[nodiscard]] auto
-withFunctionCall(Make const & make, F && function, Policies &&... policies)
+withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArguments)
 {
-    using Set = PolicySet<std::remove_cvref_t<Policies>...>;
+    using Set = NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
     auto batched = Batched{};
     (
         [&] {
-            if constexpr (std::is_same_v<std::remove_cvref_t<Policies>, Batched>)
+            if constexpr (std::is_same_v<std::remove_cvref_t<NamedArguments>, Batched>)
             {
-                batched = policies;
+                batched = namedArguments;
             }
         }(),
         ...
     );
     auto made = [&] {
-        if constexpr (Set::template has<PolicyKind::batched>)
+        if constexpr (Set::template has<NamedArgumentKind::batched>)
         {
-            using Mark = std::conditional_t<Set::template has<PolicyKind::writesJacobians>, PerColumn, NoJacobians>;
+            using Mark =
+                std::conditional_t<Set::template has<NamedArgumentKind::writesJacobians>, PerColumn, NoJacobians>;
             return batchedFunction<Mark>(std::forward<F>(function), batched);
         }
         else
@@ -1793,13 +1809,13 @@ withFunctionCall(Make const & make, F && function, Policies &&... policies)
         }
     }();
     auto others = std::tuple_cat([&] {
-        if constexpr (isFunctionCall<Policies>)
+        if constexpr (isFunctionCall<NamedArguments>)
         {
             return std::tuple<>{};
         }
         else
         {
-            return std::tuple<std::remove_cvref_t<Policies>>{std::forward<Policies>(policies)};
+            return std::tuple<std::remove_cvref_t<NamedArguments>>{std::forward<NamedArguments>(namedArguments)};
         }
     }()...);
     return std::apply(

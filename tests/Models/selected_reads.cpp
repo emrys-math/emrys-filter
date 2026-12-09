@@ -223,7 +223,7 @@ expectSeveralAreTheirBlocks(Method const & method, Selection const & selection)
 }  // namespace
 
 // An item's name and what it holds: one repetition is read under the repetition's tag, several
-// under the repeated block's own, and either under the name on<Name>() gives; the policy holds each
+// under the repeated block's own, and either under the name on<Name>() gives; the named argument holds each
 // selection by value, and has no size where no item has one.
 TEST(SelectedReads, ItemsNamesAndSelections)
 {

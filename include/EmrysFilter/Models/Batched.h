@@ -5,7 +5,7 @@
  * function takes every point at once, as the columns of a matrix, and writes one output, with the most
  * points it is given in one call; internal::BatchedFunction, the function so called; and BatchedOutput,
  * the output the library provides, sized once for the batch and for the blocks whose Jacobians it
- * uses. Read Policies.h next.
+ * uses. Read NamedArguments.h next.
  */
 
 #include <algorithm>

@@ -54,7 +54,7 @@ Entries come from three places: a design decision that defers something for lack
 
 **Starting points.** Piché, Särkkä, and Hartikainen (2012), MLSP; Agamennoni, Nieto, and Nebot (2012), *IEEE Trans. Signal Process.* 60(10); Roth, Özkan, and Gustafsson (2013), ICASSP; Huang, Zhang, Li, Wu, and Chambers (2017), *IEEE Trans. Aerosp. Electron. Syst.*
 
-**Hooks.** `AdditiveNoise` in `Models/Policies.h`, `update()` in `Models/Measurement.h`, `StudentT` in `Distributions/StudentT.h`, the injected-outlier tests in `tests/Filters/kalman_filter.cpp`.
+**Hooks.** `AdditiveNoise` in `Models/NamedArguments.h`, `update()` in `Models/Measurement.h`, `StudentT` in `Distributions/StudentT.h`, the injected-outlier tests in `tests/Filters/kalman_filter.cpp`.
 
 ## 6. Splitting a mixture component by nonlinearity
 

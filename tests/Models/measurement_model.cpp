@@ -1,4 +1,4 @@
-// Measurement models as functions with reads and writes ([model-policies], [sensors]): a model built by
+// Measurement models as functions with reads and writes ([model-arguments], [sensors]): a model built by
 // measurementModel() from a function or a matrix, observed with observe(method, model, z, args...), updates a
 // Gaussian as the textbook step does; it reads blocks wherever they sit in the state, renames one with
 // on<Name>(path), takes the call's uncertain and sure inputs by tag, and gives the likelihood at a point, NaN where

@@ -496,7 +496,7 @@ TEST(Measurement, PartialUpdateMatchesAFullStateUpdate)
 // observe(method, std::cref(model), z) to the model, and each updates exactly as the copy does.
 TEST(Measurement, NoiseByReferenceMatchesNoiseByCopy)
 {
-    using Emrys::internal::PolicyKind;
+    using Emrys::internal::NamedArgumentKind;
     auto const x = makeState();
     auto const z = Eigen::Vector2d{11.2, -3.7};
     GaussianParams<Linear<2>> const noise = makeNoise();
@@ -505,7 +505,8 @@ TEST(Measurement, NoiseByReferenceMatchesNoiseByCopy)
         measurementModel(biasedPosition, reads(path<Position>, path<Bias>), additiveNoise(std::cref(noise))),
         z
     );
-    auto const & referredNoise = byReference.model().template policy<PolicyKind::additiveNoise>().distribution();
+    auto const & referredNoise =
+        byReference.model().template namedArgument<NamedArgumentKind::additiveNoise>().distribution();
     static_assert(std::is_same_v<decltype(referredNoise), GaussianParams<Linear<2>> const &>);
     EXPECT_EQ(&referredNoise, &noise);
     auto const referred = Emrys::update(x, byReference);

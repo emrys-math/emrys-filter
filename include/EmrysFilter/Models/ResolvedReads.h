@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * How a model's reads() meet a state and a call, all internal (decisions.md [model-policies], [tag-addressing]):
+ * How a model's reads() meet a state and a call, all internal (decisions.md [model-arguments], [tag-addressing]):
  * ReadBlocks, the blocks of the state a model reads; and ResolvedReads, a model's reads() resolved against a state
  * space and the call's arguments, which sorts the items into blocks of the state and inputs of the call, builds the
  * model's input space from both, and gathers the function's input vector once per evaluation. MeasurementReads.h and
@@ -18,7 +18,7 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
@@ -418,7 +418,7 @@ struct ReadsWhole
 
 /** Whether \a Model reads the whole state: it was given no reads() (decisions.md [whole-state-models]). */
 template <typename Model>
-inline constexpr bool readsWholeState = !Model::template has<PolicyKind::reads>;
+inline constexpr bool readsWholeState = !Model::template has<NamedArgumentKind::reads>;
 
 /** Refuses the whole-state model \a Model where models are placed or composed, by on(), onEach(),
  * and blockwise(), which work through the paths of reads() and writes() (decisions.md
@@ -458,7 +458,7 @@ selectionsAgree([[maybe_unused]] Model const & model, [[maybe_unused]] Space con
     {
         return true;
     }
-    else if constexpr (!Model::template Policy<PolicyKind::reads>::Selected)
+    else if constexpr (!Model::template NamedArgumentType<NamedArgumentKind::reads>::Selected)
     {
         return true;
     }
@@ -474,8 +474,10 @@ selectionsAgree([[maybe_unused]] Model const & model, [[maybe_unused]] Space con
 
 /** What \a Model reads in the state space \a Space: its reads(), or ReadsWhole for a whole-state model. */
 template <typename Model, typename Space>
-using ReadsIn =
-    std::conditional_t<readsWholeState<Model>, ReadsWhole<Space>, typename Model::template Policy<PolicyKind::reads>>;
+using ReadsIn = std::conditional_t<
+    readsWholeState<Model>,
+    ReadsWhole<Space>,
+    typename Model::template NamedArgumentType<NamedArgumentKind::reads>>;
 
 /** A TagPaths of the paths in the tuple type \a Tuple. */
 template <typename Tuple>
@@ -490,8 +492,8 @@ struct TagPathsOfTuple<std::tuple<Paths...>>
 
 /// \endcond
 
-/** Whether the affine() policy \a Policy names \a Name; false for NoPolicy. */
-template <typename Policy, typename Name>
+/** Whether the affine() named argument \a Named names \a Name; false for NoNamedArgument. */
+template <typename Named, typename Name>
 inline constexpr bool affineNames = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
@@ -538,15 +540,15 @@ affineInEverything()
     }
     else
     {
-        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
+        using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
         return []<typename... Items>(Reads<Items...> const *) {
-            return (affineNames<AffinePolicy, typename Items::NameType> && ... && true);
-        }(static_cast<typename Model::template Policy<PolicyKind::reads> const *>(nullptr));
+            return (affineNames<AffineArgument, typename Items::NameType> && ... && true);
+        }(static_cast<typename Model::template NamedArgumentType<NamedArgumentKind::reads> const *>(nullptr));
     }
 }
 
 /** A model \a Model's reads() resolved against the state space \a Space and a call's arguments
- * \a Arguments, a tuple of the arguments as the call holds them (decisions.md [model-policies]): which
+ * \a Arguments, a tuple of the arguments as the call holds them (decisions.md [model-arguments]): which
  * items name blocks of the state and which the call's arguments, the model's input space built from
  * both, the layout of the function's input vector, and the gathering of that vector once per
  * evaluation from a joint vector of the blocks read or from the whole state, and from the arguments.
@@ -563,17 +565,17 @@ public:
     /// whether the model reads the whole state, with no reads() (decisions.md [whole-state-models])
     static constexpr bool Whole = readsWholeState<Model>;
 
-    /** The reads() policy, or ReadsWhole for a whole-state model. */
-    using ReadsPolicy = ReadsIn<Model, Space>;
+    /** The reads() named argument, or ReadsWhole for a whole-state model. */
+    using ReadsArgument = ReadsIn<Model, Space>;
 
-    static constexpr std::size_t ItemCount = ReadsPolicy::Count;  ///< the items of reads()
+    static constexpr std::size_t ItemCount = ReadsArgument::Count;  ///< the items of reads()
 
     /** Item \a I of reads(). */
     template <std::size_t I>
-    using Item = typename ReadsPolicy::template Item<I>;
+    using Item = typename ReadsArgument::template Item<I>;
 
     /** The input space: the Composite of the items' names, in order. */
-    using In = typename ReadsPolicy::InputSpace;
+    using In = typename ReadsArgument::InputSpace;
 
     /** The call's arguments, as the call holds them. */
     using ArgumentsType = Arguments;
@@ -833,7 +835,7 @@ public:
         }
         else
         {
-            static_assert(checkReadNames<ReadsPolicy, Space>());
+            static_assert(checkReadNames<ReadsArgument, Space>());
             EMRYS_FILTER_ASSERT(
                 selectionsAgree(model, space)
                 && "parts of a composition that read repetitions of a block under one name select the same ones"
@@ -903,9 +905,9 @@ public:
     [[nodiscard]] static consteval bool
     inputsAffine()
     {
-        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
+        using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
         return []<std::size_t... P>(std::index_sequence<P...>) {
-            return (affineNames<AffinePolicy, typename Item<inputItems(P)>::NameType> && ... && true);
+            return (affineNames<AffineArgument, typename Item<inputItems(P)>::NameType> && ... && true);
         }(std::make_index_sequence<InputCount>{});
     }
 
@@ -916,9 +918,9 @@ public:
     [[nodiscard]] static consteval bool
     itemFactored()
     {
-        using AffinePolicy = typename Model::template Policy<PolicyKind::affine>;
+        using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
         using Name = typename Item<I>::NameType;
-        return affineNames<AffinePolicy, Name> && isLinear<Name> && (inState(I) || argumentIsUncertain(I));
+        return affineNames<AffineArgument, Name> && isLinear<Name> && (inState(I) || argumentIsUncertain(I));
     }
 
     /** \returns which blocks of the function's input the factored transform reads the Jacobian of,
@@ -932,9 +934,10 @@ public:
         std::array<bool, Blocks> wanted{};
         if constexpr (Blocks == ItemCount)
         {
-            using SharedPolicy = typename Model::template Policy<PolicyKind::sharedJacobians>;
+            using SharedArgument = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
-                ((wanted[I] = itemFactored<I>() && (Shared || !sharedNames<SharedPolicy, typename Item<I>::NameType>)),
+                ((wanted[I] =
+                      itemFactored<I>() && (Shared || !sharedNames<SharedArgument, typename Item<I>::NameType>)),
                  ...);
             }(std::make_index_sequence<ItemCount>{});
         }
@@ -956,7 +959,7 @@ public:
         std::array<bool, Blocks> shared{};
         if constexpr (Blocks == ItemCount)
         {
-            using Shared = typename Model::template Policy<PolicyKind::sharedJacobians>;
+            using Shared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 ((shared[I] = sharedNames<Shared, typename Item<I>::NameType>), ...);
             }(std::make_index_sequence<ItemCount>{});
@@ -1208,7 +1211,7 @@ protected:
         }
         else
         {
-            auto const & reads = model.template policy<PolicyKind::reads>();
+            auto const & reads = model.template namedArgument<NamedArgumentKind::reads>();
             return [&]<std::size_t... K>(std::index_sequence<K...>) {
                 return Reads{space, reads.template selection<stateItems(K)>()...};
             }(std::make_index_sequence<StateCount>{});

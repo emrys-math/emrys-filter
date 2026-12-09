@@ -1,5 +1,5 @@
 // The consistency of a Kalman filter that considers a sensor's bias (roadmap step 17v; decisions.md
-// [consider-states]): consider() of Models/Policies.h through KalmanFilter of Filters/KalmanFilter.h.
+// [consider-states]): consider() of Models/NamedArguments.h through KalmanFilter of Filters/KalmanFilter.h.
 // A position sensor reads with a constant bias drawn once per run from its prior. A filter that
 // considers the bias is consistent on the position and velocity by the Monte Carlo NEES test of
 // Models/Consistency.h, and one that leaves the bias out is overconfident. In a linear run the consider

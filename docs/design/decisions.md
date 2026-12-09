@@ -84,7 +84,7 @@ Read the index, then the decisions your change touches.
 | [measurement-space-functions](#measurement-space-functions) | A measurement model's output space may be a function of the state's space, computed once per update and passed to the function as `outSpace` |
 | [continuous-time-noise](#continuous-time-noise) | Process noise is continuous-time, discretized exactly by each model |
 | [propagation-inputs](#propagation-inputs) | Propagation takes inputs by the tag of their space, uncertain or sure |
-| [model-policies](#model-policies) | A model is a function with named arguments given as calls, and a composition's method is given at the call |
+| [model-arguments](#model-arguments) | A model is a function with named arguments given as calls, and a composition's method is given at the call |
 | [function-scalars](#function-scalars) | A function the library calls with a vector may take the vector's scalar as its one template parameter, which the call supplies |
 | [model-placement](#model-placement) | A model is placed on a block by prefixing its paths, on every repetition by onEach, and models compose side by side |
 | [selected-reads](#selected-reads) | A model reads selected repetitions under the tag of their space, and holds the selection |
@@ -93,7 +93,7 @@ Read the index, then the decisions your change touches.
 | [selected-writes](#selected-writes) | A process model writes selected repetitions under the tag of their space, and holds the selection |
 | [composed-selections](#composed-selections) | A composition reads each name with one selection, and a placement keeps its model's selections |
 | [whole-state-models](#whole-state-models) | A model given without `reads()` and `writes()` reads and writes the whole state, and is neither placed nor composed |
-| [transform-policies](#transform-policies) | `transform()` takes a measurement model's policies before its inputs, matches its inputs by tag, and takes no process model |
+| [transform-arguments](#transform-arguments) | `transform()` takes a measurement model's named arguments before its inputs, matches its inputs by tag, and takes no process model |
 | [affine-coordinates](#affine-coordinates) | A model declares the inputs it is affine in, and every sigma-point method factors them out |
 | [covariance-update-forms](#covariance-update-forms) | The measurement chooses the form of the covariance update, and Joseph rests on the statistical linearization |
 | [consider-states](#consider-states) | A measurement can consider blocks of the state rather than estimate them, by an argument of `observe()` |
@@ -343,7 +343,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Policy for every call in an argument list: it does not say where the call may go or how often. Placement as a kind of its own: `on<Range>(R)` and `on<Ownship>(model)` differ exactly as a mark and a combinator do, and `when<Value>()` labels by a mode's value as `on<Block>()` does by a block's tag. Marks for how a function is called, `batched(writesJacobians(f))`, the form until 2026-12-08: two facts of one function nested, in one order only. `batched(f, jacobians::perColumn())`, a second spelling of `writesJacobians()` for a batched function, which [policy-factories] counted as a policy though it chooses nothing about the algorithm. `batchSize(n)` beside `batched()`, a named argument that needs another, where the size is `batched()`'s own argument. A reference told apart by its position before the input it is for, the only argument the library read by position.
 
-**Where.** `Models/Policies.h`, `Models/Placement.h`, `Models/ByMode.h`, `Models/Batched.h`, `Models/PointOutput.h`, `Models/Transform.h` (`withCross()`, `linearizedAbout()`); [the user's page](../patterns.md).
+**Where.** `Models/NamedArguments.h`, `Models/Placement.h`, `Models/ByMode.h`, `Models/Batched.h`, `Models/PointOutput.h`, `Models/Transform.h` (`withCross()`, `linearizedAbout()`); [the user's page](../patterns.md).
 
 ### named-values
 
@@ -355,7 +355,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Named arguments for every case: `Gamma{shape(a), scale(b)}` admits `Gamma{shape(a), mean(m)}`, which must then be refused. Bare scalars in a fixed list, told apart by their order alone: a time constant given as a variance compiles and runs.
 
-**Where.** `Models/Policies.h`, `Distributions/Gamma.h`, `Distributions/Categorical.h`, `Models/ProcessModel.h` (`TimeConstant`, `StationaryVariance`).
+**Where.** `Models/NamedArguments.h`, `Distributions/Gamma.h`, `Distributions/Categorical.h`, `Models/ProcessModel.h` (`TimeConstant`, `StationaryVariance`).
 
 ### braces-and-factories
 
@@ -733,7 +733,7 @@ Read the index, then the decisions your change touches.
 
 *A product's factors are placed by path with no space, as `Factors`, and one factor may cover every repetition of a block.*
 
-**Rule.** `Factors{on<A>(a), onEach<B>(b)}` holds a product's factors placed by tag path in no space. It is not a distribution, since it has no sizes. `Product{space, factors}` places them in one space instance, the only way to place them, as `Product{space, on<A>(a), ...}` does. `onEach<Path>(f)` takes a factor in the space of one repetition of a repeated block and places it on every repetition the instance has, as an `EachRepetition`, so a Gaussian factor gives the block $I \otimes R$. Each `onEach` takes its own block's count, so the factors follow a space with several resizable blocks. A path may name the whole space, and `onEach<>(f)`, with none, covers every repetition of a space that has no tag, such as a measurement model's inferred output space. `on()` and `onEach()` belong to the tag paths, and place a matrix too, in a linear model's `affine()` [linear-sensors], and a model's noise in `additiveNoise()` and `continuousNoise()`, which take the placed parts themselves rather than a `Factors` [model-policies].
+**Rule.** `Factors{on<A>(a), onEach<B>(b)}` holds a product's factors placed by tag path in no space. It is not a distribution, since it has no sizes. `Product{space, factors}` places them in one space instance, the only way to place them, as `Product{space, on<A>(a), ...}` does. `onEach<Path>(f)` takes a factor in the space of one repetition of a repeated block and places it on every repetition the instance has, as an `EachRepetition`, so a Gaussian factor gives the block $I \otimes R$. Each `onEach` takes its own block's count, so the factors follow a space with several resizable blocks. A path may name the whole space, and `onEach<>(f)`, with none, covers every repetition of a space that has no tag, such as a measurement model's inferred output space. `on()` and `onEach()` belong to the tag paths, and place a matrix too, in a linear model's `affine()` [linear-sensors], and a model's noise in `additiveNoise()` and `continuousNoise()`, which take the placed parts themselves rather than a `Factors` [model-arguments].
 
 **Why.** A product resolved its factors against one instance when built, so it could not follow a space whose counts change, and a factor on a repeated block had to cover the whole block, so "each landmark independently" could not be said. Additive measurement noise whose size follows the state's counts needs both [measurement-space-functions].
 
@@ -825,13 +825,13 @@ Read the index, then the decisions your change touches.
 
 *Additive noise is explicit, and it may be a mixture.*
 
-**Rule.** A measurement model's noise is `additiveNoise()` ($z = h(x) \boxplus v$) [model-policies], or an uncertain input of the call that its function reads by tag (noise that passes through $h$) [sensors], and which it has is part of the measurement's type. For additive noise, $h$ is transformed once, and each noise component then costs only $S_k = \Sigma_{yy} + R_k$ and a gain. Additive noise may be a Gaussian mixture, whose components may have nonzero offsets, for outliers from a separate source (multipath, misassociation). An uncertain input is one Gaussian. `additiveNoise(R)` of a covariance alone is zero-mean Gaussian noise, unplaced or placed on a block with `on<Path>(R)` or `onEach<Path>(R)`; it has no space of its own, so a model whose output space would be its noise's measures in a Linear sized by its function's result [sensors].
+**Rule.** A measurement model's noise is `additiveNoise()` ($z = h(x) \boxplus v$) [model-arguments], or an uncertain input of the call that its function reads by tag (noise that passes through $h$) [sensors], and which it has is part of the measurement's type. For additive noise, $h$ is transformed once, and each noise component then costs only $S_k = \Sigma_{yy} + R_k$ and a gain. Additive noise may be a Gaussian mixture, whose components may have nonzero offsets, for outliers from a separate source (multipath, misassociation). An uncertain input is one Gaussian. `additiveNoise(R)` of a covariance alone is zero-mean Gaussian noise, unplaced or placed on a block with `on<Path>(R)` or `onEach<Path>(R)`; it has no space of its own, so a model whose output space would be its noise's measures in a Linear sized by its function's result [sensors].
 
 **Why.** A two-component outlier model under an unscented transform should cost one pass of sigma points, not two; without the additive structure visible to the transform, every component needs its own. The kind in the type lets the update choose its code path at compile time. Additive noise is nearly always zero-mean, and a mean of zeros written out at every model says nothing.
 
 **Rejected.** Mixture input noise, which would need a transform per component. A kind of noise for an uncertain input (`inputNoise()`): it is a thing the function reads, like a block of the state. A scalar variance for every axis, as `continuousNoise()` takes, which reads as a standard deviation as easily as a variance.
 
-**Where.** `Models/Policies.h` (`internal::placeNoise()`), `Models/MeasurementReads.h`.
+**Where.** `Models/NamedArguments.h` (`internal::placeNoise()`), `Models/MeasurementReads.h`.
 
 ### weighted-branches
 
@@ -867,7 +867,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A positional list on a named axis, whose order the reader must know. A map literal, whose values have one type and whose keys are checked at run time. `otherwise()` implied for a missing value, turning a forgotten one into a silent default. Deducing the axis from the tags, since a tag may name a value of two axes. A choice by the same axis inside another. Weighted measurements read as a mixture of models by a filter without the axis, and noise by mode inside a process model, which saves only writing a model twice: neither saves computation, and their use doesn't justify the branches across measurement types and the process-noise mixtures they need.
 
-**Where.** `Models/ByMode.h`, `Models/Policies.h` (`ModeNoise`), `Models/SwitchingModel.h` (the motion, `observe()`), `Filters/ImmFilter.h` (`forMode()`).
+**Where.** `Models/ByMode.h`, `Models/NamedArguments.h` (`ModeNoise`), `Models/SwitchingModel.h` (the motion, `observe()`), `Filters/ImmFilter.h` (`forMode()`).
 
 ### unused-blocks
 
@@ -899,7 +899,7 @@ Read the index, then the decisions your change touches.
 
 *A measurement model predicts the observation from what it reads, and a measurement is the model observed by a method.*
 
-**Rule.** `measurementModel(h, policies...)` is the model of $z = h(x) \boxplus v$: `h(inSpace, outSpace, x)` reads the blocks it needs from `x` in the input space that `reads()` defines [model-policies] with `block<Tag>(inSpace, x)` [tag-addressing], or the whole state without `reads()` [whole-state-models], and returns the predicted measurement in the output space `outSpace`, generic in the scalar of `x` or with its Jacobian [returned-jacobians]. The call's inputs are matched to `reads()` by tag, and one the model does not read is refused. `observe(method, model, z, arguments...)` is the measurement a filter takes [method-per-measurement], optionally with a covariance form [covariance-update-forms] and a repair [innovation-cholesky]; `observe(model, z, ...)` is for filters that only weight points. The residual $z \boxminus \hat z$ is formed in the output space, so a bearing wraps, and a constraint $g(z, x) = 0$ is a model returning $g$, observed at zero.
+**Rule.** `measurementModel(h, arguments...)` is the model of $z = h(x) \boxplus v$: `h(inSpace, outSpace, x)` reads the blocks it needs from `x` in the input space that `reads()` defines [model-arguments] with `block<Tag>(inSpace, x)` [tag-addressing], or the whole state without `reads()` [whole-state-models], and returns the predicted measurement in the output space `outSpace`, generic in the scalar of `x` or with its Jacobian [returned-jacobians]. The call's inputs are matched to `reads()` by tag, and one the model does not read is refused. `observe(method, model, z, arguments...)` is the measurement a filter takes [method-per-measurement], optionally with a covariance form [covariance-update-forms] and a repair [innovation-cholesky]; `observe(model, z, ...)` is for filters that only weight points. The residual $z \boxminus \hat z$ is formed in the output space, so a bearing wraps, and a constraint $g(z, x) = 0$ is a model returning $g$, observed at zero.
 
 **Why.** $h(x)$ is the form every text writes: a hand Jacobian is the textbook $H$, a generic function captures no observation to cast, and one model serves the filter, the simulation [printing-and-simulation], and the Cramér-Rao bound [cramer-rao-bound]. Addressing by tag reads a call's input and a state's block alike, so noise passed through the function is an input, not a kind of noise. The method is given where the measurement is applied: it is the rule for the prior.
 
@@ -927,7 +927,7 @@ Read the index, then the decisions your change touches.
 
 *A measurement model's output space may be a function of the state's space, computed once per update and passed to the function as `outSpace`.*
 
-**Rule.** `outputSpace()` takes a space, or a function object from the state's space instance to the output space instance [model-policies]. Every update, likelihood, simulation, and form computes the space once, at its start, passes it to the function as `outSpace`, and places additive noise given by path [product-factors] in it. `CountFrom<Path, MeasurementSpace>{}` gives one measurement block per repetition of a state block, checked at compile time. A linear model whose columns repeat computes its space the same way [linear-sensors]. A function that returns a vector of run-time size without `writes()` or `outputSpace()` is refused.
+**Rule.** `outputSpace()` takes a space, or a function object from the state's space instance to the output space instance [model-arguments]. Every update, likelihood, simulation, and form computes the space once, at its start, passes it to the function as `outSpace`, and places additive noise given by path [product-factors] in it. `CountFrom<Path, MeasurementSpace>{}` gives one measurement block per repetition of a state block, checked at compile time. A linear model whose columns repeat computes its space the same way [linear-sensors]. A function that returns a vector of run-time size without `writes()` or `outputSpace()` is refused.
 
 **Why.** A measurement whose size follows the state's resizable blocks had no way to say so: the caller worked out the sizes again for the space and the noise, and rebuilt the model whenever a count changed. The function takes the whole state's space so that it can name any block by path, read or not.
 
@@ -959,7 +959,7 @@ Read the index, then the decisions your change touches.
 
 **Where.** `Models/ProcessModel.h`.
 
-### model-policies
+### model-arguments
 
 *A model is a function with named arguments given as calls, and a composition's method is given at the call.*
 
@@ -969,13 +969,13 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A contract of member types and functions on a hand-written struct, which spelled a model's shape twice and by position. A `Reads<...>` type the function names, since the function and the named arguments sit in one expression. The method as a named argument of each part, which made a composition's parts independent transforms. A mark or a factory per form, or forms told apart by argument types, which a generic lambda does not declare. A check that a two-argument function's input and output spaces are equal.
 
-**Where.** `Models/Policies.h`, `Models/Methods.h` (`internal::callForm()`).
+**Where.** `Models/NamedArguments.h`, `Models/Methods.h` (`internal::callForm()`).
 
 ### function-scalars
 
 *A function the library calls with a vector may take the vector's scalar as its one template parameter, which the call supplies.*
 
-**Rule.** A model's function, a `logLikelihood()` or `sample()` function, and a function given to `transform()` may be written `[]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x)`: the library calls it with the scalar of `x` (`double`, `float`, or the dual numbers of automatic differentiation) as its explicit template argument, in each form of [model-policies], and calls a function without a template parameter list as it is. A function fills its output from `zeros<T>(outSpace)`, a zero vector in `outSpace`. A function that the user's own code also calls deduces its scalar instead, `ScalarOf<decltype(x)>`, since nothing supplies `T` at that call, and so does a plain function, which takes no template argument.
+**Rule.** A model's function, a `logLikelihood()` or `sample()` function, and a function given to `transform()` may be written `[]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x)`: the library calls it with the scalar of `x` (`double`, `float`, or the dual numbers of automatic differentiation) as its explicit template argument, in each form of [model-arguments], and calls a function without a template parameter list as it is. A function fills its output from `zeros<T>(outSpace)`, a zero vector in `outSpace`. A function that the user's own code also calls deduces its scalar instead, `ScalarOf<decltype(x)>`, since nothing supplies `T` at that call, and so does a plain function, which takes no template argument.
 
 **Why.** A function that is differentiated automatically builds its result in the scalar of its input, and `using T = ScalarOf<decltype(x)>;` opened most of them. `T` can't be deduced from `x`, which may be an expression, a block, or a map that keeps its scalar as a member type, and a concept constrains a parameter without deducing one. The library knows the scalar at every call.
 
@@ -1001,7 +1001,7 @@ Read the index, then the decisions your change touches.
 
 *A model reads selected repetitions under the tag of their space, and holds the selection.*
 
-**Rule.** `reads()` takes a selected path [repetition-selections] wherever it takes a path into the state. One repetition, `path<Landmarks>[k]`, is read under the repetition's tag, or under the path's last tag where it goes on inside; a sequence or a list under the repeated block's own tag, and the function's `block<Landmarks>(inSpace, x, i)` is the `i`th repetition read, not the state's. A space without a tag, a repetition declared as a library space or a block inside each of several, takes `on<Name>(...)`, as two selections of one block do. A name may be a repeated tag of the same repetition with a smaller bound, `struct Sighted : Repeated<Landmark, 8> {}`, which sizes the input for what is read rather than for the state's block. The policy holds each selection by value, so a model is built for each measurement whose selection differs, and one without a selection keeps its type and size. The selection meets the state when the model is resolved: an index outside the block's count and a coordinate read by two items are asserted then.
+**Rule.** `reads()` takes a selected path [repetition-selections] wherever it takes a path into the state. One repetition, `path<Landmarks>[k]`, is read under the repetition's tag, or under the path's last tag where it goes on inside; a sequence or a list under the repeated block's own tag, and the function's `block<Landmarks>(inSpace, x, i)` is the `i`th repetition read, not the state's. A space without a tag, a repetition declared as a library space or a block inside each of several, takes `on<Name>(...)`, as two selections of one block do. A name may be a repeated tag of the same repetition with a smaller bound, `struct Sighted : Repeated<Landmark, 8> {}`, which sizes the input for what is read rather than for the state's block. `reads()` holds each selection by value, so a model is built for each measurement whose selection differs, and one without a selection keeps its type and size. The selection meets the state when the model is resolved: an index outside the block's count and a coordinate read by two items are asserted then.
 
 **Why.** A sigma-point method spreads over what a model reads, so a model of one landmark that had to read every landmark spread over all of them, and `affine()` factors out only whole items. A model is a value that holds its function and noise, and one whose geometry changes is already built per measurement, so the selection belongs with them.
 
@@ -1009,7 +1009,7 @@ Read the index, then the decisions your change touches.
 
 **Evidence.** `tests/Models/selected_reads.cpp`: each update equals the update on a state written with one tag per repetition, which has the same coordinates.
 
-**Where.** `Models/Policies.h` (`ReadItem`, `Reads`), `Models/ResolvedReads.h` (`ReadBlocks`).
+**Where.** `Models/NamedArguments.h` (`ReadItem`, `Reads`), `Models/ResolvedReads.h` (`ReadBlocks`).
 
 ### selected-writes
 
@@ -1021,7 +1021,7 @@ Read the index, then the decisions your change touches.
 
 **Evidence.** `tests/Models/selected_writes.cpp`: each propagation equals the one on a state written with one tag per repetition, and writes that do not partition assert.
 
-**Where.** `Models/Policies.h` (`WritesItems`), `Models/ProcessModel.h` (`outputOf()`, `writesPartition()`, `ResolvedProcess`), `Models/Placement.h` (`placedWrites()`).
+**Where.** `Models/NamedArguments.h` (`WritesItems`), `Models/ProcessModel.h` (`outputOf()`, `writesPartition()`, `ResolvedProcess`), `Models/Placement.h` (`placedWrites()`).
 
 ### placed-selected-values
 
@@ -1033,7 +1033,7 @@ Read the index, then the decisions your change touches.
 
 **Evidence.** `tests/Distributions/product.cpp`, `tests/Models/linear_measurement.cpp`, `tests/Models/selected_writes.cpp`, and `tests/Models/consider.cpp`: each equals its form on the blocks or the hand-built matrices, and a coordinate considered twice asserts.
 
-**Where.** `Spaces/TagPath.h` (`OnPath`, `OnEach` with a selection), `Distributions/Product.h` (`PlacedFactor`), `Models/MeasurementModel.h` (`ColumnsOf`, `repeatedColumnsSpace()`), `Models/Policies.h` (`noiseFactor()`, `ConsiderItems`), `Models/ProcessModel.h` (`addContinuousPart()`), `Models/Condition.h` (`ConsideredRows`), `Models/Measurement.h` (`GivenBlock`, `PinnedMeasurement`).
+**Where.** `Spaces/TagPath.h` (`OnPath`, `OnEach` with a selection), `Distributions/Product.h` (`PlacedFactor`), `Models/MeasurementModel.h` (`ColumnsOf`, `repeatedColumnsSpace()`), `Models/NamedArguments.h` (`noiseFactor()`, `ConsiderItems`), `Models/ProcessModel.h` (`addContinuousPart()`), `Models/Condition.h` (`ConsideredRows`), `Models/Measurement.h` (`GivenBlock`, `PinnedMeasurement`).
 
 ### placed-repetitions
 
@@ -1069,7 +1069,7 @@ Read the index, then the decisions your change touches.
 
 *A model given without `reads()` and `writes()` reads and writes the whole state, and is neither placed nor composed.*
 
-**Rule.** A process model with neither `reads()` nor `writes()`, and a measurement model without `reads()`, read the whole state of the filter they are given to: the function's input space is the state's space and its input vector the whole state, and a process model's output space is the state's too. A process model gives both policies or neither. Its noise is over the whole state, `continuousNoise(Qc)` of a matrix or `additiveNoise()` of a covariance or a Gaussian; `processModel(affine(F), noise)` is the matrix model, whose map returns $F x$ with $F$ as its Jacobian, so that every method propagates it exactly, as `measurementModel(affine(H), noise)` updates exactly [linear-sensors]; its $F$ is of one step, so only `fixedStep()` takes it [fixed-step-models]. Such a model takes no inputs of the call and no `affine()`, and `on()`, `onEach()`, and `blockwise()` refuse it at compile time. A batched function of one writes its Jacobian whole, `jacobian(Y, j)` or `jacobian(Y)`.
+**Rule.** A process model with neither `reads()` nor `writes()`, and a measurement model without `reads()`, read the whole state of the filter they are given to: the function's input space is the state's space and its input vector the whole state, and a process model's output space is the state's too. A process model is given both or neither. Its noise is over the whole state, `continuousNoise(Qc)` of a matrix or `additiveNoise()` of a covariance or a Gaussian; `processModel(affine(F), noise)` is the matrix model, whose map returns $F x$ with $F$ as its Jacobian, so that every method propagates it exactly, as `measurementModel(affine(H), noise)` updates exactly [linear-sensors]; its $F$ is of one step, so only `fixedStep()` takes it [fixed-step-models]. Such a model takes no inputs of the call and no `affine()`, and `on()`, `onEach()`, and `blockwise()` refuse it at compile time. A batched function of one writes its Jacobian whole, `jacobian(Y, j)` or `jacobian(Y)`.
 
 **Why.** The Kalman filter as a textbook writes it, $F$, $H$, $Q$, and $R$ on `Linear<4>`, is the first filter most users write, and tags are worth their cost once a state has blocks. The whole state is the one block every state has, so nothing is inferred from a size. Placement and composition work through the paths of `reads()` and `writes()`, which such a model has none of, and two whole-state process models composed would each write every coordinate.
 
@@ -1079,13 +1079,13 @@ Read the index, then the decisions your change touches.
 
 **Where.** `Models/ResolvedReads.h` (`internal::ReadsWhole`), `Models/ProcessModel.h` (`internal::LinearStep`), `Models/MeasurementModel.h`, `Models/Batched.h`.
 
-### transform-policies
+### transform-arguments
 
-*`transform()` takes a measurement model's policies before its inputs, matches its inputs by tag, and takes no process model.*
+*`transform()` takes a measurement model's named arguments before its inputs, matches its inputs by tag, and takes no process model.*
 
-**Rule.** `transform(method, f, policies..., inputs...)` takes `f` in any of the three forms [model-policies] and a measurement model's named arguments, every one before every input: `reads()`, `writes()` or `outputSpace()`, `affine()`, `additiveNoise()`, one Gaussian, `batched()`, and `writesJacobians()`. Without `reads()`, `f` reads its one uncertain input whole. With it, each item is one tag and names an input, a tagged distribution, `sure<Tag>(v)`, or one of them marked by `withCross()`, matched by tag in any order; an input no item reads, an item no input gives, and two inputs with one tag are refused. `outputSpace()` takes an instance or a function of the input space, and `linearizedAbout(reference, input)` marks the one input linearized about a reference. `transform(method, model, inputs...)` takes a measurement model for the function and its policies, so that a model's predicted measurement is `transform()` of it at the blocks it reads.
+**Rule.** `transform(method, f, arguments..., inputs...)` takes `f` in any of the three forms [model-arguments] and a measurement model's named arguments, every one before every input: `reads()`, `writes()` or `outputSpace()`, `affine()`, `additiveNoise()`, one Gaussian, `batched()`, and `writesJacobians()`. Without `reads()`, `f` reads its one uncertain input whole. With it, each item is one tag and names an input, a tagged distribution, `sure<Tag>(v)`, or one of them marked by `withCross()`, matched by tag in any order; an input no item reads, an item no input gives, and two inputs with one tag are refused. `outputSpace()` takes an instance or a function of the input space, and `linearizedAbout(reference, input)` marks the one input linearized about a reference. `transform(method, model, inputs...)` takes a measurement model for the function and its named arguments, so that a model's predicted measurement is `transform()` of it at the blocks it reads.
 
-**Why.** A transform with positional arguments and its output space as an argument was a second convention beside the models'. With the models' policies, a measurement model is a transform with its inputs left unbound, and `affine()` and `additiveNoise()` work in both. Matched by tag, an input cannot be in the wrong position, and one that nothing reads is caught.
+**Why.** A transform with positional arguments and its output space as an argument was a second convention beside the models'. With the models' named arguments, a measurement model is a transform with its inputs left unbound, and `affine()` and `additiveNoise()` work in both. Matched by tag, an input cannot be in the wrong position, and one that nothing reads is caught.
 
 **Rejected.** Positional inputs beside `reads()`; the output-space argument and `transform<OutputSpace>()`; a process model, whose step scatters into a state, which is `propagate()`'s. `update(prior, propagated, z)` for the conditioning of a marked input, beside `update(prior, measurement)`: one name for results of different shapes, so it is `condition(prior, propagated, z)`, and `update` is left for measurements.
 
@@ -1099,11 +1099,11 @@ Read the index, then the decisions your change touches.
 
 **Rule.** `affine(names...)` names the inputs a model's function is affine in given the rest, $y = g(x_n) + H(x_n) \, x_a$. A sigma-point method spreads its points over $x_n$ alone; at each point $x_a$ given $x_n$ is Gaussian and goes through $f$ exactly, adding $H P_{a|n} H^T$, with $H$ from the returned Jacobian or automatic differentiation in the affine coordinates, one call per point. A coordinate is factored out where it is a linear block of the state or an uncertain input; a `sure` input is skipped, and a block that is not linear is treated as nonlinear. `shared(path<Name>)` is a block whose $H$ is the same at every point of a call, asked for once and, as a constant item's, read in closed form. `on<Name>(H)` and `offset(...)` give a constant part $H x + c$ the function leaves out, read as affine and added by `plus()`, which holds a process model to one step [fixed-step-models]; a composition's affine set is the names every part reading them declares. `Linearized`, `Iterated`, the square-root and information steps, the update given a block, and the Rao-Blackwellized propagation ignore the declaration.
 
-**Why.** The declaration sits with the function that knows it, and the method stays a choice made at the call [model-policies]: a bilinear model and noise scaled by the state get exact moments from every sigma-point method, and a model whose only nonlinear part is a heading spreads its points over the heading alone. Nothing is inferred, and a coordinate left out still gets sigma points, which costs evaluations but is never wrong.
+**Why.** The declaration sits with the function that knows it, and the method stays a choice made at the call [model-arguments]: a bilinear model and noise scaled by the state get exact moments from every sigma-point method, and a model whose only nonlinear part is a heading spreads its points over the heading alone. Nothing is inferred, and a coordinate left out still gets sigma points, which costs evaluations but is never wrong.
 
-**Rejected.** A method naming state paths with a Jacobian of its own, or `affineInput()` marking an input at the call: both put the model's structure into the method, which a composition's parts cannot share. An `affine<Paths...>(f)` wrapper around the function. Naming the nonlinear blocks instead, which would treat anything forgotten as affine. A Jacobian of the affine columns alone: a second Jacobian shape `Linearized` cannot use. Evaluating $f$ along the columns of $P_{a|n}$'s root: $(2n + 1)(a + 1)$ calls, more than the full transform's $2(n + a) + 1$. A debug-build check of affinity by second differences: calls and a tolerance beyond the method's work. An opt-out: a model declared affine in nothing gets the full transform. The name `affineIn()`, the policy's in 0.2.0: `affineIn(H)` of a matrix reads as affine in $H$, and `affineIn(on<Name>(H))` sets two prepositions side by side; `affine()` names the property of the function, as `methods::linearized()` names a method's treatment of it.
+**Rejected.** A method naming state paths with a Jacobian of its own, or `affineInput()` marking an input at the call: both put the model's structure into the method, which a composition's parts cannot share. An `affine<Paths...>(f)` wrapper around the function. Naming the nonlinear blocks instead, which would treat anything forgotten as affine. A Jacobian of the affine columns alone: a second Jacobian shape `Linearized` cannot use. Evaluating $f$ along the columns of $P_{a|n}$'s root: $(2n + 1)(a + 1)$ calls, more than the full transform's $2(n + a) + 1$. A debug-build check of affinity by second differences: calls and a tolerance beyond the method's work. An opt-out: a model declared affine in nothing gets the full transform. The name `affineIn()`, the named argument's in 0.2.0: `affineIn(H)` of a matrix reads as affine in $H$, and `affineIn(on<Name>(H))` sets two prepositions side by side; `affine()` names the property of the function, as `methods::linearized()` names a method's treatment of it.
 
-**Where.** `Models/Policies.h` (`affine()`, `offset()`), `Models/AffineConstants.h`, `Models/ResolvedReads.h` (the coordinates), `Models/Transform.h` (the factored transform), `Models/ProcessModel.h`, `Models/MeasurementReads.h`.
+**Where.** `Models/NamedArguments.h` (`affine()`, `offset()`), `Models/AffineConstants.h`, `Models/ResolvedReads.h` (the coordinates), `Models/Transform.h` (the factored transform), `Models/ProcessModel.h`, `Models/MeasurementReads.h`.
 
 ### covariance-update-forms
 
@@ -1251,11 +1251,11 @@ Read the index, then the decisions your change touches.
 
 *A measurement may be known only by its likelihood, which the filters that weight points take, and a measurement's own likelihood wins over its noise.*
 
-**Rule.** A measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))`, with `g(inSpace, x, z)` the log-likelihood of `z` at the state `x` [model-policies], and no function, noise, or method; `simulate()` needs it to carry `sample(g)`, a draw of the observation at `x`. A model with a function draws through its function and noise, refuses `sample(g)`, and may carry `logLikelihood(g)`. The filters that weight points take either kind, and a model's own `logLikelihood(g)` weights them whatever its noise says; the Kalman-family filters require a function and a method. A likelihood in a Rao-Blackwellized filter reads only the gridded or sampled block. A model with neither additive noise nor `logLikelihood(g)` has no likelihood at a point, and where its function's value or Jacobian is not finite the likelihood is NaN.
+**Rule.** A measurement known only by its likelihood is `measurementModel(reads(...), logLikelihood(g))`, with `g(inSpace, x, z)` the log-likelihood of `z` at the state `x` [model-arguments], and no function, noise, or method; `simulate()` needs it to carry `sample(g)`, a draw of the observation at `x`. A model with a function draws through its function and noise, refuses `sample(g)`, and may carry `logLikelihood(g)`. The filters that weight points take either kind, and a model's own `logLikelihood(g)` weights them whatever its noise says; the Kalman-family filters require a function and a method. A likelihood in a Rao-Blackwellized filter reads only the gridded or sampled block. A model with neither additive noise nor `logLikelihood(g)` has no likelihood at a point, and where its function's value or Jacobian is not finite the likelihood is NaN.
 
 **Why.** An error distribution that is neither a Gaussian nor a mixture, such as quantization convolved with Gaussian noise, enters a filter only through its likelihood, and a grid weights its cells exactly for any likelihood (Bucy and Senne 1971; Bergman 1999); a placeholder noise and method made users invent a Gaussian nothing used. A likelihood of the pinned block alone leaves the rest's conditional exact; one that reads the rest has no exact update. The likelihood wins in every filter, so one rule holds. A draw in the model keeps a simulation from drifting from the likelihood the filter weights by. Noise through the function gives a likelihood only where the model is affine in it, so a model needs additive noise or its own likelihood. A NaN says the model is undefined at the point; $-\infty$ would take a grid cell's weight for good.
 
-**Rejected.** A `LikelihoodModel` concept beside the measurement model's: one shape of model, whose policies say what it has, serves both. Falling back to the Kalman update in a Rao-Blackwellized filter when a measurement with noise and `logLikelihood(g)` reads the rest: the same measurement would be weighted two ways in two filters.
+**Rejected.** A `LikelihoodModel` concept beside the measurement model's: one shape of model, whose named arguments say what it has, serves both. Falling back to the Kalman update in a Rao-Blackwellized filter when a measurement with noise and `logLikelihood(g)` reads the rest: the same measurement would be weighted two ways in two filters.
 
 **Where.** `Models/MeasurementModel.h`, `Models/Likelihood.h`, `Filters/RbUpdate.h`.
 
@@ -1307,7 +1307,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A labeled `GaussianMixtureParams`, which would allow several components per mode. `update<Path>()`, naming the axis at each call: a forgotten axis was left to the chain. An error without a mode space, which splits one sensor model in two. The mode as an item of `reads()`, whose items are continuous blocks.
 
-**Where.** `Filters/ImmFilter.h`, `Models/SwitchingModel.h`, `Models/Policies.h`, `Distributions/Hybrid.h`.
+**Where.** `Filters/ImmFilter.h`, `Models/SwitchingModel.h`, `Models/NamedArguments.h`, `Distributions/Hybrid.h`.
 
 ### rb-point-mass
 

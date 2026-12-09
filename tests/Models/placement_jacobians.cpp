@@ -344,7 +344,7 @@ TEST(PlacementJacobians, OnEachPlacesAReturnedJacobianAndAnInputOutsideTheRepeat
     auto const field = blockwise(onEach<Drifts>(driftAboutOffset()), Emrys::Constant<DriftOffset>{});
     using Placed = std::remove_cvref_t<decltype(onEach<Drifts>(driftAboutOffset()))>;
     static_assert(std::is_same_v<
-                  typename Placed::template Policy<Emrys::internal::PolicyKind::affine>,
+                  typename Placed::template NamedArgumentType<Emrys::internal::NamedArgumentKind::affine>,
                   Emrys::Affine<Drifts, DriftOffset>>);
     auto const check = [&](auto const & method) {
         auto const propagated = Emrys::propagate(method, prior, field, timeStep);
@@ -459,7 +459,7 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsSumsTheLikelihoodsOfItsP
     double const rangeDeviation = 0.3;
     double const bearingDeviation = 0.1;
     auto const radar = blockwise(rangePartWithLikelihood(rangeDeviation), bearingPartWithLikelihood(bearingDeviation));
-    static_assert(!decltype(radar)::template has<Emrys::internal::PolicyKind::additiveNoise>);
+    static_assert(!decltype(radar)::template has<Emrys::internal::NamedArgumentKind::additiveNoise>);
     Eigen::Vector2d const z{5.1, 0.95};
     auto const weigher = observe(radar, z);
     Eigen::Matrix<double, 4, 3> states;

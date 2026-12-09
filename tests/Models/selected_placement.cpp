@@ -403,19 +403,20 @@ TEST(SelectedPlacement, ACompositionHoldsItsPartsSelections)
         sightingAs<Near, NearSight>(on<Near>(path<Landmarks>[0])),
         sightingAs<Far, FarSight>(on<Far>(path<Landmarks>[2]))
     );
-    using ReadsPolicy = decltype(composed)::Policy<Emrys::internal::PolicyKind::reads>;
-    static_assert(std::is_same_v<ReadsPolicy::InputSpace, Composite<Position, Heading, Near, Far>>);
-    static_assert(ReadsPolicy::Selected);
-    auto const & policy = composed.policy<Emrys::internal::PolicyKind::reads>();
-    EXPECT_EQ(policy.selection<2>(), 0);
-    EXPECT_EQ(policy.selection<3>(), 2);
+    using ReadsArgument = decltype(composed)::NamedArgumentType<Emrys::internal::NamedArgumentKind::reads>;
+    static_assert(std::is_same_v<ReadsArgument::InputSpace, Composite<Position, Heading, Near, Far>>);
+    static_assert(ReadsArgument::Selected);
+    auto const & reads = composed.namedArgument<Emrys::internal::NamedArgumentKind::reads>();
+    EXPECT_EQ(reads.selection<2>(), 0);
+    EXPECT_EQ(reads.selection<3>(), 2);
 
     // A composition of process models holds them too, and one whose parts select nothing holds nothing.
     auto const process = mapProcess(std::array{2, 0, 1}, std::array{2, 0, 1});
-    auto const & processReads = process.policy<Emrys::internal::PolicyKind::reads>();
+    auto const & processReads = process.namedArgument<Emrys::internal::NamedArgumentKind::reads>();
     EXPECT_EQ(processReads.selection<1>(), (Eigen::Matrix<Eigen::Index, 3, 1>{2, 0, 1}));
     static_assert(
-        std::is_empty_v<std::remove_cvref_t<decltype(taggedProcess().policy<Emrys::internal::PolicyKind::reads>())>>
+        std::is_empty_v<
+            std::remove_cvref_t<decltype(taggedProcess().namedArgument<Emrys::internal::NamedArgumentKind::reads>())>>
     );
 }
 
@@ -433,8 +434,8 @@ TEST(SelectedPlacement, PartsShareOneRepetitionUnderOneName)
 {
     auto const selected = blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1]));
     auto const byTag = blockwise(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>)));
-    using ReadsPolicy = decltype(selected)::Policy<Emrys::internal::PolicyKind::reads>;
-    static_assert(std::is_same_v<ReadsPolicy::InputSpace, Composite<Position, Landmark, Heading>>);
+    using ReadsArgument = decltype(selected)::NamedArgumentType<Emrys::internal::NamedArgumentKind::reads>;
+    static_assert(std::is_same_v<ReadsArgument::InputSpace, Composite<Position, Landmark, Heading>>);
     Eigen::Vector2d const observed{7.0, 1.7};
     expectSamePosterior(
         Emrys::update(mapPrior(), observe(methods::unscented(), selected, observed)),
@@ -504,7 +505,7 @@ TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
         additiveNoise(sightingNoise)
     );
     auto const placed = on<Survey>(selected);
-    EXPECT_EQ(placed.policy<Emrys::internal::PolicyKind::reads>().selection<2>(), 1);
+    EXPECT_EQ(placed.namedArgument<Emrys::internal::NamedArgumentKind::reads>().selection<2>(), 1);
     Eigen::Vector2d const observed{7.0, 1.7};
     expectSamePosterior(
         Emrys::update(sitePrior(), observe(methods::linearized(), placed, observed)),

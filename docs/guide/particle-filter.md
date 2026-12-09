@@ -22,7 +22,7 @@ auto fix(Eigen::Vector2d const & z)
 }
 ```
 
-Other documents cover what this one uses. `ParticleSet` itself (storage, weights, `moments()`, the kernel bandwidth, `resample()`'s bookkeeping) is in `Distributions/ParticleSet.h`. Process and measurement models, their `reads()`, `writes()`, and inputs, are the Models module page's [model-policies], time steps as a model sees them `Core/Time.h`'s [time-steps], fixed-step models `FixedStepModel`'s [fixed-step-models], and `logLikelihoods()` `Models/Likelihood.h`'s [likelihood-measurements]. The filter's spelling, `[[nodiscard]]`, and what "rejected" means across filters are on the Filters module page and in [update-outcomes]. The execution policies, allocators, time types, and printing are `Core/Execution.h`'s, `Allocation.h`'s, `Time.h`'s, and `Print.h`'s. The particle smoother, `ParticleHistory`, is [smoothing.md](smoothing.md) §8. The `Resample`, `Roughen`, and `WhenEss` function objects belong to `Distributions/Upkeep.h`. This document covers the statistics behind them and how the particle filter uses them.
+Other documents cover what this one uses. `ParticleSet` itself (storage, weights, `moments()`, the kernel bandwidth, `resample()`'s bookkeeping) is in `Distributions/ParticleSet.h`. Process and measurement models, their `reads()`, `writes()`, and inputs, are the Models module page's [model-arguments], time steps as a model sees them `Core/Time.h`'s [time-steps], fixed-step models `FixedStepModel`'s [fixed-step-models], and `logLikelihoods()` `Models/Likelihood.h`'s [likelihood-measurements]. The filter's spelling, `[[nodiscard]]`, and what "rejected" means across filters are on the Filters module page and in [update-outcomes]. The execution policies, allocators, time types, and printing are `Core/Execution.h`'s, `Allocation.h`'s, `Time.h`'s, and `Print.h`'s. The particle smoother, `ParticleHistory`, is [smoothing.md](smoothing.md) §8. The `Resample`, `Roughen`, and `WhenEss` function objects belong to `Distributions/Upkeep.h`. This document covers the statistics behind them and how the particle filter uses them.
 
 ## Decisions so far
 
@@ -156,7 +156,7 @@ A particle filter's usual reason to exist is noise a Kalman filter can't carry, 
 
 > **Q2.** Should the particle filter draw non-Gaussian noise? Options:
 > 1. Draw any input that `drawSamples` can draw (a Gaussian, a mixture, a kernel density, and Student-t if it gets a sampler) once per particle, rather than only `UncertainInput`s. The Kalman-family filters would still require a Gaussian. This needs a third kind of argument beside an uncertain and a sure input, and each kind of input would need its rows of the draws (§11) worked out, since a mixture draws a uniform as well as normals.
-> 2. Give a process model an optional policy that draws its own noise, used by sample-based filters in place of $Q$.
+> 2. Give a process model an optional named argument that draws its own noise, used by sample-based filters in place of $Q$.
 >
 > Option 1 covers process noise that enters as an input, which is most of it, and keeps models free of generators. Option 2 covers noise that depends on the state, but a model drawing its own noise inside the moves would break [execution-policies]'s rule that the draws come before a parallel loop.
 
@@ -485,7 +485,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 ## Questions
 
 1. A `drawParticles(density, count, rng)` for the initial set (§2).
-2. Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling policy (§3).
+2. Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling named argument (§3).
 3. ~~Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).~~ Decided [generator-arguments]: after the required arguments, before the optional ones.
 4. A gate for the particle filter, on the evidence (§4).
 5. Return the per-particle log-likelihoods from `update()` (§4).
