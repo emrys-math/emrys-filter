@@ -801,6 +801,17 @@ public:
         return m_recursion.update(m_state, measurement, about, policy);
     }
 
+    /** update(measurement, about, policy) with the reference given after the policy: it is a named
+     * argument, given anywhere after the measurement (decisions.md [argument-wrappers]).
+     */
+    template <Measurement M, typename Policy, typename Reference>
+        requires(!internal::isLinearizedAbout<Policy>)
+    [[nodiscard]] auto
+    update(M const & measurement, Policy const & policy, LinearizedAbout<Reference> const & about)
+    {
+        return m_recursion.update(m_state, measurement, about, policy);
+    }
+
     /** As update(measurement, policy), but into \a result, the update inside the
      * \c std::expected that update() returns, whose storage is reused: with the same result at
      * every step, an update under mixture noise, whose branches are a run-time count, allocates
@@ -809,7 +820,7 @@ public:
      * \returns nothing, or the error update(measurement, policy) would return
      */
     template <Measurement M, typename Policy, typename Result>
-        requires(!internal::isLinearizedAbout<Policy>)
+        requires(!internal::isLinearizedAbout<Policy> && !internal::isLinearizedAbout<std::remove_const_t<Result>>)
     [[nodiscard]] std::expected<void, GaussianError>
     update(M const & measurement, Policy const & policy, Result & result)
     {
@@ -824,6 +835,15 @@ public:
     template <Measurement M, typename Reference, typename Policy, typename Result>
     [[nodiscard]] std::expected<void, GaussianError>
     update(M const & measurement, LinearizedAbout<Reference> const & about, Policy const & policy, Result & result)
+    {
+        return m_recursion.update(m_state, measurement, about, policy, result);
+    }
+
+    /** update(measurement, about, policy, result) with the reference given after the policy. */
+    template <Measurement M, typename Policy, typename Reference, typename Result>
+        requires(!internal::isLinearizedAbout<Policy>)
+    [[nodiscard]] std::expected<void, GaussianError>
+    update(M const & measurement, Policy const & policy, LinearizedAbout<Reference> const & about, Result & result)
     {
         return m_recursion.update(m_state, measurement, about, policy, result);
     }

@@ -1610,7 +1610,7 @@ linearizeAbout(
     using Result = LinearizationAbout<InputSpace, OutputSpace, Scalar>;
     static_assert(
         crossCount<Args...> == 0,
-        "withCross() may mark only the input linearizedAbout() is for, which is the argument right after it"
+        "withCross() may mark only the input that linearizedAbout(reference, input) marks"
     );
     static_assert(checkReference<Method, About, InputSpace>());
     typename Point::VectorType const point = about.mean();
@@ -1677,7 +1677,7 @@ transformAbout(
     Args const &... args
 )
 {
-    static_assert(ArgTraits<X>::isUncertain, "linearizedAbout() is followed by the uncertain input it is for");
+    static_assert(ArgTraits<X>::isUncertain);  // linearizedAbout(reference, input) has checked it
     using Input = typename ArgTraits<X>::Input;
     using InputSpace = typename Input::SpaceType;
     using Scalar = typename Input::Scalar;
@@ -1731,13 +1731,28 @@ void
 withCross(Input const && input) = delete;
 
 /** \ingroup Transforms
+ * withCross() of an input that linearizedAbout(reference, input) marks: the same as
+ * linearizedAbout(reference, withCross(input)), since two marks on one input are taken in either order
+ * (decisions.md [argument-wrappers]).
+ */
+template <typename Reference, typename Input>
+[[nodiscard]] auto
+withCross(LinearizedInput<Reference, Input> const & marked)
+{
+    static_assert(!internal::isCrossMarked<Input>, "withCross() marks an input once");
+    using Plain = std::remove_cvref_t<Input>;
+    return LinearizedInput<Reference, CrossMarked<Plain>>{marked.about, CrossMarked<Plain>{marked.input}};
+}
+
+/** \ingroup Transforms
  * \returns the distribution \a distribution as the reference a step linearizes about, in place of
  * its input's own mean and spread (decisions.md [linearization-reference]): every method linearizes over it,
  * Linearized at its mean and a sigma-point method over its spread, and the result is carried to the
  * input's chart and applied to the input's own moments.
  *
- * A transform takes it right before the input it is for, a propagation before its inputs, and an
- * update after its measurement:
+ * A propagation and an update take it as a named argument, anywhere among their arguments, for the
+ * state; transform() takes linearizedAbout(reference, input), a mark on the input it is for
+ * (decisions.md [argument-wrappers]):
  *
  * \code
  * // A shadow filter linearized about the main filter's state, as a tracker's shadow does.
@@ -1781,6 +1796,47 @@ linearizedAbout(Eigen::MatrixBase<Derived> const & point)
     static_assert(Derived::ColsAtCompileTime == 1, "a point to linearize at is a column vector");
     return {typename Derived::PlainObject{point}};
 }
+
+/** \ingroup Transforms
+ * \returns \a input, an uncertain input of transform() or one marked by withCross(), marked to be
+ * linearized about \a reference, a point or a distribution as linearizedAbout(reference) takes it
+ * (decisions.md [linearization-reference], [argument-wrappers]). withCross() may mark the same input,
+ * inside this mark or around it, and no other:
+ *
+ * \code
+ * auto const y = transform(methods::linearized(), f, linearizedAbout(nominal, withCross(state)));
+ * \endcode
+ *
+ * The mark refers to \a input, and to \a reference if it is a distribution, so it is used as it is made.
+ */
+template <typename Reference, typename Input>
+[[nodiscard]] auto
+linearizedAbout(Reference const & reference, Input const & input)
+{
+    static_assert(
+        UncertainInput<Input> || internal::isCrossMarked<Input>,
+        "linearizedAbout(reference, input) marks an uncertain input of transform(), or one marked by withCross()"
+    );
+    using About = decltype(linearizedAbout(reference));
+    using Held = std::conditional_t<UncertainInput<Input>, Input const &, Input>;
+    return LinearizedInput<typename About::ReferenceType, Held>{linearizedAbout(reference), input};
+}
+
+/** \ingroup Transforms
+ * linearizedAbout(reference, input) of a temporary input is deleted: the mark refers to it, and it would
+ * be gone at the end of the full expression.
+ */
+template <typename R, UncertainInput In>
+void
+linearizedAbout(R const & reference, In const && input) = delete;
+
+/** \ingroup Transforms
+ * linearizedAbout(reference, input) of a temporary distribution as the reference is deleted, as
+ * linearizedAbout(distribution)'s is.
+ */
+template <UncertainInput D, typename In>
+void
+linearizedAbout(D const && reference, In const & input) = delete;
 
 namespace internal
 {
@@ -2031,9 +2087,8 @@ private:
 
     static_assert(
         ((!std::is_void_v<TransformInputTag<Inputs>>) && ...),
-        "an input of transform() is an uncertain input, one marked by withCross(), or sure<Tag>(value), after a "
-        "linearizedAbout() reference if there is one; its output space is a policy, outputSpace(space), before the "
-        "inputs"
+        "an input of transform() is an uncertain input, one marked by withCross() or linearizedAbout(reference, "
+        "input), or sure<Tag>(value); its output space is a policy, outputSpace(space), before the inputs"
     );
     static_assert(
         distinctTypes<TransformInputTag<Inputs>...>(),
@@ -2796,9 +2851,46 @@ inputsMatch()
     return G::ItemsGiven && G::InputsRead;
 }
 
+/** \returns \a model pushed through by \a method at \a x, linearized about \a about, and \a rest (see
+ * transformModel()), with its additive noise added
+ */
+template <typename Method, typename Model, typename Reference, typename X, typename... Rest>
+[[nodiscard]] auto
+transformModelAbout(
+    Method const & method,
+    Model const & model,
+    LinearizedAbout<Reference> const & about,
+    X const & x,
+    Rest const &... rest
+)
+{
+    using G = ModelTransform<Model, X, Rest...>;
+    if constexpr (inputsMatch<G>())
+    {
+        auto const g = G{model, x, rest...};
+        return g.withNoise(transformBy(method, g, g.out(), about, x, rest...));
+    }
+}
+
+/** The position of the input marked by linearizedAbout(reference, input) among \a Inputs, or their count
+ * if none is.
+ */
+template <typename... Inputs>
+inline constexpr std::size_t linearizedInputIndex = [] {
+    constexpr std::array<bool, sizeof...(Inputs) + 1> isMarked{isLinearizedInput<Inputs>..., true};
+    std::size_t i = 0;
+    while (!isMarked[i])
+    {
+        ++i;
+    }
+    return i;
+}();
+
 /** \returns \a model pushed through by \a method at \a inputs (see transform()): the positional
  * transform of the model's function over the inputs, with its affine coordinates factored out of a
- * sigma-point method, and its additive noise added
+ * sigma-point method, and its additive noise added. An input marked by linearizedAbout(reference,
+ * input) is passed to the positional transform right after its reference, which is the form it takes;
+ * the inputs are matched to reads() by tag, so their order is free.
  */
 template <typename Method, typename Model, typename... Inputs>
 [[nodiscard]] auto
@@ -2808,16 +2900,29 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
         Model::HasFunction,
         "a model known by its likelihood alone has no function for transform() to push its inputs through"
     );
-    if constexpr (leadsWithReference<Inputs...>)
+    static_assert(
+        !(isLinearizedAbout<Inputs> || ...),
+        "transform() takes linearizedAbout(reference, input), a mark on the input it is for, rather than a "
+        "reference before it"
+    );
+    static_assert(
+        (std::size_t{isLinearizedInput<Inputs>} + ... + 0) <= 1,
+        "transform() linearizes one input about a reference: give linearizedAbout(reference, input) once"
+    );
+    constexpr std::size_t K = linearizedInputIndex<Inputs...>;
+    if constexpr (K < sizeof...(Inputs))
     {
-        return [&]<typename About, typename... Rest>(About const & about, Rest const &... rest) {
-            using G = ModelTransform<Model, Rest...>;
-            if constexpr (inputsMatch<G>())
-            {
-                auto const g = G{model, rest...};
-                return g.withNoise(transformBy(method, g, g.out(), about, rest...));
-            }
-        }(inputs...);
+        auto const all = std::tuple<Inputs const &...>{inputs...};
+        auto const & marked = std::get<K>(all);
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return transformModelAbout(
+                method,
+                model,
+                marked.about,
+                marked.input,
+                std::get<(I < K ? I : I + 1)>(all)...
+            );
+        }(std::make_index_sequence<sizeof...(Inputs) - 1>{});
     }
     else if constexpr (!inputsMatch<ModelTransform<Model, Inputs...>>())
     {
@@ -2863,8 +2968,8 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
  * function of the input space; else the Composite of writes(); else the noise's space; else a Linear
  * sized by what \a f returns.
  *
- * With a linearizedAbout() reference first among the inputs, the input after it, the only one
- * withCross() may then mark, is linearized about the reference rather than over itself
+ * An input marked by linearizedAbout(reference, input), the only one withCross() may then mark, is
+ * linearized about the reference rather than over itself
  * (decisions.md [linearization-reference]): the affine model \f$ y \approx v \boxplus A \delta \f$ with
  * error covariance \f$ \Omega \f$ is taken at the reference's point, or over its distribution, in
  * the input's chart, and the result is its mean \f$ v \f$ and covariance

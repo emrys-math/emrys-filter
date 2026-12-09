@@ -1681,8 +1681,8 @@ linearizedAboutTwice()
 }
 #endif
 
-#if defined(PROPAGATE_REFERENCE_TWICE)  // static_assert: ProcessModel.h: a propagation's linearizedAbout() reference
-                                        // comes
+#if defined(PROPAGATE_REFERENCE_TWICE)  // static_assert: ProcessModel.h: give a propagation's linearizedAbout()
+                                        // reference once
 [[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::methods::linearized(),
     makeInitial(),
@@ -1697,28 +1697,68 @@ linearizedAboutTwice()
 [[maybe_unused]] auto const about = Emrys::linearizedAbout(Eigen::Matrix2d{Eigen::Matrix2d::Identity()});
 #endif
 
-#if defined(LINEARIZED_ABOUT_KNOWN)  // static_assert: Transform.h: linearizedAbout() is followed by the uncertain input
+#if defined(LINEARIZED_ABOUT_KNOWN)  // static_assert: Transform.h: linearizedAbout(reference, input) marks an uncertain
+                                     // input
 auto const reference = makePosition();
+auto const known = Emrys::sure<Position>(Eigen::Vector2d{Eigen::Vector2d::Zero()});
 [[maybe_unused]] auto const moved = Emrys::transform(
     Emrys::methods::linearized(),
     sum,
     Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
-    Emrys::linearizedAbout(reference),
-    Emrys::sure<Position>(Eigen::Vector2d{Eigen::Vector2d::Zero()}),
+    Emrys::linearizedAbout(reference, known),
     makeOffset()
 );
 #endif
 
-#if defined(LINEARIZED_ABOUT_OTHER_CROSS)  // static_assert: Transform.h: withCross() may mark only the input
-                                           // linearizedAbout()
+#if defined(INPUT_OF_TEMPORARY)  // deleted: Transform.h: linearizedAbout(R const & reference, In const && input)
 auto const reference = makePosition();
-auto const other = makeOffset();
+[[maybe_unused]] auto const about = Emrys::linearizedAbout(reference, makePosition());
+#endif
+
+#if defined(REFERENCE_OF_TEMPORARY)  // deleted: Transform.h: linearizedAbout(D const && reference, In const & input)
+auto const position = makePosition();
+[[maybe_unused]] auto const about = Emrys::linearizedAbout(makePosition(), position);
+#endif
+
+#if defined(LINEARIZED_INPUT_CROSS_TWICE)  // static_assert: Transform.h: withCross() marks an input once
+auto const reference = makePosition();
+[[maybe_unused]] auto const about = Emrys::withCross(Emrys::linearizedAbout(reference, Emrys::withCross(reference)));
+#endif
+
+#if defined(LINEARIZED_INPUT_TWICE)  // static_assert: Transform.h: transform() linearizes one input about a reference
+auto const reference = makePosition();
+auto const offset = makeOffset();
+[[maybe_unused]] auto const moved = Emrys::transform(
+    Emrys::methods::linearized(),
+    sum,
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
+    Emrys::linearizedAbout(reference, reference),
+    Emrys::linearizedAbout(offset, offset)
+);
+#endif
+
+#if defined(TRANSFORM_BARE_REFERENCE)  // static_assert: Transform.h: transform() takes linearizedAbout(reference,
+                                       // input)
+auto const reference = makePosition();
 [[maybe_unused]] auto const moved = Emrys::transform(
     Emrys::methods::linearized(),
     sum,
     Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
     Emrys::linearizedAbout(reference),
     reference,
+    makeOffset()
+);
+#endif
+
+#if defined(LINEARIZED_ABOUT_OTHER_CROSS)  // static_assert: Transform.h: withCross() may mark only the input that
+                                           // linearizedAbout(reference, input) marks
+auto const reference = makePosition();
+auto const other = makeOffset();
+[[maybe_unused]] auto const moved = Emrys::transform(
+    Emrys::methods::linearized(),
+    sum,
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
+    Emrys::linearizedAbout(reference, reference),
     withCross(other)
 );
 #endif

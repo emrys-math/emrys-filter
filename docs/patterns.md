@@ -107,7 +107,7 @@ A mark wraps a value whose role the call already knows, and adds one fact about 
 
 Inside `byMode<Axis>()` every alternative is labeled, so `when<Value>()` is the one mark that cannot be left off. `std::cref()` is the standard library's: without it the library copies the value, and with it the library holds a reference to a value that must outlive the model or the measurement.
 
-A mark is for a fact that a value usually carries alone. Facts that combine on one value are named arguments of the call that receives it, so a function is never wrapped twice: `measurementModel(h, batched(), writesJacobians(), ...)`, not `batched(writesJacobians(h))`. Two marks that may stack on one value, such as `on<Range>(std::cref(R))` or `withCross(linearizedAbout(nominal, state))`, are accepted in either order.
+A mark is for a fact that a value usually carries alone. Facts that combine on one value are named arguments of the call that receives it, so a function is never wrapped twice: `measurementModel(h, batched(), writesJacobians(), ...)`, not `batched(writesJacobians(h))`. The two marks that may stack on one input of `transform()` are accepted in either order: `withCross(linearizedAbout(nominal, state))` is `linearizedAbout(nominal, withCross(state))`.
 
 Only the call a mark is given to reads its result: `on<Range>(R)` is not a matrix, and means something only inside `additiveNoise()` and the other calls that place values.
 

@@ -4193,30 +4193,41 @@ resolveProcess(Call const & call, Space const & space)
     return ResolvedProcess<Call, Space>{call, space};
 }
 
-/** Whether any of \a Args but the first is a linearizedAbout() reference. */
+/** The position of the linearizedAbout() reference among \a Args, or their count if there is none. */
 template <typename... Args>
-inline constexpr bool referenceAfterFirst = []<std::size_t... I>(std::index_sequence<I...>) {
-    return ((I > 0 && isLinearizedAbout<std::tuple_element_t<I, std::tuple<Args...>>>) || ... || false);
-}(std::index_sequence_for<Args...>{});
+inline constexpr std::size_t referenceIndex = [] {
+    constexpr std::array<bool, sizeof...(Args) + 1> isReference{isLinearizedAbout<Args>..., true};
+    std::size_t i = 0;
+    while (!isReference[i])
+    {
+        ++i;
+    }
+    return i;
+}();
 
-/** \returns \a f called with the leading linearizedAbout() reference of \a args, if one leads, and
- * the rest, or with NoReference and all of \a args
+/** \returns \a f called with the linearizedAbout() reference among \a args, wherever it is, and the
+ * rest in their order, or with NoReference and all of \a args: the reference is a named argument
+ * (decisions.md [argument-wrappers], [linearization-reference])
  */
 template <typename F, typename... Args>
 [[nodiscard]] decltype(auto)
 withReference(F && f, Args const &... args)
 {
     static_assert(
-        !referenceAfterFirst<Args...>,
-        "a propagation's linearizedAbout() reference comes first among the arguments after the step, once"
+        (std::size_t{isLinearizedAbout<Args>} + ... + 0) <= 1,
+        "give a propagation's linearizedAbout() reference once"
     );
-    if constexpr (leadsWithReference<Args...>)
+    constexpr std::size_t K = referenceIndex<Args...>;
+    if constexpr (K == sizeof...(Args))
     {
-        return std::forward<F>(f)(args...);
+        return std::forward<F>(f)(NoReference{}, args...);
     }
     else
     {
-        return std::forward<F>(f)(NoReference{}, args...);
+        auto const all = std::tuple<Args const &...>{args...};
+        return [&]<std::size_t... I>(std::index_sequence<I...>) -> decltype(auto) {
+            return std::forward<F>(f)(std::get<K>(all), std::get<(I < K ? I : I + 1)>(all)...);
+        }(std::make_index_sequence<sizeof...(Args) - 1>{});
     }
 }
 

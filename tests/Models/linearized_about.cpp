@@ -60,27 +60,35 @@ expectSameGaussian(A const & a, B const & b, double tolerance)
 
 // About the input itself, by its mean for Linearized and by the whole distribution for every method, a
 // transform is the transform without a reference: its affine model at the input, applied to the input,
-// gives back the moments it came from. The tolerance is rounding through the regression's solve.
+// gives back the moments it came from. The tolerance is rounding through the regression's solve. The
+// two marks on the input, linearizedAbout() and withCross(), are taken in either order.
 TEST(LinearizedAbout, TransformAboutTheInputIsTheTransform)
 {
     GaussianParams<State> const prior = makePoorPrior();
-    auto const check = [&](auto const & method, auto const & about, double tolerance) {
+    auto const check = [&](auto const & method, auto const & reference, double tolerance) {
         auto const plain =
             Emrys::transform(method, rangeBearingOfState, Emrys::outputSpace(RangeBearingSpace{}), withCross(prior));
         auto const moved = Emrys::transform(
             method,
             rangeBearingOfState,
             Emrys::outputSpace(RangeBearingSpace{}),
-            about,
-            withCross(prior)
+            linearizedAbout(reference, withCross(prior))
         );
         expectSameGaussian(moved.output(), plain.output(), tolerance);
         EXPECT_LT((moved.crossCovariance() - plain.crossCovariance()).norm(), tolerance);
+        auto const outside = Emrys::transform(
+            method,
+            rangeBearingOfState,
+            Emrys::outputSpace(RangeBearingSpace{}),
+            withCross(linearizedAbout(reference, prior))
+        );
+        expectSameGaussian(outside.output(), moved.output(), 0.0);
+        EXPECT_EQ(outside.crossCovariance(), moved.crossCovariance());
     };
-    check(methods::linearized(), linearizedAbout(prior.mean()), 1e-12);
-    check(methods::linearized(), linearizedAbout(prior), 1e-12);
-    check(methods::cubature(), linearizedAbout(prior), 1e-10);
-    check(methods::unscented(), linearizedAbout(prior), 1e-10);
+    check(methods::linearized(), prior.mean(), 1e-12);
+    check(methods::linearized(), prior, 1e-12);
+    check(methods::cubature(), prior, 1e-10);
+    check(methods::unscented(), prior, 1e-10);
 }
 
 // About a point, Linearized is the affine model there applied to the input, by hand from the Jacobian
@@ -93,13 +101,11 @@ TEST(LinearizedAbout, TransformAboutAPointIsTheAffineModelThere)
     Eigen::Vector2d const mean = h + jacobian * (prior.mean() - nearTarget);
     Eigen::Matrix2d const cov = jacobian * prior.covarianceLower() * jacobian.transpose();
     Eigen::Matrix<double, 4, 2> const cross = prior.covarianceLower() * jacobian.transpose();
-    auto const about = linearizedAbout(nearTarget);
     auto const moved = Emrys::transform(
         methods::linearized(),
         rangeBearingOfState,
         Emrys::outputSpace(RangeBearingSpace{}),
-        about,
-        withCross(prior)
+        linearizedAbout(nearTarget, withCross(prior))
     );
     EXPECT_LT((moved.output().mean() - mean).norm(), 1e-12);
     EXPECT_LT((moved.output().covarianceLower() - cov).norm(), 1e-12);
@@ -108,8 +114,7 @@ TEST(LinearizedAbout, TransformAboutAPointIsTheAffineModelThere)
         methods::linearized(),
         rangeBearingOfState,
         Emrys::outputSpace(RangeBearingSpace{}),
-        about,
-        prior
+        linearizedAbout(nearTarget, prior)
     );
     expectSameGaussian(unmarked, moved.output(), 0.0);
 }
@@ -193,8 +198,7 @@ TEST(LinearizedAbout, TransformLoopIsTheIteratedUpdate)
             rangeBearingOfState,
             Emrys::outputSpace(RangeBearingSpace{}),
             Emrys::additiveNoise(noise),
-            linearizedAbout(current.mean()),
-            withCross(prior)
+            linearizedAbout(current.mean(), withCross(prior))
         );
         auto const updated = Emrys::condition(prior, predicted, rangeAndBearing);
         ASSERT_TRUE(updated);
@@ -325,6 +329,9 @@ TEST(LinearizedAbout, PropagateAboutAPointOnAUnitQuaternion)
     EXPECT_LT((atMean.covarianceLower() - plain.covarianceLower()).norm(), 1e-12);
     // The point moved the propagation: the step is not affine in the bias.
     EXPECT_GT((given.covarianceLower() - plain.covarianceLower()).norm(), 1e-9);
+    // The reference is a named argument, given after the input as well as before it.
+    auto const after = Emrys::propagate(methods::linearized(), prior, makeGyroModel<GyroTurn>(), dt, rate, about);
+    expectSameGaussian(after, given, 0.0);
 }
 
 // A shadow filter in each form, propagating and updating about a main filter's state as a tracker's
@@ -421,6 +428,14 @@ TEST(LinearizedAbout, KalmanFilterUpdateIsTheFreeUpdate)
     ASSERT_TRUE(reused.update(measurement, about, Emrys::reductions::collapse(), result));
     expectSameGaussian(reused.state(), filter.state(), 0.0);
     EXPECT_EQ(result.branches.front().logWeight, report->branches.front().logWeight);
+
+    // The reference is a named argument, given after the policy as well as before it.
+    auto after = KalmanFilter{makeModel(), prior};
+    ASSERT_TRUE(after.update(measurement, Emrys::reductions::collapse(), about));
+    expectSameGaussian(after.state(), filter.state(), 0.0);
+    auto reusedAfter = KalmanFilter{makeModel(), prior};
+    ASSERT_TRUE(reusedAfter.update(measurement, Emrys::reductions::collapse(), about, result));
+    expectSameGaussian(reusedAfter.state(), filter.state(), 0.0);
 }
 
 // A KalmanFilter's update about a reference under mixture noise, whose branches are as many as the noise's components,

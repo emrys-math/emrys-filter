@@ -1330,7 +1330,7 @@ checkArguments()
         "an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), a covariance "
         "update form such as updates::joseph(), a repair of the innovation covariance such as roots::ridge(), or the "
         "blocks to consider, consider(path<Bias>); after a propagation's step, an uncertain or a sure input, or a "
-        "linearizedAbout() reference first"
+        "linearizedAbout(reference)"
     );
     static_assert(
         (std::size_t{argumentKind<Args> == ArgumentKind::reference} + ... + 0) <= 1,

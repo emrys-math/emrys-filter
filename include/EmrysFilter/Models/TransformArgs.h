@@ -232,6 +232,22 @@ struct LinearizedAbout
     }
 };
 
+/** \ingroup Transforms
+ * \brief An input of transform() marked to be linearized about a reference, a point or a distribution,
+ * in place of its own mean and spread (decisions.md [linearization-reference], [argument-wrappers]).
+ * Made by linearizedAbout(reference, input), and valid until the end of the full expression, so it is
+ * passed to transform() as it is made, never kept.
+ *
+ * \tparam Reference  as LinearizedAbout's
+ * \tparam Input      a reference to the uncertain input, or a CrossMarked one, held as it is
+ */
+template <typename Reference, typename Input>
+struct LinearizedInput
+{
+    LinearizedAbout<Reference> about;  ///< the reference
+    Input input;                       ///< the input
+};
+
 namespace internal
 {
 
@@ -242,6 +258,26 @@ inline constexpr bool isLinearizedAbout = false;
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Reference>
 inline constexpr bool isLinearizedAbout<LinearizedAbout<Reference>>{true};
+
+/// \endcond
+
+/** Whether \a T is a LinearizedInput. */
+template <typename T>
+inline constexpr bool isLinearizedInput = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Reference, typename Input>
+inline constexpr bool isLinearizedInput<LinearizedInput<Reference, Input>>{true};
+
+/// \endcond
+
+/** Whether \a T is an input marked by withCross(). */
+template <typename T>
+inline constexpr bool isCrossMarked = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Input>
+inline constexpr bool isCrossMarked<CrossMarked<Input>>{true};
 
 /// \endcond
 
