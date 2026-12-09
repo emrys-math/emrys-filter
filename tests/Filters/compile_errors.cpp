@@ -326,6 +326,72 @@ particleStepMixtureNoise()
 }
 #endif
 
+// The Rao-Blackwellized particle filter's step proposes by the update of a particle's propagation, so
+// by a measurement with noise of one component; its auxiliary step looks ahead by that update, so it
+// takes no measurement known by its likelihood alone; and neither the auxiliary step nor the
+// Metropolis move takes hybrid particles [particle-steps].
+
+#if defined(RB_STEP_MIXTURE_NOISE)  // static_assert: RbParticleFilter.h: a Rao-Blackwellized particle filter's step()
+                                    // proposes by a measurement with noise of one component
+[[maybe_unused]] void
+rbStepMixtureNoise()
+{
+    auto filter = makeRbParticlePerPoint();
+    [[maybe_unused]] auto const stepped =
+        filter.step(1.0, makeFix(Emrys::methods::linearized(), makeMixtureNoise()), rng);
+}
+#endif
+
+#if defined(RB_AUXILIARY_LIKELIHOOD)  // static_assert: RbParticleFilter.h: an auxiliary step looks ahead by a Kalman
+                                      // update
+[[maybe_unused]] void
+rbAuxiliaryLikelihood()
+{
+    auto filter = makeRbParticle();
+    [[maybe_unused]] auto const stepped = filter.auxiliaryStep(1.0, makeLikelihood<Position>(), rng);
+}
+#endif
+
+// Hybrid particles under a switching model whose modes move alike.
+[[maybe_unused]] auto
+makeRbHybrid()
+{
+    using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
+    return Emrys::RbParticleFilter{
+        Emrys::ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
+        Emrys::byMode<Maneuver>(Emrys::when<Cruise>(makeModel()), Emrys::when<Turn>(makeModel())),
+        Emrys::particleGaussian<Position>(
+            State{},
+            Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()},
+            Emrys::HybridGaussianParams<Rest, Maneuver>{
+                Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.5, 0.5}),
+                Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+            }
+        )
+    };
+}
+
+#if defined(RB_AUXILIARY_HYBRID)  // static_assert: RbParticleFilter.h: an auxiliary step of hybrid particles is not
+                                  // supported
+[[maybe_unused]] void
+rbAuxiliaryHybrid()
+{
+    auto filter = makeRbHybrid();
+    [[maybe_unused]] auto const stepped =
+        filter.auxiliaryStep(1.0, makeFix(Emrys::methods::linearized(), makeNoise()), rng);
+}
+#endif
+
+#if defined(RB_METROPOLIS_HYBRID)  // static_assert: RbParticleFilter.h: a Metropolis move of hybrid particles is not
+                                   // supported
+[[maybe_unused]] void
+rbMetropolisHybrid()
+{
+    auto filter = makeRbHybrid();
+    [[maybe_unused]] auto const moves = filter.metropolisMove(makeFix(Emrys::methods::linearized(), makeNoise()), rng);
+}
+#endif
+
 #if defined(HIDDEN_MARKOV_OTHER_CHAIN)  // static_assert: HiddenMarkovFilter.h: the chain must be on the filter's
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::HiddenMarkovFilter<Maneuver, Emrys::MarkovChain<Sensor>>);
 #endif

@@ -7,6 +7,7 @@
  * RbPointMassFilter.h next; the design review is docs/guide/rao-blackwellized-filters.md.
  */
 
+#include <atomic>
 #include <expected>
 #include <optional>
 #include <random>
@@ -143,6 +144,38 @@ pinnedLogDensity(
     return Scalar(-0.5) * (cholesky.inverseQuadraticForm(offset.derived()) + cholesky.logDeterminant());
 }
 
+/** The error of a loop over points that may run in parallel: the first set, under a sequential
+ * loop, and one of those set under another.
+ */
+class FirstError
+{
+public:
+
+    /** Keeps \a error unless an error is kept already. */
+    void
+    set(NumericError error)
+    {
+        int none = -1;
+        m_code.compare_exchange_strong(none, static_cast<int>(error));
+    }
+
+    /** \returns nothing, or the error kept */
+    [[nodiscard]] std::expected<void, NumericError>
+    result() const
+    {
+        int const code = m_code.load();
+        if (code < 0)
+        {
+            return {};
+        }
+        return std::unexpected{static_cast<NumericError>(code)};
+    }
+
+private:
+
+    std::atomic<int> m_code{-1};  ///< the error's value, or -1 for none
+};
+
 }  // namespace internal
 
 /** \ingroup Filters
@@ -264,6 +297,11 @@ private:
  * The filter never resamples on its own; the caller applies upkeep to state() (see
  * \ref Upkeep), as with ParticleFilter.
  *
+ * step() propagates and updates in one call, drawing each particle's new value from the update by
+ * the measurement of its propagation rather than from the propagation alone, as ParticleFilter's
+ * step() draws from a proposal that uses the measurement; auxiliaryStep() is the auxiliary particle
+ * filter's step, and metropolisMove() resample-move's move (decisions.md [particle-steps]).
+ *
  * The Rao-Blackwellized particle filter of \ref Doucet2000 "Doucet et al. (2000)" and the
  * marginalized particle filter of \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)",
  * whose §IV gives the propagation that draws the nonlinear substate from the propagated joint and
@@ -272,7 +310,8 @@ private:
  * Its scratch (the draws, the posterior Gaussians, and the per-particle likelihoods) comes from
  * the state's allocator and is reused, so its steps allocate nothing once it has run one at a
  * steady number of particles (see \ref Allocation), except that an update of hybrid particles
- * allocates the IMM result it reuses from particle to particle.
+ * allocates the IMM result it reuses from particle to particle. The scratch of step(),
+ * auxiliaryStep(), and metropolisMove(), with the record of a step, is grown by the first of them.
  *
  * \code
  * using State = Composite<Position, Velocity>;
@@ -378,6 +417,13 @@ public:
         , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
         , m_normals(ScalarAllocator(m_state.get_allocator()))
         , m_moved(ScalarAllocator(m_state.get_allocator()))
+        , m_ratios(ScalarAllocator(m_state.get_allocator()))
+        , m_lookAheads(ScalarAllocator(m_state.get_allocator()))
+        , m_held(ScalarAllocator(m_state.get_allocator()))
+        , m_spare(ScalarAllocator(m_state.get_allocator()))
+        , m_record(ScalarAllocator(m_state.get_allocator()))
+        , m_candidates{m_state.m_conditionals, m_state.get_allocator()}
+        , m_candidateResult{m_state.get_allocator()}
     {
         assertModelPartitions(m_state);
         reserveScratch();
@@ -437,12 +483,19 @@ public:
     {
         assertModelPartitions(state);
         m_state = std::move(state);
+        m_recorded = false;
         if (m_normals.get_allocator() != ScalarAllocator(m_state.get_allocator()))
         {
             // The assignment carried the new state's allocator in, so the scratch follows it.
             m_posterior = decltype(m_posterior){m_state.m_conditionals, m_state.get_allocator()};
+            m_candidates = decltype(m_candidates){m_state.m_conditionals, m_state.get_allocator()};
+            m_candidateResult = UpdateType{m_state.get_allocator()};
             m_normals = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
             m_moved = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
+            for (auto * buffer : {&m_ratios, &m_lookAheads, &m_held, &m_spare, &m_record})
+            {
+                *buffer = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
+            }
             if constexpr (Switching)
             {
                 m_steps.resetScratch(m_state.get_allocator());
@@ -507,28 +560,7 @@ public:
         {
             assertParticlesRunUnder<P>();
             auto const chainOverStep = m_steps.model().transition(step);
-            return moveHybridParticles(
-                rng,
-                chainOverStep,
-                [&](auto const & model, auto const & method, auto const & propagateBy) {
-                    auto const call = internal::modelWith(std::cref(model), inputs...);
-                    auto const resolved = internal::resolveProcess(call, m_state.space());
-                    return std::apply(
-                        [&](auto const &... uncertain) {
-                            return propagateBy(
-                                method,
-                                resolved.template noise<Scalar_>(step),
-                                internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{
-                                    resolved,
-                                    step
-                                },
-                                internal::inputOf(uncertain)...
-                            );
-                        },
-                        resolved.inputs()
-                    );
-                }
-            );
+            return moveHybridParticles(rng, chainOverStep, modesOverInterval(step, inputs...));
         }
         else
         {
@@ -564,28 +596,7 @@ public:
         if constexpr (Switching)
         {
             assertParticlesRunUnder<P>();
-            auto const & chainOverStep = m_steps.model().transition();
-            return moveHybridParticles(
-                rng,
-                chainOverStep,
-                [&](auto const & model, auto const & method, auto const & propagateBy) {
-                    auto const call = internal::modelWith(std::cref(model.model()), inputs...);
-                    auto const resolved = internal::resolveProcess(call, m_state.space());
-                    return std::apply(
-                        [&](auto const &... uncertain) {
-                            return propagateBy(
-                                method,
-                                model.noise(),
-                                internal::ProcessStepValues<
-                                    std::remove_cvref_t<decltype(resolved)>,
-                                    std::remove_cvref_t<decltype(model.timeStep())>>{resolved, model.timeStep()},
-                                internal::inputOf(uncertain)...
-                            );
-                        },
-                        resolved.inputs()
-                    );
-                }
-            );
+            return moveHybridParticles(rng, m_steps.model().transition(), modesOverFixedStep(inputs...));
         }
         else
         {
@@ -709,6 +720,7 @@ public:
             "filter "
             "whose points each hold one, under a switching model"
         );
+        m_recorded = false;
         if constexpr (!internal::hasOwnLikelihood<M> && !Shared)
         {
             return update(std::forward<P>(executionPolicy), measurement, reductions::collapse(), result);
@@ -818,6 +830,7 @@ public:
             "filter "
             "whose points each hold one, under a switching model"
         );
+        m_recorded = false;
         // Weights the caller left undefined fail the update before any particle is conditioned.
         if (auto const total = m_state.logTotalWeight(executionPolicy); !total)
         {
@@ -872,6 +885,380 @@ public:
                 return std::unexpected{updated.error()};
             }
             return finish(std::forward<P>(executionPolicy), result);
+        }
+    }
+
+    /** Moves each particle and its %Gaussian forward by \a dt with the measurement in hand,
+     * drawing the particle's new value from a proposal that uses \a measurement, and updates by it,
+     * in one call (decisions.md [particle-steps]).
+     *
+     * For a measurement a Kalman update takes, observed with a method, each particle's propagation
+     * over the whole state, as propagate() makes it, is updated by the measurement's method, and
+     * the particle draws its new value from that update's marginal on the sampled block rather
+     * than from the propagation's. Its weight is multiplied by the propagation's marginal density
+     * over the update's at the draw, which corrects for the proposal; the rest of the state is
+     * conditioned on the draw under the propagation, as propagate() conditions it, and update()
+     * then runs. With SharedCovariance the proposal is still each particle's own, and the rest's
+     * conditioning is shared, as in propagate(). This is the optimal importance function of
+     * \ref DoucetGodsill2000 "Doucet, Godsill, and Andrieu (2000)" for a measurement affine in the
+     * state with additive %Gaussian noise, and an approximation of it otherwise. The measurement's
+     * noise must be one %Gaussian, and the propagation's marginal on the sampled block positive
+     * definite.
+     *
+     * Under a switching model each particle draws its mode as propagate() does, and its value from
+     * that mode's proposal; the weight's correction is the mixture over the modes of the
+     * propagations' marginal densities over the mixture of their proposals', so every mode's
+     * proposal is computed.
+     *
+     * A measurement known only by its likelihood of the sampled block (a model with
+     * logLikelihood(g)) takes no proposal: the step is propagate() followed by update(), with the
+     * same draws.
+     *
+     * The filter keeps a record of the step, which metropolisMove() reads; propagate(), update(),
+     * and setState() end it. \a inputs are passed as in propagate().
+     *
+     * \returns what update() returns, with the log-likelihood the sum of the proposal's
+     * correction's and the update's logarithms, or an error with the state unchanged: the
+     * WeightError of prior weights that define no distribution, NumericError::NotPositiveDefinite
+     * if at some particle the propagation's or the proposal's marginal on the sampled block is not
+     * positive definite, or the error of a particle's update of its propagation. An error of the
+     * update itself, after the particles moved, leaves them moved and weighted as the proposal
+     * leaves them, which represent the propagation.
+     */
+    template <internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G, typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    step(TimeStep<Scalar_> auto const & dt, M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        return step(execution::sequential, dt, measurement, rng, inputs...);
+    }
+
+    /** step(dt, measurement, rng, inputs...) under \a policy: every particle's draws are taken
+     * first, in order, and the particles then move as a for-each, so the result is Sequential's
+     * (see \ref Execution). Hybrid particles take Sequential alone.
+     */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    step(P && policy, TimeStep<Scalar_> auto const & dt, M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
+        return intoNewResult([&](UpdateType & result) {
+            return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+        });
+    }
+
+    /** One step of the fixed-step model with the measurement in hand, as
+     * step(dt, measurement, rng, inputs...) takes one, with the model's cached \f$ Q \f$.
+     */
+    template <internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G, typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    step(M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        return step(execution::sequential, measurement, rng, inputs...);
+    }
+
+    /** step(measurement, rng, inputs...) with a fixed-step model, under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    step(P && policy, M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return intoNewResult([&](UpdateType & result) {
+            return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+        });
+    }
+
+    /** One step of the auxiliary particle filter of \ref Pitt1999 "Pitt and Shephard (1999)":
+     * step(), with each particle's weight first multiplied by how well it is about to explain
+     * \a measurement, and the filter's upkeep run, before the particles move
+     * (decisions.md [particle-steps]).
+     *
+     * The first stage multiplies each weight by the particle's look-ahead likelihood, the
+     * likelihood \f$ \mathcal{N}(z; \hat z, S) \f$ of the observation under the update of its
+     * propagation over the whole state by the measurement's method. maintain() then runs the upkeep
+     * the filter holds, which is where the caller's resampling takes place. The particles are then
+     * propagated again and move as in step(), and each weight is divided by the look-ahead
+     * likelihood of the particle it moved from. The filter resamples nowhere else. Look-ahead
+     * likelihoods that are all zero leave the first stage out. The measurement must be one a
+     * Kalman update takes, observed with a method, and without a switching model.
+     *
+     * \returns as step() does, with the log-likelihood the sum of the two stages' logarithms; a
+     * failure in the second stage leaves the particles as the first stage and the upkeep left them
+     */
+    template <internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G, typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    auxiliaryStep(TimeStep<Scalar_> auto const & dt, M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        return auxiliaryStep(execution::sequential, dt, measurement, rng, inputs...);
+    }
+
+    /** auxiliaryStep(dt, measurement, rng, inputs...) under \a policy, as step() runs under one. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    auxiliaryStep(
+        P && policy,
+        TimeStep<Scalar_> auto const & dt,
+        M const & measurement,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
+        return intoNewResult([&](UpdateType & result) {
+            return stepWith<true>(policy, measurement, rng, overInterval(interval, inputs...), result);
+        });
+    }
+
+    /** One auxiliary step of the fixed-step model, as auxiliaryStep(dt, measurement, rng, inputs...)
+     * takes one, with the model's cached \f$ Q \f$.
+     */
+    template <internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G, typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    auxiliaryStep(M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        return auxiliaryStep(execution::sequential, measurement, rng, inputs...);
+    }
+
+    /** auxiliaryStep(measurement, rng, inputs...) with a fixed-step model, under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    auxiliaryStep(P && policy, M const & measurement, G & rng, Inputs const &... inputs)
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return intoNewResult([&](UpdateType & result) {
+            return stepWith<true>(policy, measurement, rng, overFixedStep(inputs...), result);
+        });
+    }
+
+    /** As step(dt, measurement, rng, inputs...), but into \a result, whose storage is reused, as
+     * update(measurement, result) reuses it: steps into a result kept across them allocate nothing
+     * once they have held as many particles.
+     *
+     * \returns nothing, or the error step(dt, measurement, rng, inputs...) would return
+     */
+    template <
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<void, NumericError>
+    step(
+        TimeStep<Scalar_> auto const & dt,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        return step(execution::sequential, dt, measurement, result, rng, inputs...);
+    }
+
+    /** step(dt, measurement, result, rng, inputs...) under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<void, NumericError>
+    step(
+        P && policy,
+        TimeStep<Scalar_> auto const & dt,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
+        return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+    }
+
+    /** As step(measurement, rng, inputs...) with a fixed-step model, but into \a result. */
+    template <
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<void, NumericError>
+    step(
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        return step(execution::sequential, measurement, result, rng, inputs...);
+    }
+
+    /** step(measurement, result, rng, inputs...) with a fixed-step model, under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<void, NumericError>
+    step(
+        P && policy,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+    }
+
+    /** As auxiliaryStep(dt, measurement, rng, inputs...), but into \a result, whose storage is
+     * reused, as step(dt, measurement, result, rng, inputs...) reuses it.
+     */
+    template <
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<void, NumericError>
+    auxiliaryStep(
+        TimeStep<Scalar_> auto const & dt,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        return auxiliaryStep(execution::sequential, dt, measurement, result, rng, inputs...);
+    }
+
+    /** auxiliaryStep(dt, measurement, result, rng, inputs...) under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] std::expected<void, NumericError>
+    auxiliaryStep(
+        P && policy,
+        TimeStep<Scalar_> auto const & dt,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
+        return stepWith<true>(policy, measurement, rng, overInterval(interval, inputs...), result);
+    }
+
+    /** As auxiliaryStep(measurement, rng, inputs...) with a fixed-step model, but into \a result. */
+    template <
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<void, NumericError>
+    auxiliaryStep(
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        return auxiliaryStep(execution::sequential, measurement, result, rng, inputs...);
+    }
+
+    /** auxiliaryStep(measurement, result, rng, inputs...) with a fixed-step model, under \a policy. */
+    template <
+        ExecutionPolicy P,
+        internal::WeighsPointsOrModes M,
+        typename ResultAllocator,
+        std::uniform_random_bit_generator G,
+        typename... Inputs>
+        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<void, NumericError>
+    auxiliaryStep(
+        P && policy,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return stepWith<true>(policy, measurement, rng, overFixedStep(inputs...), result);
+    }
+
+    /** Moves each particle by one Metropolis-Hastings step that leaves the posterior as it is, the
+     * move of the resample-move algorithm of \ref Gilks2001 "Gilks and Berzuini (2001)", as
+     * ParticleFilter::metropolisMove() does (decisions.md [particle-steps]).
+     *
+     * It follows the step() or auxiliaryStep() that brought the particles to the present time, and
+     * is given the same \a measurement; the filter's record of that step holds each particle's
+     * propagation over the whole state and its proposal. Between the two the particles may be
+     * resampled once, and not otherwise changed. Each particle proposes a new value from its
+     * proposal, conditions the rest of the state on it under its propagation, and updates the rest
+     * by \a measurement, as step() does; it takes the new value and %Gaussian with probability
+     * \f$ \min(1, w' / w) \f$, the ratio of the proposed value's weight factor to the present
+     * one's. The weights are unchanged. It may be called again for another sweep. Not under a
+     * switching model.
+     *
+     * \returns the number of particles that moved
+     */
+    template <internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G>
+    [[nodiscard]] Eigen::Index
+    metropolisMove(M const & measurement, G & rng)
+    {
+        return metropolisMove(execution::sequential, measurement, rng);
+    }
+
+    /** metropolisMove(measurement, rng) under \a policy: every particle's draws are taken first, in
+     * order, and the proposals are then made and updated as for-eaches, so the result is
+     * Sequential's to rounding (see \ref Execution).
+     */
+    template <ExecutionPolicy P, internal::WeighsPointsOrModes M, std::uniform_random_bit_generator G>
+    [[nodiscard]] Eigen::Index
+    metropolisMove(P && policy, M const & measurement, G & rng)
+    {
+        static_assert(!Switching, "a Metropolis move of hybrid particles is not supported");
+        if constexpr (!Switching)
+        {
+            return moveByMetropolis(policy, measurement, rng);
+        }
+        else
+        {
+            return 0;
         }
     }
 
@@ -991,14 +1378,27 @@ private:
      * particle's new value is drawn from the drawn mode's propagation, every mode's %Gaussian over the
      * rest is conditioned on it, and every mode's probability is multiplied by the density of the
      * draw under that mode's propagation. The new hybrids are built in the posterior store and swapped
-     * in once every particle has moved.
+     * in once every particle has moved, when \a Commit; otherwise they and the new values are left in
+     * scratch for commitProposals().
+     *
+     * When \a Guided, step()'s proposal: each reachable mode's propagation is updated by
+     * \a measurement, the value is drawn from the drawn mode's update's marginal on the sampled block
+     * rather than its propagation's, and the log of the mixture over the modes of the propagations'
+     * marginal densities at the draw over the mixture of the updates' is written to the ratio
+     * scratch, the mixtures weighted by the propagated mode probabilities.
      *
      * \returns nothing, or NotPositiveDefinite if a mode the chain reaches propagates the sampled block
-     * with a covariance that is not positive definite, with the state unchanged
+     * with a covariance that is not positive definite, or its update leaves one, or the error of a
+     * mode's update, with the state unchanged
      */
-    template <typename G, typename Chain, typename StepOf>
+    template <bool Guided = false, bool Commit = true, typename G, typename Chain, typename StepOf, typename M = int>
     [[nodiscard]] std::expected<void, NumericError>
-    moveHybridParticles(G & rng, Chain const & chain, StepOf const & stepOf)
+    moveHybridParticles(
+        G & rng,
+        Chain const & chain,
+        StepOf const & stepOf,
+        [[maybe_unused]] M const * measurement = nullptr
+    )
     {
         using PinnedSpace = typename StateType::PinnedSpace;
         using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
@@ -1010,6 +1410,7 @@ private:
         using Whole = GaussianParams<Space_, Scalar_>;
         constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
         constexpr Scalar_ none = -Eigen::NumTraits<Scalar_>::infinity();
+        m_recorded = false;
         auto const & split = m_state.m_split;
         BlockRows const rows = split.pinnedRows();
         Eigen::Index const count = m_state.size();
@@ -1032,6 +1433,12 @@ private:
         logMixing.resize(modes);
         auto logLikelihoods = typename ModesType::ArrayType{};
         logLikelihoods.resize(modes);
+        auto logProposals = typename ModesType::ArrayType{};
+        logProposals.resize(modes);
+        using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+        m_ratios.resize(std::size_t(count));
+        m_lookAheads.resize(std::size_t(count));
+        auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
         for (Eigen::Index i = 0; i < count; ++i)
         {
             auto const & prior = m_state.m_conditionals.conditional(i);
@@ -1051,6 +1458,7 @@ private:
                 rng
             );
             logLikelihoods.setConstant(none);
+            logProposals.setConstant(none);
             for (Eigen::Index pass = 0; pass < modes; ++pass)
             {
                 // The drawn mode first, since every mode is conditioned on its draw.
@@ -1094,12 +1502,59 @@ private:
                 auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
                 auto const pinnedMean = internal::middleRowsOf<PinnedValues>(propagated.mean(), rows.start, rows.size);
                 auto mean = RestVector{};
-                if (pass == 0)
+                if constexpr (Guided)
+                {
+                    // The drawn mode is reachable, so its update is made before the draw.
+                    if (reachable)
+                    {
+                        auto const updated = Emrys::update(propagated, *measurement);
+                        if (!updated)
+                        {
+                            return std::unexpected{updated.error()};
+                        }
+                        static_assert(
+                            std::remove_cvref_t<decltype(*updated)>::BranchCount == 1,
+                            "a Rao-Blackwellized particle filter's step() proposes by a measurement with noise of one "
+                            "component"
+                        );
+                        auto const & proposal = updated->branches.front().posterior;
+                        auto const proposalMean =
+                            internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size);
+                        if (pass == 0)
+                        {
+                            using PinnedMoments = Moments<PinnedSpace, Scalar_>;
+                            constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
+                            BlockRows const differenceRows = split.pinnedDifferenceRows();
+                            typename PinnedMoments::MatrixType const proposalCov =
+                                internal::blockOf<PinnedRows, PinnedRows>(
+                                    proposal.covarianceLower(),
+                                    differenceRows.start,
+                                    differenceRows.start,
+                                    differenceRows.size,
+                                    differenceRows.size
+                                );
+                            moved.col(i) = Emrys::plus(
+                                split.pinnedSpace(),
+                                proposalMean,
+                                internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval()
+                            );
+                        }
+                        auto const fromProposal = Emrys::minus(split.pinnedSpace(), moved.col(i), proposalMean).eval();
+                        auto const logProposal =
+                            internal::pinnedLogDensity(split, proposal.covarianceLower(), fromProposal);
+                        if (!logProposal)
+                        {
+                            return std::unexpected{logProposal.error()};
+                        }
+                        logProposals(j) = *logProposal;
+                    }
+                }
+                else if (pass == 0)
                 {
                     internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 }
                 auto const offset = Emrys::minus(split.pinnedSpace(), moved.col(i), pinnedMean).eval();
-                if (pass != 0)
+                if (Guided || pass != 0)
                 {
                     mean = Emrys::plus(
                         split.restSpace(),
@@ -1121,15 +1576,37 @@ private:
                     ComponentType{split.restSpace(), std::move(mean), std::move(conditioning.cov)}
                 );
             }
+            if constexpr (Guided)
+            {
+                // The mixtures' weights share the propagated modes' total, which cancels.
+                auto target = LogSumExp<Scalar_>{};
+                auto proposed = LogSumExp<Scalar_>{};
+                for (Eigen::Index m = 0; m < modes; ++m)
+                {
+                    if (propagatedModes.logWeight(m) > none)
+                    {
+                        target.add(propagatedModes.logWeight(m) + logLikelihoods(m));
+                        proposed.add(propagatedModes.logWeight(m) + logProposals(m));
+                    }
+                }
+                ratios(i) = target.value() - proposed.value();
+            }
+            else
+            {
+                ratios(i) = 0;
+            }
             // The drawn mode has a finite density, so the posterior modes define a distribution.
             [[maybe_unused]] auto const evidence = propagatedModes.update(logLikelihoods);
             EMRYS_FILTER_ASSERT(evidence && "the draw's mode has a density");
             posterior.setModes(std::move(propagatedModes));
         }
-        // The particles and their hybrids change here, so a density of the state is stale.
-        m_state.m_stamp.touchValues();
-        m_state.m_conditionals.swap(m_posterior);
-        m_state.m_particles.setStates(moved);
+        if constexpr (Commit)
+        {
+            // The particles and their hybrids change here, so a density of the state is stale.
+            m_state.m_stamp.touchValues();
+            m_state.m_conditionals.swap(m_posterior);
+            m_state.m_particles.setStates(moved);
+        }
         return {};
     }
 
@@ -1192,23 +1669,7 @@ private:
     {
         using PinnedSamples = SampleSet<typename StateType::PinnedSpace, Scalar_>;
         using PinnedNormals = SampleSet<DifferenceSpace<typename StateType::PinnedSpace>, Scalar_>;
-        using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
-        using WholeMoments = Moments<Space_, Scalar_>;
-        using RestMoments = Moments<typename StateType::RestSpace, Scalar_>;
-        // The transition's columns for the rest, and their product with a rest covariance.
-        using RestColumns = internal::MatrixOf<
-            Scalar_,
-            WholeMoments::DifferenceDimensionAtCompileTime,
-            RestMoments::DifferenceDimensionAtCompileTime,
-            WholeMoments::MaxDifferenceDimensionAtCompileTime,
-            RestMoments::MaxDifferenceDimensionAtCompileTime>;
-        using RestCross = internal::MatrixOf<
-            Scalar_,
-            RestMoments::DifferenceDimensionAtCompileTime,
-            WholeMoments::DifferenceDimensionAtCompileTime,
-            RestMoments::MaxDifferenceDimensionAtCompileTime,
-            WholeMoments::MaxDifferenceDimensionAtCompileTime>;
-        constexpr bool cached = internal::cachesTransition<Model_> && sizeof...(Inputs) == 0;
+        m_recorded = false;
         auto const & space = m_state.space();
         auto const & split = m_state.m_split;
         Eigen::Index const count = m_state.size();
@@ -1220,40 +1681,7 @@ private:
         // The particles and their Gaussians change below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
-        auto const restColumns = [&] {
-            if constexpr (cached)
-            {
-                return RestColumns{
-                    m_steps.model().transition()(Eigen::placeholders::all, split.restDifferenceIndices())
-                };
-            }
-            else
-            {
-                return internal::NoTransition{};
-            }
-        }();
-        auto const propagateGiven = [&](Eigen::Index i) -> GaussianParams<Space_, Scalar_> {
-            PinnedVector const pinned = m_state.particle(i);
-            auto const & conditional = conditionals.conditional(i);
-            if constexpr (cached)
-            {
-                typename WholeMoments::VectorType mean = propagate(split.assemble(conditional.mean(), pinned));
-                normalizeValues(space, mean);
-                // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
-                RestCross const cross = internal::multiply(
-                    internal::symmetricFromLower<typename RestMoments::MatrixType>(conditional.covarianceLower()),
-                    restColumns.transpose()
-                );
-                typename WholeMoments::MatrixType cov = internal::multiply(restColumns, cross);
-                internal::symmetrize(cov);
-                cov += noise;
-                return {space, std::move(mean), std::move(cov)};
-            }
-            else
-            {
-                return propagateWhole(m_steps.method(), noise, propagate, pinned, conditional, inputs...);
-            }
-        };
+        auto const propagateGiven = wholePropagation(noise, propagate, inputs...);
 
         m_moved.resize(std::size_t(pinnedSize * count));
         auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), pinnedSize, count};
@@ -1281,6 +1709,902 @@ private:
             });
         }
         m_state.m_particles.setStates(moved);
+    }
+
+    /** \returns a function of a particle's index that propagates the whole state given the
+     * particle, by \a propagate (the whole state's step) with \a inputs and the process noise
+     * \a noise: \f$ F_r P_i F_r^T + Q \f$ under a cached transition without inputs, and a transform
+     * by the filter's method otherwise. Valid while its arguments and the state are.
+     */
+    template <typename Derived, typename Propagate, typename... Inputs>
+    [[nodiscard]] auto
+    wholePropagation(
+        Eigen::MatrixBase<Derived> const & noise,
+        Propagate const & propagate,
+        Inputs const &... inputs
+    ) const
+    {
+        using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
+        using WholeMoments = Moments<Space_, Scalar_>;
+        using RestMoments = Moments<RestSpace, Scalar_>;
+        // The transition's columns for the rest, and their product with a rest covariance.
+        using RestColumns = internal::MatrixOf<
+            Scalar_,
+            WholeMoments::DifferenceDimensionAtCompileTime,
+            RestMoments::DifferenceDimensionAtCompileTime,
+            WholeMoments::MaxDifferenceDimensionAtCompileTime,
+            RestMoments::MaxDifferenceDimensionAtCompileTime>;
+        using RestCross = internal::MatrixOf<
+            Scalar_,
+            RestMoments::DifferenceDimensionAtCompileTime,
+            WholeMoments::DifferenceDimensionAtCompileTime,
+            RestMoments::MaxDifferenceDimensionAtCompileTime,
+            WholeMoments::MaxDifferenceDimensionAtCompileTime>;
+        constexpr bool cached = internal::cachesTransition<Model_> && sizeof...(Inputs) == 0;
+        auto restColumns = [&] {
+            if constexpr (cached)
+            {
+                return RestColumns{
+                    m_steps.model().transition()(Eigen::placeholders::all, m_state.m_split.restDifferenceIndices())
+                };
+            }
+            else
+            {
+                return internal::NoTransition{};
+            }
+        }();
+        return [this, &noise, &propagate, restColumns = std::move(restColumns), &... held = inputs](
+                   Eigen::Index i
+               ) -> GaussianParams<Space_, Scalar_> {
+            auto const & space = m_state.space();
+            auto const & split = m_state.m_split;
+            PinnedVector const pinned = m_state.particle(i);
+            auto const & conditional = m_state.m_conditionals.conditional(i);
+            if constexpr (cached)
+            {
+                typename WholeMoments::VectorType mean = propagate(split.assemble(conditional.mean(), pinned));
+                normalizeValues(space, mean);
+                // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
+                RestCross const cross = internal::multiply(
+                    internal::symmetricFromLower<typename RestMoments::MatrixType>(conditional.covarianceLower()),
+                    restColumns.transpose()
+                );
+                typename WholeMoments::MatrixType cov = internal::multiply(restColumns, cross);
+                internal::symmetrize(cov);
+                cov += noise;
+                return {space, std::move(mean), std::move(cov)};
+            }
+            else
+            {
+                static_cast<void>(restColumns);
+                return propagateWhole(m_steps.method(), noise, propagate, pinned, conditional, held...);
+            }
+        };
+    }
+
+    /** \returns a function of a particle's index that gives the whole state propagated given the
+     * particle, as wholePropagation() does; with SharedCovariance, with each particle's own mean and
+     * the covariance of the heaviest particle's propagation, which every particle shares, as
+     * propagate() shares it.
+     */
+    template <typename Derived, typename Propagate, typename... Inputs>
+    [[nodiscard]] auto
+    priorsGiven(Eigen::MatrixBase<Derived> const & noise, Propagate const & propagate, Inputs const &... inputs) const
+    {
+        auto each = wholePropagation(noise, propagate, inputs...);
+        if constexpr (Shared)
+        {
+            using WholeMoments = Moments<Space_, Scalar_>;
+            typename WholeMoments::MatrixType shared = each(m_state.mostProbable()).covarianceLower();
+            return [this, &propagate, shared = std::move(shared), &... held = inputs](
+                       Eigen::Index i
+                   ) -> GaussianParams<Space_, Scalar_> {
+                auto const & space = m_state.space();
+                typename WholeMoments::VectorType mean = propagate(
+                    m_state.m_split.assemble(m_state.m_conditionals.mean(i), m_state.particle(i)),
+                    held.mean()...
+                );
+                normalizeValues(space, mean);
+                return {space, std::move(mean), shared};
+            };
+        }
+        else
+        {
+            return each;
+        }
+    }
+
+    /** Whether a step proposes by \a M: a measurement a Kalman update takes, observed with a method,
+     * rather than one known by its likelihood alone.
+     */
+    template <typename M>
+    static constexpr bool ProposesBy = !internal::hasOwnLikelihood<M> && requires { requires M::HasMethod; };
+
+    /** \returns the \a stepOf of moveHybridParticles() for every mode's model over \a interval with
+     * \a inputs. Valid while its arguments are.
+     */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    modesOverInterval(Scalar_ interval, Inputs const &... inputs) const
+    {
+        return [this, interval, &... held = inputs](auto const & model, auto const & method, auto const & propagateBy) {
+            auto const call = internal::modelWith(std::cref(model), held...);
+            auto const resolved = internal::resolveProcess(call, m_state.space());
+            return std::apply(
+                [&](auto const &... uncertain) {
+                    return propagateBy(
+                        method,
+                        resolved.template noise<Scalar_>(interval),
+                        internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{
+                            resolved,
+                            interval
+                        },
+                        internal::inputOf(uncertain)...
+                    );
+                },
+                resolved.inputs()
+            );
+        };
+    }
+
+    /** As modesOverInterval(), for every mode's fixed-step model's step with its cached \f$ Q \f$. */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    modesOverFixedStep(Inputs const &... inputs) const
+    {
+        return [this, &... held = inputs](auto const & model, auto const & method, auto const & propagateBy) {
+            auto const call = internal::modelWith(std::cref(model.model()), held...);
+            auto const resolved = internal::resolveProcess(call, m_state.space());
+            return std::apply(
+                [&](auto const &... uncertain) {
+                    return propagateBy(
+                        method,
+                        model.noise(),
+                        internal::ProcessStepValues<
+                            std::remove_cvref_t<decltype(resolved)>,
+                            std::remove_cvref_t<decltype(model.timeStep())>>{resolved, model.timeStep()},
+                        internal::inputOf(uncertain)...
+                    );
+                },
+                resolved.inputs()
+            );
+        };
+    }
+
+    /** \returns \a over(body) for the process model over \a interval with \a inputs: \a body is
+     * called with the process noise, the whole state's step, and the uncertain inputs; under a
+     * switching model, with the chain over the interval and the \a stepOf of moveHybridParticles().
+     */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    overInterval(Scalar_ interval, Inputs const &... inputs) const
+    {
+        if constexpr (Switching)
+        {
+            return [this, interval, &... held = inputs](auto const & body) {
+                auto const chainOverStep = m_steps.model().transition(interval);
+                return body(chainOverStep, modesOverInterval(interval, held...));
+            };
+        }
+        else
+        {
+            return overIntervalOne(interval, inputs...);
+        }
+    }
+
+    /** overInterval() without a switching model. */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    overIntervalOne(Scalar_ interval, Inputs const &... inputs) const
+    {
+        return [this, interval, &... held = inputs](auto const & body) {
+            auto const call = internal::modelWith(std::cref(m_steps.model()), held...);
+            auto const resolved = internal::resolveProcess(call, m_state.space());
+            return std::apply(
+                [&](auto const &... uncertain) {
+                    return body(
+                        resolved.template noise<Scalar_>(interval),
+                        [&](auto const & x, auto const &... in) {
+                            return resolved.propagateValue(x, interval, in...);
+                        },
+                        internal::inputOf(uncertain)...
+                    );
+                },
+                resolved.inputs()
+            );
+        };
+    }
+
+    /** As overInterval(), for the fixed-step model's step with its cached \f$ Q \f$. */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    overFixedStep(Inputs const &... inputs) const
+    {
+        if constexpr (Switching)
+        {
+            return [this, &... held = inputs](auto const & body) {
+                return body(m_steps.model().transition(), modesOverFixedStep(held...));
+            };
+        }
+        else
+        {
+            return overFixedStepOne(inputs...);
+        }
+    }
+
+    /** overFixedStep() without a switching model. */
+    template <typename... Inputs>
+    [[nodiscard]] auto
+    overFixedStepOne(Inputs const &... inputs) const
+    {
+        return [this, &... held = inputs](auto const & body) {
+            auto const & model = m_steps.model();
+            auto const call = internal::modelWith(std::cref(model.model()), held...);
+            auto const resolved = internal::resolveProcess(call, m_state.space());
+            return std::apply(
+                [&](auto const &... uncertain) {
+                    return body(
+                        model.noise(),
+                        [&](auto const & x, auto const &... in) {
+                            return resolved.propagateValue(x, model.timeStep(), in...);
+                        },
+                        internal::inputOf(uncertain)...
+                    );
+                },
+                resolved.inputs()
+            );
+        };
+    }
+
+    /** The body of every step() and auxiliaryStep(), with the process given by \a over (see
+     * overInterval()): with \a Auxiliary the first stage, the look-ahead likelihoods and the held
+     * upkeep; then the proposal, into scratch; and only then, when the weights are finite, the
+     * particles moved and updated, and the record that metropolisMove() reads written.
+     */
+    template <bool Auxiliary, typename P, typename M, typename G, typename Over, typename ResultAllocator>
+    [[nodiscard]] std::expected<void, NumericError>
+    stepWith(
+        P & policy,
+        M const & measurement,
+        G & rng,
+        Over const & over,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result
+    )
+    {
+        constexpr bool Guided = ProposesBy<M>;
+        static_assert(
+            !Auxiliary || Guided,
+            "an auxiliary step looks ahead by a Kalman update of each particle's propagation: observe the measurement "
+            "with a method"
+        );
+        static_assert(
+            !Auxiliary || !Switching,
+            "an auxiliary step of hybrid particles is not supported: step() them, or propagate() and update()"
+        );
+        assertParticlesRunUnder<P>();
+        Scalar_ const infinity = Eigen::NumTraits<Scalar_>::infinity();
+        m_recorded = false;
+        if (auto const total = m_state.logTotalWeight(policy); !total)
+        {
+            return std::unexpected{total.error()};
+        }
+        Scalar_ logFirstStage = 0;
+        bool divide = false;
+        if constexpr (Auxiliary)
+        {
+            auto const looked = over([&](auto const & noise, auto const & propagate, auto const &... in) {
+                return lookAhead(policy, measurement, priorsGiven(noise, propagate, in...));
+            });
+            if (!looked)
+            {
+                return std::unexpected{looked.error()};
+            }
+            using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+            auto const lookAheads = Eigen::Map<Weights const>{m_lookAheads.data(), m_state.size()};
+            auto const [logSum, accepted] = m_state.reweight(policy, lookAheads);
+            if (accepted)
+            {
+                divide = true;
+                logFirstStage = logSum;
+                if constexpr (requires { this->maintain(); })
+                {
+                    [[maybe_unused]] auto const maintained = this->maintain();
+                }
+            }
+            else if (logSum > -infinity || logSum != logSum)
+            {
+                return std::unexpected{WeightError::NonFinite};
+            }
+        }
+        auto const proposed = [&] {
+            if constexpr (Switching)
+            {
+                return over([&](auto const & chain, auto const & stepOf) {
+                    return moveHybridParticles<Guided, false>(rng, chain, stepOf, &measurement);
+                });
+            }
+            else
+            {
+                return over([&](auto const & noise, auto const & propagate, auto const &... in) {
+                    return proposeParticles<Guided>(
+                        policy,
+                        rng,
+                        measurement,
+                        divide,
+                        priorsGiven(noise, propagate, in...)
+                    );
+                });
+            }
+        }();
+        if (!proposed)
+        {
+            return std::unexpected{proposed.error()};
+        }
+        return commitProposals<Guided>(policy, measurement, divide, logFirstStage, result);
+    }
+
+    /** \returns a new result filled by \a fill(result), or its error */
+    template <typename Fill>
+    [[nodiscard]] std::expected<UpdateType, NumericError>
+    intoNewResult(Fill const & fill)
+    {
+        auto result = UpdateType{get_allocator()};
+        if (auto const filled = fill(result); !filled)
+        {
+            return std::unexpected{filled.error()};
+        }
+        return result;
+    }
+
+    /** Writes each particle's look-ahead likelihood, \f$ \log \mathcal{N}(z; \hat z, S) \f$ of the
+     * update by \a measurement of its propagation \a priorOf(i), into the look-ahead scratch, the
+     * particles a for-each under \a policy. It checks that the propagation's and the update's
+     * marginals on the sampled block are positive definite, as the proposal that follows needs, so
+     * that a step that would fail there fails before its first stage changes the weights.
+     *
+     * \returns nothing, the error of a particle's update, or NotPositiveDefinite
+     */
+    template <typename P, typename M, typename PriorOf>
+    [[nodiscard]] std::expected<void, NumericError>
+    lookAhead(P & policy, M const & measurement, PriorOf const & priorOf)
+    {
+        using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+        using PinnedDifference = typename Moments<typename StateType::PinnedSpace, Scalar_>::DifferenceVectorType;
+        auto const & split = m_state.m_split;
+        Eigen::Index const count = m_state.size();
+        m_lookAheads.resize(std::size_t(count));
+        auto lookAheads = Eigen::Map<Weights>{m_lookAheads.data(), count};
+        auto const zero = PinnedDifference::Zero(split.pinnedDifferenceRows().size).eval();
+        auto error = internal::FirstError{};
+        internal::forEachIndex(policy, count, [&](Eigen::Index i) {
+            auto const prior = priorOf(i);
+            auto const updated = Emrys::update(prior, measurement);
+            if (!updated)
+            {
+                error.set(updated.error());
+                return;
+            }
+            if (!internal::pinnedLogDensity(split, prior.covarianceLower(), zero)
+                || !internal::pinnedLogDensity(split, updated->branches.front().posterior.covarianceLower(), zero))
+            {
+                error.set(NumericError::NotPositiveDefinite);
+                return;
+            }
+            lookAheads(i) = updated->logLikelihood();
+        });
+        return error.result();
+    }
+
+    /** \returns the length of a particle's record: its propagation's mean and covariance, its
+     * proposal's, and its weight's factor
+     */
+    [[nodiscard]] Eigen::Index
+    recordStride() const
+    {
+        Eigen::Index const values = valueDimension(m_state.space());
+        Eigen::Index const differences = differenceDimension(m_state.space());
+        return 2 * (values + differences * differences) + 1;
+    }
+
+    /** Writes \a gaussian, over the whole state, to \a column from row \a at: its mean, then its
+     * covariance, column-major.
+     */
+    template <typename Column>
+    void
+    writeRecord(Column && column, Eigen::Index at, GaussianParams<Space_, Scalar_> const & gaussian) const
+    {
+        using Matrix = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const values = valueDimension(m_state.space());
+        Eigen::Index const differences = differenceDimension(m_state.space());
+        column.segment(at, values) = gaussian.mean();
+        Eigen::Map<Matrix>{column.data() + at + values, differences, differences} = gaussian.covarianceLower();
+    }
+
+    /** \returns the %Gaussian over the whole state that writeRecord() wrote to \a column at \a at */
+    template <typename Column>
+    [[nodiscard]] GaussianParams<Space_, Scalar_>
+    readRecord(Column const & column, Eigen::Index at) const
+    {
+        using WholeMoments = Moments<Space_, Scalar_>;
+        using Matrix = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const values = valueDimension(m_state.space());
+        Eigen::Index const differences = differenceDimension(m_state.space());
+        typename WholeMoments::VectorType mean = column.segment(at, values);
+        typename WholeMoments::MatrixType cov =
+            Eigen::Map<Matrix const>{column.data() + at + values, differences, differences};
+        return {m_state.space(), std::move(mean), std::move(cov)};
+    }
+
+    /** Draws each particle's new value and conditions the rest on it into scratch, with \a priorOf(i)
+     * each particle's propagation over the whole state (see priorsGiven()), the particles a
+     * for-each under \a policy after every particle's standard normals are drawn, in order: the
+     * proposal of step() and of auxiliaryStep()'s second stage.
+     *
+     * When \a Guided, the propagation is updated by \a measurement, the value drawn from the
+     * update's marginal on the sampled block, and the log of the propagation's marginal density
+     * over the update's at the draw written to the ratio scratch, and the update's look-ahead
+     * likelihood to the look-ahead scratch; otherwise the value is drawn as propagate() draws it,
+     * and the ratio is zero. The rest's distribution given the draw, the drawn values, and the
+     * record are written to scratch; the state is not changed.
+     *
+     * \returns nothing, or NotPositiveDefinite if a marginal on the sampled block is not positive
+     * definite, or the error of a particle's update
+     */
+    template <bool Guided, typename P, typename G, typename M, typename PriorOf>
+    [[nodiscard]] std::expected<void, NumericError>
+    proposeParticles(
+        P & policy,
+        G & rng,
+        [[maybe_unused]] M const & measurement,
+        [[maybe_unused]] bool divide,
+        PriorOf const & priorOf
+    )
+    {
+        using PinnedSpace = typename StateType::PinnedSpace;
+        using PinnedMoments = Moments<PinnedSpace, Scalar_>;
+        using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
+        using PinnedNormals = SampleSet<DifferenceSpace<PinnedSpace>, Scalar_>;
+        using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
+        using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+        using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
+        constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
+        auto const & split = m_state.m_split;
+        BlockRows const rows = split.pinnedRows();
+        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        Eigen::Index const count = m_state.size();
+        Eigen::Index const values = valueDimension(m_state.space());
+        Eigen::Index const differences = differenceDimension(m_state.space());
+        Eigen::Index const stride = recordStride();
+        m_normals.resize(std::size_t(differenceRows.size * count));
+        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), differenceRows.size, count};
+        internal::fillStandardNormal(z, rng);
+        m_moved.resize(std::size_t(rows.size * count));
+        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), rows.size, count};
+        m_ratios.resize(std::size_t(count));
+        auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
+        m_lookAheads.resize(std::size_t(count));
+        auto lookAheads = Eigen::Map<Weights>{m_lookAheads.data(), count};
+        m_record.resize(std::size_t(stride * count));
+        auto record = Eigen::Map<Records>{m_record.data(), stride, count};
+        m_posterior.resizeLike(m_state.m_conditionals);
+        // With a shared covariance the rest is conditioned on every draw by one factorization.
+        auto const sharedConditioning = [&] {
+            if constexpr (Shared)
+            {
+                return internal::pinnedConditioning(split, priorOf(0).covarianceLower());
+            }
+            else
+            {
+                return 0;
+            }
+        }();
+        auto error = internal::FirstError{};
+        internal::forEachIndex(policy, count, [&](Eigen::Index i) {
+            auto const prior = priorOf(i);
+            auto const ownConditioning = [&] {
+                if constexpr (Shared)
+                {
+                    return 0;
+                }
+                else
+                {
+                    return internal::pinnedConditioning(split, prior.covarianceLower());
+                }
+            }();
+            auto const & conditioning = [&]() -> auto const & {
+                if constexpr (Shared)
+                {
+                    return sharedConditioning;
+                }
+                else
+                {
+                    return ownConditioning;
+                }
+            }();
+            auto restMean = RestVector{};
+            if constexpr (Guided)
+            {
+                auto const updated = Emrys::update(prior, measurement);
+                if (!updated)
+                {
+                    error.set(updated.error());
+                    return;
+                }
+                static_assert(
+                    std::remove_cvref_t<decltype(*updated)>::BranchCount == 1,
+                    "a Rao-Blackwellized particle filter's step() proposes by a measurement with noise of one "
+                    "component"
+                );
+                auto const & proposal = updated->branches.front().posterior;
+                lookAheads(i) = updated->logLikelihood();
+                using PinnedMatrix = typename PinnedMoments::MatrixType;
+                PinnedMatrix const proposalCov = internal::blockOf<PinnedRows, PinnedRows>(
+                    proposal.covarianceLower(),
+                    differenceRows.start,
+                    differenceRows.start,
+                    differenceRows.size,
+                    differenceRows.size
+                );
+                auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval();
+                moved.col(i) = Emrys::plus(
+                    split.pinnedSpace(),
+                    internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size),
+                    offset
+                );
+                auto const priorOffset = Emrys::minus(
+                                             split.pinnedSpace(),
+                                             moved.col(i),
+                                             internal::middleRowsOf<PinnedValues>(prior.mean(), rows.start, rows.size)
+                )
+                                             .eval();
+                auto const logPrior = internal::pinnedLogDensity(split, prior.covarianceLower(), priorOffset);
+                auto const logProposal = internal::pinnedLogDensity(split, proposal.covarianceLower(), offset);
+                if (!logPrior || !logProposal)
+                {
+                    error.set(NumericError::NotPositiveDefinite);
+                    return;
+                }
+                ratios(i) = *logPrior - *logProposal;
+                restMean = Emrys::plus(
+                    split.restSpace(),
+                    prior.mean()(split.restIndices()),
+                    internal::multiply(conditioning.gain, priorOffset)
+                );
+                writeRecord(record.col(i), values + differences * differences, proposal);
+            }
+            else
+            {
+                internal::drawPinned(split, conditioning, prior.mean(), z.col(i), moved.col(i), restMean);
+                ratios(i) = 0;
+                lookAheads(i) = 0;
+                writeRecord(record.col(i), values + differences * differences, prior);
+            }
+            writeRecord(record.col(i), 0, prior);
+            if constexpr (Shared)
+            {
+                m_posterior.means().col(i) = restMean;
+            }
+            else
+            {
+                m_posterior.conditional(i) = ConditionalType{split.restSpace(), std::move(restMean), conditioning.cov};
+            }
+        });
+        if constexpr (Shared)
+        {
+            m_posterior.sharedCovariance() = sharedConditioning.cov;
+        }
+        return error.result();
+    }
+
+    /** Puts the proposal that proposeParticles() wrote to scratch in place and updates by
+     * \a measurement: multiplies each weight by its ratio, less its look-ahead likelihood when
+     * \a divide, moves the particles and their Gaussians, runs update() into \a result, and adds
+     * \a logFirstStage and the ratios' log-evidence to its log-likelihood. When the update is
+     * accepted, it completes the record that metropolisMove() reads with each particle's weight
+     * factor.
+     *
+     * \returns nothing, WeightError::NonFinite with the state unchanged if the ratios' evidence is
+     * not finite, or the update's error, with the particles moved
+     */
+    template <bool Guided, typename P, typename M, typename ResultAllocator>
+    [[nodiscard]] std::expected<void, NumericError>
+    commitProposals(
+        P & policy,
+        M const & measurement,
+        bool divide,
+        Scalar_ logFirstStage,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result
+    )
+    {
+        using PinnedSamples = SampleSet<typename StateType::PinnedSpace, Scalar_>;
+        using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+        using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const count = m_state.size();
+        auto const ratios = Eigen::Map<Weights const>{m_ratios.data(), count};
+        Scalar_ logCorrection = 0;
+        if (Guided || divide)
+        {
+            auto factors = Eigen::Map<Weights>{m_lookAheads.data(), count};
+            if (divide)
+            {
+                factors = ratios - factors;
+            }
+            else
+            {
+                factors = ratios;
+            }
+            auto const [logSum, accepted] = m_state.reweight(policy, factors);
+            if (!accepted)
+            {
+                return std::unexpected{WeightError::NonFinite};
+            }
+            logCorrection = logSum;
+        }
+        // The particles and their Gaussians change here, so a density of the state is stale.
+        m_state.m_stamp.touchValues();
+        m_state.m_conditionals.swap(m_posterior);
+        m_state.m_particles.setStates(
+            Eigen::Map<PinnedSamples const>{m_moved.data(), m_state.pinnedRows().size, count}
+        );
+        if (auto const updated = update(policy, measurement, result); !updated)
+        {
+            return updated;
+        }
+        internal::UpdateAccess::logLikelihood(result) += logFirstStage + logCorrection;
+        if (result.accepted && !Switching)
+        {
+            Eigen::Index const stride = recordStride();
+            auto record = Eigen::Map<Records>{m_record.data(), stride, count};
+            record.row(stride - 1) = (ratios + result.logLikelihoods()).matrix().transpose();
+            m_recorded = true;
+            m_recordedResamplings = m_state.m_particles.resampleCount();
+        }
+        return {};
+    }
+
+    /** Reorders the record of the step by the ancestors of the one resampling since it, if there
+     * was one, so that each particle's record is its ancestor's.
+     */
+    void
+    followResampling()
+    {
+        using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const resamplings = m_state.m_particles.resampleCount() - m_recordedResamplings;
+        EMRYS_FILTER_ASSERT(
+            (resamplings == 0 || resamplings == 1)
+            && "resample at most once between a step and the Metropolis move after it"
+        );
+        Eigen::Index const stride = recordStride();
+        if (resamplings == 1)
+        {
+            auto const ancestors = m_state.m_particles.ancestors();
+            Eigen::Index const count = m_state.size();
+            Eigen::Index const recorded = Eigen::Index(m_record.size()) / stride;
+            m_spare.resize(std::size_t(stride * count));
+            auto const from = Eigen::Map<Records const>{m_record.data(), stride, recorded};
+            auto to = Eigen::Map<Records>{m_spare.data(), stride, count};
+            for (Eigen::Index j = 0; j < count; ++j)
+            {
+                Eigen::Index const ancestor = ancestors[std::size_t(j)];
+                EMRYS_FILTER_ASSERT(ancestor >= 0 && ancestor < recorded);
+                to.col(j) = from.col(ancestor);
+            }
+            m_record.resize(std::size_t(stride * count));
+            Eigen::Map<Records>{m_record.data(), stride, count} = to;
+            m_recordedResamplings = m_state.m_particles.resampleCount();
+        }
+        EMRYS_FILTER_ASSERT(
+            Eigen::Index(m_record.size()) == stride * m_state.size() && "the particles changed since the step"
+        );
+    }
+
+    /** The body of metropolisMove() without a switching model. Each particle's candidate is drawn
+     * from its recorded proposal and the rest conditioned on it under its recorded propagation; the
+     * candidates then take the particles' place while they are updated by \a measurement, as
+     * update() updates them, and each particle keeps its candidate or returns to its value and
+     * %Gaussian by its uniform draw.
+     */
+    template <typename P, typename M, typename G>
+    [[nodiscard]] Eigen::Index
+    moveByMetropolis(P & policy, M const & measurement, G & rng)
+    {
+        using PinnedSpace = typename StateType::PinnedSpace;
+        using PinnedMoments = Moments<PinnedSpace, Scalar_>;
+        using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
+        using PinnedNormals = SampleSet<DifferenceSpace<PinnedSpace>, Scalar_>;
+        using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
+        using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
+        using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
+        constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
+        EMRYS_FILTER_ASSERT(m_recorded && "a Metropolis move follows the step() or auxiliaryStep() of its measurement");
+        followResampling();
+        auto const & split = m_state.m_split;
+        BlockRows const rows = split.pinnedRows();
+        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        Eigen::Index const count = m_state.size();
+        Eigen::Index const values = valueDimension(m_state.space());
+        Eigen::Index const differences = differenceDimension(m_state.space());
+        Eigen::Index const stride = recordStride();
+        auto record = Eigen::Map<Records>{m_record.data(), stride, count};
+        // A particle's normals, then the uniform it accepts by.
+        m_normals.resize(std::size_t(differenceRows.size * count));
+        m_lookAheads.resize(std::size_t(count));
+        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), differenceRows.size, count};
+        auto uniforms = Eigen::Map<Weights>{m_lookAheads.data(), count};
+        auto normal = std::normal_distribution<Scalar_>{};
+        auto uniform = std::uniform_real_distribution<Scalar_>{};
+        for (Eigen::Index j = 0; j < count; ++j)
+        {
+            internal::fillStandardNormal(z.col(j), rng, normal);
+            uniforms(j) = uniform(rng);
+        }
+        // The particles' values, to return to, and their candidates.
+        m_held.resize(std::size_t(rows.size * count));
+        auto held = Eigen::Map<PinnedSamples>{m_held.data(), rows.size, count};
+        held = m_state.m_particles.states();
+        m_moved.resize(std::size_t(rows.size * count));
+        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), rows.size, count};
+        m_ratios.resize(std::size_t(count));
+        auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
+        m_posterior.resizeLike(m_state.m_conditionals);
+        auto const sharedConditioning = [&] {
+            if constexpr (Shared)
+            {
+                return internal::pinnedConditioning(split, readRecord(record.col(0), 0).covarianceLower());
+            }
+            else
+            {
+                return 0;
+            }
+        }();
+        internal::forEachIndex(policy, count, [&](Eigen::Index j) {
+            auto const prior = readRecord(record.col(j), 0);
+            auto const proposal = readRecord(record.col(j), values + differences * differences);
+            auto const ownConditioning = [&] {
+                if constexpr (Shared)
+                {
+                    return 0;
+                }
+                else
+                {
+                    return internal::pinnedConditioning(split, prior.covarianceLower());
+                }
+            }();
+            auto const & conditioning = [&]() -> auto const & {
+                if constexpr (Shared)
+                {
+                    return sharedConditioning;
+                }
+                else
+                {
+                    return ownConditioning;
+                }
+            }();
+            using PinnedMatrix = typename PinnedMoments::MatrixType;
+            PinnedMatrix const proposalCov = internal::blockOf<PinnedRows, PinnedRows>(
+                proposal.covarianceLower(),
+                differenceRows.start,
+                differenceRows.start,
+                differenceRows.size,
+                differenceRows.size
+            );
+            auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(j)).eval();
+            moved.col(j) = Emrys::plus(
+                split.pinnedSpace(),
+                internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size),
+                offset
+            );
+            auto const priorOffset = Emrys::minus(
+                                         split.pinnedSpace(),
+                                         moved.col(j),
+                                         internal::middleRowsOf<PinnedValues>(prior.mean(), rows.start, rows.size)
+            )
+                                         .eval();
+            auto const logPrior = internal::pinnedLogDensity(split, prior.covarianceLower(), priorOffset);
+            auto const logProposal = internal::pinnedLogDensity(split, proposal.covarianceLower(), offset);
+            // Not reached unless the step failed: it factored the same covariances.
+            ratios(j) = logPrior && logProposal ? *logPrior - *logProposal : -Eigen::NumTraits<Scalar_>::infinity();
+            RestVector restMean = Emrys::plus(
+                split.restSpace(),
+                prior.mean()(split.restIndices()),
+                internal::multiply(conditioning.gain, priorOffset)
+            );
+            if constexpr (Shared)
+            {
+                m_posterior.means().col(j) = restMean;
+            }
+            else
+            {
+                m_posterior.conditional(j) = ConditionalType{split.restSpace(), std::move(restMean), conditioning.cov};
+            }
+        });
+        if constexpr (Shared)
+        {
+            m_posterior.sharedCovariance() = sharedConditioning.cov;
+        }
+        // The candidates and their Gaussians take the particles' place; the particles' Gaussians
+        // wait in the posterior store.
+        m_state.m_stamp.touchValues();
+        m_state.m_conditionals.swap(m_posterior);
+        m_state.m_particles.setStates(moved);
+        auto & candidates = internal::PointLikelihoodsAccess::points(m_candidateResult);
+        bool updated = true;
+        if constexpr (internal::hasOwnLikelihood<M>)
+        {
+            internal::updateGivenLikelihood(policy, m_state.points(), m_state.m_conditionals, measurement, candidates);
+        }
+        else if constexpr (Shared)
+        {
+            updated = internal::updateGivenShared(
+                          policy,
+                          m_state.points(),
+                          m_state.m_conditionals,
+                          m_state.mostProbable(),
+                          measurement,
+                          candidates,
+                          m_candidates
+            )
+                          .has_value();
+        }
+        else
+        {
+            // A particle whose update fails keeps log-likelihood -inf, and is not moved.
+            [[maybe_unused]] auto const each = internal::updateGivenEach(
+                policy,
+                m_state.points(),
+                m_state.m_conditionals,
+                measurement,
+                reductions::collapse(),
+                candidates,
+                m_candidates
+            );
+        }
+        auto const & updatedStore = [&]() -> auto const & {
+            if constexpr (internal::hasOwnLikelihood<M>)
+            {
+                return m_state.m_conditionals;
+            }
+            else
+            {
+                return m_candidates;
+            }
+        }();
+        Eigen::Index moves = 0;
+        if (updated)
+        {
+            auto const logLikelihoods = candidates.logLikelihoods();
+            for (Eigen::Index j = 0; j < count; ++j)
+            {
+                Scalar_ const candidate = ratios(j) + logLikelihoods(j);
+                if (Eigen::numext::log(uniforms(j)) < candidate - record(stride - 1, j))
+                {
+                    record(stride - 1, j) = candidate;
+                    if constexpr (Shared)
+                    {
+                        m_posterior.means().col(j) = updatedStore.means().col(j);
+                    }
+                    else
+                    {
+                        m_posterior.conditional(j) = updatedStore.conditional(j);
+                    }
+                    ++moves;
+                }
+                else
+                {
+                    moved.col(j) = held.col(j);
+                }
+            }
+        }
+        else
+        {
+            moved = held;
+        }
+        m_state.m_conditionals.swap(m_posterior);
+        m_state.m_particles.setStates(moved);
+        m_recordedResamplings = m_state.m_particles.resampleCount();
+        return moves;
     }
 
     /** Reweights the particles by the likelihoods just computed into \a result, under \a policy,
@@ -1330,6 +2654,22 @@ private:
     typename StateType::ConditionalsType m_posterior;  ///< the updated or propagated distributions
     internal::Buffer<Scalar_, Allocator_> m_normals;   ///< standard normal draws, one column per particle
     internal::Buffer<Scalar_, Allocator_> m_moved;     ///< the particles' new values
+
+    // The scratch of step(), auxiliaryStep(), and metropolisMove(), grown by the first of them.
+
+    internal::Buffer<Scalar_, Allocator_> m_ratios;      ///< each proposal's log-ratio of marginal densities
+    internal::Buffer<Scalar_, Allocator_> m_lookAheads;  ///< look-ahead log-likelihoods, or a move's uniforms
+    internal::Buffer<Scalar_, Allocator_> m_held;        ///< the particles' values during a Metropolis move
+    internal::Buffer<Scalar_, Allocator_> m_spare;       ///< the record reordered by a resampling
+
+    /** The step's record, a column per particle (see recordStride()): its propagation's mean and
+     * covariance, its proposal's, and its weight's factor.
+     */
+    internal::Buffer<Scalar_, Allocator_> m_record;
+    typename StateType::ConditionalsType m_candidates;  ///< a Metropolis move's updated candidates
+    UpdateType m_candidateResult;                       ///< a Metropolis move's candidates' likelihoods
+    bool m_recorded = false;                            ///< whether the record is that of the last step
+    Eigen::Index m_recordedResamplings = 0;             ///< the state's resampling count at the record
 };
 
 /// \cond DEDUCTION_GUIDES

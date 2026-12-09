@@ -99,14 +99,6 @@ A process model's $\log p(x_{k+1} \mid x_k)$: the density that backward simulati
 
 Done when: the density passes its tests on all three compilers.
 
-## 17zi. Particle proposals and moves — in progress
-
-Proposals that use the measurement, and moves that rejuvenate a resampled set. Particle flow is deferred past the advertised launch. `ParticleFilter::step()`, `auxiliaryStep()`, and `metropolisMove()` are done [particle-steps], and so is KLD-resampling [kld-resampling].
-
-- [ ] The same steps in `RbParticleFilter`, as the user decided on 2026-12-09: `step()` updates each particle's propagated Gaussian over the whole state by the measurement's method, draws the sampled block from the posterior's marginal, multiplies the weight by the prior marginal over the proposal at the draw, then conditions and updates as `propagate()` and `update()` do; under a switching model the mode is drawn as now, the value from that mode's proposal, and the weight is the mixture over every mode's proposal; `auxiliaryStep()` looks ahead by $\mathcal{N}(z; \hat z, S)$ of each particle's propagated Gaussian and propagates again after the upkeep; `metropolisMove()` records each particle's propagated mean, covariance, and proposal, and on acceptance conditions the rest and updates it again.
-
-Done when: the Rao-Blackwellized steps pass their tests on all three compilers.
-
 ## 17d. Ensemble Kalman filter — not started
 
 Evensen (1994), with perturbed observations (Burgers, van Leeuwen, and Evensen 1998). `ParticleSet` holds the members and `propagate()` already moves them, and a batched measurement function [batched-functions] is the observation operator over the whole ensemble. It is supported for whoever chooses it over a sigma-point filter, at any state size the library serves, so a dynamic-size state of a few thousand coordinates must perform; the operational sizes of weather and ocean assimilation are not the aim.
@@ -492,6 +484,7 @@ Finished steps, kept so that the step numbers the headers, tests, and documents 
 | 17zv | `OrnsteinUhlenbeck<B, RevertingTo<M>>`, an Ornstein-Uhlenbeck block about a mean read from another block | [continuous-time-noise] |
 | 17zw | What 17zt left: constant items read in closed form and taken by a batched function, the blocks wanted passed on by the update given a block, a composition at a point, and `transform()`, and `onEach()` of a model that names `shared(path<Name>)` | [affine-coordinates], [returned-jacobians], [batched-functions] |
 | 17zr | `WhitenessMonitor`, the autocorrelation of a run's whitened innovations at lags 1 to $L$ and its chi-squared test | [innovation-statistics], [printing-and-simulation] |
+| 17zi | Steps that propose by the measurement, `step()`, `auxiliaryStep()`, and `metropolisMove()`, in `ParticleFilter` and `RbParticleFilter`, and KLD-resampling | [particle-steps], [kld-resampling] |
 | 17zu | Selections of a repeated block, `path<Landmarks>[k]`, `[Eigen::seqN(first, n)]`, or a list, in `reads()`, `writes()`, placements, compositions, the accessors, every distribution, and every filter | [repetition-selections], [selected-reads], [selected-writes], [composed-selections], [model-placement] |
 | 18 | Execution policies: every loop over a count takes a policy as its first argument, `execution::sequential` by default | [execution-policies] |
 | 18c | Batched functions, `batched(f)` and `batchSize(n)`, called once per batch at every call site: the particle filter, the point-mass filter, the Rao-Blackwellized reweighting, the sigma-point transforms, the update given a block, `on()`, `blockwise()`, and `onEach()` | [batched-functions] |

@@ -699,6 +699,56 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
     );
 }
 
+// The Rao-Blackwellized particle filter's steps by the measurement under a policy, with either
+// covariance form: every particle's draws are taken first, so the particles are Sequential's, and the
+// weights and log-likelihoods agree to the rounding of the evidence; the Metropolis move after a
+// sequential resampling moves the same particles to the same values.
+TEST(Parallel, RbParticleFilterStepsByTheMeasurementMatchSequential)
+{
+    auto const fix = makeFix(Eigen::Vector2d{1.0, 0.5});
+    auto const check = [&](auto const & initial) {
+        auto sequential = Emrys::RbParticleFilter{makeModel(), initial};
+        auto sequentialRng = std::mt19937_64{29};
+        auto const stepped = sequential.step(1.0, fix, sequentialRng);
+        ASSERT_TRUE(stepped.has_value());
+        Eigen::MatrixXd const steppedStates = sequential.state().particles().states();
+        Eigen::ArrayXd const steppedWeights = sequential.state().logWeights();
+        auto const auxiliary = sequential.auxiliaryStep(1.0, fix, sequentialRng);
+        ASSERT_TRUE(auxiliary.has_value());
+        Eigen::MatrixXd const auxiliaryStates = sequential.state().particles().states();
+        Eigen::ArrayXd const auxiliaryWeights = sequential.state().logWeights();
+        ASSERT_TRUE(sequential.state().resample(sequentialRng));
+        Index const moves = sequential.metropolisMove(fix, sequentialRng);
+        EXPECT_GT(moves, 0);
+        auto const checkUnder = [&](auto const & policy) {
+            auto filter = Emrys::RbParticleFilter{makeModel(), initial};
+            auto rng = std::mt19937_64{29};
+            auto const step = filter.step(policy, 1.0, fix, rng);
+            ASSERT_TRUE(step.has_value());
+            EXPECT_NEAR(step->logLikelihood(), stepped->logLikelihood(), 1e-12);
+            expectSame(filter.state().particles().states(), steppedStates);
+            expectNear(filter.state().logWeights(), steppedWeights, 1e-12);
+            auto const auxiliaryStep = filter.auxiliaryStep(policy, 1.0, fix, rng);
+            ASSERT_TRUE(auxiliaryStep.has_value());
+            EXPECT_NEAR(auxiliaryStep->logLikelihood(), auxiliary->logLikelihood(), 1e-12);
+            expectSame(filter.state().particles().states(), auxiliaryStates);
+            expectNear(filter.state().logWeights(), auxiliaryWeights, 1e-12);
+            ASSERT_TRUE(filter.state().resample(rng));
+            EXPECT_EQ(filter.metropolisMove(policy, fix, rng), moves);
+            expectSame(filter.state().particles().states(), sequential.state().particles().states());
+        };
+        checkUnder(std::execution::par);
+        checkUnder(std::execution::par_unseq);
+        checkUnder(EmrysTest::ThreadsPolicy{});
+        checkUnder(EmrysTest::ReversedPolicy{});
+    };
+    auto rng = std::mt19937_64{31};
+    check(Emrys::drawParticleGaussian<Position>(makeInitial(), manyParticles, rng));
+    check(
+        Emrys::drawParticleGaussian<Position, PerPointCovariance>(makeInitial(), Emrys::internal::chunkSize + 50, rng)
+    );
+}
+
 // The point-mass filter under a policy, with either covariance form: its propagation is a for-each
 // over the cells, so is Sequential's, and its update, by a Kalman update or a likelihood, agrees to
 // the rounding of the evidence. The
@@ -1145,11 +1195,8 @@ TEST(Parallel, ParticleFilterStepsByTheMeasurementMatchSequential)
     EXPECT_GT(moves, 0);
     auto const check = [&](auto const & policy) {
         auto resampling = std::mt19937_64{37};
-        auto filter = Emrys::ParticleFilter{
-            makeModel(),
-            makeParticles(manyParticles, 23),
-            Emrys::upkeep::resample(resampling)
-        };
+        auto filter =
+            Emrys::ParticleFilter{makeModel(), makeParticles(manyParticles, 23), Emrys::upkeep::resample(resampling)};
         auto rng = std::mt19937_64{29};
         auto const step = filter.step(policy, 0.5, fix, rng);
         ASSERT_TRUE(step.has_value());

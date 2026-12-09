@@ -111,6 +111,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/rb_propagation.cpp
     Filters/rb_axes.cpp
     Filters/rb_particle_filter.cpp
+    Filters/rb_particle_steps.cpp
     Filters/hidden_markov_filter.cpp
     Filters/mixture_filter.cpp
     Filters/time_steps.cpp

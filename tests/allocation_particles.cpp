@@ -794,6 +794,39 @@ TEST(Allocation, RbpFilterStepsWithinItsResource)
     expectRbpFilterStepsWithinItsResource<PerPointCovariance>(fixedStep);
 }
 
+template <typename Covariance>
+void
+expectRbpFilterStepsByTheMeasurementWithinItsResource()
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto rng = std::mt19937_64{3};
+    auto state = Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Covariance{}, allocator);
+    state.setCapacity(particleCount);
+    auto filter = RbParticleFilter{makeModel(), std::move(state)};
+    auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
+    expectStepsAllocateNothing(
+        [&](int k) {
+            auto const fix = makeFix<Position>(fixAt(k));
+            EXPECT_TRUE(filter.step(timeStep, fix, result, rng));
+            EXPECT_TRUE(filter.state().resample(rng));
+            static_cast<void>(filter.metropolisMove(fix, rng));
+            EXPECT_TRUE(filter.auxiliaryStep(timeStep, makeFix<Position>(fixAt(k + 1)), result, rng));
+        },
+        &resource
+    );
+    EXPECT_EQ(filter.state().size(), particleCount);
+}
+
+// An RbParticleFilter over a pmr ParticleGaussian, under both covariance forms, steps by the measurement
+// into one result, resamples, moves by Metropolis, and takes an auxiliary step without allocating after
+// warm-up: the steps' scratch and record are grown by the first.
+TEST(Allocation, RbpFilterStepsByTheMeasurementWithinItsResource)
+{
+    expectRbpFilterStepsByTheMeasurementWithinItsResource<SharedCovariance>();
+    expectRbpFilterStepsByTheMeasurementWithinItsResource<PerPointCovariance>();
+}
+
 // An RbParticleFilter whose Gaussian part is a bounded block, under both covariance forms, moves its
 // particles without allocating (issue #42): each particle's draw conditions the rest on the position
 // by a selection of the rest's rows, and plus() on that selection evaluated it into a temporary of
