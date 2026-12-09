@@ -136,6 +136,7 @@ static_assert(Resampler<decltype(resamplers::residual(resamplers::stratified()))
 // upkeep: each an UpkeepOperation of the states it acts on, called with the state alone; Resample and Roughen
 // hold their generator.
 static_assert(UpkeepOperation<upkeep::Resample<Generator>, Particles>);
+static_assert(UpkeepOperation<upkeep::KldResample<Generator, Eigen::Matrix<double, 1, 1>>, Particles>);
 static_assert(UpkeepOperation<upkeep::Roughen<Generator>, Particles>);
 static_assert(UpkeepOperation<upkeep::PruneBelow<>, Particles>);
 static_assert(UpkeepOperation<upkeep::PruneTail<>, Particles>);
@@ -147,6 +148,11 @@ static_assert(UpkeepOperation<upkeep::When<SizeAbove>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenEss<std::less<>, double>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenSize<std::greater<>>, Particles>);
 static_assert(UpkeepOperation<decltype(upkeep::resample(std::declval<Generator &>())), Particles>);
+static_assert(
+    UpkeepOperation<
+        decltype(upkeep::kldResample(std::declval<Generator &>(), Eigen::Matrix<double, 1, 1>{1.0}, 0.05, 0.01, 10)),
+        Particles>
+);
 static_assert(
     UpkeepOperation<decltype(upkeep::resample(std::declval<Generator &>(), resamplers::stratified())), Particles>
 );

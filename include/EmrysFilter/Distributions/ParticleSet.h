@@ -8,10 +8,14 @@
  * KernelDensity.h next.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <random>
 #include <span>
@@ -23,6 +27,7 @@
 #include <Eigen/Cholesky>
 
 #include <EmrysFilter/Core/Allocation.h>
+#include <EmrysFilter/Core/ChiSquared.h>
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
@@ -405,6 +410,7 @@ public:
         , m_weightScratch(StateAllocator(allocator))
         , m_resamplerScratch(StateAllocator(allocator))
         , m_ancestors(IndexAllocator(allocator))
+        , m_binTable(IndexAllocator(allocator))
     {
         m_rows = Emrys::valueDimension(m_space);
     }
@@ -533,6 +539,7 @@ public:
         , m_weightScratch{std::move(other.m_weightScratch)}
         , m_resamplerScratch{std::move(other.m_resamplerScratch)}
         , m_ancestors{std::move(other.m_ancestors)}
+        , m_binTable{std::move(other.m_binTable)}
         , m_resampleCount{other.m_resampleCount}
         , m_logTotalWeight{other.m_logTotalWeight}
     {
@@ -553,6 +560,7 @@ public:
         , m_weightScratch{std::move(other.m_weightScratch), StateAllocator(allocator)}
         , m_resamplerScratch{std::move(other.m_resamplerScratch), StateAllocator(allocator)}
         , m_ancestors{std::move(other.m_ancestors), IndexAllocator(allocator)}
+        , m_binTable{std::move(other.m_binTable), IndexAllocator(allocator)}
         , m_resampleCount{other.m_resampleCount}
         , m_logTotalWeight{other.m_logTotalWeight}
     {
@@ -1329,6 +1337,123 @@ public:
         return resample(std::forward<P>(policy), rng, size(), resampler);
     }
 
+    /** Replaces the particles with as many draws, in proportion to their weights, as KLD-sampling
+     * asks for, at most the set's capacity, then sets every weight to one over their number: the
+     * KLD-resampling of \ref Li2013 "Li, Sun, and Sattar (2013)", Algorithm 1, which runs the
+     * KLD-sampling of \ref Fox2003 "Fox (2003)" as the set resamples.
+     *
+     * The draws are taken one at a time, each an independent draw of an index from the weights, and
+     * each falls in the bin that \a binSizes, one size per value coordinate, cut the space into: bin
+     * \f$ \lfloor x_i / s_i \rfloor \f$ in coordinate \f$ i \f$, so that an infinite size leaves a
+     * coordinate out, as Li, Sun, and Sattar bin the position alone. With \f$ k \f$ bins occupied,
+     * the draws stop once there are at least
+     * \f[ n(k) = \frac{k - 1}{2 \epsilon} \left( 1 - \frac{2}{9 (k - 1)}
+     *     + \sqrt{\frac{2}{9 (k - 1)}} \, z_{1 - \delta} \right)^3, \f]
+     * their eq. (4), Fox's bound with the chi-squared quantile by the Wilson-Hilferty transformation:
+     * the number at which, with probability \f$ 1 - \delta \f$, the Kullback-Leibler divergence of
+     * the draws' histogram from the histogram of the weights is at most \a epsilon, with
+     * \f$ z_{1 - \delta} \f$ the standard normal's \f$ 1 - \delta \f$ quantile; or at the capacity,
+     * their \f$ N_{max} \f$. So the count follows the spread of the weighted particles over the bins:
+     * a set whose weight lies in few bins resamples to few particles. The draws also continue to
+     * \a minimum, which Algorithm 1 lacks: with every draw in one bin it stops at one particle.
+     *
+     * The draws are independent, as the bound needs, so no resampler is given, and they run in order.
+     * The set must have a capacity (setCapacity()), and \a minimum must be positive and at most
+     * it; \a epsilon must be positive and \a delta in \f$ (0, 1/2) \f$. The occupied bins are kept in
+     * scratch from the set's allocator, a table sized by the capacity, made by the first call and
+     * reused, so that repeated calls allocate nothing (see \ref Allocation).
+     *
+     * \returns nothing on success, or a WeightError, with the set unchanged, if the weights cannot be
+     *          normalized
+     */
+    template <std::uniform_random_bit_generator G, typename BinSizes>
+    [[nodiscard]] std::expected<void, WeightError>
+    kldResample(G & rng, Eigen::MatrixBase<BinSizes> const & binSizes, Scalar epsilon, Scalar delta, Index minimum)
+    {
+        EMRYS_FILTER_ASSERT(m_capacity && "KLD-sampling draws at most the set's capacity: give the set one");
+        EMRYS_FILTER_ASSERT(
+            binSizes.size() == m_rows && (binSizes.array() > Scalar(0)).all()
+            && "KLD-sampling takes a positive bin size for each value coordinate"
+        );
+        EMRYS_FILTER_ASSERT(
+            epsilon > Scalar(0) && delta > Scalar(0) && delta < Scalar(0.5)
+            && "KLD-sampling takes a positive epsilon and a delta between 0 and 1/2"
+        );
+        EMRYS_FILTER_ASSERT(
+            minimum > 0 && minimum <= *m_capacity && "KLD-sampling's minimum is positive and at most the capacity"
+        );
+        auto const total = logTotalWeight();
+        if (!total)
+        {
+            return std::unexpected{total.error()};
+        }
+        touchShape();
+        Index const count = size();
+        Index const maximum = *m_capacity;
+        // The cumulative weights, which each draw searches.
+        m_weightScratch.resize(std::size_t(count));
+        Scalar running = 0;
+        for (Index i = 0; i < count; ++i)
+        {
+            running += Eigen::numext::exp(m_logWeights[std::size_t(i)] - *total);
+            m_weightScratch[std::size_t(i)] = running;
+        }
+        Scalar const quantile = Eigen::numext::sqrt(chiSquaredQuantile<Scalar>(Scalar(1) - Scalar(2) * delta, 1));
+        // An open-addressing table of the occupied bins: a slot is a flag and a key per coordinate,
+        // and there are at least twice as many slots as draws.
+        Index slots = 1;
+        while (slots < 2 * maximum)
+        {
+            slots *= 2;
+        }
+        Index const stride = m_rows + 1;
+        m_binTable.resize(std::size_t(stride * slots));
+        for (Index s = 0; s < slots; ++s)
+        {
+            m_binTable[std::size_t(stride * s)] = 0;
+        }
+        m_ancestors.resize(std::size_t(maximum));
+        auto uniform = std::uniform_real_distribution<Scalar>{Scalar(0), running};
+        auto const cumulative = std::span<Scalar const>{m_weightScratch.data(), std::size_t(count)};
+        Index drawn = 0;
+        Index bins = 0;
+        Scalar target = 0;
+        while (drawn < maximum && (drawn < minimum || Scalar(drawn) < target))
+        {
+            Scalar const u = uniform(rng);
+            auto const found = std::upper_bound(cumulative.begin(), cumulative.end(), u) - cumulative.begin();
+            Index const ancestor = std::min(Index(found), count - 1);
+            m_ancestors[std::size_t(drawn)] = ancestor;
+            ++drawn;
+            if (occupyBin(states().col(ancestor), binSizes, slots))
+            {
+                ++bins;
+                if (bins > 1)
+                {
+                    Scalar const k = Scalar(bins - 1);
+                    Scalar const spread = Scalar(2) / (Scalar(9) * k);
+                    Scalar const cube = Scalar(1) - spread + Eigen::numext::sqrt(spread) * quantile;
+                    target = k / (Scalar(2) * epsilon) * cube * cube * cube;
+                }
+            }
+        }
+        m_ancestors.resize(std::size_t(drawn));
+        m_stateScratch.resize(std::size_t(m_rows * drawn));
+        internal::gather(
+            execution::sequential,
+            std::span<Index const>{m_ancestors.data(), std::size_t(drawn)},
+            states(),
+            SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, drawn}
+        );
+        m_states.swap(m_stateScratch);
+        m_logWeights.resize(std::size_t(drawn));
+        std::fill(m_logWeights.begin(), m_logWeights.end(), -Eigen::numext::log(Scalar(drawn)));
+        m_logTotalWeight = Scalar(0);
+        m_bandwidth.reset();
+        ++m_resampleCount;
+        return {};
+    }
+
     /** \returns the ancestor indices chosen by the last successful resample(): particle \a j became
      * a copy of the particle at <tt>ancestors()[j]</tt> before it
      */
@@ -1650,6 +1775,64 @@ private:
         statesMap() = states;
     }
 
+    /** Marks the bin of the state \a x, cut by \a binSizes, occupied in the table of kldResample(),
+     * of \a slots slots, a power of two.
+     *
+     * \returns whether the bin was empty
+     */
+    template <typename X, typename BinSizes>
+    bool
+    occupyBin(X const & x, Eigen::MatrixBase<BinSizes> const & binSizes, Index slots)
+    {
+        // Each key is clamped well inside Index, so a state far out, or NaN, has a bin at the edge.
+        Scalar const limit = Scalar(std::numeric_limits<Index>::max() / 4);
+        Index const stride = m_rows + 1;
+        std::uint64_t hash = 0;
+        for (Index i = 0; i < m_rows; ++i)
+        {
+            hash = (hash ^ std::uint64_t(binKey(x(i), binSizes(i), limit))) * 0x9E3779B97F4A7C15ULL;
+        }
+        hash ^= hash >> 29;
+        auto slot = Index(hash & std::uint64_t(slots - 1));
+        while (true)
+        {
+            Index * const entry = m_binTable.data() + stride * slot;
+            if (entry[0] == 0)
+            {
+                entry[0] = 1;
+                for (Index i = 0; i < m_rows; ++i)
+                {
+                    entry[i + 1] = binKey(x(i), binSizes(i), limit);
+                }
+                return true;
+            }
+            bool same = true;
+            for (Index i = 0; i < m_rows && same; ++i)
+            {
+                same = entry[i + 1] == binKey(x(i), binSizes(i), limit);
+            }
+            if (same)
+            {
+                return false;
+            }
+            slot = (slot + 1) & (slots - 1);
+        }
+    }
+
+    /** \returns the bin of the coordinate \a value cut by \a size, \f$ \lfloor v / s \rfloor \f$,
+     * clamped to \f$ [-\mathrm{limit}, \mathrm{limit}] \f$, with NaN at \f$ -\mathrm{limit} \f$
+     */
+    [[nodiscard]] static Index
+    binKey(Scalar value, Scalar size, Scalar limit)
+    {
+        Scalar const bin = std::floor(value / size);
+        if (!(bin > -limit))
+        {
+            return Index(-limit);
+        }
+        return bin < limit ? Index(bin) : Index(limit);
+    }
+
     /** Copies \a other's particles, weights, space, and bandwidth into this set's storage, and
      * clears the resample record.
      */
@@ -1682,6 +1865,7 @@ private:
         m_weightScratch = std::move(other.m_weightScratch);
         m_resamplerScratch = std::move(other.m_resamplerScratch);
         m_ancestors = std::move(other.m_ancestors);
+        m_binTable = std::move(other.m_binTable);
         m_resampleCount = other.m_resampleCount;
     }
 
@@ -1806,6 +1990,7 @@ private:
     internal::Buffer<Scalar, Allocator_> m_weightScratch;     ///< linear weights for the resampler
     internal::Buffer<Scalar, Allocator_> m_resamplerScratch;  ///< scratch for a resampler that takes it
     internal::Buffer<Index, Allocator_> m_ancestors;          ///< the last resample's ancestors
+    internal::Buffer<Index, Allocator_> m_binTable;           ///< kldResample()'s occupied bins, made by its first call
     Index m_resampleCount = 0;                                ///< successful resample() calls
     std::optional<Scalar> m_logTotalWeight;                   ///< the log total weight, where known without a pass
     internal::Stamp m_stamp;                                  ///< what views check [view-stamp]

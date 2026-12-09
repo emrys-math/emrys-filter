@@ -53,6 +53,7 @@ Read the index, then the decisions your change touches.
 | **Distributions** | |
 | [upkeep](#upkeep) | Upkeep is a set of function objects the caller applies to a filter's state |
 | [particle-steps](#particle-steps) | A particle filter's step that uses the measurement is `step(dt, measurement, rng, inputs...)`, the measurement's method chooses the proposal, and `metropolisMove()` reads a record of the step |
+| [kld-resampling](#kld-resampling) | An adaptive particle count is KLD-resampling, an upkeep action that draws one particle at a time and stops at Fox's bound for the bins its draws occupy |
 | [rao-blackwellized-core](#rao-blackwellized-core) | Rao-Blackwellized states share one core, and upkeep keeps a state's type |
 | [density-names](#density-names) | Continuous distributions evaluate `logDensity()` and `density()`; discrete ones a `probability()` |
 | [divergences](#divergences) | Divergences are free functions over factorized views, and only Wasserstein takes a ground metric |
@@ -580,6 +581,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** A proposal given to `propagate()`, which would then return an update's result. A `proposals` namespace of policies, which would name what the method already says. A resampler given to `auxiliaryStep()`, a second place to choose resampling. A random-walk move in the state, which needs the transition density. The names `move()`, which reads as `std::move()`, `rejuvenate()`, and `mcmcMove()`. A record the caller keeps, which could not follow an auxiliary step's resampling.
 
 **Where.** `Filters/ParticleFilter.h`, `tests/Filters/particle_proposals.cpp`; particle-filter.md Q11.
+
+### kld-resampling
+
+*An adaptive particle count is KLD-resampling, an upkeep action that draws one particle at a time and stops at Fox's bound for the bins its draws occupy, within the set's capacity.*
+
+**Rule.** `upkeep::kldResample(rng, binSizes, epsilon, delta, minimum)` runs `ParticleSet::kldResample()`, the KLD-resampling of Li, Sun, and Sattar (2013), Algorithm 1: each draw is an independent draw of an index from the weights, each falls in the bin $\lfloor x_i / s_i \rfloor$ of each value coordinate, and the draws stop once their number reaches Fox's bound $n(k)$ for the $k$ bins they occupy (their eq. (4), with $z_{1-\delta}$ from `chiSquaredQuantile()`), and `minimum`, or the set's capacity, their $N_{max}$. A set without a capacity is a programmer error. The draws run in order, under Sequential alone, and take no resampler. The occupied bins are kept in an open-addressing table in the set's scratch, sized by the capacity and made by the first call [allocation]. The minimum is the library's: Algorithm 1 stops at one particle when every draw falls in one bin.
+
+**Why.** Counting bins over the draws counts where the weight is, so a set whose weight a precise measurement concentrated resamples to few particles; counting the bins the particles occupy before drawing counts particles of negligible weight too, and no source gives that variant [published-algorithms-only]. The bound needs independent draws, so a systematic or stratified resampler, whose first draws all come from one end of the set, cannot stop early. The capacity bounds the draws as reserved memory bounds them [allocation].
+
+**Rejected.** A count computed from the set before resampling, then `resample(rng, size, resampler)`: not published, and it counts weightless particles. Fox's KLD-sampling during the propagation: the filter's propagation would draw and move particles until a bound, and the count would follow the predictive density rather than the posterior. A policy form: the stopping rule is sequential.
+
+**Where.** `Distributions/ParticleSet.h`, `Distributions/Upkeep.h`, `tests/Distributions/upkeep.cpp`, `tests/allocation_particles.cpp`.
 
 ### rao-blackwellized-core
 

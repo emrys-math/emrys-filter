@@ -101,14 +101,11 @@ Done when: the density passes its tests on all three compilers.
 
 ## 17zi. Particle proposals and moves — in progress
 
-Proposals that use the measurement, and moves that rejuvenate a resampled set. Particle flow is deferred past the advertised launch. `ParticleFilter::step()`, `auxiliaryStep()`, and `metropolisMove()` are done [particle-steps].
+Proposals that use the measurement, and moves that rejuvenate a resampled set. Particle flow is deferred past the advertised launch. `ParticleFilter::step()`, `auxiliaryStep()`, and `metropolisMove()` are done [particle-steps], and so is KLD-resampling [kld-resampling].
 
-- [ ] An adaptive particle count by KLD-sampling (Fox 2003), within the set's reserve [allocation].
-- [ ] The steps under a policy and their allocation: cases in `tests/parallel.cpp` and `tests/allocation_particles.cpp`, and scratch reserved at construction for a filter that steps.
-- [ ] The same steps in `RbParticleFilter`, and a `ParticleHistory` over an auxiliary step, which resamples between the history's records.
-- [ ] Tests: KLD-sampling's count follows the spread.
+- [ ] The same steps in `RbParticleFilter`, as the user decided on 2026-12-09: `step()` updates each particle's propagated Gaussian over the whole state by the measurement's method, draws the sampled block from the posterior's marginal, multiplies the weight by the prior marginal over the proposal at the draw, then conditions and updates as `propagate()` and `update()` do; under a switching model the mode is drawn as now, the value from that mode's proposal, and the weight is the mixture over every mode's proposal; `auxiliaryStep()` looks ahead by $\mathcal{N}(z; \hat z, S)$ of each particle's propagated Gaussian and propagates again after the upkeep; `metropolisMove()` records each particle's propagated mean, covariance, and proposal, and on acceptance conditions the rest and updates it again.
 
-Done when: KLD-sampling and the cases above pass on all three compilers.
+Done when: the Rao-Blackwellized steps pass their tests on all three compilers.
 
 ## 17d. Ensemble Kalman filter — not started
 

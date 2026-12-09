@@ -568,6 +568,55 @@ TEST(Smoothing, ParticleSmootherIsNearTheKalmanSmootherAtShortLags)
     EXPECT_LT(distinctStates(run.history.front().smoothed), std::size_t(2000));
 }
 
+// A history pushed before each auxiliary step [particle-steps] takes the resample that the step runs
+// through the filter's held upkeep as the one resample between two records: over the fully adapted
+// auxiliary step of runForward()'s fixes, resampled when the effective sample size falls below half,
+// the smoothed sets one to three steps back have the Kalman smoother's moments within the tolerances
+// of ParticleSmootherIsNearTheKalmanSmootherAtShortLags.
+TEST(Smoothing, ParticleSmootherOverAuxiliaryStepsIsNearTheKalmanSmoother)
+{
+    auto kalman = KalmanFilter{makeModel(), makeInitial()};
+    auto exact = GaussianHistory<State>{};
+    exact.smooth(runForward(kalman, exact));
+    auto rng = std::mt19937_64{7};
+    auto resampling = std::mt19937_64{8};
+    auto const initial = makeInitial();
+    auto filter = ParticleFilter{
+        makeModel(),
+        ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 20000, rng)},
+        upkeep::whenEss(std::less{}, 0.5, upkeep::resample(resampling))
+    };
+    auto history = ParticleHistory<State>{};
+    ASSERT_TRUE(filter.update(makeFix(fixAt(0))).has_value());
+    for (int k = 1; k <= stepCount; ++k)
+    {
+        history.push(filter.state());
+        ASSERT_TRUE(filter.auxiliaryStep(timeStep, makeFix(fixAt(k)), rng).has_value());
+    }
+    EXPECT_GT(filter.state().resampleCount(), 2);
+    history.smooth(filter.state());
+    ASSERT_EQ(history.size(), stepCount);
+
+    auto expected = exact.begin();
+    int k = 0;
+    for (auto const & step : history)
+    {
+        if (k >= stepCount - 3)
+        {
+            auto const moments = step.smoothed.moments();
+            ASSERT_TRUE(moments);
+            auto const & smoothed = expected->smoothed;
+            Vector4 const error = (moments->mean() - smoothed.mean()).array().abs()
+                                / smoothed.covarianceLower().diagonal().array().sqrt();
+            EXPECT_LT(error.maxCoeff(), 0.2) << "step " << k;
+            EXPECT_NEAR(moments->covarianceLower().trace() / smoothed.covarianceLower().trace(), 1.0, 0.1)
+                << "step " << k;
+        }
+        ++expected;
+        ++k;
+    }
+}
+
 namespace
 {
 

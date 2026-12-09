@@ -1118,6 +1118,58 @@ TEST(Parallel, ParticleFilterStepsMatchSequential)
     check(EmrysTest::ReversedPolicy{});
 }
 
+// A particle filter's steps that use the measurement [particle-steps] draw every particle's normals first,
+// in Sequential's order, and propose as a for-each, so a guided step, a guided auxiliary step whose held
+// upkeep resamples, and a Metropolis move after it give Sequential's particles bitwise, its weights and
+// log-likelihoods to the rounding of the evidence, and its number of moves, under par, par_unseq, and the
+// user's policies.
+TEST(Parallel, ParticleFilterStepsByTheMeasurementMatchSequential)
+{
+    auto const fix = makeFix(Eigen::Vector2d{0.5, 0.2});
+    auto sequentialResampling = std::mt19937_64{37};
+    auto sequential = Emrys::ParticleFilter{
+        makeModel(),
+        makeParticles(manyParticles, 23),
+        Emrys::upkeep::resample(sequentialResampling)
+    };
+    auto sequentialRng = std::mt19937_64{29};
+    auto const stepped = sequential.step(0.5, fix, sequentialRng);
+    ASSERT_TRUE(stepped.has_value());
+    Eigen::MatrixXd const steppedStates = sequential.state().states();
+    Eigen::ArrayXd const steppedWeights = sequential.state().logWeights();
+    auto const auxiliary = sequential.auxiliaryStep(0.5, fix, sequentialRng);
+    ASSERT_TRUE(auxiliary.has_value());
+    Eigen::MatrixXd const auxiliaryStates = sequential.state().states();
+    Eigen::ArrayXd const auxiliaryWeights = sequential.state().logWeights();
+    Index const moves = sequential.metropolisMove(fix, sequentialRng);
+    EXPECT_GT(moves, 0);
+    auto const check = [&](auto const & policy) {
+        auto resampling = std::mt19937_64{37};
+        auto filter = Emrys::ParticleFilter{
+            makeModel(),
+            makeParticles(manyParticles, 23),
+            Emrys::upkeep::resample(resampling)
+        };
+        auto rng = std::mt19937_64{29};
+        auto const step = filter.step(policy, 0.5, fix, rng);
+        ASSERT_TRUE(step.has_value());
+        EXPECT_NEAR(step->logLikelihood(), stepped->logLikelihood(), 1e-12);
+        expectSame(filter.state().states(), steppedStates);
+        expectNear(filter.state().logWeights(), steppedWeights, 1e-12);
+        auto const auxiliaryStep = filter.auxiliaryStep(policy, 0.5, fix, rng);
+        ASSERT_TRUE(auxiliaryStep.has_value());
+        EXPECT_NEAR(auxiliaryStep->logLikelihood(), auxiliary->logLikelihood(), 1e-12);
+        expectSame(filter.state().states(), auxiliaryStates);
+        expectNear(filter.state().logWeights(), auxiliaryWeights, 1e-12);
+        EXPECT_EQ(filter.metropolisMove(policy, fix, rng), moves);
+        expectSame(filter.state().states(), sequential.state().states());
+    };
+    check(std::execution::par);
+    check(std::execution::par_unseq);
+    check(EmrysTest::ThreadsPolicy{});
+    check(EmrysTest::ReversedPolicy{});
+}
+
 // A particle filter over a state with a block of landmarks of a run-time number, whose bound is 4, moves
 // its particles under par as under Sequential, from the same generator, and weighs them by a fix of the
 // position to the rounding of the evidence.

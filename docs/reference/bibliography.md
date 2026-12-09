@@ -88,6 +88,9 @@ J. Duník, M. Soták, M. Veselý, O. Straka, and W. Hawkinson. Design of Rao–B
 \anchor Fischer1993
 W. Fischer and K. Meier-Hellstern. The Markov-modulated Poisson process (MMPP) cookbook. *Performance Evaluation*, 18(2):149–171, 1993. [doi:10.1016/0166-5316(93)90035-s](https://doi.org/10.1016/0166-5316%2893%2990035-s). **Not read.** The likelihood is as given in S. Mews, J.-O. Koslik, and R. Langrock, How to build your latent Markov model, [arXiv:2406.19157](https://arxiv.org/abs/2406.19157), §3.1. No free copy found.
 
+\anchor Fox2003
+D. Fox. Adapting the sample size in particle filters through KLD-sampling. *The International Journal of Robotics Research*, 22(12):985–1003, 2003. [doi:10.1177/0278364903022012001](https://doi.org/10.1177/0278364903022012001). KLD-sampling: a particle filter draws particles until their number bounds, with probability \f$ 1 - \delta \f$, the Kullback-Leibler divergence of the draws' histogram over fixed bins from the true one by \f$ \epsilon \f$, a number that grows with the bins the draws occupy. **Not read.** \ref Li2013 "Li, Sun, and Sattar (2013)" gives the bound, eqs. (2)–(4). No free copy found.
+
 \anchor Fraser1969
 D. C. Fraser and J. E. Potter. The optimum linear smoother as a combination of two optimum linear filters. *IEEE Transactions on Automatic Control*, 14(4):387–390, 1969. [doi:10.1109/tac.1969.1099196](https://doi.org/10.1109/tac.1969.1099196). The two-filter smoother, whose backward filter is an information filter, GaussianHistory::smoothByTwoFilters(). **Not read.** Outlined in \ref Sarkka2013 "Särkkä (2013)", §8.3; the backward information step, backwardInfoStep(), is derived from its equation (8.18) for a linear step. No free copy found.
 
@@ -171,6 +174,9 @@ T. Lefebvre, H. Bruyninckx, and J. De Schutter. Comment on "A new method for the
 
 \anchor Lentz1976
 W. J. Lentz. Generating Bessel functions in Mie scattering calculations using continued fractions. *Applied Optics*, 15(3):668–671, 1976. [doi:10.1364/ao.15.000668](https://doi.org/10.1364/ao.15.000668). **Not read.** Described in [Lentz's algorithm](https://en.wikipedia.org/wiki/Lentz%27s_algorithm#Algorithm). No free copy found.
+
+\anchor Li2013
+T. Li, S. Sun, and T. P. Sattar. Adapting sample size in particle filters through KLD-resampling. *Electronics Letters*, 49(12):740–742, 2013. [doi:10.1049/el.2013.0233](https://doi.org/10.1049/el.2013.0233). KLD-sampling run as the particles are resampled rather than as they are propagated, with the bins counted over the resampled particles: Algorithm 1, with Fox's bound in eq. (4). Free: [arXiv:1306.3172](https://arxiv.org/abs/1306.3172).
 
 \anchor Lin1991
 J. Lin. Divergence measures based on the Shannon entropy. *IEEE Transactions on Information Theory*, 37(1):145–151, 1991. [doi:10.1109/18.61115](https://doi.org/10.1109/18.61115). **Not read.** Described in [Jensen-Shannon divergence](https://en.wikipedia.org/wiki/Jensen%E2%80%93Shannon_divergence#Definition). No free copy found.

@@ -383,7 +383,7 @@ concept UpkeepOperation = requires(T const & operation, State & state) {
 
 /** \ingroup Upkeep
  * \brief The upkeep operations, each made by its factory (decisions.md [policy-factories],
- * [upkeep]): the actions resample(), roughen(), pruneBelow(), pruneTail(), pruneToSize(), subdivide(),
+ * [upkeep]): the actions resample(), kldResample(), roughen(), pruneBelow(), pruneTail(), pruneToSize(), subdivide(),
  * floorModes(), and repairCovariance(), the
  * triggers when(), whenEss(), and whenSize(), sequence(), and none(). The types beside them name an
  * operation where a type is needed, as a class member or a filter's template argument.
@@ -399,10 +399,10 @@ namespace upkeep
  * The state is anything with <tt>resample(rng, newSize, resampler)</tt> and \c size(), or under a
  * policy other than execution::sequential <tt>resample(policy, rng, newSize, resampler)</tt>, such as
  * a ParticleSet or a ParticleGaussianParams; its weights become equal. A size lets upkeep change the
- * particle count. A caller computing the count from the state, as KLD sampling does, makes the action
- * at each step, since an action is a small value. The action holds a reference to the generator,
- * which must outlive it, and draws from it at each call; a generator made in the call to resample()
- * does not compile.
+ * particle count. A caller computing the count from the state makes the action at each step, since
+ * an action is a small value; KLD-sampling, whose count grows as it draws, is KldResample. The
+ * action holds a reference to the generator, which must outlive it, and draws from it at each
+ * call; a generator made in the call to resample() does not compile.
  *
  * \sa WhenEss, \ref Resamplers
  */
@@ -549,6 +549,119 @@ resample(P && policy, G & generator, Eigen::Index size, R resampler = {})
 {
     EMRYS_FILTER_ASSERT(size > 0 && "a resample needs a positive size");
     return Resample<G, R, std::remove_cvref_t<P>>{generator, std::move(resampler), size, std::forward<P>(policy)};
+}
+
+/** \ingroup Upkeep
+ * \brief Action that resamples a set by KLD-sampling, to as many particles as the spread of its
+ * weights over bins asks for, within the set's capacity (see ParticleSet::kldResample()).
+ *
+ * The state is anything with <tt>kldResample(rng, binSizes, epsilon, delta, minimum)</tt>, such as a
+ * ParticleSet with a capacity. The draws are independent and taken in order, so the action takes no
+ * resampler and no execution policy. It holds a reference to the generator, which must outlive it,
+ * and the bin sizes and the bound's parameters in the bin sizes' scalar.
+ *
+ * \tparam G         the generator the draws come from
+ * \tparam BinSizes  a vector of the bin sizes, one per value coordinate
+ */
+template <std::uniform_random_bit_generator G, typename BinSizes>
+class KldResample
+{
+public:
+
+    using Scalar = typename BinSizes::Scalar;  ///< the scalar of the bin sizes and the bound's parameters
+
+    /** Draws from \a generator, into bins of \a binSizes, until the bound of \a epsilon and \a delta
+     * and \a minimum draws are met.
+     */
+    constexpr KldResample(G & generator, BinSizes binSizes, Scalar epsilon, Scalar delta, Eigen::Index minimum)
+        : generator_{&generator}
+        , binSizes_{std::move(binSizes)}
+        , epsilon_{epsilon}
+        , delta_{delta}
+        , minimum_{minimum}
+    {}
+
+    /** Resamples \a state. \returns true, or the WeightError of the state's kldResample() */
+    template <typename State>
+        requires requires(State & state, G & rng, BinSizes const & sizes, Scalar s, Eigen::Index n) {
+            { state.kldResample(rng, sizes, s, s, n) } -> std::same_as<std::expected<void, WeightError>>;
+        }
+    [[nodiscard]] std::expected<bool, WeightError>
+    operator()(State & state) const
+    {
+        auto const resampled = state.kldResample(*generator_, binSizes_, epsilon_, delta_, minimum_);
+        if (!resampled)
+        {
+            return std::unexpected{resampled.error()};
+        }
+        return true;
+    }
+
+    /** \returns the bin sizes, one per value coordinate */
+    [[nodiscard]] constexpr BinSizes const &
+    binSizes() const noexcept
+    {
+        return binSizes_;
+    }
+
+    /** \returns the bound on the Kullback-Leibler divergence, \f$ \epsilon \f$ */
+    [[nodiscard]] constexpr Scalar
+    epsilon() const noexcept
+    {
+        return epsilon_;
+    }
+
+    /** \returns the probability with which the bound may fail, \f$ \delta \f$ */
+    [[nodiscard]] constexpr Scalar
+    delta() const noexcept
+    {
+        return delta_;
+    }
+
+    /** \returns the fewest particles drawn */
+    [[nodiscard]] constexpr Eigen::Index
+    minimum() const noexcept
+    {
+        return minimum_;
+    }
+
+private:
+
+    G * generator_;         ///< the generator the draws come from
+    BinSizes binSizes_;     ///< the bin size in each value coordinate
+    Scalar epsilon_;        ///< the bound on the divergence
+    Scalar delta_;          ///< the probability the bound fails
+    Eigen::Index minimum_;  ///< the fewest draws
+};
+
+/** \ingroup Upkeep
+ * \returns a KldResample action drawing from \a generator: the KLD-resampling of \ref Li2013
+ * "Li, Sun, and Sattar (2013)", Fox's KLD-sampling run as the set resamples, into bins of
+ * \a binSizes, a vector with a positive size per value coordinate, to at least \a minimum
+ * particles and as many more as keep the Kullback-Leibler divergence of the draws' histogram from
+ * the weights' at most \a epsilon with probability \f$ 1 - \delta \f$, within the set's capacity
+ *
+ * \code
+ * particles.setCapacity(5000);
+ * auto const upkeep = upkeep::whenEss(std::less{}, 0.5,
+ *                                     upkeep::kldResample(rng, Eigen::Vector4d{0.5, 0.5, 0.2, 0.2}, 0.05, 0.01, 100));
+ * \endcode
+ */
+template <std::uniform_random_bit_generator G, typename Derived>
+[[nodiscard]] KldResample<G, typename Derived::PlainObject>
+kldResample(
+    G & generator,
+    Eigen::MatrixBase<Derived> const & binSizes,
+    typename Derived::Scalar epsilon,
+    typename Derived::Scalar delta,
+    Eigen::Index minimum
+)
+{
+    EMRYS_FILTER_ASSERT(
+        epsilon > 0 && delta > 0 && delta < typename Derived::Scalar(0.5) && minimum > 0
+        && "KLD-sampling takes a positive epsilon, a delta between 0 and 1/2, and a positive minimum"
+    );
+    return KldResample<G, typename Derived::PlainObject>{generator, binSizes.eval(), epsilon, delta, minimum};
 }
 
 /** \ingroup Upkeep

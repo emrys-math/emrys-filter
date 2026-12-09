@@ -39,6 +39,8 @@ namespace Emrys
  * says one happened. At most one resample may fall between two records, since ancestors() keeps
  * only the last, and nothing else may renumber the particles there (ParticleSet::removeIf(), a
  * prune, insertion, or erasure): each would break the genealogy without the history knowing.
+ * ParticleFilter::auxiliaryStep() resamples within the step, through the upkeep the filter holds,
+ * and that resample is the one between the records before and after the step.
  *
  * \code
  * auto window = ParticleHistory<State>{Lag{10}};

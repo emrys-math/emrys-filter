@@ -2,7 +2,8 @@
 // (step 14, [smoothing]), and the Rao-Blackwellized particle and point-mass filters over pmr states take
 // their allocators and step within their resources after warm-up, with fixed-step models too
 // [fixed-step-models], the particle filter under a user's policy that brings its memory, off the global heap
-// [execution-policies], its propagation with an uncertain input from construction on, Roughen, the kernel density
+// [execution-policies], its steps that use the measurement and its Metropolis move [particle-steps], its
+// propagation with an uncertain input from construction on, Roughen, the kernel density
 // estimate, drawSample() and drawSampleWithLogDensity() between steps, and a Monte Carlo divergence from the
 // estimate, every resampler, the prunes of the particle states, the Rao-Blackwellized states'
 // collapsed(), and a batched likelihood widened by an uncertain input, whose dual numbers take the
@@ -362,6 +363,46 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyStaysOffTheHeap)
     EXPECT_EQ(scratch.allocations(), warmed) << "allocations from the policy's memory after warm-up";
 }
 
+// The steps that use the measurement [particle-steps] keep each particle's proposal, its weight's
+// factor, and the record a move reads in scratch from the state's allocator, grown by the first step
+// as an update's likelihoods are: after one warm-up, a guided step, a guided auxiliary step whose held
+// upkeep resamples, and a Metropolis move after each allocate nothing, under Sequential and under a
+// user's policy whose primitives' scratch comes from the policy's memory, which a pool reuses.
+TEST(Allocation, ParticleFilterStepsByTheMeasurementWithinItsResource)
+{
+    constexpr Eigen::Index count = 3 * Emrys::internal::chunkSize + 5;
+    auto resource = CountingResource{arenaBytes};
+    auto scratch = CountingResource{arenaBytes};
+    auto pool = ReusingResource{&scratch};
+    auto const policy = PolicyWithMemory{{}, &pool};
+    auto rng = std::mt19937_64{5};
+    auto resampling = std::mt19937_64{6};
+    auto const initial = makeInitial();
+    auto particles = ParticleSet<State, double, Pmr>{
+        State{},
+        Emrys::drawSamples(initial.toDensity().value(), count, rng),
+        Pmr{&resource}
+    };
+    particles.setCapacity(count);
+    auto filter = ParticleFilter{makeModel(), std::move(particles), upkeep::resample(resampling)};
+    auto const step = [&](int k) {
+        auto const fix = makeFix(fixAt(k));
+        EXPECT_TRUE(filter.step(timeStep, fix, rng).has_value());
+        static_cast<void>(filter.metropolisMove(fix, rng));
+        EXPECT_TRUE(filter.auxiliaryStep(timeStep, fix, rng).has_value());
+        static_cast<void>(filter.metropolisMove(fix, rng));
+        EXPECT_TRUE(filter.step(policy, timeStep, fix, rng).has_value());
+        static_cast<void>(filter.metropolisMove(policy, fix, rng));
+        EXPECT_TRUE(filter.auxiliaryStep(policy, timeStep, fix, rng).has_value());
+        static_cast<void>(filter.metropolisMove(policy, fix, rng));
+    };
+    step(0);
+    int const warmed = scratch.allocations();
+    expectStepsAllocateNothing(step, &resource);
+    EXPECT_EQ(scratch.allocations(), warmed) << "allocations from the policy's memory after warm-up";
+    EXPECT_EQ(filter.state().size(), count);
+}
+
 namespace
 {
 
@@ -570,6 +611,41 @@ TEST(Allocation, EveryResamplerStaysWithinTheResource)
     expectResamplingAllocatesNothing(resamplers::systematic());
     expectResamplingAllocatesNothing(resamplers::residual());
     expectResamplingAllocatesNothing(resamplers::residual(resamplers::systematic()));
+}
+
+// KLD-sampling draws within the set's capacity, into the scratch reserved for it and a table of
+// bins that its first call makes, so after one call it allocates nothing, whatever count it
+// resamples to: bins wider than the set leave at most two per coordinate, those either side of zero,
+// and few draws, and bins narrower than any gap make every draw of a new ancestor a new bin, which
+// with a small epsilon fills the capacity.
+TEST(Allocation, KldResampleStaysWithinTheResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto rng = std::mt19937_64{8};
+    auto const initial = makeInitial();
+    auto particles = ParticleSet<State, double, Pmr>{
+        State{},
+        Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
+        Pmr{&resource}
+    };
+    particles.setCapacity(4 * particleCount);
+    auto const coarse = upkeep::kldResample(rng, Vector4::Constant(1e6), 0.05, 0.01, 50);
+    auto const fine = upkeep::kldResample(rng, Vector4::Constant(1e-9), 0.02, 0.01, 50);
+    auto const roughening = upkeep::roughen(rng, 1.0);
+    Eigen::Index smallest = 4 * particleCount;
+    Eigen::Index largest = 0;
+    expectStepsAllocateNothing(
+        [&](int step) {
+            ASSERT_TRUE(roughening(particles));
+            ASSERT_TRUE(step % 2 == 0 ? coarse(particles) : fine(particles));
+            smallest = std::min(smallest, particles.size());
+            largest = std::max(largest, particles.size());
+        },
+        &resource
+    );
+    EXPECT_GE(smallest, 50);
+    EXPECT_LT(smallest, largest);
+    EXPECT_EQ(largest, 4 * particleCount);
 }
 
 // A copy of a pmr ParticleSet keeps its source's resource and capacity, not the default resource

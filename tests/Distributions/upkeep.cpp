@@ -1,8 +1,8 @@
-// The upkeep function objects of Distributions/Upkeep.h (step 7, [upkeep]): Resample,
-// WhenEss, Roughen, and WhenSize applied to a ParticleSet or a GaussianMixtureParams, including across
-// a periodic seam and with a caller's own action, comparator, or predicate (When); FloorModes on a hybrid's mode
-// probabilities, on a categorical's, and on each component's of a mixture of hybrids (step 17c,
-// [autonomous-multiple-model]); PruneBelow, PruneTail, and PruneToSize, and the methods
+// The upkeep function objects of Distributions/Upkeep.h (step 7, [upkeep]): Resample, KldResample
+// ([kld-resampling]), WhenEss, Roughen, and WhenSize applied to a ParticleSet or a GaussianMixtureParams,
+// including across a periodic seam and with a caller's own action, comparator, or predicate (When);
+// FloorModes on a hybrid's mode probabilities, on a categorical's, and on each component's of a
+// mixture of hybrids (step 17c, [autonomous-multiple-model]); PruneBelow, PruneTail, and PruneToSize, and the methods
 // they call, on each state with weighted elements: ParticleSet, ParticleGaussianParams, MixtureParams, and
 // GridGaussianParams, which choose what to remove by the same rules (Core/Weights.h); RepairCovariance on a
 // Gaussian, a mixture, and a hybrid ([covariance-repair]); and Sequence and None, the upkeep a filter holds.
@@ -186,6 +186,120 @@ TEST(Upkeep, ResampleToASizeChangesTheCount)
     ASSERT_TRUE(restored);
     EXPECT_TRUE(*restored);
     EXPECT_EQ(particles.size(), 100);
+}
+
+namespace
+{
+
+// Fox's bound n(k) for k occupied bins, epsilon 0.05 and delta 0.01, by hand: z is the standard
+// normal's 0.99 quantile.
+double
+foxBound(int k)
+{
+    double const z = 2.3263478740408408;
+    double const spread = 2.0 / (9.0 * (k - 1));
+    double const cube = 1.0 - spread + std::sqrt(spread) * z;
+    return (k - 1) / (2.0 * 0.05) * cube * cube * cube;
+}
+
+// Particles of equal weight at the centers of the bins of size one with corners 0 to columns - 1
+// and 0 to rows - 1, `each` per bin, in a set with the capacity given.
+ParticleSet<Linear<2>>
+binCenters(int columns, int rows, int each, Eigen::Index capacity)
+{
+    Eigen::Matrix2Xd states(2, columns * rows * each);
+    Eigen::Index j = 0;
+    for (int c = 0; c < columns; ++c)
+    {
+        for (int r = 0; r < rows; ++r)
+        {
+            for (int e = 0; e < each; ++e)
+            {
+                states.col(j++) = Eigen::Vector2d{c + 0.5, r + 0.5};
+            }
+        }
+    }
+    auto set = ParticleSet<Linear<2>>{states};
+    set.setCapacity(capacity);
+    return set;
+}
+
+}  // namespace
+
+// KLD-sampling over 20 bins of equal weight fills them all long before Fox's bound for 20 bins, 362.2,
+// so it draws 363 particles, each the copy of an ancestor, with equal weights, and counts as a
+// resample.
+TEST(Upkeep, KldResampleDrawsFoxsBoundForTheBinsItFills)
+{
+    auto rng = std::mt19937_64{12};
+    auto particles = binCenters(5, 4, 3, 5000);
+    static_assert(std::same_as<
+                  decltype(upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 10)),
+                  upkeep::KldResample<std::mt19937_64, Eigen::Vector2d>>);
+    auto const resampled = upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 10)(particles);
+    ASSERT_TRUE(resampled);
+    EXPECT_TRUE(*resampled);
+    EXPECT_EQ(particles.size(), Eigen::Index(std::ceil(foxBound(20))));
+    EXPECT_EQ(particles.resampleCount(), 1);
+    EXPECT_EQ(particles.ancestors().size(), std::size_t(particles.size()));
+    EXPECT_LT((particles.logWeights() + std::log(double(particles.size()))).abs().maxCoeff(), 1e-12);
+}
+
+// The count follows the weight, not where the particles lie: with every particle in one bin, or all
+// the weight in one bin and a weight of e^-60 on each of 99 particles in 99 others, the draws fill one
+// bin and stop at the minimum. Bins finer than the particles' spread fill as fast as the draws, so a
+// bound past the capacity stops at the capacity.
+TEST(Upkeep, KldResampleStopsAtTheMinimumAndTheCapacity)
+{
+    auto rng = std::mt19937_64{13};
+    auto one = binCenters(1, 1, 50, 1000);
+    ASSERT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 40)(one));
+    EXPECT_EQ(one.size(), 40);
+
+    auto weighted = binCenters(10, 10, 1, 1000);
+    Eigen::ArrayXd logWeights = Eigen::ArrayXd::Constant(100, -60.0);
+    logWeights(0) = 0.0;
+    weighted.setLogWeights(logWeights);
+    ASSERT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 40)(weighted));
+    EXPECT_EQ(weighted.size(), 40);
+
+    auto fine = drawParticles(300, rng);
+    fine.setCapacity(300);
+    ASSERT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{1e-6, 1e-6}, 0.05, 0.01, 40)(fine));
+    EXPECT_EQ(fine.size(), 300);
+}
+
+// The count follows the spread: from 4000 draws of a Gaussian with standard deviations of 4, KLD-sampling
+// into bins of 0.5 keeps more than four times as many particles as from draws with standard deviations
+// of 1, whose weight covers a sixteenth of the bins.
+TEST(Upkeep, KldResampleCountFollowsTheSpread)
+{
+    auto rng = std::mt19937_64{14};
+    auto const countFor = [&](double deviation) {
+        auto const gaussian =
+            GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), deviation * deviation * Eigen::Matrix2d::Identity()};
+        auto set = ParticleSet<Linear<2>>{Emrys::drawSamples(gaussian.toDensity().value(), 4000, rng)};
+        set.setCapacity(20000);
+        EXPECT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{0.5, 0.5}, 0.05, 0.01, 50)(set));
+        return set.size();
+    };
+    Eigen::Index const narrow = countFor(1.0);
+    Eigen::Index const wide = countFor(4.0);
+    EXPECT_GT(narrow, 50);
+    EXPECT_GT(wide, 4 * narrow);
+}
+
+// Weights that define no distribution leave the set as it was, and the action passes the error on.
+TEST(Upkeep, KldResampleOfZeroWeightsIsAnError)
+{
+    auto rng = std::mt19937_64{15};
+    auto particles = binCenters(2, 2, 2, 100);
+    particles.setLogWeights(Eigen::ArrayXd::Constant(8, -std::numeric_limits<double>::infinity()));
+    auto const resampled = upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 4)(particles);
+    ASSERT_FALSE(resampled);
+    EXPECT_EQ(resampled.error(), WeightError::ZeroSum);
+    EXPECT_EQ(particles.size(), 8);
+    EXPECT_EQ(particles.resampleCount(), 0);
 }
 
 // WhenEss does nothing at equal weights, runs its actions in order on the state when the

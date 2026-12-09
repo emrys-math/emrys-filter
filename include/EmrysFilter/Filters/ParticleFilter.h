@@ -171,7 +171,10 @@ drawnRows(Input const & input)
  * therefore allocate nothing under Sequential once it has run one at a steady number of particles
  * (see \ref Allocation). Under another policy the draws go into scratch from the state's
  * allocator too, reserved for the noise and reused, which the first propagation with an uncertain
- * input grows.
+ * input grows. step(), auxiliaryStep(), and metropolisMove() draw every particle's normals first
+ * under every policy, and keep them, the proposals, and the record a move reads in scratch from
+ * the state's allocator, which the first of them grows and the rest reuse, so that a filter that
+ * never steps by the measurement holds none of it.
  *
  * \code
  * auto filter = ParticleFilter{ConstantVelocity<Position, Velocity>{0.1}, initial};
