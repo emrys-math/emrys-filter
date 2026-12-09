@@ -5,16 +5,22 @@ name: CI
 # dispatched, with the jobs ticked. On a pull request its last job, `CI passed`, passes when every
 # other job passed or was skipped; the ruleset on dev requires that check of the commit pushed, so
 # `next` reaches dev by fast-forward without a second run [check-stages], and a push to dev runs
-# only dev.yml, for the README's badge. A full run costs hours of runner time, so no run takes a job
+# only dev.yml, for the README's badge. Dispatched with `all`, which ticks every job, the `ci`
+# stage before a release, its last job is `Release CI passed`, which the ruleset on main requires. A full run costs hours of runner time, so no run takes a job
 # the change doesn't need, and the jobs only a release needs, the `ci` stage, are dispatched by
 # hand. Every input defaults to off. From the command line:
 #
 #   gh workflow run CI --ref next -f clang=true -f format=true
+#   gh workflow run CI --ref next -f all=true
 on:
   pull_request:
     branches: [dev]
   workflow_dispatch:
     inputs:
+      all:
+        description: Every job below, the ci stage before a release
+        type: boolean
+        default: false
       gcc:
         description: GCC 14 on Linux, with TBB
         type: boolean
@@ -96,14 +102,16 @@ env:
   LLVM_VERSION: 21
 
 jobs:
-  # The jobs to run, as a JSON object with one boolean per input: the inputs ticked when
-  # dispatched, and on a pull request the checks required at `pr` for its change from the base.
+  # The jobs to run, as a JSON object with one boolean per job input: the inputs ticked when
+  # dispatched, all of them with `all`, and on a pull request the checks required at `pr` for its
+  # change from the base. `all` is true when the object names every job.
   plan:
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.plan.outputs.run }}
+      all: ${{ steps.plan.outputs.all }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name != 'workflow_dispatch'
@@ -120,9 +128,11 @@ jobs:
             python3 tools/required_checks.py pr --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
             run=$(python3 tools/required_checks.py pr --base "$BASE" --ci-inputs)
           else
-            run=$(echo "$INPUTS" | tr -d '\n')
+            run=$(echo "$INPUTS" | jq -c 'if .all then map_values(true) else . end | del(.all)')
           fi
+          all=$(echo "$run" | jq 'all(.[]; . == true)')
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "all=$all" >> "$GITHUB_OUTPUT"
           echo "$run"
 
   # Each job runs the same workflow preset as a local build. The presets name the compilers
@@ -593,10 +603,10 @@ jobs:
           python3 tools/clang_tidy.py build/clang -j 2 --clang-tidy "clang-tidy-$LLVM_VERSION"
           --shard ${{ matrix.shard }}/4
 
-  # The one check that the ruleset on dev requires of a commit pushed there [check-stages]. It runs
-  # on a pull request alone, since a dispatched run takes only the jobs ticked, and fails when any
-  # job it waits for failed or was cancelled; a job the plan left out counts as skipped. A job added
-  # above is added to its needs.
+  # The check that the ruleset on dev requires of a commit pushed there [check-stages]. It runs on
+  # a pull request alone, since a dispatched run takes only the jobs ticked, and fails when any job
+  # it waits for failed or was cancelled; a job the plan left out counts as skipped. A job added
+  # above is added to its needs and to release-ci-passed's.
   ci-passed:
     name: CI passed
     needs: [plan, linux, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
@@ -614,4 +624,22 @@ jobs:
               success | skipped) ;;
               *) exit 1 ;;
             esac
+          done
+
+  # The check that the ruleset on main requires of a release [check-stages]: on a dispatched run
+  # that took every job, as `all` does, it passes when every job passed.
+  release-ci-passed:
+    name: Release CI passed
+    needs: [plan, linux, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
+    if: always() && github.event_name == 'workflow_dispatch' && needs.plan.outputs.all == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the jobs' results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
           done
