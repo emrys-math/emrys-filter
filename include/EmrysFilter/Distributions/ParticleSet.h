@@ -60,9 +60,19 @@ namespace internal
 
 /** Write access to a particle set's log-weights for an update that leaves them normalized, so that
  * the set records their log total as zero rather than summing them again: ParticleFilter::update().
+ * Also how many changes a set has had, by which a particle filter checks that the particles are
+ * those its record of the last step describes.
  */
 struct ParticleSetAccess
 {
+    /** \returns how many changes of any kind \a set has had (decisions.md [view-stamp]) */
+    template <typename Set>
+    [[nodiscard]] static unsigned
+    changes(Set const & set)
+    {
+        return set.m_stamp.values();
+    }
+
     /** Sets the log-weights of \a set to \a logWeights, whose log total the caller has made zero. */
     template <typename Set, typename Derived>
     static void

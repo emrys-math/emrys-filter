@@ -76,6 +76,9 @@ R. Douc, O. Cappé, and E. Moulines. Comparison of resampling schemes for partic
 \anchor Doucet2000
 A. Doucet, N. de Freitas, K. Murphy, and S. Russell. Rao-Blackwellised particle filtering for dynamic Bayesian networks. In *Proceedings of the Sixteenth Conference on Uncertainty in Artificial Intelligence (UAI)*, pages 176–183, 2000. [doi:10.48550/arXiv.1301.3853](https://doi.org/10.48550/arXiv.1301.3853). The DOI is the copy the conference placed on arXiv in 2013. Free: [PDF](https://www.cs.ubc.ca/~murphyk/Papers/rbpf_uai00.pdf).
 
+\anchor DoucetGodsill2000
+A. Doucet, S. Godsill, and C. Andrieu. On sequential Monte Carlo sampling methods for Bayesian filtering. *Statistics and Computing*, 10(3):197–208, 2000. [doi:10.1023/A:1008935410038](https://doi.org/10.1023/A:1008935410038). The optimal importance function, which minimizes the variance of the weights given the state moved from, and its approximation by local linearization. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes both. No free copy found.
+
 \anchor Dowson1982
 D. C. Dowson and B. V. Landau. The Fréchet distance between multivariate normal distributions. *Journal of Multivariate Analysis*, 12(3):450–455, 1982. [doi:10.1016/0047-259x(82)90077-x](https://doi.org/10.1016/0047-259x%2882%2990077-x). **Not read.** Described in [Fréchet distance](https://en.wikipedia.org/wiki/Fr%C3%A9chet_distance#As_a_distance_between_probability_distributions_(the_FID_score)) and [Wasserstein metric](https://en.wikipedia.org/wiki/Wasserstein_metric#Normal_distributions). Free: [publisher, open archive](https://doi.org/10.1016/0047-259x%2882%2990077-x).
 
@@ -96,6 +99,9 @@ D. C. Fraser and J. E. Potter. The optimum linear smoother as a combination of t
 
 \anchor Gelb1974
 A. Gelb, editor. *Applied Optimal Estimation*. MIT Press, 1974. No DOI. **Not read.** The Gauss-Markov process is described in [Ornstein-Uhlenbeck process](https://en.wikipedia.org/wiki/Ornstein%E2%80%93Uhlenbeck_process); no free source read describes the linearized Kalman filter. No free copy found.
+
+\anchor Gilks2001
+W. R. Gilks and C. Berzuini. Following a moving target: Monte Carlo inference for dynamic Bayesian models. *Journal of the Royal Statistical Society: Series B*, 63(1):127–146, 2001. [doi:10.1111/1467-9868.00280](https://doi.org/10.1111/1467-9868.00280). The resample-move algorithm: after a resampling, each particle is moved by a Markov chain kernel that leaves the posterior invariant. **Not read.** The [Metropolis-Hastings algorithm](https://en.wikipedia.org/wiki/Metropolis%E2%80%93Hastings_algorithm) is the source read for the move. No free copy found.
 
 \anchor Godsill2004
 S. J. Godsill, A. Doucet, and M. West. Monte Carlo smoothing for nonlinear time series. *Journal of the American Statistical Association*, 99(465):156–168, 2004. [doi:10.1198/016214504000000151](https://doi.org/10.1198/016214504000000151). Backward simulation for particles, ParticleHistory::smoothByBackwardSimulation(). **Not read.** As given in \ref Sarkka2013 "Särkkä (2013)", §11.2, Algorithm 11.2. No free copy found.
@@ -199,6 +205,9 @@ S. A. Pasha, B.-N. Vo, H. D. Tuan, and W.-K. Ma. A %Gaussian mixture PHD filter 
 \anchor Pennec2006
 X. Pennec. Intrinsic statistics on Riemannian manifolds: basic tools for geometric measurements. *Journal of Mathematical Imaging and Vision*, 25(1):127–154, 2006. [doi:10.1007/s10851-006-6228-4](https://doi.org/10.1007/s10851-006-6228-4). **Not read.** The iteration is as given in \ref Hertzberg2013 "Hertzberg et al. (2013)", §3.4. Free: [HAL](https://inria.hal.science/inria-00614994), not yet read.
 
+\anchor Pitt1999
+M. K. Pitt and N. Shephard. Filtering via simulation: auxiliary particle filters. *Journal of the American Statistical Association*, 94(446):590–599, 1999. [doi:10.1080/01621459.1999.10474153](https://doi.org/10.1080/01621459.1999.10474153). The auxiliary particle filter: the particles are resampled by weights that look ahead to the next observation, before they are moved. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes it. Free: [PDF, working paper](https://www.nuff.ox.ac.uk/economics/papers/1997/w13/sir.pdf).
+
 \anchor Pocoma2023
 E. Pocoma, L. Storrer, F. Quitin, L. Vandendorpe, P. De Doncker, and F. Horlin. Direct tracking of a wireless transmitter based on Rao-Blackwellized point mass filter. *IEEE Transactions on Vehicular Technology*, 2023. [doi:10.1109/tvt.2023.3291078](https://doi.org/10.1109/tvt.2023.3291078). §II-C gives the factorization into the block and the rest, §II-D and Algorithm 1 the filter, equations (17) and (18) the correction for a measurement of the block alone, and §III-D the propagation between grids. Free: [PDF, author's copy](https://dipot.ulb.ac.be/dspace/bitstream/2013/369562/3/difusion_RBPMF_TVT_2023.pdf).
 
@@ -252,6 +261,12 @@ I. J. Thompson and A. R. Barnett. Coulomb and Bessel functions of complex argume
 
 \anchor Tichavsky1998
 P. Tichavský, C. H. Muravchik, and A. Nehorai. Posterior Cramér-Rao bounds for discrete-time nonlinear filtering. *IEEE Transactions on Signal Processing*, 46(5):1386–1396, 1998. [doi:10.1109/78.668800](https://doi.org/10.1109/78.668800). Proposition 1, eq. (21), is the recursion on the information matrix, and eqs. (34) to (36) its matrices for additive %Gaussian noise; Section IV treats a singular process noise. Free: [PDF, SEDICI](https://sedici.unlp.edu.ar/handle/10915/122993).
+
+\anchor Tierney1994
+L. Tierney. Markov chains for exploring posterior distributions. *The Annals of Statistics*, 22(4):1701–1728, 1994. [doi:10.1214/aos/1176325750](https://doi.org/10.1214/aos/1176325750). The independence sampler: a Metropolis-Hastings chain whose proposal does not depend on the present state, accepted by the ratio of the importance weights. **Not read.** The [Metropolis-Hastings algorithm](https://en.wikipedia.org/wiki/Metropolis%E2%80%93Hastings_algorithm) is the source read. Free: [PDF, publisher](https://projecteuclid.org/journals/annals-of-statistics/volume-22/issue-4/Markov-Chains-for-Exploring-Posterior-Distributions/10.1214/aos/1176325750.pdf).
+
+\anchor VanDerMerwe2000
+R. van der Merwe, A. Doucet, N. de Freitas, and E. Wan. The unscented particle filter. Technical report CUED/F-INFENG/TR 380, Cambridge University Engineering Department, 2000. No DOI. A particle filter whose proposal for each particle is the posterior of an unscented Kalman filter. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes proposals by local linearization. No free copy found.
 
 \anchor VanDerMerwe2001
 R. van der Merwe and E. A. Wan. The square-root unscented Kalman filter for state and parameter-estimation. In *Proceedings of the IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP)*, volume 6, pages 3461–3464, 2001. [doi:10.1109/icassp.2001.940586](https://doi.org/10.1109/icassp.2001.940586). Sigma points spread from the covariance's factor, and the propagated factor by triangularizing their weighted deviations with the noise's factor; the code departs in the update, which triangularizes the joint array rather than applying their rank-one downdates, and takes the measurement's statistical linearization. **Not read.** No free source read describes the square-root unscented Kalman filter. No free copy found.

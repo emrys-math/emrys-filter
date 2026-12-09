@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-This review has decided Q3 [generator-arguments]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q3 [generator-arguments] and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -35,7 +35,8 @@ This review has decided Q3 [generator-arguments]. Changes made elsewhere have se
 - **[fixed-step-models], [time-steps].** A step of time is any `TimeStep`, converted once to the filter's scalar; an integer is not one. With a `FixedStepModel`, `propagate(rng, inputs...)` takes no step and `propagate(rng, Steps{n}, inputs...)` repeats it, draws included (§12).
 - **[execution-policies].** `propagate()` and `update()` take an execution policy first. A propagation draws every particle's normals before it moves any, in Sequential's order, so under `par` it is Sequential's bitwise; an update's likelihoods are a for-each and its evidence a reduction in fixed chunks, equal to Sequential's to rounding (§11).
 - **[generator-arguments].** A call that draws takes the generator after the policy and the arguments it requires, and before those it may leave out: `propagate(dt, rng, inputs...)`, `propagate(rng, Steps{n}, inputs...)` with a fixed-step model, `drawSamples(density, n, rng)`, `particles.resample(rng, newSize, resampler)`, and `simulate(space, x, model, dt, rng)` (§3).
-- **[filters-and-recursions].** A filter holds a state and runs a recursion. The particle filter has the state's half (`state()`, `model()`, the steps) and no separate recursion; §15 and Q11 ask whether it should.
+- **[particle-steps].** `step(dt, measurement, rng, inputs...)` propagates and updates in one call by a proposal over each particle's draws that the measurement's method chooses (`Linearized`, a sigma-point method, or none, which is `propagate()` then `update()`); `auxiliaryStep()` runs the held upkeep between a look-ahead and the step; `metropolisMove(measurement, rng)` is resample-move's independence sampler, on a record of the step the filter keeps through one resampling. The filter has no recursion.
+- **[filters-and-recursions].** A filter holds a state and runs a recursion. The particle filter has the state's half (`state()`, `model()`, the steps) and no separate recursion, which Q11 settled (§15, [particle-steps]).
 
 ## 1. What the filter is
 
@@ -475,9 +476,11 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 
 ## 15. The shape of the filter after [filters-and-recursions]
 
-[filters-and-recursions] splits the Kalman, mixture, and IMM filters into a state and a recursion, the model, method, and scratch acting on a state passed in, so a mixture filter can run any component's recursion on each of its components. The particle filter was not split. It has the state's surface, `state()`, `model()`, `get_allocator()`, and the steps, and keeps its recursion inline: the model, the two scratch buffers, and `moveParticles()`. Nothing composes a particle filter today. The Rao-Blackwellized particle filter keeps its own steps too (rao-blackwellized-filters.md §16).
+[filters-and-recursions] splits the Kalman, mixture, and IMM filters into a state and a recursion, the model, method, and scratch acting on a state passed in, so a mixture filter can run any component's recursion on each of its components. The particle filter was not split. It has the state's surface, `state()`, `model()`, `get_allocator()`, and the steps, and keeps its recursion inline: the model, the scratch buffers, `propagateParticles()`, and the record of the last step that `metropolisMove()` reads. Nothing composes a particle filter today. The Rao-Blackwellized particle filter keeps its own steps too (rao-blackwellized-filters.md §16).
 
-> **Q11.** Should the particle filter have a `ParticleRecursion<Space, Model, Scalar, Allocator>`, the model and the scratch acting on a `ParticleSet` passed in, as [filters-and-recursions] gives the Gaussian filters? It would let one model drive several sets (a bank of filters for multiple targets, or a filter run on a copy of its state for a what-if propagation) without copying the model and the scratch for each. Or is [filters-and-recursions]'s rule about the filters whose state is a component, and should [filters-and-recursions] say so, so that a reader doesn't look for the particle filter's recursion?
+> ~~**Q11.** Should the particle filter have a `ParticleRecursion<Space, Model, Scalar, Allocator>`, the model and the scratch acting on a `ParticleSet` passed in, as [filters-and-recursions] gives the Gaussian filters? It would let one model drive several sets (a bank of filters for multiple targets, or a filter run on a copy of its state for a what-if propagation) without copying the model and the scratch for each. Or is [filters-and-recursions]'s rule about the filters whose state is a component, and should [filters-and-recursions] say so, so that a reader doesn't look for the particle filter's recursion?~~
+>
+> Decided [particle-steps]: no recursion, and [filters-and-recursions] says its rule is for the filters whose state is a component. The record that `metropolisMove()` reads belongs to the particles and follows them through a resampling, so a recursion kept apart from its state would hand the record over at every call.
 
 ## Questions
 
@@ -491,7 +494,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 8. ~~Allocation-free resamplers, or a narrower claim in `resample()` (§7).~~ Decided [allocation]: they take the set's scratch.
 9. Systematic as the residual resampler's default remainder (§7).
 10. `Roughen` with Liu–West shrinkage, preserving the covariance (§8).
-11. A recursion for the particle filter, or [filters-and-recursions] scoped to component filters (§15).
+11. ~~A recursion for the particle filter, or [filters-and-recursions] scoped to component filters (§15).~~ Decided [particle-steps]: no recursion.
 12. ~~`update()` on weights that can't be normalized: reject rather than assert and dereference (§4).~~ Decided [update-outcomes]: return the `WeightError`.
 13. A particle filter's NIS: the predicted measurement's moments in `ParticleFilterUpdate`, a free function, or a test on the evidence (§4).
 14. A test of whether a particle set's moments describe it: Mardia's skewness and kurtosis (§5).

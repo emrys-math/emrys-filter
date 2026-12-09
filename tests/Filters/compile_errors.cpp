@@ -253,6 +253,79 @@ pointMassPropagateInput()
 }
 #endif
 
+// A particle filter's step that uses the measurement proposes from the process model's own noise,
+// so it takes sure inputs alone, and it proposes by a method that linearizes once, about a
+// measurement with noise of one component [particle-steps].
+
+#if defined(PARTICLE_STEP_UNCERTAIN_INPUT)  // static_assert: ParticleFilter.h: a particle filter's step() takes a
+                                            // model's sure inputs
+[[maybe_unused]] void
+particleStepUncertainInput()
+{
+    struct Force : Emrys::Linear<2>
+    {};
+
+    auto const pushed = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Force>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Force>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+    );
+    auto const initial = makeInitial();
+    auto filter = Emrys::ParticleFilter{
+        pushed,
+        Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+    };
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(makeNoise())
+    );
+    auto const force = Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const stepped = filter.step(1.0, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng, force);
+}
+#endif
+
+#if defined(PARTICLE_STEP_ITERATED)  // static_assert: ParticleFilter.h: by a measurement's method that linearizes once
+[[maybe_unused]] void
+particleStepIterated()
+{
+    auto const initial = makeInitial();
+    auto filter = Emrys::ParticleFilter{
+        makeModel(),
+        Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+    };
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(makeNoise())
+    );
+    [[maybe_unused]] auto const stepped =
+        filter.step(1.0, Emrys::observe(Emrys::methods::iterated(), fix, Eigen::Vector2d::Zero()), rng);
+}
+#endif
+
+#if defined(PARTICLE_STEP_MIXTURE_NOISE)  // static_assert: ParticleFilter.h: by a measurement with noise of one
+                                          // component
+[[maybe_unused]] void
+particleStepMixtureNoise()
+{
+    auto const initial = makeInitial();
+    auto filter = Emrys::ParticleFilter{
+        makeModel(),
+        Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+    };
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(makeMixtureNoise())
+    );
+    [[maybe_unused]] auto const stepped = filter.step(1.0, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng);
+}
+#endif
+
 #if defined(HIDDEN_MARKOV_OTHER_CHAIN)  // static_assert: HiddenMarkovFilter.h: the chain must be on the filter's
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::HiddenMarkovFilter<Maneuver, Emrys::MarkovChain<Sensor>>);
 #endif

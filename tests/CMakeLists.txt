@@ -105,6 +105,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/amm_filter.cpp
     Filters/particle_filter.cpp
     Filters/particle_axes.cpp
+    Filters/particle_proposals.cpp
     Filters/rb_point_mass_filter.cpp
     Filters/rb_hybrid_updates.cpp
     Filters/rb_propagation.cpp

@@ -91,7 +91,7 @@ Done when: the decision on $Q$ is recorded, and the estimators and robust update
 
 ## 17zh. Transition densities — not started
 
-A process model's $\log p(x_{k+1} \mid x_k)$, the prerequisite of the particle proposals and moves of 17zi, and the density that backward simulation (14b) is given in place of the caller's. For additive noise it is the Gaussian density of $x_{k+1} \boxminus f(x_k)$ under $Q$ [tangent-gaussians].
+A process model's $\log p(x_{k+1} \mid x_k)$: the density that backward simulation (14b) is given in place of the caller's, and that a random-walk move in the state would take. 17zi's proposals and move are over a particle's draws and need none [particle-steps]. For additive noise it is the Gaussian density of $x_{k+1} \boxminus f(x_k)$ under $Q$ [tangent-gaussians].
 
 - [ ] A singular $Q$, the usual case (noise that drives the velocity and not the position), makes the density degenerate: define it on the subspace the noise reaches, with the rest a constraint. That construction is the library's own: the Cramér-Rao bound's sources (17g, issue #60) need no density there, so it needs a source of its own [published-algorithms-only] or is marked a departure.
 - [ ] A model with an uncertain input through its function [propagation-inputs] has no closed-form density: refuse it with a message, or let the model give its own, decided when written.
@@ -99,18 +99,17 @@ A process model's $\log p(x_{k+1} \mid x_k)$, the prerequisite of the particle p
 
 Done when: the density passes its tests on all three compilers.
 
-## 17zi. Particle proposals and moves — not started
+## 17zi. Particle proposals and moves — in progress
 
-Proposals that use the measurement, and moves that rejuvenate a resampled set. Particle flow is deferred past the advertised launch.
+Proposals that use the measurement, and moves that rejuvenate a resampled set. Particle flow is deferred past the advertised launch. `ParticleFilter::step()`, `auxiliaryStep()`, and `metropolisMove()` are done [particle-steps].
 
-- [ ] The shape of a step that proposes from the measurement, decided first, since it changes the filter's API. Today `propagate(rng, dt)` and `update(z)` are separate calls, and every proposal below needs $z$ while it propagates: a fused step, a proposal given to `propagate()`, or another shape, and what several measurements at one time do. Decide it with particle-filter.md Q11 (a recursion for the particle filter).
-- [ ] The locally optimal proposal (Doucet, Godsill, and Andrieu 2000): exact for a measurement linear in the state with additive Gaussian noise, by the per-point Kalman update the Rao-Blackwellized filters already have; linearized (the EKF proposal) or unscented (van der Merwe et al. 2000) otherwise.
-- [ ] The auxiliary particle filter (Pitt and Shephard 1999).
-- [ ] Resample-move with a Metropolis-Hastings move (Gilks and Berzuini 2001), on 17zh's density.
 - [ ] An adaptive particle count by KLD-sampling (Fox 2003), within the set's reserve [allocation].
-- [ ] Tests: on a linear Gaussian model each proposal's estimate approaches `KalmanFilter`'s as the count grows, and the optimal proposal's weights vary less than the bootstrap's; with a precise measurement the optimal and auxiliary filters keep an effective sample size where the bootstrap filter collapses; resample-move leaves the posterior invariant; KLD-sampling's count follows the spread; cases in `tests/parallel.cpp` and `tests/allocation_particles.cpp`.
+- [ ] The steps under a policy and their allocation: cases in `tests/parallel.cpp` and `tests/allocation_particles.cpp`, and scratch reserved at construction for a filter that steps.
+- [ ] A guided step's innovation covariance or proposal covariance that is not positive definite, which a measurement far more precise than the process noise can give, returns an error rather than asserting; take the proposal's root without forming $I - G^T S^{-1} G$.
+- [ ] The same steps in `RbParticleFilter`, and a `ParticleHistory` over an auxiliary step, which resamples between the history's records.
+- [ ] Tests: KLD-sampling's count follows the spread.
 
-Done when: the step's shape is decided, and the proposals and moves pass their tests on all three compilers.
+Done when: KLD-sampling and the cases above pass on all three compilers.
 
 ## 17d. Ensemble Kalman filter — not started
 
