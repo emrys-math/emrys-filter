@@ -1,17 +1,17 @@
 name: CI
 
 # Runs on a pull request to dev, the `pr` stage of [check-stages], with the jobs that
-# `tools/required_checks.py pr --ci-inputs` names for the pull request's change; on a push to dev,
-# with the same jobs for the commits pushed, so the README's badge shows dev's own result; and when
-# dispatched, with the jobs ticked. A full run costs hours of runner time, so no run takes a job
+# `tools/required_checks.py pr --ci-inputs` names for the pull request's change, and when
+# dispatched, with the jobs ticked. On a pull request its last job, `CI passed`, passes when every
+# other job passed or was skipped; the ruleset on dev requires that check of the commit pushed, so
+# `next` reaches dev by fast-forward without a second run [check-stages], and a push to dev runs
+# only dev.yml, for the README's badge. A full run costs hours of runner time, so no run takes a job
 # the change doesn't need, and the jobs only a release needs, the `ci` stage, are dispatched by
 # hand. Every input defaults to off. From the command line:
 #
 #   gh workflow run CI --ref next -f clang=true -f format=true
 on:
   pull_request:
-    branches: [dev]
-  push:
     branches: [dev]
   workflow_dispatch:
     inputs:
@@ -97,8 +97,7 @@ env:
 
 jobs:
   # The jobs to run, as a JSON object with one boolean per input: the inputs ticked when
-  # dispatched, on a pull request the checks required at `pr` for its change from the base, and on
-  # a push the checks required at `pr` for the commits pushed, from dev's head before the push.
+  # dispatched, and on a pull request the checks required at `pr` for its change from the base.
   plan:
     name: plan
     runs-on: ubuntu-24.04
@@ -115,11 +114,8 @@ jobs:
         id: plan
         env:
           INPUTS: ${{ toJSON(inputs) }}
-          BASE: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}
+          BASE: origin/${{ github.base_ref }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=HEAD^  # a push that created dev has no head before it
-          fi
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             python3 tools/required_checks.py pr --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
             run=$(python3 tools/required_checks.py pr --base "$BASE" --ci-inputs)
@@ -596,3 +592,26 @@ jobs:
         run: >-
           python3 tools/clang_tidy.py build/clang -j 2 --clang-tidy "clang-tidy-$LLVM_VERSION"
           --shard ${{ matrix.shard }}/4
+
+  # The one check that the ruleset on dev requires of a commit pushed there [check-stages]. It runs
+  # on a pull request alone, since a dispatched run takes only the jobs ticked, and fails when any
+  # job it waits for failed or was cancelled; a job the plan left out counts as skipped. A job added
+  # above is added to its needs.
+  ci-passed:
+    name: CI passed
+    needs: [plan, linux, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the jobs' results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

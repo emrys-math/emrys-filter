@@ -1,0 +1,28 @@
+name: CI on dev
+
+# Runs on each push to dev, for the README's badge, and builds nothing. dev moves only by
+# fast-forward to a commit whose pull request's CI run passed, and the ruleset on dev refuses any
+# other push through the check `CI passed` that ci.yml's last job reports [check-stages]. This job
+# passes when the commit pushed has that check passed, so the badge shows dev's own result without
+# a second run of the jobs.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  checks: read
+
+jobs:
+  pull-request-passed:
+    name: pull request passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Find the commit's passed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=CI%20passed" \
+            --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+          echo "$GITHUB_SHA has $passed passed run(s) of the check CI passed"
+          [ "$passed" -gt 0 ]

@@ -1,6 +1,6 @@
 # EmrysFilter
 
-[![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/emrys-math/emrys-filter/actions/workflows/ci.yml?query=branch%3Adev+event%3Apush) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17308/badge)](https://www.bestpractices.dev/projects/17308)
+[![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml/badge.svg?branch=dev)](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17308/badge)](https://www.bestpractices.dev/projects/17308)
 
 **State estimation in C++23 on Eigen 5. One design from the Kalman filter to the Rao-Blackwellized particle filter, on vectors, angles, quaternions, and discrete modes. Header-only, allocation-free on bounded states, parallel by policy, and every algorithm cited to the paper it implements.**
 
