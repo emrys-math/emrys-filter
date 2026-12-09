@@ -1,6 +1,6 @@
 # Contributing
 
-EmrysFilter implements algorithms from the public literature and contributes none of its own ([docs/design/decisions.md](docs/design/decisions.md), [published-algorithms-only]). Every algorithm in the headers cites its source in [docs/reference/bibliography.md](docs/reference/bibliography.md), says what the code takes from it, and says where it departs. That rule shapes how features are proposed and how open problems are handled. It also obliges the library to leave room: a method it won't take must be writable against its public contracts, without a fork ([user-extension-points]).
+EmrysFilter implements algorithms from the public literature and contributes none of its own ([docs/design/decisions.md](docs/design/decisions.md), [published-algorithms-only]). Every algorithm in the headers cites its source in [docs/reference/bibliography.md](docs/reference/bibliography.md), says what the code takes from it, and says where it departs. A composition of published parts needs a source of its own when an approximation in one part reaches a part whose source assumed that quantity exact; without one it stays out or ships as an exception marked in its documentation ([published-compositions]). That rule shapes how features are proposed and how open problems are handled. It also obliges the library to leave room: a method it won't take must be writable against its public contracts, without a fork ([user-extension-points]).
 
 ## License of contributions
 
