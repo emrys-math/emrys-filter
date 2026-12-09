@@ -105,7 +105,6 @@ Proposals that use the measurement, and moves that rejuvenate a resampled set. P
 
 - [ ] An adaptive particle count by KLD-sampling (Fox 2003), within the set's reserve [allocation].
 - [ ] The steps under a policy and their allocation: cases in `tests/parallel.cpp` and `tests/allocation_particles.cpp`, and scratch reserved at construction for a filter that steps.
-- [ ] A guided step's innovation covariance or proposal covariance that is not positive definite, which a measurement far more precise than the process noise can give, returns an error rather than asserting; take the proposal's root without forming $I - G^T S^{-1} G$.
 - [ ] The same steps in `RbParticleFilter`, and a `ParticleHistory` over an auxiliary step, which resamples between the history's records.
 - [ ] Tests: KLD-sampling's count follows the spread.
 

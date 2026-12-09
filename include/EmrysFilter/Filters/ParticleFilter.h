@@ -7,6 +7,7 @@
  * RbUpdate.h next; the design review is docs/guide/particle-filter.md.
  */
 
+#include <atomic>
 #include <expected>
 #include <random>
 #include <tuple>
@@ -544,9 +545,12 @@ public:
      * \returns what update() returns: the observation's log-likelihood under the particles and
      * whether it was accepted, or the WeightError of prior weights that define no distribution, or
      * WeightError::NonFinite if the likelihood at some particle is NaN or \f$ +\infty \f$, with the
-     * state unchanged. If no particle can explain the observation, the particles move as
-     * propagate() moves them, by the same draws, the weights are unchanged, and the measurement is
-     * rejected.
+     * state unchanged. A guided step also returns NumericError::NotPositiveDefinite, with the state
+     * unchanged, if at some particle the innovation covariance \f$ S \f$ of the method's
+     * linearization or the measurement noise \f$ S_0 \f$ in it is singular: the second makes the
+     * proposal's covariance singular, as a measurement with no noise in some direction does. If no
+     * particle can explain the observation, the particles move as propagate() moves them, by the
+     * same draws, the weights are unchanged, and the measurement is rejected.
      */
     template <internal::WeighsPoints M, std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
@@ -717,10 +721,18 @@ public:
             Vector const center = centers.col(j);
             Difference const normals = draws.col(j).head(noiseRows);
             auto const drawn = proposeDraws<Guided>(sensor, center, m_noiseFactor, normals);
-            Vector next = Emrys::plus(space, center, Difference{internal::multiply(m_noiseFactor, drawn.draws)});
+            if (!drawn)
+            {
+                // Not reached: the step that wrote the record proposed from the same centers and
+                // factor. The particle stays.
+                proposals.col(j) = center;
+                ratios(j) = -Eigen::NumTraits<Scalar_>::infinity();
+                return;
+            }
+            Vector next = Emrys::plus(space, center, Difference{internal::multiply(m_noiseFactor, drawn->draws)});
             Emrys::normalizeValues(space, next);
             proposals.col(j) = next;
-            ratios(j) = drawn.logRatio;
+            ratios(j) = drawn->logRatio;
         });
         auto candidates = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
         internal::fillLogLikelihoods(
@@ -795,12 +807,18 @@ private:
      * \f$ z \approx \hat z + H F c + e \f$, \f$ e \sim \mathcal{N}(0, S_0) \f$: with
      * \f$ G = H F \f$ and \f$ S = G G^T + S_0 = L L^T \f$,
      * \f[ q(c) = \mathcal{N}(G^T S^{-1} r, \; I - G^T S^{-1} G), \f]
-     * whose covariance is positive definite whatever the rank of \f$ Q \f$, and the look-ahead
-     * likelihood is \f$ \mathcal{N}(r; 0, S) \f$. Otherwise the proposal is the prior of the draws,
-     * and \f$ c \f$ is \a normals.
+     * whose covariance is positive definite whatever the rank of \f$ Q \f$ when \f$ S_0 \f$ is, and
+     * the look-ahead likelihood is \f$ \mathcal{N}(r; 0, S) \f$. Both come from the array form of
+     * the Kalman update of the draws' prior (\ref Kaminski1971 "Kaminski, Bryson, and Schmidt
+     * (1971)"), so that a measurement far more precise than the process noise, whose proposal's
+     * covariance is nearly singular, keeps its precision. Otherwise the proposal is the prior of the
+     * draws, and \f$ c \f$ is \a normals.
+     *
+     * \returns the draws, or NumericError::NotPositiveDefinite if \f$ S \f$ or \f$ S_0 \f$ is
+     * singular, the second of which makes the proposal's covariance singular
      */
     template <bool Guided, typename Sensor, typename Factor>
-    [[nodiscard]] ProposedDraws
+    [[nodiscard]] std::expected<ProposedDraws, NumericError>
     proposeDraws(
         [[maybe_unused]] Sensor const & sensor,
         [[maybe_unused]] ValueVector<Space_, Scalar_> const & center,
@@ -832,40 +850,50 @@ private:
             using Jacobian = typename Linearization::JacobianMatrix;
             using Innovation = typename Linearization::NoiseMatrix;
             using Residual = typename Linearization::InnovationVector;
+            constexpr int M = Jacobian::RowsAtCompileTime;
+            constexpr int N = Jacobian::ColsAtCompileTime;
+            constexpr int MMax = Jacobian::MaxRowsAtCompileTime;
+            constexpr int NMax = Jacobian::MaxColsAtCompileTime;
+            using StateColumns =
+                internal::MatrixOf<Scalar_, internal::sizeSum<M, N>, N, internal::sizeSum<MMax, NMax>, NMax>;
+            using NoiseColumns =
+                internal::MatrixOf<Scalar_, internal::sizeSum<M, N>, M, internal::sizeSum<MMax, NMax>, MMax>;
+            using Gain = internal::MatrixOf<Scalar_, N, M, NMax, MMax>;
             Eigen::Index const n = normals.size();
-            Jacobian whitened = internal::multiply(linearization.jacobian, factor);
-            Innovation innovation = linearization.noise;
-            innovation.noalias() += internal::multiply(whitened, whitened.transpose());
-            auto const llt = Eigen::LLT<Innovation>{innovation};
-            EMRYS_FILTER_ASSERT(
-                llt.info() == Eigen::Success && "the innovation covariance of a guided step must be positive definite"
-            );
-            llt.matrixL().solveInPlace(whitened);
+            Eigen::Index const m = linearization.residual.size();
+            // The array form of the update of the draws' prior, whose root is I, by the
+            // observation z = z^ + G c + e: W = [S_0^{1/2}, G; 0, I], with G = H F, whose
+            // reflections leave the innovation's factor L, the gain's factor below it, and a root
+            // of the proposal's covariance I - G^T S^{-1} G, without forming it.
+            Innovation const noiseRoot = internal::lowerNoiseRoot(linearization.noise);
+            StateColumns columns(m + n, n);
+            columns.topRows(m).noalias() = internal::multiply(linearization.jacobian, factor);
+            columns.bottomRows(n).setIdentity();
+            NoiseColumns lower(m + n, m);
+            lower.topRows(m) = noiseRoot;
+            lower.bottomRows(n).setZero();
+            internal::reflectNoiseColumns(columns, lower);
+            auto const innovationLower = internal::blockOf<M, M>(lower, 0, 0, m, m);
+            // A zero in L makes S singular, and a zero in S_0^{1/2} makes the proposal's covariance
+            // singular, since its determinant is det S_0 / det S.
+            if ((innovationLower.diagonal().array() == Scalar_(0)).any()
+                || (noiseRoot.diagonal().array() == Scalar_(0)).any())
+            {
+                return std::unexpected{NumericError::NotPositiveDefinite};
+            }
             Residual residual = linearization.residual;
-            llt.matrixL().solveInPlace(residual);
-            Matrix covariance = Matrix::Identity(n, n);
-            covariance.noalias() -= internal::multiply(whitened.transpose(), whitened);
-            auto const covarianceLlt = Eigen::LLT<Matrix>{covariance};
-            EMRYS_FILTER_ASSERT(
-                covarianceLlt.info() == Eigen::Success && "the proposal's covariance must be positive definite"
-            );
-            Matrix const lower = covarianceLlt.matrixL();
-            Innovation const innovationLower = llt.matrixL();
-            result.draws.noalias() = internal::multiply(whitened.transpose(), residual);
-            result.draws.noalias() += internal::multiply(lower, normals);
-            Scalar_ logRoot = 0;
-            for (Eigen::Index j = 0; j < n; ++j)
-            {
-                logRoot += Eigen::numext::log(lower(j, j));
-            }
-            Scalar_ logInnovationRoot = 0;
-            for (Eigen::Index j = 0; j < residual.size(); ++j)
-            {
-                logInnovationRoot += Eigen::numext::log(innovationLower(j, j));
-            }
-            result.logRatio = Scalar_(0.5) * (normals.squaredNorm() - result.draws.squaredNorm()) + logRoot;
+            internal::solveInPlace(innovationLower.template triangularView<Eigen::Lower>(), residual);
+            Gain const gain = internal::blockOf<N, M>(lower, m, 0, n, m);
+            Matrix const root = internal::blockOf<N, N>(columns, m, 0, n, n);
+            result.draws.noalias() = internal::multiply(gain, residual);
+            result.draws.noalias() += internal::multiply(root, normals);
+            Scalar_ const logInnovationRoot = innovationLower.diagonal().array().log().sum();
+            Scalar_ const logNoiseRoot = noiseRoot.diagonal().array().abs().log().sum();
+            // log |det root| = log det S_0^{1/2} - log det L.
+            result.logRatio =
+                Scalar_(0.5) * (normals.squaredNorm() - result.draws.squaredNorm()) + logNoiseRoot - logInnovationRoot;
             result.logLookAhead = -Scalar_(0.5) * residual.squaredNorm() - logInnovationRoot
-                                - Scalar_(0.5) * Scalar_(residual.size()) * log2Pi<Scalar_>();
+                                - Scalar_(0.5) * Scalar_(m) * log2Pi<Scalar_>();
         }
         return result;
     }
@@ -993,17 +1021,28 @@ private:
             auto lookAheads = Eigen::Map<Weights>{m_lookAheads.data(), count};
             auto centers = Eigen::Map<States>{m_centers.data(), rows, count};
             Difference const zero = Difference::Zero(noiseRows);
+            auto failed = std::atomic_flag{};
             internal::forEachIndex(policy, count, [&](Eigen::Index i) {
                 Vector const center = centerOf(i);
                 if constexpr (Guided)
                 {
-                    lookAheads(i) = proposeDraws<true>(sensor, center, factor, zero).logLookAhead;
+                    auto const drawn = proposeDraws<true>(sensor, center, factor, zero);
+                    if (!drawn)
+                    {
+                        failed.test_and_set();
+                        return;
+                    }
+                    lookAheads(i) = drawn->logLookAhead;
                 }
                 else
                 {
                     centers.col(i) = center;
                 }
             });
+            if (failed.test())
+            {
+                return std::unexpected{NumericError::NotPositiveDefinite};
+            }
             if constexpr (!Guided)
             {
                 internal::fillLogLikelihoods(
@@ -1057,6 +1096,7 @@ private:
         auto increments = Eigen::Map<Weights>{m_increments.data(), count};
         auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
         auto lookAheads = Eigen::Map<Weights>{m_lookAheads.data(), count};
+        auto failed = std::atomic_flag{};
         internal::forEachIndex(policy, count, [&](Eigen::Index j) {
             Vector const moved{process.propagateValue(std::as_const(m_state).state(j), step)};
             Vector center = moved;
@@ -1064,16 +1104,25 @@ private:
             centers.col(j) = center;
             Difference const normals = draws.col(j);
             auto const drawn = proposeDraws<Guided>(sensor, center, factor, normals);
+            if (!drawn)
+            {
+                failed.test_and_set();
+                return;
+            }
             // From the step itself, so that without a method the particle is propagate()'s, bitwise.
-            Vector next = Emrys::plus(space, moved, Difference{internal::multiply(factor, drawn.draws)});
+            Vector next = Emrys::plus(space, moved, Difference{internal::multiply(factor, drawn->draws)});
             Emrys::normalizeValues(space, next);
             proposals.col(j) = next;
-            ratios(j) = drawn.logRatio;
+            ratios(j) = drawn->logRatio;
             if constexpr (Guided)
             {
-                lookAheads(j) = drawn.logLookAhead;
+                lookAheads(j) = drawn->logLookAhead;
             }
         });
+        if (failed.test())
+        {
+            return std::unexpected{NumericError::NotPositiveDefinite};
+        }
         internal::fillLogLikelihoods(
             policy,
             measurement,

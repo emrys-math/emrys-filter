@@ -792,6 +792,78 @@ oneBranch(Innovation<MeasurementSpace, Scalar> innovation, bool accepted = true)
     };
 }
 
+/** \returns a lower-triangular root of the measurement noise \a noise, \f$ S_0 \f$: its Cholesky
+ * factor, or, for a noise that is not positive definite, the pivoted root of defaultRoot()
+ * triangularized, which has a zero on its diagonal where \f$ S_0 \f$ is singular
+ */
+template <typename NoiseMatrix>
+[[nodiscard]] NoiseMatrix
+lowerNoiseRoot(NoiseMatrix const & noise)
+{
+    if (auto const root = roots::Cholesky{}.root(noise))
+    {
+        return NoiseMatrix{*root};
+    }
+    return NoiseMatrix{lowerTriangularRoot(roots::Pivoted{}.root(noise))};
+}
+
+/** The reflections of the array form of the Kalman update (see foldIntoSqrt()): given the noise
+ * columns \a lower, whose top rows are a lower-triangular root \f$ S_0^{1/2} \f$ and whose other
+ * rows are zero, and the state columns \a columns, \f$ H R \f$ above \f$ R \f$ for a root
+ * \f$ R \f$ of the prior covariance, leaves in \a lower the first columns of the lower-triangular
+ * factor \f$ L \f$ of \f$ W = [\,\text{noise columns}\;\; \text{state columns}\,] \f$, with a
+ * nonnegative diagonal, and in \a columns, below the rows it zeroes, a root of the posterior
+ * covariance.
+ *
+ * Column \f$ j \f$ of \f$ L \f$ comes from noise column \f$ j \f$ and the state columns alone: a
+ * reflection of those columns from the right that leaves row \f$ j \f$ only in the noise column's,
+ * which is then column \f$ j \f$ of \f$ L \f$, and the state columns zero at row \f$ j \f$; no other
+ * column of \f$ W \f$ is nonzero at row \f$ j \f$ or above. Whole columns are reflected, since what
+ * lies above row \f$ j \f$ in them is zero.
+ */
+template <typename StateColumns, typename NoiseColumns>
+void
+reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
+{
+    using Scalar = typename NoiseColumns::Scalar;
+    Eigen::Index const m = lower.cols();
+    Eigen::Index const n = columns.cols();
+    for (Eigen::Index j = 0; j < m; ++j)
+    {
+        Scalar const head = lower(j, j);
+        Scalar const tailNorm = columns.row(j).squaredNorm();
+        // As Eigen's makeHouseholder(): no reflection where the row's tail is zero, and a NaN
+        // reflected through.
+        if (!(tailNorm == Scalar(0)))
+        {
+            Scalar const length = Eigen::numext::sqrt(head * head + tailNorm);
+            Scalar const beta = head >= Scalar(0) ? -length : length;
+            Scalar const tau = (beta - head) / beta;
+            Scalar const toEssential = Scalar(1) / (head - beta);
+            // The reflection is I - tau u u^T, with u = (1, v) and v the row's tail times
+            // toEssential; W u is the noise column plus the state columns weighted by v.
+            auto noise = lower.col(j);
+            typename NoiseColumns::ColXpr::PlainObject product = noise;
+            for (Eigen::Index c = 0; c < n; ++c)
+            {
+                product += (columns(j, c) * toEssential) * columns.col(c);
+            }
+            product *= tau;
+            noise -= product;
+            for (Eigen::Index c = 0; c < n; ++c)
+            {
+                columns.col(c) -= (columns(j, c) * toEssential) * product;
+            }
+            noise(j) = beta;
+            columns.row(j).setZero();
+        }
+        if (lower(j, j) < Scalar(0))
+        {
+            lower.col(j) *= Scalar(-1);
+        }
+    }
+}
+
 /** Folds the linearization \a linearization of a measurement into the square-root form \a state
  * (decisions.md [gaussian-forms]): the joint of the innovation and the state has the rectangular root
  * \f[ W = \begin{bmatrix} H S & S_0^{1/2} \\ S & 0 \end{bmatrix}, \qquad
@@ -854,53 +926,9 @@ foldIntoSqrt(
     columns.topRows(m).noalias() = multiply(linearization.jacobian, asTriangular<Eigen::Lower>(factor));
     columns.bottomRows(n) = factor;
     NoiseColumns lower(m + n, m);
-    if (auto const noiseRoot = roots::Cholesky{}.root(linearization.noise))
-    {
-        lower.topRows(m) = *noiseRoot;
-    }
-    else
-    {
-        lower.topRows(m) = lowerTriangularRoot(roots::Pivoted{}.root(linearization.noise));
-    }
+    lower.topRows(m) = lowerNoiseRoot(linearization.noise);
     lower.bottomRows(n).setZero();
-    // Column j of L, from noise column j and the n state columns: a reflection of those n + 1
-    // columns from the right that leaves row j only in the noise column's, which is then column j
-    // of L, and the state columns zero at row j; no other column of W is nonzero at row j or
-    // above. Whole columns are reflected, since what lies above row j in them is zero.
-    for (Eigen::Index j = 0; j < m; ++j)
-    {
-        Scalar const head = lower(j, j);
-        Scalar const tailNorm = columns.row(j).squaredNorm();
-        // As Eigen's makeHouseholder(): no reflection where the row's tail is zero, and a NaN
-        // reflected through.
-        if (!(tailNorm == Scalar(0)))
-        {
-            Scalar const length = Eigen::numext::sqrt(head * head + tailNorm);
-            Scalar const beta = head >= Scalar(0) ? -length : length;
-            Scalar const tau = (beta - head) / beta;
-            Scalar const toEssential = Scalar(1) / (head - beta);
-            // The reflection is I - tau u u^T, with u = (1, v) and v the row's tail times
-            // toEssential; W u is the noise column plus the state columns weighted by v.
-            auto noise = lower.col(j);
-            typename NoiseColumns::ColXpr::PlainObject product = noise;
-            for (Eigen::Index c = 0; c < n; ++c)
-            {
-                product += (columns(j, c) * toEssential) * columns.col(c);
-            }
-            product *= tau;
-            noise -= product;
-            for (Eigen::Index c = 0; c < n; ++c)
-            {
-                columns.col(c) -= (columns(j, c) * toEssential) * product;
-            }
-            noise(j) = beta;
-            columns.row(j).setZero();
-        }
-        if (lower(j, j) < Scalar(0))
-        {
-            lower.col(j) *= Scalar(-1);
-        }
-    }
+    reflectNoiseColumns(columns, lower);
     auto const innovationFactor = blockOf<M, M>(lower, 0, 0, m, m);
     if ((innovationFactor.diagonal().array() == Scalar(0)).any())
     {

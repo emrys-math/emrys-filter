@@ -5,10 +5,12 @@
 // the state the particle moved from, computed here in plain Eigen, and an auxiliary step leaves
 // every weight equal. On a linear Gaussian model the guided, auxiliary, and moved filters stay near
 // the Kalman filter, and with a precise measurement the guided step keeps an effective sample size
-// where the bootstrap step loses it. A noiseless block stays exactly as it was. A range measurement
-// guides by sigma points. A move separates the copies a resampling made and leaves the moments
-// where they were. A fixed-step model steps as its continuous model does, a measurement no particle
-// explains leaves a propagation, and the record a move reads ends where the filter says it does.
+// where the bootstrap step loses it; one far more precise than the process noise keeps the optimal
+// weights, and one with no noise is an error. A noiseless block stays exactly as it was. A range
+// measurement guides by sigma points. A move separates the copies a resampling made and leaves the
+// moments where they were. A fixed-step model steps as its continuous model does, a measurement no
+// particle explains leaves a propagation, and the record a move reads ends where the filter says it
+// does.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
@@ -313,6 +315,64 @@ TEST(ParticleProposals, AGuidedStepKeepsItsEffectiveSampleSizeUnderAPreciseMeasu
     EXPECT_LT(bootstrap.state().ess().value(), 3.0);
     EXPECT_GT(guided.state().ess().value(), 20.0);
     EXPECT_GT(guided.state().ess().value(), 10 * bootstrap.state().ess().value());
+}
+
+// A fix of variance 1e-18 against a position's process variance of 1/30: the proposal's variance
+// relative to the draws' prior is about 3e-17, below the epsilon of double, so I - G^T S^-1 G
+// formed would have lost every digit. Taken by the array form, every particle lands on the fix, and
+// the weights are still the optimal proposal's, as in TheOptimalProposalWeightsByTheStateMovedFrom,
+// to within what a double holds of the likelihood at the drawn state: a position near 5 is known to
+// about 1e-15, a millionth of the fix's deviation of 1e-9, so each weight to about 1e-6 (1.4e-6 seen).
+TEST(ParticleProposals, AGuidedStepKeepsItsPrecisionUnderAFarMorePreciseMeasurement)
+{
+    auto seed = std::mt19937_64{12};
+    auto const before = drawParticles(300, seed);
+    auto filter = ParticleFilter{makeModel(), before};
+    auto const z = fixAt(1);
+    double const variance = 1e-18;
+    auto rng = std::mt19937_64{21};
+    auto const stepped = filter.step(1.0, observe(Emrys::methods::linearized(), fixModel(variance), z), rng);
+    ASSERT_TRUE(stepped.has_value());
+    ASSERT_TRUE(stepped->accepted);
+    Eigen::MatrixXd const positions = filter.state().states().topRows(2);
+    EXPECT_LT((positions.colwise() - z).cwiseAbs().maxCoeff(), 1e-7);
+    Eigen::Matrix4d const q = FixedStepModel{makeModel(), State{}, 1.0}.noise();
+    Eigen::Matrix2d const s = q.topLeftCorner<2, 2>() + variance * Eigen::Matrix2d::Identity();
+    auto const llt = Eigen::LLT<Eigen::Matrix2d>{s};
+    Eigen::ArrayXd expected(before.size());
+    for (Eigen::Index i = 0; i < before.size(); ++i)
+    {
+        Eigen::Vector4d const moved = Emrys::propagate(State{}, Eigen::Vector4d{before.state(i)}, makeModel(), 1.0);
+        Eigen::Vector2d const whitened = llt.matrixL().solve(z - moved.head<2>());
+        expected(i) = -0.5 * whitened.squaredNorm() - std::log(llt.matrixLLT()(0, 0) * llt.matrixLLT()(1, 1))
+                    - std::log(2 * std::numbers::pi);
+    }
+    double const logMean = std::log(expected.exp().mean());
+    EXPECT_NEAR(stepped->logLikelihood(), logMean, 1e-7);
+    Eigen::ArrayXd const weights = expected - logMean - std::log(double(before.size()));
+    EXPECT_LT((filter.state().logWeights() - weights).abs().maxCoeff(), 1e-5);
+}
+
+// A fix with no noise makes the proposal's covariance singular, since the draws must then explain it
+// exactly: a guided step and an auxiliary step return NotPositiveDefinite, with the particles, the
+// weights, and the resampling count as they were.
+TEST(ParticleProposals, ANoiselessFixIsAnErrorThatLeavesTheFilter)
+{
+    auto seed = std::mt19937_64{13};
+    auto const particles = drawParticles(200, seed);
+    auto resampling = std::mt19937_64{22};
+    auto filter = ParticleFilter{makeModel(), particles, upkeep::resample(resampling)};
+    auto const fix = observe(Emrys::methods::linearized(), fixModel(0.0), fixAt(1));
+    auto rng = std::mt19937_64{23};
+    auto const stepped = filter.step(1.0, fix, rng);
+    ASSERT_FALSE(stepped.has_value());
+    EXPECT_EQ(stepped.error(), Emrys::NumericError::NotPositiveDefinite);
+    auto const auxiliary = filter.auxiliaryStep(1.0, fix, rng);
+    ASSERT_FALSE(auxiliary.has_value());
+    EXPECT_EQ(auxiliary.error(), Emrys::NumericError::NotPositiveDefinite);
+    EXPECT_EQ(filter.state().states(), particles.states());
+    EXPECT_TRUE((filter.state().logWeights() == particles.logWeights()).all());
+    EXPECT_EQ(filter.state().resampleCount(), 0);
 }
 
 // A block with no noise has a zero column in the noise's factor, so a guided step leaves it
