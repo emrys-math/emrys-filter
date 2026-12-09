@@ -109,12 +109,13 @@ auto
 batchedModel()
 {
     return Emrys::processModel(
-        Emrys::batched([](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             Emrys::block<Position>(outSpace, Emrys::values(y)) =
                 Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
             Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
-        }),
+        },
+        Emrys::batched(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.1))
@@ -127,9 +128,10 @@ batchedFix(Eigen::Vector2d const & z)
 {
     return observe(
         Emrys::measurementModel(
-            Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 Emrys::values(y) = Emrys::block<Position>(inSpace, x);
-            }),
+            },
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
         ),
@@ -148,9 +150,10 @@ batchedBiasedFix(Eigen::Vector2d const & z)
 {
     return observe(
         Emrys::measurementModel(
-            Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
                 Emrys::values(y) = Emrys::block<Position>(inSpace, x) + Emrys::block<FixBias>(inSpace, x);
-            }),
+            },
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>, Emrys::path<FixBias>),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}}),
             Emrys::affine(Emrys::path<FixBias>)
@@ -422,10 +425,11 @@ makeBatchedLaplaceFix(Eigen::Vector2d const & z)
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
             Emrys::logLikelihood(
-                Emrys::batched([](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
+                [](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
                     Emrys::values(y) =
                         -(Emrys::block<Position>(inSpace, x).colwise() - observed).cwiseAbs().colwise().sum();
-                })
+                },
+                Emrys::batched()
             )
         ),
         z

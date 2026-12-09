@@ -23,7 +23,9 @@
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Product.h>
+#include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
+#include <EmrysFilter/Models/PointOutput.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Selection.h>
@@ -1433,6 +1435,19 @@ logLikelihood(G && function)
 }
 
 /** \ingroup Models
+ * \returns the logLikelihood() policy of \a function given batched(), which takes every point at
+ * once, <tt>g(inSpace, X, z, Y)</tt>, and writes one log-likelihood per column of \c X into \c Y
+ * (decisions.md [batched-functions])
+ */
+template <typename G>
+    requires(!MatrixExpression<G> && !Space<std::remove_cvref_t<G>>)
+[[nodiscard]] LogLikelihood<internal::BatchedFunction<std::remove_cvref_t<G>>>
+logLikelihood(G && function, Batched batched)
+{
+    return {internal::batchedFunction(std::forward<G>(function), batched)};
+}
+
+/** \ingroup Models
  * \brief A draw of the observation that a measurement model known by its likelihood alone makes of
  * a state, as sample() declares it, for simulate() (decisions.md [likelihood-measurements],
  * [model-policies]): a function <tt>g(inSpace, x, rng)</tt> of the model's input space instance, its
@@ -1529,6 +1544,8 @@ enum class PolicyKind
     logLikelihood,
     sample,
     outputSpace,
+    batched,
+    writesJacobians,
     discreteNoise  ///< internal: a built-in process model's closed-form noise over the step
 };
 
@@ -1611,6 +1628,12 @@ inline constexpr std::optional<PolicyKind> policyKind<OutputSpace<X>>{PolicyKind
 
 template <typename G>
 inline constexpr std::optional<PolicyKind> policyKind<DiscreteNoise<G>>{PolicyKind::discreteNoise};
+
+template <>
+inline constexpr std::optional<PolicyKind> policyKind<Batched>{PolicyKind::batched};
+
+template <>
+inline constexpr std::optional<PolicyKind> policyKind<WritesJacobians>{PolicyKind::writesJacobians};
 /// \endcond
 
 /** Whether \a T is a policy a model takes. */
@@ -1669,7 +1692,8 @@ struct PolicySet
     static_assert(
         (ModelPolicy<Policies> && ...),
         "a model takes its function and then its policies, in any order: reads(), writes(), affine(), "
-        "additiveNoise(), continuousNoise(), logLikelihood(), and outputSpace()"
+        "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), and "
+        "writesJacobians()"
     );
 
     /** The kinds given, in order. */
@@ -1708,6 +1732,10 @@ struct PolicySet
 
     static_assert(distinct(), "a model takes each policy at most once");
 
+    /** Whether batched() or writesJacobians() is given, which say how the model's function is called. */
+    static constexpr bool callsFunction = position(PolicyKind::batched) < sizeof...(Policies)
+                                       || position(PolicyKind::writesJacobians) < sizeof...(Policies);
+
     /** Whether the policy of kind \a K is given. */
     template <PolicyKind K>
     static constexpr bool has = position(K) < sizeof...(Policies);
@@ -1728,6 +1756,59 @@ struct PolicySet
         return std::get<has<K> ? position(K) : 0>(policies);
     }
 };
+
+/** Whether \a Policy is batched() or writesJacobians(), which say how a model's function is called. */
+template <typename Policy>
+inline constexpr bool isFunctionCall = policyKind<std::remove_cvref_t<Policy>> == PolicyKind::batched
+                                    || policyKind<std::remove_cvref_t<Policy>> == PolicyKind::writesJacobians;
+
+/** \returns \a make called with \a function as batched() and writesJacobians() among \a policies say
+ * it is called, a BatchedFunction or a WritesJacobiansFunction, and the other policies: how a model
+ * given its function takes them (decisions.md [argument-wrappers], [batched-functions])
+ */
+template <typename Make, typename F, typename... Policies>
+[[nodiscard]] auto
+withFunctionCall(Make const & make, F && function, Policies &&... policies)
+{
+    using Set = PolicySet<std::remove_cvref_t<Policies>...>;
+    auto batched = Batched{};
+    (
+        [&] {
+            if constexpr (std::is_same_v<std::remove_cvref_t<Policies>, Batched>)
+            {
+                batched = policies;
+            }
+        }(),
+        ...
+    );
+    auto made = [&] {
+        if constexpr (Set::template has<PolicyKind::batched>)
+        {
+            using Mark = std::conditional_t<Set::template has<PolicyKind::writesJacobians>, PerColumn, NoJacobians>;
+            return batchedFunction<Mark>(std::forward<F>(function), batched);
+        }
+        else
+        {
+            return WritesJacobiansFunction<std::remove_cvref_t<F>>{std::forward<F>(function)};
+        }
+    }();
+    auto others = std::tuple_cat([&] {
+        if constexpr (isFunctionCall<Policies>)
+        {
+            return std::tuple<>{};
+        }
+        else
+        {
+            return std::tuple<std::remove_cvref_t<Policies>>{std::forward<Policies>(policies)};
+        }
+    }()...);
+    return std::apply(
+        [&](auto &&... other) {
+            return make(std::move(made), std::forward<decltype(other)>(other)...);
+        },
+        std::move(others)
+    );
+}
 
 /** \returns the placed part \a part of additive noise as a factor of a Product over \a space:
  * itself, a distribution placed by tag path

@@ -1020,7 +1020,18 @@ template <typename F, typename... Policies>
 [[nodiscard]] auto
 measurementModel(F && function, Policies &&... policies)
 {
-    if constexpr (internal::hasAffineShared<Policies...>)
+    if constexpr ((internal::isFunctionCall<Policies> || ...))
+    {
+        // batched() and writesJacobians() wrap the function before affine() rewrites it.
+        return internal::withFunctionCall(
+            [](auto && made, auto &&... others) {
+                return measurementModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
+            },
+            std::forward<F>(function),
+            std::forward<Policies>(policies)...
+        );
+    }
+    else if constexpr (internal::hasAffineShared<Policies...>)
     {
         // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
@@ -1156,6 +1167,11 @@ template <internal::ModelPolicy... Policies>
 [[nodiscard]] auto
 measurementModel(Policies &&... policies)
 {
+    static_assert(
+        !internal::PolicySet<std::remove_cvref_t<Policies>...>::callsFunction,
+        "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
+        "neither"
+    );
     if constexpr (internal::hasAffineMap<Policies...>)
     {
         // A model without a function: affine() is its whole map (decisions.md [linear-sensors]).

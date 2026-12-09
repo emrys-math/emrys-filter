@@ -64,7 +64,7 @@ auto
 batchedShiftedRange()
 {
     return Emrys::measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             ++rangeCalls;
             rangeColumns += int(x.cols());
@@ -74,7 +74,8 @@ batchedShiftedRange()
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm())) + v(0, j);
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>, path<Velocity>),
         writes(path<Range>),
         Emrys::additiveNoise(rangeNoise())

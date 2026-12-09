@@ -26,7 +26,6 @@ CONCEPTS = {
     'resamplers': ['Resampler'],
     'upkeep': ['UpkeepOperation'],
     'execution': ['ExecutionPolicy'],
-    'jacobians': ['JacobianMark'],
 }
 
 

@@ -130,7 +130,7 @@ On Linux most of each side's step is libstdc++'s `std::normal_distribution`, who
 | 2D | 833 | 900 | 885 | 913 |
 | 3D | 1,345 | 1,482 | 1,451 | 1,397 |
 
-The batched likelihood takes a batch of particles in one call, at most 65536 unless its function says otherwise with `batchSize(n)`. On Windows with Clang it takes 1.40 to 1.41 times the hand code's time at every count from a thousand particles to a million, in 2D and in 3D, against 1.34 to 1.37 for the noise's likelihood at each particle; with MSVC 1.42 to 1.46, against 1.38 to 1.54. Before `82425bd` the batch was one call over every particle, whose input and output outgrew the cache: at a million particles it took 1.47 and 1.55 times with Clang.
+The batched likelihood takes a batch of particles in one call, at most 65536 unless its model says otherwise with `batched(n)`. On Windows with Clang it takes 1.40 to 1.41 times the hand code's time at every count from a thousand particles to a million, in 2D and in 3D, against 1.34 to 1.37 for the noise's likelihood at each particle; with MSVC 1.42 to 1.46, against 1.38 to 1.54. Before `82425bd` the batch was one call over every particle, whose input and output outgrew the cache: at a million particles it took 1.47 and 1.55 times with Clang.
 
 ## With MSVC
 

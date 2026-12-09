@@ -447,9 +447,10 @@ TEST(Parallel, BatchedLikelihoodsWithAnInputMatchSequential)
     {};
 
     auto const model = Emrys::measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             Emrys::values(y) = Emrys::block<Position>(inSpace, x).colwise().norm() + Emrys::block<Bias>(inSpace, x);
-        }),
+        },
+        Emrys::batched(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         Emrys::additiveNoise(
             GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{0.25}}

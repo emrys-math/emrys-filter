@@ -445,7 +445,7 @@ TEST(SelectedReads, LikelihoodsOfSamplesAreTheirTaggedBlocks)
 TEST(SelectedReads, AReturnedJacobianIsOverTheSelection)
 {
     using In = Composite<Position, Landmarks>;
-    auto const returning = Emrys::writesJacobians([](Emrys::ValueVector<In, double> const & x, auto & output) {
+    auto const returning = [](Emrys::ValueVector<In, double> const & x, auto & output) {
         Eigen::Index const count = (x.size() - 2) / 2;
         Eigen::VectorXd value(count);
         Eigen::MatrixXd jacobian = Eigen::MatrixXd::Zero(count, x.size());
@@ -461,12 +461,13 @@ TEST(SelectedReads, AReturnedJacobianIsOverTheSelection)
         {
             Emrys::jacobian(output) = jacobian;
         }
-    });
+    };
     Eigen::Matrix2d const noise = 0.04 * Eigen::Matrix2d::Identity();
     Eigen::Vector2d const observed{9.0, 11.0};
     auto const lastAndFirst = std::array{2, 0};
     auto const supplied = measurementModel(
         returning,
+        Emrys::writesJacobians(),
         reads(path<Position>, path<Landmarks>[lastAndFirst]),
         outputSpace(Ranges{Range{}, 2}),
         additiveNoise(noise)

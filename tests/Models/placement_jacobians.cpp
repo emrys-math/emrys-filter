@@ -219,7 +219,7 @@ auto
 batchedRangePart()
 {
     return measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             ++batchedCalls;
             batchedColumns += int(x.cols());
@@ -228,7 +228,8 @@ batchedRangePart()
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>),
         writes(path<Range>),
         additiveNoise(noiseOfRange())
@@ -240,14 +241,15 @@ auto
 rangePartWithJacobian()
 {
     return measurementModel(
-        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & output) {
             auto const p = block<Position>(inSpace, x);
             Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = Eigen::Matrix<double, 1, 2>{p.transpose() / p.norm()};
             }
-        }),
+        },
+        Emrys::writesJacobians(),
         reads(path<Position>),
         writes(path<Range>),
         additiveNoise(noiseOfRange())
@@ -258,14 +260,15 @@ auto
 bearingPartWithJacobian()
 {
     return measurementModel(
-        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & output) {
             auto const p = block<Position>(inSpace, x);
             Emrys::value(output) = Eigen::Matrix<double, 1, 1>{std::atan2(p(1), p(0))};
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = Eigen::Matrix<double, 1, 2>{-p(1), p(0)} / p.squaredNorm();
             }
-        }),
+        },
+        Emrys::writesJacobians(),
         reads(path<Position>),
         writes(path<Bearing>),
         additiveNoise(noiseOfBearing())

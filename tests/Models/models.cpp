@@ -593,7 +593,7 @@ TEST(Measurement, AReturnedJacobianMatchesAutoDiff)
             + T(0.1) * p(0) * block<FixNoise>(inSpace, state)
         };
     };
-    auto const returning = Emrys::writesJacobians(
+    auto const returning =
         [&](auto const & inSpace, auto const & outSpace, Eigen::Matrix<double, 5, 1> const & state, auto & output) {
             Eigen::Vector2d const p = block<Position>(inSpace, state);
             Eigen::Vector2d const v = block<FixNoise>(inSpace, state);
@@ -607,14 +607,18 @@ TEST(Measurement, AReturnedJacobianMatchesAutoDiff)
             {
                 Emrys::jacobian(output) = jacobian;
             }
-        }
-    );
+        };
     auto const read = reads(path<Position>, path<Bias>, path<FixNoise>);
     auto const noise = GaussianParams<FixNoise>{Eigen::Vector2d::Zero(), R};
     auto const automatic = Emrys::update(x, observe(methods::linearized(), measurementModel(measure, read), z, noise));
     auto const supplied = Emrys::update(
         x,
-        observe(methods::linearized(), measurementModel(returning, read, outputSpace(Linear<2>{})), z, noise)
+        observe(
+            methods::linearized(),
+            measurementModel(returning, Emrys::writesJacobians(), read, outputSpace(Linear<2>{})),
+            z,
+            noise
+        )
     );
     ASSERT_TRUE(automatic);
     ASSERT_TRUE(supplied);
@@ -743,7 +747,7 @@ TEST(Measurement, AnOutlierFavorsTheOutlierComponent)
     noise.add(std::log(0.05), Eigen::Vector2d::Zero(), 400 * R);
     Eigen::Vector2d const expected = H * x.mean();
     auto const fix = measurementModel(
-        Emrys::writesJacobians([](auto const & inSpace, auto const &, Eigen::Vector3d const & state, auto & output) {
+        [](auto const & inSpace, auto const &, Eigen::Vector3d const & state, auto & output) {
             Eigen::Matrix<double, 2, 3> jacobian;
             jacobian << Eigen::Matrix2d::Identity(), Eigen::Vector2d::Ones();
             Emrys::value(output) = Eigen::Vector2d{
@@ -753,7 +757,8 @@ TEST(Measurement, AnOutlierFavorsTheOutlierComponent)
             {
                 Emrys::jacobian(output) = jacobian;
             }
-        }),
+        },
+        Emrys::writesJacobians(),
         reads(path<Position>, path<Bias>),
         additiveNoise(noise)
     );

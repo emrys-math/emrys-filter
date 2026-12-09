@@ -317,24 +317,24 @@ TEST(Transform, AutoDiffMatchesAReturnedJacobian)
         Eigen::Vector2d{-1.0, 1.0},
         0.04 * Eigen::Matrix2d::Identity()
     };
-    auto const withJacobian =
-        Emrys::writesJacobians([&](auto const & inSpace, Eigen::Matrix<double, 6, 1> const & joint, auto & output) {
-            Eigen::Vector4d const state = Emrys::block<State>(inSpace, joint);
-            Eigen::Vector2d const position = Emrys::block<SensorPosition>(inSpace, joint);
-            auto const [jx, js] = jacobian(state, position);
-            Eigen::Matrix<double, 2, 6> whole;
-            whole << jx, js;
-            Emrys::value(output) = rangeBearing(inSpace, joint);
-            if (Emrys::wantsJacobians(output))
-            {
-                Emrys::jacobian(output) = whole;
-            }
-        });
+    auto const withJacobian = [&](auto const & inSpace, Eigen::Matrix<double, 6, 1> const & joint, auto & output) {
+        Eigen::Vector4d const state = Emrys::block<State>(inSpace, joint);
+        Eigen::Vector2d const position = Emrys::block<SensorPosition>(inSpace, joint);
+        auto const [jx, js] = jacobian(state, position);
+        Eigen::Matrix<double, 2, 6> whole;
+        whole << jx, js;
+        Emrys::value(output) = rangeBearing(inSpace, joint);
+        if (Emrys::wantsJacobians(output))
+        {
+            Emrys::jacobian(output) = whole;
+        }
+    };
     auto const read = reads(path<State>, path<SensorPosition>);
     auto const automatic = Emrys::transform(methods::linearized(), rangeBearing, read, withCross(x), sensor);
     auto const supplied = Emrys::transform(
         methods::linearized(),
         withJacobian,
+        Emrys::writesJacobians(),
         read,
         Emrys::outputSpace(Emrys::Linear<2>{}),
         withCross(x),

@@ -38,8 +38,6 @@ using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::ParticleSet;
 
-namespace jacobians = Emrys::jacobians;
-
 namespace
 {
 
@@ -89,14 +87,15 @@ batchedRange(double z, std::atomic<int> * calls, std::atomic<int> * columns)
         Emrys::measurementModel(
             Emrys::reads(Emrys::path<Position>),
             Emrys::logLikelihood(
-                Emrys::batched([calls, columns](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
+                [calls, columns](auto const & inSpace, auto const & x, auto const & observed, auto & y) {
                     ++*calls;
                     *columns += int(x.cols());
                     auto const r =
                         (observed(0) - Emrys::block<Position>(inSpace, x).colwise().norm().array()) / rangeDeviation;
                     Emrys::values(y) =
                         (-0.5 * r.square() - std::log(rangeDeviation * std::sqrt(2 * std::numbers::pi))).matrix();
-                })
+                },
+                Emrys::batched()
             )
         ),
         Eigen::Matrix<double, 1, 1>{z}
@@ -150,33 +149,32 @@ rangeModel()
     );
 }
 
-// The same range batched, without Jacobians or, given jacobians::perColumn(), with each column's.
-template <typename... Mark>
+// The same range batched, without Jacobians or, given writesJacobians() after batched, with each column's.
+template <typename... Extra>
 auto
-batchedRangeModel(Mark... mark)
+batchedRangeModel(Emrys::Batched batched = Emrys::batched(), Extra... extra)
 {
     return Emrys::measurementModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                ++rangeCalls;
-                rangeColumns += int(x.cols());
-                auto const p = Emrys::block<Position>(inSpace, x);
-                for (Eigen::Index j = 0; j < x.cols(); ++j)
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++rangeCalls;
+            rangeColumns += int(x.cols());
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
+                Emrys::values(y)(0, j) = r;
+                if constexpr ((std::is_same_v<Extra, Emrys::WritesJacobians> || ...))
                 {
-                    T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
-                    Emrys::values(y)(0, j) = r;
-                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
+                    if (Emrys::wantsJacobian<Position>(y))
                     {
-                        if (Emrys::wantsJacobian<Position>(y))
-                        {
-                            Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
-                        }
+                        Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
                     }
                 }
-            },
-            mark...
-        ),
+            }
+        },
+        batched,
+        extra...,
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise())
@@ -201,49 +199,48 @@ velocityModel()
     );
 }
 
-// The same model batched, without Jacobians or, given jacobians::perColumn(), with the one Jacobian
+// The same model batched, without Jacobians or, given writesJacobians() after batched, with the one Jacobian
 // of the linear step, written once: the model's affine() names both blocks shared(path<Name>).
-template <typename... Mark>
+template <typename... Extra>
 auto
-batchedVelocityModel(Mark... mark)
+batchedVelocityModel(Emrys::Batched batched = Emrys::batched(), Extra... extra)
 {
     return Emrys::processModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                ++stepCalls;
-                stepColumns += int(x.cols());
-                if constexpr (!std::is_same_v<T, double>)
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++stepCalls;
+            stepColumns += int(x.cols());
+            if constexpr (!std::is_same_v<T, double>)
+            {
+                ++dualStepCalls;
+            }
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
+            if constexpr ((std::is_same_v<Extra, Emrys::WritesJacobians> || ...))
+            {
+                Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
+                position.topRows<2>().setIdentity();
+                Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
+                velocity.topRows<2>() = dt * Eigen::Matrix2d::Identity();
+                velocity.bottomRows<2>().setIdentity();
+                if (Emrys::wantsJacobian<Position>(y))
                 {
-                    ++dualStepCalls;
+                    Emrys::jacobian<Position>(y) = position.cast<T>();
                 }
-                Emrys::block<Position>(outSpace, Emrys::values(y)) =
-                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
-                Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
-                if constexpr ((Emrys::JacobianMark<Mark> || ...))
+                if (Emrys::wantsJacobian<Velocity>(y))
                 {
-                    Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
-                    position.topRows<2>().setIdentity();
-                    Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
-                    velocity.topRows<2>() = dt * Eigen::Matrix2d::Identity();
-                    velocity.bottomRows<2>().setIdentity();
-                    if (Emrys::wantsJacobian<Position>(y))
-                    {
-                        Emrys::jacobian<Position>(y) = position.cast<T>();
-                    }
-                    if (Emrys::wantsJacobian<Velocity>(y))
-                    {
-                        Emrys::jacobian<Velocity>(y) = velocity.cast<T>();
-                    }
+                    Emrys::jacobian<Velocity>(y) = velocity.cast<T>();
                 }
-            },
-            mark...
-        ),
+            }
+        },
+        batched,
+        extra...,
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
         [] {
-            if constexpr ((Emrys::JacobianMark<Mark> || ...))
+            if constexpr ((std::is_same_v<Extra, Emrys::WritesJacobians> || ...))
             {
                 return Emrys::affine(Emrys::shared(Emrys::path<Position>), Emrys::shared(Emrys::path<Velocity>));
             }
@@ -255,41 +252,40 @@ batchedVelocityModel(Mark... mark)
     );
 }
 
-// The same model batched with jacobians::perColumn(), writing its Jacobian at each column: affine()
+// The same model batched with writesJacobians(), writing its Jacobian at each column: affine()
 // names its blocks without shared().
 auto
 columnVelocityModel()
 {
     return Emrys::processModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                if constexpr (!std::is_same_v<T, double>)
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            if constexpr (!std::is_same_v<T, double>)
+            {
+                ++dualStepCalls;
+            }
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
+            Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
+            position.topRows<2>().setIdentity();
+            Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
+            velocity.topRows<2>() = dt * Eigen::Matrix2d::Identity();
+            velocity.bottomRows<2>().setIdentity();
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                if (Emrys::wantsJacobian<Position>(y))
                 {
-                    ++dualStepCalls;
+                    Emrys::jacobian<Position>(y, j) = position.cast<T>();
                 }
-                Emrys::block<Position>(outSpace, Emrys::values(y)) =
-                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
-                Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
-                Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
-                position.topRows<2>().setIdentity();
-                Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
-                velocity.topRows<2>() = dt * Eigen::Matrix2d::Identity();
-                velocity.bottomRows<2>().setIdentity();
-                for (Eigen::Index j = 0; j < x.cols(); ++j)
+                if (Emrys::wantsJacobian<Velocity>(y))
                 {
-                    if (Emrys::wantsJacobian<Position>(y))
-                    {
-                        Emrys::jacobian<Position>(y, j) = position.cast<T>();
-                    }
-                    if (Emrys::wantsJacobian<Velocity>(y))
-                    {
-                        Emrys::jacobian<Velocity>(y, j) = velocity.cast<T>();
-                    }
+                    Emrys::jacobian<Velocity>(y, j) = velocity.cast<T>();
                 }
-            },
-            jacobians::perColumn()
-        ),
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
@@ -324,7 +320,7 @@ auto
 batchedForcedModel(Policies... policies)
 {
     return Emrys::processModel(
-        Emrys::batched([](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++stepCalls;
             stepColumns += int(x.cols());
@@ -332,7 +328,8 @@ batchedForcedModel(Policies... policies)
                 Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
             Emrys::block<Velocity>(outSpace, Emrys::values(y)) =
                 Emrys::block<Velocity>(inSpace, x) + T(dt) * Emrys::block<SpecificForce>(inSpace, x);
-        }),
+        },
+        Emrys::batched(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
@@ -340,7 +337,7 @@ batchedForcedModel(Policies... policies)
     );
 }
 
-// The forced model batched with the one Jacobian of its linear step, marked jacobians::perColumn() and
+// The forced model batched with the one Jacobian of its linear step, given writesJacobians() and
 // written once for the blocks the affine() it is given names shared(path<Name>), each block's written
 // where it is wanted.
 template <typename... Policies>
@@ -348,34 +345,33 @@ auto
 batchedForcedModelWithJacobians(Policies... policies)
 {
     return Emrys::processModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                ++stepCalls;
-                stepColumns += int(x.cols());
-                Emrys::block<Position>(outSpace, Emrys::values(y)) =
-                    Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
-                Emrys::block<Velocity>(outSpace, Emrys::values(y)) =
-                    Emrys::block<Velocity>(inSpace, x) + T(dt) * Emrys::block<SpecificForce>(inSpace, x);
-                Eigen::Matrix<double, 4, 2> top = Eigen::Matrix<double, 4, 2>::Zero();
-                top.topRows<2>().setIdentity();
-                Eigen::Matrix<double, 4, 2> bottom = Eigen::Matrix<double, 4, 2>::Zero();
-                bottom.bottomRows<2>().setIdentity();
-                if (Emrys::wantsJacobian<Position>(y))
-                {
-                    Emrys::jacobian<Position>(y) = top.cast<T>();
-                }
-                if (Emrys::wantsJacobian<Velocity>(y))
-                {
-                    Emrys::jacobian<Velocity>(y) = (dt * top + bottom).cast<T>();
-                }
-                if (Emrys::wantsJacobian<SpecificForce>(y))
-                {
-                    Emrys::jacobian<SpecificForce>(y) = (dt * bottom).cast<T>();
-                }
-            },
-            jacobians::perColumn()
-        ),
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++stepCalls;
+            stepColumns += int(x.cols());
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) =
+                Emrys::block<Velocity>(inSpace, x) + T(dt) * Emrys::block<SpecificForce>(inSpace, x);
+            Eigen::Matrix<double, 4, 2> top = Eigen::Matrix<double, 4, 2>::Zero();
+            top.topRows<2>().setIdentity();
+            Eigen::Matrix<double, 4, 2> bottom = Eigen::Matrix<double, 4, 2>::Zero();
+            bottom.bottomRows<2>().setIdentity();
+            if (Emrys::wantsJacobian<Position>(y))
+            {
+                Emrys::jacobian<Position>(y) = top.cast<T>();
+            }
+            if (Emrys::wantsJacobian<Velocity>(y))
+            {
+                Emrys::jacobian<Velocity>(y) = (dt * top + bottom).cast<T>();
+            }
+            if (Emrys::wantsJacobian<SpecificForce>(y))
+            {
+                Emrys::jacobian<SpecificForce>(y) = (dt * bottom).cast<T>();
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<SpecificForce>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
@@ -405,37 +401,36 @@ biasedRangeModel()
     );
 }
 
-// The same batched, without Jacobians or, given jacobians::perColumn(), with each column's.
-template <typename... Mark>
+// The same batched, without Jacobians or, given writesJacobians() after batched, with each column's.
+template <typename... Extra>
 auto
-batchedBiasedRangeModel(Mark... mark)
+batchedBiasedRangeModel(Emrys::Batched batched = Emrys::batched(), Extra... extra)
 {
     return Emrys::measurementModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                ++rangeCalls;
-                rangeColumns += int(x.cols());
-                auto const p = Emrys::block<Position>(inSpace, x);
-                for (Eigen::Index j = 0; j < x.cols(); ++j)
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++rangeCalls;
+            rangeColumns += int(x.cols());
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
+                Emrys::values(y)(0, j) = r + Emrys::block<RangeBias>(inSpace, x)(0, j);
+                if constexpr ((std::is_same_v<Extra, Emrys::WritesJacobians> || ...))
                 {
-                    T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
-                    Emrys::values(y)(0, j) = r + Emrys::block<RangeBias>(inSpace, x)(0, j);
-                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
+                    if (Emrys::wantsJacobian<Position>(y))
                     {
-                        if (Emrys::wantsJacobian<Position>(y))
-                        {
-                            Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
-                        }
-                        if (Emrys::wantsJacobian<RangeBias>(y))
-                        {
-                            Emrys::jacobian<RangeBias>(y, j).setOnes();
-                        }
+                        Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
+                    }
+                    if (Emrys::wantsJacobian<RangeBias>(y))
+                    {
+                        Emrys::jacobian<RangeBias>(y, j).setOnes();
                     }
                 }
-            },
-            mark...
-        ),
+            }
+        },
+        batched,
+        extra...,
         Emrys::reads(Emrys::path<Position>, Emrys::path<RangeBias>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise()),
@@ -443,33 +438,32 @@ batchedBiasedRangeModel(Mark... mark)
     );
 }
 
-// The range alone batched, without Jacobians or, given jacobians::perColumn(), with each column's, and
+// The range alone batched, without Jacobians or, given writesJacobians() after batched, with each column's, and
 // its bias a constant item of affine(), on<RangeBias>(1).
-template <typename... Mark>
+template <typename... Extra>
 auto
-constantBiasRangeModel(Mark... mark)
+constantBiasRangeModel(Emrys::Batched batched = Emrys::batched(), Extra... extra)
 {
     return Emrys::measurementModel(
-        Emrys::batched(
-            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                ++rangeCalls;
-                auto const p = Emrys::block<Position>(inSpace, x);
-                for (Eigen::Index j = 0; j < x.cols(); ++j)
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++rangeCalls;
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
+                Emrys::values(y)(0, j) = r;
+                if constexpr ((std::is_same_v<Extra, Emrys::WritesJacobians> || ...))
                 {
-                    T const r = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
-                    Emrys::values(y)(0, j) = r;
-                    if constexpr ((Emrys::JacobianMark<Mark> || ...))
+                    if (Emrys::wantsJacobian<Position>(y))
                     {
-                        if (Emrys::wantsJacobian<Position>(y))
-                        {
-                            Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
-                        }
+                        Emrys::jacobian<Position>(y, j) = p.col(j).transpose() / r;
                     }
                 }
-            },
-            mark...
-        ),
+            }
+        },
+        batched,
+        extra...,
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Range>),
         Emrys::additiveNoise(rangeNoise()),
@@ -504,10 +498,8 @@ expectSameGaussian(A const & a, B const & b)
 
 }  // namespace
 
-static_assert(Emrys::JacobianMark<jacobians::PerColumn>);
-static_assert(!Emrys::JacobianMark<Emrys::internal::NoJacobians>);
-static_assert(!Emrys::Batched<int>::GivesJacobians);
-static_assert(decltype(Emrys::batched([] {}, jacobians::perColumn()))::PerColumn);
+static_assert(!Emrys::internal::BatchedFunction<int>::GivesJacobians);
+static_assert(Emrys::internal::BatchedFunction<int, Emrys::internal::PerColumn>::GivesJacobians);
 
 // The particle filter's update by a batched likelihood gives the per-point likelihood's log-likelihood and
 // weights, to rounding (the batch computes the norms column by column as the point does, in a different
@@ -591,7 +583,7 @@ TEST(Batched, PointMassFilterCallsALikelihoodOnceOverItsCells)
 }
 
 // BatchedOutput gives each wanted block of the input its columns of the storage, side by side, once per
-// column under perColumn() and once under shared(), and a block not wanted none: the input here is
+// column under writesJacobians() and once under shared(), and a block not wanted none: the input here is
 // Position (2), Heading (1), Velocity (2), with Position and Velocity wanted.
 TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
 {
@@ -599,7 +591,7 @@ TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
     auto const inSpace = In{};
     auto values = Eigen::Matrix<double, 3, 2>{};
     auto storage = Eigen::Matrix<double, 3, 8>{Eigen::Matrix<double, 3, 8>::Zero()};
-    using PerColumn = Emrys::BatchedOutput<In, Linear<3>, double, jacobians::PerColumn>;
+    using PerColumn = Emrys::BatchedOutput<In, Linear<3>, double, Emrys::internal::PerColumn>;
     auto y = PerColumn{
         PerColumn::ValuesType{values.data(), 3, 2},
         PerColumn::JacobiansType{storage.data(), 3, 8},
@@ -623,7 +615,7 @@ TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
     // A block whose Jacobian the model shares is written once, into storage for one column.
     auto shared = Eigen::Matrix<double, 3, 1>{Eigen::Matrix<double, 3, 1>::Zero()};
     auto perColumn = Eigen::Matrix<double, 3, 2>{Eigen::Matrix<double, 3, 2>::Zero()};
-    using Shared = Emrys::BatchedOutput<In, Linear<3>, double, jacobians::PerColumn>;
+    using Shared = Emrys::BatchedOutput<In, Linear<3>, double, Emrys::internal::PerColumn>;
     auto z = Shared{
         Shared::ValuesType{values.data(), 3, 2},
         Shared::JacobiansType{perColumn.data(), 3, 2},
@@ -654,7 +646,7 @@ TEST(Batched, MeasurementModelMatchesItsPerPointFormUnderEveryMethod)
             EXPECT_NEAR(updated->logLikelihood(), expected->logLikelihood(), 1e-12);
         };
         compare(batchedRangeModel());
-        compare(batchedRangeModel(jacobians::perColumn()));
+        compare(batchedRangeModel(Emrys::batched(), Emrys::writesJacobians()));
     };
     check(Emrys::methods::linearized());
     check(Emrys::methods::iterated());
@@ -785,7 +777,7 @@ TEST(Batched, LikelihoodsWithAnUncertainInputCallTheFunctionOnce)
         EXPECT_LT((batched - expected).abs().maxCoeff(), 1e-12);
     };
     check(batchedBiasedRangeModel());
-    check(batchedBiasedRangeModel(jacobians::perColumn()));
+    check(batchedBiasedRangeModel(Emrys::batched(), Emrys::writesJacobians()));
 }
 
 // A Kalman update by a sigma-point method factors the bias out of a batched function in one call,
@@ -807,7 +799,7 @@ TEST(Batched, FactoredMeasurementUpdateCallsTheFunctionOnce)
         expectSameGaussian(updated->branches.front().posterior, expected->branches.front().posterior);
     };
     check(batchedBiasedRangeModel());
-    check(batchedBiasedRangeModel(jacobians::perColumn()));
+    check(batchedBiasedRangeModel(Emrys::batched(), Emrys::writesJacobians()));
 }
 
 // A batched function takes constant items in affine() ([affine-coordinates], [batched-functions]):
@@ -832,9 +824,9 @@ TEST(Batched, ABatchedFunctionTakesConstantItems)
         expectSameGaussian(updated->branches.front().posterior, expected->branches.front().posterior);
     };
     check(constantBiasRangeModel(), Emrys::methods::unscented(), true);
-    check(constantBiasRangeModel(jacobians::perColumn()), Emrys::methods::unscented(), true);
+    check(constantBiasRangeModel(Emrys::batched(), Emrys::writesJacobians()), Emrys::methods::unscented(), true);
     check(constantBiasRangeModel(), Emrys::methods::linearized(), false);
-    check(constantBiasRangeModel(jacobians::perColumn()), Emrys::methods::linearized(), false);
+    check(constantBiasRangeModel(Emrys::batched(), Emrys::writesJacobians()), Emrys::methods::linearized(), false);
 }
 
 // An update given a block, as a Rao-Blackwellized filter's conditional Gaussian takes it, calls a
@@ -984,7 +976,7 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
     auto const check = [&](auto const & byBatch) {
         static_assert(std::is_same_v<
                       Emrys::internal::BatchMark<typename std::remove_cvref_t<decltype(byBatch)>::FunctionType>,
-                      jacobians::PerColumn>);
+                      Emrys::internal::PerColumn>);
         auto const method = [&](auto const & m, char const * name) {
             SCOPED_TRACE(name);
             dualStepCalls = 0;
@@ -999,8 +991,8 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
         SCOPED_TRACE("shared");
         check(
             Emrys::blockwise(
-                Emrys::on<Lead>(batchedVelocityModel(jacobians::perColumn())),
-                Emrys::on<Wing>(batchedVelocityModel(jacobians::perColumn()))
+                Emrys::on<Lead>(batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians())),
+                Emrys::on<Wing>(batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians()))
             )
         );
     }
@@ -1041,7 +1033,7 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
     auto const byBatch =
         Emrys::blockwise(Emrys::on<Lead>(columnVelocityModel()), Emrys::onEach<Escorts>(columnVelocityModel()));
     static_assert(
-        std::is_same_v<Emrys::internal::BatchMark<typename decltype(byBatch)::FunctionType>, jacobians::PerColumn>
+        std::is_same_v<Emrys::internal::BatchMark<typename decltype(byBatch)::FunctionType>, Emrys::internal::PerColumn>
     );
     auto const check = [&](auto const & method, char const * name) {
         SCOPED_TRACE(name);
@@ -1062,11 +1054,12 @@ TEST(Batched, OnEachPlacesAModelThatSharesItsJacobians)
 {
     auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
     auto const prior = spreadPrior(flight);
-    auto const placed = Emrys::onEach<Escorts>(batchedVelocityModel(jacobians::perColumn()));
+    auto const placed = Emrys::onEach<Escorts>(batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians()));
     using Shared = typename decltype(placed)::template Policy<Emrys::internal::PolicyKind::sharedJacobians>;
     static_assert(Emrys::internal::sharedNames<Shared, Escorts>);
     auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
-    auto const byBatch = Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel(jacobians::perColumn())), placed);
+    auto const byBatch =
+        Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians())), placed);
     auto const check = [&](auto const & method, char const * name) {
         SCOPED_TRACE(name);
         dualStepCalls = 0;
@@ -1105,7 +1098,7 @@ TEST(Batched, ProcessModelMatchesItsPerPointFormUnderEveryMethod)
         auto const expected = Emrys::propagate(method, prior, velocityModel(), 0.5);
         expectSameGaussian(Emrys::propagate(method, prior, batchedVelocityModel(), 0.5), expected);
         expectSameGaussian(
-            Emrys::propagate(method, prior, batchedVelocityModel(jacobians::perColumn()), 0.5),
+            Emrys::propagate(method, prior, batchedVelocityModel(Emrys::batched(), Emrys::writesJacobians()), 0.5),
             expected
         );
     };
@@ -1168,10 +1161,10 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerSetOrChunk)
     check(EmrysTest::ThreadsPolicy{});
 }
 
-// batchSize(n) bounds the points of a call: under Sequential the particle filter calls a batched
-// process model of batchSize(1000) three times over 3000 particles and a batched measurement model of
-// batchSize(700) five times, each point in one call, with the particles and log-likelihood of one call
-// over all of them; under another policy the batches are also at most a chunk, so batchSize(500)
+// batched(n) bounds the points of a call: under Sequential the particle filter calls a batched
+// process model of batched(1000) three times over 3000 particles and a batched measurement model of
+// batched(700) five times, each point in one call, with the particles and log-likelihood of one call
+// over all of them; under another policy the batches are also at most a chunk, so batched(500)
 // gives six.
 TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
 {
@@ -1180,14 +1173,14 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     auto rng = std::mt19937_64{31};
     whole.propagate(0.5, rng);
     auto const expected = whole.update(observe(batchedRangeModel(), z));
-    auto bounded = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(1000)), makeParticles(3000, 29)};
+    auto bounded = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batched(1000)), makeParticles(3000, 29)};
     auto same = std::mt19937_64{31};
     stepCalls = 0;
     stepColumns = 0;
     rangeCalls = 0;
     rangeColumns = 0;
     bounded.propagate(0.5, same);
-    auto const update = bounded.update(observe(batchedRangeModel(Emrys::batchSize(700)), z));
+    auto const update = bounded.update(observe(batchedRangeModel(Emrys::batched(700)), z));
     EXPECT_EQ(stepCalls, 3);
     EXPECT_EQ(stepColumns, 3000);
     EXPECT_EQ(rangeCalls, 5);
@@ -1195,7 +1188,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     EXPECT_EQ(bounded.state().states(), whole.state().states());
     EXPECT_NEAR(update->logLikelihood(), expected->logLikelihood(), 1e-12);
 
-    auto parallel = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batchSize(500)), makeParticles(3000, 29)};
+    auto parallel = Emrys::ParticleFilter{batchedVelocityModel(Emrys::batched(500)), makeParticles(3000, 29)};
     auto again = std::mt19937_64{31};
     stepCalls = 0;
     parallel.propagate(EmrysTest::ThreadsPolicy{}, 0.5, again);
@@ -1203,25 +1196,24 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
     EXPECT_EQ(parallel.state().states(), whole.state().states());
 }
 
-// A batched function's size is a run-time value beside its mark, 65536 by default; a placed model
+// A batched function's size is a run-time value, batched(n), 65536 by default; a placed model
 // keeps its model's, and a composition takes the smallest of its batched parts'.
 TEST(Batched, BatchSizeIsKeptThroughPlacementAndComposition)
 {
-    auto const marked = Emrys::batched([] {}, jacobians::perColumn(), Emrys::batchSize(8));
-    static_assert(decltype(marked)::PerColumn);
-    EXPECT_EQ(marked.batchSize, 8);
-    EXPECT_EQ(Emrys::batched([] {}).batchSize, 65536);
-    auto const lead = Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300)));
+    EXPECT_EQ(Emrys::batched(8).size, 8);
+    EXPECT_EQ(Emrys::batched().size, 65536);
+    auto const marked = batchedVelocityModel(Emrys::batched(8), Emrys::writesJacobians());
+    EXPECT_EQ(Emrys::internal::batchSizeOf(marked.function()), 8);
+    EXPECT_EQ(Emrys::internal::batchSizeOf(batchedVelocityModel().function()), 65536);
+    auto const lead = Emrys::on<Lead>(batchedVelocityModel(Emrys::batched(300)));
     EXPECT_EQ(Emrys::internal::batchSizeOf(lead.function()), 300);
     auto const formation = Emrys::blockwise(
-        Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))),
-        Emrys::on<Wing>(batchedVelocityModel(Emrys::batchSize(200)))
+        Emrys::on<Lead>(batchedVelocityModel(Emrys::batched(300))),
+        Emrys::on<Wing>(batchedVelocityModel(Emrys::batched(200)))
     );
     EXPECT_EQ(Emrys::internal::batchSizeOf(formation.function()), 200);
-    auto const mixed = Emrys::blockwise(
-        Emrys::on<Lead>(batchedVelocityModel(Emrys::batchSize(300))),
-        Emrys::on<Wing>(velocityModel())
-    );
+    auto const mixed =
+        Emrys::blockwise(Emrys::on<Lead>(batchedVelocityModel(Emrys::batched(300))), Emrys::on<Wing>(velocityModel()));
     EXPECT_EQ(Emrys::internal::batchSizeOf(mixed.function()), 300);
 }
 

@@ -226,7 +226,7 @@ public:
         }(std::make_index_sequence<sizeof...(Rest) - 1>{});
     }
 
-    /** \returns operator()() with the function given marked writesJacobians() asked for the Jacobian
+    /** \returns operator()() with the function given, under writesJacobians(), asked for the Jacobian
      * of the blocks \a wanted says alone, one flag per block of the input \a inSpace, by name, or every
      * block's for EveryBlock; the constant columns are written whatever \a wanted says, since they
      * cost nothing to compute
@@ -274,7 +274,7 @@ public:
     }
 
     /** \returns the value alone of operator()(): the function given asked for its value alone
-     * (callValueForm()), so a function marked writesJacobians() computes no Jacobian
+     * (callValueForm()), so a function given writesJacobians() computes no Jacobian
      */
     template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto

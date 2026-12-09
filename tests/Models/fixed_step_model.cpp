@@ -360,7 +360,7 @@ TEST(FixedStepModel, AFunctionWritesTheJacobiansAskedFor)
     int calls = 0;
     auto const model = Emrys::blockwise(
         Emrys::processModel(
-            Emrys::writesJacobians([&](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
+            [&](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
                 ++calls;
                 Emrys::value(y) = Emrys::block<Position>(inSpace, x) + dt * Emrys::block<Velocity>(inSpace, x);
                 if (Emrys::wantsJacobian<Position>(y))
@@ -372,7 +372,8 @@ TEST(FixedStepModel, AFunctionWritesTheJacobiansAskedFor)
                 {
                     Emrys::jacobian<Velocity>(y) = dt * Eigen::Matrix2d::Identity();
                 }
-            }),
+            },
+            Emrys::writesJacobians(),
             Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
             Emrys::writes(Emrys::path<Position>)
         ),

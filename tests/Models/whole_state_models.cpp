@@ -21,7 +21,6 @@ using Emrys::Composite;
 using Emrys::GaussianParams;
 using Emrys::Linear;
 
-namespace jacobians = Emrys::jacobians;
 namespace methods = Emrys::methods;
 
 namespace
@@ -349,7 +348,8 @@ TEST(FunctionForms, BatchedFormsPropagateAndUpdateAlike)
     auto const x = prior<Tagged>();
     auto const process = [](auto f) {
         return Emrys::processModel(
-            Emrys::batched(f),
+            f,
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
             Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
             Emrys::continuousNoise(Emrys::on<Velocity>(density))
@@ -373,7 +373,8 @@ TEST(FunctionForms, BatchedFormsPropagateAndUpdateAlike)
     });
     auto const measurement = [](auto h) {
         return Emrys::measurementModel(
-            Emrys::batched(h),
+            h,
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
             Emrys::writes(Emrys::path<Fix>),
             fixNoise()
@@ -551,26 +552,25 @@ TEST(WholeStateModels, MatrixModelsAreTheTextbookKalmanFilter)
 }
 
 // A whole-state batched process model writes the whole Jacobian per column, jacobian(Y, j) under
-// jacobians::perColumn(), and propagates as the matrix model does over its step, which only fixedStep() takes.
+// writesJacobians(), and propagates as the matrix model does over its step, which only fixedStep() takes.
 TEST(WholeStateModels, BatchedWholeStateModelWritesTheWholeJacobian)
 {
     Eigen::Matrix4d const f = transitionMatrix();
     auto const noise = Emrys::continuousNoise(spectralDensity());
     auto const batched = Emrys::processModel(
-        Emrys::batched(
-            [f](auto const & x, double, auto & y) {
-                using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
-                Emrys::values(y) = f.cast<T>() * x;
-                if (Emrys::wantsJacobians(y))
+        [f](auto const & x, double, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            Emrys::values(y) = f.cast<T>() * x;
+            if (Emrys::wantsJacobians(y))
+            {
+                for (Eigen::Index j = 0; j < x.cols(); ++j)
                 {
-                    for (Eigen::Index j = 0; j < x.cols(); ++j)
-                    {
-                        Emrys::jacobian(y, j) = f.cast<T>();
-                    }
+                    Emrys::jacobian(y, j) = f.cast<T>();
                 }
-            },
-            jacobians::perColumn()
-        ),
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
         noise
     );
     auto const matrix = Emrys::processModel(Emrys::affine(f), noise);

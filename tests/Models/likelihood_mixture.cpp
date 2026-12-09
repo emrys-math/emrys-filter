@@ -90,7 +90,7 @@ auto
 batchedBiasedRange()
 {
     return measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             auto const p = block<Position>(inSpace, x);
             auto const b = block<RangeBias>(inSpace, x);
@@ -98,7 +98,8 @@ batchedBiasedRange()
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm())) + b(0, j);
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>, path<RangeBias>),
         writes(path<Range>),
         affine(path<RangeBias>),

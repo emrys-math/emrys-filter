@@ -1,5 +1,5 @@
 // The policy namespaces of decisions.md [policy-factories] (roadmap step 17s): every type and factory in
-// Emrys::methods, updates, reductions, resamplers, upkeep, execution, and jacobians meets its kind's concept, which
+// Emrys::methods, updates, reductions, resamplers, upkeep, and execution meets its kind's concept, which
 // tools/check_policies.py checks is asserted here for every member the Doxygen XML lists, since C++ can't
 // enumerate a namespace. Also that iterated<float>() holds a float and iterated() a double [embedded-builds],
 // that a factory given a run-time value holds it in the scalar it was written in, an integer as double, and
@@ -32,7 +32,6 @@
 #include <utility>
 
 namespace execution = Emrys::execution;
-namespace jacobians = Emrys::jacobians;
 namespace methods = Emrys::methods;
 namespace reductions = Emrys::reductions;
 namespace resamplers = Emrys::resamplers;
@@ -41,7 +40,6 @@ namespace upkeep = Emrys::upkeep;
 
 using Emrys::CovarianceUpdate;
 using Emrys::ExecutionPolicy;
-using Emrys::JacobianMark;
 using Emrys::MixtureReductionPolicy;
 using Emrys::ReductionPolicy;
 using Emrys::Resampler;
@@ -207,10 +205,6 @@ static_assert(!UpkeepOperation<decltype(upkeep::whenSize(std::less{}, 64, upkeep
 // execution: the constant and its type.
 static_assert(ExecutionPolicy<execution::Sequential>);
 static_assert(ExecutionPolicy<decltype(execution::sequential)>);
-
-// The marks of a batched function's Jacobians [batched-functions].
-static_assert(JacobianMark<jacobians::PerColumn>);
-static_assert(JacobianMark<decltype(jacobians::perColumn())>);
 
 // A factory's result is the type beside it, with its defaults.
 static_assert(std::same_as<decltype(methods::linearized()), methods::Linearized>);

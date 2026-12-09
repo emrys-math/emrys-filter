@@ -93,14 +93,15 @@ main()
     int lookups = 0;
     double const elevationVariance = 1.0;
     auto const elevation = Emrys::measurementModel(
-        Emrys::batched([&terrain, &lookups](auto const & inSpace, auto const &, auto const & X, auto & Y) {
+        [&terrain, &lookups](auto const & inSpace, auto const &, auto const & X, auto & Y) {
             ++lookups;
             auto const position = Emrys::block<Position>(inSpace, X);
             for (Eigen::Index j = 0; j < X.cols(); ++j)
             {
                 Emrys::values(Y)(0, j) = terrain.height(position.col(j));
             }
-        }),
+        },
+        Emrys::batched(),
         Emrys::reads(Emrys::path<Position>),
         Emrys::outputSpace(Elevation{}),
         Emrys::additiveNoise(elevationVariance * Emrys::DifferenceMatrix<Elevation>::Identity())

@@ -700,10 +700,11 @@ updatedBy(Model const & model)
 #if defined(POINT_JACOBIAN_NOT_READ)  // static_assert: PointOutput.h: jacobian<Name>(y) names a block of the
 [[maybe_unused]] auto const pointUpdate = updatedBy(
     Emrys::measurementModel(
-        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             Emrys::value(y) = Emrys::block<Position>(inSpace, x);
             Emrys::jacobian<Velocity>(y).setZero();
-        }),
+        },
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Position>),
         Emrys::additiveNoise(makeNoise())
     )
@@ -713,27 +714,37 @@ updatedBy(Model const & model)
 #if defined(POINT_WANTS_NOT_READ)  // static_assert: PointOutput.h: wantsJacobian<Name>(y) names a block of the
 [[maybe_unused]] auto const pointUpdate = updatedBy(
     Emrys::measurementModel(
-        Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             Emrys::value(y) = Emrys::block<Position>(inSpace, x);
             [[maybe_unused]] bool const wanted = Emrys::wantsJacobian<Velocity>(y);
-        }),
+        },
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Position>),
         Emrys::additiveNoise(makeNoise())
     )
 );
 #endif
 
-#if defined(POINT_MARK_OF_A_BATCH)  // static_assert: PointOutput.h: writesJacobians() marks a function at a point
-[[maybe_unused]] auto const marked =
-    Emrys::writesJacobians(Emrys::batched([](auto const &, auto const &, auto const &, auto &) {}));
+#if defined(MEASUREMENT_CALL_WITHOUT_FUNCTION)  // static_assert: MeasurementModel.h: say how a model's function is
+[[maybe_unused]] auto const model = Emrys::measurementModel(
+    Emrys::affine(Eigen::Matrix<double, 2, 4>{Eigen::Matrix<double, 2, 4>::Zero()}),
+    Emrys::batched(),
+    Emrys::additiveNoise(makeNoise())
+);
+#endif
+
+#if defined(PROCESS_CALL_WITHOUT_FUNCTION)  // static_assert: ProcessModel.h: say how a model's function is called
+[[maybe_unused]] auto const model =
+    Emrys::processModel(Emrys::affine(Eigen::Matrix4d{Eigen::Matrix4d::Identity()}), Emrys::writesJacobians());
 #endif
 
 #if defined(POINT_WITHOUT_OUTPUT_SPACE)  // static_assert: PointOutput.h: whose space the model names before the call
 [[maybe_unused]] auto const transformed = Emrys::transform(
     methods::linearized(),
-    Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+    [](auto const & inSpace, auto const &, auto const & x, auto & y) {
         Emrys::value(y) = Emrys::block<Position>(inSpace, x);
-    }),
+    },
+    Emrys::writesJacobians(),
     Emrys::reads(Emrys::path<Position>),
     makePosition()
 );
@@ -2216,47 +2227,53 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 );
 #endif
 
-// The log-likelihoods of a batched likelihood marked by mark, whose body writes y as write does, at two
-// states.
-template <typename Mark, typename Write>
+// The log-likelihoods at two states of a batched measurement function, given writesJacobians() where
+// Writes, whose body writes y as write does.
+template <bool Writes, typename Write>
 [[maybe_unused]] auto
-batchedLikelihoods([[maybe_unused]] Mark mark, Write write)
+batchedLikelihoods(Write write)
 {
     auto const function = [write](auto const &, auto const &, auto const &, auto & y) {
         Emrys::values(y).setZero();
         write(y);
     };
-    auto const batched = [&] {
-        if constexpr (std::is_same_v<Mark, Emrys::internal::NoJacobians>)
+    auto const noise = Emrys::additiveNoise(
+        Emrys::GaussianParams<Emrys::Linear<1>>{Eigen::Vector<double, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}}
+    );
+    auto const model = [&] {
+        if constexpr (Writes)
         {
-            return Emrys::batched(function);
+            return Emrys::measurementModel(
+                function,
+                Emrys::batched(),
+                Emrys::writesJacobians(),
+                Emrys::reads(Emrys::path<Position>),
+                noise
+            );
         }
         else
         {
-            return Emrys::batched(function, mark);
+            return Emrys::measurementModel(function, Emrys::batched(), Emrys::reads(Emrys::path<Position>), noise);
         }
     }();
-    auto const measurement = observe(
-        Emrys::measurementModel(Emrys::reads(Emrys::path<Position>), Emrys::logLikelihood(batched)),
-        Eigen::Matrix<double, 1, 1>{1.0}
-    );
+    auto const measurement = observe(model, Eigen::Matrix<double, 1, 1>{1.0});
     return Emrys::logLikelihoods<State>(measurement, Eigen::Matrix<double, 4, 2>::Zero());
 }
 
-#if defined(BATCHED_JACOBIAN_WITHOUT_MARK)  // static_assert: Batched.h: a batched function marked without Jacobians
-[[maybe_unused]] auto const values = batchedLikelihoods(Emrys::internal::NoJacobians{}, [](auto & y) {
+#if defined(BATCHED_JACOBIAN_WITHOUT_MARK)  // static_assert: Batched.h: a batched function writes Jacobians only
+[[maybe_unused]] auto const values = batchedLikelihoods<false>([](auto & y) {
     Emrys::jacobian<Position>(y, 0).setZero();
 });
 #endif
 
-#if defined(BATCHED_WHOLE_WITHOUT_MARK)  // static_assert: Batched.h: has no whole Jacobian to write
-[[maybe_unused]] auto const values = batchedLikelihoods(Emrys::internal::NoJacobians{}, [](auto & y) {
+#if defined(BATCHED_WHOLE_WITHOUT_MARK)  // static_assert: Batched.h: has a whole Jacobian to write only where
+[[maybe_unused]] auto const values = batchedLikelihoods<false>([](auto & y) {
     Emrys::jacobian(y, 0).setZero();
 });
 #endif
 
 #if defined(BATCHED_JACOBIAN_NOT_READ)  // static_assert: Batched.h: a batched function writes a Jacobian only for a
-[[maybe_unused]] auto const values = batchedLikelihoods(Emrys::jacobians::perColumn(), [](auto & y) {
+[[maybe_unused]] auto const values = batchedLikelihoods<true>([](auto & y) {
     Emrys::jacobian<Velocity>(y, 0).setZero();
 });
 #endif
@@ -2270,9 +2287,10 @@ struct BatchOffset : Emrys::Linear<1>
 [[maybe_unused]] auto const values = Emrys::logLikelihoods<State>(
     observe(
         Emrys::measurementModel(
-            Emrys::batched([](auto const &, auto const &, Eigen::Ref<Eigen::MatrixXd const> x, auto & y) {
+            [](auto const &, auto const &, Eigen::Ref<Eigen::MatrixXd const> x, auto & y) {
                 Emrys::values(y) = x.topRows(1);
-            }),
+            },
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>, Emrys::path<BatchOffset>),
             Emrys::additiveNoise(
                 Emrys::GaussianParams<Emrys::Linear<1>>{
@@ -2290,7 +2308,7 @@ struct BatchOffset : Emrys::Linear<1>
 #endif
 
 #if defined(BATCHED_WHOLE_PER_COLUMN_SHARED)  // static_assert: Batched.h: writes its whole Jacobian per column
-[[maybe_unused]] auto const values = batchedLikelihoods(Emrys::jacobians::perColumn(), [](auto & y) {
+[[maybe_unused]] auto const values = batchedLikelihoods<true>([](auto & y) {
     Emrys::jacobian(y).setZero();
 });
 #endif
@@ -2301,7 +2319,8 @@ struct BatchOffset : Emrys::Linear<1>
     observe(
         methods::linearized(),
         Emrys::measurementModel(
-            Emrys::batched([](auto const &, auto const &, auto const &, auto &) {}),
+            [](auto const &, auto const &, auto const &, auto &) {},
+            Emrys::batched(),
             Emrys::reads(Emrys::path<Position>)
         ),
         Eigen::Vector2d::Zero()

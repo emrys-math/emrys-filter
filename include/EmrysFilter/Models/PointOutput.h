@@ -2,7 +2,7 @@
 
 /** \file
  * The output of a function at a point that writes its own Jacobian (decisions.md
- * [returned-jacobians]): writesJacobians(f) marks a function that takes its output last and writes
+ * [returned-jacobians]): writesJacobians(), given to a model, says its function takes its output last and writes
  * its value and the Jacobians the method wants into it, by block of its input, with the free functions
  * value(), wantsJacobian(), wantsJacobians(), and jacobian(), as a batched function writes its
  * BatchedOutput (Batched.h).
@@ -34,7 +34,7 @@ struct PointOutputAccess;
 }  // namespace internal
 
 /** \ingroup Models
- * \brief The output of a function at a point marked writesJacobians() (decisions.md
+ * \brief The output of a function at a point given writesJacobians() (decisions.md
  * [returned-jacobians]): its value, and the Jacobians the method uses on this call, by block of the
  * function's input, in storage the library provides.
  *
@@ -205,7 +205,7 @@ struct MarkedOutputSpace<F>
 }  // namespace internal
 
 /** \ingroup Models
- * \returns the value of \a y, the output of a function marked writesJacobians(), for the function
+ * \returns the value of \a y, the output of a function given writesJacobians(), for the function
  * to write whole
  */
 template <typename In, typename Out, typename Scalar>
@@ -276,7 +276,7 @@ jacobian(PointOutput<In, Out, Scalar> & y)
 namespace internal
 {
 
-/** A function at a point marked writesJacobians() (decisions.md [returned-jacobians]): \a F takes
+/** A function at a point whose model is given writesJacobians() (decisions.md [returned-jacobians]): \a F takes
  * its output last, a PointOutput, and writes its value and the Jacobians wanted into it. Called with
  * every Jacobian wanted it returns them with its value, as the library reads a function's Jacobian;
  * valueAt() wants none, for a method that reads the value alone.
@@ -284,12 +284,9 @@ namespace internal
  * \tparam F  the function
  */
 template <typename F>
-class WritesJacobians : public MarkedOutputSpace<F>
+class WritesJacobiansFunction : public MarkedOutputSpace<F>
 {
-    static_assert(
-        !takesBatches<F>,
-        "writesJacobians() marks a function at a point; a batched function's mark is batched(f, jacobians::...)"
-    );
+    static_assert(!takesBatches<F>);
 
 public:
 
@@ -297,7 +294,7 @@ public:
     static constexpr bool WritesPointJacobians = true;
 
     /** \a function marked. */
-    explicit WritesJacobians(F function)
+    explicit WritesJacobiansFunction(F function)
         : m_function{std::move(function)}
     {}
 
@@ -359,7 +356,7 @@ private:
     {
         static_assert(
             Space<Out>,
-            "a function marked writesJacobians() writes into an output whose space the model names before the call: "
+            "a function given writesJacobians() writes into an output whose space the model names before the call: "
             "give it outputSpace(), writes(), or additive noise over the output"
         );
     }
@@ -421,28 +418,35 @@ callValueForm(F const & f, In const & inSpace, Out const & outSpace, X const & x
 }  // namespace internal
 
 /** \ingroup Models
- * \returns \a function marked as a function at a point that writes its own Jacobian (decisions.md
- * [returned-jacobians]): it takes its output \c y last, after a process model's step,
- * <tt>h(inSpace, outSpace, x, y)</tt> or <tt>f(inSpace, outSpace, x, dt, y)</tt> and the shorter forms, and writes
- * <tt>value(y)</tt> and, for each block the method wants, <tt>jacobian<Name>(y)</tt>, so that it is
- * never differentiated and the Jacobian is computed only where a method reads it.
+ * \brief The named argument that a model's function writes its own Jacobians, made by
+ * writesJacobians() (decisions.md [returned-jacobians], [argument-wrappers]).
+ */
+struct WritesJacobians
+{};
+
+/** \ingroup Models
+ * \returns the named argument that the function of the model or transform it is given to writes its
+ * own Jacobians (decisions.md [returned-jacobians]): the function takes its output \c y last, after a
+ * process model's step, <tt>h(inSpace, outSpace, x, y)</tt> or <tt>f(inSpace, outSpace, x, dt, y)</tt> and
+ * the shorter forms, and writes <tt>value(y)</tt> and, for each block the method wants,
+ * <tt>jacobian<Name>(y)</tt>, so that it is never differentiated and the Jacobian is computed only where
+ * a method reads it. Beside batched(), the function writes <tt>values(Y)</tt> and
+ * <tt>jacobian<Name>(Y, j)</tt> for each column (BatchedOutput).
  *
  * \code
  * auto const h = measurementModel(
- *     writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+ *     [](auto const & inSpace, auto const &, auto const & x, auto & y) {
  *       auto const p = block<Position>(inSpace, x);
  *       value(y) = Eigen::Matrix<double, 1, 1>{p.norm()};
  *       if (wantsJacobian<Position>(y)) { jacobian<Position>(y) = p.transpose() / p.norm(); }
- *     }),
- *     reads(path<Position>), additiveNoise(r));
+ *     },
+ *     writesJacobians(), reads(path<Position>), additiveNoise(r));
  * \endcode
  */
-template <typename F>
-    requires(!MatrixExpression<F>)
-[[nodiscard]] internal::WritesJacobians<std::remove_cvref_t<F>>
-writesJacobians(F && function)
+[[nodiscard]] constexpr WritesJacobians
+writesJacobians()
 {
-    return internal::WritesJacobians<std::remove_cvref_t<F>>{std::forward<F>(function)};
+    return {};
 }
 
 }  // namespace Emrys

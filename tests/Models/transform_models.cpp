@@ -118,7 +118,7 @@ auto
 batchedScaledRange()
 {
     return measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             ++batchCalls;
             batchColumns += int(x.cols());
@@ -128,7 +128,8 @@ batchedScaledRange()
             {
                 Emrys::values(y)(0, j) = (T(1) + s(0, j)) * Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>, path<Scale>),
         writes(path<Range>),
         affine(path<Scale>),
@@ -158,7 +159,7 @@ auto
 batchedMovedRange()
 {
     return measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             auto const p = block<Position>(inSpace, x);
             auto const o = block<Offset>(inSpace, x);
@@ -167,7 +168,8 @@ batchedMovedRange()
             {
                 Emrys::values(y)(0, j) = (T(1) + s(0, j)) * Eigen::numext::sqrt(T((p.col(j) + o.col(j)).squaredNorm()));
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>, path<Offset>, path<Scale>),
         writes(path<Range>),
         additiveNoise(rangeNoise())
@@ -231,14 +233,15 @@ TEST(TransformModels, ABatchedModelOfTheWholeStateTransformsAsThePerPointModelDo
         additiveNoise(fixNoise())
     );
     auto const batched = measurementModel(
-        Emrys::batched([](auto const & x, auto & y) {
+        [](auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             for (Eigen::Index j = 0; j < x.cols(); ++j)
             {
                 Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(x.col(j).squaredNorm()));
                 Emrys::values(y)(1, j) = x(0, j) * x(1, j);
             }
-        }),
+        },
+        Emrys::batched(),
         additiveNoise(fixNoise())
     );
     auto const check = [&](auto const & method) {
@@ -262,27 +265,33 @@ TEST(TransformModels, AReturnedJacobianOfAFunctionThatReadsASurelyKnownInputIsTh
         Eigen::Matrix<T, 2, 1> const d = block<Position>(inSpace, x) + block<Offset>(inSpace, x);
         return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), atan2(d(1), d(0))};
     };
-    auto const supplied =
-        Emrys::writesJacobians([&](auto const & inSpace, Eigen::Matrix<double, 4, 1> const & joint, auto & output) {
-            Eigen::Vector2d const d =
-                Eigen::Vector2d{block<Position>(inSpace, joint)} + Eigen::Vector2d{block<Offset>(inSpace, joint)};
-            double const r2 = d.squaredNorm();
-            double const r = std::sqrt(r2);
-            Emrys::value(output) = Eigen::Vector2d{r, std::atan2(d(1), d(0))};
-            if (Emrys::wantsJacobians(output))
-            {
-                Eigen::Matrix<double, 2, 4> jacobian;
-                jacobian << d(0) / r, d(1) / r, d(0) / r, d(1) / r, -d(1) / r2, d(0) / r2, -d(1) / r2, d(0) / r2;
-                Emrys::jacobian(output) = jacobian;
-            }
-        });
+    auto const supplied = [&](auto const & inSpace, Eigen::Matrix<double, 4, 1> const & joint, auto & output) {
+        Eigen::Vector2d const d =
+            Eigen::Vector2d{block<Position>(inSpace, joint)} + Eigen::Vector2d{block<Offset>(inSpace, joint)};
+        double const r2 = d.squaredNorm();
+        double const r = std::sqrt(r2);
+        Emrys::value(output) = Eigen::Vector2d{r, std::atan2(d(1), d(0))};
+        if (Emrys::wantsJacobians(output))
+        {
+            Eigen::Matrix<double, 2, 4> jacobian;
+            jacobian << d(0) / r, d(1) / r, d(0) / r, d(1) / r, -d(1) / r2, d(0) / r2, -d(1) / r2, d(0) / r2;
+            Emrys::jacobian(output) = jacobian;
+        }
+    };
     auto const known = sure<Offset>(shift);
     auto const read = reads(path<Position>, path<Offset>);
     auto const output = outputSpace(Linear<2>{});
     auto const fromAutomatic =
         Emrys::transform(methods::linearized(), automatic, read, output, withCross(position), known);
-    auto const fromSupplied =
-        Emrys::transform(methods::linearized(), supplied, read, output, withCross(position), known);
+    auto const fromSupplied = Emrys::transform(
+        methods::linearized(),
+        supplied,
+        Emrys::writesJacobians(),
+        read,
+        output,
+        withCross(position),
+        known
+    );
     expectSame(fromAutomatic.output(), fromSupplied.output());
     EXPECT_LT((fromAutomatic.crossCovariance() - fromSupplied.crossCovariance()).norm(), 1e-12);
 }
@@ -335,7 +344,7 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
         additiveNoise(GaussianParams<Polar>{Polar{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d{{0.1, 0.0}, {0.0, 0.02}}})
     );
     auto const batched = measurementModel(
-        Emrys::batched([](auto const & inSpace, auto const & outSpace, auto const & x, auto & y) {
+        [](auto const & inSpace, auto const & outSpace, auto const & x, auto & y) {
             using T = ScalarOf<decltype(x)>;
             auto const p = block<Position>(inSpace, x);
             auto const o = block<Offset>(inSpace, x);
@@ -345,7 +354,8 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
                 block<Bearing>(outSpace, Emrys::values(y))(0, j) =
                     Eigen::numext::atan2(T(p(1, j) + o(1, j)), T(p(0, j) + o(0, j)));
             }
-        }),
+        },
+        Emrys::batched(),
         reads(path<Position>, path<Offset>),
         writes(path<Range>, path<Bearing>),
         affine(path<Offset>),

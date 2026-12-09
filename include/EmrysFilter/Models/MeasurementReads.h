@@ -102,7 +102,7 @@ public:
     /// whether the model has a draw of its observation, sample(g)
     static constexpr bool HasSample = Model::template has<PolicyKind::sample>;
 
-    /// whether that likelihood is batched, logLikelihood(batched(g)) (decisions.md [batched-functions])
+    /// whether that likelihood is batched, logLikelihood(g, batched()) (decisions.md [batched-functions])
     static constexpr bool BatchedLikelihood = [] {
         if constexpr (HasLogLikelihood)
         {
@@ -347,7 +347,7 @@ public:
         return split<false>(call(this->template gather<T>(joint, std::tuple<Inputs const &...>{inputs...})));
     }
 
-    /** \returns evaluate() of the value alone: a function marked writesJacobians() asked for no
+    /** \returns evaluate() of the value alone: a function given writesJacobians() asked for no
      * Jacobian, and any other's Jacobian dropped
      */
     template <typename Joint, typename... Inputs>
@@ -361,7 +361,7 @@ public:
         return vectorReturned(callValueForm(m_measurement.model().function(), m_in, m_out, x));
     }
 
-    /** \returns evaluate() with a function marked writesJacobians() asked for the Jacobian of the
+    /** \returns evaluate() with a function given writesJacobians() asked for the Jacobian of the
      * blocks the factored transform reads alone (factoredBlocks()), zero in the others' columns
      */
     template <bool Shared = true, typename Joint, typename... Inputs>
@@ -395,7 +395,7 @@ public:
         );
     }
 
-    /** \returns evaluateAtState() with a function marked writesJacobians() asked for the Jacobian of
+    /** \returns evaluateAtState() with a function given writesJacobians() asked for the Jacobian of
      * the blocks \a wanted says alone, one flag per block of its input, zero in the others' columns
      */
     template <typename Wanted, typename State, typename... Inputs>
@@ -410,7 +410,7 @@ public:
         return split<true>(vectorReturned(callWantedForm(m_measurement.model().function(), wanted, m_in, m_out, x)));
     }
 
-    /** \returns evaluateAtState() of the value alone: a function marked writesJacobians() asked for
+    /** \returns evaluateAtState() of the value alone: a function given writesJacobians() asked for
      * no Jacobian, and any other's Jacobian dropped
      */
     template <typename State, typename... Inputs>
@@ -503,7 +503,7 @@ public:
         maxValueDimensionAtCompileTime<In>,
         Eigen::Dynamic>;
 
-    /// whether the function is batched, batched(h) (decisions.md [batched-functions])
+    /// whether the function is batched, given batched() (decisions.md [batched-functions])
     static constexpr bool BatchedFunction = takesBatches<Function>;
 
     /// whether the batched function's Jacobian is taken in dual numbers, its mark giving none
@@ -888,7 +888,7 @@ public:
     };
 
     /** \returns the function that gives the value alone, which a transform evaluates at each of its
-     * points, so that a function marked writesJacobians() is asked for no Jacobian
+     * points, so that a function given writesJacobians() is asked for no Jacobian
      */
     [[nodiscard]] Part<false>
     values() const

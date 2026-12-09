@@ -46,22 +46,21 @@ struct Gyro : Emrys::Linear<3>
 gyroIntegration(double noiseDensity)
 {
     return Emrys::processModel(
-        Emrys::writesJacobians(
-            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
-                Eigen::Vector3d const turn = (Emrys::block<Gyro>(inSpace, x) - Emrys::block<Bias>(inSpace, x)) * dt;
-                auto const step = Emrys::UnitQuaternion::exponential(turn);
-                Emrys::UnitQuaternion::map(Emrys::block<Attitude>(outSpace, Emrys::value(output))) =
-                    Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * step;
-                if (Emrys::wantsJacobians(output))
-                {
-                    // Over the attitude, the bias, and the gyroscope's reading, whose columns are zero.
-                    auto jacobian = Emrys::jacobian(output);
-                    jacobian.template leftCols<3>() = step.toRotationMatrix().transpose();
-                    jacobian.template middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
-                    jacobian.template rightCols<3>().setZero();
-                }
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
+            Eigen::Vector3d const turn = (Emrys::block<Gyro>(inSpace, x) - Emrys::block<Bias>(inSpace, x)) * dt;
+            auto const step = Emrys::UnitQuaternion::exponential(turn);
+            Emrys::UnitQuaternion::map(Emrys::block<Attitude>(outSpace, Emrys::value(output))) =
+                Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * step;
+            if (Emrys::wantsJacobians(output))
+            {
+                // Over the attitude, the bias, and the gyroscope's reading, whose columns are zero.
+                auto jacobian = Emrys::jacobian(output);
+                jacobian.template leftCols<3>() = step.toRotationMatrix().transpose();
+                jacobian.template middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                jacobian.template rightCols<3>().setZero();
             }
-        ),
+        },
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Attitude>, Emrys::path<Bias>, Emrys::path<Gyro>),
         Emrys::writes(Emrys::path<Attitude>),
         Emrys::continuousNoise(Emrys::on<Attitude>(noiseDensity))
@@ -147,7 +146,7 @@ private:
             // The predicted reading R(q)^T r with its Jacobian in the attitude's differences:
             // turning the body by a small rotation vector d moves v = R(q)^T r by v × d, so the
             // Jacobian is [v]×.
-            auto const withJacobian = Emrys::writesJacobians(
+            auto const withJacobian =
                 [&](auto const & inSpace, auto const &, Eigen::Vector4d const & x, auto & output) {
                     Eigen::Vector4d const q = Emrys::block<Attitude>(inSpace, x);
                     Eigen::Vector3d const v = Emrys::UnitQuaternion::map(q).conjugate() * reference;
@@ -156,12 +155,12 @@ private:
                     {
                         Emrys::jacobian(output) << 0.0, -v(2), v(1), v(2), 0.0, -v(0), -v(1), v(0), 0.0;
                     }
-                }
-            );
+                };
             return observe(
                 Emrys::methods::linearized(),
                 Emrys::measurementModel(
                     withJacobian,
+                    Emrys::writesJacobians(),
                     Emrys::reads(Emrys::path<Attitude>),
                     Emrys::additiveNoise(std::cref(noise))
                 ),

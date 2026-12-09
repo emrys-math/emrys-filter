@@ -219,19 +219,18 @@ TEST(RbPointMassFilter, UpdateGivenABlockTakesAReturnedJacobian)
     auto const p = Eigen::Vector2d{12, -7};
     double const z = 55.0;
     auto const returningRange = Emrys::measurementModel(
-        Emrys::writesJacobians(
-            [beacon = beacons[0]](auto const & inSpace, auto const &, Eigen::Vector3d const & x, auto & output) {
-                Eigen::Vector2d const d = Emrys::block<Position>(inSpace, x) - beacon;
-                double const r = d.norm();
-                Eigen::RowVector3d jacobian;
-                jacobian << d.transpose() / r, 1.0;
-                Emrys::value(output) = Vector1{r + Emrys::block<Bias>(inSpace, x)(0)};
-                if (Emrys::wantsJacobians(output))
-                {
-                    Emrys::jacobian(output) = jacobian;
-                }
+        [beacon = beacons[0]](auto const & inSpace, auto const &, Eigen::Vector3d const & x, auto & output) {
+            Eigen::Vector2d const d = Emrys::block<Position>(inSpace, x) - beacon;
+            double const r = d.norm();
+            Eigen::RowVector3d jacobian;
+            jacobian << d.transpose() / r, 1.0;
+            Emrys::value(output) = Vector1{r + Emrys::block<Bias>(inSpace, x)(0)};
+            if (Emrys::wantsJacobians(output))
+            {
+                Emrys::jacobian(output) = jacobian;
             }
-        ),
+        },
+        Emrys::writesJacobians(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Bias>),
         additiveNoise(rangeNoise())
     );

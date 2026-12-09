@@ -862,7 +862,18 @@ template <typename F, typename... Policies>
 [[nodiscard]] auto
 processModel(F && function, Policies &&... policies)
 {
-    if constexpr (internal::hasAffineShared<Policies...>)
+    if constexpr ((internal::isFunctionCall<Policies> || ...))
+    {
+        // batched() and writesJacobians() wrap the function before affine() rewrites it.
+        return internal::withFunctionCall(
+            [](auto && made, auto &&... others) {
+                return processModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
+            },
+            std::forward<F>(function),
+            std::forward<Policies>(policies)...
+        );
+    }
+    else if constexpr (internal::hasAffineShared<Policies...>)
     {
         // shared() items of affine() are a policy of their own (decisions.md [affine-coordinates]).
         return internal::withSharedSplit(
@@ -921,6 +932,11 @@ template <internal::ModelPolicy... Policies>
 [[nodiscard]] auto
 processModel(Policies &&... policies)
 {
+    static_assert(
+        !internal::PolicySet<std::remove_cvref_t<Policies>...>::callsFunction,
+        "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
+        "neither"
+    );
     static_assert(
         internal::hasAffineMap<Policies...>,
         "a process model is a function with its policies, or affine() of its matrices with its policies"
@@ -2305,7 +2321,7 @@ struct ValuesOnly
 
 /** Steps part \a I of \a parts: gathers its input from \a x by name, calls its function with
  * \a extra after the input, writes its result into \a y by block, and its Jacobian into
- * \a jacobian where the whole assembles one, a function marked writesJacobians() asked for the
+ * \a jacobian where the whole assembles one, a function given writesJacobians() asked for the
  * blocks \a wanted says alone, one flag per block of the whole's input, or every block's.
  */
 template <
@@ -2392,7 +2408,7 @@ stepPartsValues(
     return y;
 }
 
-/** \returns stepParts() with each part's function marked writesJacobians() asked for the blocks
+/** \returns stepParts() with each part's function given writesJacobians() asked for the blocks
  * \a wanted says alone, one flag per block of the whole's input \a inSpace, or every block's for
  * EveryBlock: the Jacobian zero in the other blocks' columns
  */
@@ -2488,15 +2504,14 @@ inline constexpr bool givesBatchJacobians = [] {
 }();
 
 /** The mark of the Jacobians a composition of \a Models writes in a batch, called with \a Extra after
- * each input: jacobians::PerColumn when every part gives its own, forwarded, and NoJacobians otherwise.
+ * each input: PerColumn when every part gives its own, forwarded, and NoJacobians otherwise.
  */
 template <typename Extra, typename... Models>
-using PartsMark = std::conditional_t<(givesBatchJacobians<Models, Extra> && ...), jacobians::PerColumn, NoJacobians>;
+using PartsMark = std::conditional_t<(givesBatchJacobians<Models, Extra> && ...), PerColumn, NoJacobians>;
 
 /** The same for parts called with nothing after their input, as a measurement model's are. */
 template <typename... Models>
-using MeasurementPartsMark =
-    std::conditional_t<(givesBatchJacobians<Models> && ...), jacobians::PerColumn, NoJacobians>;
+using MeasurementPartsMark = std::conditional_t<(givesBatchJacobians<Models> && ...), PerColumn, NoJacobians>;
 
 /** The mark of the BatchedOutput \a Y, as \c type: NoJacobians for anything else. */
 template <typename Y>
@@ -3525,7 +3540,7 @@ public:
         }
     }
 
-    /** \returns propagate() with a function marked writesJacobians() asked for the Jacobian of the
+    /** \returns propagate() with a function given writesJacobians() asked for the Jacobian of the
      * blocks the factored transform reads alone (factoredBlocks()), zero in the others' columns
      */
     template <bool Shared = true, typename State, typename TimeScalar, typename... Inputs>
@@ -3580,7 +3595,7 @@ public:
         return scattered(state, vectorReturned(callValueForm(model().function(), m_in, m_out, x, dt)));
     }
 
-    /// whether the function is batched, batched(f) (decisions.md [batched-functions])
+    /// whether the function is batched, given batched() (decisions.md [batched-functions])
     static constexpr bool BatchedFunction = takesBatches<Function>;
 
     /** A matrix whose columns are vectors in the space \a S, in \a T: a batch's input or output. */
@@ -4111,7 +4126,7 @@ public:
         }
     };
 
-    /** \returns the step whose call asks a function marked writesJacobians() for the Jacobian of the
+    /** \returns the step whose call asks a function given writesJacobians() for the Jacobian of the
      * blocks the factored transform reads alone, and without \a Shared not the shared ones either
      */
     template <bool Shared = true>

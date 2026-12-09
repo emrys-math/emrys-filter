@@ -254,19 +254,18 @@ struct GyroTurn
     make()
     {
         return Emrys::processModel(
-            Emrys::writesJacobians(
-                [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
-                    Eigen::Vector3d const turn = (block<GyroRate>(inSpace, x) - block<GyroBias>(inSpace, x)) * dt;
-                    Eigen::Matrix<double, 3, 9> jacobian = Eigen::Matrix<double, 3, 9>::Zero();
-                    jacobian.leftCols<3>() = Emrys::UnitQuaternion::exponential(turn).toRotationMatrix().transpose();
-                    jacobian.middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
-                    Emrys::value(output) = turnAttitude(inSpace, outSpace, x, dt);
-                    if (Emrys::wantsJacobians(output))
-                    {
-                        Emrys::jacobian(output) = jacobian;
-                    }
+            [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
+                Eigen::Vector3d const turn = (block<GyroRate>(inSpace, x) - block<GyroBias>(inSpace, x)) * dt;
+                Eigen::Matrix<double, 3, 9> jacobian = Eigen::Matrix<double, 3, 9>::Zero();
+                jacobian.leftCols<3>() = Emrys::UnitQuaternion::exponential(turn).toRotationMatrix().transpose();
+                jacobian.middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                Emrys::value(output) = turnAttitude(inSpace, outSpace, x, dt);
+                if (Emrys::wantsJacobians(output))
+                {
+                    Emrys::jacobian(output) = jacobian;
                 }
-            ),
+            },
+            Emrys::writesJacobians(),
             reads(path<Attitude>, path<GyroBias>, path<GyroRate>),
             Emrys::writes(path<Attitude>),
             Emrys::continuousNoise(Emrys::on<Attitude>(1e-4))

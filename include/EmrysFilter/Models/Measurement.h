@@ -944,7 +944,7 @@ public:
         return splitReturned<sizeof...(Inputs)>(m_resolved.evaluateAtState(stateOf(x, p), inputs...));
     }
 
-    /** \returns the value alone of operator()(): a function marked writesJacobians() asked for no
+    /** \returns the value alone of operator()(): a function given writesJacobians() asked for no
      * Jacobian, and any other's Jacobian dropped
      */
     template <typename X, typename Pinned, typename... Inputs>
@@ -983,7 +983,7 @@ public:
     };
 
     /** \returns the function that gives the value alone, which a transform evaluates at each of its
-     * points, so that a function marked writesJacobians() is asked for no Jacobian
+     * points, so that a function given writesJacobians() is asked for no Jacobian
      */
     [[nodiscard]] Part<true>
     values() const
@@ -993,7 +993,7 @@ public:
 
     /** \returns the function that gives the value with the Jacobians of the arguments that are
      * uncertain alone, \a Uncertain one flag per argument <tt>(x, p, inputs...)</tt> as a transform
-     * gives them: a function marked writesJacobians() is asked for no block wholly inside a given
+     * gives them: a function given writesJacobians() is asked for no block wholly inside a given
      * block known exactly, as a point is (decisions.md [returned-jacobians])
      */
     template <bool RestUncertain, bool GivenUncertain, bool... InputsUncertain>
@@ -1003,7 +1003,7 @@ public:
         return {*this};
     }
 
-    /** \returns operator()() with a function marked writesJacobians() asked for the Jacobian of the
+    /** \returns operator()() with a function given writesJacobians() asked for the Jacobian of the
      * blocks read outside the given block alone, and of those inside it too where \a GivenUncertain
      */
     template <bool GivenUncertain, typename X, typename Pinned, typename... Inputs>

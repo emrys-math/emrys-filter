@@ -84,16 +84,15 @@ constexpr auto range = []<typename T>(auto const & inSpace, auto const &, auto c
 };
 
 // The range with its Jacobian over the input, Position alone.
-auto const rangeWithJacobian =
-    Emrys::writesJacobians([](auto const & inSpace, auto const &, auto const & x, auto & output) {
-        auto const p = block<Position>(inSpace, x);
-        Eigen::Matrix<double, 1, 2> const jacobian = p.transpose() / p.norm();
-        Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
-        if (Emrys::wantsJacobians(output))
-        {
-            Emrys::jacobian(output) = jacobian;
-        }
-    });
+auto const rangeWithJacobian = [](auto const & inSpace, auto const &, auto const & x, auto & output) {
+    auto const p = block<Position>(inSpace, x);
+    Eigen::Matrix<double, 1, 2> const jacobian = p.transpose() / p.norm();
+    Emrys::value(output) = Eigen::Matrix<double, 1, 1>{p.norm()};
+    if (Emrys::wantsJacobians(output))
+    {
+        Emrys::jacobian(output) = jacobian;
+    }
+};
 
 [[nodiscard]] GaussianParams<Linear<1>>
 rangeNoise(double variance = 0.25)
@@ -165,7 +164,12 @@ TEST(MeasurementModel, AReturnedJacobianMatchesAutoDiff)
 {
     auto const prior = makePrior();
     auto const byAutoDiff = measurementModel(range, reads(path<Position>), additiveNoise(rangeNoise()));
-    auto const byJacobian = measurementModel(rangeWithJacobian, reads(path<Position>), additiveNoise(rangeNoise()));
+    auto const byJacobian = measurementModel(
+        rangeWithJacobian,
+        Emrys::writesJacobians(),
+        reads(path<Position>),
+        additiveNoise(rangeNoise())
+    );
     Vector1 const z{5.2};
     auto const a = update(prior, observe(methods::linearized(), byAutoDiff, z));
     auto const b = update(prior, observe(methods::linearized(), byJacobian, z));

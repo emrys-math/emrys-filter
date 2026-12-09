@@ -76,7 +76,7 @@ public:
         {
             // The ranges with their Jacobian, computed together: each row is the unit direction from
             // its anchor to p.
-            auto const withJacobian = Emrys::writesJacobians(
+            auto const withJacobian =
                 [&](auto const & inSpace, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
                     Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
                     Eigen::Matrix<Scalar, Dimension, AnchorCount> const toAnchor = m_anchors.colwise() - p;
@@ -87,9 +87,10 @@ public:
                         Emrys::jacobian(output) =
                             (-(toAnchor.array().rowwise() / distances.transpose().array())).matrix().transpose();
                     }
-                }
-            );
-            if (!m_filter.update(Emrys::observe(Emrys::methods::linearized(), model(withJacobian), z)))
+                };
+            if (!m_filter.update(
+                    Emrys::observe(Emrys::methods::linearized(), model(withJacobian, Emrys::writesJacobians()), z)
+                ))
             {
                 std::abort();
             }
@@ -116,14 +117,16 @@ private:
     using StepModel = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, Scalar>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>;
 
-    /// The measurement model of the position by the function \a function. The noise outlives the
-    /// model, so the model refers to it rather than copying its covariance.
-    template <typename Function>
+    /// The measurement model of the position by the function \a function, with \a calls, how it is
+    /// called, such as writesJacobians(). The noise outlives the model, so the model refers to it
+    /// rather than copying its covariance.
+    template <typename Function, typename... Calls>
     [[nodiscard]] auto
-    model(Function const & function) const
+    model(Function const & function, Calls const &... calls) const
     {
         return Emrys::measurementModel(
             function,
+            calls...,
             Emrys::reads(Emrys::path<Position<Dimension>>),
             Emrys::additiveNoise(std::cref(m_rangeNoise))
         );

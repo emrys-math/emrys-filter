@@ -90,16 +90,20 @@ public:
             // Every particle's ranges in one call, a row per anchor, the particles the columns of X;
             // a batched function writes into the output Y the library gives it, so the model names
             // its output space.
-            auto const batchedRanges =
-                Emrys::batched([&](auto const & inSpace, auto const &, auto const & x, auto & y) {
-                    auto const positions = Emrys::block<Position<Dimension>>(inSpace, x);
-                    for (Eigen::Index a = 0; a < AnchorCount; ++a)
-                    {
-                        Emrys::values(y).row(a) = (positions.colwise() - m_anchors.col(a)).colwise().norm();
-                    }
-                });
-            auto const model =
-                Emrys::measurementModel(batchedRanges, reads, Emrys::outputSpace(Emrys::Linear<AnchorCount>{}), noise);
+            auto const batchedRanges = [&](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                auto const positions = Emrys::block<Position<Dimension>>(inSpace, x);
+                for (Eigen::Index a = 0; a < AnchorCount; ++a)
+                {
+                    Emrys::values(y).row(a) = (positions.colwise() - m_anchors.col(a)).colwise().norm();
+                }
+            };
+            auto const model = Emrys::measurementModel(
+                batchedRanges,
+                Emrys::batched(),
+                reads,
+                Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
+                noise
+            );
             static_cast<void>(m_filter.update(Emrys::observe(model, z)));
         }
         else if constexpr (Kind == Likelihood::Noise)

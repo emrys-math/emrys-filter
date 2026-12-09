@@ -345,9 +345,10 @@ TEST(SelectedFilters, ARaoBlackwellizedFilterStepsAsTheTaggedBlocks)
 TEST(SelectedFilters, AParticleFilterMovesParticlesByABatchedFunctionThatWritesAList)
 {
     auto const batchedDrift = processModel(
-        Emrys::batched([](auto const &, auto const &, auto const & x, double dt, auto & y) {
+        [](auto const &, auto const &, auto const & x, double dt, auto & y) {
             Emrys::values(y) = (1.0 - 0.1 * dt) * x;
-        }),
+        },
+        Emrys::batched(),
         reads(path<Landmarks>[std::array{0, 2}]),
         writes(path<Landmarks>[std::array{0, 2}]),
         continuousNoise(0.01)

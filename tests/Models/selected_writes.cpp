@@ -173,6 +173,15 @@ partOf(Function const & function, double density, Items const &... items)
     return processModel(function, reads(items...), writes(items...), continuousNoise(density));
 }
 
+// The same part with \a call, how its function is called: batched() or writesJacobians().
+template <typename Function, typename Call, typename... Items>
+    requires(std::is_same_v<Call, Emrys::Batched> || std::is_same_v<Call, Emrys::WritesJacobians>)
+auto
+partOf(Function const & function, Call call, double density, Items const &... items)
+{
+    return processModel(function, call, reads(items...), writes(items...), continuousNoise(density));
+}
+
 // Two propagations agree in their means and in their covariances' lower triangles, and the
 // propagation moved the state from the mean \a prior.
 template <typename Selected, typename ByTag, typename Prior>
@@ -275,7 +284,7 @@ TEST(SelectedWrites, AListIsWrittenInItsOrder)
 // propagate by linearization as the same parts differentiated automatically.
 TEST(SelectedWrites, AReturnedJacobianIsWrittenToTheSelection)
 {
-    auto const turnReturning = Emrys::writesJacobians(
+    auto const turnReturning =
         [](Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor, 20, 1> const & x, double dt, auto & output) {
             Eigen::Index const n = x.size();
             Eigen::MatrixXd jacobian = Eigen::MatrixXd::Zero(n, n);
@@ -296,20 +305,18 @@ TEST(SelectedWrites, AReturnedJacobianIsWrittenToTheSelection)
             {
                 Emrys::jacobian(output) = jacobian;
             }
-        }
-    );
-    auto const holdReturning = Emrys::writesJacobians(
+        };
+    auto const holdReturning =
         [](Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor, 20, 1> const & x, double, auto & output) {
             Emrys::value(output) = x;
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = Eigen::MatrixXd::Identity(x.size(), x.size());
             }
-        }
-    );
+        };
     auto const supplied = blockwise(
-        partOf(turnReturning, 0.3, path<Fleet>[std::array{2, 0}]),
-        partOf(holdReturning, 0.05, path<Fleet>[1])
+        partOf(turnReturning, Emrys::writesJacobians(), 0.3, path<Fleet>[std::array{2, 0}]),
+        partOf(holdReturning, Emrys::writesJacobians(), 0.05, path<Fleet>[1])
     );
     auto const automatic =
         blockwise(partOf(turnAll, 0.3, path<Fleet>[std::array{2, 0}]), partOf(hold, 0.05, path<Fleet>[1]));
@@ -403,12 +410,13 @@ TEST(SelectedWrites, ABatchedFunctionWritesAList)
         y += T(0.05) * x.cwiseProduct(x);
         return y;
     };
-    auto const batchedShrink = Emrys::batched([](auto const &, auto const &, auto const & x, double dt, auto & y) {
+    auto const batchedShrink = [](auto const &, auto const &, auto const & x, double dt, auto & y) {
         Emrys::values(y) = (1.0 - 0.1 * dt) * x + 0.05 * x.cwiseProduct(x);
-    });
+    };
     auto const list = path<Fleet>[std::array{2, 0}];
     auto const byPoint = blockwise(partOf(shrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
-    auto const byBatch = blockwise(partOf(batchedShrink, 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
+    auto const byBatch =
+        blockwise(partOf(batchedShrink, Emrys::batched(), 0.3, list), partOf(hold, 0.05, path<Fleet>[1]));
     expectSamePropagation(
         Emrys::propagate(methods::unscented(), fleetPrior(), byBatch, 0.5),
         Emrys::propagate(methods::unscented(), fleetPrior(), byPoint, 0.5),

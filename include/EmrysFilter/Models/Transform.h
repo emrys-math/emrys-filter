@@ -114,7 +114,7 @@ namespace Emrys
  * input as <tt>const auto&</tt> and build outputs with ScalarOf. A sure input reaches \a f in the
  * input vector's scalar; captured constants may stay \c double, as Eigen mixes \c double with its
  * dual numbers, but a \c float filter holds its constants in \c float. An \a f that knows its
- * Jacobian writes it with its value instead, marked writesJacobians(), one matrix over the input's
+ * Jacobian writes it with its value instead, given writesJacobians(), one matrix over the input's
  * differences, and need not be generic; the sigma-point methods take the value and ignore the
  * Jacobian, so one function serves every method.
  *
@@ -2294,7 +2294,7 @@ public:
     };
 
     /** \returns the function that gives the value alone, which a transform evaluates at each of its
-     * points, so that a function marked writesJacobians() is asked for no Jacobian
+     * points, so that a function given writesJacobians() is asked for no Jacobian
      */
     [[nodiscard]] Part<false>
     values() const

@@ -109,15 +109,15 @@
  * \f$ \log p(z \mid x) \f$ from the same measurement, by logLikelihoods() (Likelihood.h).
  *
  * A function that costs more per call than per point, such as one that looks up a table, holds a
- * lock, or calls into another runtime or a device, can take every point at once: batched(f) marks it
- * as taking the points as the columns of a matrix \c X and writing their values into the output
+ * lock, or calls into another runtime or a device, can take every point at once: batched(), given to
+ * its model, says it takes the points as the columns of a matrix \c X and writes their values into the output
  * \c Y the library provides, <tt>h(inSpace, outSpace, X, Y)</tt>, or for a process model
  * <tt>f(inSpace, outSpace, X, dt, Y)</tt>, with <tt>values(Y)</tt> a column per point (Batched.h,
  * [batched-functions]). Column \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X.
  * The library calls it once per sigma-point set, once per batch of particles or cells of at most
- * its batchSize(), <tt>batched(f, batchSize(4096))</tt>, 65536 unless given, and through on(),
+ * the size batched() is given, <tt>batched(4096)</tt>, 65536 unless given, and through on(),
  * blockwise(), and onEach() as through the model itself. A method
- * that needs its Jacobian takes it from the function, marked batched(f, jacobians::perColumn())
+ * that needs its Jacobian takes it from the function, given writesJacobians() beside batched()
  * and writing <tt>jacobian<Name>(Y, j)</tt> for the blocks <tt>wantsJacobian<Name>(Y)</tt> names, once
  * <tt>jacobian<Name>(Y)</tt> for a block affine() names shared(path<Name>),
  * or differentiates it in dual numbers, for which the function takes \c X as <tt>auto const &</tt>:
@@ -125,12 +125,12 @@
  * \code
  * // The terrain's height below the aircraft, looked up for every particle in one pass.
  * auto const elevation = measurementModel(
- *     batched([&terrain](auto const & inSpace, auto const &, auto const & X, auto & Y) {
+ *     [&terrain](auto const & inSpace, auto const &, auto const & X, auto & Y) {
  *       auto const position = block<Position>(inSpace, X);
  *       for (Eigen::Index j = 0; j < X.cols(); ++j)
  *         values(Y)(0, j) = terrain.height(position.col(j));
- *     }),
- *     reads(path<Position>), additiveNoise(elevationNoise));
+ *     },
+ *     batched(), reads(path<Position>), additiveNoise(elevationNoise));
  * \endcode
  *
  * The program examples/terrain_lookup.cpp filters such a measurement with a particle filter.

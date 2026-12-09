@@ -1,9 +1,9 @@
 #pragma once
 
 /** \file
- * Batched functions (decisions.md [batched-functions]): batched(), the mark that a function takes every point at
- * once, as the columns of a matrix, and writes one output; the marks of the Jacobians it writes,
- * jacobians::perColumn(); batchSize(), the most points it is given in one call; and BatchedOutput,
+ * Batched functions (decisions.md [batched-functions]): batched(), the named argument of a model that its
+ * function takes every point at once, as the columns of a matrix, and writes one output, with the most
+ * points it is given in one call; internal::BatchedFunction, the function so called; and BatchedOutput,
  * the output the library provides, sized once for the batch and for the blocks whose Jacobians it
  * uses. Read Policies.h next.
  */
@@ -29,70 +29,73 @@
 namespace Emrys
 {
 
-/** \ingroup Models
- * \brief The marks of the Jacobians a batched function writes beside its values (decisions.md
- * [batched-functions], [policy-factories]): perColumn() and shared(), given as batched(f, mark).
- */
-namespace jacobians
-{
-
-/** \ingroup Models
- * \brief The mark that a batched function writes one Jacobian per column, by block of its input:
- * <tt>Y.jacobian<Name>(j)</tt>, made by perColumn().
- */
-struct PerColumn
-{};
-
-/** \ingroup Models
- * \returns the mark that a batched function writes one Jacobian per column (see PerColumn)
- */
-[[nodiscard]] constexpr PerColumn
-perColumn()
-{
-    return {};
-}
-
-
-}  // namespace jacobians
-
 namespace internal
 {
 
-/** The most points a batched function is given in one call where batched() is given no
- * batchSize(): enough that a call's fixed cost is paid a few times over a million particles, few
- * enough that a batch's input and output, tens of bytes a point, stay in cache.
+/** The most points a batched function is given in one call where batched() is given no size:
+ * enough that a call's fixed cost is paid a few times over a million particles, few enough that a
+ * batch's input and output, tens of bytes a point, stay in cache.
  */
 inline constexpr Eigen::Index defaultBatchSize = 65536;
 
 }  // namespace internal
 
 /** \ingroup Models
- * \brief The most points a batched function is given in one call, made by batchSize() (decisions.md
- * [batched-functions]).
+ * \brief The named argument that a model's function takes every point at once, made by batched()
+ * (decisions.md [batched-functions], [argument-wrappers]).
  */
-struct BatchSize
+struct Batched
 {
-    Eigen::Index columns;  ///< the most columns of a call, at least one
+    Eigen::Index size = internal::defaultBatchSize;  ///< the most points of a call, at least one
 };
 
 /** \ingroup Models
- * \returns the mark that a batched function is given at most \a columns points in one call,
- * <tt>batched(f, batchSize(4096))</tt>: a run-time value, to be tuned to the function, larger where
- * a call has a fixed cost such as a lock or a device's dispatch and smaller where a point's input
- * and output are large. Without it, a batch is at most 65536 points.
+ * \returns the named argument that the function of the model, log-likelihood, or transform it is
+ * given to takes every point at once, at most 65536 in one call: a measurement model's
+ * <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>, or a
+ * log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
+ * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
+ * contract. A method that needs a Jacobian differentiates the function in the autodiff scalar, or,
+ * with writesJacobians() beside it, reads the Jacobians the function writes.
+ *
+ * \code
+ * auto const range = Emrys::logLikelihood(
+ *     [](auto const & inSpace, auto const & X, auto const & z, auto & Y) {
+ *       values(Y) = -0.5 * (block<Position>(inSpace, X).colwise().norm().array() - z(0)).square().matrix()
+ *                   / variance;
+ *     },
+ *     Emrys::batched());
+ * \endcode
  */
-[[nodiscard]] constexpr BatchSize
-batchSize(Eigen::Index columns)
+[[nodiscard]] constexpr Batched
+batched()
 {
-    EMRYS_FILTER_ASSERT(columns > 0 && "a batch holds at least one point");
-    return BatchSize{columns};
+    return {};
+}
+
+/** \ingroup Models
+ * \returns batched() with at most \a size points in one call: a run-time value, to be tuned to the
+ * function, larger where a call has a fixed cost such as a lock or a device's dispatch and smaller
+ * where a point's input and output are large
+ */
+[[nodiscard]] constexpr Batched
+batched(Eigen::Index size)
+{
+    EMRYS_FILTER_ASSERT(size > 0 && "a batch holds at least one point");
+    return Batched{size};
 }
 
 namespace internal
 {
 
-/** The mark of a batched function that writes no Jacobian: batched(f). */
+/** The mark of a batched function that writes no Jacobian: batched() alone. */
 struct NoJacobians
+{};
+
+/** The mark of a batched function that writes one Jacobian per column, by block of its input,
+ * <tt>jacobian<Name>(y, j)</tt>: batched() with writesJacobians().
+ */
+struct PerColumn
 {};
 
 /** Whether \a T is a mark of the Jacobians a batched function writes, NoJacobians among them. */
@@ -104,35 +107,21 @@ template <>
 inline constexpr bool isBatchedMark<NoJacobians>{true};
 
 template <>
-inline constexpr bool isBatchedMark<jacobians::PerColumn>{true};
-
+inline constexpr bool isBatchedMark<PerColumn>{true};
 
 /// \endcond
 
-}  // namespace internal
-
-/** \ingroup Models
- * Whether \a T is a mark of the Jacobians a batched function writes, made by a factory in
- * Emrys::jacobians (decisions.md [batched-functions]).
- */
-template <typename T>
-concept JacobianMark =
-    internal::isBatchedMark<std::remove_cvref_t<T>> && !std::is_same_v<std::remove_cvref_t<T>, internal::NoJacobians>;
-
-/** \ingroup Models
- * \brief A function that takes every point at once, as batched() marks it (decisions.md
+/** A function that takes every point at once, as batched() says (decisions.md
  * [batched-functions]): it receives the points as the columns of a matrix \c X and writes into
  * one output \c Y, a BatchedOutput the library provides, last.
  *
  * \tparam F     the function
- * \tparam Mark  the Jacobians it writes: internal::NoJacobians or jacobians::PerColumn
- *
- * \sa batched()
+ * \tparam Mark  the Jacobians it writes: NoJacobians or PerColumn
  */
-template <typename F, typename Mark = internal::NoJacobians>
-struct Batched
+template <typename F, typename Mark = NoJacobians>
+struct BatchedFunction
 {
-    static_assert(internal::isBatchedMark<Mark>);
+    static_assert(isBatchedMark<Mark>);
 
     /** the function */
     using FunctionType = F;
@@ -140,14 +129,11 @@ struct Batched
     using MarkType = Mark;
 
     /// whether the function writes Jacobians
-    static constexpr bool GivesJacobians = !std::is_same_v<Mark, internal::NoJacobians>;
-
-    /// whether it writes one Jacobian per column
-    static constexpr bool PerColumn = std::is_same_v<Mark, jacobians::PerColumn>;
+    static constexpr bool GivesJacobians = !std::is_same_v<Mark, NoJacobians>;
 
     F function;  ///< the function
 
-    Eigen::Index batchSize = internal::defaultBatchSize;  ///< the most points it is given in one call
+    Eigen::Index batchSize = defaultBatchSize;  ///< the most points it is given in one call
 
     /** \returns the function at one point, \a x, a vector in its input space \a inSpace, as a batch of one
      * column, with \a rest, the step of a process model or nothing, before its output: the value, a
@@ -161,21 +147,18 @@ struct Batched
     operator()(In const & inSpace, Out const & outSpace, X const & x, Rest const &... rest) const;
 };
 
-namespace internal
-{
-
-/** Whether \a T is a Batched. */
+/** Whether \a T is a BatchedFunction. */
 template <typename T>
 inline constexpr bool isBatched = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename F, typename Mark>
-inline constexpr bool isBatched<Batched<F, Mark>>{true};
+inline constexpr bool isBatched<BatchedFunction<F, Mark>>{true};
 
 /// \endcond
 
 /** Whether the function \a F takes a batch of points in one call (decisions.md [batched-functions]):
- * a Batched, or the library's function of models placed or composed (Placement.h, Blockwise),
+ * a BatchedFunction, or the library's function of models placed or composed (Placement.h, Blockwise),
  * which says so with \c TakesBatches where a model it holds is batched, and takes the batch as a
  * Batched's function does, its output last.
  */
@@ -193,7 +176,7 @@ struct BatchMarkOf
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename F, typename Mark>
-struct BatchMarkOf<Batched<F, Mark>>
+struct BatchMarkOf<BatchedFunction<F, Mark>>
 {
     using type = Mark;  ///< the mark batched() was given
 };
@@ -294,67 +277,15 @@ smallestBatchSizeOf(std::tuple<Models...> const & models)
     );
 }
 
-}  // namespace internal
-
-/** \ingroup Models
- * \returns \a function marked as taking every point at once, with no Jacobian (see Batched): a
- * measurement model's <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>,
- * or a log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
- * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
- * contract. A method that needs a Jacobian differentiates the function in the autodiff scalar.
- *
- * \code
- * auto const range = Emrys::logLikelihood(Emrys::batched([](auto const & inSpace, auto const & X, auto const & z, auto
- * & Y) { values(Y) = -0.5 * (block<Position>(inSpace, X).colwise().norm().array() - z(0)).square().matrix() / variance;
- * }));
- * \endcode
+/** \returns \a function to be called with every point at once, at most \a batched's size in one
+ * call, writing the Jacobians \a Mark says: what a model given batched() calls
  */
-template <typename F>
-    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
-[[nodiscard]] Batched<std::remove_cvref_t<F>>
-batched(F && function)
+template <typename Mark = NoJacobians, typename F>
+[[nodiscard]] BatchedFunction<std::remove_cvref_t<F>, Mark>
+batchedFunction(F && function, Batched batched)
 {
-    return {std::forward<F>(function)};
+    return {std::forward<F>(function), batched.size};
 }
-
-/** \ingroup Models
- * \returns \a function marked as taking every point at once and writing the Jacobians \a mark
- * says, jacobians::perColumn() (see Batched)
- */
-template <typename F, JacobianMark Mark>
-    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
-[[nodiscard]] Batched<std::remove_cvref_t<F>, std::remove_cvref_t<Mark>>
-batched(F && function, Mark)
-{
-    return {std::forward<F>(function)};
-}
-
-/** \ingroup Models
- * \returns \a function marked as taking at most \a size points at once, batchSize(n), with no
- * Jacobian (see Batched)
- */
-template <typename F>
-    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
-[[nodiscard]] Batched<std::remove_cvref_t<F>>
-batched(F && function, BatchSize size)
-{
-    return {std::forward<F>(function), size.columns};
-}
-
-/** \ingroup Models
- * \returns \a function marked as taking at most \a size points at once and writing the Jacobians
- * \a mark says (see Batched)
- */
-template <typename F, JacobianMark Mark>
-    requires(!internal::isBatched<std::remove_cvref_t<F>> && !MatrixExpression<F>)
-[[nodiscard]] Batched<std::remove_cvref_t<F>, std::remove_cvref_t<Mark>>
-batched(F && function, Mark, BatchSize size)
-{
-    return {std::forward<F>(function), size.columns};
-}
-
-namespace internal
-{
 
 /** The position of \a Name among the blocks of the tuple type \a Blocks, or its size if it is not one. */
 template <typename Name, typename Blocks>
@@ -575,7 +506,7 @@ private:
         return !std::is_same_v<Mark, internal::NoJacobians> && m_wantedColumns == differenceDimension(m_in);
     }
 
-    /** \returns the Jacobian of column \a j over the whole input, writable, under jacobians::perColumn(),
+    /** \returns the Jacobian of column \a j over the whole input, writable, under writesJacobians(),
      * when wantsJacobians() says every block is wanted: what a function of a model without tags writes
      */
     [[nodiscard]] auto
@@ -587,7 +518,7 @@ private:
     }
 
     /** \returns the Jacobian of column \a j in the block named \a Name, writable: its rows are the
-     * output's differences and its columns the block's, under jacobians::perColumn(), for a block
+     * output's differences and its columns the block's, under writesJacobians(), for a block
      * wantsJacobian() says is wanted
      */
     template <typename Name>
@@ -675,7 +606,7 @@ private:
     {
         static_assert(
             !std::is_same_v<Mark, internal::NoJacobians>,
-            "a batched function marked without Jacobians writes none: mark it batched(f, jacobians::perColumn())"
+            "a batched function writes Jacobians only where its model is given writesJacobians() beside batched()"
         );
         checkName<Name>();
     }
@@ -696,8 +627,8 @@ private:
     {
         static_assert(
             !std::is_same_v<Mark, internal::NoJacobians>,
-            "a batched function with no mark of its Jacobians has no whole Jacobian to write: mark it "
-            "batched(f, jacobians::perColumn())"
+            "a batched function has a whole Jacobian to write only where its model is given writesJacobians() "
+            "beside batched()"
         );
     }
 
@@ -834,7 +765,7 @@ wantsJacobians(BatchedOutput<In, Out, Scalar_, Mark> const & y)
 
 /** \ingroup Models
  * \returns the Jacobian of column \a j of \a y in the block named \a Name, writable, under
- * jacobians::perColumn(), for a block wantsJacobian<Name>(y) says is wanted: its rows are the
+ * writesJacobians(), for a block wantsJacobian<Name>(y) says is wanted: its rows are the
  * output's differences and its columns the block's. Without \a Name, the Jacobian of column \a j
  * over the whole input, which a function of a model without tags writes when wantsJacobians(y).
  */
@@ -865,7 +796,12 @@ jacobian(BatchedOutput<In, Out, Scalar_, Mark> & y)
 template <typename F, typename Mark>
 template <typename In, typename Out, MatrixExpression X, typename... Rest>
 auto
-Batched<F, Mark>::operator()(In const & inSpace, Out const & outSpace, X const & x, Rest const &... rest) const
+internal::BatchedFunction<F, Mark>::operator()(
+    In const & inSpace,
+    Out const & outSpace,
+    X const & x,
+    Rest const &... rest
+) const
 {
     static_assert(
         Space<Out>,
@@ -1096,7 +1032,7 @@ differentiateBatch(
  * per difference coordinate of the output. \a y and \a jacobians are plain matrices, whose columns
  * are contiguous.
  *
- * A function marked jacobians::perColumn() writes them in place, and a block that the model shares,
+ * A function given writesJacobians() writes them in place, and a block that the model shares,
  * shared(path<Name>) in affine(), once, copied to every column (\a shared). A function without a mark is
  * differentiated: it is called once in dual numbers whose derivatives are seeded on the wanted blocks, which must be
  * linear, and its Jacobian is that of its output's difference from its value, as Linearized takes it.
@@ -1221,7 +1157,8 @@ callBatchedWithJacobiansIn(
         static_assert(
             batchTakesDuals<BatchBody<F>, In, Out, Dual, Rest...>,
             "a batched function whose Jacobian a method uses is differentiated in dual numbers, so it takes X as "
-            "auto const & and writes Y in X's scalar; or it writes its Jacobians, batched(f, jacobians::perColumn())"
+            "auto const & and writes Y in X's scalar; or it writes its Jacobians, given writesJacobians() beside "
+            "batched()"
         );
         using DualX = MatrixOf<
             Dual,

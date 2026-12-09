@@ -87,7 +87,7 @@ public:
         {
             // The ranges with their Jacobian, computed together: each row is the unit direction from
             // its anchor to p.
-            auto const withJacobian = Emrys::writesJacobians(
+            auto const withJacobian =
                 [&](auto const & inSpace, auto const &, Eigen::Matrix<Scalar, Dimension, 1> const & x, auto & output) {
                     Eigen::Matrix<Scalar, Dimension, 1> const p = Emrys::block<Position<Dimension>>(inSpace, x);
                     Eigen::Matrix<Scalar, Dimension, AnchorCount> const toAnchor = m_anchors.colwise() - p;
@@ -98,10 +98,10 @@ public:
                         Emrys::jacobian(output) =
                             (-(toAnchor.array().rowwise() / distances.transpose().array())).matrix().transpose();
                     }
-                }
-            );
+                };
             auto const model = Emrys::measurementModel(
                 withJacobian,
+                Emrys::writesJacobians(),
                 Emrys::reads(Emrys::path<Position<Dimension>>),
                 Emrys::additiveNoise(std::cref(m_rangeNoise))
             );

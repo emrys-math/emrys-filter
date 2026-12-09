@@ -417,13 +417,14 @@ auto
 forget(double density)
 {
     return Emrys::processModel(
-        Emrys::writesJacobians([]<typename T>(auto const &, auto const &, auto const &, auto, auto & output) {
+        []<typename T>(auto const &, auto const &, auto const &, auto, auto & output) {
             Emrys::value(output) = Eigen::Matrix<T, 1, 1>{T(0)};
             if (Emrys::wantsJacobians(output))
             {
                 Emrys::jacobian(output) = Vector1{0.0};
             }
-        }),
+        },
+        Emrys::writesJacobians(),
         reads(path<Level>),
         Emrys::writes(path<Level>),
         Emrys::affine(path<Level>),
