@@ -29,7 +29,7 @@ FetchContent_Declare(EmrysFilter
 FetchContent_MakeAvailable(EmrysFilter)
 ```
 
-Include `<EmrysFilter/EmrysFilter.h>` for everything, or one layer's header, such as `<EmrysFilter/Filters.h>`. Everything is in the namespace `Emrys`. Without a CMake project, one file compiles against the headers alone, as the examples do:
+Include `<EmrysFilter/EmrysFilter.h>` for everything, or one layer's header, such as `<EmrysFilter/Filters.h>`. The layers, in the order they build on each other, are `Core` (what the rest builds on), `Spaces` (where values live), `Distributions` (probability over a space), `Models` (how states move and are observed), `Filters` (the recursions), and `Smoothers` (estimates of past states from later data). Each is a directory of `include/EmrysFilter/`, and [the reference's file list](https://emrys-math.github.io/emrys-filter/files.html) gives each header with what it holds. Everything is in the namespace `Emrys`. Without a CMake project, one file compiles against the headers alone, as the examples do:
 
 ```sh
 clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> \
