@@ -207,7 +207,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink);
         }
     }
-    else if constexpr (internal::isLinearMethod<Method>)
+    else if constexpr (internal::isLinearMethod<Method> || isGivenEvaluation<Reference>)
     {
         // The method sees the measurement as affine in the blocks read, J_S (S - mu_S) plus terms
         // independent of the state, so its cross-covariance with the whole state is P_xS J_S^T,
@@ -259,7 +259,20 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                 );
             }
         };
-        return internal::linearizeMeasurement(resolved, method, f, read, condition);
+        if constexpr (isGivenEvaluation<Reference>)
+        {
+            // A staged update evaluated the function here already, in a batch (decisions.md
+            // [batched-functions]).
+            static_assert(std::is_same_v<Method, methods::Linearized>);
+            auto const linearize = [&](auto const & problem) {
+                return linearizeReturnedFrom(problem, resolved.returnedFrom(reference.value, reference.jacobian));
+            };
+            return internal::linearizeMeasurementBy(resolved, linearize, f, read, condition);
+        }
+        else
+        {
+            return internal::linearizeMeasurement(resolved, method, f, read, condition);
+        }
     }
     else
     {
@@ -357,6 +370,73 @@ updateBranchesInto(
 {
     using Update = MeasurementUpdate<Space, MeasurementSpace, std::dynamic_extent, Scalar, Allocator>;
     return updateInto<Statistics>(prior, measurement, ReusedUpdate<Update>{&into}, reference);
+}
+
+/** Whether an update by \a M of several %Gaussians in \a Space can be staged as evaluateEachForUpdate()
+ * stages it, one call of the model's function per batch of their means: Linearized, no uncertain input
+ * of the call, and a batched function that writes its Jacobians (decisions.md [batched-functions]).
+ */
+template <typename Space, typename M>
+inline constexpr bool stagesUpdate = [] {
+    using R = ResolvedMeasurement<M, Space>;
+    if constexpr (R::HasMethod && R::HasFunction)
+    {
+        using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
+        return std::is_same_v<Method, methods::Linearized> && R::InputCount == 0 && R::BatchedWithJacobians;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** The first stages of an update by \a measurement of \a count %Gaussians in \a space, where stagesUpdate
+ * says so (decisions.md [batched-functions]): the function's input at each state's mean, \a meanAt(i),
+ * gathered into a column, and the function called once per batch of its batchSize() columns under
+ * \a policy, writing each column's value and Jacobian into \a scratch, a buffer of \a Scalar from the
+ * filter's allocator. Each state's update then takes its StagedEvaluations::given() in place of a
+ * reference, and is, bitwise, the one that evaluates the function there itself.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename MeanAt, typename Scratch>
+    requires stagesUpdate<Space, M>
+[[nodiscard]] StagedEvaluations<Scalar>
+evaluateEachForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    MeanAt const & meanAt,
+    Scratch & scratch
+)
+{
+    auto const resolved = resolveMeasurement(measurement, space);
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    using X = typename R::template InMatrix<Scalar>;
+    using Y = typename R::template OutMatrix<Scalar>;
+    using J = MatrixOf<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic>;
+    Eigen::Index const inRows = valueDimension(resolved.in());
+    Eigen::Index const outRows = valueDimension(resolved.space());
+    Eigen::Index const m = differenceDimension(resolved.space());
+    Eigen::Index const n = resolved.jacobianColumns();
+    Eigen::Index const size = resolved.batchSize();
+    Eigen::Index const columns = batchColumns<P>(count, size);
+    // Every state's value, then every one's Jacobian, then one batch's input per slot.
+    Eigen::Index const jacobiansAt = outRows * count;
+    Eigen::Index const inputsAt = jacobiansAt + m * n * count;
+    scratch.resize(std::size_t(inputsAt + inRows * columns));
+    forEachBatch(std::forward<P>(policy), count, size, [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+        auto x = Eigen::Map<X>{scratch.data() + inputsAt + inRows * slot, inRows, length};
+        for (Eigen::Index j = 0; j < length; ++j)
+        {
+            resolved.template gatherAtState<Scalar>(x.col(j), meanAt(begin + j));
+        }
+        resolved.evaluateBatchWithJacobians(
+            Eigen::Map<X const>{x.data(), inRows, length},
+            Eigen::Map<Y>{scratch.data() + outRows * begin, outRows, length},
+            Eigen::Map<J>{scratch.data() + jacobiansAt + m * n * begin, m, n * length}
+        );
+    });
+    return StagedEvaluations<Scalar>{scratch.data(), count, outRows, m, n};
 }
 
 /** \a state conditioned in place on \a measurement, whose noise has one component, as a filter
@@ -944,6 +1024,27 @@ public:
         return splitReturned<sizeof...(Inputs)>(m_resolved.evaluateAtState(stateOf(x, p), inputs...));
     }
 
+    /** \returns the whole state assembled from the rest \a x and the given block \a p, at which
+     * operator()() evaluates the function
+     */
+    template <typename X, typename Pinned>
+    [[nodiscard]] auto
+    wholeState(X const & x, Pinned const & p) const
+    {
+        return stateOf(x, p);
+    }
+
+    /** \returns what operator()() returns without uncertain inputs from the function's \a value and
+     * \a jacobian at the whole state, as a staged update evaluated them in a batch
+     * (ResolvedMeasurement::evaluateBatchWithJacobians(), decisions.md [batched-functions])
+     */
+    template <typename Value, typename J>
+    [[nodiscard]] auto
+    returnedFrom(Value const & value, J const & jacobian) const
+    {
+        return splitReturned<0>(m_resolved.template returnedFrom<true>(value, jacobian));
+    }
+
     /** \returns the value alone of operator()(): a function given writesJacobians() asked for no
      * Jacobian, and any other's Jacobian dropped
      */
@@ -1268,6 +1369,8 @@ namespace internal
 /** update(prior, measurement, pinned) with the model over the rest and the given block already
  * resolved as \a f, so that a caller updating many Gaussians, each given its own value of the
  * block, as a Rao-Blackwellized filter does, resolves it once; \a value is the given block's value.
+ * Where \a given is a GivenEvaluation, a staged update's evaluation of the function at the whole
+ * state (evaluateEachForUpdate()), the update linearizes from it rather than calling the function.
  */
 template <
     bool Statistics,
@@ -1276,9 +1379,15 @@ template <
     typename P,
     typename M,
     typename Selection,
-    typename Value>
+    typename Value,
+    typename Given = NoReference>
 [[nodiscard]] auto
-updateBranchesWith(Prior const & prior, PinnedMeasurement<Space, P, M, Selection> const & f, Value const & value)
+updateBranchesWith(
+    Prior const & prior,
+    PinnedMeasurement<Space, P, M, Selection> const & f,
+    Value const & value,
+    Given const & given = {}
+)
 {
     auto const & resolved = f.resolved();
     using R = std::remove_cvref_t<decltype(resolved)>;
@@ -1296,12 +1405,23 @@ updateBranchesWith(Prior const & prior, PinnedMeasurement<Space, P, M, Selection
         prior.valueDimension() == f.restSize() && "the prior must cover the state outside the given block"
     );
     auto const & method = resolved.method();
-    auto const predicted = std::apply(
-        [&](auto const &... inputs) {
-            return internal::transformMeasurementOver(resolved, method, f, withCross(prior), value, inputs...);
-        },
-        resolved.inputs()
-    );
+    auto const predicted = [&] {
+        if constexpr (isGivenEvaluation<Given>)
+        {
+            static_assert(std::is_same_v<std::remove_cvref_t<decltype(method)>, methods::Linearized>);
+            static_assert(R::InputCount == 0);
+            return internal::transformGiven(given, f, resolved.space(), withCross(prior), value);
+        }
+        else
+        {
+            return std::apply(
+                [&](auto const &... inputs) {
+                    return internal::transformMeasurementOver(resolved, method, f, withCross(prior), value, inputs...);
+                },
+                resolved.inputs()
+            );
+        }
+    }();
     // The measurement reads the whole prior, so its linearization is the predicted measurement's own.
     constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;
     constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;

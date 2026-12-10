@@ -49,7 +49,10 @@ namespace internal
 /** The whole state's step \a Step given a particle's value \a Pinned, as a function of the rest of
  * the state, \a Split assembling the two (see ConditionalSplit): what a transform over a particle's
  * %Gaussian calls, at one rest or, where the step evaluates batches, at a batch of rests in one call
- * (decisions.md [batched-functions]). Valid while its parts are.
+ * (decisions.md [batched-functions]). Where the model's function gives its Jacobian, the call returns
+ * the step's Jacobian in the rest, its columns of the whole state's, which Linearized takes in place
+ * of differentiating (decisions.md [returned-jacobians]); a sigma point's call gives the value alone
+ * (values()). Valid while its parts are.
  */
 template <typename Step, typename Split, typename Pinned>
 class PinnedStep
@@ -75,13 +78,66 @@ public:
     }
 
     /** \returns the whole state assembled from \a rest and the particle, moved forward at the
-     * uncertain inputs \a inputs
+     * uncertain inputs \a inputs, with, where the model's function gives one, the Jacobian in the
+     * rest and in each input, as ArgumentJacobians
      */
     template <typename Rest, typename... Inputs>
     [[nodiscard]] auto
     operator()(Rest const & rest, Inputs const &... inputs) const
     {
-        return m_step(m_split.assemble(rest, m_pinned), inputs...);
+        if constexpr (StepsResolved)
+        {
+            auto returned = m_step.resolved().propagate(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+            if constexpr (isWithJacobian<decltype(returned)>)
+            {
+                return splitReturned<sizeof...(Inputs)>(std::move(returned.value), returned.jacobian);
+            }
+            else
+            {
+                return returned;
+            }
+        }
+        else
+        {
+            return m_step(m_split.assemble(rest, m_pinned), inputs...);
+        }
+    }
+
+    /** \returns what operator()() returns without uncertain inputs from the whole state's next value
+     * \a value and its Jacobian \a jacobian over the whole state's differences, as a staged step
+     * evaluated them in a batch (internal::evaluateEachForStep(), decisions.md [batched-functions])
+     */
+    template <typename Value, typename J>
+    [[nodiscard]] auto
+    returnedFrom(Value value, J const & jacobian) const
+    {
+        return splitReturned<0>(std::move(value), jacobian);
+    }
+
+    /// whether values() gives the step for the value alone, which a transform evaluates
+    static constexpr bool EvaluatesValues = true;
+
+    /** The step whose call gives the whole state's next value alone. */
+    struct Values
+    {
+        PinnedStep const & pinned;  ///< the step
+
+        /** \returns the next value of the whole state assembled from \a rest and the particle */
+        template <typename Rest, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(Rest const & rest, Inputs const &... inputs) const
+        {
+            return valueOf(pinned.m_step(pinned.m_split.assemble(rest, pinned.m_pinned), inputs...));
+        }
+    };
+
+    /** \returns the step whose call gives the value alone, which a transform evaluates at each of its
+     * points, so that a function given writesJacobians() is asked for no Jacobian there
+     */
+    [[nodiscard]] Values
+    values() const
+    {
+        return {*this};
     }
 
     /** Writes into \a y the whole states assembled from the columns of \a rests and the particle,
@@ -105,6 +161,38 @@ public:
     }
 
 private:
+
+    /// whether the step holds a resolved model and a time step, whose propagate() gives the Jacobian
+    static constexpr bool StepsResolved = requires(Step const & step) {
+        step.resolved();
+        step.timeStep();
+    };
+
+    /** \returns \a value with the Jacobian \a blocks of the whole state's step, one over the whole
+     * state's differences and then, given \a InputCount uncertain inputs, one per input, as
+     * ArgumentJacobians over <tt>(rest, inputs...)</tt>: the whole state's columns of the rest
+     */
+    template <std::size_t InputCount, typename Value, typename Blocks>
+    [[nodiscard]] auto
+    splitReturned(Value value, Blocks const & blocks) const
+    {
+        auto const & whole = jacobianBlock<0>(blocks);
+        using Whole = std::remove_cvref_t<decltype(whole)>;
+        using RestJacobian = MatrixOf<
+            typename Whole::Scalar,
+            Whole::RowsAtCompileTime,
+            Eigen::Dynamic,
+            Whole::MaxRowsAtCompileTime,
+            Whole::MaxColsAtCompileTime>;
+        auto rest = RestJacobian{whole(Eigen::placeholders::all, m_split.restDifferenceIndices())};
+        return [&]<std::size_t... K>(std::index_sequence<K...>) {
+            using Tuple = std::tuple<RestJacobian, std::remove_cvref_t<decltype(jacobianBlock<1 + K>(blocks))>...>;
+            return withJacobian(
+                std::move(value),
+                ArgumentJacobians<Tuple>{Tuple{std::move(rest), jacobianBlock<1 + K>(blocks)...}}
+            );
+        }(std::make_index_sequence<InputCount>{});
+    }
 
     Step const & m_step;      ///< the whole state's step
     Split const & m_split;    ///< assembles a whole state
@@ -887,7 +975,8 @@ public:
                 measurement,
                 reducing,
                 internal::PointLikelihoodsAccess::points(result),
-                m_posterior
+                m_posterior,
+                m_batch
             );
             if (!updated)
             {
@@ -1660,6 +1749,30 @@ private:
         m_moved.reserve(std::size_t(m_state.pinnedRows().size * count));
     }
 
+    /** Whether moveParticles() steps the particles' whole states, each with a covariance of its own, by
+     * \a Propagate with \a Inputs in one call of the model's batched function per batch of particles,
+     * as a staged propagation does (internal::stagesPropagation, decisions.md [batched-functions]):
+     * Linearized, no uncertain input, no cached transition, and a batched function that writes its
+     * Jacobians.
+     */
+    template <typename Propagate, typename... Inputs>
+    static constexpr bool StagesPropagation = [] {
+        if constexpr (Shared || sizeof...(Inputs) > 0
+                      || !std::is_same_v<Method_, methods::Linearized> || internal::cachesTransition<Model_>)
+        {
+            return false;
+        }
+        else if constexpr (requires { requires Propagate::EvaluatesBatches; })
+        {
+            using R = std::remove_cvref_t<decltype(std::declval<Propagate const &>().resolved())>;
+            return R::BatchedWithJacobians;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
     /** Draws each particle's new value from the propagation given it, by \a propagate (the whole
      * state's step) with \a inputs and the process noise \a noise, and conditions the rest on the
      * draw, the particles a for-each under \a policy: the body of every form of propagate(). With a
@@ -1750,14 +1863,60 @@ private:
         }
         else
         {
-            internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+            auto const conditionOn = [&](Eigen::Index i, GaussianParams<Space_, Scalar_> const & propagated) {
                 auto mean = typename Moments<typename StateType::RestSpace, Scalar_>::VectorType{};
-                auto const propagated = propagateGiven(i);
                 auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
                 internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 conditionals.conditional(i) =
                     ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.cov)};
-            });
+            };
+            if constexpr (StagesPropagation<Propagate, Inputs...>)
+            {
+                // Every particle's whole state is stepped by one call per batch first, and each
+                // particle's transform then linearizes from its own (decisions.md [batched-functions]).
+                auto const & resolved = propagate.resolved();
+                auto const wholeAt = [&](Eigen::Index i) {
+                    return split.assemble(conditionals.conditional(i).mean(), m_state.particle(i));
+                };
+                auto const evaluations = internal::evaluateEachForStep<Scalar_>(
+                    policy,
+                    resolved,
+                    Scalar_(propagate.timeStep()),
+                    count,
+                    wholeAt,
+                    m_batch
+                );
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
+                    PinnedVector const pinned = m_state.particle(i);
+                    auto const & conditional = conditionals.conditional(i);
+                    auto const given = evaluations.given(i);
+                    auto step =
+                        resolved.stepFrom(split.assemble(conditional.mean(), pinned), given.value, given.jacobian);
+                    auto const f = internal::PinnedStep<Propagate, std::remove_cvref_t<decltype(split)>, PinnedVector>{
+                        propagate,
+                        split,
+                        pinned
+                    };
+                    auto propagated = internal::transformGiven(
+                        internal::GivenEvaluation<decltype(step.value) const &, decltype(step.jacobian) const &>{
+                            step.value,
+                            step.jacobian
+                        },
+                        f,
+                        m_state.space(),
+                        conditional
+                    );
+                    propagated.setCovariance(propagated.covarianceLower() + noise);
+                    conditionOn(i, propagated);
+                });
+            }
+            else
+            {
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    conditionOn(i, propagateGiven(i));
+                });
+            }
         }
         m_state.m_particles.setStates(moved);
     }
@@ -2609,7 +2768,8 @@ private:
                 measurement,
                 reductions::collapse(),
                 candidates,
-                m_candidates
+                m_candidates,
+                m_batch
             );
         }
         auto const & updatedStore = [&]() -> auto const & {

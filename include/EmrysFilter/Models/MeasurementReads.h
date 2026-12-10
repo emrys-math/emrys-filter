@@ -577,6 +577,87 @@ public:
         );
     }
 
+    /// whether the function is batched and writes its Jacobians, writesJacobians() (decisions.md
+    /// [returned-jacobians])
+    static constexpr bool BatchedWithJacobians = [] {
+        if constexpr (BatchedFunction)
+        {
+            return !std::is_same_v<BatchMark<Function>, NoJacobians>;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
+    /** \returns the columns of the function's Jacobian at one point with every block of its input
+     * wanted, as evaluate() asks for it: the input's difference coordinates
+     */
+    [[nodiscard]] Eigen::Index
+    jacobianColumns() const
+    {
+        return differenceDimension(m_in);
+    }
+
+    /** Writes into \a column the function's input at the whole state \a state, a vector in the state
+     * space, as evaluateAtState() gathers it, and as evaluate() does at the blocks of it read: a column of
+     * a batch.
+     */
+    template <typename T, typename Column, typename State>
+    void
+    gatherAtState(Column && column, State const & state) const
+        requires(InputCount == 0)
+    {
+        column = this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<>{});
+    }
+
+    /** Calls the batched function once over \a x, the inputs of a batch, a column per point, writing
+     * into \a values a column per point in the output space and into \a jacobians its Jacobian at each,
+     * jacobianColumns() columns per point side by side, every block wanted: for each column what the
+     * function gives evaluate() at that point (decisions.md [batched-functions]). \a values and
+     * \a jacobians are plain matrices sized for the batch, zeroed first as the call at one point zeroes
+     * its own.
+     */
+    template <typename X, typename Values, typename Jacobians>
+    void
+    evaluateBatchWithJacobians(X const & x, Values && values, Jacobians && jacobians) const
+        requires BatchedWithJacobians
+    {
+        values.setZero();
+        jacobians.setZero();
+        auto wanted = std::array<bool, std::tuple_size_v<InputBlocks<In>>>{};
+        wanted.fill(true);
+        callBatchedWithJacobians(
+            m_measurement.model().function(),
+            m_in,
+            m_out,
+            x,
+            wanted,
+            Base::template sharedBlocks<std::tuple_size_v<InputBlocks<In>>>(),
+            values,
+            jacobians
+        );
+    }
+
+    /** \returns what evaluate() returns at a point from the function's \a value and \a jacobian there, a
+     * column of evaluateBatchWithJacobians() and its block of jacobianColumns() columns; with
+     * \a WholeState, what evaluateAtState() returns, its first block over the whole state's differences
+     */
+    template <bool WholeState = false, typename Value, typename J>
+    [[nodiscard]] auto
+    returnedFrom(Value const & value, J const & jacobian) const
+    {
+        using T = typename Value::Scalar;
+        using PointValue = MatrixOf<T, valueDimensionAtCompileTime<Out>, 1, maxValueDimensionAtCompileTime<Out>, 1>;
+        using PointJacobian = MatrixOf<
+            T,
+            valueDimensionAtCompileTime<DifferenceSpace<Out>>,
+            valueDimensionAtCompileTime<DifferenceSpace<In>>,
+            maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
+            maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
+        return split<WholeState>(withJacobian(PointValue{value}, PointJacobian{jacobian}));
+    }
+
     /** \returns the inputs of a batch, a column per point in the input space, as many as \a Y has:
      * column \a j gathered from column \a j of \a joint, the blocks read, and of each of \a inputs,
      * the uncertain inputs in the order of inputs()
@@ -1105,30 +1186,47 @@ struct ValueOfOutcome<std::expected<T, E>>
 /// \endcond
 
 /** Calls \a g with the Transform of the model's function \a f over \a args, into the measurement
- * space of \a resolved, and that Transform's linearizeAt() by the linear \a method.
+ * space of \a resolved, and that Transform's LinearizationAt, which \a linearize returns given it.
  */
-template <typename R, typename Method, typename F, typename G, typename... Args>
+template <typename R, typename Linearize, typename F, typename G, typename... Args>
 [[nodiscard]] decltype(auto)
-linearizeMeasurementOver(R const & resolved, Method const & method, F const & f, G const & g, Args const &... args)
+linearizeMeasurementOver(
+    R const & resolved,
+    Linearize const & linearize,
+    F const & f,
+    G const & g,
+    Args const &... args
+)
 {
     using Problem = Transform<F const, typename R::Out, Args...>;
     auto const problem = Problem{f, resolved.space(), args...};
-    return g(problem, linearizeAt(method, problem));
+    return g(problem, linearize(problem));
 }
 
 /** linearizeMeasurementOver() of the blocks read, \a read, marked for the cross-covariance, and of the
- * call's uncertain inputs after it, as transformMeasurement() lays them out.
+ * call's uncertain inputs after it, as transformMeasurement() lays them out, by \a linearize.
  */
+template <typename R, typename Linearize, typename F, typename Read, typename G>
+[[nodiscard]] decltype(auto)
+linearizeMeasurementBy(R const & resolved, Linearize const & linearize, F const & f, Read const & read, G const & g)
+{
+    return std::apply(
+        [&](auto const &... inputs) -> decltype(auto) {
+            return linearizeMeasurementOver(resolved, linearize, f, g, withCross(read), inputs...);
+        },
+        resolved.inputs()
+    );
+}
+
+/** linearizeMeasurementBy() with the Transform's linearizeAt() by the linear \a method. */
 template <typename R, typename Method, typename F, typename Read, typename G>
 [[nodiscard]] decltype(auto)
 linearizeMeasurement(R const & resolved, Method const & method, F const & f, Read const & read, G const & g)
 {
-    return std::apply(
-        [&](auto const &... inputs) -> decltype(auto) {
-            return linearizeMeasurementOver(resolved, method, f, g, withCross(read), inputs...);
-        },
-        resolved.inputs()
-    );
+    auto const linearize = [&](auto const & problem) {
+        return linearizeAt(method, problem);
+    };
+    return linearizeMeasurementBy(resolved, linearize, f, read, g);
 }
 
 /** A linearized predicted measurement's space, mean, and covariance \f$ J \Sigma_{xy} \f$ as its two factors,

@@ -208,6 +208,88 @@ public:
         return internal::propagateInPlace(state, m_model, inputs...);
     }
 
+    /** Whether propagateEach() moves %Gaussians with \a Inputs by one call of the model's batched
+     * function per batch (internal::stagesPropagation, decisions.md [batched-functions]).
+     */
+    template <typename... Inputs>
+    static constexpr bool StagesPropagation = [] {
+        if constexpr (!isGaussian<Params<Component_>>)
+        {
+            return false;
+        }
+        else if constexpr (isFixedStep<Model_>)
+        {
+            return internal::stagesFixedStepPropagation<SpaceType, Model_, Inputs...>;
+        }
+        else
+        {
+            return internal::stagesPropagation<Method_, SpaceType, Model_, Inputs...>;
+        }
+    }();
+
+    /** Moves \a count states in \a space forward by \a dt as propagate(state, dt, inputs...) moves each, the
+     * model's batched function called once per batch of their means (internal::propagateEachInPlace()):
+     * \a meanAt(i) gives state \a i's mean, \a forEachState(policy, f) calls <tt>f(i, state)</tt> for
+     * each under \a policy, and \a scratch, a buffer of scalars from the filter's allocator, holds the
+     * batches.
+     */
+    template <typename P, typename MeanAt, typename ForEachState, typename Scratch, typename... Inputs>
+        requires(!isFixedStep<Model_> && StagesPropagation<Inputs...>)
+    void
+    propagateEach(
+        P && policy,
+        SpaceType const & space,
+        Eigen::Index count,
+        MeanAt const & meanAt,
+        ForEachState const & forEachState,
+        Scratch & scratch,
+        Scalar dt,
+        Inputs const &... inputs
+    ) const
+    {
+        internal::propagateEachInPlace(
+            std::forward<P>(policy),
+            m_method,
+            space,
+            m_model,
+            dt,
+            count,
+            meanAt,
+            forEachState,
+            scratch,
+            inputs...
+        );
+    }
+
+    /** Moves \a count states in \a space forward by the fixed-step model's step as propagate(state,
+     * inputs...) moves each, staged as propagateEach(policy, space, count, meanAt, forEachState, scratch,
+     * dt, inputs...) stages them.
+     */
+    template <typename P, typename MeanAt, typename ForEachState, typename Scratch, typename... Inputs>
+        requires(isFixedStep<Model_> && StagesPropagation<Inputs...>)
+    void
+    propagateEach(
+        P && policy,
+        SpaceType const & space,
+        Eigen::Index count,
+        MeanAt const & meanAt,
+        ForEachState const & forEachState,
+        Scratch & scratch,
+        Inputs const &... inputs
+    ) const
+    {
+        internal::propagateEachInPlace(
+            std::forward<P>(policy),
+            space,
+            m_model,
+            count,
+            meanAt,
+            forEachState,
+            scratch,
+            inputs...
+        );
+    }
+
     /** Moves \a state forward as propagate(state, dt, inputs...) does.
      *
      * \returns the step as a PropagatedJoint: the state before it, the state after it, and their
@@ -319,10 +401,56 @@ public:
         return updateAboutInto(state, measurement, about, policy, result);
     }
 
+    /** Whether an update by \a M of several %Gaussians takes one call of the model's batched function
+     * per batch of their means, internal::evaluateEachForUpdate(), each state's update then given its
+     * evaluation by updateGiven() (internal::stagesUpdate, decisions.md [batched-functions]).
+     */
+    template <typename M>
+    static constexpr bool StagesUpdate = [] {
+        if constexpr (isGaussian<Params<Component_>>)
+        {
+            return internal::stagesUpdate<SpaceType, M>;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
+    /** update(state, measurement, policy), with the function's value and Jacobian at the state given,
+     * \a given, a StagedEvaluations::given() of internal::evaluateEachForUpdate(), in place of evaluating
+     * it: the same update, bitwise.
+     */
+    template <Measurement M, typename Given, typename Policy>
+        requires(StagesUpdate<M> && internal::isGivenEvaluation<Given>)
+    [[nodiscard]] UpdateType<M>
+    updateGiven(Params<Component_> & state, M const & measurement, Given const & given, Policy const & policy) const
+    {
+        return updateAbout(state, measurement, given, policy);
+    }
+
+    /** update(state, measurement, policy, result) with the evaluation \a given, as
+     * updateGiven(state, measurement, given, policy) takes it.
+     */
+    template <Measurement M, typename Given, typename Policy, typename Result>
+        requires(StagesUpdate<M> && internal::isGivenEvaluation<Given>)
+    [[nodiscard]] std::expected<void, GaussianError>
+    updateGiven(
+        Params<Component_> & state,
+        M const & measurement,
+        Given const & given,
+        Policy const & policy,
+        Result & result
+    ) const
+    {
+        return updateAboutInto(state, measurement, given, policy, result);
+    }
+
 private:
 
     /** The body of update(state, measurement, policy), linearized about \a reference, a
-     * LinearizedAbout or internal::NoReference.
+     * LinearizedAbout or internal::NoReference, or with the function evaluated already, a
+     * GivenEvaluation.
      */
     template <Measurement M, typename Reference, typename Policy>
     [[nodiscard]] UpdateType<M>

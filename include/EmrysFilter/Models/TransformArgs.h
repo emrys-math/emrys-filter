@@ -299,6 +299,73 @@ inline constexpr bool leadsWithReference<First, Rest...> = isLinearizedAbout<Fir
 struct NoReference
 {};
 
+/** What a staged update gives one state's update in place of a reference: the value \a value and the
+ * Jacobian \a jacobian, over every block of its input, that a batch of points wrote for the function at
+ * that state, which Linearized then takes as if it had evaluated the function there (decisions.md
+ * [batched-functions]).
+ */
+template <typename Value, typename Jacobian>
+struct GivenEvaluation
+{
+    Value value;        ///< the function's value at the state
+    Jacobian jacobian;  ///< its Jacobian there, a row per output difference and a column per input difference
+};
+
+/** Whether \a T is a GivenEvaluation. */
+template <typename T>
+inline constexpr bool isGivenEvaluation = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Value, typename Jacobian>
+inline constexpr bool isGivenEvaluation<GivenEvaluation<Value, Jacobian>>{true};
+
+/// \endcond
+
+/** The values and Jacobians a staged step wrote into a filter's scratch, one state's given() to its
+ * step (evaluateEachForUpdate(), evaluateEachForStep(), decisions.md [batched-functions]). Valid while the
+ * scratch is unchanged.
+ */
+template <typename Scalar>
+class StagedEvaluations
+{
+public:
+
+    /// a value
+    using ValueType = Eigen::Map<MatrixOf<Scalar, Eigen::Dynamic, 1, Eigen::Dynamic, 1> const>;
+    /// a Jacobian
+    using JacobianType =
+        Eigen::Map<MatrixOf<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic> const>;
+
+    /** The evaluations at \a data: \a count values of \a outRows, then as many Jacobians of \a m rows and
+     * \a n columns.
+     */
+    StagedEvaluations(Scalar const * data, Eigen::Index count, Eigen::Index outRows, Eigen::Index m, Eigen::Index n)
+        : m_data{data}
+        , m_count{count}
+        , m_outRows{outRows}
+        , m_m{m}
+        , m_n{n}
+    {}
+
+    /** \returns the evaluation at state \a i, as its update takes it in place of a reference */
+    [[nodiscard]] GivenEvaluation<ValueType, JacobianType>
+    given(Eigen::Index i) const
+    {
+        return {
+            ValueType{m_data + m_outRows * i, m_outRows},
+            JacobianType{m_data + m_outRows * m_count + m_m * m_n * i, m_m, m_n}
+        };
+    }
+
+private:
+
+    Scalar const * m_data;   ///< the scratch
+    Eigen::Index m_count;    ///< how many states
+    Eigen::Index m_outRows;  ///< a value's rows
+    Eigen::Index m_m;        ///< a Jacobian's rows
+    Eigen::Index m_n;        ///< a Jacobian's columns
+};
+
 /** The Space concept as a type trait usable in a requires clause on a template parameter pack. */
 template <typename T>
 concept IsSpace = Space<T>;

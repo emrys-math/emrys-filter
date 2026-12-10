@@ -350,7 +350,11 @@ updateGivenShared(
  *
  * Writes each point's log-likelihood and NIS (its most probable branch's) to \a result and the
  * posterior Gaussians to \a posterior, reusing their storage. The points are a for-each under
- * \a executionPolicy, which then runs \a policy for several points at once.
+ * \a executionPolicy, which then runs \a policy for several points at once. Where stagesUpdate says
+ * so, the function is first called once per batch of whole states, each point's assembled from its
+ * %Gaussian's mean and the point, its values and Jacobians held in \a scratch, a buffer of scalars
+ * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
+ * point's update then linearizes from its own, and is, bitwise, the one that calls the function.
  *
  * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
  * through update(prior, measurement, given).
@@ -358,7 +362,14 @@ updateGivenShared(
  * \returns nothing, or the error of the first point whose update failed, with \a posterior
  *          unspecified (decisions.md [innovation-cholesky])
  */
-template <ExecutionPolicy P, typename Points, typename Store, Measurement M, typename Policy, typename Likelihoods>
+template <
+    ExecutionPolicy P,
+    typename Points,
+    typename Store,
+    Measurement M,
+    typename Policy,
+    typename Likelihoods,
+    typename Scratch>
 [[nodiscard]] std::expected<void, GaussianError>
 updateGivenEach(
     P && executionPolicy,
@@ -367,7 +378,8 @@ updateGivenEach(
     M const & measurement,
     Policy const & policy,
     Likelihoods & result,
-    Store & posterior
+    Store & posterior,
+    Scratch & scratch
 )
 {
     using ConditionalType = typename Store::ConditionalType;
@@ -383,10 +395,50 @@ updateGivenEach(
     // The measurement over the rest and a point, resolved once for every point.
     auto const f =
         PinnedMeasurement<typename Points::SpaceType, typename Points::PathType, M>{points.space(), measurement};
+    using Scalar = typename ConditionalType::Scalar;
+    constexpr bool staged = stagesUpdate<typename Points::SpaceType, M>;
+    auto const evaluations = [&] {
+        if constexpr (staged)
+        {
+            auto const wholeStateAt = [&](Eigen::Index i) {
+                return withPoint(points, i, [&, i](auto const & pinned) {
+                    // A cell's point is its kernel, a distribution, evaluated at its mean, its center.
+                    if constexpr (UncertainInput<std::remove_cvref_t<decltype(pinned)>>)
+                    {
+                        return f.wholeState(conditionals.conditional(i).mean(), pinned.mean());
+                    }
+                    else
+                    {
+                        return f.wholeState(conditionals.conditional(i).mean(), pinned);
+                    }
+                });
+            };
+            return evaluateEachForUpdate<Scalar>(
+                executionPolicy,
+                measurement,
+                points.space(),
+                points.size(),
+                wholeStateAt,
+                scratch
+            );
+        }
+        else
+        {
+            static_cast<void>(scratch);
+            return NoReference{};
+        }
+    }();
     forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
         // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
         auto updated = withPoint(points, i, [&, i](auto const & pinned) {
-            return updateBranchesWith<true>(conditionals.conditional(i), f, pinned);
+            if constexpr (staged)
+            {
+                return updateBranchesWith<true>(conditionals.conditional(i), f, pinned, evaluations.given(i));
+            }
+            else
+            {
+                return updateBranchesWith<true>(conditionals.conditional(i), f, pinned);
+            }
         });
         if (!updated)
         {
@@ -404,8 +456,9 @@ updateGivenEach(
             "Collapse, Select, or a Gate over them"
         );
         // The policy writes what it keeps to the point's posterior.
-        using Scalar = typename std::remove_cvref_t<decltype(measured)>::Scalar;
-        auto out = OneComponentOutput<ConditionalType, Scalar>{posterior.conditional(i)};
+        auto out = OneComponentOutput<ConditionalType, typename std::remove_cvref_t<decltype(measured)>::Scalar>{
+            posterior.conditional(i)
+        };
         reduceInto(policy, std::move(measured.branches), out);
         if (!out.added)
         {

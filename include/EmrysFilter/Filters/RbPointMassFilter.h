@@ -502,6 +502,10 @@ public:
                 m_steps.propagate(m_state.m_conditionals.conditional(i), step, inputs...);
             }
         }
+        else if constexpr (StagesPropagation<Inputs...>)
+        {
+            propagateStaged(std::forward<P>(policy), step, inputs...);
+        }
         else if constexpr (!std::is_same_v<Model_, NoProcessModel>)
         {
             moveCells(
@@ -547,6 +551,10 @@ public:
             {
                 m_steps.propagate(m_state.m_conditionals.conditional(i), inputs...);
             }
+        }
+        else if constexpr (StagesPropagation<Inputs...>)
+        {
+            propagateStaged(std::forward<P>(policy), inputs...);
         }
         else
         {
@@ -811,7 +819,8 @@ public:
                 measurement,
                 reducing,
                 internal::PointLikelihoodsAccess::points(result),
-                m_posterior
+                m_posterior,
+                m_batch
             );
             if (!updated)
             {
@@ -889,6 +898,80 @@ private:
             return updated;
         }
         return finish<false>(std::forward<P>(policy), result);
+    }
+
+    /** Whether propagate() moves the cells' Gaussians, each its own, with \a Inputs by one call of
+     * the model's batched function per batch of cells (internal::stagesPropagation, decisions.md
+     * [batched-functions]); a shared covariance moves every mean in one call already (moveMeans()).
+     */
+    template <typename... Inputs>
+    static constexpr bool StagesPropagation = [] {
+        if constexpr (Shared || Switching || std::is_same_v<Model_, NoProcessModel>)
+        {
+            return false;
+        }
+        else if constexpr (isFixedStep<Model_>)
+        {
+            return internal::stagesFixedStepPropagation<typename Grid_::RestSpace, Model_, Inputs...>;
+        }
+        else
+        {
+            return internal::stagesPropagation<Method_, typename Grid_::RestSpace, Model_, Inputs...>;
+        }
+    }();
+
+    /** Moves each live cell's %Gaussian as propagate() moves it, over the time step and with the
+     * inputs in \a arguments, in stages (internal::propagateEachInPlace()): the model's batched
+     * function is called once per batch of the cells' means, its values and Jacobians held in the
+     * filter's scratch, and each cell then takes its step, the cells a for-each under \a policy.
+     */
+    template <typename P, typename... Arguments>
+    void
+    propagateStaged(P && policy, Arguments const &... arguments)
+    {
+        m_state.m_stamp.touchValues();
+        auto & conditionals = m_state.m_conditionals;
+        Eigen::Index const count = conditionals.size();
+        auto const meanAt = [&](Eigen::Index i) -> auto const & {
+            return conditionals.conditional(i).mean();
+        };
+        auto const forEachCell = [&]<typename Q, typename F>(Q && cellPolicy, F const & f) {
+            internal::forEachIndex(std::forward<Q>(cellPolicy), count, [&](Eigen::Index i) {
+                f(i, conditionals.conditional(i));
+            });
+        };
+        auto const & space = m_state.grid().restSpace();
+        if constexpr (isFixedStep<Model_>)
+        {
+            internal::propagateEachInPlace(
+                std::forward<P>(policy),
+                space,
+                m_steps.model(),
+                count,
+                meanAt,
+                forEachCell,
+                m_batch,
+                arguments...
+            );
+        }
+        else
+        {
+            // The time step first, then the inputs.
+            [&](Scalar dt, auto const &... inputs) {
+                internal::propagateEachInPlace(
+                    std::forward<P>(policy),
+                    m_steps.method(),
+                    space,
+                    m_steps.model(),
+                    dt,
+                    count,
+                    meanAt,
+                    forEachCell,
+                    m_batch,
+                    inputs...
+                );
+            }(arguments...);
+        }
     }
 
     /** Moves each live cell's %Gaussian by \a propagateCell, or under SharedCovariance, the most

@@ -400,6 +400,7 @@ public:
                 m_recursion.resetScratch(componentAllocator());
             }
         }
+        m_batch = internal::bufferOf<Scalar>(m_state.get_allocator());
         checkState();
     }
 
@@ -459,9 +460,16 @@ public:
         assertRunsUnder<P>();
         EMRYS_FILTER_ASSERT(!m_state.empty() && "the mixture must have a component");
         Scalar const step = internal::toScalarTime<Scalar>(dt);
-        return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
-            return m_recursion.propagate(component, step, inputs...);
-        });
+        if constexpr (stagesPropagation<Inputs...>)
+        {
+            propagateStaged(std::forward<P>(policy), step, inputs...);
+        }
+        else
+        {
+            return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
+                return m_recursion.propagate(component, step, inputs...);
+            });
+        }
     }
 
     /** Moves each component forward by the fixed-step model's step, with \a inputs passed as in
@@ -485,9 +493,16 @@ public:
         internal::rejectTimeStep<Inputs...>();
         assertRunsUnder<P>();
         EMRYS_FILTER_ASSERT(!m_state.empty() && "the mixture must have a component");
-        return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
-            return m_recursion.propagate(component, inputs...);
-        });
+        if constexpr (stagesPropagation<Inputs...>)
+        {
+            propagateStaged(std::forward<P>(policy), inputs...);
+        }
+        else
+        {
+            return propagateComponents(std::forward<P>(policy), [&](ComponentType & component) {
+                return m_recursion.propagate(component, inputs...);
+            });
+        }
     }
 
     /** Moves each component forward by \a steps of the fixed-step model, as that many calls of
@@ -740,16 +755,44 @@ public:
             // The reweighting reads each component's likelihood, so the recursion computes it
             // from the gain's factorization (decisions.md [innovation-statistics]).
             auto const reading = internal::WithStatistics<std::remove_cvref_t<decltype(reducing)>>{reducing};
-            return updateComponents(
-                std::forward<P>(executionPolicy),
-                result,
-                [&]<typename Update>(ComponentType & component, Update & slot) {
-                    return m_recursion.update(component, measurement, reading, slot);
-                },
-                [&](ComponentType & component) {
-                    return m_recursion.update(component, measurement, reading);
-                }
-            );
+            if constexpr (stagesUpdate<M>)
+            {
+                // One call of the model's batched function per batch of the components' means, each
+                // component's update then given its value and Jacobian (decisions.md [batched-functions]).
+                auto const staged = internal::evaluateEachForUpdate<Scalar>(
+                    executionPolicy,
+                    measurement,
+                    m_state.space(),
+                    m_state.size(),
+                    [&](Eigen::Index i) -> auto const & {
+                        return m_state[i].component.mean();
+                    },
+                    m_batch
+                );
+                return updateComponents(
+                    std::forward<P>(executionPolicy),
+                    result,
+                    [&]<typename Update>(Eigen::Index i, ComponentType & component, Update & slot) {
+                        return m_recursion.updateGiven(component, measurement, staged.given(i), reading, slot);
+                    },
+                    [&](Eigen::Index i, ComponentType & component) {
+                        return m_recursion.updateGiven(component, measurement, staged.given(i), reading);
+                    }
+                );
+            }
+            else
+            {
+                return updateComponents(
+                    std::forward<P>(executionPolicy),
+                    result,
+                    [&]<typename Update>(Eigen::Index, ComponentType & component, Update & slot) {
+                        return m_recursion.update(component, measurement, reading, slot);
+                    },
+                    [&](Eigen::Index, ComponentType & component) {
+                        return m_recursion.update(component, measurement, reading);
+                    }
+                );
+            }
         }
     }
 
@@ -866,6 +909,64 @@ private:
         }
     }
 
+    /** Whether update(policy, measurement, reduction, result) by \a M calls the model's batched function once
+     * per batch of the components' means, as the recursion's StagesUpdate says.
+     */
+    template <typename M>
+    static constexpr bool stagesUpdate = [] {
+        if constexpr (requires { RecursionType::template StagesUpdate<M>; })
+        {
+            return RecursionType::template StagesUpdate<M>;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
+    /** Whether propagate(policy, dt, inputs...) calls the model's batched function once per batch of the
+     * components, as the recursion's propagateEach() does (KalmanRecursion::StagesPropagation).
+     */
+    template <typename... Inputs>
+    static constexpr bool stagesPropagation = [] {
+        if constexpr (requires { RecursionType::template StagesPropagation<Inputs...>; })
+        {
+            return RecursionType::template StagesPropagation<Inputs...>;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
+    /** Moves every component in place as the recursion's propagateEach() moves several states, with
+     * \a arguments after its scratch, the time step where the model takes one, then the inputs: one call
+     * of the model's batched function per batch of the components (decisions.md [batched-functions]),
+     * each component's step under \a policy.
+     */
+    template <ExecutionPolicy P, typename... Arguments>
+    void
+    propagateStaged(P && policy, Arguments const &... arguments)
+    {
+        m_recursion.propagateEach(
+            std::forward<P>(policy),
+            m_state.space(),
+            m_state.size(),
+            [&](Eigen::Index i) -> auto const & {
+                return m_state[i].component.mean();
+            },
+            [&](auto && eachPolicy, auto const & f) {
+                m_state.forEach(std::forward<decltype(eachPolicy)>(eachPolicy), [&](auto & entry) {
+                    entry.updateComponent([&](ComponentType & component) {
+                        f(entry.index(), component);
+                    });
+                });
+            },
+            m_batch,
+            arguments...
+        );
+    }
+
     /** Moves each component in place by \a propagateOne, which returns what the recursion's
      * propagate() does, under \a policy: the body of every propagate().
      *
@@ -970,8 +1071,9 @@ private:
     }
 
     /** The update through the recursion: the recursion runs on each component of the state in
-     * place, by \a updateInto into the slot of \a result the component had at the last update or
-     * by \a updateNew into a new one, and the components are reweighted by their likelihoods, in
+     * place, by <tt>updateInto(i, component, slot)</tt> into the slot of \a result the component had at the last
+     * update or by <tt>updateNew(i, component)</tt> into a new one, \a i its index, and the components are
+     * reweighted by their likelihoods, in
      * order, with the rejected ones dropped. A component the recursion rejects keeps its prior, so
      * a rejected measurement leaves the state as it was; an update that fails returns its error
      * with the components before it updated and the weights as they were, since nothing is copied
@@ -1013,20 +1115,20 @@ private:
                     if (entry.index() < held)
                     {
                         return entry.updateComponent([&](ComponentType & component) {
-                            return updateInto(component, result.components[std::size_t(entry.index())]);
+                            return updateInto(entry.index(), component, result.components[std::size_t(entry.index())]);
                         });
                     }
                     else if constexpr (internal::EmptyFromAllocator<Update, Allocator_>)
                     {
                         result.components.push_back(internal::emptyUpdate<Update>(get_allocator()));
                         return entry.updateComponent([&](ComponentType & component) {
-                            return updateInto(component, result.components.back());
+                            return updateInto(entry.index(), component, result.components.back());
                         });
                     }
                     else
                     {
                         auto update = entry.updateComponent([&](ComponentType & component) {
-                            return updateNew(component);
+                            return updateNew(entry.index(), component);
                         });
                         if (!update)
                         {
@@ -1061,7 +1163,7 @@ private:
             failures.resize(std::size_t(count));
             m_state.forEach(std::forward<P>(executionPolicy), [&](auto & entry) {
                 auto const updated = entry.updateComponent([&](ComponentType & component) {
-                    return updateInto(component, result.components[std::size_t(entry.index())]);
+                    return updateInto(entry.index(), component, result.components[std::size_t(entry.index())]);
                 });
                 if (!updated)
                 {
@@ -1078,12 +1180,12 @@ private:
         }
         else
         {
-            using Updated = std::remove_cvref_t<decltype(updateNew(std::declval<ComponentType &>()))>;
+            using Updated = std::remove_cvref_t<decltype(updateNew(Eigen::Index{0}, std::declval<ComponentType &>()))>;
             auto slots = internal::bufferOf<std::optional<Updated>>(get_allocator());
             slots.resize(std::size_t(count));
             m_state.forEach(std::forward<P>(executionPolicy), [&](auto & entry) {
                 slots[std::size_t(entry.index())].emplace(entry.updateComponent([&](ComponentType & component) {
-                    return updateNew(component);
+                    return updateNew(entry.index(), component);
                 }));
             });
             result.components.clear();
@@ -1319,6 +1421,10 @@ private:
     StateType m_state;          ///< the state estimate
     RecursionType m_recursion;  ///< the model, method, and any scratch the components' steps run with
     StateType m_posterior;      ///< scratch for an update that keeps branches, exchanged with the state
+    /// scratch for the batches of a batched function called across the components, from the state's allocator
+    internal::Buffer<Scalar, internal::ReBound<allocator_type, Scalar>> m_batch{
+        internal::bufferOf<Scalar>(m_state.get_allocator())
+    };
 };
 
 /// \cond DEDUCTION_GUIDES

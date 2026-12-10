@@ -201,6 +201,10 @@ inline constexpr bool returnsDuals = requires {
     requires std::same_as<typename std::remove_cvref_t<typename Problem::template Returned<Dual>>::Scalar, Dual>;
 };
 
+template <typename Problem, typename Returned>
+[[nodiscard]] LinearizationAt<Problem>
+linearizeReturnedFrom(Problem const & problem, Returned returned);
+
 /** A linear method for a function that returns its Jacobian: one call at the means, its value
  * the mean and its blocks, one per uncertain input (or per argument, from an internal wrapper),
  * placed in the joint Jacobian, which they cover (decisions.md [returned-jacobians]).
@@ -210,8 +214,17 @@ template <typename Problem>
 linearizeReturned(Problem const & problem)
 {
     using Scalar = typename Problem::Scalar;
+    return linearizeReturnedFrom(problem, problem.template returned<Scalar>(problem.mean()));
+}
+
+/** linearizeReturned() of \a problem from \a returned, what its function returns at the means: given
+ * where a batch of points evaluated the function before (decisions.md [batched-functions]).
+ */
+template <typename Problem, typename Returned>
+[[nodiscard]] LinearizationAt<Problem>
+linearizeReturnedFrom(Problem const & problem, Returned returned)
+{
     using JacobianMatrix = typename Problem::JacobianMatrix;
-    auto returned = problem.template returned<Scalar>(problem.mean());
     using Blocks = decltype(returned.jacobian);
     auto result = LinearizationAt<Problem>{
         std::move(returned.value),
@@ -1869,6 +1882,21 @@ transformBy(Method const & method, F && f, OutputSpace const & outputSpace, Args
         Problem const problem{f, outputSpace, args...};
         return problem.assemble(transformResult(method, problem));
     }
+}
+
+/** transformBy() by Linearized of \a f over \a args from \a given, a GivenEvaluation of the function
+ * at the means made before, in a batch of points (decisions.md [batched-functions]): \a f's
+ * <tt>returnedFrom(value, jacobian)</tt> gives what its call there returns, and the result is, bitwise,
+ * transformBy() of the same call.
+ */
+template <typename Given, typename F, typename OutputSpace, typename... Args>
+    requires(IsSpace<OutputSpace> && !leadsWithReference<Args...>)
+[[nodiscard]] auto
+transformGiven(Given const & given, F const & f, OutputSpace const & outputSpace, Args const &... args)
+{
+    using Problem = Transform<F const, OutputSpace, Args...>;
+    Problem const problem{f, outputSpace, args...};
+    return problem.assemble(linearizeReturnedFrom(problem, f.returnedFrom(given.value, given.jacobian)));
 }
 
 /** The tag of an input \a T of transform(): an uncertain input's space, a withCross() one's input's,
