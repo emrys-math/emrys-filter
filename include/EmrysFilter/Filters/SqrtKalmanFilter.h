@@ -3,7 +3,7 @@
 /** \file
  * SqrtKalmanFilter (decisions.md [filters-and-recursions], [gaussian-forms]): the KalmanFilter over a
  * SqrtGaussianParams, spelled space first, whose steps triangularize stacked factors and never form a covariance. Read
- * SqrtInfoFilter.h next.
+ * UdKalmanFilter.h next.
  */
 
 #include <utility>

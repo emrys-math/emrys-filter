@@ -7,7 +7,7 @@
  * KalmanRecursion calls as it calls the covariance form's. The method's job ends at a
  * linearization, internal::linearizeMeasurementAt() for an update and internal::linearizeAt() or
  * internal::transformRoot() for a propagation, and each form folds it in with what it holds. Read
- * Reduction.h next.
+ * UdSteps.h next.
  */
 
 #include <cstddef>

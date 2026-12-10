@@ -1,17 +1,18 @@
 #pragma once
 
 /** \file
- * What the four forms of the %Gaussian share (decisions.md [gaussian-forms], [form-densities]): the GaussianForm
- * concept and the isInfoForm<> and isSqrtForm<> traits; FormGaussian, the read-only density view that the square-root
- * and information forms' parameters return from toDensity(), with its moments(), marginals, drawSamples(), and
- * drawSamplesWithLogDensity(); and toGaussian(), which converts any form to the covariance form. Gaussian.h holds the
- * covariance form, and SqrtGaussian.h, InfoGaussian.h, and SqrtInfoGaussian.h the other three, each with the conversion
- * to it. Read SqrtGaussian.h next.
+ * What the five forms of the %Gaussian share (decisions.md [gaussian-forms], [form-densities]): the GaussianForm
+ * concept and the isInfoForm<>, isSqrtForm<>, and rootTriangle<> traits; FormGaussian, the read-only density view
+ * that the square-root, U-D, and information forms' parameters return from toDensity(), with its moments(),
+ * marginals, drawSamples(), and drawSamplesWithLogDensity(); and toGaussian(), which converts any form to the
+ * covariance form. Gaussian.h holds the covariance form, and SqrtGaussian.h, UdGaussian.h, InfoGaussian.h, and
+ * SqrtInfoGaussian.h the other four, each with the conversion to it. Read SqrtGaussian.h next.
  */
 
 #include <concepts>
 #include <expected>
 #include <random>
+#include <type_traits>
 #include <utility>
 
 #include <EmrysFilter/Core/ChiSquared.h>
@@ -30,18 +31,20 @@ namespace Emrys
 {
 
 /** \ingroup Distributions
- * A %Gaussian in any of its four forms (decisions.md [gaussian-forms]): GaussianParams, SqrtGaussianParams,
- * InfoGaussianParams, or SqrtInfoGaussianParams, or a GaussianMarginal, the covariance form's
+ * A %Gaussian in any of its five forms (decisions.md [gaussian-forms]): GaussianParams, SqrtGaussianParams,
+ * UdGaussianParams, InfoGaussianParams, or SqrtInfoGaussianParams, or a GaussianMarginal, the covariance form's
  * marginal, so that a marginal of any form's density is a GaussianForm [form-densities].
  *
  * Every form has the same space and dimension contract [sizes-and-dimensions] and the same four fallible
  * accessors, each computed by the cheapest route its form has: covariance(), precision(),
  * covarianceRoot() (a triangular \f$ S \f$ with \f$ S S^T = \Sigma \f$), and precisionRoot()
  * (a triangular \f$ R \f$ with \f$ R^T R = \Lambda \f$). The roots are lower triangular in the
- * covariance forms and upper triangular in the information forms, the triangle each gets without
- * a second factorization. mean() returns the mean, a reference or, in a marginal, an expression,
- * or a \c std::expected of it in the information forms, where it is a solve that fails while the
- * precision is singular.
+ * covariance and square-root forms and upper triangular in the U-D form and the information forms, the triangle
+ * each gets without a second factorization, and each form states its triangle as
+ * <tt>static constexpr Eigen::UpLoType RootTriangle</tt> (rootTriangle), which no code infers from the other
+ * constants. mean() returns the mean, a
+ * reference or, in a marginal, an expression, or a \c std::expected of it in the information forms, where
+ * it is a solve that fails while the precision is singular.
  */
 template <typename G>
 concept GaussianForm = requires(G const & g) {
@@ -51,6 +54,7 @@ concept GaussianForm = requires(G const & g) {
     typename G::MatrixType;
     { G::IsInfoForm } -> std::convertible_to<bool>;
     { G::IsSqrtForm } -> std::convertible_to<bool>;
+    requires std::same_as<std::remove_cv_t<decltype(G::RootTriangle)>, Eigen::UpLoType>;
     { g.space() } -> std::same_as<typename G::SpaceType const &>;
     { g.valueDimension() } -> std::same_as<Eigen::Index>;
     { g.differenceDimension() } -> std::same_as<Eigen::Index>;
@@ -75,6 +79,15 @@ inline constexpr bool isInfoForm = G::IsInfoForm;
  */
 template <GaussianForm G>
 inline constexpr bool isSqrtForm = G::IsSqrtForm;
+
+/** \ingroup Distributions
+ * The triangle of covarianceRoot() and precisionRoot() of the GaussianForm \a G, `Eigen::Lower` or
+ * `Eigen::Upper`, as the form states it in its <tt>RootTriangle</tt>: lower in the covariance and square-root
+ * forms, upper in the U-D form, whose roots are \f$ U D^{1/2} \f$ and \f$ D^{-1/2} U^{-1} \f$, and in the
+ * information forms, whose roots are \f$ R^{-1} \f$ and \f$ R \f$.
+ */
+template <GaussianForm G>
+inline constexpr Eigen::UpLoType rootTriangle = G::RootTriangle;
 
 /** \ingroup Distributions
  * \returns \a form in the covariance form: its mean and covariance() in a %Gaussian in the same
@@ -114,7 +127,7 @@ toGaussian(G const & form)
 }
 
 /** \ingroup Distributions
- * \brief The density of a %Gaussian in a square-root or information form: a read-only view.
+ * \brief The density of a %Gaussian in a square-root, U-D, or information form: a read-only view.
  *
  * Represents the same density as Gaussian, evaluated from the root its parameters hold or
  * have cached, never from a covariance:
@@ -125,14 +138,15 @@ toGaussian(G const & form)
  *
  * Obtained from the parameters' toDensity(), which checks the root and, in the information forms,
  * solves for the mean. What can fail in the parameters, a mean, moments, or a marginal of a
- * precision that is not positive definite, cannot fail here, so the four forms' densities are
+ * precision that is not positive definite, cannot fail here, so the five forms' densities are
  * read alike (decisions.md [form-densities]). It checks the parameters for changes, as Gaussian checks a
  * GaussianParams: reading it after they have changed is a programmer error (decisions.md [view-stamp]). It must not
- * outlive its parameters. SqrtGaussian, InfoGaussian, and SqrtInfoGaussian name it [params-and-density].
+ * outlive its parameters. SqrtGaussian, UdGaussian, InfoGaussian, and SqrtInfoGaussian name it
+ * [params-and-density].
  *
- * \tparam Params_  SqrtGaussianParams, InfoGaussianParams, or SqrtInfoGaussianParams
+ * \tparam Params_  SqrtGaussianParams, UdGaussianParams, InfoGaussianParams, or SqrtInfoGaussianParams
  *
- * \sa SqrtGaussianParams::toDensity(), InfoGaussianParams::toDensity(),
+ * \sa SqrtGaussianParams::toDensity(), UdGaussianParams::toDensity(), InfoGaussianParams::toDensity(),
  *     SqrtInfoGaussianParams::toDensity()
  */
 template <typename Params_>
@@ -325,8 +339,8 @@ public:
 
     /** \returns \f$ A z \f$ for a root \f$ A \f$ of the covariance, \f$ A A^T = \Sigma \f$: standard
      * normal draws in the columns of \a z become draws of the residual, which drawSamples() adds
-     * to the mean. \f$ A \f$ is the stored root in the square-root form and the inverse of the
-     * precision's root in the information forms, applied by a triangular solve.
+     * to the mean. \f$ A \f$ is the stored root in the square-root form, \f$ U D^{1/2} \f$ in the U-D form,
+     * and the inverse of the precision's root in the information forms, applied by a triangular solve.
      */
     template <typename Derived>
     [[nodiscard]] typename Derived::PlainObject

@@ -422,7 +422,7 @@ mixturePolicyReturnsOther()
 }
 #endif
 
-#if defined(SQUARE_ROOT_USER_POLICY)  // static_assert: KalmanFilter.h: a square-root or information form has one branch
+#if defined(SQUARE_ROOT_USER_POLICY)  // static_assert: KalmanFilter.h: or U-D form has one branch
 [[maybe_unused]] void
 squareRootUserPolicy()
 {
@@ -882,6 +882,16 @@ sqrtFixedStepWithoutRoot()
         Fixed{makeModel(), State{}, 1.0},
         Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
     };
+    [[maybe_unused]] auto const propagated = filter.propagate();
+}
+#endif
+
+#if defined(UD_FIXED_STEP_WITHOUT_ROOT)  // static_assert: UdSteps.h: a U-D filter's fixed-step model keeps the root
+[[maybe_unused]] void
+udFixedStepWithoutRoot()
+{
+    auto filter =
+        Emrys::UdKalmanFilter<State, Fixed>{Fixed{makeModel(), State{}, 1.0}, Emrys::UdGaussianParams<State>{State{}}};
     [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif

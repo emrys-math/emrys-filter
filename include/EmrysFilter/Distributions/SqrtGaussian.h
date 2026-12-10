@@ -5,7 +5,7 @@
  * holds a mean and a lower-triangular root of the covariance, its marginal<Path>() by
  * triangularization, and toSqrt(), which converts any form to it. Its density is a
  * SqrtGaussian, a FormGaussian. It is a Component, by ComponentTraits in Component.h, with
- * internal::SqrtComponentMarginal, the marginal of one component. Read InfoGaussian.h next.
+ * internal::SqrtComponentMarginal, the marginal of one component. Read UdGaussian.h next.
  */
 
 #include <expected>
@@ -106,6 +106,9 @@ public:
     static constexpr bool IsParams = true;     ///< parameters, which views check
     static constexpr bool IsInfoForm = false;  ///< holds a root of the covariance, not the precision
     static constexpr bool IsSqrtForm = true;   ///< holds a triangular root
+
+    /// the triangle of covarianceRoot() and precisionRoot(), the stored root and its inverse
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
     /** Constructs a SqrtGaussianParams in a default space, with a zero mean and root. */
     SqrtGaussianParams()
@@ -509,14 +512,15 @@ using SqrtGaussian = FormGaussian<SqrtGaussianParams<Space_, Scalar_>>;
  * \returns \a form in the square-root form: its mean and a lower-triangular root of its
  * covariance in a SqrtGaussianParams in the same space, or the GaussianError of either.
  *
- * The root is covarianceRoot() itself in the covariance forms, which have it lower
- * triangular already. An information form gives \f$ R^{-1} \f$, upper triangular, which
+ * The root is covarianceRoot() itself in the covariance form, which has it lower
+ * triangular already. A form with upper roots (rootTriangle) gives an upper-triangular one, the U-D
+ * form's \f$ U D^{1/2} \f$ or an information form's \f$ R^{-1} \f$, which
  * triangularize() turns into the lower-triangular root of the same covariance without forming
- * it; and since that covariance lives at the form's reference, on a space with a reset Jacobian
+ * it; and since an information form's covariance lives at its reference, on a space with a reset Jacobian
  * \f$ G \f$ the root is carried to the mean as \f$ \mathrm{tri}(G S) \f$ (decisions.md [covariance-reset], as
  * toGaussian() carries the covariance).
  *
- * \sa toGaussian(), toInfo(), toSqrtInfo()
+ * \sa toGaussian(), toUd(), toInfo(), toSqrtInfo()
  */
 template <GaussianForm G>
 [[nodiscard]] std::expected<SqrtGaussianParams<typename G::SpaceType, typename G::Scalar>, GaussianError>
@@ -533,10 +537,10 @@ toSqrt(G const & form)
     {
         return std::unexpected{root.error()};
     }
-    if constexpr (isInfoForm<G>)
+    if constexpr (rootTriangle<G> == Eigen::Upper)
     {
         typename Result::MatrixType lower = internal::lowerTriangularRoot(*root);
-        if constexpr (!hasIdentityReset<typename G::SpaceType>)
+        if constexpr (isInfoForm<G> && !hasIdentityReset<typename G::SpaceType>)
         {
             auto const step = Emrys::minus(form.space(), *mean, form.reference());
             auto const g = resetJacobian(form.space(), form.reference(), step);

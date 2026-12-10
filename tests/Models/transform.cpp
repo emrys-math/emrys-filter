@@ -5,12 +5,13 @@
 // one a function returns over its whole input; the unscented transform is exact for a quadratic and averages across a
 // periodic seam; the output space is outputSpace()'s, the Composite of writes(), the noise's, or a Linear sized by the
 // function; additiveNoise() adds to the output; a measurement model's predicted measurement is transform() of it, with
-// affine() and additiveNoise() as observe() takes them; and densities, marginals, and the square-root form are
-// accepted as inputs.
+// affine() and additiveNoise() as observe() takes them; and densities, marginals, and the square-root and U-D forms
+// are accepted as inputs.
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Transform.h>
 
@@ -237,6 +238,36 @@ TYPED_TEST(TransformMethodTest, ASquareRootFormIsAnInput)
     auto const z = Eigen::Vector2d{1.5, -1.0};
     auto const conditioned =
         Emrys::condition(sqrtX, Emrys::transform(TypeParam{}, fix, additiveNoise(makeFixNoise()), withCross(sqrtX)), z);
+    auto const reference =
+        Emrys::condition(x, Emrys::transform(TypeParam{}, fix, additiveNoise(makeFixNoise()), withCross(x)), z);
+    ASSERT_TRUE(conditioned);
+    ASSERT_TRUE(reference);
+    EXPECT_LT((conditioned->posterior.mean() - reference->posterior.mean()).norm(), 1e-12);
+    EXPECT_LT((conditioned->posterior.covarianceLower() - reference->posterior.covarianceLower()).norm(), 1e-12);
+}
+
+// The U-D form is an uncertain input by its upper-triangular root U D^1/2 ([gaussian-forms]), marked or not: every
+// method transforms a UdGaussianParams state and noise as it does their covariance forms, the axes taking their root
+// from it as a factor, and condition() of the U-D prior matches the covariance form's.
+TYPED_TEST(TransformMethodTest, AUdFormIsAnInput)
+{
+    using Ud = Emrys::UdGaussianParams<State>;
+    static_assert(Emrys::UncertainInput<Ud>);
+    auto const x = makeState();
+    auto const w = makeProcessNoise();
+    auto const udX = Emrys::toUd(x).value();
+    auto const udW = Emrys::toUd(w).value();
+    auto const read = reads(path<State>, path<ProcessNoise>, path<Control>);
+    auto const u = sure<Control>(Eigen::Vector4d{0.1, 0.2, 0.0, -0.1});
+    auto const predicted = Emrys::transform(TypeParam{}, process, read, outputSpace(State{}), withCross(udX), udW, u);
+    auto const expected = Emrys::transform(TypeParam{}, process, read, outputSpace(State{}), withCross(x), w, u);
+    EXPECT_LT((predicted.output().mean() - expected.output().mean()).norm(), 1e-12);
+    EXPECT_LT((predicted.output().covarianceLower() - expected.output().covarianceLower()).norm(), 1e-12);
+    EXPECT_LT((predicted.crossCovariance() - expected.crossCovariance()).norm(), 1e-12);
+
+    auto const z = Eigen::Vector2d{1.5, -1.0};
+    auto const conditioned =
+        Emrys::condition(udX, Emrys::transform(TypeParam{}, fix, additiveNoise(makeFixNoise()), withCross(udX)), z);
     auto const reference =
         Emrys::condition(x, Emrys::transform(TypeParam{}, fix, additiveNoise(makeFixNoise()), withCross(x)), z);
     ASSERT_TRUE(conditioned);

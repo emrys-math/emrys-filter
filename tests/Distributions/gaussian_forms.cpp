@@ -1,4 +1,5 @@
-// The four forms of the Gaussian (decisions.md [gaussian-forms]): the GaussianForm
+// The covariance, square-root, and two information forms of the Gaussian (decisions.md [gaussian-forms]; the U-D
+// form's tests are in ud_gaussian.cpp): the GaussianForm
 // concept and its traits, the accessors every form shares (covariance(), precision(),
 // covarianceRoot(), precisionRoot()) with the failures in [gaussian-forms]'s table, the conversions between
 // forms, the density, whitening, moments, marginals, and draws of FormGaussian against Gaussian
@@ -184,6 +185,7 @@ struct Faulty
     using MatrixType = Eigen::Matrix3d;
     static constexpr bool IsInfoForm = false;
     static constexpr bool IsSqrtForm = false;
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
     bool meanFails = false;
     bool matricesFail = false;
@@ -572,6 +574,32 @@ TEST(GaussianForms, ConversionToTheOwnFormMatchesTheArgument)
     EXPECT_TRUE(unchanged->infoRoot().isZero(0.0));
     EXPECT_EQ(Emrys::toGaussian(singular).error(), GaussianError::Singular);
     EXPECT_EQ(Emrys::toSqrt(singular).error(), GaussianError::Singular);
+}
+
+// Each form's roots lie in the triangle the form states, rootTriangle, which no code infers from
+// isInfoForm and isSqrtForm [gaussian-forms]; the U-D form's are checked in ud_gaussian.cpp.
+TEST(GaussianForms, EachFormsRootsLieInTheTriangleItStates)
+{
+    auto const g = GaussianParams<Pose>{Eigen::Vector3d{1.0, 2.0, 3.0}, makeCov()};
+    auto const check = [](auto const & form) {
+        constexpr Eigen::UpLoType triangle = Emrys::rootTriangle<std::remove_cvref_t<decltype(form)>>;
+        constexpr Eigen::UpLoType other = triangle == Eigen::Lower ? Eigen::StrictlyUpper : Eigen::StrictlyLower;
+        auto const covarianceRoot = form.covarianceRoot().value();
+        auto const precisionRoot = form.precisionRoot().value();
+        using Matrix = std::remove_cvref_t<decltype(covarianceRoot)>;
+        EXPECT_TRUE(Matrix{covarianceRoot.template triangularView<other>()}.isZero(0.0));
+        EXPECT_TRUE(Matrix{precisionRoot.template triangularView<other>()}.isZero(0.0));
+        EXPECT_FALSE(covarianceRoot.isDiagonal(0.0));
+    };
+    static_assert(Emrys::rootTriangle<GaussianParams<Pose>> == Eigen::Lower);
+    static_assert(Emrys::rootTriangle<SqrtGaussianParams<Pose>> == Eigen::Lower);
+    static_assert(Emrys::rootTriangle<InfoGaussianParams<Pose>> == Eigen::Upper);
+    static_assert(Emrys::rootTriangle<SqrtInfoGaussianParams<Pose>> == Eigen::Upper);
+    check(g);
+    check(g.marginal<Position>());
+    check(Emrys::toSqrt(g).value());
+    check(Emrys::toInfo(g).value());
+    check(Emrys::toSqrtInfo(g).value());
 }
 
 // Every conversion from a Gaussian and back gives the same Gaussian, on a space with a periodic

@@ -382,6 +382,10 @@ gaussianDensityGivenAxes()
 [[maybe_unused]] auto const density = Emrys::SqrtInfoGaussianParams<Position>{}.toDensity();
 #endif
 
+#if defined(UD_DENSITY_OF_TEMPORARY)  // deleted: UdGaussian.h: toDensity() const &&
+[[maybe_unused]] auto const density = Emrys::UdGaussianParams<Position>{}.toDensity();
+#endif
+
 // An entry or particle handed to a forEach() callback lives only inside it.
 
 #if defined(MIXTURE_ENTRY_COPIED)  // deleted: Mixture.h: MutableEntry(MutableEntry const &)
@@ -950,6 +954,49 @@ sqrtFactorizeRepairs()
 {
     auto const params = Emrys::SqrtGaussianParams<Position>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
     [[maybe_unused]] auto const factorized = params.factorize(Emrys::roots::ridge());
+}
+#endif
+
+#if defined(UD_FACTORIZE_REPAIRS)  // static_assert: UdGaussian.h: a U-D form's factors stand for a positive
+                                   // semidefinite
+[[maybe_unused]] void
+udFactorizeRepairs()
+{
+    auto const params = Emrys::UdGaussianParams<Position>{Position{}};
+    [[maybe_unused]] auto const factorized = params.factorize(Emrys::roots::ridge());
+}
+#endif
+
+// The kernels of the U-D form take the diagonal of a weight matrix, the coefficients of one scalar measurement,
+// and the gain as vectors (Core/UdFactorization.h).
+
+#if defined(UD_GRAM_SCHMIDT_WEIGHT_MATRIX)  // static_assert: UdFactorization.h: the weights are a column vector
+[[maybe_unused]] void
+udGramSchmidtWeightMatrix()
+{
+    Eigen::Matrix<double, 2, 3> rows = Eigen::Matrix<double, 2, 3>::Ones();
+    [[maybe_unused]] auto const factors = Emrys::modifiedWeightedGramSchmidt(rows, Eigen::Matrix3d::Identity());
+}
+#endif
+
+#if defined(UD_BIERMAN_COEFFICIENT_MATRIX)  // static_assert: UdFactorization.h: the coefficients of a scalar
+                                            // measurement
+[[maybe_unused]] void
+udBiermanCoefficientMatrix()
+{
+    auto factors = Emrys::UdFactors<Eigen::Matrix2d>{Eigen::Matrix2d::Identity(), Eigen::Vector2d::Ones()};
+    Eigen::Vector2d gain;
+    [[maybe_unused]] double const variance = Emrys::biermanUpdate(factors, Eigen::Matrix2d::Identity(), 1.0, gain);
+}
+#endif
+
+#if defined(UD_BIERMAN_GAIN_MATRIX)  // static_assert: UdFactorization.h: the gain of a scalar measurement is a vector
+[[maybe_unused]] void
+udBiermanGainMatrix()
+{
+    auto factors = Emrys::UdFactors<Eigen::Matrix2d>{Eigen::Matrix2d::Identity(), Eigen::Vector2d::Ones()};
+    Eigen::Matrix2d gain;
+    [[maybe_unused]] double const variance = Emrys::biermanUpdate(factors, Eigen::Vector2d::Ones(), 1.0, gain);
 }
 #endif
 

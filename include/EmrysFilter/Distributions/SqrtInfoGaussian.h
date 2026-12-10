@@ -95,6 +95,9 @@ public:
     static constexpr bool IsInfoForm = true;  ///< holds a root of the precision
     static constexpr bool IsSqrtForm = true;  ///< holds a triangular root
 
+    /// the triangle of covarianceRoot() and precisionRoot(), \f$ R^{-1} \f$ and the stored root \f$ R \f$
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Upper;
+
     /** Constructs a SqrtInfoGaussianParams in a default space, with a zero reference and no
      * information.
      */
@@ -664,7 +667,8 @@ multiply(SqrtInfoGaussianParams<Space_, Scalar_> const & first, SqrtInfoGaussian
  * it reads.
  *
  * A covariance form gives the form about its mean with \f$ r = 0 \f$ and \f$ R \f$ from
- * triangularizing its precisionRoot(), which is lower triangular there. InfoGaussianParams
+ * triangularizing its precisionRoot(), which is lower triangular there, or, in the U-D form, its
+ * precisionRoot() itself, which is upper triangular already. InfoGaussianParams
  * keeps its reference and gives its upper-triangular precisionRoot() and
  * \f$ r = R^{-T} \eta \f$, so it fails while its precision is singular, though the target form
  * could hold that.
@@ -700,7 +704,10 @@ toSqrtInfo(G const & form)
             {
                 return std::unexpected{mean.error()};
             }
-            triangularize(*root);
+            if constexpr (rootTriangle<G> == Eigen::Lower)
+            {
+                triangularize(*root);
+            }
             return Result{
                 form.space(),
                 std::move(*mean),

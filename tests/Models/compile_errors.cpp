@@ -1035,6 +1035,24 @@ squareRootOtherScalar()
 }
 #endif
 
+#if defined(UD_FIXED_STEP_OTHER_SPACE)  // static_assert: UdSteps.h: the model must be over the state's space
+[[maybe_unused]] void
+udOtherSpace()
+{
+    auto filter = Emrys::UdKalmanFilter{makeFixed(), Emrys::UdGaussianParams<Swapped>{Swapped{}}};
+    [[maybe_unused]] auto const propagated = filter.propagate();
+}
+#endif
+
+#if defined(UD_FIXED_STEP_OTHER_SCALAR)  // static_assert: UdSteps.h: the model's scalar must be the state's
+[[maybe_unused]] void
+udOtherScalar()
+{
+    auto filter = Emrys::UdKalmanFilter{makeFixed(), Emrys::UdGaussianParams<State, float>{State{}}};
+    [[maybe_unused]] auto const propagated = filter.propagate();
+}
+#endif
+
 #if defined(SWITCHING_FIXED_AND_NOT)  // static_assert: SwitchingModel.h: a switching model's process models are all
 [[maybe_unused]] auto const switching = Emrys::SwitchingModel{
     Emrys::MarkovChain<Maneuver>::persistent(0.9),
@@ -1225,6 +1243,15 @@ squareRootWithoutMethod()
 }
 #endif
 
+#if defined(UD_UPDATE_WITHOUT_METHOD)  // static_assert: UdSteps.h: a Kalman update pushes the prior through
+[[maybe_unused]] void
+udWithoutMethod()
+{
+    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
+    [[maybe_unused]] auto const updated = filter.update(Emrys::observe(makeFixModel(), Eigen::Vector2d::Zero()));
+}
+#endif
+
 #if defined(SQUARE_ROOT_PROPAGATE_ITERATED)  // static_assert: Transform.h: Iterated is a measurement update's method
 [[maybe_unused]] void
 squareRootPropagateIterated()
@@ -1396,6 +1423,17 @@ squareRootRepair()
         makeModel(),
         Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
     };
+    auto const fix =
+        Emrys::observe(Emrys::methods::linearized(), makeFixModel(), Eigen::Vector2d::Zero(), Emrys::roots::ridge());
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(UD_REPAIR)  // static_assert: UdSteps.h: repairing the innovation covariance is the covariance
+[[maybe_unused]] void
+udRepair()
+{
+    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
     auto const fix =
         Emrys::observe(Emrys::methods::linearized(), makeFixModel(), Eigen::Vector2d::Zero(), Emrys::roots::ridge());
     [[maybe_unused]] auto const updated = filter.update(fix);
@@ -2384,6 +2422,21 @@ squareRootConsider()
         makeModel(),
         Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
     };
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::consider(Emrys::path<Velocity>)
+    );
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(UD_CONSIDER)  // static_assert: UdSteps.h: a consider() update is the covariance form's
+[[maybe_unused]] void
+udConsider()
+{
+    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
     auto const fix = Emrys::observe(
         Emrys::methods::linearized(),
         makeFixModel(),

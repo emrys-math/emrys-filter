@@ -84,7 +84,8 @@ transposedSolve(Decomposition const & decomposition, Eigen::MatrixBase<Rhs> cons
 }
 
 /** Whether \a Solver is a lower or upper triangular view of a real matrix of a fixed size from 1
- * to columnCholeskySize, which solveInPlace() substitutes through itself.
+ * to columnCholeskySize, with its diagonal or with a unit one (`Eigen::UnitLower`, `Eigen::UnitUpper`), which
+ * solveInPlace() substitutes through itself.
  */
 template <typename Solver>
 inline constexpr bool substitutesTriangular = false;
@@ -92,16 +93,17 @@ inline constexpr bool substitutesTriangular = false;
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Nested, unsigned int Mode>
 inline constexpr bool substitutesTriangular<Eigen::TriangularView<Nested, Mode>> =
-    (Mode == Eigen::Lower || Mode == Eigen::Upper) && Nested::RowsAtCompileTime != Eigen::Dynamic
-    && Nested::RowsAtCompileTime >= 1 && Nested::RowsAtCompileTime <= columnCholeskySize
-    && !Eigen::NumTraits<typename Nested::Scalar>::IsComplex;
+    (Mode == Eigen::Lower || Mode == Eigen::Upper || Mode == Eigen::UnitLower || Mode == Eigen::UnitUpper)
+    && Nested::RowsAtCompileTime != Eigen::Dynamic && Nested::RowsAtCompileTime >= 1
+    && Nested::RowsAtCompileTime <= columnCholeskySize && !Eigen::NumTraits<typename Nested::Scalar>::IsComplex;
 
 /// \endcond
 
 /** Overwrites \a matrix, \f$ B \f$, with \f$ T^{-1} B \f$ for the triangular view \a view,
  * \f$ T \f$, of a fixed size (substitutesTriangular), by substitution: unknown \f$ r \f$ of every
  * right-hand side together, from the unknowns before it in the order of the substitution, as
- * CholeskyFactorization::transposedSolve() does. Where the number of right-hand sides is fixed
+ * CholeskyFactorization::transposedSolve() does. A unit triangle's diagonal is not read, and no unknown is
+ * divided by it. Where the number of right-hand sides is fixed
  * and more than one, the rows of \f$ B \f$ are worked on as columns padded to whole packets, for
  * the same reason as there.
  */
@@ -113,9 +115,11 @@ substituteInPlace(Eigen::TriangularView<Nested, Mode> const & view, Eigen::Matri
     constexpr int size = Nested::RowsAtCompileTime;
     EMRYS_FILTER_ASSERT(matrix.rows() == size);
     auto const & t = view.nestedExpression();
+    constexpr bool lower = (Mode & Eigen::Lower) != 0;
+    constexpr bool unit = (Mode & Eigen::UnitDiag) != 0;
     // The k-th row substituted: from the top for a lower triangle, from the bottom for an upper.
     auto const row = [](int k) {
-        return Mode == Eigen::Lower ? k : size - 1 - k;
+        return lower ? k : size - 1 - k;
     };
     if constexpr (Derived::ColsAtCompileTime == 1)
     {
@@ -128,7 +132,14 @@ substituteInPlace(Eigen::TriangularView<Nested, Mode> const & view, Eigen::Matri
                 int const c = row(l);
                 unknown -= t.coeff(r, c) * matrix.coeff(c, 0);
             }
-            matrix.coeffRef(r, 0) = unknown / t.coeff(r, r);
+            if constexpr (unit)
+            {
+                matrix.coeffRef(r, 0) = unknown;
+            }
+            else
+            {
+                matrix.coeffRef(r, 0) = unknown / t.coeff(r, r);
+            }
         }
     }
     else if constexpr (Derived::ColsAtCompileTime != Eigen::Dynamic)
@@ -162,7 +173,14 @@ substituteInPlace(Eigen::TriangularView<Nested, Mode> const & view, Eigen::Matri
                 int const c = row(l);
                 unknown -= t.coeff(r, c) * work.col(c);
             }
-            work.col(r) = unknown / t.coeff(r, r);
+            if constexpr (unit)
+            {
+                work.col(r) = unknown;
+            }
+            else
+            {
+                work.col(r) = unknown / t.coeff(r, r);
+            }
         }
         matrix = work.template topRows<count>().transpose();
     }
@@ -176,7 +194,10 @@ substituteInPlace(Eigen::TriangularView<Nested, Mode> const & view, Eigen::Matri
                 int const c = row(l);
                 matrix.row(r) -= t.coeff(r, c) * matrix.row(c);
             }
-            matrix.row(r) /= t.coeff(r, r);
+            if constexpr (!unit)
+            {
+                matrix.row(r) /= t.coeff(r, r);
+            }
         }
     }
 }

@@ -19,6 +19,7 @@
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
 #include <EmrysFilter/Distributions/StudentT.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Distributions/Uniform.h>
 #include <EmrysFilter/Filters/AmmFilter.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
@@ -30,6 +31,7 @@
 #include <EmrysFilter/Filters/RbPointMassFilter.h>
 #include <EmrysFilter/Filters/SqrtInfoFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
+#include <EmrysFilter/Filters/UdKalmanFilter.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Spaces/Discrete.h>
@@ -220,6 +222,9 @@ TEST(Printing, FormsPrintTheirMomentsOrWhyNot)
     auto const sqrt = Emrys::toSqrt(gaussian);
     ASSERT_TRUE(sqrt);
     EXPECT_EQ(printed(*sqrt), "square-root Gaussian of dimension 2" + moments);
+    auto const ud = Emrys::toUd(gaussian);
+    ASSERT_TRUE(ud);
+    EXPECT_EQ(printed(*ud), "U-D Gaussian of dimension 2" + moments);
     auto const info = Emrys::toInfo(gaussian);
     ASSERT_TRUE(info);
     std::string const infoText = printed(*info);
@@ -397,6 +402,11 @@ TEST(Printing, FiltersNameThemselvesAndNestTheirState)
     ASSERT_TRUE(sqrt);
     auto const sqrtFilter = Emrys::SqrtKalmanFilter{model, sqrt.value()};
     EXPECT_EQ(printed(sqrtFilter), "square-root Kalman filter\n" + nested(sqrtFilter.state()));
+
+    auto const ud = Emrys::toUd(initial);
+    ASSERT_TRUE(ud);
+    auto const udFilter = Emrys::UdKalmanFilter{model, ud.value()};
+    EXPECT_EQ(printed(udFilter), "U-D Kalman filter\n" + nested(udFilter.state()));
 
     auto const particleFilter = Emrys::ParticleFilter{model, ParticleSet<State>{State{}, Eigen::Matrix4d::Identity()}};
     EXPECT_EQ(printed(particleFilter), "particle filter\n" + nested(particleFilter.state()));

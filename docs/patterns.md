@@ -68,7 +68,7 @@ The types below are built with braces and no template arguments, which they dedu
 
 | Type | Arguments | What they are |
 |---|---|---|
-| `KalmanFilter`, `SqrtKalmanFilter`, `InfoFilter`, `SqrtInfoFilter` | `{model, prior, [method], [upkeep]}` | The prior is a `GaussianParams`, `SqrtGaussianParams`, `InfoGaussianParams`, or `SqrtInfoGaussianParams`, in the order of the filters |
+| `KalmanFilter`, `SqrtKalmanFilter`, `InfoFilter`, `SqrtInfoFilter`, `UdKalmanFilter` | `{model, prior, [method], [upkeep]}` | The prior is a `GaussianParams`, `SqrtGaussianParams`, `InfoGaussianParams`, `SqrtInfoGaussianParams`, or `UdGaussianParams`, in the order of the filters |
 | `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote (usage.md, Writing a recursion), which holds the model and the method |
 | `GaussianMixtureFilter` | `{model, mixture, [method], [upkeep]}` | A `GaussianMixtureParams` |
 | `MixtureFilter` | `{model, mixture, [method], [upkeep]}`, `{chain, motion, mixture, [method], [upkeep]}`, `{recursion, mixture, [upkeep]}` | A `MixtureParams`; given a chain and a motion, a mixture of `HybridGaussian` components |

@@ -83,7 +83,7 @@ auto const updated = filter.update(observe(methods::linearized(), radar, z));
 The layers a user works with, each built on the ones before it:
 
 - **Spaces** say what a state is made of: a `Composite` of named blocks, each a vector, an angle, a unit quaternion, a repeated block such as a growing map, or a discrete mode.
-- **Distributions** put probability on a space: the Gaussian in four forms, mixtures, particle sets, grids, categoricals, and hybrids of a discrete mode and a continuous state.
+- **Distributions** put probability on a space: the Gaussian in five forms, mixtures, particle sets, grids, categoricals, and hybrids of a discrete mode and a continuous state.
 - **Models** say how a state moves and is observed, and each measurement chooses its own method.
 - **Filters** are the recursions over all of that, each a state with `propagate()` and `update()`, and the smoothers estimate past states from later data.
 

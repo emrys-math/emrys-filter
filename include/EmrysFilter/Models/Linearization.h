@@ -25,6 +25,7 @@
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/GaussianForm.h>
 #include <EmrysFilter/Spaces/Space.h>
 
 namespace Emrys
@@ -33,10 +34,12 @@ namespace Emrys
 /** \ingroup Transforms
  * An argument of transform() that is uncertain: something with a mean, a space, and either a
  * covariance, whose lower triangle \c covarianceLower() gives, or a lower-triangular root
- * \f$ S \f$ of it, \f$ S S^T = \Sigma \f$, which \c root() gives. A GaussianParams, a Gaussian,
+ * \f$ S \f$ of it, \f$ S S^T = \Sigma \f$, which \c root() gives, or a form of the %Gaussian other than
+ * the information forms (GaussianForm), whose covarianceRoot() never fails. A GaussianParams, a Gaussian,
  * and a GaussianMarginal give the covariance; a SqrtGaussianParams and a SqrtGaussian give the
- * root, which the sigma-point methods spread their points by as it is (Transform::root()), and
- * whose covariance is formed only where a method needs it. The information forms are not inputs,
+ * root, and a UdGaussianParams and a UdGaussian the upper-triangular root \f$ U D^{1/2} \f$; the
+ * sigma-point methods' axes take a root from either as a factor (Transform::root()), and the covariance
+ * is formed only where a method needs it. The information forms are not inputs,
  * since their mean fails where the precision is singular: convert one with toSqrt() or
  * toGaussian(), which report that failure.
  */
@@ -48,14 +51,39 @@ concept UncertainInput = requires(T const & input) {
     input.space();
     input.valueDimension();
     input.differenceDimension();
-} && (requires(T const & input) { input.covarianceLower(); } || requires(T const & input) { input.root(); });
+} && (requires(T const & input) { input.covarianceLower(); } || requires(T const & input) { input.root(); } || (GaussianForm<T> && !isInfoForm<T>));
 
 namespace internal
 {
 
+/** Whether the UncertainInput \a Input gives a root of its covariance, by \c root() or as a form's
+ * covarianceRoot(), rather than the covariance itself.
+ */
+template <typename Input>
+inline constexpr bool givesInputRoot = !requires(Input const & input) { input.covarianceLower(); };
+
+/** \returns a root \f$ S \f$ of the covariance of \a input, \f$ S S^T = \Sigma \f$, where it gives one
+ * (givesInputRoot): its \c root(), lower triangular, or a form's covarianceRoot(), in the triangle the form
+ * states (rootTriangle)
+ */
+template <typename Input>
+    requires givesInputRoot<Input>
+[[nodiscard]] decltype(auto)
+inputRootFactor(Input const & input)
+{
+    if constexpr (requires { input.root(); })
+    {
+        return input.root();
+    }
+    else
+    {
+        return typename Input::MatrixType{*input.covarianceRoot()};
+    }
+}
+
 /** \returns the covariance of \a input, an UncertainInput, of which the lower triangle is read:
- * its \c covarianceLower(), or \f$ S S^T \f$ from its \c root() \f$ S \f$ where it has no
- * covarianceLower()
+ * its \c covarianceLower(), \f$ S S^T \f$ from its \c root() \f$ S \f$ where it has no
+ * covarianceLower(), or a form's covariance()
  */
 template <UncertainInput Input>
 [[nodiscard]] decltype(auto)
@@ -65,11 +93,15 @@ covarianceLowerOf(Input const & input)
     {
         return input.covarianceLower();
     }
-    else
+    else if constexpr (requires { input.root(); })
     {
         using Matrix = std::remove_cvref_t<decltype(input.root())>;
         Matrix result = multiply(asTriangular<Eigen::Lower>(input.root()), input.root().transpose());
         return result;
+    }
+    else
+    {
+        return typename Input::MatrixType{*input.covariance()};
     }
 }
 

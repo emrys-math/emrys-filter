@@ -47,7 +47,7 @@ N. Bergman. *Recursive Bayesian Estimation: Navigation and Tracking Applications
 A. Bhattacharyya. On a measure of divergence between two statistical populations defined by their probability distributions. *Bulletin of the Calcutta Mathematical Society*, 35:99–109, 1943. No DOI. Free: [scan](https://archive.org/details/dli.calcutta.11603/page/98/mode/2up).
 
 \anchor Bierman1977
-G. J. Bierman. *Factorization Methods for Discrete Sequential Estimation*. Academic Press, 1977 (Mathematics in Science and Engineering, volume 128; Dover reprint, 2006). [doi:10.1016/s0076-5392(08)x6052-7](https://doi.org/10.1016/s0076-5392%2808%29x6052-7). **Not read.** The measurement update and the elimination of variables are as given in \ref Ke2024 "Ke et al. (2024)", §II and §III-D; no free source read gives the time update's data array. No free copy found.
+G. J. Bierman. *Factorization Methods for Discrete Sequential Estimation*. Academic Press, 1977 (Mathematics in Science and Engineering, volume 128; Dover reprint, 2006). [doi:10.1016/s0076-5392(08)x6052-7](https://doi.org/10.1016/s0076-5392%2808%29x6052-7). **Not read.** The measurement update and the elimination of variables are as given in \ref Ke2024 "Ke et al. (2024)", §II and §III-D; no free source read gives the time update's data array. The update of the factors \f$ U \f$ and \f$ D \f$ of a covariance by one scalar measurement is as given in \ref Thornton1976 "Thornton (1976)", Section 2.5. No free copy found.
 
 \anchor Blom1988
 H. A. P. Blom and Y. Bar-Shalom. The interacting multiple model algorithm for systems with Markovian switching coefficients. *IEEE Transactions on Automatic Control*, 33(8):780–783, 1988. [doi:10.1109/9.1299](https://doi.org/10.1109/9.1299). **Not read.** Described in \ref Hashimzade2024 "Hashimzade et al. (2024)", §2.2.3. No free copy found.
@@ -226,6 +226,9 @@ L. R. Rabiner. A tutorial on hidden Markov models and selected applications in s
 \anchor Rahmathullah2014
 A. S. Rahmathullah, L. Svensson, and D. Svensson. Merging-based forward-backward smoothing on %Gaussian mixtures. In *Proceedings of the 17th International Conference on Information Fusion*, 2014. No DOI. Section IV and Algorithm 2 give the backward pass through merged components that the mixture smoother follows; its equation (16) as printed drops the division by the merged weight that its (15) has. Free: [PDF](https://publications.lib.chalmers.se/records/fulltext/198613/local_198613.pdf).
 
+\anchor Ramos2022
+J. H. Ramos, K. M. Brink, P. Ganesh, and J. E. Hurtado. A summary on the UD Kalman filter. arXiv:2203.06105, 2022. [doi:10.48550/arXiv.2203.06105](https://doi.org/10.48550/arXiv.2203.06105). Appendix III.D makes correlated measurement noise diagonal by its own U-D factors, so that the measurements are processed one scalar at a time. Free: [arXiv](https://arxiv.org/abs/2203.06105).
+
 \anchor Rauch1965
 H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear dynamic systems. *AIAA Journal*, 3(8):1445–1450, 1965. [doi:10.2514/3.3166](https://doi.org/10.2514/3.3166). **Not read.** Described in \ref Sarkka2013 "Särkkä (2013)", §8.2 and §10.1. No free copy found.
 
@@ -264,6 +267,9 @@ N. M. Temme. The asymptotic expansion of the incomplete gamma functions. *SIAM J
 
 \anchor Thompson1986
 I. J. Thompson and A. R. Barnett. Coulomb and Bessel functions of complex arguments and order. *Journal of Computational Physics*, 64(2):490–509, 1986. [doi:10.1016/0021-9991(86)90046-x](https://doi.org/10.1016/0021-9991%2886%2990046-x). **Not read.** Described in [Lentz's algorithm](https://en.wikipedia.org/wiki/Lentz%27s_algorithm#Thompson_and_Barnett_modification). No free copy found.
+
+\anchor Thornton1976
+C. L. Thornton. *Triangular Covariance Factorizations for Kalman Filtering*. Technical Memorandum 33-798, Jet Propulsion Laboratory, California Institute of Technology, 1976. No DOI. Section 2.5, eqs. (2.69) to (2.79), is the measurement update of \ref Bierman1977 "Bierman (1977)" on the factors of a covariance \f$ U D U^T \f$, with \f$ U \f$ unit upper triangular and \f$ D \f$ diagonal; Section 2.6 is the example of two precise measurements that the covariance update loses in single precision; Section 3.3, eqs. (3.18), (3.19), and (3.28) to (3.30), is the time update by the modified weighted Gram-Schmidt algorithm; and Appendix A.1 is the factorization. Those sections and Appendices D.1 and D.2 were read, not the whole memorandum. Free: [NTRS](https://ntrs.nasa.gov/citations/19770005172).
 
 \anchor Tichavsky1998
 P. Tichavský, C. H. Muravchik, and A. Nehorai. Posterior Cramér-Rao bounds for discrete-time nonlinear filtering. *IEEE Transactions on Signal Processing*, 46(5):1386–1396, 1998. [doi:10.1109/78.668800](https://doi.org/10.1109/78.668800). Proposition 1, eq. (21), is the recursion on the information matrix, and eqs. (34) to (36) its matrices for additive %Gaussian noise; Section IV treats a singular process noise. Free: [PDF, SEDICI](https://sedici.unlp.edu.ar/handle/10915/122993).

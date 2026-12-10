@@ -52,6 +52,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Core/math.cpp
     Core/execution.cpp
     Core/triangularization.cpp
+    Core/ud_factorization.cpp
     Core/cholesky.cpp
     Core/solve.cpp
     Core/multiply.cpp
@@ -89,6 +90,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/component.cpp
     Distributions/gaussian_forms.cpp
     Distributions/info_gaussian.cpp
+    Distributions/ud_gaussian.cpp
   )
 endif()
 
@@ -98,6 +100,9 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
     Filters/sqrt_filters.cpp
+    Filters/ud_filter.cpp
+    Filters/ud_filter_methods.cpp
+    Filters/ud_filter_attitude.cpp
     Filters/filter_axes.cpp
     Filters/precise_input_noise.cpp
     Filters/gaussian_mixture_filter.cpp

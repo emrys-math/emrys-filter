@@ -105,7 +105,7 @@ TEST(Solve, SolvesOtherSizesWhole)
     EXPECT_EQ((Emrys::internal::transposedSolve<Eigen::Matrix<double, 2, 12>>(middleLdlt, middleB)), middleExpected);
 }
 
-// A lower triangle, an upper one, and the transpose of a lower one, of a fixed size, are
+// A lower triangle, an upper one, the transpose of a lower one, and unit ones, of a fixed size, are
 // substituted through by the library's own substitution: for one right-hand side, for a fixed
 // number, and for a number known only at run time, the result agrees with Eigen's triangular solve
 // to rounding and solves the system.
@@ -143,6 +143,15 @@ expectSubstitutionAgrees(Scalar tolerance)
     check(transposed, vector);
     check(transposed, fixed);
     check(transposed, dynamic);
+    // A unit triangle, as the U-D form's U: its diagonal, here not one, is never read.
+    auto const unitLower = root.template triangularView<Eigen::UnitLower>();
+    auto const unitUpper = root.template triangularView<Eigen::UnitUpper>();
+    check(unitLower, vector);
+    check(unitLower, fixed);
+    check(unitLower, dynamic);
+    check(unitUpper, vector);
+    check(unitUpper, fixed);
+    check(unitUpper, dynamic);
 }
 
 TEST(Solve, SubstitutesThroughASmallFixedTriangle)

@@ -1,0 +1,706 @@
+#pragma once
+
+/** \file
+ * The steps of a filter over the U-D form of the %Gaussian, UdGaussianParams (decisions.md [gaussian-forms]), which
+ * KalmanRecursion runs as it runs FormSteps.h's for the other forms: the update, which folds a measurement's
+ * linearization in one scalar at a time by biermanUpdate(), and the propagation, which factorizes the propagated
+ * covariance by modifiedWeightedGramSchmidt(), neither forming a covariance. Read Reduction.h next.
+ */
+
+#include <cstddef>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+#include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/Solve.h>
+#include <EmrysFilter/Core/UdFactorization.h>
+#include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/Moments.h>
+#include <EmrysFilter/Distributions/Roots.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
+#include <EmrysFilter/Models/FormSteps.h>
+#include <EmrysFilter/Models/Linearization.h>
+#include <EmrysFilter/Models/Measurement.h>
+#include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Models/Transform.h>
+#include <EmrysFilter/Spaces/Indexing.h>
+#include <EmrysFilter/Spaces/Reset.h>
+#include <EmrysFilter/Spaces/Space.h>
+
+namespace Emrys
+{
+
+namespace internal
+{
+
+/** A covariance \f$ C \,\mathrm{diag}(w)\, C^T \f$ as the columns \f$ C \f$ and their weights \f$ w \f$, none
+ * negative: what modifiedWeightedGramSchmidt() takes beside the columns of a prior.
+ */
+template <typename Matrix>
+struct WeightedColumns
+{
+    Matrix columns;                                    ///< \f$ C \f$
+    typename UdFactors<Matrix>::DiagonalType weights;  ///< \f$ w \f$
+};
+
+/** \returns the covariance \a covariance, of which only the lower triangle is read, as WeightedColumns: its factors
+ * \f$ U \f$ and \f$ D \f$ by udFactorize(), with no square root taken, or, for a covariance that rounding has left
+ * with a negative pivot, as that of a noise with a noiseless direction can be, its pivoted root (roots::Pivoted)
+ * with unit weights. It never fails, as defaultRoot() never does.
+ */
+template <typename Matrix>
+[[nodiscard]] WeightedColumns<Matrix>
+weightedColumnsOf(Matrix const & covariance)
+{
+    using Weights = typename UdFactors<Matrix>::DiagonalType;
+    if (auto factors = udFactorize(covariance))
+    {
+        return {std::move(factors->unitUpper), std::move(factors->diagonal)};
+    }
+    return {Matrix{roots::Pivoted{}.root(covariance)}, Weights::Ones(covariance.rows())};
+}
+
+/** \returns whether every entry of \a matrix below its diagonal is zero: whether a covariance of which only the lower
+ * triangle is read is diagonal, and so its own U-D factors.
+ */
+template <typename Matrix>
+[[nodiscard]] bool
+hasZeroStrictLower(Matrix const & matrix)
+{
+    for (Eigen::Index j = 0; j < matrix.cols(); ++j)
+    {
+        for (Eigen::Index i = j + 1; i < matrix.rows(); ++i)
+        {
+            if (matrix(i, j) != typename Matrix::Scalar(0))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** \returns the factors \f$ U \f$ and \f$ D \f$ of \a covariance, of which only the lower triangle is read: by
+ * udFactorize(), or from the WeightedColumns of weightedColumnsOf() where that fails. It never fails.
+ */
+template <typename Matrix>
+[[nodiscard]] UdFactors<Matrix>
+udFactorsOf(Matrix const & covariance)
+{
+    using Weights = typename UdFactors<Matrix>::DiagonalType;
+    if (auto factors = udFactorize(covariance))
+    {
+        return std::move(*factors);
+    }
+    Matrix root = roots::Pivoted{}.root(covariance);
+    return modifiedWeightedGramSchmidt(root, Weights::Ones(covariance.rows()));
+}
+
+/** The U-D form \a state as the first input of a step that is linearized, an UncertainInput whose covariance the
+ * linearization does not read: the Jacobian's block at it multiplies \f$ U \f$, and the covariance is formed only
+ * if a method asks for it.
+ */
+template <Space Space_, RealScalar Scalar_>
+class UdInput
+{
+public:
+
+    using Scalar = Scalar_;                               ///< the scalar type
+    using SpaceType = Space_;                             ///< the space the values live in
+    using MomentsType = Moments<Space_, Scalar_>;         ///< supplies the vector and matrix types
+    using VectorType = typename MomentsType::VectorType;  ///< a value
+    using MatrixType = typename MomentsType::MatrixType;  ///< a matrix over differences
+
+    /// the length of a value, or Eigen::Dynamic
+    static constexpr int ValueDimensionAtCompileTime = MomentsType::ValueDimensionAtCompileTime;
+
+    /// a bound on the length of a value, or Eigen::Dynamic
+    static constexpr int MaxValueDimensionAtCompileTime = MomentsType::MaxValueDimensionAtCompileTime;
+
+    /// the length of a difference, or Eigen::Dynamic
+    static constexpr int DifferenceDimensionAtCompileTime = MomentsType::DifferenceDimensionAtCompileTime;
+
+    /// a bound on the length of a difference, or Eigen::Dynamic
+    static constexpr int MaxDifferenceDimensionAtCompileTime = MomentsType::MaxDifferenceDimensionAtCompileTime;
+
+    /** The input that reads \a state, which must outlive it. */
+    explicit UdInput(UdGaussianParams<Space_, Scalar_> const & state)
+        : m_state{state}
+    {}
+
+    /** \returns the space */
+    [[nodiscard]] Space_ const &
+    space() const
+    {
+        return m_state.get().space();
+    }
+
+    /** \returns the mean */
+    [[nodiscard]] VectorType const &
+    mean() const
+    {
+        return m_state.get().mean();
+    }
+
+    /** \returns the covariance \f$ U D U^T \f$, formed on request */
+    [[nodiscard]] MatrixType
+    covarianceLower() const
+    {
+        return *(m_state.get().covariance());
+    }
+
+    /** \returns the number of coordinates of the mean */
+    [[nodiscard]] Eigen::Index
+    valueDimension() const
+    {
+        return m_state.get().valueDimension();
+    }
+
+    /** \returns the number of difference coordinates */
+    [[nodiscard]] Eigen::Index
+    differenceDimension() const
+    {
+        return m_state.get().differenceDimension();
+    }
+
+private:
+
+    std::reference_wrapper<UdGaussianParams<Space_, Scalar_> const> m_state;  ///< the state read
+};
+
+/** Folds the linearization \a linearization of a measurement into the U-D form \a state (decisions.md
+ * [gaussian-forms]), one scalar at a time. The noise \f$ S_0 = U_R D_R U_R^T \f$ is factorized by udFactorize(),
+ * and the measurement \f$ r = H \delta + v \f$ multiplied by \f$ U_R^{-1} \f$, which leaves its components with the
+ * independent variances \f$ D_R \f$ (\ref Ramos2022 "Ramos et al. (2022)", Appendix III.D); a diagonal noise is its
+ * own factors, so neither is done for one. Each row
+ * \f$ h_i \f$ of \f$ U_R^{-1} H \f$ is then folded into the factors by biermanUpdate()
+ * (\ref Bierman1977 "Bierman (1977)", as given in \ref Thornton1976 "Thornton (1976)", Section 2.5), which gives
+ * the variance \f$ \alpha_i \f$ of the scalar's innovation and the gain \f$ \bar K_i / \alpha_i \f$, and the step
+ * of the mean accumulates as \f$ \delta \leftarrow \delta + \bar K_i e_i / \alpha_i \f$ with
+ * \f$ e_i = (U_R^{-1} r)_i - h_i \delta \f$, the scalar's innovation given those before it. No covariance is
+ * formed, no square root is taken, and no entry of \f$ D \f$ becomes negative. The mean then moves by
+ * \f$ \delta \f$ and the factors are carried to the tangent space at the new mean by the reset Jacobian \f$ G \f$
+ * [covariance-reset], as modifiedWeightedGramSchmidt() of \f$ G U \f$ with the weights \f$ D \f$. \f$ H \f$ and
+ * \f$ S_0 \f$ are the statistical linearization of whatever method made them [covariance-update-forms].
+ *
+ * The scalars' innovations are independent, so the update's NIS is \f$ \sum_i e_i^2 / \alpha_i \f$ and the
+ * log-determinant of the innovation's covariance \f$ \sum_i \log \alpha_i \f$, \f$ U_R \f$ having determinant one.
+ * The covariance reported with them, \f$ (H U) D (H U)^T + S_0 \f$, is formed for the report alone, and only its
+ * lower triangle, the part an Innovation reads; its upper triangle holds \f$ S_0 \f$'s. The factors
+ * are updated in a copy, so that \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is
+ * written (decisions.md [update-outcomes]).
+ *
+ * \returns the update with its one branch, not accepted, with \a state unchanged, if \a accept refused it; or,
+ *          with \a state unchanged, GaussianError::NotPositiveDefinite if a scalar's innovation has no variance,
+ *          which makes the innovation covariance singular (decisions.md [innovation-cholesky]), or the
+ *          NumericError of udFactorize() if \f$ S_0 \f$ has no factorization: a noise must be positive
+ *          semidefinite, and a singular one must have its zero pivots exact, as a noiseless scalar has
+ */
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery>
+[[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
+foldIntoUd(
+    UdGaussianParams<Space, Scalar> & state,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
+    Accept const & accept = {}
+)
+{
+    using Form = UdGaussianParams<Space, Scalar>;
+    using Linearization = MeasurementLinearization<Space, MeasurementSpace, Scalar>;
+    using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
+    using Jacobian = typename Linearization::JacobianMatrix;
+    using Difference = typename Form::DifferenceVectorType;
+    auto const & space = state.space();
+    Eigen::Index const n = state.differenceDimension();
+    Eigen::Index const m = linearization.residual.size();
+
+    Jacobian rows = linearization.jacobian;
+    typename Linearization::InnovationVector residual = linearization.residual;
+    typename Linearization::InnovationVector noiseVariances = linearization.noise.diagonal();
+    if (internal::hasZeroStrictLower(linearization.noise))
+    {
+        // A diagonal noise, as independent readings have, is its own factors, U_R = I, which leaves H and r as they
+        // are: the factorization and the solves are skipped for the same result, and the variances checked as
+        // udFactorize() checks its pivots.
+        for (Eigen::Index j = m - 1; j >= 0; --j)
+        {
+            if (!isFinite(noiseVariances(j)))
+            {
+                return std::unexpected{GaussianError::NonFinite};
+            }
+            if (noiseVariances(j) < Scalar(0))
+            {
+                return std::unexpected{GaussianError::NotPositiveDefinite};
+            }
+        }
+    }
+    else
+    {
+        auto const noise = udFactorize(linearization.noise);
+        if (!noise)
+        {
+            return std::unexpected{noise.error()};
+        }
+        auto const noiseUpper = noise->unitUpper.template triangularView<Eigen::UnitUpper>();
+        internal::solveInPlace(noiseUpper, rows);
+        internal::solveInPlace(noiseUpper, residual);
+        noiseVariances = noise->diagonal;
+    }
+
+    typename Form::UdType factors = state.ud();
+    Difference step = Difference::Zero(n);
+    Difference gain(n);
+    Difference coefficients(n);
+    auto statistics = InnovationStatistics<Scalar>{Scalar(0), Scalar(0)};
+    for (Eigen::Index i = 0; i < m; ++i)
+    {
+        coefficients = rows.row(i).transpose();
+        Scalar const innovation = residual(i) - coefficients.dot(step);
+        Scalar const variance = biermanUpdate(factors, coefficients, noiseVariances(i), gain);
+        if (!isFinite(variance))
+        {
+            return std::unexpected{GaussianError::NonFinite};
+        }
+        if (!(variance > Scalar(0)))
+        {
+            return std::unexpected{GaussianError::NotPositiveDefinite};
+        }
+        statistics.nis += innovation * innovation / variance;
+        statistics.logDeterminant += Eigen::numext::log(variance);
+        step += gain * (innovation / variance);
+    }
+
+    // The innovation's covariance from the prior's factors, for the report: S = R + (H U) D (H U)^T, of which only
+    // the lower triangle is read (Innovation), so only it is formed, each entry a dot product of two columns of
+    // (H U)^T.
+    using Projected = typename Eigen::Transpose<Jacobian>::PlainObject;
+    Projected const projected =
+        multiply(linearization.jacobian, asTriangular<Eigen::Upper>(state.unitUpper())).transpose();
+    Projected const scaled = state.diagonal().asDiagonal() * projected;
+    typename InnovationGaussian::MatrixType innovationCov = linearization.noise;
+    for (Eigen::Index j = 0; j < m; ++j)
+    {
+        for (Eigen::Index i = j; i < m; ++i)
+        {
+            innovationCov(i, j) += scaled.col(i).dot(projected.col(j));
+        }
+    }
+    if constexpr (acceptsByNis<Accept>)
+    {
+        if (!accept(statistics.nis, m))
+        {
+            return oneBranch(
+                Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics},
+                false
+            );
+        }
+    }
+
+    typename Form::VectorType const start = state.mean();
+    if constexpr (!hasIdentityReset<Space>)
+    {
+        auto const g = resetJacobian(space, start, step);
+        typename Form::MatrixType carried = multiply(g, asTriangular<Eigen::Upper>(factors.unitUpper));
+        typename Form::UdType reset = modifiedWeightedGramSchmidt(carried, factors.diagonal);
+        factors = std::move(reset);
+    }
+    state.setMean(Emrys::plus(space, start, step));
+    state.setUd(std::move(factors));
+    return oneBranch(
+        Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
+    );
+}
+
+/** \a state, a U-D form, conditioned in place on \a measurement, whose noise has one component, by the
+ * measurement's own method (decisions.md [gaussian-forms]): a linear method is linearized at the mean, and a
+ * sigma-point method spreads its points from a lower-triangular root of the blocks read, the triangularized rows of
+ * the root \f$ U D^{1/2} \f$ (UdGaussianParams::covarianceRoot()), then foldIntoUd(). Given a linearizedAbout() \a
+ * reference, the measurement is linearized about it instead, in the mean's chart (linearizeMeasurementAbout(),
+ * [linearization-reference]).
+ * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written (decisions.md
+ * [update-outcomes]).
+ *
+ * \returns the update without its posterior (see FilterUpdate), accepted unless \a accept refused it, with
+ *          \a state unchanged; or, with \a state unchanged, the GaussianError of foldIntoUd()
+ */
+template <
+    bool Statistics,
+    typename Space,
+    typename Scalar,
+    Measurement M,
+    typename Reference = NoReference,
+    typename Accept = AcceptEvery>
+[[nodiscard]] auto
+updateInPlace(
+    UdGaussianParams<Space, Scalar> & state,
+    M const & measurement,
+    Reference const & reference = {},
+    Accept const & accept = {}
+)
+{
+    static_assert(
+        !hasInnovationRepair<M>,
+        "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
+    );
+    static_assert(
+        !hasConsider<M>,
+        "a consider() update is the covariance form's: the U-D form keeps no block's covariance as it was "
+        "(decisions.md [consider-states]); filter in a Gaussian"
+    );
+    static_assert(
+        M::HasMethod,
+        "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
+    );
+    using Method = typename M::MethodType;
+    using Matrix = typename UdGaussianParams<Space, Scalar>::MatrixType;
+    auto const & space = state.space();
+    auto const resolved = resolveMeasurement(measurement, space);
+    if constexpr (isLinearizedAbout<Reference>)
+    {
+        return withValue(
+            linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
+            [&](auto const & linearization) {
+                return foldIntoUd(state, linearization, accept);
+            }
+        );
+    }
+    else if constexpr (isIterated<Method>)
+    {
+        // The root only places the iterates; the fold of the last linearization is the factors' own.
+        Matrix const upper = *state.covarianceRoot();
+        auto const spread = std::optional<TriangularRoot<Matrix, Eigen::Upper>>{std::in_place, upper};
+        auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
+        using Result = decltype(foldIntoUd(state, iterated->linearization, accept));
+        if (!iterated)
+        {
+            return Result{std::unexpected{iterated.error()}};
+        }
+        return withIterations(foldIntoUd(state, iterated->linearization, accept), *iterated);
+    }
+    else if constexpr (isLinearMethod<Method>)
+    {
+        return foldIntoUd(state, linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved), accept);
+    }
+    else
+    {
+        auto const & reads = resolved.reads();
+        Matrix const upper = *state.covarianceRoot();
+        return withValue(
+            linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.mean(), upper), resolved),
+            [&](auto const & linearization) {
+                return foldIntoUd(state, linearization, accept);
+            }
+        );
+    }
+}
+
+/** Moves the U-D form \a state forward by the affine step with transition \a transition, process noise
+ * \f$ Q = C \,\mathrm{diag}(w)\, C^T \f$ given as its columns \a noiseColumns and their weights \a noiseWeights,
+ * and propagated mean \a mean: the factors of \f$ F U D U^T F^T + Q \f$ by modifiedWeightedGramSchmidt() of
+ * \f$ W = [\,F U \;\; C\,] \f$ with the weights \f$ (D, w) \f$, without forming it
+ * (\ref Thornton1976 "Thornton (1976)", Section 3.3, Eqs. (3.18) and (3.19)).
+ */
+template <typename Space, typename Scalar, typename Transition, typename Columns, typename Weights, typename Mean>
+void
+propagateUd(
+    UdGaussianParams<Space, Scalar> & state,
+    Transition const & transition,
+    Columns const & noiseColumns,
+    Weights const & noiseWeights,
+    Mean && mean
+)
+{
+    using Form = UdGaussianParams<Space, Scalar>;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    using Stacked = MatrixOf<Scalar, N, sizeSum<N, N>, NMax, sizeSum<NMax, NMax>>;
+    using StackedWeights = MatrixOf<Scalar, sizeSum<N, N>, 1, sizeSum<NMax, NMax>, 1>;
+    Eigen::Index const n = state.differenceDimension();
+    Stacked stacked(n, 2 * n);
+    stacked.leftCols(n).noalias() = multiply(transition, asTriangular<Eigen::Upper>(state.unitUpper()));
+    stacked.rightCols(n) = noiseColumns;
+    StackedWeights weights(2 * n);
+    weights.head(n) = state.diagonal();
+    weights.tail(n) = noiseWeights;
+    state.setMean(std::forward<Mean>(mean));
+    state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+}
+
+/** Moves the U-D form \a state forward by \a dt through \a model by \a method with the process noise \a noise
+ * added (decisions.md [gaussian-forms]): the body of both forms of propagateInPlace().
+ *
+ * A model that gives its Jacobian with no uncertain inputs, under Linearized, is propagated by propagateUd() with
+ * it [returned-jacobians], the noise as weightedColumnsOf() gives it. Any other Linearized step is differentiated
+ * at the means, and its Jacobian's block at the state times \f$ U \f$, weighted by \f$ D \f$, is stacked with its
+ * blocks at the other inputs times their covariances' columns and with the noise's. A sigma-point method
+ * (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads its points from the lower-triangular root of the
+ * covariance, UdGaussianParams::covarianceRoot() triangularized, and its weighted deviations are stacked with unit
+ * weights beside the noise's columns, as the square-root form triangularizes them (\ref VanDerMerwe2001 "van der Merwe
+ * and Wan (2001)"); a negative center weight, which only an Unscented with \f$ \alpha < 1 \f$ and a small \f$ \beta \f$
+ * gives, has its term subtracted from the formed covariance, which is then factorized and may fail. Any other
+ * method propagates through the covariance and factorizes the result, as does any step given a linearizedAbout()
+ * reference first among the inputs [linearization-reference].
+ *
+ * \returns nothing, or GaussianError::NotPositiveDefinite when a negative center weight leaves the propagated
+ *          covariance indefinite
+ */
+template <
+    typename Method,
+    typename Space,
+    typename Scalar,
+    typename R,
+    typename Noise,
+    typename Reference = NoReference>
+[[nodiscard]] std::expected<void, GaussianError>
+propagateUdWithNoise(
+    Method const & method,
+    UdGaussianParams<Space, Scalar> & state,
+    R const & resolved,
+    Scalar dt,
+    Eigen::MatrixBase<Noise> const & noise,
+    Reference const & about = {}
+)
+{
+    using Form = UdGaussianParams<Space, Scalar>;
+    using MatrixType = typename Form::MatrixType;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    auto const & space = state.space();
+    Eigen::Index const n = state.differenceDimension();
+    // Through the covariance, factorized after: for a reference, and for a method with no stacked form. Generic, so
+    // that only a branch that calls it instantiates the propagation through the moments.
+    auto const throughMoments = [&]() -> std::expected<void, GaussianError> {
+        auto covariance = state.covariance();
+        auto const prior = GaussianParams<Space, Scalar>{space, state.mean(), std::move(*covariance)};
+        GaussianParams<Space, Scalar> const propagated = propagateWithNoise(method, prior, resolved, dt, noise, about);
+        state.setMean(propagated.mean());
+        state.setUd(udFactorsOf(symmetricFromLower<MatrixType>(propagated.covarianceLower())));
+        return {};
+    };
+    if constexpr (isLinearizedAbout<Reference>)
+    {
+        return throughMoments();
+    }
+    else if constexpr (propagatesByJacobian<Method, R>)
+    {
+        auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+        auto step = stepWithJacobian(resolved, state.mean(), dt);
+        propagateUd(state, step.jacobian, columns.columns, columns.weights, std::move(step.value));
+        return {};
+    }
+    else
+    {
+        return std::apply(
+            [&](auto const &... inputs) -> std::expected<void, GaussianError> {
+                auto const f = ProcessStep{resolved, dt};
+                if constexpr (isLinearMethod<Method>)
+                {
+                    auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+                    using Input = UdInput<Space, Scalar>;
+                    using Problem =
+                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
+                    auto const input = Input{state};
+                    auto const problem = Problem{f, space, input, inputs...};
+                    auto const linearized = linearizeAt(method, problem);
+                    using Stacked = MatrixOf<
+                        Scalar,
+                        N,
+                        sizeSum<Problem::InputDifferenceSize, N>,
+                        NMax,
+                        sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
+                    using StackedWeights = MatrixOf<
+                        Scalar,
+                        sizeSum<Problem::InputDifferenceSize, N>,
+                        1,
+                        sizeSum<Problem::InputDifferenceMaxSize, NMax>,
+                        1>;
+                    Eigen::Index const width = problem.inputDifferenceSize();
+                    Stacked stacked(n, width + n);
+                    StackedWeights weights(width + n);
+                    problem.forEachUncertain([&]<std::size_t I>(auto const & in) {
+                        Eigen::Index const d = in.differenceDimension();
+                        Eigen::Index const offset = problem.differenceOffset(I);
+                        using In = std::remove_cvref_t<decltype(in)>;
+                        auto const block =
+                            middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
+                        if constexpr (I == 0)
+                        {
+                            stacked.middleCols(offset, d).noalias() =
+                                multiply(block, asTriangular<Eigen::Upper>(state.unitUpper()));
+                            weights.segment(offset, d) = state.diagonal();
+                        }
+                        else
+                        {
+                            using Cov = MatrixOf<
+                                Scalar,
+                                In::DifferenceDimensionAtCompileTime,
+                                In::DifferenceDimensionAtCompileTime,
+                                In::MaxDifferenceDimensionAtCompileTime,
+                                In::MaxDifferenceDimensionAtCompileTime>;
+                            auto const inColumns = weightedColumnsOf(symmetricFromLower<Cov>(covarianceLowerOf(in)));
+                            stacked.middleCols(offset, d).noalias() = multiply(block, inColumns.columns);
+                            weights.segment(offset, d) = inColumns.weights;
+                        }
+                    });
+                    stacked.rightCols(n) = columns.columns;
+                    weights.tail(n) = columns.weights;
+                    state.setMean(typename Form::VectorType{linearized.mean});
+                    state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+                    return {};
+                }
+                else if constexpr (isSigmaPointMethod<Method>)
+                {
+                    using Input = RootInput<Space, Scalar>;
+                    using Problem =
+                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
+                    auto const upper = state.covarianceRoot();
+                    auto const input = Input{space, state.mean(), lowerTriangularRoot(*upper)};
+                    auto const problem = Problem{f, space, input, inputs...};
+                    auto deviations = transformRoot(method, problem);
+                    using Deviations = decltype(deviations);
+                    Eigen::Index const points = deviations.root.cols();
+                    if (!deviations.centerNegative)
+                    {
+                        auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+                        using Stacked = MatrixOf<
+                            Scalar,
+                            N,
+                            sizeSum<Deviations::Points, N>,
+                            NMax,
+                            sizeSum<Deviations::MaxPoints, NMax>>;
+                        using StackedWeights = MatrixOf<
+                            Scalar,
+                            sizeSum<Deviations::Points, N>,
+                            1,
+                            sizeSum<Deviations::MaxPoints, NMax>,
+                            1>;
+                        Stacked stacked(n, points + n);
+                        stacked.leftCols(points) = deviations.root;
+                        stacked.rightCols(n) = columns.columns;
+                        StackedWeights weights(points + n);
+                        weights.head(points).setOnes();
+                        weights.tail(n) = columns.weights;
+                        state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+                        state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+                        return {};
+                    }
+                    auto const spread = deviations.root.leftCols(points - 1);
+                    auto const center = deviations.root.col(points - 1);
+                    MatrixType cov = symmetricFromLower<MatrixType>(noise);
+                    cov.noalias() += multiply(spread, spread.transpose());
+                    cov.noalias() -= multiply(center, center.transpose());
+                    internal::symmetrize(cov);
+                    auto factors = udFactorize(cov);
+                    if (!factors)
+                    {
+                        return std::unexpected{factors.error()};
+                    }
+                    state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+                    state.setUd(std::move(*factors));
+                    return {};
+                }
+                else
+                {
+                    return throughMoments();
+                }
+            },
+            resolved.inputs()
+        );
+    }
+}
+
+/** propagate() of the U-D form \a state into itself, by \a method through \a model over \a dt with the call's
+ * \a args (see propagateUdWithNoise()).
+ */
+template <typename Method, typename Space, typename Scalar, ProcessModel Model, typename... Args>
+[[nodiscard]] std::expected<void, GaussianError>
+propagateInPlace(
+    Method const & method,
+    UdGaussianParams<Space, Scalar> & state,
+    Model const & model,
+    Scalar dt,
+    Args const &... args
+)
+{
+    internal::assertPartitions(model, state.space());
+    return withReference(
+        [&](auto const & about, auto const &... inputs) {
+            auto const call = modelWith(std::cref(model), inputs...);
+            auto const resolved = resolveProcess(call, state.space());
+            return propagateUdWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+        },
+        args...
+    );
+}
+
+/** The U-D form's fixed-step propagation reads the model's root of the noise, whose columns it stacks with unit
+ * weights, which a filter in that form keeps (decisions.md [fixed-step-models]).
+ */
+template <typename Space, typename Scalar>
+inline constexpr StepCaches stepCachesRead<UdGaussianParams<Space, Scalar>> = StepCaches::NoiseRoot;
+
+/** propagate() of the U-D form \a state into itself over \a model's fixed step with \a inputs: by the cached
+ * transition and the root of the noise where the model caches them and there are no inputs, and otherwise by the
+ * model's method over its step (see propagateUdWithNoise()).
+ */
+template <
+    typename Space,
+    typename Scalar,
+    typename Space_,
+    typename Model_,
+    typename Method_,
+    typename Scalar_,
+    StepCaches Caches_,
+    typename... Args>
+[[nodiscard]] std::expected<void, GaussianError>
+propagateInPlace(
+    UdGaussianParams<Space, Scalar> & state,
+    FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
+    Args const &... args
+)
+{
+    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
+    using Weights = typename UdGaussianParams<Space, Scalar>::DifferenceVectorType;
+    static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
+    static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
+    internal::assertPartitions(model, state.space());
+    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    {
+        static_assert(
+            Model::HoldsNoiseRoot,
+            "a U-D filter's fixed-step model keeps the root of its noise: "
+            "give the filter fixedStep(model, dt), or name its model with StepCaches::NoiseRoot"
+        );
+        if constexpr (Model::HoldsNoiseRoot)
+        {
+            propagateUd(
+                state,
+                model.transition(),
+                model.noiseRoot(),
+                Weights::Ones(state.differenceDimension()),
+                model.propagate(state.space(), state.mean())
+            );
+        }
+        return {};
+    }
+    else
+    {
+        return withReference(
+            [&](auto const & about, auto const &... inputs) {
+                auto const call = modelWith(std::cref(model.model()), inputs...);
+                auto const resolved = resolveProcess(call, state.space());
+                return propagateUdWithNoise(model.method(), state, resolved, model.timeStep(), model.noise(), about);
+            },
+            args...
+        );
+    }
+}
+
+}  // namespace internal
+
+}  // namespace Emrys

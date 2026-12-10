@@ -6,7 +6,7 @@
  * (decisions.md [density-names]), with conditional<Path>(), insert() and erase() on a resizable block, the
  * repair of a covariance that fails to factorize by a Repair such as roots::ridge(), and the exact confidence
  * regions. Every Kalman-family
- * filter holds its parameters. It is the covariance form of the four in decisions.md [gaussian-forms], with the
+ * filter holds its parameters. It is the covariance form of the five in decisions.md [gaussian-forms], with the
  * accessors every form shares. GaussianError and the repairs are in Roots.h. Read Sampling.h next.
  */
 
@@ -289,6 +289,9 @@ public:
     static constexpr bool IsParams = true;     ///< parameters, which views check
     static constexpr bool IsInfoForm = false;  ///< holds the covariance, not the precision [gaussian-forms]
     static constexpr bool IsSqrtForm = false;  ///< holds the covariance whole, not a factor [gaussian-forms]
+
+    /// the triangle of covarianceRoot() and precisionRoot(), both from the covariance's Cholesky factor
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
     /** Constructs a %Gaussian in a default space, with a zero mean and covariance, which
      * factorize() rejects until a covariance is set.
@@ -1420,6 +1423,9 @@ public:
 
     static constexpr bool IsInfoForm = false;  ///< a block of the covariance, not of the precision [gaussian-forms]
     static constexpr bool IsSqrtForm = false;  ///< a block of the covariance whole, not of a factor [gaussian-forms]
+
+    /// the triangle of covarianceRoot() and precisionRoot(), both from the block's Cholesky factor
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
     /// the selection, resolved
     using ResolvedType = typename internal::SelectionHolder<Source, Selection, SubSpace>::ResolvedType;

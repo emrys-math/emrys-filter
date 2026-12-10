@@ -65,8 +65,8 @@ namespace Emrys
  *
  * Closed forms exist between two %Gaussian densities of one space (all but Jensen-Shannon, whose
  * mixture has no closed-form entropy) and between two Categorical distributions (all but
- * Wasserstein). The %Gaussian densities are what toDensity() returns in any of the four forms,
- * Gaussian, SqrtGaussian, InfoGaussian, and SqrtInfoGaussian, in any pair, so a square-root
+ * Wasserstein). The %Gaussian densities are what toDensity() returns in any of the five forms,
+ * Gaussian, SqrtGaussian, UdGaussian, InfoGaussian, and SqrtInfoGaussian, in any pair, so a square-root
  * filter's state is compared with a covariance-form reference as it is. They take densities
  * because they read a triangular root of each covariance, the cached Cholesky factor, the stored
  * root, or the inverse of the precision's root, and the log-determinants; a GaussianMarginal is
@@ -402,7 +402,7 @@ buresWasserstein(
     return Eigen::numext::sqrt(Eigen::numext::maxi(squared, Scalar(0)));
 }
 
-/** Whether \a D is a %Gaussian density: a Gaussian, or the FormGaussian of a square-root or an
+/** Whether \a D is a %Gaussian density: a Gaussian, or the FormGaussian of a square-root, a U-D, or an
  * information form, each what its parameters' toDensity() returns.
  */
 template <typename D>
@@ -412,11 +412,11 @@ inline constexpr bool isGaussianDensity = false;
 template <typename Space, typename Scalar>
 inline constexpr bool isGaussianDensity<Gaussian<Space, Scalar>> = true;
 
-/** The density of a square-root or information form is a %Gaussian density. */
+/** The density of a square-root, U-D, or information form is a %Gaussian density. */
 template <typename Params>
 inline constexpr bool isGaussianDensity<FormGaussian<Params>> = true;
 
-/** Two %Gaussian densities, in any of the four forms, of one space and scalar: the pairs that
+/** Two %Gaussian densities, in any of the five forms, of one space and scalar: the pairs that
  * the closed forms take.
  */
 template <typename P, typename Q>
@@ -430,17 +430,24 @@ concept GaussianDensitiesOfOneSpace =
 template <typename D>
 inline constexpr bool isCovarianceDensity = std::same_as<D, Gaussian<typename D::SpaceType, typename D::Scalar>>;
 
-/** The triangle that covarianceRootOf() fills for the %Gaussian density \a D: lower, but upper
- * in the information forms, whose covariance root is the inverse of the precision's upper root.
+/** Whether the %Gaussian density \a D holds a root of its covariance to read as it is: a SqrtGaussian's root().
  */
 template <typename D>
-inline constexpr int covarianceRootTriangle = D::ParamsType::IsInfoForm ? Eigen::Upper : Eigen::Lower;
+inline constexpr bool holdsCovarianceRoot = D::ParamsType::IsSqrtForm && !D::ParamsType::IsInfoForm;
+
+/** The triangle that covarianceRootOf() fills for the %Gaussian density \a D, the one its form states
+ * (rootTriangle): lower in the covariance and square-root forms, upper in the information forms, whose
+ * covariance root is the inverse of the precision's upper root, and in the U-D form, whose root is
+ * \f$ U D^{1/2} \f$.
+ */
+template <typename D>
+inline constexpr Eigen::UpLoType covarianceRootTriangle = rootTriangle<typename D::ParamsType>;
 
 /** \returns a triangular root \f$ A \f$ of the covariance of the %Gaussian density \a d,
  * \f$ A A^T = \Sigma \f$, in the triangle covarianceRootTriangle names, with zeros in the other:
- * the Cholesky factor of a Gaussian, the stored root of a SqrtGaussian, and in the information
- * forms the inverse of the precision's root, by one triangular solve. Every divergence in closed
- * form reads each %Gaussian through this root, so it takes the four forms in any pair.
+ * the Cholesky factor of a Gaussian, the stored root of a SqrtGaussian, \f$ U D^{1/2} \f$ of a UdGaussian,
+ * and in the information forms the inverse of the precision's root, by one triangular solve. Every divergence
+ * in closed form reads each %Gaussian through this root, so it takes the five forms in any pair.
  */
 template <typename D>
 [[nodiscard]] typename D::MatrixType
@@ -451,20 +458,20 @@ covarianceRootOf(D const & d)
     {
         return MatrixType{d.covarianceRoot()};
     }
-    else if constexpr (D::ParamsType::IsInfoForm)
+    else if constexpr (holdsCovarianceRoot<D>)
     {
-        Eigen::Index const n = d.differenceDimension();
-        return d.colorNormals(MatrixType::Identity(n, n));
+        return d.root();
     }
     else
     {
-        return d.root();
+        Eigen::Index const n = d.differenceDimension();
+        return d.colorNormals(MatrixType::Identity(n, n));
     }
 }
 
 /** Solves \f$ A X = B \f$ in place for the covariance root \f$ A \f$ of the %Gaussian density
  * \a d, whitening the columns of \a matrix: by the cached factorization of a Gaussian and the
- * stored root of a SqrtGaussian, and by covarianceRootOf() in the information forms.
+ * stored root of a SqrtGaussian, and by covarianceRootOf() in the U-D and information forms.
  */
 template <typename D, typename Derived>
 void
@@ -474,14 +481,14 @@ whitenInPlace(D const & d, Eigen::MatrixBase<Derived> & matrix)
     {
         d.cholesky().whitenInPlace(matrix);
     }
-    else if constexpr (D::ParamsType::IsInfoForm)
+    else if constexpr (holdsCovarianceRoot<D>)
     {
-        auto const root = covarianceRootOf(d);
-        solveInPlace(root.template triangularView<Eigen::Upper>(), matrix);
+        solveInPlace(d.root().template triangularView<covarianceRootTriangle<D>>(), matrix);
     }
     else
     {
-        solveInPlace(d.root().template triangularView<Eigen::Lower>(), matrix);
+        auto const root = covarianceRootOf(d);
+        solveInPlace(root.template triangularView<covarianceRootTriangle<D>>(), matrix);
     }
 }
 
@@ -669,9 +676,9 @@ fromMoments(Distribution const & distribution, Compute compute)
  * normals](https://en.wikipedia.org/wiki/Multivariate_normal_distribution#Kullback%E2%80%93Leibler_divergence). The
  * trace is \f$ \|A_q^{-1} A_p\|_F^2 \f$, by a triangular solve with roots \f$ A \f$ of the
  * covariances, so no covariance is formed. \a p and \a q are densities of one space in any of the
- * four forms, Gaussian, SqrtGaussian, InfoGaussian, or SqrtInfoGaussian, in any pair: the root is
- * the cached Cholesky factor of a Gaussian, the stored root of a SqrtGaussian, and the inverse of
- * the precision's root in the information forms.
+ * five forms, Gaussian, SqrtGaussian, UdGaussian, InfoGaussian, or SqrtInfoGaussian, in any pair: the root is
+ * the cached Cholesky factor of a Gaussian, the stored root of a SqrtGaussian, \f$ U D^{1/2} \f$ of a
+ * UdGaussian, and the inverse of the precision's root in the information forms.
  */
 template <typename P, typename Q>
     requires internal::GaussianDensitiesOfOneSpace<P, Q>
@@ -766,7 +773,7 @@ kullbackLeibler(P const &, Q const &)
 {
     static_assert(
         internal::alwaysFalse<P>,
-        "kullbackLeibler(p, q) has a closed form only between two Gaussian densities of one space, in any of the four "
+        "kullbackLeibler(p, q) has a closed form only between two Gaussian densities of one space, in any of the five "
         "forms (call toDensity() on the parameters, and copy() a GaussianMarginal first), or two Categorical "
         "views of one space; "
         "estimate it otherwise with kullbackLeibler(MonteCarlo{count}, p, q, rng)"
@@ -934,7 +941,7 @@ kullbackLeiblerCollapseBounds(
  * covariances are: the
  * [closed form for two Gaussians](https://en.wikipedia.org/wiki/Bhattacharyya_distance#Gaussian_case).
  *
- * \a p and \a q are densities of one space in any of the four forms, in any pair, as in
+ * \a p and \a q are densities of one space in any of the five forms, in any pair, as in
  * kullbackLeibler(). Between two Gaussians the average covariance is factorized; otherwise its
  * root is one triangularization of \f$ [\,A_p \;\; A_q\,] / \sqrt 2 \f$, with \f$ A \f$ the roots
  * that kullbackLeibler() reads, so no covariance is formed.
@@ -1024,7 +1031,7 @@ bhattacharyya(P const &, Q const &)
 {
     static_assert(
         internal::alwaysFalse<P>,
-        "bhattacharyya(p, q) has a closed form only between two Gaussian densities of one space, in any of the four "
+        "bhattacharyya(p, q) has a closed form only between two Gaussian densities of one space, in any of the five "
         "forms (call toDensity() on the parameters, and copy() a GaussianMarginal first), or two Categorical "
         "views of one space; "
         "estimate it otherwise with bhattacharyya(MonteCarlo{count}, p, q, rng)"
@@ -1035,7 +1042,7 @@ bhattacharyya(P const &, Q const &)
 /** \ingroup Divergences
  * \returns the Hellinger distance \f$ \sqrt{1 - e^{-D_B}} \f$ between two Gaussians, with
  * \f$ D_B \f$ their bhattacharyya() distance: a metric, bounded by 1. \a p and \a q are
- * densities of one space in any of the four forms, in any pair, as in kullbackLeibler().
+ * densities of one space in any of the five forms, in any pair, as in kullbackLeibler().
  */
 template <typename P, typename Q>
     requires internal::GaussianDensitiesOfOneSpace<P, Q>
@@ -1095,7 +1102,7 @@ hellinger(P const &, Q const &)
 {
     static_assert(
         internal::alwaysFalse<P>,
-        "hellinger(p, q) has a closed form only between two Gaussian densities of one space, in any of the four "
+        "hellinger(p, q) has a closed form only between two Gaussian densities of one space, in any of the five "
         "forms (call toDensity() on the parameters, and copy() a GaussianMarginal first), or two Categorical "
         "views of one space; "
         "estimate it otherwise with hellinger(MonteCarlo{count}, p, q, rng)"
@@ -1189,7 +1196,7 @@ jensenShannon(P const &, Q const &)
  * measured in the space's own units. The last trace is the nuclear norm of
  * \f$ A_p^T A_q \f$, with \f$ A \f$ the roots of the covariances that kullbackLeibler() reads,
  * so it takes one singular-value decomposition and no matrix square root. \a p and \a q are
- * densities of one space in any of the four forms, in any pair, as in kullbackLeibler().
+ * densities of one space in any of the five forms, in any pair, as in kullbackLeibler().
  *
  * \sa GroundMetric, under which the overload that takes one measures
  */
@@ -1266,7 +1273,7 @@ wasserstein(P const &, Q const &)
     static_assert(
         internal::alwaysFalse<P>,
         "wasserstein(p, q) has a closed form only between two Gaussian densities of one space, in any of the "
-        "four forms (call toDensity() on the parameters, and copy() a GaussianMarginal first); between "
+        "five forms (call toDensity() on the parameters, and copy() a GaussianMarginal first); between "
         "mixtures or particle sets it needs an optimal-transport solver, "
         "which the library does not have. expectedSquaredError(p, truth) gives the distance to a point"
     );

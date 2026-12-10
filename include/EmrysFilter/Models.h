@@ -21,8 +21,8 @@
  * state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test them [weighted-branches],
  * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
  * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound];
- * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian [gaussian-forms]; and Batched.h
- * marks a function that takes every point at once [batched-functions].
+ * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian and UdSteps.h those of the
+ * U-D form [gaussian-forms]; and Batched.h marks a function that takes every point at once [batched-functions].
  *
  * A process model moves the whole state forward in time; a measurement model relates part
  * of the state to an observation. They are separate kinds of object: a filter owns its
@@ -184,4 +184,5 @@
 #include <EmrysFilter/Models/Simulation.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Models/Transform.h>
+#include <EmrysFilter/Models/UdSteps.h>
 #include <EmrysFilter/Models/TransformArgs.h>

@@ -104,6 +104,9 @@ public:
     static constexpr bool IsInfoForm = true;   ///< holds the precision
     static constexpr bool IsSqrtForm = false;  ///< holds the precision whole, not a factor
 
+    /// the triangle of covarianceRoot() and precisionRoot(), \f$ R^{-1} \f$ and \f$ R \f$, \f$ R^T R = \Lambda \f$
+    static constexpr Eigen::UpLoType RootTriangle = Eigen::Upper;
+
     /** Constructs an InfoGaussianParams in a default space, with a zero reference and no
      * information.
      */

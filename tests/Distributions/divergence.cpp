@@ -14,6 +14,7 @@
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Distributions/Uniform.h>
 
 #include <gtest/gtest.h>
@@ -791,10 +792,11 @@ TEST(Divergences, SqrtFormsMatchTheCovarianceForms)
     EXPECT_EQ(kullbackLeibler(*pSqrt, *pSqrt), 0);
 }
 
-// Each divergence in closed form takes the densities of the four forms in any pair, and gives
+// Each divergence in closed form takes the densities of the five forms in any pair, and gives
 // what it gives between the two covariance forms, to rounding: a square-root filter's state
-// against a covariance-form reference, an information form against either, in either order, and
-// Wasserstein under a ground metric too.
+// against a covariance-form reference, an information form against either, a U-D form, whose
+// root is upper triangular, against a form of each triangle, in either order, and Wasserstein
+// under a ground metric too.
 TEST(Divergences, AnyPairOfFormsMatchesTheCovarianceForms)
 {
     Plane const pCovariance = first();
@@ -813,6 +815,10 @@ TEST(Divergences, AnyPairOfFormsMatchesTheCovarianceForms)
     auto const qInfo = qInfoParams.toDensity().value();
     auto const pSqrtInfo = pSqrtInfoParams.toDensity().value();
     auto const qSqrtInfo = qSqrtInfoParams.toDensity().value();
+    auto const pUdParams = Emrys::toUd(pCovariance).value();
+    auto const qUdParams = Emrys::toUd(qCovariance).value();
+    auto const pUd = pUdParams.toDensity().value();
+    auto const qUd = qUdParams.toDensity().value();
     Eigen::Matrix2d const weights{{2.0, 0.5}, {0.0, 1.0}};
 
     double const kullbackLeiblerPQ = kullbackLeibler(p, q);
@@ -839,6 +845,12 @@ TEST(Divergences, AnyPairOfFormsMatchesTheCovarianceForms)
     expectMatch(pSqrtInfo, qSqrtInfo);
     expectMatch(pSqrtInfo, q);
     expectMatch(pSqrtInfo, qInfo);
+    expectMatch(pUd, qUd);
+    expectMatch(pUd, q);
+    expectMatch(pSqrt, qUd);
+    expectMatch(pUd, qInfo);
+    expectMatch(pSqrtInfo, qUd);
+    EXPECT_NEAR(kullbackLeibler(pUd, p), 0, 1e-12);
     EXPECT_NEAR(kullbackLeibler(pInfo, p), 0, 1e-12);
     EXPECT_NEAR(kullbackLeibler(pSqrtInfo, pSqrt), 0, 1e-12);
 }

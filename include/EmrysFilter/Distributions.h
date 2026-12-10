@@ -85,8 +85,8 @@
  * <b>The headers.</b> Params.h pairs parameters with their densities. Moments.h holds the mean and
  * covariance that every distribution is matched to, SampleSet.h a matrix of samples, and Roots.h
  * the square roots of a covariance by the axes and repairs of \c Emrys::roots. The
- * Gaussian (Gaussian.h) comes first, with its draws (Sampling.h) and its square-root and
- * information forms SqrtGaussian, InfoGaussian, and SqrtInfoGaussian, which GaussianForm.h ties
+ * Gaussian (Gaussian.h) comes first, with its draws (Sampling.h) and its square-root, information, and U-D
+ * forms SqrtGaussian, InfoGaussian, SqrtInfoGaussian, and UdGaussian, which GaussianForm.h ties
  * together [gaussian-forms]. The distributions that are their own parameters are Uniform, Gamma, StudentT,
  * and Product. CategoricalParams and Categorical are the distribution over a discrete space [discrete-spaces], and
  * ContinuousTimeMarkovChain.h moves one over an interval [emissions]. The containers of weighted
@@ -175,5 +175,6 @@
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
 #include <EmrysFilter/Distributions/Statistics.h>
 #include <EmrysFilter/Distributions/StudentT.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Distributions/Uniform.h>
 #include <EmrysFilter/Distributions/UniformMixture.h>

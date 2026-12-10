@@ -168,16 +168,17 @@ using StackOrHeapMatrix = std::conditional_t<
 
 /** \returns the root \a axes take of the uncertain input \a input, as the axes return it, a root or,
  * when they can fail, a \c std::expected of one (decisions.md [sigma-point-axes]): from the input's
- * own root as a factor where it holds one (a \c root() member, as the square-root forms' read blocks
- * do), and otherwise of its covariance, of which the axes read the lower triangle alone.
+ * own root as a factor where it gives one (givesInputRoot: a \c root() member, as the square-root forms'
+ * read blocks have, or a form's covarianceRoot(), as the U-D form's \f$ U D^{1/2} \f$), and otherwise of its
+ * covariance, of which the axes read the lower triangle alone.
  */
 template <typename A, typename Input>
 [[nodiscard]] auto
 inputRoot(A const & axes, Input const & input)
 {
-    if constexpr (requires { input.root(); })
+    if constexpr (givesInputRoot<Input>)
     {
-        return rootFromFactor(axes, input.root());
+        return rootFromFactor(axes, inputRootFactor(input));
     }
     else
     {

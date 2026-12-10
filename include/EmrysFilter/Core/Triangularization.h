@@ -5,7 +5,7 @@
  * place and without forming the orthogonal factor. The square-root forms of the %Gaussian
  * (decisions.md [gaussian-forms]) use it wherever the covariance form adds matrices: a sum
  * \f$ A A^T + B B^T \f$ is \f$ L L^T \f$ for the triangular factor \f$ L \f$ of
- * \f$ [\,A \;\; B\,] \f$, so no covariance is formed. Read Multiply.h next.
+ * \f$ [\,A \;\; B\,] \f$, so no covariance is formed. Read UdFactorization.h next.
  */
 
 #include <algorithm>

@@ -6,9 +6,9 @@
  * the filter that owns a component and runs that recursion on it, with updates by any measurement reduced to one
  * component by a policy. The shape every other filter follows, and internal::RecursionFor, which names the recursion a
  * filter over a component runs unless it is given one of the user's own (Recursion.h). Its propagateJoint() records a
- * step for the smoother in GaussianHistory.h [smoothing]. Over a square-root or information form of the %Gaussian the
- * same recursion runs that form's steps (FormSteps.h, [gaussian-forms]), which InfoFilter.h, SqrtKalmanFilter.h, and
- * SqrtInfoFilter.h spell. Read MixtureFilter.h next.
+ * step for the smoother in GaussianHistory.h [smoothing]. Over a square-root, information, or U-D form of the
+ * %Gaussian the same recursion runs that form's steps (FormSteps.h and UdSteps.h, [gaussian-forms]), which
+ * InfoFilter.h, SqrtKalmanFilter.h, SqrtInfoFilter.h, and UdKalmanFilter.h spell. Read MixtureFilter.h next.
  */
 
 #include <concepts>
@@ -29,6 +29,7 @@
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Models/Transform.h>
+#include <EmrysFilter/Models/UdSteps.h>
 #include <EmrysFilter/Core/Print.h>
 
 namespace Emrys
@@ -47,8 +48,8 @@ inline constexpr bool isKalmanState = Component<C> || (GaussianForm<Params<C>> &
 
 /** \ingroup Filters
  * What a KalmanFilter holds and a KalmanRecursion acts on: a Component, such as a Gaussian, or a
- * square-root or information form of the %Gaussian (see GaussianForm, decisions.md [gaussian-forms]), whose
- * steps FormSteps.h supplies.
+ * square-root, information, or U-D form of the %Gaussian (see GaussianForm, decisions.md [gaussian-forms]), whose
+ * steps FormSteps.h and UdSteps.h supply.
  */
 template <typename C>
 concept KalmanState = requires { requires internal::isKalmanState<C>; };
@@ -103,8 +104,8 @@ kalmanUpdateType()
  * definite, with the state unchanged (decisions.md [innovation-cholesky]). An update of one branch
  * under Collapse, Select, or a Gate over them conditions the state where it is, the gate deciding on
  * the NIS before the state is written, so a rejected measurement copies nothing [update-outcomes].
- * Over a square-root or information form of the %Gaussian [gaussian-forms] the steps are the form's
- * own (FormSteps.h): propagate() then returns a \c std::expected that says whether the form could take
+ * Over a square-root, information, or U-D form of the %Gaussian [gaussian-forms] the steps are the form's
+ * own (FormSteps.h, UdSteps.h): propagate() then returns a \c std::expected that says whether the form could take
  * the step, update() takes measurement noise of one component and those policies alone, and there is
  * no propagateJoint(), since the smoother's history holds the covariance form.
  *
@@ -125,10 +126,10 @@ class KalmanRecursion
     );
     static_assert(internal::checkPropagationMethod<Method_>());
 
-    /// whether the state is a square-root or information form, whose steps are FormSteps.h's
+    /// whether the state is a form other than the covariance form, whose steps are FormSteps.h's or UdSteps.h's
     static constexpr bool IsForm = internal::isOtherGaussianForm<Params<Component_>>;
 
-    /// whether the state is the square-root form, the one form a mixture holds, whose steps may be staged
+    /// whether the state is the square-root form, whose steps may be staged; a U-D component takes its steps alone
     static constexpr bool IsSqrtGaussian = std::is_same_v<
         Params<Component_>,
         SqrtGaussianParams<typename Params<Component_>::SpaceType, typename Params<Component_>::Scalar>>;
@@ -215,7 +216,8 @@ public:
 
     /** Whether propagateEach() moves %Gaussians with \a Inputs, in the covariance or the square-root form, by one
      * call of the model's batched function per batch (internal::stagesPropagation, decisions.md [batched-functions]).
-     * The information forms are no mixture's components, so none takes a step of several.
+     * The information forms are no mixture's components, and the U-D form's steps are not staged, so none of the
+     * three takes a step of several.
      */
     template <typename... Inputs>
     static constexpr bool StagesPropagation = [] {
@@ -555,8 +557,8 @@ private:
         {
             static_assert(
                 internal::isOneBranchInPlacePolicy<Policy>,
-                "a square-root or information form has one branch and takes Collapse, Select, or a Gate over them; "
-                "a policy of the user's own is the covariance form's (decisions.md [gaussian-forms])"
+                "a square-root, information, or U-D form has one branch and takes Collapse, Select, or a Gate over "
+                "them; a policy of the user's own is the covariance form's (decisions.md [gaussian-forms])"
             );
             return internal::updateInPlace<Statistics>(
                 state,
@@ -748,10 +750,9 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  * auto const repaired = filter.maintain();
  * \endcode
  *
- * Over a square-root or information form of the %Gaussian (decisions.md [gaussian-forms]) it is the
- * square-root, information, or square-root information filter, which SqrtKalmanFilter,
- * InfoFilter, and SqrtInfoFilter spell space first; see KalmanRecursion for
- * what changes in the steps.
+ * Over a square-root, information, or U-D form of the %Gaussian (decisions.md [gaussian-forms]) it is the
+ * square-root, information, square-root information, or U-D filter, which SqrtKalmanFilter, InfoFilter,
+ * SqrtInfoFilter, and UdKalmanFilter spell space first; see KalmanRecursion for what changes in the steps.
  *
  * The scalar is `float` or `double`. The filter is not run over an Eigen::AutoDiffScalar, which
  * the densities of Distributions/ admit but whose steps do not compile. A space of unbounded run-time

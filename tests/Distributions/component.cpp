@@ -2,9 +2,9 @@
 // it and a Mixture does not; a hybrid's log-density, read through its Hybrid, equals its
 // toMixture()'s; the collapse of hybrids sums the mode probabilities and moment-matches each mode,
 // which a Gaussian mixture built by hand confirms, as does merging two entries of a mixture; and a
-// mixture of hybrids has the density and moments of the Gaussian mixture it flattens to. The square-root form is a
-// component too, whose collapse, density, merge, and marginals are the covariance form's, and the information forms
-// are not.
+// mixture of hybrids has the density and moments of the Gaussian mixture it flattens to. The square-root and U-D
+// forms are components too, whose collapse, density, merge, and marginals are the covariance form's, and the
+// information forms are not.
 // Tolerances are rounding on sums of a few terms.
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/Component.h>
@@ -13,6 +13,7 @@
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Discrete.h>
@@ -48,6 +49,9 @@ using Emrys::RadiansPi;
 using Emrys::SqrtGaussian;
 using Emrys::SqrtGaussianParams;
 using Emrys::toSqrt;
+using Emrys::toUd;
+using Emrys::UdGaussian;
+using Emrys::UdGaussianParams;
 
 namespace
 {
@@ -741,6 +745,172 @@ TEST(Component, ASingularSqrtComponentFailsToFactorize)
 {
     auto mixture = MixtureParams<SqrtGaussian<Plane>>{Plane{}};
     mixture.add(0.0, SqrtGaussianParams<Plane>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.0}, {0.5, 0.0}}});
+    EXPECT_EQ(mixture.begin()->component.factorize().error(), Emrys::GaussianError::NotPositiveDefinite);
+    auto const density = mixture.toDensity();
+    ASSERT_FALSE(density);
+    auto const * failed = std::get_if<Emrys::ComponentError>(&density.error());
+    ASSERT_NE(failed, nullptr);
+    EXPECT_EQ(failed->index, 0);
+}
+
+namespace
+{
+
+using UdTraits = Emrys::ComponentTraits<UdGaussianParams<Plane>>;
+
+Eigen::Matrix2d
+covarianceOf(UdGaussianParams<Plane> const & gaussian)
+{
+    return gaussian.covariance().value();
+}
+
+}  // namespace
+
+// The U-D form is a component, as the square-root form is [component-first], and so is a hybrid of it.
+TEST(Component, TheUdFormIsAComponent)
+{
+    static_assert(Component<UdGaussian<Plane>>);
+    static_assert(Component<Hybrid<UdGaussian<Plane>, Mode>>);
+    static_assert(!Emrys::internal::InfoFormDensity<UdGaussian<Plane>>);
+    static_assert(!Emrys::isGaussian<UdGaussianParams<Plane>>);
+}
+
+// The U-D collapse is the covariance form's: the same mean, and factors of the same covariance, made by
+// the modified weighted Gram-Schmidt algorithm; a component of zero weight is left out, and one alone
+// with weight is the collapse.
+TEST(Component, TheUdCollapseIsTheCovarianceCollapse)
+{
+    auto const components = planeComponents();
+    auto factors = std::vector<UdGaussianParams<Plane>>{};
+    for (auto const & [logWeight, gaussian] : components)
+    {
+        factors.push_back(toUd(gaussian).value());
+    }
+    auto const logWeightAt = [&](Eigen::Index i) {
+        return components[std::size_t(i)].first;
+    };
+    auto const gaussianAt = [&](Eigen::Index i) -> GaussianParams<Plane> const & {
+        return components[std::size_t(i)].second;
+    };
+    auto const factorAt = [&](Eigen::Index i) -> UdGaussianParams<Plane> const & {
+        return factors[std::size_t(i)];
+    };
+    auto const expected = Emrys::ComponentTraits<GaussianParams<Plane>>::collapse(3, gaussianAt, logWeightAt);
+    auto const collapsed = UdTraits::collapse(3, factorAt, logWeightAt);
+    EXPECT_LT((collapsed.mean() - expected.mean()).norm(), 1e-12);
+    Eigen::Matrix2d const covariance = expected.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((covarianceOf(collapsed) - covariance).norm(), 1e-12);
+    EXPECT_EQ(collapsed.unitUpper()(1, 0), 0.0);
+    EXPECT_EQ(collapsed.unitUpper()(0, 0), 1.0);
+
+    auto const firstTwo = [&](Eigen::Index i) {
+        return i == 2 ? -std::numeric_limits<double>::infinity() : logWeightAt(i);
+    };
+    auto const expectedTwo = Emrys::ComponentTraits<GaussianParams<Plane>>::collapse(3, gaussianAt, firstTwo);
+    auto const collapsedTwo = UdTraits::collapse(3, factorAt, firstTwo);
+    EXPECT_LT((collapsedTwo.mean() - expectedTwo.mean()).norm(), 1e-12);
+    Eigen::Matrix2d const covarianceTwo = expectedTwo.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((covarianceOf(collapsedTwo) - covarianceTwo).norm(), 1e-12);
+
+    auto const alone = UdTraits::collapse(3, factorAt, [&](Eigen::Index i) {
+        return i == 1 ? 0.0 : -std::numeric_limits<double>::infinity();
+    });
+    EXPECT_EQ(alone.mean(), factors[1].mean());
+    EXPECT_EQ(alone.unitUpper(), factors[1].unitUpper());
+    EXPECT_EQ(alone.diagonal(), factors[1].diagonal());
+}
+
+// On a periodic coordinate the U-D collapse takes the spread of the means across the seam, as the
+// covariance form's does.
+TEST(Component, TheUdCollapseWrapsAPeriodicCoordinate)
+{
+    double const pi = std::numbers::pi;
+    auto const gaussians = std::vector<GaussianParams<Heading>>{
+        GaussianParams<Heading>{Eigen::Matrix<double, 1, 1>{pi - 0.1}, Eigen::Matrix<double, 1, 1>{0.01}},
+        GaussianParams<Heading>{Eigen::Matrix<double, 1, 1>{-pi + 0.2}, Eigen::Matrix<double, 1, 1>{0.04}},
+    };
+    auto const factors = std::vector<UdGaussianParams<Heading>>{toUd(gaussians[0]).value(), toUd(gaussians[1]).value()};
+    auto const logWeightAt = [](Eigen::Index i) {
+        return std::log(i == 0 ? 0.6 : 0.4);
+    };
+    auto const expected = Emrys::ComponentTraits<GaussianParams<Heading>>::collapse(
+        2,
+        [&](Eigen::Index i) -> GaussianParams<Heading> const & {
+            return gaussians[std::size_t(i)];
+        },
+        logWeightAt
+    );
+    auto const collapsed = Emrys::ComponentTraits<UdGaussianParams<Heading>>::collapse(
+        2,
+        [&](Eigen::Index i) -> UdGaussianParams<Heading> const & {
+            return factors[std::size_t(i)];
+        },
+        logWeightAt
+    );
+    EXPECT_NEAR(collapsed.mean()(0), expected.mean()(0), 1e-12);
+    EXPECT_GT(std::abs(collapsed.mean()(0)), 3.0);
+    EXPECT_NEAR(collapsed.covariance().value()(0, 0), expected.covarianceLower()(0, 0), 1e-12);
+}
+
+// A mixture of U-D forms has the covariance form's density, collapse, merge, and marginals:
+// factorize() caches each component's log-determinant, which the density reads.
+TEST(Component, AMixtureOfUdFormsHasTheCovarianceFormsDensity)
+{
+    auto covariance = MixtureParams<Gaussian<Plane>>{Plane{}};
+    auto factored = MixtureParams<UdGaussian<Plane>>{Plane{}};
+    for (auto const & [logWeight, gaussian] : planeComponents())
+    {
+        covariance.add(logWeight, gaussian);
+        factored.add(logWeight, toUd(gaussian).value());
+    }
+    {
+        auto const expected = covariance.toDensity();
+        auto const density = factored.toDensity();
+        ASSERT_TRUE(expected);
+        ASSERT_TRUE(density);
+        for (auto const & x : {Eigen::Vector2d{0.0, 0.0}, Eigen::Vector2d{1.5, -0.5}, Eigen::Vector2d{-2.0, 3.0}})
+        {
+            EXPECT_NEAR(density->logDensity(x), expected->logDensity(x), 1e-12);
+        }
+        auto const collapsed = density->collapsed();
+        Eigen::Matrix2d const expectedCovariance =
+            expected->collapsed().covarianceLower().selfadjointView<Eigen::Lower>();
+        EXPECT_LT((collapsed.mean() - expected->collapsed().mean()).norm(), 1e-12);
+        EXPECT_LT((covarianceOf(collapsed) - expectedCovariance).norm(), 1e-12);
+    }
+
+    auto const marginal = factored.marginal<Across>();
+    auto const expectedMarginal = covariance.marginal<Across>();
+    ASSERT_EQ(marginal.size(), 3);
+    for (Eigen::Index i = 0; i < 3; ++i)
+    {
+        EXPECT_NEAR(marginal[i].component.mean()(0), expectedMarginal[i].component.mean()(0), 1e-12);
+        EXPECT_NEAR(
+            marginal[i].component.covariance().value()(0, 0),
+            expectedMarginal[i].component.covarianceLower()(0, 0),
+            1e-12
+        );
+    }
+    auto const copied = marginal.copy();
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(copied)>, MixtureParams<UdGaussian<Across>>>);
+    EXPECT_EQ(copied.size(), 3);
+
+    covariance.merge(0, 2);
+    factored.merge(0, 2);
+    ASSERT_EQ(factored.size(), 2);
+    EXPECT_NEAR(factored.begin()->logWeight, covariance.begin()->logWeight, 1e-12);
+    Eigen::Matrix2d const merged = covariance.begin()->component.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((covarianceOf(factored.begin()->component) - merged).norm(), 1e-12);
+}
+
+// factorize() reports a zero in D, which a mixture names by component.
+TEST(Component, ASingularUdComponentFailsToFactorize)
+{
+    auto mixture = MixtureParams<UdGaussian<Plane>>{Plane{}};
+    mixture.add(
+        0.0,
+        UdGaussianParams<Plane>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity(), Eigen::Vector2d{1.0, 0.0}}
+    );
     EXPECT_EQ(mixture.begin()->component.factorize().error(), Emrys::GaussianError::NotPositiveDefinite);
     auto const density = mixture.toDensity();
     ASSERT_FALSE(density);

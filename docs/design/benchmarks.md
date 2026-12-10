@@ -145,9 +145,9 @@ The first measurement, on 2026-11-01, on an Intel Core of family 6, model 183 (R
 | 2 | has a state on a Lie group | kalmanif, or IKFoM if kalmanif does not build | waits for #17 (below) |
 | 3 | writes a particle filter | pf | not started (section 3) |
 | 3 | runs one on threads | beluga | not compared: no thread-scaling curve is measured (section 3) |
-| 6 and 9 | wants a UD filter in `float` on a microcontroller | KFCore | waits for the UD filter, #46 (below) |
+| 6 and 9 | wants a UD filter in `float` on a microcontroller | KFCore | not started: its pair is `UdKalmanFilter` (below) |
 
-KFCore (jnz/KFCore, BSD-3-Clause, C with no dependencies, an Eigen header beside it) has Thornton's and Bierman's $U D U^T$ steps and Takasu's update, written for `float` on a microcontroller without allocation; its last commit is of 2026-11-13. It waits for the UD filter (#46), whose row it is the outside reference for. Before that filter exists it would be a second C library for TinyEKF's user.
+KFCore (jnz/KFCore, BSD-3-Clause, C with no dependencies, an Eigen header beside it) has Thornton's and Bierman's $U D U^T$ steps and Takasu's update, written for `float` on a microcontroller without allocation; its last commit is of 2026-11-13. It is the outside reference for `UdKalmanFilter`, the library's filter with the same two algorithms, so the pair compares implementations of one method; the pair is not written yet (#35).
 
 Considered and not compared, by what rules each out. They run no filter over a model: manif and SymForce, which ships group types, generated Jacobians, and a factor-graph optimizer. They solve a graph: GTSAM. They are not C or C++: FilterPy. They have one linear Kalman filter: kalman-cpp and dlib's `kalman_filter`. Their state or their sensors are fixed, so a user's model does not go in: MRPT's `CParticleFilter`, robot_localization, PX4's ECL, and RossHartley/invariant-ekf. No user would pick them now over the library paired for the same claim: MCKL, SMCTC, Orocos BFL, Bayes++, filtering-library/fl (last commit 2019-12-20), lightweight_filtering (its fork at ethz-asl is archived), and robotology/bayes-filters-lib. FrancoisCarouge/Kalman was compared and is to be removed (below).
 

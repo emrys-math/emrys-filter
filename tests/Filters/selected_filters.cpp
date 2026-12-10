@@ -3,9 +3,10 @@
 // Composite<Position, Heading, First, Second, Third>, has the coordinates of Composite<Position, Heading,
 // Landmarks> with three landmarks, in the same order, so each filter's step through a model that reads or
 // writes path<Landmarks>[k] must equal its step through the model that reads or writes the tagged block:
-// the Kalman filter in each of its four forms, the Gaussian mixture filter, the particle filter, drawn from
-// the same generator, the Rao-Blackwellized particle filter, and the IMM's update of a hybrid over the
-// rest given a landmark. The two differ only in the sizes Eigen fixes at compile time, hence the tolerance.
+// the Kalman filter in its covariance, square-root, and two information forms, the Gaussian mixture filter, the
+// particle filter, drawn from the same generator, the Rao-Blackwellized particle filter, and the IMM's update of a
+// hybrid over the rest given a landmark. The two differ only in the sizes Eigen fixes at compile time, hence the
+// tolerance.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
