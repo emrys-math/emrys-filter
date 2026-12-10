@@ -113,10 +113,11 @@
  * its model, says it takes the points as the columns of a matrix \c X and writes their values into the output
  * \c Y the library provides, <tt>h(inSpace, outSpace, X, Y)</tt>, or for a process model
  * <tt>f(inSpace, outSpace, X, dt, Y)</tt>, with <tt>values(Y)</tt> a column per point (Batched.h,
- * [batched-functions]). Column \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X.
- * The library calls it once per sigma-point set, once per batch of particles or cells of at most
- * the size batched() is given, <tt>batched(4096)</tt>, 65536 unless given, and through on(),
- * blockwise(), and onEach() as through the model itself. A method
+ * [batched-functions]). Column \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X,
+ * and nothing else about the columns is promised: one call may hold the points of several
+ * sigma-point sets, mixture components, particles, cells, or repetitions of onEach(), in any
+ * number up to the size batched() is given, <tt>batched(4096)</tt>, 65536 unless given. The
+ * library calls it through on(), blockwise(), and onEach() as through the model itself. A method
  * that needs its Jacobian takes it from the function, given writesJacobians() beside batched()
  * and writing <tt>jacobian<Name>(Y, j)</tt> for the blocks <tt>wantsJacobian<Name>(Y)</tt> names, once
  * <tt>jacobian<Name>(Y)</tt> for a block affine() names shared(path<Name>),

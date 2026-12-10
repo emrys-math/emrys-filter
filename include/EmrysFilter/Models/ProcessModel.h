@@ -4109,6 +4109,14 @@ public:
         , m_dt{dt}
     {}
 
+    /** \returns the most points the batched function is given in one call (decisions.md [batched-functions]) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires EvaluatesBatches
+    {
+        return m_resolved.batchSize();
+    }
+
     /** \returns the state \a x moved forward, at the uncertain inputs \a inputs (see
      * ResolvedProcess::propagate())
      */

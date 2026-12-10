@@ -746,8 +746,8 @@ public:
     /** Writes \a f's values at \a count points of the joint uncertain input into the columns of
      * \a outputs, which it sizes, in the scalar of \a outputs: point \a j is <tt>pointAt(j)</tt>, an
      * InputVector in that scalar. Where \a f evaluates batches, the points are gathered first and \a f
-     * is called once over them all; otherwise it is called at each point in order (decisions.md
-     * [batched-functions]).
+     * is called over them in calls of at most its batchSize() points, in order, once where they fit;
+     * otherwise it is called at each point in order (decisions.md [batched-functions]).
      */
     template <typename Outputs, typename PointAt>
     void
@@ -763,9 +763,33 @@ public:
             {
                 x.col(j) = pointAt(j);
             }
-            [&]<std::size_t... I>(std::index_sequence<I...>) {
-                m_f.evaluateBatch(outputs, argumentColumns<I>(x)...);
-            }(std::index_sequence_for<Args...>{});
+            Index const size = m_f.batchSize();
+            if (count <= size)
+            {
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    m_f.evaluateBatch(outputs, argumentColumns<I>(x)...);
+                }(std::index_sequence_for<Args...>{});
+                return;
+            }
+            // More points than one call may hold: calls of at most size points, each written into its
+            // columns of the outputs.
+            auto inputs = InputSamples<T, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>{};
+            auto chunk = MatrixOf<
+                T,
+                Outputs::RowsAtCompileTime,
+                Eigen::Dynamic,
+                Outputs::MaxRowsAtCompileTime,
+                Outputs::MaxColsAtCompileTime>{};
+            for (Index start = 0; start < count; start += size)
+            {
+                Index const length = std::min(size, count - start);
+                inputs = x.middleCols(start, length);
+                chunk.resize(outputs.rows(), length);
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    m_f.evaluateBatch(chunk, argumentColumns<I>(inputs)...);
+                }(std::index_sequence_for<Args...>{});
+                outputs.middleCols(start, length) = chunk;
+            }
         }
         else
         {
@@ -778,9 +802,9 @@ public:
 
     /** evaluateEach() of a function that evaluates batches, with its Jacobian in the coordinates of the
      * joint input that the factored transform takes as affine written into \a jacobians, columns
-     * <tt>j l</tt> to <tt>j l + l - 1</tt> for point \a j, with \f$ l \f$ the number of them, in one
-     * call (decisions.md [affine-coordinates], [batched-functions]). The function's object knows those
-     * coordinates, since its resolver gave them.
+     * <tt>j l</tt> to <tt>j l + l - 1</tt> for point \a j, with \f$ l \f$ the number of them, in calls
+     * of at most its batchSize() points, once where they fit (decisions.md [affine-coordinates],
+     * [batched-functions]). The function's object knows those coordinates, since its resolver gave them.
      */
     template <typename Outputs, typename Jacobians, typename PointAt>
     void
@@ -799,9 +823,43 @@ public:
         {
             x.col(j) = pointAt(j);
         }
-        [&]<std::size_t... I>(std::index_sequence<I...>) {
-            m_f.evaluateBatchWithAffineJacobians(outputs, jacobians, argumentColumns<I>(x)...);
-        }(std::index_sequence_for<Args...>{});
+        Index const size = m_f.batchSize();
+        if (count <= size)
+        {
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                m_f.evaluateBatchWithAffineJacobians(outputs, jacobians, argumentColumns<I>(x)...);
+            }(std::index_sequence_for<Args...>{});
+            return;
+        }
+        // More points than one call may hold: calls of at most size points, each written into its
+        // columns of the outputs and of the Jacobians, l of those per point.
+        EMRYS_FILTER_ASSERT(jacobians.cols() % count == 0 && "a Jacobian of as many columns per point");
+        Index const l = jacobians.cols() / count;
+        auto inputs = InputSamples<Scalar, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>{};
+        auto chunk = MatrixOf<
+            Scalar,
+            Outputs::RowsAtCompileTime,
+            Eigen::Dynamic,
+            Outputs::MaxRowsAtCompileTime,
+            Outputs::MaxColsAtCompileTime>{};
+        auto chunkJacobians = MatrixOf<
+            typename Jacobians::Scalar,
+            Jacobians::RowsAtCompileTime,
+            Eigen::Dynamic,
+            Jacobians::MaxRowsAtCompileTime,
+            Jacobians::MaxColsAtCompileTime>{};
+        for (Index start = 0; start < count; start += size)
+        {
+            Index const length = std::min(size, count - start);
+            inputs = x.middleCols(start, length);
+            chunk.resize(outputs.rows(), length);
+            chunkJacobians.resize(jacobians.rows(), length * l);
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                m_f.evaluateBatchWithAffineJacobians(chunk, chunkJacobians, argumentColumns<I>(inputs)...);
+            }(std::index_sequence_for<Args...>{});
+            outputs.middleCols(start, length) = chunk;
+            jacobians.middleCols(start * l, length * l) = chunkJacobians;
+        }
     }
 
     /** \returns what \a f returns at the joint uncertain input \a x, with scalar type \a T: its

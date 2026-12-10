@@ -2336,6 +2336,14 @@ public:
     /// the model's function is batched (decisions.md [batched-functions])
     static constexpr bool EvaluatesBatches = takesBatches<Function>;
 
+    /** \returns the most points the model's batched function is given in one call (decisions.md [batched-functions]) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires EvaluatesBatches
+    {
+        return batchSizeOf(m_model.function());
+    }
+
     /** Writes into \a y the model's function at a batch of points, a column each in the output
      * space, by one call of the batched function: point \a j at column \a j of each uncertain input
      * among \a args, as the positional transform gives them, and at each sure input itself.

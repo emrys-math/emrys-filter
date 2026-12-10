@@ -1029,6 +1029,14 @@ public:
     /// [batched-functions])
     static constexpr bool EvaluatesBatches = ResolvedType::BatchedFunction;
 
+    /** \returns the most points the batched function is given in one call (decisions.md [batched-functions]) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires EvaluatesBatches
+    {
+        return m_resolved.batchSize();
+    }
+
     /** Writes into \a y the predicted measurement at a batch of points by one call of the batched
      * function: point \a j at the whole state assembled from column \a j of \a xs, the rest, and of
      * \a p, the given block, or \a p itself where it has one column, as a block known exactly does,

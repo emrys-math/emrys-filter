@@ -55,7 +55,9 @@ struct Batched
  * <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>, or a
  * log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
  * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
- * contract. A method that needs a Jacobian differentiates the function in the autodiff scalar, or,
+ * contract: the columns of one call may come from several sigma-point sets, mixture components,
+ * particles, or repetitions of onEach(), and their number is any from one to the most allowed. A
+ * method that needs a Jacobian differentiates the function in the autodiff scalar, or,
  * with writesJacobians() beside it, reads the Jacobians the function writes.
  *
  * \code

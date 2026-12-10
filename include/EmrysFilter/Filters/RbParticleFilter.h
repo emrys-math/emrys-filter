@@ -66,6 +66,14 @@ public:
         , m_pinned{pinned}
     {}
 
+    /** \returns the most points the step's batched function is given in one call (decisions.md [batched-functions]) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires EvaluatesBatches
+    {
+        return m_step.batchSize();
+    }
+
     /** \returns the whole state assembled from \a rest and the particle, moved forward at the
      * uncertain inputs \a inputs
      */
