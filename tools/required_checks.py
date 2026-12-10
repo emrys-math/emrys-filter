@@ -52,8 +52,10 @@ class Check:
     triggers: list[Trigger] = dataclasses.field(default_factory=list)
 
 
+# A guide's `-> Name<` follows its parameters' `)` or starts a line, and no body follows it, which
+# tells it from a lambda or function with a trailing return type.
 GUIDES = Trigger('land', 'a deduction guide changed, which MSVC deduces differently',
-                 line=r'\)\s*->\s*[A-Z]\w*\s*<|^\s*->\s*[A-Z]\w*\s*<')
+                 line=r'(\)|^)\s*->\s*[A-Z]\w*\s*<[^{]*$')
 THREADS = Trigger('land', 'execution policies changed, which only MSVC runs on threads here',
                   path=r'^include/EmrysFilter/Core/Execution\.h$|^tests/(parallel|Core/execution)\.cpp$',
                   line=r'std::execution|\bpar(_unseq)?\b')
