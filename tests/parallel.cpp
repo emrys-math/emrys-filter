@@ -7,7 +7,7 @@
 // evidence for [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term)
 // gives Sequential's result bitwise, and a reduction (a total weight, an evidence, moments) matches
 // it to rounding and is the same from run to run. Counts are several chunks (internal::chunkSize)
-// so the reductions split.
+// so the reductions split. A resampler under a policy asserts its weights nonnegative as its sequential form does.
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -382,6 +382,39 @@ TEST(Parallel, ResamplersMatchSequential)
                   double,
                   std::mt19937_64>);
 }
+
+#    if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// Every resampler under a policy asserts each weight nonnegative, as its sequential form does. The residual
+// resampler asserts inside the reduction that sums the weights: a negative weight would give a negative count of
+// copies, the scan of the counts would decrease, and two indices' copies would write the same ancestors on threads
+// (#78). The weights (1, -0.5, 1) are those of the review that found it, and the long ones split the reduction.
+TEST(ParallelDeathTest, AResamplerUnderAPolicyRefusesANegativeWeight)
+{
+    auto const few = std::vector<double>{1.0, -0.5, 1.0};
+    auto many = std::vector<double>(static_cast<std::size_t>(manyParticles), 1.0);
+    many[many.size() - 7] = -0.5;
+    auto const check = [&](auto const & resampler) {
+        for (std::vector<double> const & weights : {few, many})
+        {
+            auto ancestors = std::vector<Index>(weights.size());
+            auto rng = std::mt19937_64{7};
+            EXPECT_DEATH(
+                resampler(std::execution::par, std::span<double const>{weights}, std::span<Index>{ancestors}, rng),
+                "weights must be nonnegative"
+            );
+            EXPECT_DEATH(
+                resampler(std::span<double const>{weights}, std::span<Index>{ancestors}, rng),
+                "weights must be nonnegative"
+            );
+        }
+    };
+    check(Emrys::resamplers::residual());
+    check(Emrys::resamplers::residual(Emrys::resamplers::systematic()));
+    check(Emrys::resamplers::systematic());
+    check(Emrys::resamplers::stratified());
+    check(Emrys::resamplers::multinomial());
+}
+#    endif
 
 // A particle set resampled under a policy, systematically, takes the same ancestors' states as
 // under Sequential, with equal weights.

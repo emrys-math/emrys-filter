@@ -331,9 +331,9 @@ Multinomial's variances are the binomial $M \hat w_i (1 - \hat w_i)$. Systematic
 
 ### A missing precondition check
 
-The other resamplers assert that every weight is nonnegative, inside `invertCumulative`. The residual resampler computes its copy counts first, and on 2026-10-27 a negative weight gave a negative count converted to `std::size_t`, undefined behavior: $(1, -0.5, 1)$ gave ancestors $0, 0, 1$ with no assertion. Now its sequential form asserts each weight nonnegative before counting copies and takes no copies for a negative count, so under Clang and GCC the same weights stop at "weights must be nonnegative". Its form under a parallel policy does neither: it sums the weights by a reduction, counts copies in a for-each, and places them by a scan, and $(1, -0.5, 1)$ under `std::execution::par` gives ancestors $0, 2, 2$ with no assertion, under both compilers. The negative count makes the scanned ends decrease, so index 0's copies and index 2's both write ancestor 1, a data race when the for-each runs on threads.
+The other resamplers assert that every weight is nonnegative, inside `invertCumulative`. The residual resampler computes its copy counts first, and on 2026-10-27 a negative weight gave a negative count converted to `std::size_t`, undefined behavior: $(1, -0.5, 1)$ gave ancestors $0, 0, 1$ with no assertion. Now its sequential form asserts each weight nonnegative before counting copies and takes no copies for a negative count, so under Clang and GCC the same weights stop at "weights must be nonnegative". Its form under a parallel policy sums the weights by a reduction, counts copies in a for-each, and places them by a scan. Until the assertion below it did neither: $(1, -0.5, 1)$ under `std::execution::par` gave ancestors $0, 2, 2$ with no assertion, under both compilers, since the negative count made the scanned ends decrease, so index 0's copies and index 2's both wrote ancestor 1, a data race when the for-each runs on threads.
 
-> **Q16.** Should the residual resampler's policy form assert each weight nonnegative, as its sequential form does, inside the reduction that sums them? A negative weight is a precondition violation either way, but under a policy it is also a race on the ancestors, and nothing in `tests/parallel.cpp` gives a resampler a bad weight.
+> **Q16.** *Decided (#78): it asserts.* ~~Should the residual resampler's policy form assert each weight nonnegative, as its sequential form does, inside the reduction that sums them?~~ The policy form asserts each weight inside the reduction and takes no copies for a negative count, as the sequential form does, and `tests/parallel.cpp` gives every resampler a negative weight under `std::execution::par`.
 
 ## 8. Roughening
 
@@ -394,7 +394,7 @@ Nothing tests a particle filter with a non-`double` scalar, a propagation with a
 | an empty initial set | run, debug | assertion: the initial particle set must have a particle |
 | weights all $-\infty$ through `state()` | run | `update()` returns its `WeightError` (Q12) |
 | a 40-sigma outlier with Gaussian noise | never | accepted; ESS 1 (Q4) |
-| a negative weight to `resamplers::Residual` | run, debug | `Sequential`: assertion "weights must be nonnegative"; under a policy, none, and a race on the ancestors (Q16) |
+| a negative weight to `resamplers::Residual` | run, debug | assertion "weights must be nonnegative", under `Sequential` and under a policy (Q16) |
 
 ## 11. Execution policies
 
@@ -499,4 +499,4 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 13. A particle filter's NIS: the predicted measurement's moments in `ParticleFilterUpdate`, a free function, or a test on the evidence (§4).
 14. A test of whether a particle set's moments describe it: Mardia's skewness and kurtosis (§5).
 15. ~~A propagation with a known input fails to compile since 2026-10-31; fix, and test known inputs (§3).~~ *Decided: a known input is `sure<Tag>(value)` [propagation-inputs].*
-16. The residual resampler's policy form doesn't assert nonnegative weights, and races on the ancestors given a negative one (§7).
+16. ~~The residual resampler's policy form doesn't assert nonnegative weights, and races on the ancestors given a negative one (§7).~~ *Decided (#78): it asserts, and a test covers it.*
