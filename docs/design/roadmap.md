@@ -1,6 +1,6 @@
 # Roadmap
 
-Plans larger than one issue: an aspiration whose issues are not known yet, and the standing work that runs across the library until the launch. Concrete work is a GitHub issue. What the library does and why is in [decisions.md](decisions.md), how code is written in [style.md](style.md), open design questions in the reviews in `docs/guide/`, and the plan for the benchmarks in [benchmarks.md](benchmarks.md).
+Plans larger than one issue: an aspiration whose issues are not known yet, and the standing work that runs across the library until the launch. Concrete work is a GitHub issue. What the library does and why is in [decisions.md](decisions.md), how code is written in [style.md](style.md), open design questions in the reviews in `docs/guide/`, and the plan for the benchmarks in [benchmarks.md](benchmarks.md). The organization's other projects, the boundary between them and this library, and what no project will carry are in the organization's [projects.md](https://github.com/emrys-math/.github/blob/main/projects.md).
 
 How it is kept:
 
@@ -199,33 +199,6 @@ Performance with no change to results:
 - [ ] particle-filter.md Q7, Q9, and Q10.
 - [ ] rao-blackwellized-filters.md Q1, Q3, Q4, Q8, Q11, Q13, Q14, Q16, and Q19.
 - [ ] smoothing.md Q8 (`ValueSequence::values` holds flat indices), whose favored answer is typed queries on a flat index, `has<Turn>(space, v)` (what `internal::ValueLocation::matches` does) and `indexIn<Cell>(space, v)`, the reverse of `valueOf` and `at<>()`, not a value type; Q1 under its unfavored option.
-
-## Interests that shape later steps
-
-- **The project boundary.** This library does sequential inference on one state over time, with propagate and update, continuous, discrete, or hybrid. Work whose difficulty is which measurement belongs to which object, or which variable connects to which, is another project that uses this one per node: data association and track management in the tracker, Bayes nets and factor graphs in the graph library. Single-target probabilistic data association stays here, as clutter is mixture noise [additive-noise]. Distributed fusion splits by [distributed-fusion].
-- **The organization's projects.** Each is named `Emrys` and a noun for what it provides, never a verb: EmrysFilter, EmrysTracker, EmrysAnalysis (a mass noun, for a pipeline). A name mostly appears where a noun goes, and EmrysTrack would take the name of the tracker's central type. The repository is the kebab-case form, the include directory the name. In dependency order:
-  - **EmrysTracker:** data association and track management: JPDA, MHT, and the random finite set filters (PHD, CPHD, multi-Bernoulli, PMBM); the variable-structure IMM, whose mode set depends on context such as a road network; the node bookkeeping of distributed fusion [distributed-fusion]; and the tracking sensor and motion models: polar, spherical, and range-Doppler radar, bearings-only, and time difference of arrival measurements, and the coordinated turn and Singer motion models.
-  - **EmrysAnalysis** [analysis-project]: noise tuning over recorded runs, by expectation-maximization (Shumway and Stoffer 1982), innovation correlation (Mehra 1970), and covariance matching; a finite-difference check of Jacobians; and fault detection. The online adaptive updates are this library's (#44).
-  - **EmrysController:** LQR and LQG, iLQR and DDP, belief-space control and sensor scheduling, up to what a Riccati sweep computes; model predictive control would take a user's solver. Also H-infinity filtering, the dual of H-infinity control on the same Riccati machinery. Its matrix bounds the error rather than being its covariance, so it fits none of this library's distributions or consistency checks.
-  - **EmrysOptimizer:** Gauss-Newton, Levenberg-Marquardt, and dogleg on the spaces, the engine under the graph library, nonlinear MPC, and the analysis project's fitting. Also moving horizon estimation and estimation under nonlinear state constraints, each an optimization at every step.
-  - **EmrysGraph:** factor graphs and Bayes nets on Eigen's sparse module and this library's factor operations, with incremental smoothing (iSAM) and the SLAM back ends built on it.
-  - **EmrysSampler:** MCMC, SMC samplers, Hamiltonian Monte Carlo on the spaces, quasi-random sequences, and particle MCMC (PMMH and particle Gibbs) on this library's particle filter likelihood.
-  - **EmrysNavigation:** dead reckoning and aiding for a vehicle or robot, as domain models on this library's groups [lie-groups]. Propagation: inertial mechanization, IMU preintegration, wheel odometry (differential drive, Ackermann, skid steer, with scale factor and slip states), and legged contact on the invariant EKF (Hartley et al. 2020), from the user's leg kinematics. Aiding: GNSS, magnetometers, and the camera models of visual-inertial odometry. Also gravity, geodetic frames, and time scales, and Sage-Husa adaptive noise in an INS/GNSS example. Manipulator proprioception (joint torque, friction, momentum observers) is not navigation, and is out of scope below.
-  - **EmrysOrbit:** orbit determination: two-body motion with zonal gravity, drag, and solar radiation pressure; the inertial and Earth-fixed frames; and range, range-rate, angle, and GNSS-on-orbit measurements. It takes time scales and Earth frames from EmrysNavigation, and consider states [consider-states] come from its literature.
-  - **EmrysBattery:** state of charge and state of health from equivalent-circuit models (Thevenin and two-RC), open-circuit-voltage curves, and hysteresis, with the circuit's parameters estimated jointly. Its users are embedded, which is where this library's fixed sizes, `float`, and no allocation [allocation] matter most.
-
-  A project fits when it is a state-space or probabilistic problem, reuses the spaces and models, has a literature to cite, and runs on Eigen alone. `Core`, `Spaces`, and `Models` split into a base project only when a third consumer appears. Not projects: smoothers, hidden Markov models, single-target data association, and the per-library metrics. Set aside: Gaussian processes (the name collides with process models), fault detection (a directory of the analysis project), classical signal processing (whose "filter" would make EmrysFilter ambiguous), and motion planning.
-
-## Out of scope
-
-Estimators with users that neither this library nor any planned project will carry:
-
-- **Set-membership estimators** (ellipsoidal, interval, zonotope). They aren't probabilistic, and they need an arithmetic of their own (interval arithmetic, zonotope order reduction).
-- **The Kalman-Bucy filter**, for measurements taken continuously. Software receives sampled measurements, which the continuous-discrete filters (#49) serve.
-- **4D-Var.** It needs adjoint models, at the scale of operational weather and ocean assimilation. The ensemble Kalman filter (#45) is the part of that field's methods that fits here.
-- **Learned filters** (KalmanNet, deep Kalman filters). There's no Eigen-only implementation, and no settled published algorithm [published-algorithms-only].
-- **Manipulator proprioception**: joint torque estimation, friction models, and momentum observers for collision detection. They need a rigid-body dynamics library, and a momentum observer is deterministic, not Bayesian.
-- Gaussian processes and classical signal processing, such as the Wiener filter, are set aside above.
 
 ## Upstream to Eigen
 
