@@ -28,7 +28,7 @@ namespace Emrys
  * \ref Ke2024 "Ke et al. (2024)", §II. The update stacks the
  * whitened rows of the measurement's statistical linearization [covariance-update-forms] under the data array and
  * triangularizes, which never forms a precision or a covariance; the residual it leaves is the
- * innovation's NIS. Whitening needs $ S_0 $ positive definite, and the update returns
+ * innovation's NIS. Whitening needs \f$ S_0 \f$ positive definite, and the update returns
  * GaussianError::NotPositiveDefinite where it is not [innovation-cholesky]. Under Linearized the propagation runs the
  * time update through the inverse of the step's Jacobian, so it starts from a state with no information at all
  * (\f$ R = 0 \f$), where InfoFilter cannot propagate, and fails instead on a singular

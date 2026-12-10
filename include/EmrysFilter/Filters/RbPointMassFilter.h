@@ -922,8 +922,9 @@ private:
 
     /** Moves each live cell's %Gaussian as propagate() moves it, over the time step and with the
      * inputs in \a arguments, in stages (internal::propagateEachInPlace()): the model's batched
-     * function is called once per batch of the cells' means, its values and Jacobians held in the
-     * filter's scratch, and each cell then takes its step, the cells a for-each under \a policy.
+     * function is called once per batch of the cells' means, or under a sigma-point method of their
+     * points, what it gives held in the filter's scratch, and each cell then takes its step, the cells
+     * a for-each under \a policy.
      */
     template <typename P, typename... Arguments>
     void
@@ -932,8 +933,8 @@ private:
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
         Eigen::Index const count = conditionals.size();
-        auto const meanAt = [&](Eigen::Index i) -> auto const & {
-            return conditionals.conditional(i).mean();
+        auto const stateAt = [&](Eigen::Index i) -> auto const & {
+            return conditionals.conditional(i);
         };
         auto const forEachCell = [&]<typename Q, typename F>(Q && cellPolicy, F const & f) {
             internal::forEachIndex(std::forward<Q>(cellPolicy), count, [&](Eigen::Index i) {
@@ -948,7 +949,7 @@ private:
                 space,
                 m_steps.model(),
                 count,
-                meanAt,
+                stateAt,
                 forEachCell,
                 m_batch,
                 arguments...
@@ -965,7 +966,7 @@ private:
                     m_steps.model(),
                     dt,
                     count,
-                    meanAt,
+                    stateAt,
                     forEachCell,
                     m_batch,
                     inputs...

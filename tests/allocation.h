@@ -125,7 +125,7 @@ makeFix(Eigen::Vector2d const & z, Method const & method = {}, Args const &... a
 }
 
 // A noisy fix of the block named by P under noise of two components, an inlier and a wide outlier,
-// so that an update has a run-time number of branches. The fix reads its observation from  z
+// so that an update has a run-time number of branches. The fix reads its observation from \a z
 // at each update, so one fix built outside a step serves every step: building the mixture
 // allocates, which would hide what the filter allocates.
 template <typename P = Position, typename Method = methods::Linearized>

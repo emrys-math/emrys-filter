@@ -114,8 +114,13 @@ public:
         return splitReturned<0>(std::move(value), jacobian);
     }
 
-    /// whether values() gives the step for the value alone, which a transform evaluates
-    static constexpr bool EvaluatesValues = true;
+    /// whether values() gives the step for the value alone, which a transform evaluates: where the step
+    /// holds a resolved model and a time step, whose call gives a Jacobian too; otherwise the call is the
+    /// step's own
+    static constexpr bool EvaluatesValues = requires(Step const & step) {
+        step.resolved();
+        step.timeStep();
+    };
 
     /** The step whose call gives the whole state's next value alone. */
     struct Values
@@ -163,10 +168,7 @@ public:
 private:
 
     /// whether the step holds a resolved model and a time step, whose propagate() gives the Jacobian
-    static constexpr bool StepsResolved = requires(Step const & step) {
-        step.resolved();
-        step.timeStep();
-    };
+    static constexpr bool StepsResolved = EvaluatesValues;
 
     /** \returns \a value with the Jacobian \a blocks of the whole state's step, one over the whole
      * state's differences and then, given \a InputCount uncertain inputs, one per input, as
@@ -1401,7 +1403,21 @@ private:
                     std::forward<P>(policy),
                     rng,
                     resolved.template noise<Scalar_>(step),
-                    internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{resolved, step},
+                    [&] {
+                        // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
+                        // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
+                        using R = std::remove_cvref_t<decltype(resolved)>;
+                        if constexpr (R::BatchedFunction)
+                        {
+                            return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(step)>>{resolved, step};
+                        }
+                        else
+                        {
+                            return [&](auto const & x, auto const &... in) {
+                                return resolved.propagateValue(x, step, in...);
+                            };
+                        }
+                    }(),
                     internal::inputOf(uncertain)...
                 );
             },
@@ -1425,9 +1441,24 @@ private:
                     std::forward<P>(policy),
                     rng,
                     model.noise(),
-                    internal::ProcessStepValues<
-                        std::remove_cvref_t<decltype(resolved)>,
-                        std::remove_cvref_t<decltype(model.timeStep())>>{resolved, model.timeStep()},
+                    [&] {
+                        // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
+                        // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
+                        using R = std::remove_cvref_t<decltype(resolved)>;
+                        if constexpr (R::BatchedFunction)
+                        {
+                            return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(model.timeStep())>>{
+                                resolved,
+                                model.timeStep()
+                            };
+                        }
+                        else
+                        {
+                            return [&](auto const & x, auto const &... in) {
+                                return resolved.propagateValue(x, model.timeStep(), in...);
+                            };
+                        }
+                    }(),
                     internal::inputOf(uncertain)...
                 );
             },
@@ -1752,33 +1783,50 @@ private:
     /** Whether moveParticles() steps the particles' whole states, each with a covariance of its own, by
      * \a Propagate with \a Inputs in one call of the model's batched function per batch of particles,
      * as a staged propagation does (internal::stagesPropagation, decisions.md [batched-functions]):
-     * Linearized, no uncertain input, no cached transition, and a batched function that writes its
-     * Jacobians.
+     * no cached transition that wholePropagation() takes, and a batched function, which under
+     * Linearized writes its Jacobians, with no uncertain input, or under a sigma-point method whose
+     * transform runs in stages (internal::stagesPoints) is called once per batch of every particle's
+     * points.
      */
     template <typename Propagate, typename... Inputs>
-    static constexpr bool StagesPropagation = [] {
-        if constexpr (Shared || sizeof...(Inputs) > 0
-                      || !std::is_same_v<Method_, methods::Linearized> || internal::cachesTransition<Model_>)
+    [[nodiscard]] static constexpr bool
+    stagesPropagation()
+    {
+        if constexpr (Shared || (internal::cachesTransition<Model_> && sizeof...(Inputs) == 0))
         {
             return false;
         }
-        else if constexpr (requires { requires Propagate::EvaluatesBatches; })
+        else if constexpr (internal::isProcessStepValues<Propagate>)
         {
             using R = std::remove_cvref_t<decltype(std::declval<Propagate const &>().resolved())>;
-            return R::BatchedWithJacobians;
+            if constexpr (std::is_same_v<Method_, methods::Linearized>)
+            {
+                return sizeof...(Inputs) == 0 && R::BatchedWithJacobians;
+            }
+            else
+            {
+                return internal::stagesPoints<Method_> && R::BatchedFunction;
+            }
         }
         else
         {
             return false;
         }
-    }();
+    }
+
+    /// stagesPropagation(), a function template since MSVC 19.52 instantiates the discarded branches of a
+    /// lambda here for a step that is not a ProcessStepValues
+    template <typename Propagate, typename... Inputs>
+    static constexpr bool StagesPropagation = stagesPropagation<Propagate, Inputs...>();
 
     /** Draws each particle's new value from the propagation given it, by \a propagate (the whole
      * state's step) with \a inputs and the process noise \a noise, and conditions the rest on the
      * draw, the particles a for-each under \a policy: the body of every form of propagate(). With a
      * shared covariance and a step that evaluates batches, every particle's mean is moved by its
      * resolved model in batches of the function's batchSize() under Sequential, its input and output
-     * in the filter's scratch (internal::forEachBatch(), decisions.md [batched-functions]).
+     * in the filter's scratch (internal::forEachBatch(), decisions.md [batched-functions]); with a
+     * covariance per particle, where StagesPropagation says so, every particle's mean or sigma points
+     * are stepped in batches likewise first, and each particle's transform finishes from its own.
      */
     template <typename P, typename G, typename Derived, typename Propagate, typename... Inputs>
     void
@@ -1813,7 +1861,7 @@ private:
             auto const conditioning =
                 internal::pinnedConditioning(split, propagateGiven(m_state.mostProbable()).covarianceLower());
             auto means = conditionals.means();
-            if constexpr (Propagate::EvaluatesBatches)
+            if constexpr (internal::isProcessStepValues<Propagate>)
             {
                 auto const & resolved = propagate.resolved();
                 using R = std::remove_cvref_t<decltype(resolved)>;
@@ -1870,7 +1918,51 @@ private:
                 conditionals.conditional(i) =
                     ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.cov)};
             };
-            if constexpr (StagesPropagation<Propagate, Inputs...>)
+            if constexpr (StagesPropagation<Propagate, Inputs...> && !std::is_same_v<Method_, methods::Linearized>)
+            {
+                // Every particle's points are stepped by one call per batch first, and each particle's
+                // transform then takes its moments from its own outputs (decisions.md [batched-functions]).
+                using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
+                using Split = std::remove_cvref_t<decltype(split)>;
+                using Step = internal::PinnedStep<Propagate, Split, PinnedVector>;
+                using Problem = internal::Transform<Step const, Space_, GaussianParams<RestSpace, Scalar_>, Inputs...>;
+                auto const & method = m_steps.method();
+                // A point's whole state, assembled from the rest at the point and the particle's value.
+                auto const wholeAt = [&](Eigen::Index i, auto const & point) {
+                    PinnedVector const pinned = m_state.particle(i);
+                    return split.assemble(point, pinned);
+                };
+                auto const staged = internal::evaluatePointsForEach<Scalar_>(
+                    policy,
+                    method,
+                    count,
+                    [&](Eigen::Index i, auto const & use) {
+                        PinnedVector const pinned = m_state.particle(i);
+                        auto const f = Step{propagate, split, pinned};
+                        use(Problem{internal::SizedOutput{}, f, space, conditionals.conditional(i), inputs...});
+                    },
+                    m_batch,
+                    internal::ProcessColumns<
+                        std::remove_cvref_t<decltype(propagate.resolved())>,
+                        std::remove_cvref_t<decltype(propagate.timeStep())>,
+                        decltype(wholeAt)>{propagate.resolved(), propagate.timeStep(), wholeAt}
+                );
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    PinnedVector const pinned = m_state.particle(i);
+                    auto const f = Step{propagate, split, pinned};
+                    auto propagated = internal::transformGivenPoints(
+                        method,
+                        staged.given(i),
+                        f,
+                        space,
+                        conditionals.conditional(i),
+                        inputs...
+                    );
+                    propagated.setCovariance(propagated.covarianceLower() + noise);
+                    conditionOn(i, propagated);
+                });
+            }
+            else if constexpr (StagesPropagation<Propagate, Inputs...>)
             {
                 // Every particle's whole state is stepped by one call per batch first, and each
                 // particle's transform then linearizes from its own (decisions.md [batched-functions]).
@@ -2045,10 +2137,25 @@ private:
                     return propagateBy(
                         method,
                         resolved.template noise<Scalar_>(interval),
-                        internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{
-                            resolved,
-                            interval
-                        },
+                        [&] {
+                            // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the
+                            // call alone, as before staging, so that its path is unchanged (decisions.md
+                            // [batched-functions]).
+                            using R = std::remove_cvref_t<decltype(resolved)>;
+                            if constexpr (R::BatchedFunction)
+                            {
+                                return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(interval)>>{
+                                    resolved,
+                                    interval
+                                };
+                            }
+                            else
+                            {
+                                return [&](auto const & x, auto const &... in) {
+                                    return resolved.propagateValue(x, interval, in...);
+                                };
+                            }
+                        }(),
                         internal::inputOf(uncertain)...
                     );
                 },
@@ -2070,9 +2177,25 @@ private:
                     return propagateBy(
                         method,
                         model.noise(),
-                        internal::ProcessStepValues<
-                            std::remove_cvref_t<decltype(resolved)>,
-                            std::remove_cvref_t<decltype(model.timeStep())>>{resolved, model.timeStep()},
+                        [&] {
+                            // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the
+                            // call alone, as before staging, so that its path is unchanged (decisions.md
+                            // [batched-functions]).
+                            using R = std::remove_cvref_t<decltype(resolved)>;
+                            if constexpr (R::BatchedFunction)
+                            {
+                                return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(model.timeStep())>>{
+                                    resolved,
+                                    model.timeStep()
+                                };
+                            }
+                            else
+                            {
+                                return [&](auto const & x, auto const &... in) {
+                                    return resolved.propagateValue(x, model.timeStep(), in...);
+                                };
+                            }
+                        }(),
                         internal::inputOf(uncertain)...
                     );
                 },

@@ -171,7 +171,7 @@ secondMean()
     return Vector4<Scalar>{Scalar(1), Scalar(-1), Scalar(0.5), Scalar(1)};
 }
 
-// Whether a's mean and covariance are within  bound of b's, relative to their size (relative_difference.h).
+// Whether a's mean and covariance are within \a bound of b's, relative to their size (relative_difference.h).
 template <typename Scalar, typename Other>
 void
 expectSameMoments(GaussianParams<State, Scalar> const & a, GaussianParams<State, Other> const & b, double bound)
@@ -551,7 +551,7 @@ makePaceRoots()
     };
 }
 
-// Whether two IMM or AMM states agree in their mode probabilities and each mode's moments, within  bound relative
+// Whether two IMM or AMM states agree in their mode probabilities and each mode's moments, within \a bound relative
 // to their size.
 template <typename A, typename B>
 void

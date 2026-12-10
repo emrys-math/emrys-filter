@@ -67,13 +67,13 @@ using Matrix4 = Eigen::Matrix<double, 4, 4>;
 
 // The calls of the batched functions below and the columns they were given.
 int calls = 0;
-int columns = 0;
+int calledColumns = 0;
 
 void
 resetCalls()
 {
     calls = 0;
-    columns = 0;
+    calledColumns = 0;
 }
 
 GaussianParams<Linear<1>>
@@ -91,7 +91,7 @@ rangeRateModel(Emrys::Batched batched)
         [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             auto const p = Emrys::block<Position>(inSpace, x);
             auto const v = Emrys::block<Velocity>(inSpace, x);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
@@ -106,15 +106,17 @@ rangeRateModel(Emrys::Batched batched)
     );
 }
 
-// A velocity turning at a rate proportional to the speed, batched.
+// A velocity turning at a rate proportional to the speed, batched, with any further named arguments, such as
+// affine(path<Position>): the step is linear in the position.
+template <typename... NamedArguments>
 auto
-turnModel(Emrys::Batched batched)
+turnModel(Emrys::Batched batched, NamedArguments... namedArguments)
 {
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             auto const v = Emrys::block<Velocity>(inSpace, x);
             auto values = Emrys::values(y);
             Emrys::block<Position>(outSpace, values) = Emrys::block<Position>(inSpace, x) + T(dt) * v;
@@ -130,7 +132,33 @@ turnModel(Emrys::Batched batched)
         batched,
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
-        Emrys::continuousNoise(Emrys::on<Velocity>(0.05))
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
+        namedArguments...
+    );
+}
+
+// A sight of the position along a fixed line plus a term in the speed, batched, with the position, in which it is
+// linear, in affine().
+auto
+affineSightModel(Emrys::Batched batched)
+{
+    return Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++calls;
+            calledColumns += int(x.cols());
+            auto const p = Emrys::block<Position>(inSpace, x);
+            auto const v = Emrys::block<Velocity>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                Emrys::values(y)(0, j) = p(0, j) - T(0.5) * p(1, j) + T(0.1) * T(v.col(j).squaredNorm());
+            }
+        },
+        batched,
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Range>),
+        Emrys::additiveNoise(rangeNoise()),
+        Emrys::affine(Emrys::path<Position>)
     );
 }
 
@@ -141,7 +169,7 @@ quadraticDragModel(Emrys::Batched batched)
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             constexpr double k = 0.2;
             auto const v = Emrys::block<Velocity>(inSpace, x);
             auto values = Emrys::values(y);
@@ -182,7 +210,7 @@ rangeModel(Emrys::Batched batched)
     return Emrys::measurementModel(
         [](auto const & inSpace, auto const &, auto const & x, auto & y) {
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             auto const p = Emrys::block<Position>(inSpace, x);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
             {
@@ -210,7 +238,7 @@ velocityTurnModel(Emrys::Batched batched)
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             auto const v = Emrys::block<Velocity>(inSpace, x);
             auto values = Emrys::values(y);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
@@ -237,7 +265,7 @@ velocityDragModel(Emrys::Batched batched)
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             constexpr double k = 0.2;
             auto const v = Emrys::block<Velocity>(inSpace, x);
             for (Eigen::Index j = 0; j < x.cols(); ++j)
@@ -271,7 +299,7 @@ velocityModel(Emrys::Batched batched, Extra... extra)
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             Emrys::block<Position>(outSpace, Emrys::values(y)) =
                 Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
             Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
@@ -319,7 +347,7 @@ dragModel()
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
             using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
             ++calls;
-            columns += int(x.cols());
+            calledColumns += int(x.cols());
             T const drag = Emrys::block<Drag>(inSpace, x)(0, 0);
             Emrys::block<Position>(outSpace, Emrys::values(y)) =
                 Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
@@ -367,6 +395,135 @@ pointDragModel()
     );
 }
 
+// A wind, an uncertain input that the velocity drifts by.
+struct Wind : Linear<2>
+{};
+
+// A range's scale error, an uncertain input that multiplies it.
+struct Scale : Linear<1>
+{};
+
+GaussianParams<Wind>
+windInput()
+{
+    return {Wind{}, Eigen::Vector2d{0.2, -0.1}, Eigen::Matrix2d{{0.3, 0.05}, {0.05, 0.2}}};
+}
+
+GaussianParams<Scale>
+scaleInput()
+{
+    return {Scale{}, Eigen::Matrix<double, 1, 1>{0.01}, Eigen::Matrix<double, 1, 1>{0.04}};
+}
+
+// turnModel() with the wind added to the velocity, batched.
+auto
+windTurnModel(Emrys::Batched batched)
+{
+    return Emrys::processModel(
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++calls;
+            calledColumns += int(x.cols());
+            auto const v = Emrys::block<Velocity>(inSpace, x);
+            auto const w = Emrys::block<Wind>(inSpace, x);
+            auto values = Emrys::values(y);
+            Emrys::block<Position>(outSpace, values) = Emrys::block<Position>(inSpace, x) + T(dt) * v;
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const angle = T(0.1 * dt) * Eigen::numext::sqrt(T(v.col(j).squaredNorm()));
+                T const c = Eigen::numext::cos(angle);
+                T const s = Eigen::numext::sin(angle);
+                Emrys::block<Velocity>(outSpace, values)(0, j) = c * v(0, j) - s * v(1, j) + T(dt) * w(0, j);
+                Emrys::block<Velocity>(outSpace, values)(1, j) = s * v(0, j) + c * v(1, j) + T(dt) * w(1, j);
+            }
+        },
+        batched,
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Wind>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.05))
+    );
+}
+
+// The range from the origin times one plus a scale error, batched.
+auto
+scaledRangeModel(Emrys::Batched batched)
+{
+    return Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++calls;
+            calledColumns += int(x.cols());
+            auto const p = Emrys::block<Position>(inSpace, x);
+            auto const scale = Emrys::block<Scale>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                Emrys::values(y)(0, j) = (T(1) + scale(0, j)) * Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
+            }
+        },
+        batched,
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Scale>),
+        Emrys::writes(Emrys::path<Range>),
+        Emrys::additiveNoise(rangeNoise())
+    );
+}
+
+// A state of four coordinates, a position and a velocity, whose size is given at run time.
+using Resizable = Linear<Eigen::Dynamic>;
+
+// turnModel() over a Resizable state, batched, with the additive noise of one step of timeStep, so that it is
+// given to a filter by FixedStepModel{model, Resizable{4}, timeStep}.
+auto
+resizableTurnModel(Emrys::Batched batched)
+{
+    return Emrys::processModel(
+        [](auto const &, auto const &, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++calls;
+            calledColumns += int(x.cols());
+            auto values = Emrys::values(y);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const angle = T(0.1 * dt) * Eigen::numext::sqrt(x(2, j) * x(2, j) + x(3, j) * x(3, j));
+                T const c = Eigen::numext::cos(angle);
+                T const s = Eigen::numext::sin(angle);
+                values(0, j) = x(0, j) + T(dt) * x(2, j);
+                values(1, j) = x(1, j) + T(dt) * x(3, j);
+                values(2, j) = c * x(2, j) - s * x(3, j);
+                values(3, j) = s * x(2, j) + c * x(3, j);
+            }
+        },
+        batched,
+        Emrys::additiveNoise(
+            GaussianParams<Resizable>{Resizable{4}, Eigen::VectorXd::Zero(4), 0.01 * Eigen::MatrixXd::Identity(4, 4)}
+        )
+    );
+}
+
+// The range and the range rate from the origin of a Resizable state, batched, into a Resizable measurement space that
+// the model's function sizes.
+auto
+resizableRangeModel(Emrys::Batched batched)
+{
+    return Emrys::measurementModel(
+        [](auto const &, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            ++calls;
+            calledColumns += int(x.cols());
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                T const range = Eigen::numext::sqrt(x(0, j) * x(0, j) + x(1, j) * x(1, j));
+                Emrys::values(y)(0, j) = range;
+                Emrys::values(y)(1, j) = (x(0, j) * x(2, j) + x(1, j) * x(3, j)) / range;
+            }
+        },
+        batched,
+        Emrys::outputSpace(Resizable{2}),
+        Emrys::additiveNoise(
+            GaussianParams<Resizable>{Resizable{2}, Eigen::VectorXd::Zero(2), 0.25 * Eigen::MatrixXd::Identity(2, 2)}
+        )
+    );
+}
+
 // A Gaussian over the four escorts, sixteen coordinates, with neighbouring coordinates correlated.
 GaussianParams<Escorts>
 escortsPrior()
@@ -404,6 +561,22 @@ makeMixture()
     return mixture;
 }
 
+// makeMixture() over a Resizable state.
+Emrys::GaussianMixtureParams<Resizable>
+makeResizableMixture()
+{
+    auto mixture = Emrys::GaussianMixtureParams<Resizable>{Resizable{4}};
+    for (auto const & entry : makeMixture())
+    {
+        mixture.add(
+            entry.logWeight,
+            Eigen::VectorXd{entry.component.mean()},
+            Eigen::MatrixXd{entry.component.covarianceLower()}
+        );
+    }
+    return mixture;
+}
+
 constexpr Eigen::Index particleCount = 40;
 constexpr double timeStep = 0.5;
 
@@ -433,7 +606,7 @@ TEST(BatchedAcross, RbParticleFilterWithASharedCovarianceCallsOncePerBatchOfPart
     resetCalls();
     whole.propagate(timeStep, first);
     EXPECT_EQ(calls, 2);
-    EXPECT_EQ(columns, 5 + particleCount);
+    EXPECT_EQ(calledColumns, 5 + particleCount);
     resetCalls();
     single.propagate(timeStep, second);
     EXPECT_EQ(calls, 5 + particleCount);
@@ -442,7 +615,7 @@ TEST(BatchedAcross, RbParticleFilterWithASharedCovarianceCallsOncePerBatchOfPart
     auto const update = whole.update(observe(methods::unscented(), rangeRateModel(Emrys::batched()), z));
     ASSERT_TRUE(update);
     EXPECT_EQ(calls, 2);
-    EXPECT_EQ(columns, 5 + particleCount);
+    EXPECT_EQ(calledColumns, 5 + particleCount);
     resetCalls();
     auto const singleUpdate = single.update(observe(methods::unscented(), rangeRateModel(Emrys::batched(1)), z));
     ASSERT_TRUE(singleUpdate);
@@ -483,7 +656,7 @@ TEST(BatchedAcross, RbPointMassFilterWithASharedCovarianceCallsOncePerBatchOfCel
     resetCalls();
     whole.propagate(timeStep);
     EXPECT_EQ(calls, 2);
-    EXPECT_EQ(columns, 5 + 25);
+    EXPECT_EQ(calledColumns, 5 + 25);
     resetCalls();
     single.propagate(timeStep);
     EXPECT_EQ(calls, 5 + 25);
@@ -491,7 +664,7 @@ TEST(BatchedAcross, RbPointMassFilterWithASharedCovarianceCallsOncePerBatchOfCel
     resetCalls();
     ASSERT_TRUE(whole.update(observe(methods::unscented(), rangeRateModel(Emrys::batched()), z)));
     EXPECT_EQ(calls, 2);
-    EXPECT_EQ(columns, 5 + 25);
+    EXPECT_EQ(calledColumns, 5 + 25);
     ASSERT_TRUE(single.update(observe(methods::unscented(), rangeRateModel(Emrys::batched(1)), z)));
 
     EXPECT_TRUE((whole.state().logWeights() == single.state().logWeights()).all());
@@ -517,7 +690,7 @@ TEST(BatchedAcross, OnEachCallsOnceOverItsRepetitions)
         resetCalls();
         auto const propagated = Emrys::propagate(method, prior, placed, timeStep);
         EXPECT_EQ(calls, expectedCalls);
-        EXPECT_EQ(columns, expectedColumns);
+        EXPECT_EQ(calledColumns, expectedColumns);
         auto const expected = Emrys::propagate(method, prior, single, timeStep);
         EXPECT_EQ(propagated.mean(), expected.mean());
         EXPECT_EQ(propagated.covarianceLower(), expected.covarianceLower());
@@ -564,7 +737,7 @@ TEST(BatchedAcross, MixtureFilterPropagatesByLinearizedInOneCallOverItsComponent
         resetCalls();
         filter.propagate(timeStep);
         EXPECT_EQ(calls, expectedCalls);
-        EXPECT_EQ(columns, 3);
+        EXPECT_EQ(calledColumns, 3);
         for (Eigen::Index i = 0; i < mixture.size(); ++i)
         {
             auto alone =
@@ -588,7 +761,7 @@ TEST(BatchedAcross, MixtureFilterPropagatesOverAFixedStepInOneCallOverItsCompone
     resetCalls();
     filter.propagate();
     EXPECT_EQ(calls, 1);
-    EXPECT_EQ(columns, 3);
+    EXPECT_EQ(calledColumns, 3);
     for (Eigen::Index i = 0; i < mixture.size(); ++i)
     {
         auto alone = Emrys::KalmanFilter{step(), mixture[i].component};
@@ -616,7 +789,7 @@ TEST(BatchedAcross, MixtureFilterUpdatesByLinearizedInOneCallOverItsComponents)
     auto const check = [&](auto const & policy) {
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
-        EXPECT_EQ(columns, 3);
+        EXPECT_EQ(calledColumns, 3);
         EXPECT_EQ(logLikelihood, singleLogLikelihood);
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
@@ -667,7 +840,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesByLinearize
         resetCalls();
         whole.propagate(policy, timeStep);
         EXPECT_EQ(calls, 1);
-        EXPECT_EQ(columns, 25);
+        EXPECT_EQ(calledColumns, 25);
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
             EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
@@ -709,7 +882,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellUpdatesByLinearizedIn
     auto const check = [&](auto const & policy) {
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
-        EXPECT_EQ(columns, 25);
+        EXPECT_EQ(calledColumns, 25);
         EXPECT_EQ(logLikelihood, singleLogLikelihood);
         EXPECT_TRUE((whole.state().logWeights() == single.state().logWeights()).all());
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
@@ -747,7 +920,7 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesByLinearize
     EXPECT_EQ(calls, particleCount);
     auto const [whole, update] = run(Emrys::batched());
     EXPECT_EQ(calls, 1);
-    EXPECT_EQ(columns, particleCount);
+    EXPECT_EQ(calledColumns, particleCount);
     EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
     EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
     for (Eigen::Index i = 0; i < particleCount; ++i)
@@ -778,11 +951,425 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesByLinear
     EXPECT_EQ(calls, particleCount);
     auto const whole = run(Emrys::batched());
     EXPECT_EQ(calls, 1);
-    EXPECT_EQ(columns, particleCount);
+    EXPECT_EQ(calledColumns, particleCount);
     EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
     for (Eigen::Index i = 0; i < particleCount; ++i)
     {
         EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
         EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+    }
+}
+
+// A Gaussian mixture filter propagates its three components by a sigma-point method through a batched model in one
+// call over every component's points, 3 * (2 * 4 + 1) columns for the unscented transform and 3 * 2 * 4 for cubature,
+// and in calls of at most five columns at batched(5), which take points of two components; each component is,
+// bitwise, the one a Kalman filter propagates alone.
+TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsInOneCallOverItsComponents)
+{
+    auto const mixture = makeMixture();
+    auto const check = [&](auto const & method, int points) {
+        for (auto const & [batched, expectedCalls] :
+             {std::pair{Emrys::batched(), 1}, std::pair{Emrys::batched(5), (3 * points + 4) / 5}})
+        {
+            auto filter = Emrys::GaussianMixtureFilter{turnModel(batched), mixture, method};
+            resetCalls();
+            filter.propagate(timeStep);
+            EXPECT_EQ(calls, expectedCalls);
+            EXPECT_EQ(calledColumns, 3 * points);
+            for (Eigen::Index i = 0; i < mixture.size(); ++i)
+            {
+                auto alone = Emrys::KalmanFilter{turnModel(Emrys::batched()), mixture[i].component, method};
+                alone.propagate(timeStep);
+                EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
+                EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+            }
+        }
+    };
+    check(methods::unscented(), 9);
+    check(methods::cubature(), 8);
+    check(methods::spread(methods::unscented(), Emrys::roots::principal()), 9);
+}
+
+// Over a fixed step, and under a policy that runs in parallel, the mixture's components are propagated by the
+// unscented transform in one call likewise, each as a Kalman filter over the same step propagates it alone.
+TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsOverAFixedStepInOneCall)
+{
+    auto const mixture = makeMixture();
+    auto const step = [] {
+        return Emrys::fixedStep(turnModel(Emrys::batched()), timeStep, methods::unscented());
+    };
+    auto const check = [&](auto const & policy) {
+        auto filter = Emrys::GaussianMixtureFilter{step(), mixture};
+        resetCalls();
+        filter.propagate(policy);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(calledColumns, 27);
+        for (Eigen::Index i = 0; i < mixture.size(); ++i)
+        {
+            auto alone = Emrys::KalmanFilter{step(), mixture[i].component};
+            alone.propagate();
+            EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
+            EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        }
+    };
+    check(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+    check(std::execution::par);
+#endif
+}
+
+// A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own propagates every cell's
+// Gaussian by the unscented transform through a batched model of the velocity in one call of 25 * 5 columns, under
+// Sequential and in parallel; at batched(1), a call per point, the cells' Gaussians are the same bitwise.
+TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPointsInOneCall)
+{
+    auto const grid = Emrys::regularGrid<State, Position>(Eigen::Vector2d{-3, -3}, Eigen::Vector2d{2, 2}, {5, 5});
+    auto const rest =
+        GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}};
+    auto const make = [&](Emrys::Batched batched) {
+        return Emrys::RbPointMassFilter{
+            velocityTurnModel(batched),
+            grid,
+            rest,
+            Emrys::PerPointCovariance{},
+            methods::unscented()
+        };
+    };
+    auto single = make(Emrys::batched(1));
+    resetCalls();
+    single.propagate(timeStep);
+    EXPECT_EQ(calls, 125);
+    auto const check = [&](auto const & policy) {
+        auto whole = make(Emrys::batched());
+        resetCalls();
+        whole.propagate(policy, timeStep);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(calledColumns, 125);
+        for (Eigen::Index i = 0; i < whole.state().size(); ++i)
+        {
+            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+                << i;
+        }
+    };
+    check(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+    check(std::execution::par);
+#endif
+}
+
+// A Gaussian mixture filter updates its three components by a sigma-point method through a batched range model in one
+// call over every component's points, 3 * (2 * 2 + 1) columns for the unscented transform over the position and
+// 3 * 2 * 2 for cubature, under Sequential and in parallel; each component, its weight, and the update's
+// log-likelihood are, bitwise, those of the update that evaluates each component's points in calls of its own,
+// batched(1), and each posterior component is the one a Kalman filter gives it alone.
+TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto const check = [&](auto const & method, int points) {
+        auto const run = [&](Emrys::Batched batched, auto const & policy) {
+            auto filter = Emrys::GaussianMixtureFilter{turnModel(batched), makeMixture(), method};
+            resetCalls();
+            auto const updated = filter.update(policy, observe(method, rangeModel(batched), z));
+            EXPECT_TRUE(updated.has_value());
+            return std::pair{std::move(filter), updated.has_value() ? updated->logLikelihood() : 0.0};
+        };
+        auto const [single, singleLogLikelihood] = run(Emrys::batched(1), Emrys::execution::sequential);
+        EXPECT_EQ(calls, 3 * points);
+        auto const compare = [&](auto const & policy) {
+            auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
+            EXPECT_EQ(calls, 1);
+            EXPECT_EQ(calledColumns, 3 * points);
+            EXPECT_EQ(logLikelihood, singleLogLikelihood);
+            for (Eigen::Index i = 0; i < whole.state().size(); ++i)
+            {
+                EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
+                EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
+                EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower())
+                    << i;
+            }
+        };
+        compare(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+        compare(std::execution::par);
+#endif
+        auto const mixture = makeMixture();
+        for (Eigen::Index i = 0; i < mixture.size(); ++i)
+        {
+            auto alone = Emrys::KalmanFilter{turnModel(Emrys::batched()), mixture[i].component, method};
+            ASSERT_TRUE(alone.update(observe(method, rangeModel(Emrys::batched()), z)).has_value());
+            EXPECT_EQ(single.state()[i].component.mean(), alone.state().mean()) << i;
+            EXPECT_EQ(single.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        }
+    };
+    check(methods::unscented(), 5);
+    check(methods::cubature(), 4);
+}
+
+// A Rao-Blackwellized particle filter whose particles each have a covariance of their own updates every particle's
+// Gaussian by the unscented transform through a batched range model in one call over every particle's points, 40 *
+// (2 * 2 + 1) columns, each at the particle's position, under Sequential and in parallel; at batched(1), a call per
+// point, the particles' weights and Gaussians and the update's log-likelihoods are the same bitwise.
+TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPointsInOneCall)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto const run = [&](Emrys::Batched batched, auto const & policy) {
+        auto rng = std::mt19937_64{5};
+        auto filter = Emrys::RbParticleFilter{
+            turnModel(Emrys::batched()),
+            Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
+            methods::unscented()
+        };
+        resetCalls();
+        auto const updated = filter.update(policy, observe(methods::unscented(), rangeModel(batched), z));
+        EXPECT_TRUE(updated.has_value());
+        return std::pair{std::move(filter), *updated};
+    };
+    auto const [single, singleUpdate] = run(Emrys::batched(1), Emrys::execution::sequential);
+    EXPECT_EQ(calls, 5 * particleCount);
+    auto const check = [&](auto const & policy) {
+        auto const [whole, update] = run(Emrys::batched(), policy);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(calledColumns, 5 * particleCount);
+        EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
+        EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
+        for (Eigen::Index i = 0; i < particleCount; ++i)
+        {
+            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+                << i;
+        }
+    };
+    check(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+    check(std::execution::par);
+#endif
+}
+
+// A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates every particle's
+// whole state by the unscented transform over its rest in one call over every particle's points, 40 * (2 * 2 + 1)
+// columns, each the rest at a point with the particle's position; at batched(1), a call per point, the particles and
+// their Gaussians are the same bitwise.
+TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesBySigmaPointsInOneCall)
+{
+    auto const run = [&](Emrys::Batched batched) {
+        auto rng = std::mt19937_64{5};
+        auto filter = Emrys::RbParticleFilter{
+            turnModel(batched),
+            Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
+            methods::unscented()
+        };
+        resetCalls();
+        filter.propagate(timeStep, rng);
+        return filter;
+    };
+    auto const single = run(Emrys::batched(1));
+    EXPECT_EQ(calls, 5 * particleCount);
+    auto const whole = run(Emrys::batched());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 5 * particleCount);
+    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
+    for (Eigen::Index i = 0; i < particleCount; ++i)
+    {
+        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+    }
+}
+
+// With an uncertain input, a wind, the mixture's components are propagated by the unscented transform over the state
+// and the wind in one call, 3 * (2 * 6 + 1) columns, each as a Kalman filter propagates it alone.
+TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsWithAnUncertainInputInOneCall)
+{
+    auto const mixture = makeMixture();
+    auto filter = Emrys::GaussianMixtureFilter{windTurnModel(Emrys::batched()), mixture, methods::unscented()};
+    resetCalls();
+    filter.propagate(timeStep, windInput());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 3 * 13);
+    for (Eigen::Index i = 0; i < mixture.size(); ++i)
+    {
+        auto alone = Emrys::KalmanFilter{windTurnModel(Emrys::batched()), mixture[i].component, methods::unscented()};
+        alone.propagate(timeStep, windInput());
+        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
+        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+    }
+}
+
+// With an uncertain input of the measurement, a range's scale error, the mixture's components are updated by the
+// unscented transform over the position and the scale in one call, 3 * (2 * 3 + 1) columns, under Sequential and in
+// parallel; the components, their weights, and the log-likelihood are, bitwise, those of the update that evaluates
+// each component's points in calls of its own.
+TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsWithAnUncertainInputInOneCall)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto const run = [&](Emrys::Batched batched, auto const & policy) {
+        auto filter = Emrys::GaussianMixtureFilter{turnModel(batched), makeMixture(), methods::unscented()};
+        resetCalls();
+        auto const updated =
+            filter.update(policy, observe(methods::unscented(), scaledRangeModel(batched), z, scaleInput()));
+        EXPECT_TRUE(updated.has_value());
+        return std::pair{std::move(filter), updated.has_value() ? updated->logLikelihood() : 0.0};
+    };
+    auto const [single, singleLogLikelihood] = run(Emrys::batched(1), Emrys::execution::sequential);
+    EXPECT_EQ(calls, 3 * 7);
+    auto const compare = [&](auto const & policy) {
+        auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(calledColumns, 3 * 7);
+        EXPECT_EQ(logLikelihood, singleLogLikelihood);
+        for (Eigen::Index i = 0; i < whole.state().size(); ++i)
+        {
+            EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
+            EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
+            EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower()) << i;
+        }
+    };
+    compare(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+    compare(std::execution::par);
+#endif
+}
+
+// A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates with an
+// uncertain wind by the unscented transform over the rest and the wind in one call, 40 * (2 * 4 + 1) columns; at
+// batched(1), a call per point, the particles and their Gaussians are the same bitwise.
+TEST(BatchedAcross, RbParticleFilterPropagatesBySigmaPointsWithAnUncertainInputInOneCall)
+{
+    auto const run = [&](Emrys::Batched batched) {
+        auto rng = std::mt19937_64{5};
+        auto filter = Emrys::RbParticleFilter{
+            windTurnModel(batched),
+            Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
+            methods::unscented()
+        };
+        resetCalls();
+        filter.propagate(timeStep, rng, windInput());
+        return filter;
+    };
+    auto const single = run(Emrys::batched(1));
+    EXPECT_EQ(calls, 9 * particleCount);
+    auto const whole = run(Emrys::batched());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 9 * particleCount);
+    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
+    for (Eigen::Index i = 0; i < particleCount; ++i)
+    {
+        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+    }
+}
+
+// A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own and a kernel, a
+// covariance about the cell's center, updates every cell's Gaussian by the unscented transform over the velocity and
+// the kernel in one call, 25 * (2 * 4 + 1) columns, under Sequential and in parallel; at batched(1), a call per point,
+// the cells' weights, Gaussians, and the update's log-likelihood are the same bitwise.
+TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
+{
+    auto const grid = Emrys::regularGrid<State, Position>(
+        Eigen::Vector2d{-3, -3},
+        Eigen::Vector2d{2, 2},
+        {5, 5},
+        Eigen::Matrix2d{{0.3, 0.05}, {0.05, 0.2}}
+    );
+    auto const rest =
+        GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}};
+    auto const z = Eigen::Matrix<double, 1, 1>{0.8};
+    auto const run = [&](Emrys::Batched batched, auto const & policy) {
+        auto filter = Emrys::RbPointMassFilter{
+            velocityTurnModel(Emrys::batched()),
+            grid,
+            rest,
+            Emrys::PerPointCovariance{},
+            methods::unscented()
+        };
+        resetCalls();
+        auto const updated = filter.update(policy, observe(methods::unscented(), rangeRateModel(batched), z));
+        EXPECT_TRUE(updated.has_value());
+        return std::pair{std::move(filter), updated.has_value() ? updated->logLikelihood() : 0.0};
+    };
+    auto const [single, singleLogLikelihood] = run(Emrys::batched(1), Emrys::execution::sequential);
+    EXPECT_EQ(calls, 25 * 9);
+    auto const check = [&](auto const & policy) {
+        auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
+        EXPECT_EQ(calls, 1);
+        EXPECT_EQ(calledColumns, 25 * 9);
+        EXPECT_EQ(logLikelihood, singleLogLikelihood);
+        EXPECT_TRUE((whole.state().logWeights() == single.state().logWeights()).all());
+        for (Eigen::Index i = 0; i < whole.state().size(); ++i)
+        {
+            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+                << i;
+        }
+    };
+    check(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+    check(std::execution::par);
+#endif
+}
+
+// Over a state and a measurement space whose sizes are given at run time, the mixture's components are propagated by
+// the unscented transform in one call, 3 * (2 * 4 + 1) columns, with no call to size an output, and updated in one call
+// over every component's points, 3 * 9 columns, and one of a column that sizes the measurement space; each component
+// is, bitwise, the one a Kalman filter gives it alone.
+TEST(BatchedAcross, MixtureFilterOverSizesGivenAtRunTimeStagesSigmaPoints)
+{
+    auto const mixture = makeResizableMixture();
+    auto const z = Eigen::Vector2d{3.0, 0.5};
+    auto filter = Emrys::GaussianMixtureFilter{
+        Emrys::FixedStepModel{resizableTurnModel(Emrys::batched()), Resizable{4}, timeStep, methods::unscented()},
+        mixture
+    };
+    resetCalls();
+    filter.propagate();
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 3 * 9);
+    resetCalls();
+    ASSERT_TRUE(filter.update(observe(methods::unscented(), resizableRangeModel(Emrys::batched()), z)).has_value());
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(calledColumns, 1 + 3 * 9);
+    for (Eigen::Index i = 0; i < mixture.size(); ++i)
+    {
+        auto alone = Emrys::KalmanFilter{
+            Emrys::FixedStepModel{resizableTurnModel(Emrys::batched()), Resizable{4}, timeStep, methods::unscented()},
+            mixture[i].component
+        };
+        alone.propagate();
+        ASSERT_TRUE(alone.update(observe(methods::unscented(), resizableRangeModel(Emrys::batched()), z)).has_value());
+        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
+        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+    }
+}
+
+// With the position in affine(), the mixture's components are propagated by the unscented transform over the velocity
+// alone, with the step's Jacobian in the position, in one call of 3 * (2 * 2 + 1) columns, and updated by a
+// measurement linear in the position, with the position in its affine() too, in one more; each component is, bitwise,
+// the one a Kalman filter gives it alone.
+TEST(BatchedAcross, MixtureFilterStagesSigmaPointsWithAffineCoordinatesFactoredOut)
+{
+    auto const mixture = makeMixture();
+    auto const z = Eigen::Matrix<double, 1, 1>{1.5};
+    auto const affinePosition = Emrys::affine(Emrys::path<Position>);
+    auto filter =
+        Emrys::GaussianMixtureFilter{turnModel(Emrys::batched(), affinePosition), mixture, methods::unscented()};
+    resetCalls();
+    filter.propagate(timeStep);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 3 * 5);
+    resetCalls();
+    ASSERT_TRUE(filter.update(observe(methods::unscented(), affineSightModel(Emrys::batched()), z)).has_value());
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(calledColumns, 3 * 5);
+    for (Eigen::Index i = 0; i < mixture.size(); ++i)
+    {
+        auto alone = Emrys::KalmanFilter{
+            turnModel(Emrys::batched(), affinePosition),
+            mixture[i].component,
+            methods::unscented()
+        };
+        alone.propagate(timeStep);
+        ASSERT_TRUE(alone.update(observe(methods::unscented(), affineSightModel(Emrys::batched()), z)).has_value());
+        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
+        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
     }
 }

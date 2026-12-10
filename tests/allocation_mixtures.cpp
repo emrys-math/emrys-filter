@@ -92,6 +92,57 @@ TEST(Allocation, GaussianMixtureFilterStepsWithinItsResource)
     expectGaussianMixtureFilterStepsWithinItsResource(FixedStepModel{makeModel(), State{}, timeStep});
 }
 
+// A GaussianMixtureFilter whose models are batched propagates and updates by the unscented transform with every
+// component's sigma points in one call, their inputs, outputs, and roots in the filter's scratch from the mixture's
+// resource, so it allocates nothing after warm-up ([batched-functions], [allocation]).
+TEST(Allocation, GaussianMixtureFilterStagesSigmaPointsWithinItsResource)
+{
+    auto const model = Emrys::processModel(
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
+        },
+        Emrys::batched(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.1))
+    );
+    auto const fix = [](Eigen::Vector2d const & z) {
+        return observe(
+            Emrys::methods::unscented(),
+            Emrys::measurementModel(
+                [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                    Emrys::values(y) = Emrys::block<Position>(inSpace, x);
+                },
+                Emrys::batched(),
+                Emrys::reads(Emrys::path<Position>),
+                additiveNoise(
+                    GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}}
+                )
+            ),
+            z
+        );
+    };
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto prior = GaussianMixtureParams<State, double, Pmr>{Capacity{2}, allocator};
+    prior.add(std::log(0.6), makeInitial().moments());
+    prior.add(std::log(0.4), Vector4{1.0, -1.0, 0.5, 0.5}, makeInitial().covarianceLower());
+    auto filter = GaussianMixtureFilter{model, std::move(prior), Emrys::methods::unscented()};
+    auto result = filter.template emptyUpdate<decltype(fix(fixAt(0)))>();
+    expectStepsAllocateNothing(
+        [&](int k) {
+            filter.propagate(timeStep);
+            ASSERT_TRUE(filter.update(fix(fixAt(k)), reductions::collapse(), result));
+            ASSERT_TRUE(filter.state().pruneToSize(2));
+        },
+        &resource
+    );
+    EXPECT_EQ(filter.state().size(), 2);
+}
+
 // Under mixture noise each component's update has a run-time number of branches, kept with their
 // posteriors in its slot of the reused result; under Collapse the components are updated where
 // they are, and under Keep the policy moves every branch into the posterior mixture through the

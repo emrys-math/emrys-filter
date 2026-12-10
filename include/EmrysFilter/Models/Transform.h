@@ -28,6 +28,7 @@
 #include <Eigen/Eigenvalues>
 #include <unsupported/Eigen/AutoDiff>
 
+#include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
@@ -561,40 +562,42 @@ struct SigmaOutputs
     typename Problem::template OutputSamples<> minus;  ///< at \f$ \mu \boxplus (-S_j) \f$, one per column
 };
 
-/** \returns \a f's outputs at the mean \a mu and at \f$ \mu \boxplus \pm S_j \f$ for each column of
- * \a spread, \f$ S \f$, in one evaluation of the points (Transform::evaluateEach()): the center
- * first, then the two points of each column in turn, the order in which a function that is not
- * batched is called
+/** \a f's outputs at an unscented transform's sigma points, a column per point in sigmaPointAt()'s
+ * order: \f$ 2n + 1 \f$ of them over \f$ n \f$ coordinates.
+ */
+template <typename Problem>
+using SigmaSamples = typename Problem::template OutputSamples<
+    Problem::InputDifferenceSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * Problem::InputDifferenceSize + 1,
+    Problem::InputDifferenceMaxSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * Problem::InputDifferenceMaxSize + 1>;
+
+/** \returns sigma point \a k of the mean \a mu spread by \a spread, \f$ S \f$: the center for
+ * \a k = 0, then \f$ \mu \boxplus S_j \f$ and \f$ \mu \boxplus (-S_j) \f$ for each column \a j in turn
  */
 template <typename Problem, typename Spread>
-[[nodiscard]] SigmaOutputs<Problem>
-evaluateSigmaPoints(
+[[nodiscard]] typename Problem::template InputVector<typename Problem::Scalar>
+sigmaPointAt(
     Problem const & problem,
     typename Problem::template InputVector<typename Problem::Scalar> const & mu,
-    Spread const & spread
+    Spread const & spread,
+    Eigen::Index k
 )
 {
-    using Scalar = typename Problem::Scalar;
-    using InputVector = typename Problem::template InputVector<Scalar>;
+    if (k == 0)
+    {
+        return mu;
+    }
+    Eigen::Index const j = (k - 1) / 2;
+    return k % 2 == 1 ? problem.plusInputs(mu, spread.col(j)) : problem.plusInputs(mu, -spread.col(j));
+}
+
+/** \returns \a outputs, the function's values at the sigma points in sigmaPointAt()'s order, split
+ * into the center's and the plus and minus points' over \a n columns of the spread
+ */
+template <typename Problem>
+[[nodiscard]] SigmaOutputs<Problem>
+sigmaOutputsOf(SigmaSamples<Problem> const & outputs, Eigen::Index n)
+{
     constexpr int N = Problem::InputDifferenceSize;
-    constexpr int NMax = Problem::InputDifferenceMaxSize;
-    using Outputs = typename Problem::template OutputSamples<
-        N == Eigen::Dynamic ? Eigen::Dynamic : 2 * N + 1,
-        NMax == Eigen::Dynamic ? Eigen::Dynamic : 2 * NMax + 1>;
-    Eigen::Index const n = spread.cols();
-    auto outputs = Outputs{};
-    problem.evaluateEach(
-        2 * n + 1,
-        [&](Eigen::Index k) -> InputVector {
-            if (k == 0)
-            {
-                return mu;
-            }
-            Eigen::Index const j = (k - 1) / 2;
-            return k % 2 == 1 ? problem.plusInputs(mu, spread.col(j)) : problem.plusInputs(mu, -spread.col(j));
-        },
-        outputs
-    );
     auto result = SigmaOutputs<Problem>{};
     result.center = outputs.col(0);
     // Sized by resize(), since braces would set the coefficients of a fixed-size vector.
@@ -610,6 +613,52 @@ evaluateSigmaPoints(
         }
     }
     return result;
+}
+
+/** \returns \a f's outputs at the mean \a mu and at \f$ \mu \boxplus \pm S_j \f$ for each column of
+ * \a spread, \f$ S \f$, in one evaluation of the points (Transform::evaluateEach()): the center
+ * first, then the two points of each column in turn, the order in which a function that is not
+ * batched is called
+ */
+template <typename Problem, typename Spread>
+[[nodiscard]] SigmaOutputs<Problem>
+evaluateSigmaPoints(
+    Problem const & problem,
+    typename Problem::template InputVector<typename Problem::Scalar> const & mu,
+    Spread const & spread
+)
+{
+    Eigen::Index const n = spread.cols();
+    auto outputs = SigmaSamples<Problem>{};
+    problem.evaluateEach(
+        2 * n + 1,
+        [&](Eigen::Index k) {
+            return sigmaPointAt(problem, mu, spread, k);
+        },
+        outputs
+    );
+    return sigmaOutputsOf<Problem>(outputs, n);
+}
+
+/** \returns an UnscentedRule's result from the root \a root that spread its points and \a outputs, the
+ * function's values there: sigmaMoments() in the root form, \f$ S \f$, \f$ \Psi \f$, and \f$ \Omega \f$
+ */
+template <typename Problem, typename Root>
+[[nodiscard]] typename Problem::RootResult
+sigmaResultFrom(
+    Problem const & problem,
+    SigmaWeights<typename Problem::Scalar> const & weights,
+    Root && root,
+    SigmaOutputs<Problem> const & outputs
+)
+{
+    auto moments = sigmaMoments(problem, weights, outputs.center, outputs.plus, outputs.minus);
+    return {
+        std::move(moments.mean),
+        typename Problem::InputMatrix(std::forward<Root>(root)),
+        typename Problem::CrossMatrix{std::move(moments.whitened)},
+        std::move(moments.unexplained)
+    };
 }
 
 /** An UnscentedRule's sigma points over a root of the joint covariance (Transform::root()),
@@ -656,15 +705,53 @@ transformResult(Rule const & method, Problem const & problem, A const & axes = {
     typename Problem::template InputVector<Scalar> const mu{problem.mean()};
     typename Problem::InputMatrix root = problem.root(axes);
     typename Problem::InputMatrix const spread = weights.scale * root;
-    auto const outputs = evaluateSigmaPoints(problem, mu, spread);
+    return sigmaResultFrom(problem, weights, std::move(root), evaluateSigmaPoints(problem, mu, spread));
+}
 
-    auto moments = sigmaMoments(problem, weights, outputs.center, outputs.plus, outputs.minus);
-    return {
-        std::move(moments.mean),
-        std::move(root),
-        typename Problem::CrossMatrix{std::move(moments.whitened)},
-        std::move(moments.unexplained)
-    };
+/** \returns the number of points an UnscentedRule spreads over \a problem's joint input: \f$ 2n + 1 \f$ */
+template <UnscentedRule Rule, typename Problem>
+[[nodiscard]] Eigen::Index
+stagedPointCount(Rule const & /*method*/, Problem const & problem)
+{
+    return 2 * problem.inputDifferenceSize() + 1;
+}
+
+/** The first stage of transformResult() by an UnscentedRule, where a staged step evaluates several
+ * transforms' points in one batch (evaluatePointsForEach()): gives the joint input at each sigma point
+ * \a k to <tt>put(k, point)</tt>, in sigmaPointAt()'s order. \returns the root that spread them, which
+ * finishPoints() takes with the outputs.
+ */
+template <UnscentedRule Rule, typename Problem, typename A, typename Put>
+[[nodiscard]] typename Problem::InputMatrix
+preparePoints(Rule const & method, Problem const & problem, A const & axes, Put const & put)
+{
+    using Scalar = typename Problem::Scalar;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    SigmaWeights<Scalar> const weights = sigmaWeights<Scalar, Problem::InputDifferenceSize>(method, n);
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    typename Problem::InputMatrix root = problem.root(axes);
+    typename Problem::InputMatrix const spread = weights.scale * root;
+    for (Eigen::Index k = 0; k < 2 * n + 1; ++k)
+    {
+        put(k, sigmaPointAt(problem, mu, spread, k));
+    }
+    return root;
+}
+
+/** The last stage of transformResult() by an UnscentedRule: its result from the root \a root that
+ * preparePoints() returned and the function's values at the points, \a given, a column per point in
+ * its order. Bitwise transformResult()'s, since it copies the outputs into the matrix that would have
+ * held them and goes on as it does.
+ */
+template <UnscentedRule Rule, typename Problem, typename Root, typename Given>
+[[nodiscard]] typename Problem::RootResult
+finishPoints(Rule const & method, Problem const & problem, Root const & root, Given const & given)
+{
+    using Scalar = typename Problem::Scalar;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    SigmaWeights<Scalar> const weights = sigmaWeights<Scalar, Problem::InputDifferenceSize>(method, n);
+    SigmaSamples<Problem> const outputs = given;
+    return sigmaResultFrom(problem, weights, root, sigmaOutputsOf<Problem>(outputs, n));
 }
 
 /** \returns the number of points of the point set \a Points over \a n coordinates, a compile-time
@@ -834,6 +921,23 @@ evaluatePoints(Problem const & problem, Unit const & unit, Spread const & spread
     return outputs;
 }
 
+/** \returns a point set's result from its points \a unit, the root \a root that spread them, and
+ * \a outputs, the function's values there: pointMoments() in the root form, \f$ S \f$, \f$ \Psi \f$,
+ * and \f$ \Omega \f$
+ */
+template <typename Problem, typename Unit, typename Root, typename Outputs>
+[[nodiscard]] typename Problem::RootResult
+pointResultFrom(Problem const & problem, Unit const & unit, Root && root, Outputs const & outputs)
+{
+    auto moments = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, root);
+    return {
+        std::move(moments.mean),
+        typename Problem::InputMatrix(std::forward<Root>(root)),
+        typename Problem::CrossMatrix{std::move(moments.whitened)},
+        std::move(moments.unexplained)
+    };
+}
+
 /** A point set's points over a root of the joint covariance (Transform::root()), kept as weighted
  * deviations rather than summed into a covariance (see SigmaRoot), for the square-root forms:
  * the points and the mean are those of transformResult().
@@ -890,15 +994,118 @@ transformResult(Points const & set, Problem const & problem, A const & axes = {}
     auto spread = Spread{};
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(root, unit.points);
-    auto moments =
-        pointMoments(problem, unit.points, unit.weights, unit.reference, evaluatePoints(problem, unit, spread), root);
-    return {
-        std::move(moments.mean),
-        std::move(root),
-        typename Problem::CrossMatrix{std::move(moments.whitened)},
-        std::move(moments.unexplained)
-    };
+    return pointResultFrom(problem, unit, std::move(root), evaluatePoints(problem, unit, spread));
 }
+
+/** \returns the number of points a point set spreads over \a problem's joint input */
+template <typename Points, typename Problem>
+    requires isPointSet<Points>
+[[nodiscard]] Eigen::Index
+stagedPointCount(Points const & /*set*/, Problem const & problem)
+{
+    return pointCountAt<Points>(problem.inputDifferenceSize());
+}
+
+/** The first stage of transformResult() by a point set, as preparePoints() by an UnscentedRule: gives
+ * the joint input at each point to <tt>put(k, point)</tt>, in the set's order, and \returns the root that
+ * spread them.
+ */
+template <typename Points, typename Problem, typename A, typename Put>
+    requires isPointSet<Points>
+[[nodiscard]] typename Problem::InputMatrix
+preparePoints(Points const & set, Problem const & problem, A const & axes, Put const & put)
+{
+    using Scalar = typename Problem::Scalar;
+    using Unit = UnitPoints<Scalar, Points, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>;
+    using Spread =
+        MatrixOf<Scalar, Problem::InputDifferenceSize, Unit::Count, Problem::InputDifferenceMaxSize, Unit::MaxCount>;
+    Unit const unit = unitPoints<Scalar, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>(
+        set,
+        problem.inputDifferenceSize()
+    );
+    typename Problem::InputMatrix root = problem.root(axes);
+    auto spread = Spread{};
+    spread.resize(unit.points.rows(), unit.points.cols());
+    spread.noalias() = multiply(root, unit.points);
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    for (Eigen::Index j = 0; j < unit.weights.size(); ++j)
+    {
+        put(j, problem.plusInputs(mu, spread.col(j)));
+    }
+    return root;
+}
+
+/** The last stage of transformResult() by a point set, as finishPoints() by an UnscentedRule: bitwise
+ * transformResult()'s from the root \a root and the outputs \a given, a column per point.
+ */
+template <typename Points, typename Problem, typename Root, typename Given>
+    requires isPointSet<Points>
+[[nodiscard]] typename Problem::RootResult
+finishPoints(Points const & set, Problem const & problem, Root const & root, Given const & given)
+{
+    using Scalar = typename Problem::Scalar;
+    using Unit = UnitPoints<Scalar, Points, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>;
+    Unit const unit = unitPoints<Scalar, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>(
+        set,
+        problem.inputDifferenceSize()
+    );
+    typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount> const outputs = given;
+    return pointResultFrom(problem, unit, root, outputs);
+}
+
+/** A rule spread by axes of its own: its rule's point count. */
+template <typename Rule, typename A, typename Problem>
+[[nodiscard]] Eigen::Index
+stagedPointCount(methods::Spread<Rule, A> const & method, Problem const & problem)
+{
+    return stagedPointCount(method.rule, problem);
+}
+
+/** A rule spread by axes of its own: its rule's first stage over the root its axes take. */
+template <typename Rule, typename A, typename Problem, typename Put>
+[[nodiscard]] typename Problem::InputMatrix
+preparePoints(methods::Spread<Rule, A> const & method, Problem const & problem, Put const & put)
+{
+    return preparePoints(method.rule, problem, method.axes, put);
+}
+
+/** A sigma-point rule spread by the default axes: preparePoints() over roots::DefaultAxes. */
+template <typename Rule, typename Problem, typename Put>
+    requires(UnscentedRule<Rule> || isPointSet<Rule>)
+[[nodiscard]] typename Problem::InputMatrix
+preparePoints(Rule const & method, Problem const & problem, Put const & put)
+{
+    return preparePoints(method, problem, roots::DefaultAxes{}, put);
+}
+
+/** A rule spread by axes of its own: its rule's last stage. */
+template <typename Rule, typename A, typename Problem, typename Root, typename Given>
+[[nodiscard]] typename Problem::RootResult
+finishPoints(methods::Spread<Rule, A> const & method, Problem const & problem, Root const & root, Given const & given)
+{
+    return finishPoints(method.rule, problem, root, given);
+}
+
+/** Whether transformResult() by \a Method runs in the stages preparePoints(), an evaluation of the
+ * points, and finishPoints(), so that a staged step can evaluate several transforms' points in one
+ * batch (evaluatePointsForEach(), decisions.md [batched-functions]): an UnscentedRule or a point set,
+ * spread by the default axes or by axes of its own that cannot fail.
+ */
+template <typename Method>
+inline constexpr bool stagesPoints = [] {
+    if constexpr (isFactoredAt<Method>)
+    {
+        return stagesPoints<decltype(Method::points)>;
+    }
+    else if constexpr (isSpread<Method>)
+    {
+        return !AxesOf<Method>::canFail;
+    }
+    else
+    {
+        return isUnscented<Method> || isPointSet<Method>;
+    }
+}();
 
 /** A rule spread by axes of its own (methods::Spread): its rule's points over the root its axes take. */
 template <typename Rule, typename A, typename Problem>
@@ -1106,9 +1313,13 @@ evaluateWithAffineJacobians(
  * \ref Julier2004 "Julier and Uhlmann (2004)"'s points over \f$ x_n \f$ this is the marginalized transform of
  * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)".
  */
-template <typename Problem, int AffineSize, int AffineMaxSize, typename Points>
-[[nodiscard]] typename Problem::RootResult
-transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Problem const & problem)
+template <typename Problem, int AffineSize, int AffineMaxSize, typename Points, typename Use>
+decltype(auto)
+withFactoredPoints(
+    FactoredAt<AffineSize, AffineMaxSize, Points> const & method,
+    Problem const & problem,
+    Use const & use
+)
 {
     using Scalar = typename Problem::Scalar;
     using Index = Eigen::Index;
@@ -1246,63 +1457,99 @@ transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Pr
         return std::pair{std::move(whitened), std::move(omega)};
     };
 
-    // The output mean, the rows of x_n in Psi and the points' Omega, and x_a's parts.
-    // With every coordinate affine there is nothing to spread: the center alone, by any rule.
-    auto [mean, restWhitened, pointOmega, affineWhitened, affineOmega] = [&] {
-        if constexpr (isUnscented<RuleOf<Points>> || RestSize == 0)
+    // The result from the output mean, the rows of x_n in Psi and the points' Omega, and x_a's parts.
+    auto const assemble = [&](OutputVector mean,
+                              [[maybe_unused]] RestCross const & restWhitened,
+                              OutputMatrix const & pointOmega,
+                              AffineCross const & affineWhitened,
+                              OutputMatrix const & affineOmega) -> typename Problem::RootResult {
+        // The joint root, with x_n = mu_n + R_n xi_n and x_a = mu_a + G R_n xi_n + L_c xi_a: block-diagonal
+        // by input, since G and L_c are, and Psi's rows at x_n from the points and at x_a from L_c.
+        typename Problem::InputMatrix root = Problem::InputMatrix::Zero(total, total);
+        typename Problem::CrossMatrix whitened = Problem::CrossMatrix::Zero(total, m);
+        if constexpr (RestSize != 0)
         {
-            constexpr int Count = RestSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * RestSize + 1;
-            constexpr int MaxCount = RestMaxSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * RestMaxSize + 1;
-            using Jacobians = StackOrHeapMatrix<
-                Scalar,
-                OutputSize,
-                sizeProduct<AffineSize, Count>,
-                OutputMaxSize,
-                sizeProduct<AffineMaxSize, MaxCount>>;
-            using PointWeights = MatrixOf<Scalar, Count, 1, MaxCount, 1>;
-            SigmaWeights<Scalar> const weights = [&] {
-                if constexpr (RestSize == 0)
+            AffineRest const affineRoot = multiply(gain, restRoot);
+            for (Index k = 0; k < n; ++k)
+            {
+                whitened.row(rest(k)) = restWhitened.row(k);
+                for (Index j = 0; j < n; ++j)
                 {
-                    return SigmaWeights<Scalar>{Scalar(0), Scalar(1), Scalar(1), Scalar(0)};
+                    root(rest(k), rest(j)) = restRoot(k, j);
                 }
-                else
+                for (Index j = 0; j < l; ++j)
                 {
-                    return sigmaWeights<Scalar, RestSize>(ruleOf(method.points), n);
+                    root(affine(j), rest(k)) = affineRoot(j, k);
                 }
-            }();
-            RestMatrix const spread = weights.scale * restRoot;
-            AffineRest const affineSpread = [&] {
-                if constexpr (RestSize != 0)
+            }
+        }
+        for (Index k = 0; k < l; ++k)
+        {
+            whitened.row(affine(k)) = affineWhitened.row(k);
+            for (Index j = 0; j < l; ++j)
+            {
+                root(affine(k), affine(j)) = conditionalRoot(k, j);
+            }
+        }
+        OutputMatrix unexplained = pointOmega + affineOmega;
+        internal::symmetrize(unexplained);
+        return {std::move(mean), std::move(root), std::move(whitened), std::move(unexplained)};
+    };
+
+    // With every coordinate affine there is nothing to spread: the center alone, by any rule. \a use is
+    // given the mean, the number of points, the shift of each, and the finish from their outputs and Jacobians.
+    if constexpr (isUnscented<RuleOf<Points>> || RestSize == 0)
+    {
+        constexpr int Count = RestSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * RestSize + 1;
+        constexpr int MaxCount = RestMaxSize == Eigen::Dynamic ? Eigen::Dynamic : 2 * RestMaxSize + 1;
+        using Jacobians = StackOrHeapMatrix<
+            Scalar,
+            OutputSize,
+            sizeProduct<AffineSize, Count>,
+            OutputMaxSize,
+            sizeProduct<AffineMaxSize, MaxCount>>;
+        using PointWeights = MatrixOf<Scalar, Count, 1, MaxCount, 1>;
+        SigmaWeights<Scalar> const weights = [&] {
+            if constexpr (RestSize == 0)
+            {
+                return SigmaWeights<Scalar>{Scalar(0), Scalar(1), Scalar(1), Scalar(0)};
+            }
+            else
+            {
+                return sigmaWeights<Scalar, RestSize>(ruleOf(method.points), n);
+            }
+        }();
+        RestMatrix const spread = weights.scale * restRoot;
+        AffineRest const affineSpread = [&] {
+            if constexpr (RestSize != 0)
+            {
+                return AffineRest{multiply(gain, spread)};
+            }
+            else
+            {
+                return AffineRest{};
+            }
+        }();
+        // The center, then the plus and minus points of each column of the spread in turn.
+        auto const shiftAt = [&]([[maybe_unused]] Index k) {
+            InputDifferenceVector shift = InputDifferenceVector::Zero(total);
+            if constexpr (RestSize != 0)
+            {
+                if (k > 0)
                 {
-                    return AffineRest{multiply(gain, spread)};
-                }
-                else
-                {
-                    return AffineRest{};
-                }
-            }();
-            // The center, then the plus and minus points of each column of the spread in turn.
-            auto const shiftAt = [&]([[maybe_unused]] Index k) {
-                InputDifferenceVector shift = InputDifferenceVector::Zero(total);
-                if constexpr (RestSize != 0)
-                {
-                    if (k > 0)
+                    Index const j = (k - 1) / 2;
+                    shift(rest) = spread.col(j);
+                    shift(affine) = affineSpread.col(j);
+                    if (k % 2 == 0)
                     {
-                        Index const j = (k - 1) / 2;
-                        shift(rest) = spread.col(j);
-                        shift(affine) = affineSpread.col(j);
-                        if (k % 2 == 0)
-                        {
-                            shift = -shift;
-                        }
+                        shift = -shift;
                     }
                 }
-                return shift;
-            };
-            auto jacobians = Jacobians{};
-            jacobians.resize(m, l * (2 * n + 1));
-            auto outputs = typename Problem::template OutputSamples<Count, MaxCount>{};
-            evaluateWithAffineJacobians(problem, mu, affine, 2 * n + 1, shiftAt, outputs, jacobians, method.shared);
+            }
+            return shift;
+        };
+        using Outputs = typename Problem::template OutputSamples<Count, MaxCount>;
+        auto const finish = [&](Outputs const & outputs, Jacobians const & jacobians) {
             auto pointWeights = PointWeights{};
             pointWeights.resize(2 * n + 1);
             pointWeights(0) = weights.center;
@@ -1325,86 +1572,157 @@ transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Pr
             }
             auto sigma = sigmaMoments(problem, weights, center, plus, minus);
             auto [whitened, omega] = affineParts(jacobians, pointWeights);
-            return std::tuple{
+            return assemble(
                 std::move(sigma.mean),
                 RestCross{std::move(sigma.whitened)},
-                std::move(sigma.unexplained),
-                std::move(whitened),
-                std::move(omega)
-            };
-        }
-        else
-        {
-            using Unit = UnitPoints<Scalar, RuleOf<Points>, RestSize, RestMaxSize>;
-            using RestSpread = MatrixOf<Scalar, RestSize, Unit::Count, RestMaxSize, Unit::MaxCount>;
-            using AffineSpread = MatrixOf<Scalar, AffineSize, Unit::Count, AffineMaxSize, Unit::MaxCount>;
-            using Jacobians = StackOrHeapMatrix<
-                Scalar,
-                OutputSize,
-                sizeProduct<AffineSize, Unit::Count>,
-                OutputMaxSize,
-                sizeProduct<AffineMaxSize, Unit::MaxCount>>;
-            Unit const unit = unitPoints<Scalar, RestSize, RestMaxSize>(ruleOf(method.points), n);
-            Index const count = unit.weights.size();
-            auto spread = RestSpread{};
-            spread.resize(n, count);
-            spread.noalias() = multiply(restRoot, unit.points);
-            auto affineSpread = AffineSpread{};
-            affineSpread.resize(l, count);
-            affineSpread.noalias() = multiply(gain, spread);
-            auto jacobians = Jacobians{};
-            jacobians.resize(m, l * count);
-            auto outputs = typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount>{};
-            auto const shiftAt = [&](Index j) {
-                InputDifferenceVector shift = InputDifferenceVector::Zero(total);
-                shift(rest) = spread.col(j);
-                shift(affine) = affineSpread.col(j);
-                return shift;
-            };
-            evaluateWithAffineJacobians(problem, mu, affine, count, shiftAt, outputs, jacobians, method.shared);
+                sigma.unexplained,
+                whitened,
+                omega
+            );
+        };
+        return use(mu, 2 * n + 1, shiftAt, finish, std::type_identity<Outputs>{}, std::type_identity<Jacobians>{});
+    }
+    else
+    {
+        using Unit = UnitPoints<Scalar, RuleOf<Points>, RestSize, RestMaxSize>;
+        using RestSpread = MatrixOf<Scalar, RestSize, Unit::Count, RestMaxSize, Unit::MaxCount>;
+        using AffineSpread = MatrixOf<Scalar, AffineSize, Unit::Count, AffineMaxSize, Unit::MaxCount>;
+        using Jacobians = StackOrHeapMatrix<
+            Scalar,
+            OutputSize,
+            sizeProduct<AffineSize, Unit::Count>,
+            OutputMaxSize,
+            sizeProduct<AffineMaxSize, Unit::MaxCount>>;
+        Unit const unit = unitPoints<Scalar, RestSize, RestMaxSize>(ruleOf(method.points), n);
+        Index const count = unit.weights.size();
+        auto spread = RestSpread{};
+        spread.resize(n, count);
+        spread.noalias() = multiply(restRoot, unit.points);
+        auto affineSpread = AffineSpread{};
+        affineSpread.resize(l, count);
+        affineSpread.noalias() = multiply(gain, spread);
+        using Outputs = typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount>;
+        auto const shiftAt = [&](Index j) {
+            InputDifferenceVector shift = InputDifferenceVector::Zero(total);
+            shift(rest) = spread.col(j);
+            shift(affine) = affineSpread.col(j);
+            return shift;
+        };
+        auto const finish = [&](Outputs const & outputs, Jacobians const & jacobians) {
             auto points = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, restRoot);
             auto [whitened, omega] = affineParts(jacobians, unit.weights);
-            return std::tuple{
+            return assemble(
                 std::move(points.mean),
                 RestCross{std::move(points.whitened)},
-                std::move(points.unexplained),
-                std::move(whitened),
-                std::move(omega)
-            };
-        }
-    }();
+                points.unexplained,
+                whitened,
+                omega
+            );
+        };
+        return use(mu, count, shiftAt, finish, std::type_identity<Outputs>{}, std::type_identity<Jacobians>{});
+    }
+}
 
-    // The joint root, with x_n = mu_n + R_n xi_n and x_a = mu_a + G R_n xi_n + L_c xi_a: block-diagonal
-    // by input, since G and L_c are, and Psi's rows at x_n from the points and at x_a from L_c.
-    typename Problem::InputMatrix root = Problem::InputMatrix::Zero(total, total);
-    typename Problem::CrossMatrix whitened = Problem::CrossMatrix::Zero(total, m);
-    if constexpr (RestSize != 0)
+/** The factored transform by \a method of \a problem (withFactoredPoints()): its points evaluated with
+ * the Jacobians in the affine coordinates (evaluateWithAffineJacobians()), and their moments.
+ */
+template <typename Problem, int AffineSize, int AffineMaxSize, typename Points>
+[[nodiscard]] typename Problem::RootResult
+transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Problem const & problem)
+{
+    return withFactoredPoints(
+        method,
+        problem,
+        [&]<typename Outputs, typename Jacobians>(
+            auto const & mu,
+            Eigen::Index count,
+            auto const & shiftAt,
+            auto const & finish,
+            std::type_identity<Outputs>,
+            std::type_identity<Jacobians>
+        ) {
+            auto jacobians = Jacobians{};
+            jacobians.resize(problem.outputDifferenceSize(), method.affine.size() * count);
+            auto outputs = Outputs{};
+            evaluateWithAffineJacobians(problem, mu, method.affine, count, shiftAt, outputs, jacobians, method.shared);
+            return finish(outputs, jacobians);
+        }
+    );
+}
+
+/** \returns the number of points the factored transform spreads over \a problem's joint input: its
+ * rule's over the coordinates other than the affine ones, the center alone over none
+ */
+template <int AffineSize, int AffineMaxSize, typename Points, typename Problem>
+[[nodiscard]] Eigen::Index
+stagedPointCount(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Problem const & problem)
+{
+    Eigen::Index const n = problem.inputDifferenceSize() - method.affine.size();
+    if constexpr (isUnscented<RuleOf<Points>>)
     {
-        AffineRest const affineRoot = multiply(gain, restRoot);
-        for (Index k = 0; k < n; ++k)
-        {
-            whitened.row(rest(k)) = restWhitened.row(k);
-            for (Index j = 0; j < n; ++j)
+        return 2 * n + 1;
+    }
+    else
+    {
+        return n == 0 ? 1 : pointCountAt<RuleOf<Points>>(n);
+    }
+}
+
+/** The first stage of the factored transform, as preparePoints() by a rule: gives the joint input at each
+ * point to <tt>put(k, point)</tt>, in withFactoredPoints()'s order. \returns NoStagedRoot: finishPoints()
+ * spreads the points again, since the root, the conditional, and the gain they come from are its own.
+ */
+template <int AffineSize, int AffineMaxSize, typename Points, typename Problem, typename Put>
+[[nodiscard]] NoStagedRoot
+preparePoints(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Problem const & problem, Put const & put)
+{
+    withFactoredPoints(
+        method,
+        problem,
+        [&](auto const & mu, Eigen::Index count, auto const & shiftAt, auto const &, auto, auto) {
+            for (Eigen::Index k = 0; k < count; ++k)
             {
-                root(rest(k), rest(j)) = restRoot(k, j);
-            }
-            for (Index j = 0; j < l; ++j)
-            {
-                root(affine(j), rest(k)) = affineRoot(j, k);
+                put(k, problem.plusInputs(mu, shiftAt(k)));
             }
         }
-    }
-    for (Index k = 0; k < l; ++k)
-    {
-        whitened.row(affine(k)) = affineWhitened.row(k);
-        for (Index j = 0; j < l; ++j)
-        {
-            root(affine(k), affine(j)) = conditionalRoot(k, j);
+    );
+    return {};
+}
+
+/** The last stage of the factored transform, from \a given's outputs and Jacobians in the affine
+ * coordinates, a block of columns per point, copied into the matrices transformResult() evaluates them into,
+ * so that the result is, bitwise, the one it gives.
+ */
+template <int AffineSize, int AffineMaxSize, typename Points, typename Problem, typename Root, typename Given>
+[[nodiscard]] typename Problem::RootResult
+finishPoints(
+    FactoredAt<AffineSize, AffineMaxSize, Points> const & method,
+    Problem const & problem,
+    Root const & /*root*/,
+    Given const & given
+)
+{
+    return withFactoredPoints(
+        method,
+        problem,
+        [&]<typename Outputs, typename Jacobians>(
+            auto const &,
+            Eigen::Index count,
+            auto const &,
+            auto const & finish,
+            std::type_identity<Outputs>,
+            std::type_identity<Jacobians>
+        ) {
+            EMRYS_FILTER_ASSERT(given.outputs.cols() == count && "the outputs of every point");
+            auto jacobians = Jacobians{};
+            jacobians.resize(problem.outputDifferenceSize(), method.affine.size() * count);
+            jacobians = given.jacobians;
+            auto outputs = Outputs{};
+            outputs.resize(given.outputs.rows(), count);
+            outputs = given.outputs;
+            return finish(outputs, jacobians);
         }
-    }
-    OutputMatrix unexplained = pointOmega + affineOmega;
-    internal::symmetrize(unexplained);
-    return {std::move(mean), std::move(root), std::move(whitened), std::move(unexplained)};
+    );
 }
 
 /** A point of \a Space_ as an UncertainInput with no spread: what the Linearized method takes a
@@ -1897,6 +2215,190 @@ transformGiven(Given const & given, F const & f, OutputSpace const & outputSpace
     using Problem = Transform<F const, OutputSpace, Args...>;
     Problem const problem{f, outputSpace, args...};
     return problem.assemble(linearizeReturnedFrom(problem, f.returnedFrom(given.value, given.jacobian)));
+}
+
+/** \returns the sigma-point \a method with the coordinates that the resolved model \a resolved names in
+ * affine() factored out, a FactoredAt, where it names any, and \a method itself otherwise: the method
+ * a staged transform spreads by, as transformStep() and transformMeasurementBy() spread theirs
+ * (decisions.md [affine-coordinates], [batched-functions]). \a WholeState is the joint input's, as
+ * affineCoordinates() takes it.
+ */
+template <bool WholeState, typename Method, typename R>
+[[nodiscard]] auto
+factoringAffine(Method const & method, R const & resolved)
+{
+    if constexpr (isSigmaPointMethod<Method> && R::factorsAffine())
+    {
+        return FactoredAt<R::affineSize(), R::affineMaxSize(), Method>{
+            method,
+            resolved.template affineCoordinates<WholeState>(),
+            resolved.affineShared()
+        };
+    }
+    else
+    {
+        return method;
+    }
+}
+
+/** transformBy() by the sigma-point \a method of \a f over \a args from \a given, a GivenPoints: the
+ * root that spread the points and the function's values at them, evaluated before in a batch of
+ * several transforms' points (evaluatePointsForEach(), decisions.md [batched-functions]). The result
+ * is, bitwise, transformBy() of the same call. \a f is not called: an output space of a size not fixed
+ * at compile time takes the outputs' rows.
+ */
+template <typename Method, typename Given, typename F, typename OutputSpace, typename... Args>
+    requires(IsSpace<OutputSpace> && !leadsWithReference<Args...> && stagesPoints<Method>)
+[[nodiscard]] auto
+transformGivenPoints(
+    Method const & method,
+    Given const & given,
+    F const & f,
+    OutputSpace const & outputSpace,
+    Args const &... args
+)
+{
+    using Problem = Transform<F const, OutputSpace, Args...>;
+    // A factored transform finishes from the Jacobians in the affine coordinates beside the outputs.
+    auto const finish = [&](Problem const & problem) {
+        if constexpr (isFactoredAt<Method>)
+        {
+            return problem.assemble(finishPoints(method, problem, given.root, given));
+        }
+        else
+        {
+            return problem.assemble(finishPoints(method, problem, given.root, given.outputs));
+        }
+    };
+    if constexpr (Problem::OutputSize == Eigen::Dynamic
+                  && requires(OutputSpace space, Eigen::Index n) { space.resize(n); })
+    {
+        OutputSpace sized = outputSpace;
+        if (valueDimension(sized) != given.outputs.rows())
+        {
+            sized.resize(given.outputs.rows());
+        }
+        return finish(Problem{SizedOutput{}, f, sized, args...});
+    }
+    else
+    {
+        return finish(Problem{SizedOutput{}, f, outputSpace, args...});
+    }
+}
+
+/** The first stages of the transforms of \a count %Gaussians by the sigma-point \a method, staged
+ * (decisions.md [batched-functions]): <tt>withProblem(i, use)</tt> calls \a use with the Transform of
+ * %Gaussian \a i, all of one function; each writes its root and, under \a policy, its points
+ * (preparePoints()) into \a scratch, a buffer of \a Scalar from the filter's allocator, where
+ * \a columns lays each point out, and the resolved model's batched function is then called once per
+ * batch of its batchSize() of every %Gaussian's points, which it may take from several. \returns where
+ * each %Gaussian's root and outputs are, which its transformGivenPoints() takes. Each output is the one
+ * the %Gaussian's own call gives, since a column depends only on its own point.
+ *
+ * \a columns says, with \c rows(), \c workRows(), and \c batchSize(), the rows of the model's input, of
+ * the work its call needs beside its output, and the most columns a call takes; with
+ * <tt>put(problem, i, point, column, output)</tt>, the model's input at a point of %Gaussian \a i, whose
+ * transform is \a problem, and anything of the transform's output there that the call leaves alone; and
+ * with <tt>evaluate(outputs, x, work)</tt>, the call over a batch. It calls the resolved model itself, not
+ * the transform's function, whose batch of a run-time number of columns would take storage of its own
+ * [allocation]. Every %Gaussian's transform has the first's number of points and joint input's size,
+ * and each is made with SizedOutput, so that none calls the function to size its output. Under a factored
+ * transform (FactoredAt) the call writes the Jacobians in the affine coordinates too, with
+ * <tt>evaluateFactored(outputs, jacobians, x, work, room, bytes, slot)</tt>, \c workRows(l) its work's rows
+ * with \a l of them, any dual numbers it is differentiated in made in its \c dualBytes(columns) of
+ * \a room's \a bytes at the batch's \a slot.
+ */
+template <typename Scalar, typename P, typename Method, typename WithProblem, typename Scratch, typename Columns>
+    requires stagesPoints<Method>
+[[nodiscard]] StagedPoints<Scalar>
+evaluatePointsForEach(
+    P && policy,
+    Method const & method,
+    Eigen::Index count,
+    WithProblem const & withProblem,
+    Scratch & scratch,
+    Columns const & columns
+)
+{
+    using Matrix = MatrixOf<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic>;
+    // A factored transform keeps no root, and its points' Jacobians in the affine coordinates.
+    constexpr bool Factored = isFactoredAt<Method>;
+    if (count == 0)
+    {
+        return StagedPoints<Scalar>{scratch.data(), 0, 0, 0, 0};
+    }
+    auto sizes = std::array<Eigen::Index, 4>{};
+    withProblem(Eigen::Index{0}, [&](auto const & problem) {
+        sizes = {
+            valueDimension(problem.outputSpace()),
+            stagedPointCount(method, problem),
+            problem.inputDifferenceSize(),
+            Factored ? problem.outputDifferenceSize() : Eigen::Index{0}
+        };
+    });
+    auto const [outRows, points, n, m] = sizes;
+    Eigen::Index const d = Factored ? 0 : n;
+    Eigen::Index const l = [&] {
+        if constexpr (Factored)
+        {
+            return method.affine.size();
+        }
+        else
+        {
+            return Eigen::Index{0};
+        }
+    }();
+    Eigen::Index const inRows = columns.rows();
+    Eigen::Index const workRows = columns.workRows(l);
+    Eigen::Index const size = columns.batchSize();
+    Eigen::Index const total = points * count;
+    Eigen::Index const slots = batchColumns<P>(total, size);
+    // Every Gaussian's outputs, then its root, then its Jacobians, then its points' inputs, then the work of
+    // a batch per slot, then the room of any dual numbers, aligned within whole scalars.
+    Eigen::Index const rootsAt = outRows * total;
+    Eigen::Index const jacobiansAt = rootsAt + d * d * count;
+    Eigen::Index const inputsAt = jacobiansAt + m * l * total;
+    Eigen::Index const workAt = inputsAt + inRows * total;
+    Eigen::Index const roomAt = workAt + workRows * slots;
+    std::size_t const bytes = Factored ? columns.template dualBytes<Scalar>(slots) : 0;
+    scratch.resize(std::size_t(roomAt) + (bytes + sizeof(Scalar) - 1) / sizeof(Scalar));
+    Scalar * const data = scratch.data();
+    forEachIndex(policy, count, [&](Eigen::Index i) {
+        withProblem(i, [&](auto const & problem) {
+            EMRYS_FILTER_ASSERT(
+                stagedPointCount(method, problem) == points && problem.inputDifferenceSize() == n
+                && "every transform of a staged step has the same points"
+            );
+            auto x = Eigen::Map<Matrix>{data + inputsAt + inRows * points * i, inRows, points};
+            auto outputs = Eigen::Map<Matrix>{data + outRows * points * i, outRows, points};
+            auto const put = [&](Eigen::Index k, auto const & point) {
+                columns.put(problem, i, point, x.col(k), outputs.col(k));
+            };
+            if constexpr (Factored)
+            {
+                static_cast<void>(preparePoints(method, problem, put));
+            }
+            else
+            {
+                Eigen::Map<Matrix>{data + rootsAt + d * d * i, d, d} = preparePoints(method, problem, put);
+            }
+        });
+    });
+    forEachBatch(std::forward<P>(policy), total, size, [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+        auto outputs = Eigen::Map<Matrix>{data + outRows * begin, outRows, length};
+        auto work = Eigen::Map<Matrix>{data + workAt + workRows * slot, workRows, length};
+        auto const x = Eigen::Map<Matrix const>{data + inputsAt + inRows * begin, inRows, length};
+        if constexpr (Factored)
+        {
+            auto jacobians = Eigen::Map<Matrix>{data + jacobiansAt + m * l * begin, m, l * length};
+            columns.evaluateFactored(outputs, jacobians, x, work, data + roomAt, bytes, slot);
+        }
+        else
+        {
+            columns.evaluate(outputs, x, work);
+        }
+    });
+    return StagedPoints<Scalar>{data, count, outRows, points, d, m, l};
 }
 
 /** The tag of an input \a T of transform(): an uncertain input's space, a withCross() one's input's,

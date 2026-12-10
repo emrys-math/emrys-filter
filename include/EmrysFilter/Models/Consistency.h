@@ -698,7 +698,7 @@ public:
             internal::differenceBlockRows<Path>(estimate.space()).size);
     }
 
-    /** Adds the repetitions  repetitions of the repeated block that  Path runs through, as
+    /** Adds the repetitions \a repetitions of the repeated block that \a Path runs through, as
      * add<Path>(truth, estimate) adds a block: their nees<Path>(truth, estimate, repetitions), with
      * the difference dimension of what is selected as the degrees of freedom (decisions.md
      * [repetition-selections]).

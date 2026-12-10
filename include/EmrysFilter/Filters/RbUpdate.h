@@ -355,6 +355,10 @@ updateGivenShared(
  * %Gaussian's mean and the point, its values and Jacobians held in \a scratch, a buffer of scalars
  * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
  * point's update then linearizes from its own, and is, bitwise, the one that calls the function.
+ * Where stagesPointsUpdate says so, the function is called once per batch of every point's sigma points
+ * instead (evaluatePointsForEach(), MeasurementColumns), over the rest and, for a cell with a kernel, the
+ * kernel, which every cell of a grid has or none does, so that every point's transform has as many
+ * points; each point's update then takes its moments from its own outputs.
  *
  * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
  * through update(prior, measurement, given).
@@ -397,8 +401,32 @@ updateGivenEach(
         PinnedMeasurement<typename Points::SpaceType, typename Points::PathType, M>{points.space(), measurement};
     using Scalar = typename ConditionalType::Scalar;
     constexpr bool staged = stagesUpdate<typename Points::SpaceType, M>;
+    constexpr bool stagedPoints = !staged && stagesPointsUpdate<typename Points::SpaceType, M>;
     auto const evaluations = [&] {
-        if constexpr (staged)
+        if constexpr (stagedPoints)
+        {
+            auto const & resolved = f.resolved();
+            // The measurement space sized once, by the first point's transform.
+            auto const outputSpace = withPoint(points, 0, [&](auto const & pinned) {
+                return pinnedOutputSpace(conditionals.conditional(0), f, pinned);
+            });
+            return evaluatePointsForEach<Scalar>(
+                executionPolicy,
+                resolved.method(),
+                points.size(),
+                [&](Eigen::Index i, auto const & use) {
+                    withPoint(points, i, [&, i](auto const & pinned) {
+                        pinnedProblemFor(conditionals.conditional(i), f, pinned, outputSpace, use);
+                    });
+                },
+                scratch,
+                MeasurementColumns<std::remove_cvref_t<decltype(resolved)>, std::remove_cvref_t<decltype(f)>>{
+                    resolved,
+                    &f
+                }
+            );
+        }
+        else if constexpr (staged)
         {
             auto const wholeStateAt = [&](Eigen::Index i) {
                 return withPoint(points, i, [&, i](auto const & pinned) {
@@ -431,7 +459,7 @@ updateGivenEach(
     forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
         // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
         auto updated = withPoint(points, i, [&, i](auto const & pinned) {
-            if constexpr (staged)
+            if constexpr (staged || stagedPoints)
             {
                 return updateBranchesWith<true>(conditionals.conditional(i), f, pinned, evaluations.given(i));
             }

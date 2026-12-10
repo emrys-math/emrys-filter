@@ -366,6 +366,94 @@ private:
     Eigen::Index m_n;        ///< a Jacobian's columns
 };
 
+/** What a staged sigma-point step gives one %Gaussian's transform in place of evaluating its points:
+ * \a root, the root of the joint covariance that spread them, \a outputs, the function's values at
+ * them, a column per point in the method's order, and under a factored transform \a jacobians, the
+ * function's Jacobian in the affine coordinates at each, a block of columns per point, which a batch of
+ * every %Gaussian's points wrote (evaluatePointsForEach(), decisions.md [batched-functions]).
+ */
+template <typename Root, typename Outputs, typename Jacobians = Outputs>
+struct GivenPoints
+{
+    Root root;            ///< \f$ S \f$, over the joint input's differences, or empty under a factored transform
+    Outputs outputs;      ///< the function's value at each point, one per column
+    Jacobians jacobians;  ///< the Jacobian in the affine coordinates at each point, or empty
+};
+
+/** What preparePoints() returns where the transform's last stage spreads the points again, a factored
+ * transform's, so that a staged step keeps no root for it.
+ */
+struct NoStagedRoot
+{};
+
+/** Whether \a T is a GivenPoints. */
+template <typename T>
+inline constexpr bool isGivenPoints = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Root, typename Outputs, typename Jacobians>
+inline constexpr bool isGivenPoints<GivenPoints<Root, Outputs, Jacobians>>{true};
+
+/// \endcond
+
+/** The roots and outputs a staged sigma-point step wrote into a filter's scratch, one %Gaussian's
+ * given() to its transform (evaluatePointsForEach(), decisions.md [batched-functions]). Valid while
+ * the scratch is unchanged.
+ */
+template <typename Scalar>
+class StagedPoints
+{
+public:
+
+    /// a part
+    using MatrixType =
+        Eigen::Map<MatrixOf<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic> const>;
+
+    /** The parts at \a data: \a count blocks of outputs, \a outRows by \a points, then as many roots,
+     * \a d by \a d, then as many blocks of Jacobians, \a m by \a l columns per point.
+     */
+    StagedPoints(
+        Scalar const * data,
+        Eigen::Index count,
+        Eigen::Index outRows,
+        Eigen::Index points,
+        Eigen::Index d,
+        Eigen::Index m = 0,
+        Eigen::Index l = 0
+    )
+        : m_data{data}
+        , m_count{count}
+        , m_outRows{outRows}
+        , m_points{points}
+        , m_d{d}
+        , m_m{m}
+        , m_l{l}
+    {}
+
+    /** \returns the root, the outputs, and the Jacobians of %Gaussian \a i, as its transform takes them */
+    [[nodiscard]] GivenPoints<MatrixType, MatrixType>
+    given(Eigen::Index i) const
+    {
+        Eigen::Index const outputs = m_outRows * m_points;
+        Eigen::Index const jacobiansAt = (outputs + m_d * m_d) * m_count;
+        return {
+            MatrixType{m_data + outputs * m_count + m_d * m_d * i, m_d, m_d},
+            MatrixType{m_data + outputs * i, m_outRows, m_points},
+            MatrixType{m_data + jacobiansAt + m_m * m_l * m_points * i, m_m, m_l * m_points}
+        };
+    }
+
+private:
+
+    Scalar const * m_data;   ///< the scratch
+    Eigen::Index m_count;    ///< how many %Gaussians
+    Eigen::Index m_outRows;  ///< an output's rows
+    Eigen::Index m_points;   ///< the points of each
+    Eigen::Index m_d;        ///< a root's size
+    Eigen::Index m_m;        ///< a Jacobian's rows
+    Eigen::Index m_l;        ///< a Jacobian's columns per point
+};
+
 /** The Space concept as a type trait usable in a requires clause on a template parameter pack. */
 template <typename T>
 concept IsSpace = Space<T>;
@@ -510,6 +598,10 @@ struct TransformArgs
     }();
 };
 
+/** Tags a Transform whose output space is already sized, which does not call its function to size it. */
+struct SizedOutput
+{};
+
 /** A function of the arguments of transform(), evaluated at a point of the joint uncertain input.
  *
  * The joint input is the concatenation of the uncertain inputs. Its values, which \a f receives,
@@ -646,6 +738,24 @@ public:
                 && "the function's output does not fit the output space"
             );
         }
+    }
+
+    /** Lays out the joint input of \a args for \a f with \a outputSpace already the size of \a f's
+     * output, as another Transform of the same \a f sized it, so that \a f is not called to size it: a
+     * staged step's transforms of several %Gaussians, whose points one batch evaluates
+     * (evaluatePointsForEach(), decisions.md [batched-functions]).
+     */
+    Transform(SizedOutput, F & f, OutputSpace const & outputSpace, Args const &... args)
+        : m_f{f}
+        , m_outputSpace{outputSpace}
+        , m_args{args...}
+    {
+        forEachUncertain([this]<std::size_t I>(auto const & input) {
+            m_offsets[I] = m_inputSize;
+            m_differenceOffsets[I] = m_inputDifferenceSize;
+            m_inputSize += input.valueDimension();
+            m_inputDifferenceSize += input.differenceDimension();
+        });
     }
 
     /** \returns the output's space, with its sizes */
@@ -1190,8 +1300,11 @@ private:
         }
     }
 
+public:
+
     /** \returns argument \a I for a batch evaluation: its rows of \a x, a column per point, if
-     * uncertain, otherwise itself
+     * uncertain, otherwise itself. A staged step reads a point's arguments by it, so that it lays out
+     * the model's input as the transform's own batch does (evaluatePointsForEach()).
      */
     template <std::size_t I, typename X>
     [[nodiscard]] decltype(auto)
@@ -1212,6 +1325,8 @@ private:
             return (arg);
         }
     }
+
+private:
 
     /** Declared only, for Returned: the type of \a f called with argument() of each \a I, and with
      * \a T as its explicit template argument where it takes one (WithScalar).

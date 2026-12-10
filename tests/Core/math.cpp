@@ -20,7 +20,7 @@
 namespace
 {
 
-//  x, read through a volatile so that the compiler cannot fold a call on it. GCC folds a libm
+// \a x, read through a volatile so that the compiler cannot fold a call on it. GCC folds a libm
 // call on a constant with MPFR, correctly rounded, which glibc's erfc at run time may miss by an
 // ulp, so a test that compares two calls passes each the same run-time argument.
 template <typename T>

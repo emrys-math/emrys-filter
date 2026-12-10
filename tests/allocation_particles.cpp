@@ -866,6 +866,29 @@ TEST(Allocation, RbpFilterWithBatchedModelsStepsWithinItsResource)
     );
 }
 
+// An RbParticleFilter whose particles each have a covariance of their own propagates and updates by the unscented
+// transform through batched models, every particle's sigma points in one call, their inputs, outputs, and roots in the
+// filter's and the result's scratch from its own resource, so it allocates nothing after warm-up ([batched-functions],
+// [allocation]).
+TEST(Allocation, RbpFilterWithCovariancesPerParticleStagesSigmaPointsWithinItsResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto rng = std::mt19937_64{4};
+    auto state =
+        Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, PerPointCovariance{}, allocator);
+    state.setCapacity(particleCount);
+    auto filter = RbParticleFilter{batchedModel(), std::move(state), Emrys::methods::unscented()};
+    auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
+    expectStepsAllocateNothing(
+        [&](int) {
+            filter.propagate(timeStep, rng);
+            EXPECT_TRUE(filter.update(batchedRangeRateFix(0.4), result));
+        },
+        &resource
+    );
+}
+
 // An RbParticleFilter over a pmr ParticleGaussian, under both covariance forms, steps by the measurement
 // into one result, resamples, moves by Metropolis, and takes an auxiliary step without allocating after
 // warm-up: the steps' scratch and record are grown by the first.

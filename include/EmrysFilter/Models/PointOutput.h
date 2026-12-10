@@ -349,7 +349,7 @@ public:
 
 private:
 
-    /** A compile-time error unless  Out, the output space a call names, is a Space. */
+    /** A compile-time error unless \a Out, the output space a call names, is a Space. */
     template <typename Out>
     static consteval void
     checkOutput()

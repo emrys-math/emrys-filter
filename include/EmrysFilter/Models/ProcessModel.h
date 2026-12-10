@@ -562,7 +562,7 @@ public:
 
     static constexpr bool IsAffine = true;  ///< affine in the whole state, so its Jacobian is the same everywhere
 
-    /// its $ F $ is of one step, so that only fixedStep() takes it (internal::holdsOneStep)
+    /// its \f$ F \f$ is of one step, so that only fixedStep() takes it (internal::holdsOneStep)
     static constexpr bool HoldsOneStep = true;
 
     /** The function of \a matrix. */
@@ -3688,10 +3688,6 @@ public:
         Eigen::Index const count = states.cols();
         auto values = ValuesOf<Y, T>{};
         values.resize(valueDimension(m_out), count);
-        auto wanted = std::array<bool, std::tuple_size_v<InputBlocks<In>>>{};
-        [&]<std::size_t... I>(std::index_sequence<I...>) {
-            ((wanted[I] = Base::template itemFactored<I>()), ...);
-        }(std::make_index_sequence<ItemCount>{});
         Eigen::Index const l = jacobians.cols() / std::max<Eigen::Index>(count, 1);
         using OutJacobians = MatrixOf<
             T,
@@ -3701,7 +3697,39 @@ public:
             J::MaxColsAtCompileTime>;
         auto outJacobians = OutJacobians{};
         outJacobians.resize(differenceDimension(m_out), l * count);
-        callBatchedWithJacobians(
+        stepBatchWithAffineJacobians(x, dt, values, outJacobians);
+        scatterColumns(y, states, values);
+        scatterAffineJacobians(jacobians, outJacobians, count);
+    }
+
+    /// whether the batched function's Jacobian is taken in dual numbers, its mark giving none
+    static constexpr bool DifferentiatesBatches =
+        BatchedFunction && std::is_same_v<BatchMarkOrNone<Function>, NoJacobians>;
+
+    /** Calls the batched function once over \a x, the inputs of a batch, a column per point, over \a dt,
+     * writing into \a values a column per point in the output space and into \a outJacobians its Jacobian
+     * over the items the model's affine() factors out, a block of columns per point with a row per
+     * output difference, any dual numbers it is differentiated in made in \a room, or in storage of their
+     * own where it is null (internal::callBatchedWithJacobiansIn()): propagateColumnsWithAffineJacobians()
+     * before its scatters.
+     */
+    template <typename X, typename TimeScalar, typename Values, typename OutJacobians>
+    void
+    stepBatchWithAffineJacobians(
+        X const & x,
+        TimeScalar dt,
+        Values & values,
+        OutJacobians & outJacobians,
+        BatchDual<In, typename X::Scalar> * room = nullptr
+    ) const
+        requires BatchedFunction
+    {
+        auto wanted = std::array<bool, std::tuple_size_v<InputBlocks<In>>>{};
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            ((wanted[I] = Base::template itemFactored<I>()), ...);
+        }(std::make_index_sequence<ItemCount>{});
+        callBatchedWithJacobiansIn(
+            room,
             model().function(),
             m_in,
             m_out,
@@ -3712,13 +3740,26 @@ public:
             outJacobians,
             dt
         );
-        scatterColumns(y, states, values);
+    }
+
+    /** Writes into \a jacobians the step's Jacobian over the items affine() factors out at each of
+     * \a count points, a block of columns per point with a row per state difference, from
+     * \a outJacobians, the function's, as stepBatchWithAffineJacobians() writes them: the identity on a
+     * state block factored out and not written, which the step carries, and the function's rows on the
+     * blocks written.
+     */
+    template <typename J, typename OutJacobians>
+    void
+    scatterAffineJacobians(J && jacobians, OutJacobians const & outJacobians, Eigen::Index count) const
+    {
+        using T = typename std::remove_cvref_t<J>::Scalar;
         if constexpr (Whole)
         {
             jacobians = outJacobians;
         }
         else
         {
+            Eigen::Index const l = jacobians.cols() / std::max<Eigen::Index>(count, 1);
             jacobians.setZero();
             Eigen::Index offset = 0;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -3872,7 +3913,17 @@ public:
     scatterColumns(Y & y, States const & states, Values const & values) const
     {
         y = states;
-        for (Eigen::Index j = 0; j < states.cols(); ++j)
+        scatterEach(y, values);
+    }
+
+    /** Replaces in each column of \a y, a state, the blocks written by the column of \a values, a
+     * column each in the output space: scatterColumns() with the states already in \a y
+     */
+    template <typename Y, typename Values>
+    void
+    scatterEach(Y && y, Values const & values) const
+    {
+        for (Eigen::Index j = 0; j < values.cols(); ++j)
         {
             auto column = y.col(j);
             scatter(column, values.col(j));
@@ -4155,6 +4206,19 @@ private:
 
 template <typename R, typename TimeScalar>
 class ProcessStepValues;
+
+/** Whether \a T is a ProcessStepValues: a step that evaluates batches where its model's function is
+ * batched. A trait rather than a test for its members, which MSVC 19.52 looks up in the enclosing class
+ * for a lambda defined in a member function.
+ */
+template <typename T>
+inline constexpr bool isProcessStepValues = false;
+
+/// \cond
+template <typename R, typename TimeScalar>
+inline constexpr bool isProcessStepValues<ProcessStepValues<R, TimeScalar>> = true;
+
+/// \endcond
 
 /** The step of the resolved process model \a R over a fixed time step as the transforms call it:
  * at a state and a vector per uncertain input (ResolvedProcess::propagate()), and for a batched
@@ -4718,27 +4782,302 @@ using ResolvedProcessOf = decltype(resolveProcess(
     std::declval<Space const &>()
 ));
 
+/** Whether the transform of a step by the sigma-point \a Method through the resolved model \a R can be
+ * staged as propagateEachBySigmaPoints() stages it: a method whose transform runs in stages
+ * (stagesPoints) and a batched function, with any coordinates that affine() names factored out as
+ * transformStep() factors them (decisions.md [batched-functions]).
+ */
+template <typename Method, typename Space, typename R>
+inline constexpr bool stagesSigmaPoints = [] {
+    if constexpr (stagesPoints<Method>)
+    {
+        return R::BatchedFunction;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
 /** Whether propagateInPlace(method, state, model, dt, inputs...) of several %Gaussians in \a Space,
- * by \a Method through \a Model, can be staged as propagateEachByJacobian() stages it, one call of
- * the model's function per batch: Linearized, no reference to linearize about, no uncertain inputs,
- * and a batched function that writes its Jacobians (decisions.md [batched-functions]).
+ * by \a Method through \a Model, can be staged, one call of the model's function per batch: as
+ * propagateEachByJacobian() stages it under Linearized with a batched function that writes its
+ * Jacobians, or as propagateEachBySigmaPoints() stages it where stagesSigmaPoints says so; with no
+ * reference to linearize about either way (decisions.md [batched-functions]).
  */
 template <typename Method, typename Space, typename Model, typename... Inputs>
 inline constexpr bool stagesPropagation = [] {
-    if constexpr ((isLinearizedAbout<Inputs> || ...) || !std::is_same_v<Method, methods::Linearized>)
+    if constexpr ((isLinearizedAbout<Inputs> || ...))
     {
         return false;
     }
     else
     {
         using R = ResolvedProcessOf<Space, Model, Inputs...>;
-        return propagatesByJacobian<Method, R> && R::BatchedWithJacobians;
+        if constexpr (std::is_same_v<Method, methods::Linearized>)
+        {
+            return propagatesByJacobian<Method, R> && R::BatchedWithJacobians;
+        }
+        else
+        {
+            return stagesSigmaPoints<Method, Space, R>;
+        }
     }
 }();
 
-/** propagateInPlace(method, state, model, dt, inputs...) of \a count %Gaussians in \a space, staged as
- * propagateEachByJacobian() stages them where stagesPropagation says so: \a meanAt, \a forEachState,
- * \a policy, and \a scratch as it takes them.
+/** How evaluatePointsForEach() lays out the points of steps through the resolved model \a R over a
+ * time step, and calls its batched function over them: at a point of %Gaussian \a i, the whole state
+ * <tt>stateOf(i, first)</tt> gives from the point's first argument is the transform's output, but for
+ * the blocks the step writes, and the model's input gathered from it and the point's other arguments,
+ * the uncertain inputs, its column, as ResolvedProcess::propagateColumns() lays out the transform's own
+ * batch, so that each output is the one that batch gives it.
+ */
+template <typename R, typename TimeScalar, typename StateOf>
+struct ProcessColumns
+{
+    R const & resolved;       ///< the resolved model
+    TimeScalar dt;            ///< the time step
+    StateOf const & stateOf;  ///< the whole state at a point of a %Gaussian
+
+    /** \returns the rows of the model's input */
+    [[nodiscard]] Eigen::Index
+    rows() const
+    {
+        return valueDimension(resolved.in());
+    }
+
+    /** \returns the rows of a call's work per column: the model's output, and with \a l affine
+     * coordinates its Jacobian in them, a row per output difference
+     */
+    [[nodiscard]] Eigen::Index
+    workRows(Eigen::Index l) const
+    {
+        return valueDimension(resolved.out()) + differenceDimension(resolved.out()) * l;
+    }
+
+    /** \returns the bytes of the dual numbers that \a columns columns of a batch are differentiated in, none
+     * where the function writes its Jacobians
+     */
+    template <typename T>
+    [[nodiscard]] std::size_t
+    dualBytes(Eigen::Index columns) const
+    {
+        if constexpr (R::DifferentiatesBatches)
+        {
+            return batchDualBytes<T>(resolved.in(), resolved.out(), columns);
+        }
+        else
+        {
+            return 0;
+        }
+    }
+
+    /** \returns the most columns one call takes */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return resolved.batchSize();
+    }
+
+    /** Writes the whole state at \a point of %Gaussian \a i, a point of \a problem's joint input, into
+     * \a output and the model's input there into \a column
+     */
+    template <typename Problem, typename Point, typename Column, typename Output>
+    void
+    put(Problem const & problem, Eigen::Index i, Point const & point, Column && column, Output && output) const
+    {
+        using T = typename std::remove_cvref_t<Output>::Scalar;
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            output = stateOf(i, problem.template argumentColumns<0>(point));
+            resolved.template gatherColumn<T>(column, output, problem.template argumentColumns<I + 1>(point)...);
+        }(std::make_index_sequence<Problem::ArgInfo::count - 1>{});
+    }
+
+    /** Calls the batched function over \a x and writes its values into the blocks it writes of
+     * \a outputs, the states put() wrote, through \a work
+     */
+    template <typename Outputs, typename X, typename Work>
+    void
+    evaluate(Outputs & outputs, X const & x, Work & work) const
+    {
+        resolved.stepBatch(x, dt, work);
+        resolved.scatterEach(outputs, work);
+    }
+
+    /** evaluate() with the step's Jacobian in the affine coordinates written into \a jacobians, a block
+     * of columns per point, as ResolvedProcess::propagateColumnsWithAffineJacobians() writes it, the
+     * function's value and Jacobian in \a work, and any dual numbers in \a room's \a bytes at \a slot
+     */
+    template <typename Outputs, typename Jacobians, typename X, typename Work, typename T>
+    void
+    evaluateFactored(
+        Outputs & outputs,
+        Jacobians & jacobians,
+        X const & x,
+        Work & work,
+        T * room,
+        std::size_t bytes,
+        Eigen::Index slot
+    ) const
+    {
+        using Matrix = MatrixOf<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const length = x.cols();
+        Eigen::Index const l = jacobians.cols() / std::max<Eigen::Index>(length, 1);
+        Eigen::Index const valueRows = valueDimension(resolved.out());
+        auto values = Eigen::Map<Matrix>{work.data(), valueRows, length};
+        auto functionJacobians =
+            Eigen::Map<Matrix>{work.data() + valueRows * length, differenceDimension(resolved.out()), l * length};
+        BatchDual<typename R::In, T> * duals = nullptr;
+        if constexpr (R::DifferentiatesBatches)
+        {
+            duals =
+                alignedBatchDuals<T, typename R::In>(room, bytes) + (valueDimension(resolved.in()) + valueRows) * slot;
+        }
+        else
+        {
+            static_cast<void>(room);
+            static_cast<void>(bytes);
+            static_cast<void>(slot);
+        }
+        resolved.stepBatchWithAffineJacobians(x, dt, values, functionJacobians, duals);
+        resolved.scatterEach(outputs, values);
+        resolved.scatterAffineJacobians(jacobians, functionJacobians, length);
+    }
+};
+
+/** Moves \a count %Gaussians in \a space in place over \a dt through the resolved model \a resolved by the
+ * sigma-point \a method, as propagate() moves each, in stages (decisions.md [batched-functions]): each
+ * state, \a stateAt(i), spreads its points and the function is called once per batch of every state's
+ * points (evaluatePointsForEach()), into \a scratch; each state, reached by \a forEachState(policy, f),
+ * which calls <tt>f(i, state)</tt> for each under \a policy, then takes its moments from its own outputs
+ * (transformGivenPoints()), with the process noise \a noise added. Each state's result is the one
+ * propagate() gives it, bitwise, since a column depends only on its own point.
+ */
+template <
+    typename P,
+    typename Method,
+    typename Space,
+    typename R,
+    typename Scalar,
+    typename StateAt,
+    typename ForEachState,
+    typename Scratch,
+    typename Noise>
+void
+propagateEachBySigmaPoints(
+    P && policy,
+    Method const & method,
+    Space const & space,
+    R const & resolved,
+    Scalar dt,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    ForEachState const & forEachState,
+    Scratch & scratch,
+    Noise const & noise
+)
+{
+    auto const f = ProcessStep{resolved, dt};
+    auto const identityState = [](Eigen::Index, auto const & point) -> auto const & {
+        return point;
+    };
+    using Gaussian = std::remove_cvref_t<decltype(stateAt(Eigen::Index{0}))>;
+    // The method with the coordinates affine() names factored out, and the call's uncertain inputs after
+    // the state, as transformStep() takes them.
+    auto const pointsMethod = factoringAffine<true>(method, resolved);
+    std::apply(
+        [&](auto const &... inputs) {
+            using Problem = Transform<
+                std::remove_const_t<decltype(f)> const,
+                Space,
+                Gaussian,
+                std::remove_cvref_t<decltype(inputs)>...>;
+            auto const staged = evaluatePointsForEach<Scalar>(
+                policy,
+                pointsMethod,
+                count,
+                [&](Eigen::Index i, auto const & use) {
+                    use(Problem{SizedOutput{}, f, space, stateAt(i), inputs...});
+                },
+                scratch,
+                ProcessColumns<R, Scalar, decltype(identityState)>{resolved, dt, identityState}
+            );
+            forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
+                auto propagated = transformGivenPoints(pointsMethod, staged.given(i), f, space, state, inputs...);
+                propagated.setCovariance(propagated.covarianceLower() + noise);
+                state = std::move(propagated);
+            });
+        },
+        resolved.inputs()
+    );
+}
+
+/** Moves \a count %Gaussians in place through the resolved model \a resolved over \a dt by \a method,
+ * staged as stagesPropagation says (propagateEachByJacobian(), propagateEachBySigmaPoints()), with the
+ * process noise \a noise: \a stateAt, \a forEachState, \a policy, and \a scratch as they take them.
+ */
+template <
+    typename P,
+    typename Method,
+    typename Space,
+    typename R,
+    typename Scalar,
+    typename StateAt,
+    typename ForEachState,
+    typename Scratch,
+    typename Noise>
+void
+propagateEachStaged(
+    P && policy,
+    Method const & method,
+    Space const & space,
+    R const & resolved,
+    Scalar dt,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    ForEachState const & forEachState,
+    Scratch & scratch,
+    Noise const & noise
+)
+{
+    if constexpr (std::is_same_v<Method, methods::Linearized>)
+    {
+        using Matrix = typename Moments<Space, Scalar>::MatrixType;
+        propagateEachByJacobian(
+            std::forward<P>(policy),
+            resolved,
+            dt,
+            count,
+            [&](Eigen::Index i) -> auto const & {
+                return stateAt(i).mean();
+            },
+            forEachState,
+            scratch,
+            [&](Matrix & cov) {
+                cov += noise;
+            }
+        );
+    }
+    else
+    {
+        propagateEachBySigmaPoints(
+            std::forward<P>(policy),
+            method,
+            space,
+            resolved,
+            dt,
+            count,
+            stateAt,
+            forEachState,
+            scratch,
+            noise
+        );
+    }
+}
+
+/** propagateInPlace(method, state, model, dt, inputs...) of \a count %Gaussians in \a space, staged
+ * where stagesPropagation says so (propagateEachStaged()): \a stateAt(i) gives state \a i, and
+ * \a forEachState, \a policy, and \a scratch are as it takes them.
  */
 template <
     typename P,
@@ -4746,7 +5085,7 @@ template <
     typename Space,
     typename Scalar,
     ProcessModel Model,
-    typename MeanAt,
+    typename StateAt,
     typename ForEachState,
     typename Scratch,
     typename... Inputs>
@@ -4754,12 +5093,12 @@ template <
 void
 propagateEachInPlace(
     P && policy,
-    Method const & /*method*/,
+    Method const & method,
     Space const & space,
     Model const & model,
     Scalar dt,
     Eigen::Index count,
-    MeanAt const & meanAt,
+    StateAt const & stateAt,
     ForEachState const & forEachState,
     Scratch & scratch,
     Inputs const &... inputs
@@ -4768,21 +5107,9 @@ propagateEachInPlace(
     assertPartitions(model, space);
     auto const call = modelWith(std::cref(model), inputs...);
     auto const resolved = resolveProcess(call, space);
-    using Matrix = typename Moments<Space, Scalar>::MatrixType;
     // Every state's step adds the same Q, computed once.
     auto const q = resolved.template noise<Scalar>(dt);
-    propagateEachByJacobian(
-        std::forward<P>(policy),
-        resolved,
-        dt,
-        count,
-        meanAt,
-        forEachState,
-        scratch,
-        [&](Matrix & cov) {
-            cov += q;
-        }
-    );
+    propagateEachStaged(std::forward<P>(policy), method, space, resolved, dt, count, stateAt, forEachState, scratch, q);
 }
 
 /** \returns the LinearizationAbout of the resolved model \a resolved's step over \a dt in \a space
@@ -6084,8 +6411,8 @@ inline constexpr bool stagesFixedStepPropagation = [] {
 }();
 
 /** propagateInPlace(state, model, inputs...) of \a count %Gaussians in \a space over the fixed step of
- * \a model, staged as propagateEachByJacobian() stages them where stagesFixedStepPropagation says so,
- * with the model's cached \f$ Q \f$: \a meanAt, \a forEachState, \a policy, and \a scratch as it takes them.
+ * \a model, staged where stagesFixedStepPropagation says so (propagateEachStaged()), with the model's
+ * cached \f$ Q \f$: \a stateAt, \a forEachState, \a policy, and \a scratch as it takes them.
  */
 template <
     typename P,
@@ -6095,7 +6422,7 @@ template <
     typename Method_,
     typename Scalar_,
     StepCaches Caches_,
-    typename MeanAt,
+    typename StateAt,
     typename ForEachState,
     typename Scratch,
     typename... Inputs>
@@ -6106,7 +6433,7 @@ propagateEachInPlace(
     Space const & space,
     FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
     Eigen::Index count,
-    MeanAt const & meanAt,
+    StateAt const & stateAt,
     ForEachState const & forEachState,
     Scratch & scratch,
     Inputs const &... inputs
@@ -6115,18 +6442,17 @@ propagateEachInPlace(
     assertPartitions(model, space);
     auto const call = modelWith(std::cref(model.model()), inputs...);
     auto const resolved = resolveProcess(call, space);
-    using Matrix = typename Moments<Space, Scalar_>::MatrixType;
-    propagateEachByJacobian(
+    propagateEachStaged(
         std::forward<P>(policy),
+        model.method(),
+        space,
         resolved,
         model.timeStep(),
         count,
-        meanAt,
+        stateAt,
         forEachState,
         scratch,
-        [&](Matrix & cov) {
-            cov += model.noise();
-        }
+        model.noise()
     );
 }
 

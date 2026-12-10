@@ -40,7 +40,7 @@ UNREACHABLE = {
     ('Measurement.h', 'conditioning in place takes noise of one component'):
         'a filter conditions in place only an update of one branch, which mixture noise is not',
     ('MeasurementReads.h', 'the function takes one vector per uncertain input'):
-        'the library calls evaluate() with one vector per input of the measurement it resolved',
+        'the library calls evaluate() and gatherAtState() with one vector per input of the measurement it resolved',
     ('MeasurementReads.h', 'the function takes one vector per uncertain input, or none to read each at its mean'):
         'the library calls evaluateAtState() with the inputs of the measurement it resolved, or none',
     ('MeasurementReads.h', 'the draw takes one vector per uncertain input, or none to read each at its mean'):
@@ -53,9 +53,7 @@ UNREACHABLE = {
     ('RbUpdate.h', 'a measurement weighted by its likelihood alone has logLikelihood(g)'):
         'the filters call updateGivenLikelihood() only for a model with its own likelihood',
     ('ProcessModel.h', 'the step takes one vector per uncertain input, or none to read each at its mean'):
-        'the library calls propagate() with the inputs of the process model it resolved, or none',
-    ('ProcessModel.h', 'the step takes one vector per uncertain input'):
-        'the library calls gatherColumn() with one vector per input of the process model it resolved',
+        'the library calls propagate() and gatherColumn() with the inputs of the process model it resolved, or none',
     ('ImmFilter.h', 'GivenComponent(GivenComponent const &)'):
         'GivenComponent is an internal type that the filter builds in place and passes by reference',
     ('TransformArgs.h', 'a function with more than one uncertain input must return a tuple of Jacobian blocks'):

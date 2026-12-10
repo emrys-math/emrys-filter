@@ -264,10 +264,13 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             // A staged update evaluated the function here already, in a batch (decisions.md
             // [batched-functions]).
             static_assert(std::is_same_v<Method, methods::Linearized>);
-            auto const linearize = [&](auto const & problem) {
-                return linearizeReturnedFrom(problem, resolved.returnedFrom(reference.value, reference.jacobian));
-            };
-            return internal::linearizeMeasurementBy(resolved, linearize, f, read, condition);
+            return internal::linearizeMeasurement(
+                resolved,
+                internal::GivenLinearization<R, Reference>{resolved, reference},
+                f,
+                read,
+                condition
+            );
         }
         else
         {
@@ -281,34 +284,55 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         // (decisions.md [linearization-forms]).
         // A spread by axes that can fail gives the update its error when their root does (decisions.md
         // [sigma-point-axes]).
-        return internal::withValue(
-            internal::transformMeasurement(resolved, method, f, read),
-            [&](auto const & predicted) -> decltype(auto) {
-                using Predicted = std::remove_cvref_t<decltype(predicted)>;
-                using Solved = typename Predicted::CrossMatrix;
-                Solved const solved = internal::solveWithRoot<Solved>(predicted.root(), predicted.whitenedCross());
-                using MeasurementSpace = std::remove_cvref_t<decltype(predicted.output().space())>;
-                typename OutputWithCross<Space, MeasurementSpace, JacobianForm, Scalar>::CrossMatrix const cross =
-                    internal::multiply(stateRead, solved);
-                // The measurement's Jacobian in the blocks read, Sigma_Sy^T P_SS^-1, and N + Omega, for
-                // updates::Joseph.
-                auto const readJacobian =
-                    internal::ReadLinearization{solved.transpose(), reads.differenceIndices(), [&] {
-                                                    using Error = typename Predicted::OutputMatrix;
-                                                    return Error{
-                                                        predicted.inputsCovariance() + predicted.unexplainedCovariance()
-                                                    };
-                                                }};
-                return internal::conditionOnPredictedMeasurement<Statistics>(
-                    prior,
-                    resolved,
-                    predicted.output(),
-                    cross,
-                    readJacobian,
-                    sink
+        // A staged update evaluated the function at the points already, in a batch (decisions.md
+        // [batched-functions]).
+        auto const transformed = [&] {
+            if constexpr (isGivenPoints<Reference>)
+            {
+                return std::apply(
+                    [&](auto const &... inputs) {
+                        return transformGivenPoints(
+                            factoringAffine<false>(method, resolved),
+                            reference,
+                            f,
+                            resolved.space(),
+                            withCross(read),
+                            inputs...
+                        );
+                    },
+                    resolved.inputs()
                 );
             }
-        );
+            else
+            {
+                return internal::transformMeasurement(resolved, method, f, read);
+            }
+        };
+        return internal::withValue(transformed(), [&](auto const & predicted) -> decltype(auto) {
+            using Predicted = std::remove_cvref_t<decltype(predicted)>;
+            using Solved = typename Predicted::CrossMatrix;
+            Solved const solved = internal::solveWithRoot<Solved>(predicted.root(), predicted.whitenedCross());
+            using MeasurementSpace = std::remove_cvref_t<decltype(predicted.output().space())>;
+            typename OutputWithCross<Space, MeasurementSpace, JacobianForm, Scalar>::CrossMatrix const cross =
+                internal::multiply(stateRead, solved);
+            // The measurement's Jacobian in the blocks read, Sigma_Sy^T P_SS^-1, and N + Omega, for
+            // updates::Joseph.
+            auto const readJacobian =
+                internal::ReadLinearization{solved.transpose(), reads.differenceIndices(), [&] {
+                                                using Error = typename Predicted::OutputMatrix;
+                                                return Error{
+                                                    predicted.inputsCovariance() + predicted.unexplainedCovariance()
+                                                };
+                                            }};
+            return internal::conditionOnPredictedMeasurement<Statistics>(
+                prior,
+                resolved,
+                predicted.output(),
+                cross,
+                readJacobian,
+                sink
+            );
+        });
     }
 }
 
@@ -437,6 +461,277 @@ evaluateEachForUpdate(
         );
     });
     return StagedEvaluations<Scalar>{scratch.data(), count, outRows, m, n};
+}
+
+/** Whether an update by \a M of several %Gaussians in \a Space can be staged as evaluatePointsForUpdate()
+ * stages it, one call of the model's function per batch of every %Gaussian's sigma points: a method
+ * whose transform runs in stages (stagesPoints) and a batched function, with any coordinates that
+ * affine() names factored out as transformMeasurement() factors them (decisions.md [batched-functions]).
+ */
+template <typename Space, typename M>
+inline constexpr bool stagesPointsUpdate = [] {
+    using R = ResolvedMeasurement<M, Space>;
+    if constexpr (R::HasMethod && R::HasFunction)
+    {
+        using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
+        if constexpr (stagesPoints<Method>)
+        {
+            return R::BatchedFunction;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** How evaluatePointsForEach() lays out the points of updates by the resolved measurement \a R and calls
+ * its batched function over them: at a point, the model's input gathered from the point's arguments,
+ * the blocks read and the call's uncertain inputs, as ResolvedFunction::evaluateBatch() lays out the
+ * transform's own batch, or where \a Pinned is a PinnedMeasurement, from the whole state it assembles
+ * from the first two, the rest and the given block, and the inputs after them, as
+ * PinnedMeasurement::evaluateBatch() does; so that each output is the one that batch gives it.
+ */
+template <typename R, typename Pinned = void>
+struct MeasurementColumns
+{
+    R const & resolved;     ///< the resolved measurement
+    Pinned const * pinned;  ///< the model over the rest and a given block, or null where a point reads blocks
+
+    /** \returns the rows of the model's input */
+    [[nodiscard]] Eigen::Index
+    rows() const
+    {
+        return valueDimension(resolved.in());
+    }
+
+    /** \returns no rows: the call writes into the outputs and the Jacobians alone */
+    [[nodiscard]] Eigen::Index
+    workRows(Eigen::Index /*l*/) const
+    {
+        return 0;
+    }
+
+    /** \returns the bytes of the dual numbers that \a columns columns of a batch are differentiated in, none
+     * where the function writes its Jacobians
+     */
+    template <typename T>
+    [[nodiscard]] std::size_t
+    dualBytes(Eigen::Index columns) const
+    {
+        if constexpr (R::DifferentiatesBatches)
+        {
+            return batchDualBytes<T>(resolved.in(), resolved.space(), columns);
+        }
+        else
+        {
+            return 0;
+        }
+    }
+
+    /** \returns the most columns one call takes */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+    {
+        return resolved.batchSize();
+    }
+
+    /** Writes the model's input at \a point, a point of \a problem's joint input, into \a column */
+    template <typename Problem, typename Point, typename Column, typename Output>
+    void
+    put(Problem const & problem, Eigen::Index, Point const & point, Column && column, Output &&) const
+    {
+        using T = typename std::remove_cvref_t<Column>::Scalar;
+        if constexpr (std::is_void_v<Pinned>)
+        {
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                column = resolved.template gather<T>(
+                    problem.template argumentColumns<0>(point),
+                    std::tuple{problem.template argumentColumns<I + 1>(point)...}
+                );
+            }(std::make_index_sequence<Problem::ArgInfo::count - 1>{});
+        }
+        else
+        {
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                resolved.template gatherAtState<T>(
+                    column,
+                    pinned->wholeState(
+                        problem.template argumentColumns<0>(point),
+                        problem.template argumentColumns<1>(point)
+                    ),
+                    problem.template argumentColumns<I + 2>(point)...
+                );
+            }(std::make_index_sequence<Problem::ArgInfo::count - 2>{});
+        }
+    }
+
+    /** Calls the batched function over \a x, writing its values into \a outputs */
+    template <typename Outputs, typename X, typename Work>
+    void
+    evaluate(Outputs & outputs, X const & x, Work &) const
+    {
+        resolved.evaluateBatch(x, outputs);
+    }
+
+    /** evaluate() with the function's Jacobian in the affine coordinates written into \a jacobians, a
+     * block of columns per point, any dual numbers in \a room's \a bytes at \a slot
+     */
+    template <typename Outputs, typename Jacobians, typename X, typename Work, typename T>
+    void
+    evaluateFactored(
+        Outputs & outputs,
+        Jacobians & jacobians,
+        X const & x,
+        Work &,
+        T * room,
+        std::size_t bytes,
+        Eigen::Index slot
+    ) const
+    {
+        BatchDual<typename R::In, T> * duals = nullptr;
+        if constexpr (R::DifferentiatesBatches)
+        {
+            duals = alignedBatchDuals<T, typename R::In>(room, bytes)
+                  + (valueDimension(resolved.in()) + valueDimension(resolved.space())) * slot;
+        }
+        else
+        {
+            static_cast<void>(room);
+            static_cast<void>(bytes);
+            static_cast<void>(slot);
+        }
+        resolved.evaluateBatchWithAffineJacobians(x, outputs, jacobians, duals);
+    }
+};
+
+/** \returns a copy of \a Problem's output space, sized as a transform over \a args sizes it, calling
+ * the function once where its size is not fixed at compile time: the space a staged step's transforms
+ * take with SizedOutput, so that none calls it again (evaluatePointsForEach(), decisions.md
+ * [batched-functions])
+ */
+template <typename Problem, typename F, typename OutputSpace, typename... Args>
+[[nodiscard]] OutputSpace
+sizedOutputSpace(F const & f, OutputSpace const & outputSpace, Args const &... args)
+{
+    if constexpr (Problem::OutputSize == Eigen::Dynamic)
+    {
+        return Problem{f, outputSpace, args...}.outputSpace();
+    }
+    else
+    {
+        return outputSpace;
+    }
+}
+
+/** The first stages of an update by \a measurement of \a count %Gaussians in \a space by a sigma-point
+ * method, where stagesPointsUpdate says so (decisions.md [batched-functions]): each state, \a stateAt(i),
+ * spreads its points over the blocks the model reads, and the function is called once per batch of
+ * every state's points under \a policy, into \a scratch, a buffer of \a Scalar from the filter's
+ * allocator (evaluatePointsForEach()). Each state's update then takes its StagedPoints::given() in
+ * place of a reference, and is, bitwise, the one that evaluates the function at its points itself.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
+    requires stagesPointsUpdate<Space, M>
+[[nodiscard]] StagedPoints<Scalar>
+evaluatePointsForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    Scratch & scratch
+)
+{
+    auto const resolved = resolveMeasurement(measurement, space);
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    using Reads = typename R::Reads;
+    using Prior = std::remove_cvref_t<decltype(stateAt(Eigen::Index{0}))>;
+    using Read = GaussianMarginal<Prior, typename Reads::Selection, typename Reads::JointSpace>;
+    auto const & reads = resolved.reads();
+    // The function and the blocks read as updateResolved() makes them, so that each state's transform is
+    // its own, with the call's uncertain inputs after the blocks read, as transformMeasurement() lays them out.
+    auto const f = ResolvedFunction{resolved};
+    using OutputSpace = std::remove_cvref_t<decltype(resolved.space())>;
+    return std::apply(
+        [&](auto const &... inputs) {
+            using Problem = Transform<
+                std::remove_const_t<decltype(f)> const,
+                OutputSpace,
+                CrossMarked<Read>,
+                std::remove_cvref_t<decltype(inputs)>...>;
+            auto const readAt = [&](Eigen::Index i) {
+                return Read{stateAt(i), reads.selection(), reads.space()};
+            };
+            // The measurement space sized once, by the first state's transform.
+            OutputSpace const outputSpace = [&] {
+                if (count == 0)
+                {
+                    return OutputSpace{resolved.space()};
+                }
+                auto const first = readAt(0);
+                return sizedOutputSpace<Problem>(f, resolved.space(), withCross(first), inputs...);
+            }();
+            return evaluatePointsForEach<Scalar>(
+                std::forward<P>(policy),
+                factoringAffine<false>(resolved.method(), resolved),
+                count,
+                [&](Eigen::Index i, auto const & use) {
+                    auto const read = readAt(i);
+                    use(Problem{SizedOutput{}, f, outputSpace, withCross(read), inputs...});
+                },
+                scratch,
+                MeasurementColumns<R>{resolved, nullptr}
+            );
+        },
+        resolved.inputs()
+    );
+}
+
+/** Whether an update by \a M of several %Gaussians in \a Space is staged, by evaluateEachForUpdate() or by
+ * evaluatePointsForUpdate() (decisions.md [batched-functions]).
+ */
+template <typename Space, typename M>
+inline constexpr bool stagesAnyUpdate = stagesUpdate<Space, M> || stagesPointsUpdate<Space, M>;
+
+/** The first stages of an update by \a measurement of \a count %Gaussians in \a space, \a stateAt(i) state
+ * \a i: evaluateEachForUpdate() at their means where stagesUpdate says so, and evaluatePointsForUpdate()
+ * otherwise. \returns the staged evaluations, whose given(i) each state's update takes in place of a
+ * reference.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
+    requires stagesAnyUpdate<Space, M>
+[[nodiscard]] auto
+evaluateForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    Scratch & scratch
+)
+{
+    if constexpr (stagesUpdate<Space, M>)
+    {
+        return evaluateEachForUpdate<Scalar>(
+            std::forward<P>(policy),
+            measurement,
+            space,
+            count,
+            [&](Eigen::Index i) -> auto const & {
+                return stateAt(i).mean();
+            },
+            scratch
+        );
+    }
+    else
+    {
+        return evaluatePointsForUpdate<Scalar>(std::forward<P>(policy), measurement, space, count, stateAt, scratch);
+    }
 }
 
 /** \a state conditioned in place on \a measurement, whose noise has one component, as a filter
@@ -1370,7 +1665,9 @@ namespace internal
  * resolved as \a f, so that a caller updating many Gaussians, each given its own value of the
  * block, as a Rao-Blackwellized filter does, resolves it once; \a value is the given block's value.
  * Where \a given is a GivenEvaluation, a staged update's evaluation of the function at the whole
- * state (evaluateEachForUpdate()), the update linearizes from it rather than calling the function.
+ * state (evaluateEachForUpdate()), the update linearizes from it rather than calling the function, and
+ * where it is a GivenPoints, a staged update's outputs at the update's sigma points (pinnedProblemFor()),
+ * it takes their moments from them.
  */
 template <
     bool Statistics,
@@ -1412,6 +1709,23 @@ updateBranchesWith(
             static_assert(R::InputCount == 0);
             return internal::transformGiven(given, f, resolved.space(), withCross(prior), value);
         }
+        else if constexpr (isGivenPoints<Given>)
+        {
+            return std::apply(
+                [&](auto const &... inputs) {
+                    return internal::transformGivenPoints(
+                        method,
+                        given,
+                        f,
+                        resolved.space(),
+                        withCross(prior),
+                        value,
+                        inputs...
+                    );
+                },
+                resolved.inputs()
+            );
+        }
         else
         {
             return std::apply(
@@ -1442,6 +1756,68 @@ updateBranchesWith(
             }
         },
         NewPosteriors{}
+    );
+}
+
+/** Calls \a use with the Transform that updateBranchesWith(prior, f, value) takes its sigma points over, of
+ * \a f, the model over the rest and a given block, with \a prior marked for the cross-covariance and
+ * the given block's value \a value: the first stage of a staged update (evaluatePointsForEach(),
+ * decisions.md [batched-functions]).
+ */
+template <
+    UncertainInput Prior,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value,
+    typename Use>
+void
+pinnedProblemFor(
+    Prior const & prior,
+    PinnedMeasurement<Space, P, M, Selection> const & f,
+    Value const & value,
+    std::remove_cvref_t<decltype(f.resolved().space())> const & outputSpace,
+    Use const & use
+)
+{
+    auto const marked = withCross(prior);
+    using OutputSpace = std::remove_cvref_t<decltype(f.resolved().space())>;
+    std::apply(
+        [&](auto const &... inputs) {
+            using Problem = Transform<
+                PinnedMeasurement<Space, P, M, Selection> const,
+                OutputSpace,
+                std::remove_cvref_t<decltype(marked)>,
+                Value,
+                std::remove_cvref_t<decltype(inputs)>...>;
+            use(Problem{SizedOutput{}, f, outputSpace, marked, value, inputs...});
+        },
+        f.resolved().inputs()
+    );
+}
+
+/** \returns the measurement space that pinnedProblemFor(prior, f, value, outputSpace, use) takes,
+ * sized as a transform over \a prior and \a value sizes it (sizedOutputSpace())
+ */
+template <UncertainInput Prior, typename Space, typename P, typename M, typename Selection, typename Value>
+[[nodiscard]] std::remove_cvref_t<
+    decltype(std::declval<PinnedMeasurement<Space, P, M, Selection> const &>().resolved().space())>
+pinnedOutputSpace(Prior const & prior, PinnedMeasurement<Space, P, M, Selection> const & f, Value const & value)
+{
+    auto const marked = withCross(prior);
+    using OutputSpace = std::remove_cvref_t<decltype(f.resolved().space())>;
+    return std::apply(
+        [&](auto const &... inputs) {
+            using Problem = Transform<
+                PinnedMeasurement<Space, P, M, Selection> const,
+                OutputSpace,
+                std::remove_cvref_t<decltype(marked)>,
+                Value,
+                std::remove_cvref_t<decltype(inputs)>...>;
+            return sizedOutputSpace<Problem>(f, f.resolved().space(), marked, value, inputs...);
+        },
+        f.resolved().inputs()
     );
 }
 

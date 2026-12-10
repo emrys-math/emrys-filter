@@ -757,15 +757,15 @@ public:
             auto const reading = internal::WithStatistics<std::remove_cvref_t<decltype(reducing)>>{reducing};
             if constexpr (stagesUpdate<M>)
             {
-                // One call of the model's batched function per batch of the components' means, each
-                // component's update then given its value and Jacobian (decisions.md [batched-functions]).
-                auto const staged = internal::evaluateEachForUpdate<Scalar>(
+                // One call of the model's batched function per batch of the components' means or sigma
+                // points, each component's update then given its own outputs (decisions.md [batched-functions]).
+                auto const staged = internal::evaluateForUpdate<Scalar>(
                     executionPolicy,
                     measurement,
                     m_state.space(),
                     m_state.size(),
                     [&](Eigen::Index i) -> auto const & {
-                        return m_state[i].component.mean();
+                        return m_state[i].component;
                     },
                     m_batch
                 );
@@ -910,7 +910,7 @@ private:
     }
 
     /** Whether update(policy, measurement, reduction, result) by \a M calls the model's batched function once
-     * per batch of the components' means, as the recursion's StagesUpdate says.
+     * per batch of the components' means or sigma points, as the recursion's StagesUpdate says.
      */
     template <typename M>
     static constexpr bool stagesUpdate = [] {
@@ -953,7 +953,7 @@ private:
             m_state.space(),
             m_state.size(),
             [&](Eigen::Index i) -> auto const & {
-                return m_state[i].component.mean();
+                return m_state[i].component;
             },
             [&](auto && eachPolicy, auto const & f) {
                 m_state.forEach(std::forward<decltype(eachPolicy)>(eachPolicy), [&](auto & entry) {
