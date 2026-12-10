@@ -38,6 +38,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- The formulas in [the reference documentation](https://emrys-math.github.io/emrys-filter/) that use the AMS macros, such as `\boxplus` and `\boxminus` for a space's operations, `\operatorname`, `\tfrac`, and matrices, render, where each showed "Undefined control sequence": the reference loads MathJax 3 with its `ams` package, in place of MathJax 2 without it.
 - A measurement that reads a block whose size is set at run time and bounded, such as `Linear<Eigen::Dynamic, 4>`, no longer allocates on the heap in an update, so a filter over such a state steps without allocating, as one over fixed-size blocks does, under every method and in every Gaussian form. The update, the iterated update, and the Rao-Blackwellized particle filter's propagation each copied the blocks read into a temporary of no bound.
 
 ## [0.2.0] - 2026-11-30

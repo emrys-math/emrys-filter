@@ -52,6 +52,10 @@ set(DOXYGEN_GENERATE_LATEX NO)
 set(DOXYGEN_GENERATE_XML YES)
 set(DOXYGEN_HAVE_DOT NO)
 set(DOXYGEN_USE_MATHJAX YES)
+# The formulas use the AMS macros (\boxplus, \operatorname, \text, \tfrac, bmatrix), which MathJax
+# typesets only with its ams package loaded; without it each shows "Undefined control sequence".
+set(DOXYGEN_MATHJAX_VERSION MathJax_3)
+set(DOXYGEN_MATHJAX_EXTENSIONS ams)
 set(DOXYGEN_SOURCE_BROWSER NO)
 set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpage.md")
 
