@@ -1037,6 +1037,27 @@ public:
         return m_resolved.batchSize();
     }
 
+    /** Writes into \a y valueAt() at each of a batch of points by one call of the batched function,
+     * point \a j at the rest <tt>restOf(j)</tt> and the given block <tt>pinnedOf(j)</tt>, its input
+     * gathered into \a x, a column per point in the function's input space: the storage the caller
+     * gives, so that nothing is allocated (decisions.md [batched-functions], [allocation]).
+     */
+    template <typename X, typename Y, typename RestOf, typename PinnedOf>
+    void
+    valuesOfBatch(X & x, Y && y, RestOf const & restOf, PinnedOf const & pinnedOf) const
+        requires EvaluatesBatches
+    {
+        using T = typename std::remove_cvref_t<X>::Scalar;
+        m_resolved.template gatherColumnsFromRows<T>(
+            x,
+            [&](Eigen::Index j) {
+                return stateOf(restOf(j), pinnedOf(j));
+            },
+            Eigen::Index{0}
+        );
+        m_resolved.evaluateBatch(x, y);
+    }
+
     /** Writes into \a y the predicted measurement at a batch of points by one call of the batched
      * function: point \a j at the whole state assembled from column \a j of \a xs, the rest, and of
      * \a p, the given block, or \a p itself where it has one column, as a block known exactly does,

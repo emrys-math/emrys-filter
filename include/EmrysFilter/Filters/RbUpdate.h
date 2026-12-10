@@ -247,14 +247,11 @@ updateGivenShared(
     // Each posterior mean is written once, from the prior's, rather than copied and then moved.
     posterior.resizeLike(conditionals);
     auto posteriorMeans = posterior.means();
-    forEachIndex(std::forward<P>(policy), points.size(), [&](Eigen::Index i) {
-        // The point's own predicted measurement, moved by the noise's mean, and the observation's
-        // residual from it.
-        InnovationVector residual = observedResidual<Scalar>(
-            resolved,
-            y.space(),
-            Emrys::plus(y.space(), f.valueAt(conditionals.mean(i), points.center(i)), noise.mean())
-        );
+    // Point i's update from its own predicted measurement, value.
+    auto const updatePoint = [&](Eigen::Index i, auto const & value) {
+        // The predicted measurement moved by the noise's mean, and the observation's residual from it.
+        InnovationVector residual =
+            observedResidual<Scalar>(resolved, y.space(), Emrys::plus(y.space(), value, noise.mean()));
         // One forward substitution, |L^-1 r|^2, where a solve and a dot product take two and more.
         Scalar const nis = cholesky.inverseQuadraticForm(residual);
         result.nisData[std::size_t(i)] = nis;
@@ -263,7 +260,50 @@ updateGivenShared(
         {
             posteriorMeans.col(i) = Emrys::plus(conditionals.space(), conditionals.mean(i), multiply(gain, residual));
         }
-    });
+    };
+    if constexpr (std::remove_cvref_t<decltype(f)>::EvaluatesBatches)
+    {
+        // A batched function is called over the points' means in batches of its batchSize() under
+        // Sequential, its input and output in the result's scratch (decisions.md [batched-functions]).
+        using InMatrix = typename R::template InMatrix<Scalar>;
+        using OutMatrix = typename R::template OutMatrix<Scalar>;
+        Eigen::Index const count = points.size();
+        Eigen::Index const inRows = valueDimension(resolved.in());
+        Eigen::Index const outRows = valueDimension(resolved.space());
+        Eigen::Index const size = resolved.batchSize();
+        Eigen::Index const columns = batchColumns<P>(count, size);
+        result.batchData.resize(std::size_t((inRows + outRows) * columns));
+        Scalar * const data = result.batchData.data();
+        forEachBatch(
+            std::forward<P>(policy),
+            count,
+            size,
+            [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                auto x = Eigen::Map<InMatrix>{data + inRows * slot, inRows, length};
+                auto values = Eigen::Map<OutMatrix>{data + inRows * columns + outRows * slot, outRows, length};
+                f.valuesOfBatch(
+                    x,
+                    values,
+                    [&](Eigen::Index j) {
+                        return conditionals.mean(begin + j);
+                    },
+                    [&](Eigen::Index j) {
+                        return points.center(begin + j);
+                    }
+                );
+                for (Eigen::Index j = 0; j < length; ++j)
+                {
+                    updatePoint(begin + j, values.col(j));
+                }
+            }
+        );
+    }
+    else
+    {
+        forEachIndex(std::forward<P>(policy), points.size(), [&](Eigen::Index i) {
+            updatePoint(i, f.valueAt(conditionals.mean(i), points.center(i)));
+        });
+    }
     if constexpr (!NothingLeft)
     {
         // The covariance update in the measurement's form; updates::Joseph's R is the noise plus the

@@ -3615,13 +3615,17 @@ public:
         MatrixOf<T, valueDimensionAtCompileTime<S>, Eigen::Dynamic, maxValueDimensionAtCompileTime<S>, Eigen::Dynamic>;
 
     /** Writes into \a column the input of the point \a state, a vector in the state space, at the
-     * uncertain inputs \a inputs, one vector each in the order of inputs(): a column of a batch.
+     * uncertain inputs \a inputs, one vector each in the order of inputs(), or with none each at its
+     * mean: a column of a batch.
      */
     template <typename T, typename Column, typename State, typename... Inputs>
     void
     gatherColumn(Column && column, State const & state, Inputs const &... inputs) const
     {
-        static_assert(sizeof...(Inputs) == InputCount, "the step takes one vector per uncertain input");
+        static_assert(
+            sizeof...(Inputs) == InputCount || sizeof...(Inputs) == 0,
+            "the step takes one vector per uncertain input, or none to read each at its mean"
+        );
         column = this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...});
     }
 
@@ -4108,6 +4112,20 @@ public:
         : m_resolved{resolved}
         , m_dt{dt}
     {}
+
+    /** \returns the resolved model */
+    [[nodiscard]] R const &
+    resolved() const
+    {
+        return m_resolved;
+    }
+
+    /** \returns the time step */
+    [[nodiscard]] TimeScalar
+    timeStep() const
+    {
+        return m_dt;
+    }
 
     /** \returns the most points the batched function is given in one call (decisions.md [batched-functions]) */
     [[nodiscard]] Eigen::Index

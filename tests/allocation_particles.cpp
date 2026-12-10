@@ -818,6 +818,54 @@ expectRbpFilterStepsByTheMeasurementWithinItsResource()
     EXPECT_EQ(filter.state().size(), particleCount);
 }
 
+// The range rate from the origin as a batched function, which reads both blocks, so that a Rao-Blackwellized
+// update by it moves the velocity's Gaussian.
+auto
+batchedRangeRateFix(double z)
+{
+    return observe(
+        Emrys::methods::unscented(),
+        Emrys::measurementModel(
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                auto const p = Emrys::block<Position>(inSpace, x);
+                auto const v = Emrys::block<Velocity>(inSpace, x);
+                for (Eigen::Index j = 0; j < x.cols(); ++j)
+                {
+                    Emrys::values(y)(0, j) = p.col(j).dot(v.col(j)) / p.col(j).norm();
+                }
+            },
+            Emrys::batched(),
+            Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+            additiveNoise(
+                GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{0.25}}
+            )
+        ),
+        Eigen::Matrix<double, 1, 1>{z}
+    );
+}
+
+// An RbParticleFilter with a shared covariance whose process and measurement models are batched moves every
+// particle's mean and updates every mean through the functions' batches, kept in the filter's and the result's
+// scratch from its own resource, so it allocates nothing after warm-up ([batched-functions], [allocation]).
+TEST(Allocation, RbpFilterWithBatchedModelsStepsWithinItsResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto rng = std::mt19937_64{4};
+    auto state =
+        Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, SharedCovariance{}, allocator);
+    state.setCapacity(particleCount);
+    auto filter = RbParticleFilter{batchedModel(), std::move(state)};
+    auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
+    expectStepsAllocateNothing(
+        [&](int) {
+            filter.propagate(timeStep, rng);
+            EXPECT_TRUE(filter.update(batchedRangeRateFix(0.4), result));
+        },
+        &resource
+    );
+}
+
 // An RbParticleFilter over a pmr ParticleGaussian, under both covariance forms, steps by the measurement
 // into one result, resamples, moves by Metropolis, and takes an auxiliary step without allocating after
 // warm-up: the steps' scratch and record are grown by the first.

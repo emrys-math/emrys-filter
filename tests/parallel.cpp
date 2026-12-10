@@ -732,6 +732,80 @@ TEST(Parallel, RbParticleFilterMatchesSequential)
     );
 }
 
+// Constant velocity as a batched function, with the noise of makeModel().
+auto
+batchedModel()
+{
+    return Emrys::processModel(
+        [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
+        },
+        Emrys::batched(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.1))
+    );
+}
+
+// The range rate from the origin as a batched function, which reads both blocks, so that an update by it moves
+// the velocity's Gaussian.
+auto
+batchedRangeRateFix(double z)
+{
+    return observe(
+        methods::unscented(),
+        Emrys::measurementModel(
+            [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+                auto const p = Emrys::block<Position>(inSpace, x);
+                auto const v = Emrys::block<Velocity>(inSpace, x);
+                for (Eigen::Index j = 0; j < x.cols(); ++j)
+                {
+                    Emrys::values(y)(0, j) = p.col(j).dot(v.col(j)) / p.col(j).norm();
+                }
+            },
+            Emrys::batched(),
+            Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+            additiveNoise(GaussianParams<Linear<1>>{Vector1::Zero(), Vector1{0.25}})
+        ),
+        Vector1{z}
+    );
+}
+
+// The Rao-Blackwellized particle filter with a shared covariance and batched models under a policy: the
+// propagation moves every particle's mean in batches of at most a chunk, each written by one call, so the particles
+// and their Gaussians are Sequential's, and the update's predicted measurements likewise, so its log-likelihoods
+// are Sequential's ([batched-functions]).
+TEST(Parallel, RbParticleFilterWithBatchedModelsMatchesSequential)
+{
+    auto rng = std::mt19937_64{67};
+    auto sequential = Emrys::RbParticleFilter{
+        batchedModel(),
+        Emrys::drawParticleGaussian<Position>(makeInitial(), manyParticles, rng)
+    };
+    auto parallel = sequential;
+    auto first = std::mt19937_64{71};
+    auto second = std::mt19937_64{71};
+    sequential.propagate(1.0, first);
+    parallel.propagate(std::execution::par, 1.0, second);
+    expectSame(parallel.state().particles().states(), sequential.state().particles().states());
+    for (Index i : {Index{0}, Index{777}, sequential.state().size() - 1})
+    {
+        expectSame(parallel.state().conditional(i).mean(), sequential.state().conditional(i).mean());
+    }
+    auto const update = sequential.update(batchedRangeRateFix(0.4));
+    auto const updateInParallel = parallel.update(std::execution::par, batchedRangeRateFix(0.4));
+    ASSERT_TRUE(update);
+    ASSERT_TRUE(updateInParallel);
+    expectSame(updateInParallel->logLikelihoods(), update->logLikelihoods());
+    for (Index i : {Index{0}, Index{777}, sequential.state().size() - 1})
+    {
+        expectSame(parallel.state().conditional(i).mean(), sequential.state().conditional(i).mean());
+    }
+}
+
 // The Rao-Blackwellized particle filter's steps by the measurement under a policy, with either
 // covariance form: every particle's draws are taken first, so the particles are Sequential's, and the
 // weights and log-likelihoods agree to the rounding of the evidence; the Metropolis move after a

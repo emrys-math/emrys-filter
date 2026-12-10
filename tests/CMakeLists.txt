@@ -145,6 +145,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/model_arguments.cpp
     Models/batched.cpp
     Models/batched_contract.cpp
+    Models/batched_across.cpp
     Models/measurement_model.cpp
     Models/whole_state_models.cpp
     Models/placement.cpp

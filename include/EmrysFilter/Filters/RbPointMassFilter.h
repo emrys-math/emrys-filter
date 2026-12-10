@@ -440,6 +440,7 @@ public:
         {
             // The assignment carried the new state's allocator in, so the scratch follows it.
             m_posterior = decltype(m_posterior){m_state.m_conditionals, m_state.get_allocator()};
+            m_batch = decltype(m_batch){internal::ReBound<allocator_type, Scalar>(m_state.get_allocator())};
             if constexpr (Switching)
             {
                 m_steps.resetScratch(m_state.get_allocator());
@@ -508,8 +509,8 @@ public:
                 [&](auto const & cell) {
                     return Emrys::propagate(m_steps.method(), cell, m_steps.model(), step, inputs...);
                 },
-                [&](auto const & mean) {
-                    return Emrys::propagate(m_state.grid().restSpace(), mean, m_steps.model(), step, inputs...);
+                [&](auto & means) {
+                    moveMeans(policy, means, m_steps.model(), step, inputs...);
                 }
             );
         }
@@ -554,14 +555,8 @@ public:
                 [&](auto const & cell) {
                     return Emrys::propagate(cell, m_steps.model(), inputs...);
                 },
-                [&](auto const & mean) {
-                    return Emrys::propagate(
-                        m_state.grid().restSpace(),
-                        mean,
-                        m_steps.model().model(),
-                        m_steps.model().timeStep(),
-                        inputs...
-                    );
+                [&](auto & means) {
+                    moveMeans(policy, means, m_steps.model().model(), m_steps.model().timeStep(), inputs...);
                 }
             );
         }
@@ -897,12 +892,12 @@ private:
     }
 
     /** Moves each live cell's %Gaussian by \a propagateCell, or under SharedCovariance, the most
-     * probable cell's by \a propagateCell for the shared covariance and each mean by \a propagate:
-     * the body of every form of propagate(), the cells a for-each under \a policy.
+     * probable cell's by \a propagateCell for the shared covariance and every mean by
+     * \a propagateMeans: the body of every form of propagate(), the cells a for-each under \a policy.
      */
-    template <typename P, typename PropagateCell, typename Propagate>
+    template <typename P, typename PropagateCell, typename PropagateMeans>
     void
-    moveCells(P && policy, PropagateCell const & propagateCell, Propagate const & propagate)
+    moveCells(P && policy, PropagateCell const & propagateCell, PropagateMeans const & propagateMeans)
     {
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
@@ -911,9 +906,7 @@ private:
         {
             ConditionalType const propagated = propagateCell(conditionals.conditional(m_state.mostProbable()));
             auto means = conditionals.means();
-            internal::forEachIndex(std::forward<P>(policy), means.cols(), [&](Eigen::Index i) {
-                means.col(i) = propagate(means.col(i));
-            });
+            propagateMeans(means);
             normalizeValues(m_state.grid().restSpace(), means);
             conditionals.sharedCovariance() = propagated.covarianceLower();
         }
@@ -922,6 +915,58 @@ private:
             internal::forEachIndex(std::forward<P>(policy), conditionals.size(), [&](Eigen::Index i) {
                 auto & cell = conditionals.conditional(i);
                 cell = propagateCell(cell);
+            });
+        }
+    }
+
+    /** Moves each of \a means, a column per cell in the rest space, forward by \a dt through \a model with
+     * \a inputs, each uncertain one read at its mean, before process noise, not normalized: the
+     * cells a for-each under \a policy, or, where the model's function is batched, in batches of its
+     * batchSize() under Sequential, its input and output in the filter's scratch
+     * (internal::forEachBatch(), decisions.md [batched-functions]).
+     */
+    template <typename P, typename Means, typename Model, typename TimeScalar, typename... Inputs>
+    void
+    moveMeans(P && policy, Means & means, Model const & model, TimeScalar dt, Inputs const &... inputs)
+    {
+        auto const & space = m_state.grid().restSpace();
+        auto const call = internal::modelWith(std::cref(model), inputs...);
+        auto const resolved = internal::resolveProcess(call, space);
+        using R = std::remove_cvref_t<decltype(resolved)>;
+        auto const step = internal::toScalarTime<Scalar>(dt);
+        Eigen::Index const count = means.cols();
+        if constexpr (R::BatchedFunction)
+        {
+            using X = typename R::template Columns<typename R::In, Scalar>;
+            using Y = typename R::template Columns<typename R::Out, Scalar>;
+            Eigen::Index const inRows = valueDimension(resolved.in());
+            Eigen::Index const outRows = valueDimension(resolved.out());
+            Eigen::Index const size = resolved.batchSize();
+            Eigen::Index const columns = internal::batchColumns<P>(count, size);
+            m_batch.resize(std::size_t((inRows + outRows) * columns));
+            internal::forEachBatch(
+                std::forward<P>(policy),
+                count,
+                size,
+                [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                    auto x = Eigen::Map<X>{m_batch.data() + inRows * slot, inRows, length};
+                    auto y = Eigen::Map<Y>{m_batch.data() + inRows * columns + outRows * slot, outRows, length};
+                    for (Eigen::Index j = 0; j < length; ++j)
+                    {
+                        resolved.template gatherColumn<Scalar>(x.col(j), means.col(begin + j));
+                    }
+                    resolved.stepBatch(Eigen::Map<X const>{x.data(), inRows, length}, step, y);
+                    for (Eigen::Index j = 0; j < length; ++j)
+                    {
+                        means.col(begin + j) = resolved.scattered(means.col(begin + j), y.col(j));
+                    }
+                }
+            );
+        }
+        else
+        {
+            internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                means.col(i) = resolved.propagateValue(means.col(i), step);
             });
         }
     }
@@ -979,6 +1024,10 @@ private:
 
     // Scratch, reused across steps.
     typename StateType::ConditionalsType m_posterior;  ///< the updated distributions
+    /// a batched step's input and output, batchColumns() columns
+    internal::Buffer<Scalar, allocator_type> m_batch{
+        internal::ReBound<allocator_type, Scalar>(m_state.get_allocator())
+    };
 };
 
 namespace internal

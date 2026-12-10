@@ -425,6 +425,7 @@ public:
         , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
         , m_normals(ScalarAllocator(m_state.get_allocator()))
         , m_moved(ScalarAllocator(m_state.get_allocator()))
+        , m_batch(ScalarAllocator(m_state.get_allocator()))
         , m_ratios(ScalarAllocator(m_state.get_allocator()))
         , m_lookAheads(ScalarAllocator(m_state.get_allocator()))
         , m_held(ScalarAllocator(m_state.get_allocator()))
@@ -500,7 +501,7 @@ public:
             m_candidateResult = UpdateType{m_state.get_allocator()};
             m_normals = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
             m_moved = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
-            for (auto * buffer : {&m_ratios, &m_lookAheads, &m_held, &m_spare, &m_record})
+            for (auto * buffer : {&m_batch, &m_ratios, &m_lookAheads, &m_held, &m_spare, &m_record})
             {
                 *buffer = internal::Buffer<Scalar_, Allocator_>(ScalarAllocator(m_state.get_allocator()));
             }
@@ -1311,9 +1312,7 @@ private:
                     std::forward<P>(policy),
                     rng,
                     resolved.template noise<Scalar_>(step),
-                    [&](auto const & x, auto const &... in) {
-                        return resolved.propagateValue(x, step, in...);
-                    },
+                    internal::ProcessStepValues<std::remove_cvref_t<decltype(resolved)>, Scalar_>{resolved, step},
                     internal::inputOf(uncertain)...
                 );
             },
@@ -1337,9 +1336,9 @@ private:
                     std::forward<P>(policy),
                     rng,
                     model.noise(),
-                    [&](auto const & x, auto const &... in) {
-                        return resolved.propagateValue(x, model.timeStep(), in...);
-                    },
+                    internal::ProcessStepValues<
+                        std::remove_cvref_t<decltype(resolved)>,
+                        std::remove_cvref_t<decltype(model.timeStep())>>{resolved, model.timeStep()},
                     internal::inputOf(uncertain)...
                 );
             },
@@ -1663,7 +1662,10 @@ private:
 
     /** Draws each particle's new value from the propagation given it, by \a propagate (the whole
      * state's step) with \a inputs and the process noise \a noise, and conditions the rest on the
-     * draw, the particles a for-each under \a policy: the body of every form of propagate().
+     * draw, the particles a for-each under \a policy: the body of every form of propagate(). With a
+     * shared covariance and a step that evaluates batches, every particle's mean is moved by its
+     * resolved model in batches of the function's batchSize() under Sequential, its input and output
+     * in the filter's scratch (internal::forEachBatch(), decisions.md [batched-functions]).
      */
     template <typename P, typename G, typename Derived, typename Propagate, typename... Inputs>
     void
@@ -1698,11 +1700,52 @@ private:
             auto const conditioning =
                 internal::pinnedConditioning(split, propagateGiven(m_state.mostProbable()).covarianceLower());
             auto means = conditionals.means();
-            internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
-                auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), inputs.mean()...);
-                normalizeValues(space, mean);
-                internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
-            });
+            if constexpr (Propagate::EvaluatesBatches)
+            {
+                auto const & resolved = propagate.resolved();
+                using R = std::remove_cvref_t<decltype(resolved)>;
+                using X = typename R::template Columns<typename R::In, Scalar_>;
+                using Y = typename R::template Columns<typename R::Out, Scalar_>;
+                Eigen::Index const inRows = valueDimension(resolved.in());
+                Eigen::Index const outRows = valueDimension(resolved.out());
+                Eigen::Index const size = resolved.batchSize();
+                Eigen::Index const columns = internal::batchColumns<P>(count, size);
+                m_batch.resize(std::size_t((inRows + outRows) * columns));
+                internal::forEachBatch(
+                    std::forward<P>(policy),
+                    count,
+                    size,
+                    [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                        auto x = Eigen::Map<X>{m_batch.data() + inRows * slot, inRows, length};
+                        auto y = Eigen::Map<Y>{m_batch.data() + inRows * columns + outRows * slot, outRows, length};
+                        for (Eigen::Index j = 0; j < length; ++j)
+                        {
+                            Eigen::Index const i = begin + j;
+                            resolved.template gatherColumn<Scalar_>(
+                                x.col(j),
+                                split.assemble(means.col(i), m_state.particle(i)),
+                                inputs.mean()...
+                            );
+                        }
+                        resolved.stepBatch(Eigen::Map<X const>{x.data(), inRows, length}, propagate.timeStep(), y);
+                        for (Eigen::Index j = 0; j < length; ++j)
+                        {
+                            Eigen::Index const i = begin + j;
+                            auto mean = resolved.scattered(split.assemble(means.col(i), m_state.particle(i)), y.col(j));
+                            normalizeValues(space, mean);
+                            internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
+                        }
+                    }
+                );
+            }
+            else
+            {
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), inputs.mean()...);
+                    normalizeValues(space, mean);
+                    internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
+                });
+            }
             conditionals.sharedCovariance() = conditioning.cov;
         }
         else
@@ -2662,6 +2705,7 @@ private:
     typename StateType::ConditionalsType m_posterior;  ///< the updated or propagated distributions
     internal::Buffer<Scalar_, Allocator_> m_normals;   ///< standard normal draws, one column per particle
     internal::Buffer<Scalar_, Allocator_> m_moved;     ///< the particles' new values
+    internal::Buffer<Scalar_, Allocator_> m_batch;     ///< a batched step's input and output, batchColumns() columns
 
     // The scratch of step(), auxiliaryStep(), and metropolisMove(), grown by the first of them.
 
