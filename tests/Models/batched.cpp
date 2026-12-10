@@ -1002,11 +1002,11 @@ TEST(Batched, ACompositionForwardsItsPartsJacobians)
     }
 }
 
-// onEach() calls a batched model once per repetition over the transform's points: three escorts and a
-// lead, sixteen coordinates, so three calls of 2 * 16 + 1 columns each. The flight's size is a run-time
-// count, so the transform first sizes its output by the function at the mean, a call of one column per
-// repetition.
-TEST(Batched, OnEachCallsABatchedModelOncePerRepetition)
+// onEach() calls a batched model once over every repetition's columns of the transform's points: three escorts
+// and a lead, sixteen coordinates, so one call of 3 * (2 * 16 + 1) columns. The flight's size is a run-time count,
+// so the transform first sizes its output by the function at the mean, a call of one column per repetition, in
+// one call too.
+TEST(Batched, OnEachCallsABatchedModelOnceOverItsRepetitions)
 {
     auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
     auto const prior = spreadPrior(flight);
@@ -1017,7 +1017,7 @@ TEST(Batched, OnEachCallsABatchedModelOncePerRepetition)
     stepCalls = 0;
     stepColumns = 0;
     auto const propagated = Emrys::propagate(Emrys::methods::unscented(), prior, byBatch, 0.5);
-    EXPECT_EQ(stepCalls, 3 + 3);
+    EXPECT_EQ(stepCalls, 1 + 1);
     EXPECT_EQ(stepColumns, 3 * 33 + 3);
     expectSameGaussian(propagated, expected);
 }

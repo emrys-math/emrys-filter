@@ -307,20 +307,28 @@ inline constexpr std::size_t blockPosition<Name, std::tuple<Blocks...>> = [] {
 
 /// \endcond
 
+/** The blocks of a batched function's input space \a In, as a tuple type in \c type: the space
+ * itself as one block, as a whole-state model's input is, or a Composite's blocks (InputBlocks). A
+ * class rather than a lambda in an alias, on which MSVC 19.52 fails inside a class template.
+ */
+template <typename In, bool = IsComposite<In>>
+struct InputBlocksOf
+{
+    using type = std::tuple<In>;  ///< the space as one block
+};
+
+/** InputBlocksOf a Composite: its blocks. */
+template <typename In>
+struct InputBlocksOf<In, true>
+{
+    using type = CompositeBlocks<In>;  ///< the Composite's blocks
+};
+
 /** The blocks of a batched function's input space \a In, as a tuple type: a Composite's blocks, or
  * the space itself as one block, as a whole-state model's input is (decisions.md [whole-state-models]).
  */
 template <typename In>
-using InputBlocks = typename decltype([] {
-    if constexpr (IsComposite<In>)
-    {
-        return std::type_identity<CompositeBlocks<In>>{};
-    }
-    else
-    {
-        return std::type_identity<std::tuple<In>>{};
-    }
-}())::type;
+using InputBlocks = typename InputBlocksOf<In>::type;
 
 /** What a function that passes on the blocks wanted to the functions it calls is given in place of
  * them when every block's Jacobian is wanted.

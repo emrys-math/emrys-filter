@@ -777,10 +777,12 @@ struct EachPlacement
 };
 
 /** The function of a process model placed on every repetition of a repeated block (see onEach()):
- * the model's own function called once per repetition, on that repetition's blocks and its value
- * of each repeated input, with the shared inputs as they are, its results written into the
- * repetitions, and its Jacobian, where it returns one, assembled into the whole's. Its noise is the
- * model's on every repetition, block-diagonal.
+ * the model's own function called on each repetition's blocks and its value of each repeated input,
+ * with the shared inputs as they are, its results written into the repetitions, and its Jacobian,
+ * where it returns one, assembled into the whole's. A batched function is called over every
+ * repetition's columns at once, in calls of at most its batchSize() columns, but once per repetition
+ * where it writes a Jacobian it shares and reads an input with a value per repetition; a function
+ * of one point is called once per repetition. Its noise is the model's on every repetition, block-diagonal.
  *
  * \tparam Prefix     the path to the repeated block, a TagPath
  * \tparam Model      the model placed
@@ -865,30 +867,39 @@ public:
         }();
         InnerIn const innerIn{};
         InnerOut const innerOut{};
-        for (Eigen::Index i = 0; i < count; ++i)
+        if constexpr (TakesBatches && !SharesWithRepeatedInputs)
         {
-            InnerVector xi{InnerVector::Zero(valueDimension(innerIn))};
-            [&]<std::size_t... K>(std::index_sequence<K...>) {
-                (gather<K>(inSpace, x, i, inRows, innerIn, xi), ...);
-            }(std::make_index_sequence<P::ItemCount>{});
-            auto result = vectorReturned(callForm(m_model.function(), innerIn, innerOut, xi, dt));
-            auto const & value = valueOf(result);
-            [&]<std::size_t... W>(std::index_sequence<W...>) {
-                ((y.segment(
-                      outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
-                      blockRows<WritePathAt<Model, W>>(Block{}).size
-                  ) =
-                      value.segment(
-                          blockRows<WriteNameAt<Model, W>>(innerOut).start,
-                          blockRows<WriteNameAt<Model, W>>(innerOut).size
-                      )),
-                 ...);
-            }(std::make_index_sequence<writeCount<Model>>{});
-            if constexpr (ReturnsJacobian)
+            // A batched model is called over a column per repetition at once (decisions.md
+            // [batched-functions]).
+            stepRepetitionsAtOnce(inSpace, outSpace, x, dt, innerIn, innerOut, y, jacobian);
+        }
+        else
+        {
+            for (Eigen::Index i = 0; i < count; ++i)
             {
+                InnerVector xi{InnerVector::Zero(valueDimension(innerIn))};
+                [&]<std::size_t... K>(std::index_sequence<K...>) {
+                    (gather<K>(inSpace, x, i, inRows, innerIn, xi), ...);
+                }(std::make_index_sequence<P::ItemCount>{});
+                auto result = vectorReturned(callForm(m_model.function(), innerIn, innerOut, xi, dt));
+                auto const & value = valueOf(result);
                 [&]<std::size_t... W>(std::index_sequence<W...>) {
-                    (jacobianRows<W>(inSpace, outSpace, i, innerIn, innerOut, result.jacobian, jacobian), ...);
+                    ((y.segment(
+                          outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
+                          blockRows<WritePathAt<Model, W>>(Block{}).size
+                      ) =
+                          value.segment(
+                              blockRows<WriteNameAt<Model, W>>(innerOut).start,
+                              blockRows<WriteNameAt<Model, W>>(innerOut).size
+                          )),
+                     ...);
                 }(std::make_index_sequence<writeCount<Model>>{});
+                if constexpr (ReturnsJacobian)
+                {
+                    [&]<std::size_t... W>(std::index_sequence<W...>) {
+                        (jacobianRows<W>(inSpace, outSpace, i, innerIn, innerOut, result.jacobian, jacobian), ...);
+                    }(std::make_index_sequence<writeCount<Model>>{});
+                }
             }
         }
         if constexpr (ReturnsJacobian)
@@ -921,9 +932,12 @@ public:
     }
 
     /** Writes into \a y the step of a batch \a x, a column per point in the placed input space
-     * \a inSpace, into the placed output space \a outSpace over \a dt: the model's batched function called once
-     * per repetition over that repetition's columns, as the decision on batched functions has it, and
-     * asked, where it writes its Jacobians, for those of the blocks \a y wants
+     * \a inSpace, into the placed output space \a outSpace over \a dt: the model's batched function called over
+     * every repetition's columns at once, in calls of at most its batchSize() columns, repetition by
+     * repetition and point by point within one, and asked, where it writes its Jacobians, for those of
+     * the blocks \a y wants (decisions.md [batched-functions]). A model that writes a Jacobian it shares,
+     * shared(path<Name>), and reads an input with a value per repetition is called once per repetition
+     * instead, since its shared Jacobian may differ from one repetition to the next.
      */
     template <typename In, typename Out, typename X, typename TimeScalar, typename Y>
     void
@@ -931,67 +945,61 @@ public:
         requires TakesBatches
     {
         using T = typename X::Scalar;
-        using InnerVector = typename Moments<InnerIn, T>::VectorType;
         constexpr bool Forwards = !std::is_same_v<typename YMark<Y>::type, NoJacobians>;
         using XI = MatrixOf<
             T,
             valueDimensionAtCompileTime<InnerIn>,
-            X::ColsAtCompileTime,
+            Eigen::Dynamic,
             maxValueDimensionAtCompileTime<InnerIn>,
-            X::MaxColsAtCompileTime>;
+            Eigen::Dynamic>;
         using YI = MatrixOf<
             T,
             valueDimensionAtCompileTime<InnerOut>,
-            X::ColsAtCompileTime,
+            Eigen::Dynamic,
             maxValueDimensionAtCompileTime<InnerOut>,
-            X::MaxColsAtCompileTime>;
+            Eigen::Dynamic>;
         Eigen::Index const repetitions = pathBlock<RepeatedTag>(inSpace).count();
         Eigen::Index const points = x.cols();
+        // One call holds every repetition's columns, or one repetition's where a shared Jacobian may differ
+        // between them.
+        constexpr bool OnePerCall = Forwards && SharesWithRepeatedInputs;
+        Eigen::Index const perCall = OnePerCall ? 1 : repetitions;
         BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
-        BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
         auto & values = Emrys::values(y);
         values.setZero();
         InnerIn const innerIn{};
         InnerOut const innerOut{};
-        auto xi = XI{};
-        xi.resize(valueDimension(innerIn), points);
-        auto yi = YI{};
-        yi.resize(valueDimension(innerOut), points);
-        auto column = InnerVector{};
-        column.resize(valueDimension(innerIn));
+        auto layout = JacobianLayout{};
         if constexpr (Forwards)
         {
             zeroWantedJacobians<InputBlocks<In>>(y, points);
+            layout = jacobianLayout(innerIn, y);
         }
-        for (Eigen::Index i = 0; i < repetitions; ++i)
+        auto xi = XI{};
+        xi.resize(valueDimension(innerIn), perCall * points);
+        auto yi = YI{};
+        auto pj = JacobianColumns<T>{};
+        for (Eigen::Index first = 0; first < repetitions; first += perCall)
         {
-            for (Eigen::Index j = 0; j < points; ++j)
+            for (Eigen::Index r = 0; r < perCall; ++r)
             {
-                column.setZero();
-                [&]<std::size_t... K>(std::index_sequence<K...>) {
-                    (gather<K>(inSpace, x.col(j), i, inRows, innerIn, column), ...);
-                }(std::make_index_sequence<P::ItemCount>{});
-                xi.col(j) = column;
+                typename Moments<InnerIn, T>::VectorType column;
+                column.resize(valueDimension(innerIn));
+                for (Eigen::Index j = 0; j < points; ++j)
+                {
+                    column.setZero();
+                    [&]<std::size_t... K>(std::index_sequence<K...>) {
+                        (gather<K>(inSpace, x.col(j), first + r, inRows, innerIn, column), ...);
+                    }(std::make_index_sequence<P::ItemCount>{});
+                    xi.col(r * points + j) = column;
+                }
             }
-            if constexpr (Forwards)
+            callInBatches<Forwards>(innerIn, innerOut, xi, yi, pj, layout, dt);
+            for (Eigen::Index r = 0; r < perCall; ++r)
             {
-                forwardRepetition(outSpace, i, innerIn, innerOut, xi, yi, y, dt);
+                writeRepetition<
+                    Forwards>(outSpace, first + r, r * points, points, innerIn, innerOut, yi, pj, layout, y);
             }
-            else
-            {
-                callBatched(m_model.function(), innerIn, innerOut, xi, yi, dt);
-            }
-            [&]<std::size_t... W>(std::index_sequence<W...>) {
-                ((values.middleRows(
-                      outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
-                      blockRows<WritePathAt<Model, W>>(Block{}).size
-                  ) =
-                      yi.middleRows(
-                          blockRows<WriteNameAt<Model, W>>(innerOut).start,
-                          blockRows<WriteNameAt<Model, W>>(innerOut).size
-                      )),
-                 ...);
-            }(std::make_index_sequence<writeCount<Model>>{});
         }
     }
 
@@ -1027,102 +1035,337 @@ private:
     using WholeName =
         std::conditional_t<P::template kind<K>() == EachKind::state, RepeatedTag, typename P::template NewName<K>>;
 
-    /** Steps repetition \a i at its batch \a xi into its values \a yi over \a dt, asking the model's
-     * batched function for the Jacobians of its blocks whose blocks of the placed input \a y wants,
-     * and writes them into \a y's rows of the repetition over the placed output \a outSpace: a block of
-     * the repetition into its columns of the repeated block, a repeated input into its repetition's
-     * columns, and an input of the call into all of its columns.
+    /** The blocks of one repetition's input. */
+    using InnerBlocks = InputBlocks<InnerIn>;
+
+    /// the number of blocks of one repetition's input
+    static constexpr std::size_t InnerBlockCount = std::tuple_size_v<InnerBlocks>;
+
+    /** Whether the model shares the Jacobian of an item, shared(path<Name>), and reads an input with a
+     * value per repetition, on which that Jacobian may depend: then each repetition is called alone.
      */
-    template <typename Out, typename XI, typename YI, typename Y, typename TimeScalar>
+    static constexpr bool SharesWithRepeatedInputs = []<std::size_t... K>(std::index_sequence<K...>) {
+        using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
+        return (sharedNames<InnerShared, typename P::template InnerItem<K>::NameType> || ...)
+            && ((P::template kind<K>() == EachKind::repeated) || ...);
+    }(std::make_index_sequence<P::ItemCount>{});
+
+    /** Which blocks of one repetition's input the batched function is asked for the Jacobians of, which
+     * of those it shares, and where each wanted block's columns start in a point's \a width columns.
+     */
+    struct JacobianLayout
+    {
+        std::array<bool, InnerBlockCount> wanted{};           ///< whether the block's Jacobian is wanted
+        std::array<bool, InnerBlockCount> shared{};           ///< whether the model shares it
+        std::array<Eigen::Index, InnerBlockCount> offsets{};  ///< its first column in a point's columns
+        Eigen::Index width = 0;                               ///< a point's columns, the wanted blocks'
+    };
+
+    /** The function's Jacobians in a batch, \a T: a point's columns, the wanted blocks', side by side. */
+    template <typename T>
+    using JacobianColumns = MatrixOf<
+        T,
+        valueDimensionAtCompileTime<DifferenceSpace<InnerOut>>,
+        Eigen::Dynamic,
+        maxValueDimensionAtCompileTime<DifferenceSpace<InnerOut>>,
+        Eigen::Dynamic>;
+
+    /** \returns the JacobianLayout of the blocks of the placed input whose Jacobians \a y wants. */
+    template <typename Y>
+    [[nodiscard]] static JacobianLayout
+    jacobianLayout(InnerIn const & innerIn, Y const & y)
+    {
+        auto layout = JacobianLayout{};
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
+            ((layout.wanted[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
+                  Emrys::wantsJacobian<WholeName<K>>(y),
+              layout.shared[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
+                  sharedNames<InnerShared, typename P::template InnerItem<K>::NameType>),
+             ...);
+        }(std::make_index_sequence<P::ItemCount>{});
+        [&]<std::size_t... B>(std::index_sequence<B...>) {
+            ((layout.offsets[B] = layout.width,
+              layout.width +=
+              layout.wanted[B] ? inputBlockRows<std::tuple_element_t<B, InnerBlocks>>(innerIn).size : 0),
+             ...);
+        }(std::make_index_sequence<InnerBlockCount>{});
+        return layout;
+    }
+
+    /** Calls the model's batched function over \a xi, a column per point of one repetition's input, into
+     * \a yi and, with \a Forwards, the Jacobians \a layout names into \a pj, \a layout's width of columns
+     * per point, in calls of at most its batchSize() points: a shared Jacobian at the first point of
+     * each call.
+     */
+    template <bool Forwards, typename XI, typename YI, typename PJ, typename TimeScalar>
     void
-    forwardRepetition(
-        Out const & outSpace,
-        Eigen::Index i,
+    callInBatches(
         InnerIn const & innerIn,
         InnerOut const & innerOut,
         XI const & xi,
         YI & yi,
-        Y & y,
+        PJ & pj,
+        JacobianLayout const & layout,
         TimeScalar dt
     ) const
     {
-        using T = typename XI::Scalar;
-        using InnerBlocks = InputBlocks<InnerIn>;
-        constexpr std::size_t IK = std::tuple_size_v<InnerBlocks>;
-        Eigen::Index const points = xi.cols();
-        auto wanted = std::array<bool, IK>{};
-        auto shared = std::array<bool, IK>{};
-        [&]<std::size_t... K>(std::index_sequence<K...>) {
-            using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
-            ((wanted[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
-                  Emrys::wantsJacobian<WholeName<K>>(y),
-              shared[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
-                  sharedNames<InnerShared, typename P::template InnerItem<K>::NameType>),
+        Eigen::Index const count = xi.cols();
+        Eigen::Index const size = batchSize();
+        Eigen::Index const w = layout.width;
+        yi.resize(valueDimension(innerOut), count);
+        if constexpr (Forwards)
+        {
+            pj.resize(differenceDimension(innerOut), w * count);
+        }
+        auto const call = [&](auto const & x, auto & values, [[maybe_unused]] auto & jacobians) {
+            if constexpr (Forwards)
+            {
+                callBatchedWithJacobians(
+                    m_model.function(),
+                    innerIn,
+                    innerOut,
+                    x,
+                    layout.wanted,
+                    layout.shared,
+                    values,
+                    jacobians,
+                    dt
+                );
+            }
+            else
+            {
+                callBatched(m_model.function(), innerIn, innerOut, x, values, dt);
+            }
+        };
+        if (count <= size)
+        {
+            call(xi, yi, pj);
+            return;
+        }
+        // More columns than one call may hold: calls of at most size, each written into its columns.
+        auto xc = XI{};
+        auto yc = YI{};
+        auto pc = PJ{};
+        for (Eigen::Index start = 0; start < count; start += size)
+        {
+            Eigen::Index const length = std::min(size, count - start);
+            xc = xi.middleCols(start, length);
+            yc.resize(yi.rows(), length);
+            if constexpr (Forwards)
+            {
+                pc.resize(pj.rows(), w * length);
+            }
+            call(xc, yc, pc);
+            yi.middleCols(start, length) = yc;
+            if constexpr (Forwards)
+            {
+                pj.middleCols(start * w, length * w) = pc;
+            }
+        }
+    }
+
+    /** Writes repetition \a i's values, columns \a from to <tt>from + points - 1</tt> of \a yi, into its rows
+     * of \a y and, with \a Forwards, its Jacobians, the same columns of \a pj by \a layout, into \a y's rows
+     * of the repetition over the placed output \a outSpace: a block of the repetition into its columns of
+     * the repeated block, a repeated input into its repetition's columns, and an input of the call into
+     * all of its columns. A Jacobian the whole shares is read at the first point of the first call.
+     */
+    template <bool Forwards, typename Out, typename YI, typename PJ, typename Y>
+    void
+    writeRepetition(
+        Out const & outSpace,
+        Eigen::Index i,
+        Eigen::Index from,
+        Eigen::Index points,
+        InnerIn const & innerIn,
+        InnerOut const & innerOut,
+        YI const & yi,
+        PJ const & pj,
+        JacobianLayout const & layout,
+        Y & y
+    ) const
+    {
+        BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
+        auto & values = Emrys::values(y);
+        [&]<std::size_t... W>(std::index_sequence<W...>) {
+            ((values.block(
+                  outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
+                  0,
+                  blockRows<WritePathAt<Model, W>>(Block{}).size,
+                  points
+              ) =
+                  yi.block(
+                      blockRows<WriteNameAt<Model, W>>(innerOut).start,
+                      from,
+                      blockRows<WriteNameAt<Model, W>>(innerOut).size,
+                      points
+                  )),
              ...);
-        }(std::make_index_sequence<P::ItemCount>{});
-        std::array<Eigen::Index, IK> offsets{};
-        Eigen::Index w = 0;
-        [&]<std::size_t... B>(std::index_sequence<B...>) {
-            ((offsets[B] = w, w += wanted[B] ? inputBlockRows<std::tuple_element_t<B, InnerBlocks>>(innerIn).size : 0),
-             ...);
-        }(std::make_index_sequence<IK>{});
-        using PJ = MatrixOf<
-            T,
-            valueDimensionAtCompileTime<DifferenceSpace<InnerOut>>,
-            Eigen::Dynamic,
-            maxValueDimensionAtCompileTime<DifferenceSpace<InnerOut>>,
-            Eigen::Dynamic>;
-        auto pj = PJ{};
-        pj.resize(differenceDimension(innerOut), w * points);
-        callBatchedWithJacobians(m_model.function(), innerIn, innerOut, xi, wanted, shared, yi, pj, dt);
-        Eigen::Index const firstRow = differenceBlockRows<RepeatedTag>(outSpace).start + i * BlockDifferenceSize;
-        // The repetition's rows, by block it writes: a fold of its own, apart from the items'.
-        auto const writeRows = [&](auto && target, Eigen::Index column, Eigen::Index from, Eigen::Index size) {
-            [&]<std::size_t... W>(std::index_sequence<W...>) {
+        }(std::make_index_sequence<writeCount<Model>>{});
+        if constexpr (Forwards)
+        {
+            Eigen::Index const w = layout.width;
+            Eigen::Index const firstRow = differenceBlockRows<RepeatedTag>(outSpace).start + i * BlockDifferenceSize;
+            // The repetition's rows, by block it writes: a fold of its own, apart from the items'.
+            auto const writeRows = [&](auto && target, Eigen::Index column, Eigen::Index source, Eigen::Index size) {
+                [&]<std::size_t... W>(std::index_sequence<W...>) {
+                    (
+                        [&] {
+                            BlockRows const innerRows = differenceBlockRows<WriteNameAt<Model, W>>(innerOut);
+                            Eigen::Index const row =
+                                firstRow + differenceBlockRows<WritePathAt<Model, W>>(Block{}).start;
+                            target.block(row, column, innerRows.size, size) =
+                                pj.block(innerRows.start, source, innerRows.size, size);
+                        }(),
+                        ...
+                    );
+                }(std::make_index_sequence<writeCount<Model>>{});
+            };
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
                 (
                     [&] {
-                        BlockRows const innerRows = differenceBlockRows<WriteNameAt<Model, W>>(innerOut);
-                        Eigen::Index const row = firstRow + differenceBlockRows<WritePathAt<Model, W>>(Block{}).start;
-                        target.block(row, column, innerRows.size, size) =
-                            pj.block(innerRows.start, from, innerRows.size, size);
+                        using Item = typename P::template InnerItem<K>;
+                        constexpr std::size_t b = blockPosition<typename Item::NameType, InnerBlocks>;
+                        if (!layout.wanted[b])
+                        {
+                            return;
+                        }
+                        Eigen::Index const size = inputBlockRows<typename Item::NameType>(innerIn).size;
+                        Eigen::Index column = 0;
+                        if constexpr (P::template kind<K>() == EachKind::state)
+                        {
+                            column =
+                                i * BlockDifferenceSize + differenceBlockRows<typename Item::PathType>(Block{}).start;
+                        }
+                        else if constexpr (P::template kind<K>() == EachKind::repeated)
+                        {
+                            column = i * size;
+                        }
+                        // A block the whole shares is written once, from the first point, where the model
+                        // shares it.
+                        if (BatchedOutputAccess::sharedBlock<WholeName<K>>(y))
+                        {
+                            writeRows(Emrys::jacobian<WholeName<K>>(y), column, layout.offsets[b], size);
+                            return;
+                        }
+                        for (Eigen::Index j = 0; j < points; ++j)
+                        {
+                            writeRows(
+                                Emrys::jacobian<WholeName<K>>(y, j),
+                                column,
+                                (from + j) * w + layout.offsets[b],
+                                size
+                            );
+                        }
                     }(),
                     ...
                 );
+            }(std::make_index_sequence<P::ItemCount>{});
+        }
+    }
+
+    /** Writes into \a y the step of the point \a x, a vector in the placed input space \a inSpace, over \a dt,
+     * by the model's batched function called over a column per repetition at once, in calls of at most
+     * its batchSize() columns, and into \a jacobian, where the model's function returns one at a point,
+     * the Jacobian it writes, every block's, assembled into the whole's: a shared block's read at the
+     * first column.
+     */
+    template <typename In, typename Out, typename X, typename TimeScalar, typename Y, typename J>
+    void
+    stepRepetitionsAtOnce(
+        In const & inSpace,
+        Out const & outSpace,
+        X const & x,
+        TimeScalar dt,
+        InnerIn const & innerIn,
+        InnerOut const & innerOut,
+        Y & y,
+        J & jacobian
+    ) const
+    {
+        using T = ScalarOf<X>;
+        constexpr bool Writes = !std::is_same_v<J, NoNamedArgument>;
+        using XI = MatrixOf<
+            T,
+            valueDimensionAtCompileTime<InnerIn>,
+            Eigen::Dynamic,
+            maxValueDimensionAtCompileTime<InnerIn>,
+            Eigen::Dynamic>;
+        using YI = MatrixOf<
+            T,
+            valueDimensionAtCompileTime<InnerOut>,
+            Eigen::Dynamic,
+            maxValueDimensionAtCompileTime<InnerOut>,
+            Eigen::Dynamic>;
+        Eigen::Index const count = pathBlock<RepeatedTag>(inSpace).count();
+        BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
+        BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
+        auto xi = XI{};
+        xi.resize(valueDimension(innerIn), count);
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            auto column = xi.col(i);
+            column.setZero();
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
+                (gather<K>(inSpace, x, i, inRows, innerIn, column), ...);
+            }(std::make_index_sequence<P::ItemCount>{});
+        }
+        // Every block's Jacobian, as a function that writes them is asked for at a point.
+        auto layout = JacobianLayout{};
+        if constexpr (Writes)
+        {
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
+                using InnerShared = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
+                ((layout.shared[blockPosition<typename P::template InnerItem<K>::NameType, InnerBlocks>] =
+                      sharedNames<InnerShared, typename P::template InnerItem<K>::NameType>),
+                 ...);
+            }(std::make_index_sequence<P::ItemCount>{});
+            [&]<std::size_t... B>(std::index_sequence<B...>) {
+                ((layout.wanted[B] = true,
+                  layout.offsets[B] = layout.width,
+                  layout.width += inputBlockRows<std::tuple_element_t<B, InnerBlocks>>(innerIn).size),
+                 ...);
+            }(std::make_index_sequence<InnerBlockCount>{});
+        }
+        auto yi = YI{};
+        auto pj = JacobianColumns<T>{};
+        callInBatches<Writes>(innerIn, innerOut, xi, yi, pj, layout, dt);
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            [&]<std::size_t... W>(std::index_sequence<W...>) {
+                ((y.segment(
+                      outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
+                      blockRows<WritePathAt<Model, W>>(Block{}).size
+                  ) =
+                      yi.col(i).segment(
+                          blockRows<WriteNameAt<Model, W>>(innerOut).start,
+                          blockRows<WriteNameAt<Model, W>>(innerOut).size
+                      )),
+                 ...);
             }(std::make_index_sequence<writeCount<Model>>{});
-        };
-        [&]<std::size_t... K>(std::index_sequence<K...>) {
-            (
-                [&] {
-                    using Item = typename P::template InnerItem<K>;
-                    constexpr std::size_t b = blockPosition<typename Item::NameType, InnerBlocks>;
-                    if (!wanted[b])
-                    {
-                        return;
-                    }
-                    Eigen::Index const size = inputBlockRows<typename Item::NameType>(innerIn).size;
-                    Eigen::Index column = 0;
-                    if constexpr (P::template kind<K>() == EachKind::state)
-                    {
-                        column = i * BlockDifferenceSize + differenceBlockRows<typename Item::PathType>(Block{}).start;
-                    }
-                    else if constexpr (P::template kind<K>() == EachKind::repeated)
-                    {
-                        column = i * size;
-                    }
-                    // A block the whole shares is written once, from the first point, where the model shares it.
-                    if (BatchedOutputAccess::sharedBlock<WholeName<K>>(y))
-                    {
-                        writeRows(Emrys::jacobian<WholeName<K>>(y), column, offsets[b], size);
-                        return;
-                    }
-                    for (Eigen::Index j = 0; j < points; ++j)
-                    {
-                        writeRows(Emrys::jacobian<WholeName<K>>(y, j), column, j * w + offsets[b], size);
-                    }
-                }(),
-                ...
-            );
-        }(std::make_index_sequence<P::ItemCount>{});
+            if constexpr (Writes)
+            {
+                // Repetition i's Jacobian over its own input, with a shared block's from the first column.
+                JacobianColumns<T> inner = pj.middleCols(i * layout.width, layout.width);
+                [&]<std::size_t... B>(std::index_sequence<B...>) {
+                    (
+                        [&] {
+                            if (layout.shared[B])
+                            {
+                                Eigen::Index const size =
+                                    inputBlockRows<std::tuple_element_t<B, InnerBlocks>>(innerIn).size;
+                                inner.middleCols(layout.offsets[B], size) = pj.middleCols(layout.offsets[B], size);
+                            }
+                        }(),
+                        ...
+                    );
+                }(std::make_index_sequence<InnerBlockCount>{});
+                [&]<std::size_t... W>(std::index_sequence<W...>) {
+                    (jacobianRows<W>(inSpace, outSpace, i, innerIn, innerOut, inner, jacobian), ...);
+                }(std::make_index_sequence<writeCount<Model>>{});
+            }
+        }
     }
 
     /** Writes item \a K of repetition \a i's input into \a xi, from \a x over \a inSpace. */
