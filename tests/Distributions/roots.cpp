@@ -1,4 +1,4 @@
-// The roots of a covariance (roadmap 17t, [sigma-point-axes]): each of the library's axes gives a root that
+// The roots of a covariance ([sigma-point-axes]): each of the library's axes gives a root that
 // multiplies back to its covariance, and the same root from a factor as from the covariance; Cholesky is the lower
 // factor and Symmetric the symmetric one; Principal and Symmetric handle a semidefinite covariance where Cholesky
 // fails; Along puts its first column along the direction, one standard deviation long; a fallback list takes the first

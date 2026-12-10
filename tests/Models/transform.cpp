@@ -1,5 +1,5 @@
-// transform() and the methods Linearized and Unscented of Models/Transform.h (steps 1, 2, and 17zb;
-// [method-per-measurement], [returned-jacobians], [transform-arguments], [whole-state-models]): a linear step matches
+// transform() and the methods Linearized and Unscented of Models/Transform.h
+// ([method-per-measurement], [returned-jacobians], [transform-arguments], [whole-state-models]): a linear step matches
 // the closed form, with its inputs matched to reads() by tag and a sure input; the cross-covariance with a marked
 // input, which may be any input; condition() is the Kalman update and takes an observation; autodiff Jacobians match
 // one a function returns over its whole input; the unscented transform is exact for a quadratic and averages across a

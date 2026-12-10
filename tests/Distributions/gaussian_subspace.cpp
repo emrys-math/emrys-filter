@@ -1,4 +1,4 @@
-// GaussianMarginal and GaussianConditional (steps 1, 2; [view-stamp]): a marginal selects its block from the
+// GaussianMarginal and GaussianConditional ([view-stamp]): a marginal selects its block from the
 // lower triangle, a copy is independent while a view is live, no marginal is made of a temporary, a
 // conditional matches the Schur-complement formula and its parameters' density,
 // conditionalWithEvidence() adds the given values' log-density ([conditional-evidence]) and refuses a

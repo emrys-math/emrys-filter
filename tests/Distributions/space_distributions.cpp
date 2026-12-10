@@ -1,7 +1,6 @@
-// ParticleSet, KernelDensity, GaussianMixtureParams, and fitMixture() over non-linear spaces (steps
-// 5a, 7; [discrete-spaces]): stored states are normalized, moments are tangent-space moments, kernels and
-// conditionals wrap residuals, tag marginals keep the subspace, and a cluster that straddles a
-// periodic seam is fitted and reduced as one.
+// ParticleSet, KernelDensity, GaussianMixtureParams, and fitMixture() over non-linear spaces ([discrete-spaces]):
+// stored states are normalized, moments are tangent-space moments, kernels and conditionals wrap residuals, tag
+// marginals keep the subspace, and a cluster that straddles a periodic seam is fitted and reduced as one.
 
 #include <EmrysFilter/Distributions/Fitting.h>
 #include <EmrysFilter/Distributions/Mixture.h>

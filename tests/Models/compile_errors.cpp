@@ -1964,7 +1964,7 @@ struct Bare : Emrys::Repeated<Emrys::Linear<2>, 4>
 [[maybe_unused]] auto const g = Emrys::sure<Position>(Eigen::Vector3d::Zero());
 #endif
 
-// Placement and composition (Placement.h, roadmap 17z).
+// Placement and composition (Placement.h).
 struct Vehicle : Emrys::Composite<Position, Velocity>
 {};
 
@@ -2081,7 +2081,7 @@ scalarOf(auto... namedArguments)
 [[maybe_unused]] auto const model = Emrys::onEach<Fleet>(Emrys::RandomWalk<Position>{0.1});
 #endif
 
-// Placement on repetitions by a path value (Placement.h, roadmap 17zu).
+// Placement on repetitions by a path value (Placement.h).
 #if defined(ON_REPETITION_OF_A_SEQUENCE)  // static_assert: Placement.h: places a model on one repetition; onEach
 [[maybe_unused]] auto const model = Emrys::on(Emrys::path<Fleet>[Eigen::seqN(0, 2)], pushed());
 #endif
@@ -2095,7 +2095,7 @@ scalarOf(auto... namedArguments)
 #endif
 
 // The built-in process models take blocks outside every repeated block, so a path into each repetition is
-// refused (roadmap 17zu audit); on(path<Fleet>[k], model) and onEach() place one on repetitions.
+// refused; on(path<Fleet>[k], model) and onEach() place one on repetitions.
 [[maybe_unused]] Emrys::GaussianParams<Emrys::Composite<Fleet>>
 makeFleetPrior()
 {

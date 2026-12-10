@@ -1,4 +1,4 @@
-// A Gaussian over a non-linear space (step 5a; [discrete-spaces]): the mean is normalized, residuals take the
+// A Gaussian over a non-linear space ([discrete-spaces]): the mean is normalized, residuals take the
 // short way around a periodic coordinate, samples stay in range, tag marginals and conditionals
 // keep the kind of block and wrap the given residual, and resizable and capped spaces give dynamic
 // and fixed-capacity storage.
@@ -211,7 +211,7 @@ TEST(GaussianSpace, MarginalOfOneRepetitionIsInTheBlockSpace)
 }
 
 // marginal<Fleet>(repetitions), mean<Fleet>(repetitions), and covariance<Fleet>(repetitions) take a
-// sequence or a list of repetitions as they take one (roadmap step 17zu, [repetition-selections]):
+// sequence or a list of repetitions as they take one ([repetition-selections]):
 // the marginal is over a Fleet of their count, in the order named, a block inside each is that
 // block repeated, and the view reads the same. In World the first coordinate is at 0 and vehicle k
 // at 1 + 3 k, its heading last; the expected rows are counted by hand from that.

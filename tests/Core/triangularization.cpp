@@ -1,5 +1,5 @@
 // triangularize() and internal::lowerTriangularRoot() from Core/Triangularization.h, the
-// triangularization primitive of roadmap step 17 that the square-root and information forms of the
+// triangularization primitive that the square-root and information forms of the
 // Gaussian (decisions.md [gaussian-forms]) are built on: the factor it leaves against a Cholesky factor of the
 // product it stands for, columns carried along beside it, rank deficiency, and work in a block
 // of a larger buffer.

@@ -1,5 +1,5 @@
 // The sigma-point sets of Models/Methods.h, Cubature, SphericalSimplex, and GaussHermite, as
-// methods beside Unscented (roadmap step 17e; decisions.md [sigma-point-sets]): each set's points have zero mean
+// methods beside Unscented (decisions.md [sigma-point-sets]): each set's points have zero mean
 // and identity covariance with weights summing to one; each reproduces the mean, covariance, and
 // cross-covariance of an affine function exactly; the cubature rule is Unscented with alpha = 1,
 // beta = 0, kappa = 0; the spherical simplex's points other than the center lie on one sphere;

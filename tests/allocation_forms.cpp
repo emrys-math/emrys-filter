@@ -1,10 +1,9 @@
-// Allocation control [allocation] for the square-root and information forms of the Gaussian (roadmap
-// steps 16 and 17, decisions.md [gaussian-forms]): on a bounded space the accessors, the conversions between
-// forms, the density, multiply(), the marginals and conditionals, and moving the reference, on a
-// unit quaternion too, allocate nothing, and neither do the steps of the square-root, information,
-// and square-root information filters under Linearized and Unscented and with a fixed-step model.
-// Part of the allocation test target, built with EIGEN_RUNTIME_NO_MALLOC; allocation.cpp replaces
-// the global operator new.
+// Allocation control [allocation] for the square-root and information forms of the Gaussian (decisions.md
+// [gaussian-forms]): on a bounded space the accessors, the conversions between forms, the density, multiply(), the
+// marginals and conditionals, and moving the reference, on a unit quaternion too, allocate nothing, and neither do the
+// steps of the square-root, information, and square-root information filters under Linearized and Unscented and with a
+// fixed-step model. Part of the allocation test target, built with EIGEN_RUNTIME_NO_MALLOC; allocation.cpp replaces the
+// global operator new.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
@@ -100,7 +99,7 @@ TEST(Allocation, GaussianFormsFactorOperationsAllocateNothing)
 }
 
 // The three filters over the forms propagate and update without allocating, under Linearized,
-// Iterated over Linearized and over Cubature, Unscented, and the sigma-point sets of step 17e, and
+// Iterated over Linearized and over Cubature, Unscented, and the sigma-point sets, and
 // with a fixed-step model under Linearized and Unscented, as the Kalman filter does.
 TEST(Allocation, FormFiltersStepWithoutAllocating)
 {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Unit quaternion helpers for the tests, over the library's Emrys::UnitQuaternion (step 15b, [unit-quaternion]):
+// Unit quaternion helpers for the tests, over the library's Emrys::UnitQuaternion ([unit-quaternion]):
 // coefficient vectors (x, y, z, w), Eigen's storage order, with the product, conjugate, rotation,
 // exponential, logarithm, and right Jacobian of SO(3). The library's space writes its reset
 // Jacobian in closed form; AutoDiffQuaternion is the same space without it, so its reset comes from

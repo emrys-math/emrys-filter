@@ -114,7 +114,7 @@ namespace Emrys
  * \brief The library's execution policies: the constant execution::sequential and its type. The
  * standard policies are variables, such as \c std::execution::par, so the library's is one too,
  * and both kinds read the same in the argument that takes one (decisions.md [policy-factories]).
- * The device policy of roadmap step 19 joins it.
+ * The device policy of the roadmap's GPU backend joins it.
  */
 namespace execution
 {

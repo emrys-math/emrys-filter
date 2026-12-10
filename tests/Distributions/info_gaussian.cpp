@@ -1,4 +1,4 @@
-// The factor operations of the information forms (roadmap step 16; decisions.md [gaussian-forms]): adding
+// The factor operations of the information forms (decisions.md [gaussian-forms]): adding
 // information against the Kalman update and the batch least-squares estimate, a prior with no
 // information, moving the reference on a linear space and, by the reset Jacobian [covariance-reset], on a space
 // with a unit quaternion, multiply() in both information forms, and marginal<Path>() and

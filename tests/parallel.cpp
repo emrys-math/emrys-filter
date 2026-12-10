@@ -1,10 +1,10 @@
 // Every overload that takes an execution policy, run under std::execution::par (and par_unseq)
 // against the same call under Sequential: ParticleSet, the resamplers, KernelDensity,
 // GaussianMixtureParams, the upkeep actions and triggers, ParticleFilter, ParticleHistory (both smoothers) and
-// GaussianMixtureHistory (step 14, [smoothing]), the Rao-Blackwellized particle and point-mass filters,
+// GaussianMixtureHistory ([smoothing]), the Rao-Blackwellized particle and point-mass filters,
 // GaussianMixtureFilter and its propagateJoint(), fitMixture(), and the Monte Carlo divergences, over
-// the headers they live in, and the particle filter under policies of the user's own. Roadmap step
-// 18; the evidence for [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term)
+// the headers they live in, and the particle filter under policies of the user's own. The
+// evidence for [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term)
 // gives Sequential's result bitwise, and a reduction (a total weight, an evidence, moments) matches
 // it to rounding and is the same from run to run. Counts are several chunks (internal::chunkSize)
 // so the reductions split.
@@ -994,7 +994,7 @@ TEST(Parallel, FitMixtureMatchesSequential)
     }
 }
 
-// The posterior Cramér-Rao bound (step 17g, [cramer-rao-bound]) under a policy, over several chunks of truths:
+// The posterior Cramér-Rao bound ([cramer-rao-bound]) under a policy, over several chunks of truths:
 // its expectations are reductions over the columns, so a propagation by the model's Jacobian at
 // each truth (a model driven by a sure input, which declares nothing affine, is differentiated at
 // each) and an update by a range agree with Sequential's to rounding.

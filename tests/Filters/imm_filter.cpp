@@ -1,4 +1,4 @@
-// ImmFilter and HybridGaussian (steps 5b, 13d; [switching-models], [unused-blocks], [imm], [fixed-step-models]):
+// ImmFilter and HybridGaussian ([switching-models], [unused-blocks], [imm], [fixed-step-models]):
 // collapsing over modes and by dimension, one mode is a Kalman filter, a hand-computed IMM step with Markov outlier
 // states, noise by mode axis read as memoryless outliers by a Kalman filter and matched by an IMM with a memoryless
 // chain, a measurement per value of a mode axis, fixed-step models fix the step and the method, the mode moves by the

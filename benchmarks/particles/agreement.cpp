@@ -2,7 +2,7 @@
 // plain-Eigen bootstrap filters of emrys_particles.h and eigen_particles.h, seeded alike, must
 // agree particle by particle and weight by weight to rounding, under both likelihoods, and the
 // EmrysFilter one must be consistent by an NEES test. Covers the planar and spatial cases.
-// Roadmap: step 18 and Verification, Benchmarks; benchmarks.md, claim 3.
+// Roadmap: Verification, Benchmarks; benchmarks.md, claim 3.
 
 #include "cases.h"
 #include "eigen_particles.h"

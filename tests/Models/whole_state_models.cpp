@@ -1,4 +1,4 @@
-// Function forms and whole-state models (roadmap steps 17zb and 17zc; decisions.md [model-arguments],
+// Function forms and whole-state models (decisions.md [model-arguments],
 // [function-scalars], [whole-state-models], [sensors]), in Models/Methods.h (internal::callForm()),
 // Models/ProcessModel.h, Models/MeasurementModel.h, and Models/Batched.h: a model's function written as h(x),
 // h(inSpace, x), or h(inSpace, outSpace, x), and a process model's with dt after, with or without its scalar as a

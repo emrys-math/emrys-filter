@@ -1,4 +1,4 @@
-// Time steps (roadmap step 17f; [time-steps]): TimeTraits converts a floating-point number, as it is, and a
+// Time steps ([time-steps]): TimeTraits converts a floating-point number, as it is, and a
 // std::chrono::duration, to seconds, to any scalar, an integer clock with its own period included;
 // TimeStep admits those, the scalar itself (an autodiff scalar too), and a user's own type
 // through a TimeTraits specialization, and rejects integers, Steps, and execution policies.

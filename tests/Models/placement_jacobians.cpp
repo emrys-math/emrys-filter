@@ -1,11 +1,10 @@
-// Models placed with the Jacobians their functions know or the coordinates they are affine in (roadmap step 17z;
-// decisions.md [model-placement], [returned-jacobians], [affine-coordinates], [whole-state-models]), in
-// Models/Placement.h and Models/ProcessModel.h: onEach() of a process model whose function returns its Jacobian and
-// reads an input outside the repeated block, which is affine in both, under every method; on<Path>() of a measurement
-// model with an output space, fixed and computed, which updates as the model written for the whole path does;
-// blockwise() of measurement models with a batched part, with a likelihood of their own, and with Jacobians of their
-// own. Expected values come from the closed forms of the affine maps and from the same models written
-// without the feature under test.
+// Models placed with the Jacobians their functions know or the coordinates they are affine in (decisions.md
+// [model-placement], [returned-jacobians], [affine-coordinates], [whole-state-models]), in Models/Placement.h and
+// Models/ProcessModel.h: onEach() of a process model whose function returns its Jacobian and reads an input outside the
+// repeated block, which is affine in both, under every method; on<Path>() of a measurement model with an output space,
+// fixed and computed, which updates as the model written for the whole path does; blockwise() of measurement models
+// with a batched part, with a likelihood of their own, and with Jacobians of their own. Expected values come from the
+// closed forms of the affine maps and from the same models written without the feature under test.
 
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Likelihood.h>

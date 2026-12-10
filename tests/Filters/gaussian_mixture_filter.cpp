@@ -1,4 +1,4 @@
-// GaussianMixtureFilter (steps 4, 13d; [mixture-filter], [fixed-step-models]): deduction and accessors, a fixed-step
+// GaussianMixtureFilter ([mixture-filter], [fixed-step-models]): deduction and accessors, a fixed-step
 // model fixes the step and the method, one component matches KalmanFilter under every method, components are reweighted
 // by their likelihoods, Keep matches the exact posterior under mixture noise, an ambiguity is carried until a
 // measurement resolves it, Gate drops components and rejects when none survive, and Keep with truncation rides out

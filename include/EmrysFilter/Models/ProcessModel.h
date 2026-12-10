@@ -777,8 +777,8 @@ public:
             using Placed = std::remove_cvref_t<decltype(placed)>;
             static_assert(
                 !internal::isGaussianMixture<typename Placed::Distribution>,
-                "a process model's additive noise is one Gaussian; a mixture over the step is a mixture argument of "
-                "propagate() (roadmap 17z)"
+                "a process model's additive noise is one Gaussian; a mixture over the step would be a mixture "
+                "argument of propagate(), which is not built yet (issue #72)"
             );
             auto const & distribution = placed.distribution();
             q = internal::symmetricFromLower<Matrix>(distribution.covarianceLower().template cast<Scalar>());

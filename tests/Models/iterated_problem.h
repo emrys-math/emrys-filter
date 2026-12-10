@@ -2,7 +2,7 @@
 
 // The problem shared by the tests of the Iterated method (tests/Models/iterated.cpp,
 // iterated_posterior_linearization.cpp, iterated_forms.cpp, and iterated_forms_attitude.cpp;
-// roadmap steps 17b and 17e, decisions.md [iterated-update] and [sigma-point-sets]): a poor prior far from a target at
+// decisions.md [iterated-update] and [sigma-point-sets]): a poor prior far from a target at
 // (4, 3), its precise range and bearing, their values and Jacobian by hand, the range-bearing measurement with its
 // noise passed through the measurement function, and the runs that compare the square-root and information forms with
 // the Kalman filter. The forms tests are split by model, since each form over each model is a large instantiation and

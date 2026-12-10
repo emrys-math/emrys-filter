@@ -1,12 +1,11 @@
-// The block accessors of Spaces/TagPath.h and Spaces/Selection.h (roadmap steps 17z and 17zu,
-// decisions.md [tag-addressing], [index-names], [repetition-selections]): path<Tags...> as a value and PathValue, and
-// its subscript, which selects repetitions of a repeated block; block() and diffBlock(), which give an Eigen vector's
-// or matrix's block for a path with the rows the space's type fixes, in values and in differences, on a fixed space, a
-// resizable one, a Repeated block, and a UnitQuaternion block, whose value and difference blocks differ; idx() and
-// block() of one repetition, of a sequence, and of a list of them, through the tags that hold the repeated block; the
-// space of several repetitions (Spaces/Subspace.h); the size check against the space; zeros(); and
-// internal::pathLiesIn, whether one path's block lies in another's. Expected addresses and sizes are counted by hand
-// from the spaces' layouts.
+// The block accessors of Spaces/TagPath.h and Spaces/Selection.h (decisions.md [tag-addressing], [index-names],
+// [repetition-selections]): path<Tags...> as a value and PathValue, and its subscript, which selects repetitions of a
+// repeated block; block() and diffBlock(), which give an Eigen vector's or matrix's block for a path with the rows the
+// space's type fixes, in values and in differences, on a fixed space, a resizable one, a Repeated block, and a
+// UnitQuaternion block, whose value and difference blocks differ; idx() and block() of one repetition, of a sequence,
+// and of a list of them, through the tags that hold the repeated block; the space of several repetitions
+// (Spaces/Subspace.h); the size check against the space; zeros(); and internal::pathLiesIn, whether one path's block
+// lies in another's. Expected addresses and sizes are counted by hand from the spaces' layouts.
 
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>

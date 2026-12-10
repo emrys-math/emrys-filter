@@ -1,4 +1,4 @@
-// The Component concept and ComponentTraits (step 15c; [component-first]): Gaussian and Hybrid satisfy
+// The Component concept and ComponentTraits ([component-first]): Gaussian and Hybrid satisfy
 // it and a Mixture does not; a hybrid's log-density, read through its Hybrid, equals its
 // toMixture()'s; the collapse of hybrids sums the mode probabilities and moment-matches each mode,
 // which a Gaussian mixture built by hand confirms, as does merging two entries of a mixture; and a

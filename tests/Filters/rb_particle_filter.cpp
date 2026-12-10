@@ -1,4 +1,4 @@
-// RbParticleFilter and ParticleGaussian (steps 8b, 9a, 13d; [rao-blackwellized-core], [rb-particle-filter],
+// RbParticleFilter and ParticleGaussian ([rao-blackwellized-core], [rb-particle-filter],
 // [fixed-step-models], [likelihood-measurements]): deduction and accessors, a draw of the Rao-Blackwellized form of a
 // Gaussian, a state assigned to itself unchanged, propagation conditions the rest on each draw, a fixed-step model
 // matches the step, propagation agrees across methods on a linear model, periodic blocks wrap, a fix weighs each

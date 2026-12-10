@@ -2,7 +2,7 @@
 // values have more coordinates than its differences, differentiated in the tangent space, and a
 // unit vector on the sphere, three values and two differences, written here from scratch so that a
 // user's own space of unequal sizes stays exercised, updated with its reset Jacobian taken by
-// automatic differentiation (step 13e, [covariance-reset]).
+// automatic differentiation ([covariance-reset]).
 
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Transform.h>

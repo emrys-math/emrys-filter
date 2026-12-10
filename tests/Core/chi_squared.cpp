@@ -1,4 +1,4 @@
-// The chi-squared CDF and quantile of Core/ChiSquared.h (step 2b): against closed forms, tabulated
+// The chi-squared CDF and quantile of Core/ChiSquared.h: against closed forms, tabulated
 // values, and each other, at the edges of their domains, in float, and in Eigen's AutoDiffScalar
 // on each of the three expansions of the regularized incomplete gamma function; the incomplete
 // gamma function itself against mpmath references at shapes up to 1e300, where Temme's

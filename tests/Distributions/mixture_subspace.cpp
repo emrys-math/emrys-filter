@@ -1,4 +1,4 @@
-// MixtureMarginal and the mixture conditional (Mixture.h, Hybrid.h; steps 4 and 17l): a marginal
+// MixtureMarginal and the mixture conditional (Mixture.h, Hybrid.h): a marginal
 // of a mixture or a hybrid is a range over the components that gives each one's log-weight and its
 // own marginal, borrowing one resolved selection and copying nothing [element-marginals], also for a mixture of
 // hybrids; a conditional conditions each component and reweights by its likelihood so that the

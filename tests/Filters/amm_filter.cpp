@@ -1,4 +1,4 @@
-// AmmFilter (step 17c, [autonomous-multiple-model]): the IMM on the identity chain is a bank of
+// AmmFilter ([autonomous-multiple-model]): the IMM on the identity chain is a bank of
 // independent Kalman filters with Bayes-weighted mode probabilities, the IMM's propagate() skips the
 // mixing on the identity chain and agrees with the full collapse, the filter deduces its arguments
 // with a method and with fixed-step models, and FloorModes keeps a mode recoverable after a fix that

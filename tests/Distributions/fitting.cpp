@@ -1,4 +1,4 @@
-// fitMixture() of Distributions/Fitting.h (step 7): expectation-maximization recovers a mixture
+// fitMixture() of Distributions/Fitting.h: expectation-maximization recovers a mixture
 // from samples or weighted particles, reduces a mixture without sampling, is seeded by k-means++ or
 // a given mixture, never decreases the log-likelihood, respects the per-dimension variance floor,
 // and reports degenerate inputs as errors.

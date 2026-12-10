@@ -1,4 +1,4 @@
-// ParticleSetMarginal and the particle conditional (steps 7, 8a, 17l): a marginal selects state rows
+// ParticleSetMarginal and the particle conditional: a marginal selects state rows
 // and keeps the weights and a stored bandwidth, and iterates the particles as a range [element-marginals], the
 // bandwidth is stored or Silverman's, a KernelDensityConditional is the joint over the marginal,
 // and reading a marginal after a structural change of its set dies [view-stamp].

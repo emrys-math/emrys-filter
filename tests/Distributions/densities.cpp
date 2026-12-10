@@ -1,4 +1,4 @@
-// The non-Gaussian distributions Uniform, Gamma, and StudentT (step 12, [density-names]): each log-density
+// The non-Gaussian distributions Uniform, Gamma, and StudentT ([density-names]): each log-density
 // against its formula, the factories' checks of their parameters [checked-factories], the Gamma special cases
 // (exponential, chi-squared) and its mean/standard-deviation factory, the Student-t's Gaussian
 // limit, moments, and sampling; intervals from the space, across a periodic seam, and on a

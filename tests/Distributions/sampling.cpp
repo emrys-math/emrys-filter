@@ -1,4 +1,4 @@
-// Sampling from a Gaussian and a GaussianMixtureParams (step 7): sample moments converge, the
+// Sampling from a Gaussian and a GaussianMixtureParams: sample moments converge, the
 // samples' log-density matches the source, the two overloads draw the same samples from the same
 // generator, samples feed a ParticleSet, zero samples work, and systematic mixture sampling gives
 // each component its share; and drawSample(), one draw at a time, matches the moments of either, with

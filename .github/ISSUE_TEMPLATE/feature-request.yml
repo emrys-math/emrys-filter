@@ -9,7 +9,7 @@ body:
         The library implements the public literature and contributes nothing of its own, so a
         feature is a published method plus the place it fits. If there is no reference yet, the
         method belongs on `docs/research.md` instead; see `CONTRIBUTING.md`. Please check
-        `docs/design/roadmap.md` and the open questions in `docs/design/decisions.md` first.
+        the open issues, `docs/design/roadmap.md`, and the open questions in `docs/design/decisions.md` first.
   - type: textarea
     id: need
     attributes:

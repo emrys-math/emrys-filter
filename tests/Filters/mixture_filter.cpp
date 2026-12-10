@@ -1,11 +1,10 @@
-// MixtureFilter over hybrid components, a mixture of interacting multiple model filters (step 15c;
-// [component-first], [filters-and-recursions]): the recursion a hybrid component names, one component equals the IMM
-// filter, two components equal two IMMs run apart with weights updated by their likelihoods, noise by mode axis reaches
-// each IMM's Markov outlier axis, a measurement per value of a mode axis updates each IMM's modes by it, and a gate
-// drops a component and rejects the measurement when none survives.
-// Square-root components ([gaussian-forms]) run the same filter: a mixture of them, and a mixture of square-root
-// hybrids, track the covariance form's to rounding.
-// Expected values come from ImmFilter itself, which tests/Filters/imm_filter.cpp checks against a hand computation.
+// MixtureFilter over hybrid components, a mixture of interacting multiple model filters ([component-first],
+// [filters-and-recursions]): the recursion a hybrid component names, one component equals the IMM filter, two
+// components equal two IMMs run apart with weights updated by their likelihoods, noise by mode axis reaches each IMM's
+// Markov outlier axis, a measurement per value of a mode axis updates each IMM's modes by it, and a gate drops a
+// component and rejects the measurement when none survives. Square-root components ([gaussian-forms]) run the same
+// filter: a mixture of them, and a mixture of square-root hybrids, track the covariance form's to rounding. Expected
+// values come from ImmFilter itself, which tests/Filters/imm_filter.cpp checks against a hand computation.
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Gaussian.h>

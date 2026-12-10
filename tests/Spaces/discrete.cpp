@@ -1,4 +1,4 @@
-// The discrete spaces of Spaces/Discrete.h (step 5a, [discrete-spaces]): DiscreteSpace and
+// The discrete spaces of Spaces/Discrete.h ([discrete-spaces]): DiscreteSpace and
 // DiscreteProduct cardinalities, strides, flat values and coordinates, and named values, by name,
 // by index, and through nested products. The distributions over them are tested in
 // tests/Distributions/categorical.cpp.

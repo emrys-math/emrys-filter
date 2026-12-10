@@ -6,7 +6,7 @@
 // it inverts, as the paper's expectations do; a fixed-step model steps it as its model does; through
 // a singular Q an affine model takes the covariance form of Bergman (1999), Theorem 4.6, and is the
 // Kalman filter's covariance again; and a singular Q without a transition matrix, a singular R, or
-// a singular prior is refused. The evidence for roadmap step 17g and decisions.md [cramer-rao-bound].
+// a singular prior is refused. The evidence for decisions.md [cramer-rao-bound].
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/CramerRao.h>

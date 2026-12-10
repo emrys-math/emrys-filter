@@ -1,4 +1,4 @@
-// The unit quaternion space of Spaces/UnitQuaternion.h (roadmap step 15b, decisions.md [unit-quaternion]): its
+// The unit quaternion space of Spaces/UnitQuaternion.h (decisions.md [unit-quaternion]): its
 // storage order, which is Eigen's (x, y, z, w); its body-frame plus() and minus(), their inverse
 // relation, and the double cover; the exponential, logarithm, and right Jacobian; and map(), which
 // views a block as an Eigen::Quaternion without copying it, by itself, by tag path, and by

@@ -1,5 +1,5 @@
 // The continuous spaces of Spaces/Space.h, Coordinates.h, Composite.h, TagPath.h, and
-// Subspace.h (steps 5a, 11; [discrete-spaces], [sizes-and-dimensions], [no-bounded-coordinates]): sizes, strides, and
+// Subspace.h ([discrete-spaces], [sizes-and-dimensions], [no-bounded-coordinates]): sizes, strides, and
 // compile-time bounds of Linear, Periodic, Composite, and Repeated; wrapping of values and
 // differences; tag paths and projections [index-names]; the Space concept, what satisfies it and what a
 // user-written space must provide; and the plus()/minus() operations a space may define, which

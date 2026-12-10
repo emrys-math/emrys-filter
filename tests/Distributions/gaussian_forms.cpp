@@ -1,4 +1,4 @@
-// The four forms of the Gaussian (roadmap steps 16 and 17; decisions.md [gaussian-forms]): the GaussianForm
+// The four forms of the Gaussian (decisions.md [gaussian-forms]): the GaussianForm
 // concept and its traits, the accessors every form shares (covariance(), precision(),
 // covarianceRoot(), precisionRoot()) with the failures in [gaussian-forms]'s table, the conversions between
 // forms, the density, whitening, moments, marginals, and draws of FormGaussian against Gaussian

@@ -1,4 +1,4 @@
-// Product (step 12): a product of independent factors over the blocks of a Composite adds
+// Product: a product of independent factors over the blocks of a Composite adds
 // their log-densities, samples each factor's rows, in a batch or one draw at a time [allocation], has
 // block-diagonal moments (which fail with a Student-t factor below two degrees of freedom), accepts
 // its factors in any order and by value, takes every form of the Gaussian [form-densities], and has marginals

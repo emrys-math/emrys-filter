@@ -1,4 +1,4 @@
-// The measurement of a discrete state (step 15, [emissions]): the EmissionModel concept and update() of a
+// The measurement of a discrete state ([emissions]): the EmissionModel concept and update() of a
 // Categorical by one; EmissionTable, DensityEmission, PoissonEmission, and ExponentialEmission
 // against their closed forms; and ArrivalInterval's propagate(), the exact step of a
 // Markov-modulated Poisson process, against a plain-Eigen evaluation of the same matrix product.

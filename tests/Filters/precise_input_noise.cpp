@@ -1,6 +1,6 @@
 // A measurement whose noise is an input of the call, read by its function, far more precise than the prior, through the
 // filters over each of the four Gaussian forms (Filters/KalmanFilter.h, SqrtKalmanFilter.h, InfoFilter.h,
-// SqrtInfoFilter.h), under the linear and the sigma-point methods (roadmap step 17u, [linearization-forms];
+// SqrtInfoFilter.h), under the linear and the sigma-point methods ([linearization-forms];
 // [covariance-update-forms], [gaussian-forms]): the measurement's linearization keeps the input noise's
 // part apart as a product, so the precise coordinate's posterior variance is right where recovering
 // the noise by subtraction gave zero.

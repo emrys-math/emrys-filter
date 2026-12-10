@@ -1,6 +1,6 @@
-// The square-root filters (roadmap step 17; decisions.md [filters-and-recursions], [gaussian-forms]): SqrtKalmanFilter
+// The square-root filters (decisions.md [filters-and-recursions], [gaussian-forms]): SqrtKalmanFilter
 // and SqrtInfoFilter deduce their types and run the Kalman recursion's steps on their forms; on an affine model and on
-// a range-bearing measurement they equal KalmanFilter under Linearized, Unscented, and the sigma-point sets of step 17e
+// a range-bearing measurement they equal KalmanFilter under Linearized, Unscented, and the sigma-point sets
 // (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state, log-likelihood, and NIS; on a
 // measurement far more precise than the prior they stay positive definite where the covariance
 // form's posterior variance is exactly zero; the square-root Kalman filter equals KalmanFilter on a

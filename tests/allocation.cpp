@@ -1,9 +1,8 @@
 // Allocation control [allocation]: on bounded spaces, the Kalman filter's steps allocate nothing once
 // warmed up, with a fixed-step model too [fixed-step-models] and a linear sensor [linear-sensors], the hidden Markov
-// filter included (step 15, [emissions]), an update that reads one repetition of a bounded repeated block
-// (step 17zu, [selected-reads]),
-// and the smoothers' histories (step 14, [smoothing]) take no more than a node per step, the covariance
-// reset on a unit quaternion allocates nothing (step 13e, [covariance-reset]), and neither do the closed-form
+// filter included ([emissions]), an update that reads one repetition of a bounded repeated block
+// ([selected-reads]), and the smoothers' histories ([smoothing]) take no more than a node per step, the covariance
+// reset on a unit quaternion allocates nothing ([covariance-reset]), and neither do the closed-form
 // divergences [divergences], single draws with their log-densities, or the Monte Carlo divergences under
 // Sequential. The mixture filters are in allocation_mixtures.cpp and the particle filters in
 // allocation_particles.cpp. These files are their own test target, built with
@@ -143,7 +142,7 @@ using Map = Composite<Position, Landmarks>;
 
 // An update that reads one landmark of a repeated block, path<Landmarks>[k], allocates nothing on a
 // state whose block's count is bounded, under Linearized and Unscented, as a model of fixed-size
-// blocks does (roadmap 17zu, [selected-reads]): the selection's rows and joint are sized by the bound.
+// blocks does ([selected-reads]): the selection's rows and joint are sized by the bound.
 TEST(Allocation, AnUpdateOfOneRepetitionAllocatesNothing)
 {
     auto const prior = GaussianParams<Map>{
@@ -206,7 +205,7 @@ TEST(Allocation, KalmanFilterWithMixtureNoiseRefillsItsUpdate)
     EXPECT_TRUE(selected.accepted);
 }
 
-// The same under the sigma-point sets of step 17e [sigma-point-sets], whose points and outputs are sized by
+// The same under the sigma-point sets [sigma-point-sets], whose points and outputs are sized by
 // the state's bound, for Gauss-Hermite as for the others.
 TEST(Allocation, KalmanFilterStepsWithoutAllocatingUnderEachPointSet)
 {
@@ -402,7 +401,7 @@ expectAttitudeStepsAllocateNothing()
 
 }  // namespace
 
-// Every root of a bounded covariance allocates nothing (step 17t): each of the library's axes, from the covariance and
+// Every root of a bounded covariance allocates nothing: each of the library's axes, from the covariance and
 // from a wide factor, the ridge, and a list with its report.
 TEST(Allocation, RootsOfABoundedCovarianceAllocateNothing)
 {
@@ -435,7 +434,7 @@ TEST(Allocation, RootsOfABoundedCovarianceAllocateNothing)
     EXPECT_TRUE(std::isfinite(total));
 }
 
-// The root form's solve with its root ([linearization-forms], roadmap step 17u) allocates nothing on a bounded
+// The root form's solve with its root ([linearization-forms]) allocates nothing on a bounded
 // size, whether the root is a Cholesky factor, solved by triangular substitution, or a pivoted root of
 // a semidefinite matrix or a principal root, solved by a pivoted LDLT of S S^T.
 TEST(Allocation, SolvesWithARootAllocateNothing)
@@ -499,7 +498,7 @@ expectIteratedAttitudeStepsAllocateNothing()
 
 }  // namespace
 
-// The iterated update (step 17b, [iterated-update]) allocates nothing on a bounded state, in place in a
+// The iterated update ([iterated-update]) allocates nothing on a bounded state, in place in a
 // KalmanFilter and into a new posterior, nor on a unit quaternion, where each iterate's Jacobian is
 // carried to the prior's chart by the reset Jacobian, automatic or closed form.
 TEST(Allocation, IteratedUpdateAllocatesNothing)
@@ -519,7 +518,7 @@ TEST(Allocation, IteratedUpdateAllocatesNothing)
     });
 }
 
-// The posterior Cramér-Rao bound (step 17g, [cramer-rao-bound]) steps over three truths held in a fixed-size
+// The posterior Cramér-Rao bound ([cramer-rao-bound]) steps over three truths held in a fixed-size
 // matrix without allocating: by the model's transition, and through a position fix at each truth.
 TEST(Allocation, PosteriorCramerRaoBoundStepsWithoutAllocating)
 {
@@ -548,7 +547,7 @@ TEST(Allocation, IteratedUpdateOnAClosedFormQuaternionAllocatesNothing)
     expectIteratedAttitudeStepsAllocateNothing<ClosedFormAttitude>();
 }
 
-// The iterated posterior linearization update (step 17e, [sigma-point-sets]) allocates nothing either: the
+// The iterated posterior linearization update ([sigma-point-sets]) allocates nothing either: the
 // posterior covariance of the blocks read that spreads each iterate's points is one buffer of their
 // bounded size, in place and into a new posterior, and on a unit quaternion, where it is carried to
 // each iterate's chart by the reset Jacobian.

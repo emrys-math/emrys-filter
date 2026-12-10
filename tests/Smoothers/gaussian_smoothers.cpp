@@ -1,4 +1,4 @@
-// The fixed-point, two-filter, and iterated smoothers of the Kalman family (roadmap 14b; [smoothing],
+// The fixed-point, two-filter, and iterated smoothers of the Kalman family ([smoothing],
 // [linearization-reference]). The fixed-point smoother's estimate of one past state is the
 // fixed-interval smoother's over the steps so far, at every step and under any propagation method; the
 // two-filter smoother, a backward InfoFilter whose information backwardInfoStep() carries through

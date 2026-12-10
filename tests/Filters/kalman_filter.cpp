@@ -1,4 +1,4 @@
-// KalmanFilter (step 2, 2b, 13d, 17zr; [reduction-policies], [templated-measurements], [filters-and-recursions],
+// KalmanFilter ([reduction-policies], [templated-measurements], [filters-and-recursions],
 // [composed-features], [fixed-step-models], [borrowed-intermediates], [upkeep]): deduction and accessors, propagate and
 // update match the closed form under every method, a fixed-step model fixes the step and the method, the in-place steps
 // read only the covariance's lower triangle, upkeep repairs its covariance, measurements of different types and methods
@@ -822,13 +822,12 @@ TEST(NeesMonitor, FlagsMistunedProcessNoise)
     EXPECT_EQ(monitors[2].verdict(0.999), Emrys::Consistency::Underconfident);
 }
 
-// Over 400 independent runs of 100 steps, the whiteness test over lags 1 to 5 at 0.95 (roadmap step
-// 17zr) finds the innovations of the filter assuming the model's process noise White in about 95% of
-// the runs, and those of one assuming 1% of it Correlated in nearly every run. The runs are drawn as
-// in FlagsMistunedProcessNoise. For a test that accepts with probability 0.95, the count of 400 that
-// it accepts has a standard deviation of 4.4, and the band is four of them on each side of 380. With
-// this seed under Clang and libstdc++, 376 runs were White and the mistuned filter was Correlated in
-// all 400; both counts are printed on failure.
+// Over 400 independent runs of 100 steps, the whiteness test over lags 1 to 5 at 0.95 finds the innovations of the
+// filter assuming the model's process noise White in about 95% of the runs, and those of one assuming 1% of it
+// Correlated in nearly every run. The runs are drawn as in FlagsMistunedProcessNoise. For a test that accepts with
+// probability 0.95, the count of 400 that it accepts has a standard deviation of 4.4, and the band is four of them on
+// each side of 380. With this seed under Clang and libstdc++, 376 runs were White and the mistuned filter was
+// Correlated in all 400; both counts are printed on failure.
 TEST(WhitenessMonitor, AcceptsAtItsRateAndFindsSmallProcessNoise)
 {
     auto rng = std::mt19937_64{31};

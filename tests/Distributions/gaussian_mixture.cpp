@@ -1,8 +1,8 @@
-// GaussianMixtureParams and its GaussianMixture (step 4; [mixture-filter], [sizes-and-dimensions], [density-names],
+// GaussianMixtureParams and its GaussianMixture ([mixture-filter], [sizes-and-dimensions], [density-names],
 // [forwarded-matrices]): log-density and moments against references, weight scale invariance, effective sample size,
 // error reporting that names the failing component, and the editing operations (remove, merged, merge, split, removeIf,
 // the prunes, normalize, assign, append, resize) that upkeep and the filters build on, the
-// lineage those operations keep for the mixture smoother (step 14; [smoothing]), and the view checks and death
+// lineage those operations keep for the mixture smoother ([smoothing]), and the view checks and death
 // tests Gaussian has [view-stamp].
 
 #include <EmrysFilter/Distributions/Mixture.h>

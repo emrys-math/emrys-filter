@@ -1,4 +1,4 @@
-// KernelDensity over a ParticleSet (step 7): the log-density is the sum of the kernels, the moments
+// KernelDensity over a ParticleSet: the log-density is the sum of the kernels, the moments
 // add the bandwidth, Silverman's rule gives the default bandwidth, a single particle is a Gaussian,
 // degenerate particles fail, the view checks its set [view-stamp], and samples match the estimate, in a
 // batch or one draw at a time [allocation].

@@ -1,4 +1,4 @@
-// methods::spread() of Models/Methods.h (roadmap 17t, [sigma-point-axes]): a rule spread by the default axes is the
+// methods::spread() of Models/Methods.h ([sigma-point-axes]): a rule spread by the default axes is the
 // rule; along(d) puts the first pair of points on the line through the mean along d; the axes leave a linear
 // function's moments alone and move a nonlinear one's; the axes of the user's own in tests/user_axes.h spread a
 // transform's points; and a spread rule is a method wherever a rule is, in an update and as the method an Iterated

@@ -1,4 +1,4 @@
-// Resizable spaces through the distributions (step 11, [sizes-and-dimensions]): a Resizable carries its size, indices
+// Resizable spaces through the distributions ([sizes-and-dimensions]): a Resizable carries its size, indices
 // are run-time, Gaussian, GaussianMixtureParams, and ParticleSet insert and erase coordinates,
 // marginals and conditionals follow the size, a transform and an update run on a resizable state,
 // and mismatched sizes die. A space with several resizable blocks [several-resizable-blocks]: its counts and strides,
@@ -168,11 +168,10 @@ TEST(ResizableSpace, GaussianInsertAndErase)
     EXPECT_TRUE(g.toDensity().has_value());
 }
 
-// erase<Landmarks>(elements) takes a sequence or a list as it takes one element (roadmap step 17zu,
-// [repetition-selections]). The indices are those before the call, so erasing landmarks 0 and 2 of
-// four, named in either order, is erasing 2 and then 0; a sequence is its elements from the highest
-// down; and a sequence may count from the block's end. A mixture's components and a particle set's
-// states erase the same.
+// erase<Landmarks>(elements) takes a sequence or a list as it takes one element ([repetition-selections]). The indices
+// are those before the call, so erasing landmarks 0 and 2 of four, named in either order, is erasing 2 and then 0; a
+// sequence is its elements from the highest down; and a sequence may count from the block's end. A mixture's components
+// and a particle set's states erase the same.
 TEST(ResizableSpace, EraseTakesASequenceOrAList)
 {
     Eigen::VectorXd const mean = iota(15);

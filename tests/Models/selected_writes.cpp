@@ -1,4 +1,4 @@
-// Process models whose writes() select repetitions of a repeated block (roadmap step 17zu, decisions.md
+// Process models whose writes() select repetitions of a repeated block (decisions.md
 // [selected-writes], [composed-selections]): one repetition, a sequence, and a list written by parts of a
 // composition. A state written with one tag per repetition, Composite<First, Second, Third>, has the
 // coordinates of a Fleet of three vehicles, in the same order, so a propagation whose model writes a

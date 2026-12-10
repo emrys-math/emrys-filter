@@ -1,7 +1,7 @@
 // The Kalman filter and smoother over a state holding a unit quaternion, the space of
-// tests/unequal_dimensions.h whose values have more coordinates than its differences (step 14,
-// [smoothing]), with the update's and the smoother's covariance resets (step 13e, [covariance-reset]), and a fixed-step
-// model on it, which caches no transition [fixed-step-models].
+// tests/unequal_dimensions.h whose values have more coordinates than its differences ([smoothing]), with the update's
+// and the smoother's covariance resets ([covariance-reset]), and a fixed-step model on it, which caches no transition
+// [fixed-step-models].
 
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Hybrid.h>

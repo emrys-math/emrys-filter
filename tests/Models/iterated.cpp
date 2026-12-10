@@ -1,5 +1,5 @@
 // The Iterated method of Models/Transform.h with Linearized, the iterated extended Kalman filter's
-// update, through update() in Models/Measurement.h (roadmap step 17b; decisions.md [iterated-update]): on a
+// update, through update() in Models/Measurement.h (decisions.md [iterated-update]): on a
 // range-bearing update with a poor prior it reaches the Gauss-Newton solution computed in plain
 // Eigen, where one linearization falls well short, and after n linearizations it is n Gauss-Newton
 // iterations; one iteration is Linearized bitwise, in the standard and Joseph forms, with input

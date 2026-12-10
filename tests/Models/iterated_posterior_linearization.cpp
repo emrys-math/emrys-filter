@@ -1,8 +1,8 @@
 // The Iterated method of Models/Transform.h with a sigma-point method, the iterated posterior
-// linearization filter's update, through update() in Models/Measurement.h (roadmap step 17e;
-// decisions.md [sigma-point-sets]): n iterations are n steps of algorithm 1 of García-Fernández et al. (2015) in
-// plain Eigen; one iteration is the sigma-point update; and on an affine measurement it stops at
-// the second linearization with the Kalman update. The forms are in iterated_forms.cpp.
+// linearization filter's update, through update() in Models/Measurement.h (decisions.md [sigma-point-sets]): n
+// iterations are n steps of algorithm 1 of García-Fernández et al. (2015) in plain Eigen; one iteration is the
+// sigma-point update; and on an affine measurement it stops at the second linearization with the Kalman update. The
+// forms are in iterated_forms.cpp.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>

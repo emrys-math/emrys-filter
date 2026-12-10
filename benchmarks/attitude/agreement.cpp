@@ -1,7 +1,7 @@
 // The attitude benchmark's preconditions [benchmarks]: before any timing counts, the EmrysFilter and
 // plain-Eigen multiplicative EKFs of emrys_attitude.h and eigen_attitude.h must agree in attitude,
 // bias, and covariance to rounding, under both the analytic and the autodiff Jacobian of the
-// reference vectors, and must be consistent by an NEES test. Roadmap: step 13e and Verification,
+// reference vectors, and must be consistent by an NEES test. Roadmap: Verification,
 // Benchmarks.
 
 #include "cases.h"

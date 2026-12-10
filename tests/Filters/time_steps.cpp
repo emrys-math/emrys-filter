@@ -1,4 +1,4 @@
-// Time steps through the filters (roadmap step 17f; [time-steps], amending [fixed-step-models]): every filter's
+// Time steps through the filters ([time-steps], amending [fixed-step-models]): every filter's
 // propagate() and propagateJoint() take a std::chrono::duration, an integer clock, or a user's time type and give the
 // run in double seconds bitwise, since each converts once to the scalar; a float filter propagates in float from float
 // blocks; a FixedStepModel takes its step as any of them; and propagate(Steps{n}) on a fixed-step filter is n calls of

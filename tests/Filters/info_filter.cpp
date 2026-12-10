@@ -1,6 +1,6 @@
-// The information filter (roadmap step 16; decisions.md [filters-and-recursions], [gaussian-forms]): InfoFilter deduces
+// The information filter (decisions.md [filters-and-recursions], [gaussian-forms]): InfoFilter deduces
 // its type and runs the Kalman recursion's steps on an InfoGaussianParams; on an affine model and on a range-bearing
-// measurement it equals KalmanFilter under Linearized, Unscented, and the sigma-point sets of step 17e (Cubature,
+// measurement it equals KalmanFilter under Linearized, Unscented, and the sigma-point sets (Cubature,
 // SphericalSimplex, GaussHermite), with a fixed-step model too, in state, log-likelihood, and NIS; several measurements
 // add their information in any order; from no information it takes Linearized updates at its reference and refuses a
 // propagation and a sigma-point update until every direction is determined; and on a state with a unit quaternion its

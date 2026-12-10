@@ -1,4 +1,4 @@
-// The resamplers of Core/Resampling.h (step 7, [upkeep]): Multinomial, Stratified, Systematic, and
+// The resamplers of Core/Resampling.h ([upkeep]): Multinomial, Stratified, Systematic, and
 // Residual draw offspring counts in proportion to the weights, never choose a zero-weight particle,
 // and the low-variance ones keep each count within one of its expectation. Each typed test runs
 // over all four, with weights in double and in float, the two scalars a resampler takes.

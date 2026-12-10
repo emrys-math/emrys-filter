@@ -1,4 +1,4 @@
-# The reference documentation: Doxygen over every header (roadmap step 13b). `cmake --build <dir>
+# The reference documentation: Doxygen over every header. `cmake --build <dir>
 # --target docs` writes HTML to <dir>/docs/html and the warnings to <dir>/docs/warnings.txt.
 #
 # With EMRYS_FILTER_DOCS_INTERNALS on, the default, it is the maintainer's reference: private

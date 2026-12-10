@@ -1,4 +1,4 @@
-// The hidden Markov model filter (step 15, [filters-and-recursions], [emissions]): HiddenMarkovFilter's forward
+// The hidden Markov model filter ([filters-and-recursions], [emissions]): HiddenMarkovFilter's forward
 // recursion against a hand-computed pass, from weights that need not sum to one, with an identity emission table, with
 // a run-time cardinality, and on an impossible measurement, which it rejects [update-outcomes]; and with a
 // ContinuousTimeMarkovChain as the

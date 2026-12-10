@@ -1,9 +1,8 @@
-// NisMonitor, nees(), NeesMonitor, and WhitenessMonitor of Models/Consistency.h (step 2b, step 17zr,
-// and the Agent-friendly use section of the roadmap): the monitors' sliding window and bounds, the
-// NEES against a plain-Eigen Mahalanobis distance, across a periodic seam, and for every form of the
-// Gaussian, and the autocorrelation of whitened innovations against plain Eigen. The whiteness test's
-// rate over Monte Carlo runs is in tests/Filters/kalman_filter.cpp. The chi-squared CDF and quantile
-// they read are tested in tests/Core/chi_squared.cpp.
+// NisMonitor, nees(), NeesMonitor, and WhitenessMonitor of Models/Consistency.h (the Agent-friendly use section of the
+// roadmap): the monitors' sliding window and bounds, the NEES against a plain-Eigen Mahalanobis distance, across a
+// periodic seam, and for every form of the Gaussian, and the autocorrelation of whitened innovations against plain
+// Eigen. The whiteness test's rate over Monte Carlo runs is in tests/Filters/kalman_filter.cpp. The chi-squared CDF and
+// quantile they read are tested in tests/Core/chi_squared.cpp.
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -238,7 +237,7 @@ TEST(Nees, TakesTheErrorInTheSpace)
 }
 
 // nees<Path>(truth, estimate, repetitions) is the Mahalanobis distance over the repetitions selected
-// of a repeated block (roadmap step 17zu, [repetition-selections]): one, or a list in its order,
+// of a repeated block ([repetition-selections]): one, or a list in its order,
 // read from the truth and the estimate by the same path, here against d^T P_ss^-1 d over the rows
 // counted by hand, and through a square-root form's marginal too.
 TEST(Nees, OfSelectedRepetitionsReadsTheTruthByThePath)

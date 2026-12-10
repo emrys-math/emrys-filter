@@ -1,8 +1,8 @@
 // A space whose values have more coordinates than its differences, the unit quaternion of
 // tests/unequal_dimensions.h, through spaces, Gaussians, their marginals and conditionals, whose
-// covariances are carried to the tangent space at the moved mean (step 13e, [covariance-reset]), samples, particle
+// covariances are carried to the tangent space at the moved mean ([covariance-reset]), samples, particle
 // sets, kernel densities, mixtures, and a resizable block of quaternions. The quaternion is the
-// library's (step 15b, [unit-quaternion]). The filters are in unequal_dimensions_filters.cpp and the transforms
+// library's ([unit-quaternion]). The filters are in unequal_dimensions_filters.cpp and the transforms
 // and a user-written space in unequal_dimensions_transforms.cpp.
 
 #include <EmrysFilter/Distributions/Mixture.h>

@@ -4,7 +4,7 @@
 // Sequential, the standard policies, and policies of the user's own, and the
 // associative LogSumExp, logSumExp(), and logTotalWeight() under a policy in Core/Weights.h, in
 // double and in Eigen's AutoDiffScalar.
-// Roadmap step 18; the evidence for [execution-policies]: a for-each matches Sequential under every policy, and a
+// The evidence for [execution-policies]: a for-each matches Sequential under every policy, and a
 // reduction or scan under a parallel policy is the same at every run and matches Sequential to
 // rounding.
 

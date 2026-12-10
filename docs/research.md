@@ -14,7 +14,7 @@ Entries come from three places: a design decision that defers something for lack
 
 **Starting points.** Harvey and Koopman (1992); de Jong and Penzer (1998); Durbin and Koopman, *Time Series Analysis by State Space Methods*, 2nd ed. (2012), disturbance smoothing and the detection of outliers and structural breaks; Bell (1994), *SIAM J. Optim.* 4(3); Lefebvre, Bruyninckx, and De Schutter (2002) for the statistical linearization the library uses.
 
-**Hooks.** `GaussianHistory` and `smoothStep()` in `Smoothers/GaussianHistory.h`, `PropagatedJoint`, `statisticalLinearization()`, and the planned per-update record (roadmap step 14).
+**Hooks.** `GaussianHistory` and `smoothStep()` in `Smoothers/GaussianHistory.h`, `PropagatedJoint`, `statisticalLinearization()`, and a per-update record, not yet planned.
 
 ## 2. A calibrated leave-one-out test for grid and mixture posteriors
 
@@ -48,7 +48,7 @@ Entries come from three places: a design decision that defers something for lack
 
 ## 5. Student-t measurement updates for the Kalman family
 
-**Need.** The roadmap defers Student-t noise for Kalman-family filters because the update isn't conjugate; the library's robust model today is the finite mixture of [additive-noise], exact per component. The literature offers variational updates and iteratively reweighted ones, and the library's update structure, a residual noise $R + \Omega$ handed to a Kalman conditioning, makes reweighting $R$ the natural fit.
+**Need.** Student-t noise for Kalman-family filters waits for #44, since the update isn't conjugate; the library's robust model today is the finite mixture of [additive-noise], exact per component. The literature offers variational updates and iteratively reweighted ones, and the library's update structure, a residual noise $R + \Omega$ handed to a Kalman conditioning, makes reweighting $R$ the natural fit.
 
 **Open.** Which approximation fits an update that must run once, allocate nothing on a bounded space, and compose with the existing reduction policies and smoothers, and what it loses against the variational posterior. A comparison on the library's own outlier tests, with a bound on the reweighted update's error as a function of the degrees of freedom, would settle the choice.
 
@@ -106,7 +106,7 @@ Entries come from three places: a design decision that defers something for lack
 
 ## 10. Highest-density regions for mixtures and kernel densities
 
-**Need.** `Gaussian::confidence()` and `contains()` are exact because a Gaussian's density depends only on the Mahalanobis distance. A mixture or a kernel density has no closed form. The roadmap's deferred plan estimates the highest-density threshold from the $1 - p$ quantile of the log-densities of its own draws.
+**Need.** `Gaussian::confidence()` and `contains()` are exact because a Gaussian's density depends only on the Mahalanobis distance. A mixture or a kernel density has no closed form. A plan not yet in an issue estimates the highest-density threshold from the $1 - p$ quantile of the log-densities of its own draws.
 
 **Open.** The coverage error of that estimate as a function of the draw count and the dimension, and a cheaper estimator for the common case of a few well-separated components, with the condition under which per-component ellipsoids are conservative.
 
@@ -136,7 +136,7 @@ Entries come from three places: a design decision that defers something for lack
 
 ## Needs without a research question
 
-Some gaps are implementation, with the literature already settled; they belong on the roadmap, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001); an inverse regularized incomplete gamma for Eigen.
+Some gaps are implementation, with the literature already settled; they belong in an issue, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001); an inverse regularized incomplete gamma for Eigen.
 
 ## Resolved
 

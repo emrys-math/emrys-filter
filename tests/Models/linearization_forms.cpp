@@ -1,9 +1,9 @@
-// The linearization forms of a transform's result, OutputWithCross in Models/Linearization.h (roadmap step 17u,
-// [linearization-forms]; [covariance-update-forms]): every method's result holds H P H^T, N, and Omega apart and
-// sums them to the output covariance, the root form's Psi splits by input and gives H by a solve with its
-// root, Omega comes from the residuals at the points where a subtraction would lose its digits, a
-// semidefinite input's zero root column keeps Psi^T Psi the explained part, and the low-level update's
-// Joseph form takes its noise from the propagation rather than recovering it by subtraction.
+// The linearization forms of a transform's result, OutputWithCross in Models/Linearization.h ([linearization-forms];
+// [covariance-update-forms]): every method's result holds H P H^T, N, and Omega apart and sums them to the output
+// covariance, the root form's Psi splits by input and gives H by a solve with its root, Omega comes from the residuals
+// at the points where a subtraction would lose its digits, a semidefinite input's zero root column keeps Psi^T Psi the
+// explained part, and the low-level update's Joseph form takes its noise from the propagation rather than recovering it
+// by subtraction.
 
 #include <EmrysFilter/Models/Transform.h>
 

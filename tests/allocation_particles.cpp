@@ -1,5 +1,5 @@
 // Allocation control [allocation] for the particle filters: the particle filter, its fixed-lag smoother
-// (step 14, [smoothing]), and the Rao-Blackwellized particle and point-mass filters over pmr states take
+// ([smoothing]), and the Rao-Blackwellized particle and point-mass filters over pmr states take
 // their allocators and step within their resources after warm-up, with fixed-step models too
 // [fixed-step-models], the particle filter under a user's policy that brings its memory, off the global heap
 // [execution-policies], its steps that use the measurement and its Metropolis move [particle-steps], its

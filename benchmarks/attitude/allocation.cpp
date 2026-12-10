@@ -2,7 +2,7 @@
 // eigen_attitude.h, allocates on the heap in its steps, the reset included, so the benchmark's
 // timings contain no allocator. The target is built with EIGEN_RUNTIME_NO_MALLOC, so Eigen asserts
 // on any heap allocation while it is forbidden, and heap_counter.cpp's operator new counts what
-// anything else asks of the heap. Roadmap: step 13e and Verification, Benchmarks.
+// anything else asks of the heap. Roadmap: Verification, Benchmarks.
 
 #include "../heap_counter.h"
 #include "cases.h"

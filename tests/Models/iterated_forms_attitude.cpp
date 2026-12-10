@@ -1,9 +1,9 @@
 // The square-root, information, and square-root information filters under the Iterated method of
 // Models/Transform.h, through the form steps of Models/FormSteps.h, over a direction measured on
-// a unit-quaternion attitude: with Linearized they equal the Kalman filter (roadmap step 17b;
-// decisions.md [iterated-update]), and with Cubature they agree with one another and with the Kalman filter to
-// the transform's dependence on its root (roadmap step 17e; [sigma-point-sets]). The same comparisons over range
-// and bearing are in iterated_forms.cpp; each model is a file of its own to shorten the build.
+// a unit-quaternion attitude: with Linearized they equal the Kalman filter (decisions.md [iterated-update]), and with
+// Cubature they agree with one another and with the Kalman filter to the transform's dependence on its root
+// ([sigma-point-sets]). The same comparisons over range and bearing are in iterated_forms.cpp; each model is a file of
+// its own to shorten the build.
 
 #include <EmrysFilter/Models/Transform.h>
 

@@ -1,4 +1,4 @@
-// The Gaussian mixture smoother (step 14; [smoothing]): MixtureFilter::propagateJoint() records each
+// The Gaussian mixture smoother ([smoothing]): MixtureFilter::propagateJoint() records each
 // component's joint, the weights, and the lineage, and starts the lineage over; Keep gives each
 // branch its prior's lineage and a merge sums the shares by weight. The smoother over a
 // GaussianMixtureHistory is the Kalman smoother per component under Collapse, matches the exact

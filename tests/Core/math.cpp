@@ -1,7 +1,7 @@
-// The constants and scalar functions of Core/Math.h, a follow-up to roadmap step 13b's review
-// findings: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(), erfcOf(), floorOf(), isFinite(), and isNaN()
-// in each scalar kind they serve, a floating-point type, Eigen's AutoDiffScalar, and a scalar whose literal type is
-// itself, standing in for a multiprecision type; and compileTimeSqrt(), in double.
+// The constants and scalar functions of Core/Math.h: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(),
+// erfcOf(), floorOf(), isFinite(), and isNaN() in each scalar kind they serve, a floating-point type, Eigen's
+// AutoDiffScalar, and a scalar whose literal type is itself, standing in for a multiprecision type; and
+// compileTimeSqrt(), in double.
 
 #include <EmrysFilter/Core/Math.h>
 

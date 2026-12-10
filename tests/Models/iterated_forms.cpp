@@ -1,10 +1,9 @@
 // The square-root, information, and square-root information filters under the Iterated method of
 // Models/Transform.h, through the form steps of Models/FormSteps.h, over range and bearing on a
-// constant-velocity state: with Linearized they equal the Kalman filter (roadmap step 17b;
-// decisions.md [iterated-update]), with Cubature they agree with one another and with the Kalman filter to the
-// transform's dependence on its root (roadmap step 17e; [sigma-point-sets]), and an information form with no
-// information has nothing to spread its points by. The same comparisons on an attitude are in
-// iterated_forms_attitude.cpp.
+// constant-velocity state: with Linearized they equal the Kalman filter (decisions.md [iterated-update]), with Cubature
+// they agree with one another and with the Kalman filter to the transform's dependence on its root
+// ([sigma-point-sets]), and an information form with no information has nothing to spread its points by. The same
+// comparisons on an attitude are in iterated_forms_attitude.cpp.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Models/Transform.h>

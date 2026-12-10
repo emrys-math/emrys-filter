@@ -1,4 +1,4 @@
-// The divergences of Distributions/Divergence.h (step 12b, [divergences]): Kullback-Leibler, Bhattacharyya,
+// The divergences of Distributions/Divergence.h ([divergences]): Kullback-Leibler, Bhattacharyya,
 // Hellinger, Jensen-Shannon, and Wasserstein between Gaussians against their closed forms, Monte
 // Carlo estimates where there is none, categoricals against hand sums and their bounds, the
 // Runnalls merge cost and the bracket it gives on the divergence of a mixture, a hybrid state, or a

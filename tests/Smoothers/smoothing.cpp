@@ -1,4 +1,4 @@
-// The Kalman, IMM, and particle smoothers (step 14; [smoothing]). propagateJoint() returns the prior, the propagation,
+// The Kalman, IMM, and particle smoothers ([smoothing]). propagateJoint() returns the prior, the propagation,
 // and their cross-covariance under every method and with a fixed-step model; the fixed-interval
 // smoother over a GaussianHistory matches the batch least-squares posterior on an affine model, the
 // unscented smoother matches the affine one there, and the fixed-lag window matches the
@@ -8,10 +8,10 @@
 // lags, and agrees between fixed-lag and fixed-interval. Ancestor tracing over a ParticleHistory
 // follows a genealogy written by hand, refuses two resamples between records, and on the affine
 // problem is near the Kalman smoother at short lags while its paths collapse at long ones; backward
-// simulation over the same record (roadmap 14b) is near it at every lag, closer with more
+// simulation over the same record is near it at every lag, closer with more
 // particles and trajectories. The
 // hidden Markov model smoother over a
-// CategoricalHistory (step 15; [emissions]), its transition posteriors, and its Viterbi path match
+// CategoricalHistory ([emissions]), its transition posteriors, and its Viterbi path match
 // enumeration of every value sequence, for a discrete chain and for a Markov-modulated Poisson
 // process, are certain under identity emissions, and agree between fixed-lag and fixed-interval.
 // Headers: Smoothers/GaussianHistory.h, Smoothers/HybridGaussianHistory.h,

@@ -1,4 +1,4 @@
-// The covariance reset (roadmap step 13e, decisions.md [covariance-reset]): hasIdentityReset<>, resetJacobian(),
+// The covariance reset (decisions.md [covariance-reset]): hasIdentityReset<>, resetJacobian(),
 // and resetCovariance() in Spaces/Reset.h, and their use by the Kalman update (Models/Transform.h),
 // the Gaussian conditional (Spaces/Indexing.h), and the smoother's step (Smoothers/GaussianHistory.h). The
 // unit quaternion of tests/Spaces/unit_quaternion.h is the space with a reset, by automatic

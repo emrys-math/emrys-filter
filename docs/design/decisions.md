@@ -1,6 +1,6 @@
 # Decisions
 
-The settled decisions behind EmrysFilter: for each, the rule, the reason, the alternatives worth not proposing again, and where the code is. It is written for contributors. How code is written and named is in [style.md](style.md), the order of the work in [roadmap.md](roadmap.md), and open questions in the review of their area in `docs/guide/`.
+The settled decisions behind EmrysFilter: for each, the rule, the reason, the alternatives worth not proposing again, and where the code is. It is written for contributors. How code is written and named is in [style.md](style.md), the planned work in the GitHub issues and [roadmap.md](roadmap.md), and open questions in the review of their area in `docs/guide/`.
 
 How it is kept:
 
@@ -130,8 +130,8 @@ Read the index, then the decisions your change touches.
 | [reference-values](#reference-values) | A test's expected values are computed independently, ahead of time, by a script kept beside the tests, and written into the test |
 | [check-stages](#check-stages) | Checks run in stages chosen by what each can catch, and the diff decides which a change needs |
 | [static-analysis](#static-analysis) | clang-tidy analyzes the headers through every test, example, and benchmark, before each release |
-| [splitting-hooks](#splitting-hooks) | Splitting by nonlinearity is our own work, kept outside the library, with the library supplying the hooks (the action outside the library; hooks not built: step 16b) |
-| [distributed-fusion](#distributed-fusion) | Distributed fusion is factor operations and filter steps here, node bookkeeping in the tracker, and no project of its own (not built: step 16c) |
+| [splitting-hooks](#splitting-hooks) | Splitting by nonlinearity is our own work, kept outside the library, with the library supplying the hooks (the action outside the library; hooks not built: #47) |
+| [distributed-fusion](#distributed-fusion) | Distributed fusion is factor operations and filter steps here, node bookkeeping in the tracker, and no project of its own (not built: #51) |
 | [eigen-partner](#eigen-partner) | The library is a partner to Eigen, not part of it |
 | [published-algorithms-only](#published-algorithms-only) | The library implements only algorithms from the public literature |
 | [published-compositions](#published-compositions) | A composition of published parts needs a source of its own when one part's approximation reaches a place where another part's source assumed exactness |
@@ -239,7 +239,7 @@ Read the index, then the decisions your change touches.
 
 **Evidence.** `tests/parallel.cpp`, every overload against `Sequential`; `tests/allocation*.cpp`.
 
-**Where.** `Core/Execution.h`; [parallelism.md](parallelism.md) for steps 18 and 19.
+**Where.** `Core/Execution.h`; the roadmap's GPU backend for a device policy.
 
 ### view-stamp
 
@@ -578,7 +578,7 @@ Read the index, then the decisions your change touches.
 
 `RbParticleFilter` has the same three steps [rb-particle-filter], with a proposal over the sampled block. Its `step()` updates each particle's propagation over the whole state, the Gaussian `propagate()` draws from, by the measurement's method, draws the particle's value from that update's marginal on the sampled block, multiplies its weight by the propagation's marginal density over the update's at the draw, conditions the rest on the draw under the propagation, as `propagate()` does, and then runs `update()`; with `SharedCovariance` the proposal is each particle's own and the conditioning shared. A measurement known by its likelihood alone takes no proposal, and the step is `propagate()` then `update()`. Under a switching model the mode is drawn as `propagate()` draws it, the value from that mode's proposal, and the weight's factor is the mixture over the modes of the propagations' marginal densities over the mixture of the updates', so every reachable mode's proposal is computed. `auxiliaryStep()` looks ahead by $\mathcal{N}(z; \hat z, S)$ of the update of each particle's propagation, which needs a measurement a Kalman update takes, runs the held upkeep, and propagates again. `metropolisMove()` records each particle's propagation and proposal, both Gaussians over the whole state, and its weight's factor; a candidate drawn from the proposal conditions the rest under the propagation and is updated as `update()` updates a particle, and on acceptance the particle takes the candidate's value and Gaussian. A marginal on the sampled block that is not positive definite returns `NotPositiveDefinite` with the filter unchanged; an error of the `update()` after the particles moved leaves them moved and weighted by the proposal's correction, which represent the propagation. Under a switching model `auxiliaryStep()` and `metropolisMove()` do not compile. Each step has a form into a kept result, as `update()` has.
 
-**Why.** Every proposal that uses the measurement needs $z$ while the particles move, so a step that has it is one call, and a step that returns `update()`'s result reads as the two calls it replaces. A proposal over the draws, not the state, needs no transition density, and a singular $Q$ is a zero column of $F$, so neither the proposals nor the move wait for roadmap step 17zh. A method already says how a measurement is linearized for a Kalman update [method-per-measurement], and the same choice builds the proposal, so the optimal proposal needs no name of its own. The auxiliary filter's resampling is upkeep, which only the caller chooses, so the step runs the upkeep the caller gave the filter rather than a resampler of its own. The move needs each particle's $f(x)$ and weight factor, which only the step computes; a record the caller kept could not follow the resampling between the step and the move, which the set records, and a recursion kept apart from the particles would hand the record over at every call. A Rao-Blackwellized particle's propagation is already a Gaussian over the whole state, so its Kalman update by the measurement's method is the proposal the method implies, with no draws to linearize over; for a measurement affine in the state with additive Gaussian noise its weight's factor is the look-ahead likelihood, whatever the draw, the optimal importance function. Conditioning the rest under the propagation and then updating it keeps `update()` the only code that conditions a particle's Gaussian on a measurement.
+**Why.** Every proposal that uses the measurement needs $z$ while the particles move, so a step that has it is one call, and a step that returns `update()`'s result reads as the two calls it replaces. A proposal over the draws, not the state, needs no transition density, and a singular $Q$ is a zero column of $F$, so neither the proposals nor the move wait for transition densities (#23). A method already says how a measurement is linearized for a Kalman update [method-per-measurement], and the same choice builds the proposal, so the optimal proposal needs no name of its own. The auxiliary filter's resampling is upkeep, which only the caller chooses, so the step runs the upkeep the caller gave the filter rather than a resampler of its own. The move needs each particle's $f(x)$ and weight factor, which only the step computes; a record the caller kept could not follow the resampling between the step and the move, which the set records, and a recursion kept apart from the particles would hand the record over at every call. A Rao-Blackwellized particle's propagation is already a Gaussian over the whole state, so its Kalman update by the measurement's method is the proposal the method implies, with no draws to linearize over; for a measurement affine in the state with additive Gaussian noise its weight's factor is the look-ahead likelihood, whatever the draw, the optimal importance function. Conditioning the rest under the propagation and then updating it keeps `update()` the only code that conditions a particle's Gaussian on a measurement.
 
 **Rejected.** A proposal given to `propagate()`, which would then return an update's result. A `proposals` namespace of policies, which would name what the method already says. A resampler given to `auxiliaryStep()`, a second place to choose resampling. A random-walk move in the state, which needs the transition density. The names `move()`, which reads as `std::move()`, `rejuvenate()`, and `mcmcMove()`. A record the caller keeps, which could not follow an auxiliary step's resampling.
 
@@ -806,7 +806,7 @@ Read the index, then the decisions your change touches.
 
 **Why.** Parameters hold values that may be invalid, and the density is the proof that they are not: a caller makes it once, checks it, and draws, which keeps the factorization out of every draw. Engines and distributions of the library's own would be a second numerics library, for a reproducibility across standard libraries that no filter needs. A draw is a sample, whose picks are independent; a resample replaces a set, which the systematic resampler does with less added variance.
 
-**Rejected.** `drawSamples()` on parameters, returning `std::expected<SampleSet, GaussianError>`: it would factorize at each call. A Philox engine and Box–Muller transform of the library's own: C++26's `std::philox4x32` is the counter-based engine (roadmap step 18b). Eigen's generators: `Random()` calls `std::rand()`, and `NormalRandomGenerator`, in the unsupported Tensor module, is built on `internal::` functions and keeps mutable state that every call shares.
+**Rejected.** `drawSamples()` on parameters, returning `std::expected<SampleSet, GaussianError>`: it would factorize at each call. A Philox engine and Box–Muller transform of the library's own: C++26's `std::philox4x32` is the counter-based engine (#74). Eigen's generators: `Random()` calls `std::rand()`, and `NormalRandomGenerator`, in the unsupported Tensor module, is built on `internal::` functions and keeps mutable state that every call shares.
 
 **Where.** `Distributions/Sampling.h` and each distribution's header; usage.md tells a user what a seed fixes.
 
@@ -1248,7 +1248,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A Monte Carlo runner or report here, which belong to the analysis project [analysis-project]. The paper's Jacobian at the pair of states, where the library takes it at $f(x_k)$: the same on `Linear`, and agreeing to first order elsewhere, the order of the paper's own truncation. Terms that cancel to exact zeros, which no order of operations gives for every model.
 
-**Where.** `Models/CramerRao.h`. The rest of a singular $Q$ (the paper's Section IV) is roadmap step 17g and issue #60.
+**Where.** `Models/CramerRao.h`. The rest of a singular $Q$ (the paper's Section IV) is issue #60.
 
 ### innovation-cholesky
 
@@ -1510,7 +1510,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Keeping every point output, $(2n + 1) m$ values for $n$ read. `Linearized` with axes, for directional second derivatives. The name `withCurvature()`.
 
-**Where.** [research.md](../research.md) item 6; roadmap step 16b.
+**Where.** [research.md](../research.md) item 6; #47.
 
 ### distributed-fusion
 
@@ -1522,7 +1522,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A fusion project between the library and the tracker, which would add a link to the version chain [analysis-project] argues against.
 
-**Where.** Not built yet (roadmap step 16c).
+**Where.** Not built yet (#51).
 
 ### eigen-partner
 

@@ -1,4 +1,4 @@
-// The distributions over discrete spaces (step 5a, [discrete-spaces], [density-names], [params-and-density]):
+// The distributions over discrete spaces ([discrete-spaces], [density-names], [params-and-density]):
 // CategoricalParams, whose weights are written
 // unchecked or built from independent axes, and checked once by toDensity(), and the Categorical view it returns;
 // normalization, entropy, events, marginals, conditionals by path, Bayes updates, run-time cardinality, and sampling, a

@@ -1,4 +1,4 @@
-// Batched functions (step 18c; [batched-functions]), in Models/Batched.h, Models/Likelihood.h, and the
+// Batched functions ([batched-functions]), in Models/Batched.h, Models/Likelihood.h, and the
 // particle and point-mass filters that weight by a likelihood: a batched logLikelihood() is called once
 // per particle set under Sequential and once per chunk under another policy, and gives the per-point
 // function's weights; a point-mass filter calls it once over its cells; a single point is a batch of one;

@@ -1,4 +1,4 @@
-// Moments and SampleSet (step 11, [sizes-and-dimensions]): the space fixes the size and is part of the type, fixed,
+// Moments and SampleSet ([sizes-and-dimensions]): the space fixes the size and is part of the type, fixed,
 // dynamic, and bounded-dynamic sizes, resizing by dimensions or from a space whose differences have
 // other sizes than its values, construction from a mean and covariance, mutable access, and mean()
 // and covarianceLower() by tag path.

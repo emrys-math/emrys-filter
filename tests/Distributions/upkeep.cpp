@@ -1,8 +1,8 @@
-// The upkeep function objects of Distributions/Upkeep.h (step 7, [upkeep]): Resample, KldResample
+// The upkeep function objects of Distributions/Upkeep.h ([upkeep]): Resample, KldResample
 // ([kld-resampling]), WhenEss, Roughen, and WhenSize applied to a ParticleSet or a GaussianMixtureParams,
 // including across a periodic seam and with a caller's own action, comparator, or predicate (When);
 // FloorModes on a hybrid's mode probabilities, on a categorical's, and on each component's of a
-// mixture of hybrids (step 17c, [autonomous-multiple-model]); PruneBelow, PruneTail, and PruneToSize, and the methods
+// mixture of hybrids ([autonomous-multiple-model]); PruneBelow, PruneTail, and PruneToSize, and the methods
 // they call, on each state with weighted elements: ParticleSet, ParticleGaussianParams, MixtureParams, and
 // GridGaussianParams, which choose what to remove by the same rules (Core/Weights.h); RepairCovariance on a
 // Gaussian, a mixture, and a hybrid ([covariance-repair]); and Sequence and None, the upkeep a filter holds.

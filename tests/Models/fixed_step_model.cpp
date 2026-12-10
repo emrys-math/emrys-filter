@@ -1,4 +1,4 @@
-// FixedStepModel (step 13d; [fixed-step-models], amending [continuous-time-noise]; [returned-jacobians]): the cached
+// FixedStepModel ([fixed-step-models], amending [continuous-time-noise]; [returned-jacobians]): the cached
 // noise and transition are the closed form over the step, propagate(prior, model) matches propagate(method, prior,
 // model, dt) under every method, over many steps and with inputs, a model caches no transition where the method or the
 // model says not to, and a cached transition handles a periodic block across its seam. Headers under test:

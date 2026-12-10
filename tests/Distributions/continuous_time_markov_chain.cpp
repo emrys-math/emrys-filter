@@ -1,4 +1,4 @@
-// The continuous-time chain on a discrete space (step 15, [emissions]): ContinuousTimeMarkovChain built
+// The continuous-time chain on a discrete space ([emissions]): ContinuousTimeMarkovChain built
 // from a generator's rates, with the ChainError of rates that fail to define one, as persistent, from mean sojourn
 // times and exit weights, and from independent axes of a product by the Kronecker sum; its transition over an interval
 // through the matrix exponential; propagate() over an interval; and its stationary distribution. Header under test:

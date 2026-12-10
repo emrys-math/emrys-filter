@@ -1,6 +1,6 @@
 // The consider, or Schmidt-Kalman, update: consider() of Models/NamedArguments.h, an argument of observe()
 // (Models/MeasurementModel.h), carried out by kalmanConditionInPlace() of Models/Condition.h and by the
-// iterated update of Models/IteratedUpdate.h (roadmap step 17v; decisions.md [consider-states]). The
+// iterated update of Models/IteratedUpdate.h (decisions.md [consider-states]). The
 // considered block keeps the prior's mean and covariance block, and every other row of the posterior,
 // its cross-covariance with the considered block included, is the full update's; the innovation, so
 // the NIS and the log-likelihood, is unchanged. That holds under Linearized, Unscented, and

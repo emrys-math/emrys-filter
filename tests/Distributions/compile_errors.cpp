@@ -245,7 +245,7 @@ makeCars()
 #endif
 
 // A grid or a particle-Gaussian split takes a block outside every repeated block, so a path into each
-// repetition is refused (roadmap 17zu audit); a model placed on one repetition covers that case.
+// repetition is refused; a model placed on one repetition covers that case.
 #if defined(POINT_GRID_INSIDE_REPETITIONS)  // static_assert: TagPath.h: this path continues inside a repeated block
 [[maybe_unused]] auto const grid =
     Emrys::pointGrid<Emrys::TagPath<Cars, Wheel>>(Cars{Car{}, 2}, Eigen::Matrix<double, 1, 3>{0.0, 1.0, 2.0});

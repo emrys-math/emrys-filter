@@ -1,4 +1,4 @@
-// Models placed on repetitions of a repeated block by a path value (roadmap step 17zu, decisions.md
+// Models placed on repetitions of a repeated block by a path value (decisions.md
 // [placed-repetitions], [model-placement]): on(path<Fleet>[k], model) on one repetition, and
 // onEach(path<Fleet>[repetitions], model) on each of a sequence or a list. A state written with one tag per
 // repetition, Composite<First, Second, Third>, has the coordinates of a Fleet of three vehicles, in the same

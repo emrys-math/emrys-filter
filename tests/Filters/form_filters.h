@@ -1,13 +1,12 @@
 #pragma once
 
 // The fixtures shared by the tests of the filters over the square-root and information forms of
-// the Gaussian (tests/Filters/info_filter.cpp and sqrt_filters.cpp; roadmap steps 16
-// and 17, decisions.md [gaussian-forms]): the constant-velocity state, model, and initial Gaussian of
-// tests/Filters/kalman_filter.cpp, a position fix and a range-bearing measurement by any method, a
-// velocity fix, the comparison of a form filter's state with a Kalman filter's through
-// toGaussian(), an attitude state with a random walk on a unit quaternion and a measured
-// direction, from tests/unequal_dimensions_filters.cpp, and a gyroscope-driven attitude with a
-// bias, whose turn returns its Jacobian with its step or is differentiated [returned-jacobians].
+// the Gaussian (tests/Filters/info_filter.cpp and sqrt_filters.cpp, decisions.md [gaussian-forms]): the
+// constant-velocity state, model, and initial Gaussian of tests/Filters/kalman_filter.cpp, a position fix and a
+// range-bearing measurement by any method, a velocity fix, the comparison of a form filter's state with a Kalman
+// filter's through toGaussian(), an attitude state with a random walk on a unit quaternion and a measured direction,
+// from tests/unequal_dimensions_filters.cpp, and a gyroscope-driven attitude with a bias, whose turn returns its
+// Jacobian with its step or is differentiated [returned-jacobians].
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GaussianForm.h>

@@ -1,4 +1,4 @@
-// RbPointMassFilter, GridGaussian, and PointMassFilter (steps 6, 8a, 9, 9a, 13d; [rb-point-mass],
+// RbPointMassFilter, GridGaussian, and PointMassFilter ([rb-point-mass],
 // [rao-blackwellized-core], [fixed-step-models], [likelihood-measurements]): an update given a block matches the Kalman
 // update,
 // grids order their cells, shared and per-point covariances match a Kalman filter per cell, a fixed-step model matches

@@ -1,4 +1,4 @@
-// An update whose innovation covariance is not positive definite (roadmap step 17k, [innovation-cholesky]): a
+// An update whose innovation covariance is not positive definite ([innovation-cholesky]): a
 // measurement with no noise of a block the prior knows exactly makes S = 0, and every update
 // returns GaussianError::NotPositiveDefinite with the state unchanged, as it does for an S that holds
 // a NaN ([own-cholesky]), through Emrys::update(),

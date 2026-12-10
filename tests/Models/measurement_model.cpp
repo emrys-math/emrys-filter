@@ -238,7 +238,7 @@ TEST(MeasurementModel, InputsAreNamedByTag)
         a->branches.front().innovation.covarianceLower()(0, 0) - 0.2
     );
     // A sigma-point method spreads its points over the input too until the affine declaration factors
-    // it out (roadmap 17z, the Jacobians item), so it is checked there, not here.
+    // it out [affine-coordinates], which tests/Models/placement_jacobians.cpp checks.
 }
 
 // A model reads blocks wherever they sit: on a two-vehicle state, path<Ownship, Position> read under the

@@ -1,4 +1,4 @@
-// Selections of a repeated block through the filters (roadmap step 17zu, decisions.md [selected-reads],
+// Selections of a repeated block through the filters (decisions.md [selected-reads],
 // [selected-writes], [placed-selected-values]). A state written with one tag per repetition,
 // Composite<Position, Heading, First, Second, Third>, has the coordinates of Composite<Position, Heading,
 // Landmarks> with three landmarks, in the same order, so each filter's step through a model that reads or

@@ -1,4 +1,4 @@
-// The policy namespaces of decisions.md [policy-factories] (roadmap step 17s): every type and factory in
+// The policy namespaces of decisions.md [policy-factories]: every type and factory in
 // Emrys::methods, updates, reductions, resamplers, upkeep, and execution meets its kind's concept, which
 // tools/check_policies.py checks is asserted here for every member the Doxygen XML lists, since C++ can't
 // enumerate a namespace. Also that iterated<float>() holds a float and iterated() a double [embedded-builds],

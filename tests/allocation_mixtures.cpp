@@ -1,8 +1,8 @@
 // Allocation control [allocation] for the mixture filters: the Gaussian mixture filter, the IMM, the
-// autonomous multiple model filter with its mode floor (step 17c, [autonomous-multiple-model]), and a mixture of IMMs
-// (step 15c, [component-first], [filters-and-recursions]) over pmr states take their allocators and step within their
+// autonomous multiple model filter with its mode floor ([autonomous-multiple-model]), and a mixture of IMMs
+// ([component-first], [filters-and-recursions]) over pmr states take their allocators and step within their
 // resources after warm-up, with fixed-step models too [fixed-step-models], and so do fixed-lag IMM and Gaussian mixture
-// smoothing (step 14, [smoothing]). Part of
+// smoothing ([smoothing]). Part of
 // the allocation test target; the counters and fixtures are in allocation.h.
 
 #include <EmrysFilter/Core/Allocation.h>

@@ -1,4 +1,4 @@
-// ParticleFilter (steps 7, 9a, 13d; [upkeep], [fixed-step-models], [likelihood-measurements]): point-wise
+// ParticleFilter ([upkeep], [fixed-step-models], [likelihood-measurements]): point-wise
 // log-likelihoods match the likelihood, deduction and accessors, propagation matches the Kalman propagation in
 // distribution, a fixed-step model moves the particles as the step does, a noiseless block moves only by its
 // dynamics, periodic coordinates wrap, an update multiplies each weight by its likelihood and rejects what no particle

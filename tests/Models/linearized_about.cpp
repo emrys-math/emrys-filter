@@ -1,11 +1,10 @@
 // linearizedAbout() of Models/Transform.h: a transform, a propagation (Models/ProcessModel.h), and an
 // update (Models/Measurement.h, and the forms' steps of Models/FormSteps.h) linearized about a point or
-// a distribution other than their input, and a KalmanFilter shadowing another (roadmap step 17g;
-// decisions.md [linearization-reference]). About the input itself each step is the step without a
-// reference; about a point, Linearized is the affine model there, by hand; about an update's posterior,
-// the update is an Iterated update's next iteration, by Linearized and by Cubature, on a vector state
-// and on a unit quaternion; mixture noise branches from the one linearization; an affine model propagates
-// the same about any point; a model's own Jacobian and the differentiated one agree about a point on a
+// a distribution other than their input, and a KalmanFilter shadowing another (decisions.md [linearization-reference]).
+// About the input itself each step is the step without a reference; about a point, Linearized is the affine model
+// there, by hand; about an update's posterior, the update is an Iterated update's next iteration, by Linearized and by
+// Cubature, on a vector state and on a unit quaternion; mixture noise branches from the one linearization; an affine
+// model propagates the same about any point; a model's own Jacobian and the differentiated one agree about a point on a
 // unit quaternion; and the square-root and information filters shadowing a main filter agree with a
 // Kalman filter shadowing it.
 
@@ -380,10 +379,10 @@ TEST(LinearizedAbout, ShadowFiltersInEveryForm)
     check(methods::cubature(), 1e-8, 1e-8);
 }
 
-// In every form, a cubature update about the prior itself is the update without a reference (roadmap
-// step 17u): about a distribution the reference's root form gives H, N, and Omega, and each form applies
-// them to its own prior, which is the same distribution, so the posteriors and log-likelihoods agree to
-// the rounding of the regression's solve, as UpdateAboutThePriorIsTheUpdate's do.
+// In every form, a cubature update about the prior itself is the update without a reference: about a distribution the
+// reference's root form gives H, N, and Omega, and each form applies them to its own prior, which is the same
+// distribution, so the posteriors and log-likelihoods agree to the rounding of the regression's solve, as
+// UpdateAboutThePriorIsTheUpdate's do.
 TEST(LinearizedAbout, CubatureAboutThePriorIsTheUpdateInEveryForm)
 {
     GaussianParams<State> const prior = makePoorPrior();

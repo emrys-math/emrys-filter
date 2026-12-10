@@ -1,9 +1,9 @@
-// Linear measurement models, measurementModel() of a matrix or of Columns, of Models/MeasurementModel.h (roadmap
-// step 16d, 17z; [linear-sensors]): a model made from its matrix H gives the hand Kalman update on blocks read out
-// of the state's order, the same posterior as the function H x under every Gaussian form, covariance update, and
-// mixture noise, wraps a periodic residual, weights particles and simulates as the function does, and takes its
-// Jacobian from the matrix rather than by differentiating. Its compile errors are in
-// tests/Models/compile_errors.cpp, and its updates' allocation in tests/allocation.cpp.
+// Linear measurement models, measurementModel() of a matrix or of Columns, of Models/MeasurementModel.h
+// ([linear-sensors]): a model made from its matrix H gives the hand Kalman update on blocks read out of the state's
+// order, the same posterior as the function H x under every Gaussian form, covariance update, and mixture noise, wraps
+// a periodic residual, weights particles and simulates as the function does, and takes its Jacobian from the matrix
+// rather than by differentiating. Its compile errors are in tests/Models/compile_errors.cpp, and its updates'
+// allocation in tests/allocation.cpp.
 
 #include <EmrysFilter/Distributions/GaussianForm.h>
 #include <EmrysFilter/Distributions/Mixture.h>

@@ -1,6 +1,6 @@
 // statisticalLinearization() and the updates::Standard, updates::Symmetric, and updates::Joseph covariance
 // updates of Models/Condition.h, and the measurement's choice of one as an argument of observe() in
-// Models/MeasurementModel.h (step 13c; [covariance-update-forms]): the linearization recovers an
+// Models/MeasurementModel.h ([covariance-update-forms]): the linearization recovers an
 // affine function and its noise and gives a square's regression line, the three forms agree with
 // the hand formulas on an affine update, Joseph stays positive semidefinite for a measurement far
 // more precise than the prior and upkeep repairs what the standard form leaves of it ([upkeep]), and a

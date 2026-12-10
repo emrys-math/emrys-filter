@@ -1,4 +1,4 @@
-// Selections of repetitions through compositions and placements (roadmap step 17zu, decisions.md
+// Selections of repetitions through compositions and placements (decisions.md
 // [composed-selections], [selected-reads]): blockwise() of measurement models and of process models whose
 // reads() select repetitions of a repeated block, and on<Path>() of such a model. As in
 // selected_reads.cpp, a state written with one tag per repetition, Composite<Position, Heading, First,

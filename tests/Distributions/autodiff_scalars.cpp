@@ -1,9 +1,7 @@
 // The continuous densities over Eigen's AutoDiffScalar, a scalar that RealScalar admits and that
 // is not floating point: Gaussian, StudentT, and Gamma evaluate their log-densities
 // in it, and the Gaussian its confidence through Core/ChiSquared.h, with the value of the double
-// evaluation and the closed-form gradient. A follow-up to
-// roadmap step 13b's review findings, which found two headers that did not compile for such a
-// scalar; the constants and log-gamma they need come from Core/Math.h.
+// evaluation and the closed-form gradient. The constants and log-gamma they need come from Core/Math.h.
 
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Gaussian.h>

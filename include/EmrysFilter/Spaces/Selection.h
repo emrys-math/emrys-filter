@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * Sequences and lists of the repetitions of a repeated block (decisions.md [repetition-selections], roadmap 17zu):
+ * Sequences and lists of the repetitions of a repeated block (decisions.md [repetition-selections]):
  * idx(), diffIdx(), block(), and diffBlock() given several repetitions where those of TagPath.h take one. The internal
  * namespace resolves a selection against a block's count, for these and for what reads a SelectedPath. Read Discrete.h
  * next.

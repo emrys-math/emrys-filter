@@ -1,266 +1,91 @@
 # Roadmap
 
-The work not yet done, in order. It is written for contributors; what the library does and why is in [decisions.md](decisions.md), how code is written in [style.md](style.md), and open design questions in the reviews in `docs/guide/`. The plan behind steps 18 and 19 is [parallelism.md](parallelism.md), and the plan for the benchmarks is [benchmarks.md](benchmarks.md).
+Plans larger than one issue: an aspiration whose issues are not known yet, and the standing work that runs across the library until the launch. Concrete work is a GitHub issue. What the library does and why is in [decisions.md](decisions.md), how code is written in [style.md](style.md), open design questions in the reviews in `docs/guide/`, and the plan for the benchmarks in [benchmarks.md](benchmarks.md).
 
 How it is kept:
 
-- It lists only work not done. A step that is finished becomes a row of the Done table at the end, in the commit that finishes it, and its section goes; an item that is finished in an open list is deleted. What happened belongs in the commit message, and what a later session must know goes to a decision, a header's documentation, or a guide's question.
-- An item says what to do, why in a sentence where it isn't plain, and the test or evidence that finishes it. A step ends with "Done when".
-- Step numbers are never reused, since the headers, tests, and documents cite them; a new step takes the next free letter after the step it follows.
-- Status is **not started**, **in progress**, **done**, or **deferred**.
+- It lists only work not done, and records nothing that was: a finished item is deleted, and what happened goes in the commit message and the closed issue.
+- An item says what to do, why in a sentence where it isn't plain, and the evidence that finishes it. An item specific enough to be an issue becomes one, and leaves this file.
 - Users don't read this file. Every change a user can see goes into `CHANGELOG.md` in the commit that makes it, and the usage page lists what is not built yet.
 
-The advertised launch (Launch, below) waits for every step in this file but step 19 and what "Deferred past the advertised launch" lists; for every design review finished and every guide question answered, breaking or not; and for every algorithm checked against its source, each source read in full (decided 2026-11-16). With no date to meet, a feature that may want a change to the existing API is built before the launch rather than after it.
+The advertised launch (Launch, below) waits for the issues marked for it; for every design review finished and every guide question answered, breaking or not; and for every algorithm checked against its source, each source read in full (decided 2026-11-16). With no date to meet, a feature that may want a change to the existing API is built before the launch rather than after it.
 
-## 17g. Posterior Cramér-Rao bound — in progress
+## GPU backend — deferred
 
-[cramer-rao-bound]: the recursion and its tests are done, and a singular $Q$ under a model that gives its transition matrix takes Bergman (1999), Theorem 4.6. The rest of the singular case is issue #60, which gives the sources read and the open choices:
-
-- [ ] A linear noiseless block beside a nonlinear noisy one: Tichavský, Muravchik, and Nehorai (1998), Proposition 2, and how a model gives its split.
-- [ ] A noiseless block the state reaches nonlinearly, which has only the paper's limit, eq. (79): refuse it, or offer the limit as an explicit approximation.
-- [ ] Whether to offer Bergman's parametric bound (Theorems 4.3 and 4.4), which takes any singular $Q$ along one truth.
-- [ ] Read Šimandl, Královec, and Tichavský (2001) before deciding the three above.
-
-Done when: each item is built and passes its tests on all three compilers, or is refused with its reason in [cramer-rao-bound].
-
-## 18b. Counter-based random numbers — deferred
-
-Deferred past the advertised launch (decided 2026-11-21). The step need not bring a generator of its own: C++26 standardizes `std::philox4x32`, so the work waits for a standard library that has it.
-
-Parallel draws need a generator with no shared state: Philox (Salmon et al. 2011), standardized in C++26 as `std::philox4x32` (parallelism.md, "Random numbers in parallel"). The engine stays the caller's and the draws go through the standard distributions, so they are reproducible across thread counts but not across standard libraries.
-
-- [ ] `Core/Random.h`: a `CounterBasedGenerator` concept (an independent stream at a step and an index), which `std::philox4x32` meets where the library has it.
-- [ ] Parallel overloads of `propagate()`, `Roughen`, `drawSamples()`, and the Monte Carlo divergences that draw inside the loop from such a generator; without one they keep drawing before the loop.
-- [ ] `MetropolisResampler` and `RejectionResampler` (Murray, Lee, and Jacob 2016), which need no cumulative sum, and the systematic and stratified resamplers by scan and binary search.
-- [ ] Bibliography entries for Salmon et al. (2011) and Murray, Lee, and Jacob (2016).
-- [ ] Tests: a parallel propagation equals the sequential one bitwise at any thread count; the new resamplers' counts match the weights in expectation.
-
-Done when: parallel draws are bitwise reproducible across thread counts within one standard library, and the resamplers pass their tests.
-
-## 18d. Batches across components and points — not started
-
-A batched function [batched-functions] is called once per sigma-point set, so a mixture filter and the Rao-Blackwellized filters give it one small call per component or per point, where the particle filter gives it a batch of particles. One call over every component's or point's sigma points serves a function that is dear per call and cheap per column, such as a learned model evaluated on a device, and a Rao-Blackwellized filter of many particles. [batched-functions] set it aside "for a gain only a device would see", which is until a use needs it, and a device is that use (noted 2026-11-30). Only the first item is needed before the advertised launch, since the rest changes how often a function is called and nothing a user writes; whether the rest waits for the launch is undecided.
-
-- [ ] The contract, before the launch: read [batched-functions], the `batched()` documentation in `Models.h` and `Models/Batched.h`, and usage.md for any promise that a call's columns are one sigma-point set, one component's, or one point's, and reword each to what the later items need: column $j$ depends only on column $j$, a call holds at most the columns `batched(n)` allows, and the columns may come from several components or points. Check that what is the same for every column of a call stays so across components: a sure input, the time step, and a Jacobian that `affine()` names `shared()`. A mode's model differs from another's, so a batch never crosses modes. Test: a batched function that asserts nothing of its column count but the bound passes under every filter that calls one.
-- [ ] The values alone, where no transform is split: the Rao-Blackwellized filters with `SharedCovariance`, whose update calls the function at each point's mean (`RbUpdate.h`) and whose propagation propagates each particle's (`RbParticleFilter.h`), by `internal::forEachBatch()` as `ParticleFilter::moveInBatches()` and `fillLogLikelihoods()` do. Test: equals the per-point calls bitwise under `Sequential`; cases in `tests/parallel.cpp` and `tests/allocation_particles.cpp`.
-- [ ] `Linearized` across a mixture's components and across points with `PerPointCovariance`: one point per component, with the Jacobians `writesJacobians()` already gives. Test: equals the per-component update.
-- [ ] The sigma-point methods across components and points. The transform (`Models/Transform.h`) is one function, points, then evaluation, then moments, below the recursion's `propagate()` and `update()`; batching splits it in three, with each component's root, spread points, and mean kept in count-sized scratch from the filter's allocator [allocation] between the first and the last: prepare per component, evaluate once in chunks of the size `batched(n)` gives, finish per component. The split passes through the recursion and each Gaussian form's steps (`FormSteps.h`). Test: equals the per-component transform bitwise under `Sequential`, for each form.
-- [ ] What stays on the per-component path until a use asks for it, each decided when the item above is written: an iterated update, whose components stop at different iterations; a component whose root fails, which needs a mask; the factored transform [affine-coordinates] and the square-root forms, which evaluate by paths of their own; and a mixture of IMMs or a hybrid per particle, batched per mode if at all.
-
-Done when: the contract is reworded and its test passes on all three compilers; and for the rest, each item passes its test on all three compilers or a decision records why it stays per component.
-
-## 19b. A public API ready for the GPU backend — not started
-
-Step 19 is deferred past the advertised launch (decided 2026-11-16), and must then arrive as an addition: nothing a user writes against 0.x should change when a `Device` policy joins. What it would otherwise break is found and changed now, with no GPU needed.
-
-- [ ] The device-only syntax check, the first experiment of parallelism.md's "What to find out first": one `ParticleFilter` and one `RbParticleFilter` instantiation compiled with `clang++ -x cuda --cuda-device-only -fsyntax-only -std=c++23` after a first pass of `EMRYS_FILTER_DEVICE` over what a particle's body reaches. An obstacle in a public signature or a user's contract is changed before the launch; one inside a function body goes into step 19's list.
-- [ ] What a device-callable model is, on the user page and in the model contracts: no `std::function`, no heap, nothing captured by reference to host memory, and a lambda that clang or nvcc's `--extended-lambda` compiles. The built-in models and the examples' models meet it.
-- [ ] The accessors of the count-sized containers, such as `ParticleSet`'s `Eigen::Map`s, under an allocator whose memory the host cannot read: decide now what they become, so that `BufferFor<Allocator, T>` and an explicit copy to the host add a type rather than change an accessor (parallelism.md, "Memory").
-- [ ] The draws: check that the generator signature step 18b settles is the one a device path takes, with the normal draws made on the device (parallelism.md's open question on where they come from).
-- [ ] parallelism.md's open questions that reach a public signature decided: `Parallel{minimumCount}`, and who owns the step count that a counter-based generator advances.
-
-Done when: the device-only syntax check passes with only function bodies left to change, those listed in step 19, and parallelism.md's open questions that reach the API are decided.
-
-## 17zf. Invariant EKF and pose spaces — in progress
-
-Barrau and Bonnabel (2017): an EKF on a Lie group whose error is the group error, which converges from large initial errors on group-affine dynamics ($SE(3)$, $SE_2(3)$). It is `KalmanFilter` with `Linearized` on a group space whose `plus()` and `minus()` apply the increment on a chosen side, so it is spaces, an example, and tests, not a filter. The groups go in `Spaces/` [lie-groups]. Its largest user base is legged robots, by contact-aided estimation (Hartley et al. 2020); the mechanization and contact models stay EmrysNavigation's.
-
-A prototype and its design review, `docs/guide/groups.md`, are tracked by #17. The review's questions are reviewed and closed with the user before it lands, and the design changes where the review finds it should (decided 2026-11-27). Then what the review's section 12 lists as missing, the decisions it names, and the `land` and `pr` checks. It was planned for 0.2.0 and waits for a later release (the user's decision, 2026-11-29).
-
-- [ ] The side of the increment on `UnitQuaternion`: right (the body frame, today's) by default, left as the alternative, each with its reset Jacobian [covariance-reset].
-- [ ] $SE(2)$, $SE(3)$, and $SE_2(3)$ as spaces with both sides, their exponential and logarithm smooth at zero, and closed-form reset Jacobians (Solà, Deray, and Atchuthan 2018). Test: each reset Jacobian equals autodiff's, and the exponential and logarithm invert each other near zero and at large angles.
-- [ ] The typed view. [unit-quaternion] rejected a generic `view(space, block)` until a second space wanted a typed form, and a pose is that space. Decide between it and a `map()` per space, and whether a `LieGroup` concept (exponential, logarithm, adjoint) stands beside `Space`, before the launch, since either could rename `UnitQuaternion::map()`.
-- [ ] Tests: the error Jacobian is constant on group-affine dynamics; the invariant filter converges from a large initial heading error where the EKF on the same model does not.
-- [ ] An example: an IMU with position fixes on $SE_2(3)$, with gyro and accelerometer biases beside it (the "imperfect" invariant filter, whose biases break the invariance), its mechanization written in the example as `attitude.cpp` writes its own.
-
-Done when: the view is decided, and the spaces, the example, and the tests pass on all three compilers.
-
-## 17zg. Adaptive noise and robust updates — not started
-
-Noise covariances estimated inside the filter as it runs, and updates that tolerate heavy-tailed noise, which share the variational Bayes machinery. Estimating noise over a recorded run stays the analysis project's [analysis-project], and Sage-Husa in an INS/GNSS example EmrysNavigation's.
-
-- [ ] Where an adapted $Q$ lives, decided first, since it changes the existing API. A filter holds its process model as `const`, and $Q$ is a named argument inside it (`additiveNoise()`, `continuousNoise()`), so adapting it needs noise read through a handle, a mutable `model()`, or a $Q$ given to `propagate()`. An adapted $R$ needs no change: the measurement model is given to each `observe()`, so an object the caller holds carries its estimate across updates.
-- [ ] The variational Bayes estimate of $R$: diagonal by inverse-gamma (Särkkä and Nummenmaa 2009), and full by inverse-Wishart (Särkkä and Hartikainen 2013), each iterating the update on the machinery of [iterated-update].
-- [ ] $Q$ and $R$ together by variational Bayes (Huang et al. 2018).
-- [ ] Sage-Husa (1969) with fading memory, and a guard that keeps its estimates positive definite against its known divergence.
-- [ ] The Student-t update by variational Bayes (Piché, Särkkä, and Hartikainen 2012; Roth, Özkan, and Gustafsson 2013), and the Huber M-estimator update as an iterated reweighting of $R$, its source chosen when it is written. Particle and grid filters take Student-t noise already, through a measurement's own `logLikelihood()`.
-- [ ] Which Gaussian forms take each: the covariance form first, the square-root and information forms refused with a message until written, as consider states are [consider-states].
-- [ ] Tests: with the true noise the estimate converges to it and the NEES is consistent; started from a wrong $R$ or $Q$ the adaptive filter recovers where the fixed one stays inconsistent; Sage-Husa's guard holds where the unguarded recursion goes indefinite; the Student-t update moves less than the Kalman update under an outlier, and approaches it as the degrees of freedom grow; `tests/allocation.cpp`.
-
-Done when: the decision on $Q$ is recorded, and the estimators and robust updates pass their tests on all three compilers.
-
-## 17zh. Transition densities — not started
-
-A process model's $\log p(x_{k+1} \mid x_k)$: the density that backward simulation (14b) is given in place of the caller's, and that a random-walk move in the state would take. 17zi's proposals and move are over a particle's draws and need none [particle-steps]. For additive noise it is the Gaussian density of $x_{k+1} \boxminus f(x_k)$ under $Q$ [tangent-gaussians].
-
-- [ ] A singular $Q$, the usual case (noise that drives the velocity and not the position), makes the density degenerate: define it on the subspace the noise reaches, with the rest a constraint. That construction is the library's own: the Cramér-Rao bound's sources (17g, issue #60) need no density there, so it needs a source of its own [published-algorithms-only] or is marked a departure.
-- [ ] A model with an uncertain input through its function [propagation-inputs] has no closed-form density: refuse it with a message, or let the model give its own, decided when written.
-- [ ] Tests: on a linear Gaussian model it equals the closed form; with a singular $Q$ it is finite exactly on the reachable set; on a unit quaternion block it uses the tangent density.
-
-Done when: the density passes its tests on all three compilers.
-
-## 17d. Ensemble Kalman filter — not started
-
-Evensen (1994), with perturbed observations (Burgers, van Leeuwen, and Evensen 1998). `ParticleSet` holds the members and `propagate()` already moves them, and a batched measurement function [batched-functions] is the observation operator over the whole ensemble. It is supported for whoever chooses it over a sigma-point filter, at any state size the library serves, so a dynamic-size state of a few thousand coordinates must perform; the operational sizes of weather and ocean assimilation are not the aim.
-
-- [ ] The members' container: `ParticleSet` with equal weights, or a type of its own, since an ensemble is unweighted.
-- [ ] The stochastic update, with an execution policy and a case in `tests/parallel.cpp`.
-- [ ] The deterministic updates as methods: the ensemble transform filter (Bishop, Etherton, and Majumdar 2001) and the ensemble adjustment filter (Anderson 2001).
-- [ ] Inflation, multiplicative and adaptive (Anderson 2007; Anderson 2009).
-- [ ] Localization by a Schur product with a distance taper (Houtekamer and Mitchell 2001; the taper of Gaspari and Cohn 1999). How a space says which coordinates are near which, and a measurement near which coordinates, is the one new decision: a taper over coordinates by index runs against [tag-addressing], so decide whether the user's taper takes tag paths.
-- [ ] Tests: at large $N$ the moments match `KalmanFilter` on an affine model; localization recovers the Kalman covariance on a banded problem at small $N$; `tests/allocation.cpp` on a bounded space; the time of a dynamic-size run of a few thousand coordinates, recorded.
-
-Done when: the filter, both deterministic updates, inflation, and localization pass on all three compilers.
-
-## 17zj. Correlated noise — not started
-
-- [ ] Process and measurement noise correlated with each other, $E[w_k v_k^T] = S$ (Simon 2006, §7.1), which changes the gain. How a model pair declares $S$ is the decision. Test: equals the Kalman filter on the state augmented with the noise, built in plain Eigen.
-- [ ] Measurement noise correlated in time, by measurement differencing (Bryson and Henrikson 1968; Simon 2006, §7.2), which works where augmenting the state with the noise leaves $R$ singular. Test: with a white part, equals the augmented filter; without one, stays consistent where the augmented filter cannot run.
-
-Done when: both pass their tests on all three compilers.
-
-## 17zk. UD factorization — not started
-
-The covariance as $U D U^T$, the form of much aerospace flight software and a well-conditioned form in `float`: the time update by modified weighted Gram-Schmidt (Thornton 1976; Thornton and Bierman 1977) and the measurement update by Bierman's scalar updates (Bierman 1977), which `FormSteps.h` already cites for the square-root information form. A fifth form beside the four of [gaussian-forms], read alike through its density [form-densities].
-
-- [ ] `UdGaussianParams` and a filter over it, with conversions to and from the other forms.
-- [ ] The methods it takes: affine and linearized first; a sigma-point method through a conversion, or refused, decided when written.
-- [ ] Whether KFCore (jnz/KFCore), whose C has Thornton's and Bierman's steps for `float` on a microcontroller, is paired with it on the ranging problem and the Cortex-M footprint (design/benchmarks.md, section 9).
-- [ ] Tests: equals `KalmanFilter` to rounding on an affine model; in `float` on an ill-conditioned problem it stays positive definite where the covariance form does not, beside `SqrtKalmanFilter`; `tests/allocation.cpp`.
-
-Done when: the form passes its tests on all three compilers, or a decision records why the square-root form serves its users instead.
-
-## 17zl. Unknown inputs — not started
-
-The state estimated through an input that nothing measures and nothing models: Kitanidis (1987), and the joint input and state estimate of Gillijns and De Moor (2007).
-
-- [ ] The update, on an affine model. Test: on a linear system driven by an arbitrary unknown input, the state estimate is unbiased and matches the closed form, and the input estimate converges.
-
-Done when: it passes its test on all three compilers.
-
-## 17zm. Fixed-gain filters — not started
-
-- [ ] The steady-state Kalman filter, its gain found by running the filter's own covariance recursion to convergence. Test: equals the Kalman filter once it has converged, and its gain the closed-form Riccati solution on a scalar problem.
-- [ ] The alpha-beta and alpha-beta-gamma filters, with the closed-form gains of the built-in kinematic blocks (Kalata 1984). Test: their gains equal the steady-state filter's on the constant-velocity and constant-acceleration models.
-
-Done when: both pass their tests on all three compilers.
-
-## 17zn. Generalized pseudo-Bayesian estimators — not started
-
-GPBn beside the IMM and the AMM, on `SwitchingModel` [switching-models] (Bar-Shalom, Li, and Kirubarajan 2001), with n a template parameter, since the state's type changes with it. GPBn keeps a Gaussian per history of the last n−1 modes; a step propagates each through each mode's model, $M^{n-1} \cdot M$ propagations, updates and reweights the $M^n$ results, and merges by moments those that differ only in their oldest mode. The IMM, which mixes before propagating, is not in the family and stays its own filter.
-
-- [ ] The state: weights over the last $\max(n-1, 1)$ modes and Gaussians over the newest $n-1$ of them, a weight's Gaussian found by dropping its older coordinates. For $n \ge 2$ the two agree and the state is a `Hybrid` over a product of $n-1$ copies of the mode space, one per lag, with distinct axis tags (a `History<ModeSpace, N>` space, say); for $n = 1$ a partial specialization of the state type alone, one Gaussian with weights over the current mode. The filter's propagate, update, and merge are written once over the mapping: the prior weight of a new mode sums the old weights over what the mapping drops, which is empty for $n \ge 2$ and $\sum_i w_i \Pi_{ij}$ for $n = 1$, and the merge marginalizes the oldest axis of the Gaussians' index and then of the weights'. The merge builds on `Hybrid`'s marginal, and GPB2's cross propagations on `HybridPropagatedJoint::propagatedThrough()`.
-- [ ] The estimator. Test: with one mode it equals the Kalman filter; from one Gaussian it equals the exact posterior, the mixture over all $M^k$ mode histories by enumeration, for the first $n-1$ steps, for $n = 2, 3$; on the IMM's maneuvering target, GPB1's error is at or above the IMM's and GPB2's at or below, as the source reports. No test claims the error falls with n on a given run, which nothing guarantees.
-
-Done when: GPB1, GPB2, and GPB3 pass their tests on all three compilers.
-
-## 16b. Hooks for splitting by nonlinearity — not started
-
-The published pieces that a splitting action outside the library needs, each useful alone [splitting-hooks]; the criterion and direction are research.md item 6, and [splitting-hooks] says what comes back from a transform. The second differences extend 17u's root form, so they follow it.
-
-- [ ] `withSecondDifferences(x)`, marking an input as `withCross()` does, and the result's `secondDifferences()`: per axis of the input's root, $\tfrac12 (e_{+j} + e_{-j}) - e_0$ from 17u's residuals, with no further evaluation of `f`. Rules declare whether they have a centre and a symmetric pair per axis; cubature, the spherical simplex, `linearized()`, and a rule that declares nothing are refused with a message, each with a negative compile test. Test: on a quadratic, $\tfrac{c^2}{2} s_j^T \nabla^2 f_k \, s_j$ exactly; under `along(d)`, the first is the second difference along $d$; a rule of the user's own that declares the layout gets them.
-- [ ] Hessians of a transform's function at the mean, one per output coordinate, in the joint input's differences, as a function of their own: by forward-over-forward autodiff, from a user-supplied Hessian returned with the value (`withHessian()`), and from about $n^2$ evaluations; and the overload for the product with a direction, about $n$ duals. Test: on a quadratic all three, and the product, match the closed form, and a second-order filter's mean correction $\tfrac12 \operatorname{tr}(\nabla^2 f_k P)$ matches the unscented mean.
-- [ ] For the factored transform [affine-coordinates], the mixed affine-by-nonlinear block by differencing the per-point Jacobians it already evaluates, as a second accessor on its result. Test: equals the autodiff block.
-- [ ] A split of a Gaussian along a given direction by a univariate split table, returning the children for `MixtureParams::split()`. Test: the children keep the parent's moments, and along the direction their density approaches the parent's as the table grows.
-- [ ] The action itself, outside the library: an [upkeep] function object that probes before the step, or a wrapper of the step that probes with the step's own transform along `along(d)` and commits it when no split is needed; its home is decided when it is written.
-
-Done when: the second differences, the Hessians, and the split pass their tests on all three compilers with no allocation on a bounded space, and an outside action built on them splits a component on a range-bearing example where the unsplit filter is inconsistent.
-
-## 17zo. Second-order and divided-difference filters — not started
-
-Two more rungs of choosing.md's ladder, as methods beside the sigma-point sets [sigma-point-sets]: the second-order EKF (Athans, Wishner, and Bertolini 1968) on 16b's Hessians, and the divided-difference filters DD1 and DD2 (Nørgaard, Poulsen, and Ravn 2000).
-
-- [ ] The second-order EKF. Test: on a quadratic measurement its mean correction $\tfrac12 \operatorname{tr}(\nabla^2 h \, P)$ is exact.
-- [ ] DD1 and DD2. Test: DD1 approaches the EKF as the interval shrinks, and DD2 matches the second-order EKF's mean on a quadratic.
-- [ ] choosing.md places both on its ladder.
-
-Done when: both pass their tests on all three compilers.
-
-## 17zp. State constraints — not started
-
-Constraints applied as a step after the update; nonlinear ones are the optimizer's, by moving horizon estimation.
-
-- [ ] Projection onto linear equality constraints (Simon and Chia 2002). Test: the estimate meets the constraint, and its error on a constrained simulation is no larger than the unconstrained filter's.
-- [ ] Truncation at linear inequality constraints (Simon and Simon 2010). Test: the truncated moments match a Monte Carlo of the truncated density.
-
-Done when: both pass their tests on all three compilers.
-
-## 17zq. Continuous-discrete filtering — not started
-
-Models given as differential equations, with measurements at discrete times. The Kalman-Bucy filter, for measurements taken continuously, stays out of scope.
-
-- [ ] A continuous-time block that integrates a user's ODE by fixed-step RK4, differentiates it by autodiff, and discretizes its noise by Van Loan (1978), each stage applied by `plus()`. Test: on a linear time-invariant system it equals the exact discretization to the integrator's order.
-- [ ] The moment equations of the continuous-discrete EKF and UKF (Särkkä 2007). Test: on a linear system each equals the Kalman filter on the exact discretization.
-- [ ] Smoothing between measurement times, with 14b.
-
-Done when: the three pass their tests on all three compilers.
-
-## 14b. More smoothers — in progress
-
-[smoothing]: the fixed-point, two-filter, and iterated smoothers and backward simulation are done. Backward simulation takes the transition log-density as the caller's callable, so 17zh's density is passed to it as a lambda. What is left is part of #22, with smoothing.md's open questions.
-
-- [ ] Smoothers for the Rao-Blackwellized and grid filters, and smoothing a mixture of IMMs. A point-mass filter's cells exchange no probability, so its smoother is the final cell probabilities with a Rauch-Tung-Striebel pass per cell; it needs an `RbPointMassFilter::propagateJoint()` and a lineage through `Subdivide`. The Rao-Blackwellized particle smoothers are smoothing.md Q7 (Särkkä, Bunch, and Godsill 2012), and a mixture of IMMs Q10, which has no source yet.
-
-Done when: each passes its test on all three compilers.
-
-## 16c. Fusion rules, out-of-sequence updates, and consensus — not started
-
-The distributed-fusion operations that are pure functions of the library's types [distributed-fusion]; the node bookkeeping is the tracker's.
-
-- [ ] Divide on `InfoGaussianParams`, and through `toInfo()` on `GaussianParams`: the inverse of multiply, after moving both operands to one reference [covariance-reset]. Tests: $(a \times b) \div b = a$; a step's posterior divided by its prior and multiplied back gives the posterior; on an affine model with no process noise, two sensors' tracklets multiplied into a common prior equal the centralized filter. A result that is not positive semidefinite, when the divisor holds information the dividend lacks, is an error. On `SqrtInfoGaussianParams` divide is a Cholesky downdate by hyperbolic rotations, which can fail partway; forming the precision instead gives up the square-root form, so decide which when it is written.
-- [ ] The product of two independent densities in any two representations, as `multiply()` overloads, each giving its pair's natural result: any two Gaussian forms, converted, in the form the caller names, since every conversion is exact; a Gaussian mixture times a Gaussian, each component updated and its weight scaled by $\mathcal{N}(\mu_i; \mu, \Sigma_i + \Sigma)$; two mixtures, $n m$ components; two categoricals; and particles or a grid times any density with a log-density, by `reweight()`. A result that only approximates, such as particles times a Gaussian returned as a Gaussian, stays a separate collapse or fit the caller writes. The product is exact only when the operands' errors are independent: no shared prior counted twice and no process noise both filters saw. Its documentation says so, and points to divide and covariance intersection for the rest. Low or zero process noise is the use case: static parameters, calibration, orbit determination. Tests: two Kalman filters with independent priors and sensors and no process noise, multiplied, equal one filter given both sensors; each pair against its closed form.
-- [ ] `multiply()` on two `Uniform`s, the first case needed: the intersection of the boxes, with an empty one an error of its own, since the two estimates contradict each other. An indicator is idempotent, so a shared prior box counted twice changes nothing and no divide is needed; and if each box is sure to hold the truth, so is the intersection, whatever the filters share, process noise included. Two arcs of a `Periodic` coordinate can meet in two pieces, which no box holds: decide between a new `UniformError` and a result that holds both. Tests: the intersection on ordinary and periodic coordinates, the empty case, and the split arcs.
-- [ ] Fusion with a known cross-covariance (Bar-Shalom and Campo 1986). Test: equals the joint Gaussian's conditional, built in plain Eigen.
-- [ ] Covariance intersection (Julier and Uhlmann 1997), its weight from a one-dimensional minimization of the determinant or the trace, and with a given weight the Kullback-Leibler average (Battistelli and Chisci 2014). Tests: weights 0 and 1 return an operand; the fused covariance dominates the true error covariance over a grid of cross-covariances.
-- [ ] Out-of-sequence updates on `KalmanFilter` over a `GaussianHistory` with a `Lag`: one-step lag (Bar-Shalom 2002) and $\ell$ steps (Bar-Shalom, Chen, and Mallick 2004). Test: equals the filter rerun with the late measurement in order, for lags up to the window.
-- [ ] A consensus step over a node's filter and its neighbors' messages (a density and a weight each): consensus on information, the hybrid consensus (Battistelli, Chisci, Mugnai, Farina, and Graziano 2015), and the Kalman-consensus filter (Olfati-Saber 2009), with an execution policy [execution-policies]. Tests: equal neighbors leave the node unchanged; with Metropolis weights the nodes agree as iterations grow; `tests/parallel.cpp`.
-- [ ] The channel filter (Grime and Durrant-Whyte 1994) as an example and a test: two nodes exchanging every step equal the centralized filter.
-- [ ] `tests/allocation.cpp`: none of these allocates on a bounded space.
-
-Done when: the above pass on all three compilers, with the consensus step's parallel case.
-
-## 17za. Mixture arguments of a model — not started
-
-A mixture as an uncertain argument of `propagate()` or `observe()` [propagation-inputs], in stages after the first, which exists (additive mixture noise, [additive-noise]): a mixture through the function; then several mixtures each naming a mode axis, as `additiveNoise(byMode<Axis>(...))` names one for additive noise [imm]; then several memoryless mixtures. The Kalman filter refuses a mixture argument, and the mixture filters take it, with a branch per component. Each stage is an addition; the first two change no spelling.
-
-- [ ] A mixture through the function: a `GaussianMixtureParams` argument read by the model, each component pushed through by the method, the branches weighted by the component weights. Test: a `GaussianMixtureFilter` propagation with a two-component input equals the mixture of the two propagations with each component as a Gaussian argument.
-- [ ] Several mixtures each naming a mode axis, for an `ImmFilter` [imm].
-- [ ] Several memoryless mixtures, their components crossed.
-
-Done when: each stage passes its test on all three compilers.
-
-## 17zd. Step models — not started
-
-Not decided whether to build. A process model whose function returns the step over the blocks it writes rather than their new values, with the library applying `plus()` to each written block. Most process functions compute new block = old block ⊞ step, so the function reads the block, builds an output vector, and writes the block back, naming its tag three times; a step model names it in `writes()` alone. The attitude's propagation becomes the same line as the heading's, since `plus()` on a unit quaternion is $q \otimes \mathrm{Exp}(d)$:
-
-```cpp
-Emrys::processModel(
-    Emrys::increment([]<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
-        return (Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x)) * dt).eval();
-    }),
-    Emrys::reads(Emrys::path<Heading>, Emrys::path<Bias>, Emrys::path<Gyro>),
-    Emrys::writes(Emrys::path<Heading>),
-    Emrys::continuousNoise(Emrys::on<Heading>(noiseDensity)));
-```
-
-What it needs: every written block is also read; a zero difference vector to fill, beside `zeros<T>(outSpace)`; and a returned Jacobian of the step chained through ⊞ by the blocks' Jacobians, as [covariance-reset] does. `increment` is a placeholder name. A model whose new value is not a step from the old one keeps the present form. It breaks nothing, but is decided before the launch, since if it is built the examples use it.
-
-Done when: decided, and if built, the examples whose models are steps (`consider_bias.cpp`, `attitude.cpp`, `unicycle.cpp`) use it, and a test shows a step model propagates as its value form does under every method.
-
-## 19. GPU backend — deferred
-
-A `Device` policy runs the step 18 primitives on a GPU, with the particles in device memory through the allocator [allocation] and the per-element bodies compiled as device code. The experiments of parallelism.md, "What to find out first", decide whether the step is worth it. Deferred past the advertised launch (decided 2026-11-16); step 19b readies the API for it, and has taken the device-only syntax check.
-
-- [ ] The experiment: the ranging benchmark under nvc++ `-stdpar=gpu` against `std::execution::par`, for the crossover count.
-- [ ] `EMRYS_FILTER_DEVICE` on the kernel-reachable surface, and a CI job compiling a device-only instantiation with clang.
-- [ ] A device-callable fixed-size Cholesky, triangular solves, and log-determinant in `Core/` (Upstream to Eigen).
-- [ ] `Device` over Thrust (CUDA and rocThrust): the primitives, the reductions, resampling by scan and search, and a `UniversalAllocator` alias, on shared memory.
-- [ ] A second backend over oneDPL and SYCL, which runs the device path on a CPU device in CI.
-- [ ] Later: `BufferFor<Allocator, T>` for device-only memory, with an explicit copy to the host.
-- [ ] Tests: propagations equal `Sequential` bitwise from the same Philox seed, reductions within tolerance; compile-only in CI, hardware by hand.
-- [ ] Benchmark: the device path against the host's parallel path over the particle count.
+A `Device` policy runs the loops that take an execution policy [execution-policies] on a GPU, with the particles in device memory through the allocator [allocation] and the per-element bodies compiled as device code. Deferred past the advertised launch (decided 2026-11-16), it must then arrive as an addition: #68 readies the public API for it before the launch, and #74 brings the counter-based draws it needs. The experiments below decide whether it is worth its cost and settle its design; its issues are written from what they find, and the choices that survive go into decisions.md.
 
 Done when: a particle filter and a Rao-Blackwellized particle filter run every step on a GPU with only decision scalars crossing to the host, on one NVIDIA and one other device.
+
+### Experiments first
+
+Cheap, in the order to run them:
+
+1. The device-only syntax check, which #68 runs.
+2. The ranging benchmark's particle filter built with nvc++ `-stdpar=gpu`, timed against `std::execution::par` on the host at $10^3$ to $10^6$ particles: the crossover, with no backend written.
+3. libc++'s parallel algorithms at the LLVM version CI uses, whose coverage no status page gave. libstdc++ runs `par` on TBB, which CI's Linux jobs install, and MSVC's are built in.
+4. The device annotations recounted in the Eigen 5.0.x that CI fetches: an annotated `LLT` upstream deletes the device Cholesky below.
+
+### Eigen on the device
+
+Eigen runs fixed-size objects inside CUDA and HIP kernels (`EIGEN_GPUCC`; Eigen's page "Using Eigen in CUDA kernels"), meant for numerous small problems, which is all a bounded space produces. Host SIMD is off in device code, and a device build sets `EIGEN_DEFAULT_DENSE_INDEX_TYPE` to `int`. Eigen's SYCL backend serves the Tensor module only.
+
+In Eigen 5.0.0, products, triangular and self-adjoint views, triangular solves, and fixed-size `inverse()` carry `EIGEN_DEVICE_FUNC`; `LLT.h` carries none, `LDLT.h` only `rows()` and `cols()`, and `AutoDiffScalar.h` none. Every density evaluation and Kalman update calls `Eigen::LLT`, so:
+
+- A device-callable unblocked Cholesky, forward and back substitution, and log-determinant for fixed-size matrices go into `Core/`, exact for $d \le 16$ or so, and a candidate for Upstream to Eigen below.
+- On a device the methods are the affine ones, `Unscented`, and `Linearized` with an analytic Jacobian; autodiff, dynamic-size spaces, and unbounded spaces stay on the host.
+- `EMRYS_FILTER_DEVICE`, `__host__ __device__` under `EIGEN_GPUCC` and nothing otherwise, marks every library function a kernel body reaches: the spaces' `plus()`, `minus()`, and `normalize()`, `Moments`, the Gaussian density, the process models' `propagate()`, the sensors' `measure()`, and the Kalman update. A CI job that compiles a device-only instantiation with clang holds the line.
+- `std::expected`, `std::span`, `std::tuple`, and `std::optional` compile in device code (nvcc wants `--expt-relaxed-constexpr`), and `EMRYS_FILTER_ASSERT` maps to the device `assert`. The no-exceptions, no-`std::function` rules [embedded-builds] are the device's rules already.
+- Clang is the compiler the design leans on: it compiles CUDA, HIP, and SYCL (through DPC++ or AdaptiveCpp) in C++23, and checks a device instantiation with no GPU present. nvcc is a target to test against: CUDA 13's option tables disagree on C++23 from one 13.x release to the next, and nvcc with Visual Studio is unsupported for Eigen.
+
+### The backend
+
+The device workload is $N$ independent small dense problems ($d \lesssim 12$, $m \lesssim 6$), not one large matrix. Batched linear algebra (cuBLAS and cuSOLVER's batched routines, MAGMA, Kokkos Kernels) launches once per operation with every intermediate in global memory, so a Kalman update becomes ten launches; one fused kernel, each thread holding its element's matrices in registers, does it in one, and that is what fixed-size Eigen in device code gives. The library writes no kernels: it has the per-element bodies, and a backend launches them. Batched linear algebra is worth revisiting only for $d > 32$, outside the bounded spaces.
+
+| Runtime | What it gives | Reach | Fit |
+| --- | --- | --- | --- |
+| nvc++ `-stdpar=gpu` | the standard parallel algorithms over unified memory, no annotations | NVIDIA | experiment 2, with no code changed |
+| Thrust / rocThrust | `for_each`, `transform_reduce`, `inclusive_scan`, `gather`, `copy_if`, with `thrust::device` and `universal_allocator` | NVIDIA, AMD | the first backend: the standard's shapes and signatures, shipped with CUDA and ROCm |
+| oneDPL over SYCL | the standard algorithms over a `sycl::queue`, `usm_allocator` | Intel, and NVIDIA and AMD through DPC++ or AdaptiveCpp | the second backend: vendor-neutral, and runs the device path on a CPU device in CI |
+| Kokkos | its own views, `parallel_for`, `parallel_reduce`, batched kernels | all | a second storage model beside the allocator design |
+| Raw CUDA, HIP, or SYCL | everything, by hand | one vendor each | only where a fused step beats the primitives measurably |
+
+Every count-sized step runs on the device with no particle crossing to the host. Reweighting is a for-each, a log-sum-exp reduction, and a for-each, the evidence staying in device memory for the last. The effective sample size is one reduction, and the mean and covariance are reductions with a fixed-size vector and then a matrix as the value, two each on a curved space. Resampling by the systematic, stratified, or multinomial scheme is an inclusive scan of the weights, a binary search per output, and a gather of the ancestors' columns, with no sort. Compaction is a scan of the keep flags and a scatter. What crosses is what a decision needs: the update's log-likelihood and `accepted`, and the effective sample size an upkeep trigger compares, a few bytes per step; the estimate, $d + d^2$ scalars, when asked.
+
+### Memory
+
+The caller chooses device memory by choosing the allocator, through the parameter [allocation] puts on every container:
+
+```cpp
+using DeviceParticles = ParticleSet<State, float, thrust::universal_allocator<std::byte>>;
+ParticleFilter filter{model, DeviceParticles{space, states, weights}};
+filter.propagate(Emrys::Device{stream}, dt, rng);
+```
+
+The first device path takes shared memory: CUDA's managed memory (`universal_allocator`) and SYCL's shared USM are host-accessible, so `internal::Buffer`, a `std::vector` over the rebound allocator, and the `Eigen::Map` accessors work unchanged, at the cost of page migration when the host touches what the device just wrote. The filter's count-sized scratch comes from the same allocator, and a backend's own scratch, such as CUB's reduction storage, is sized at the container's capacity once. Device-only memory is faster and never migrates, but `std::vector` cannot hold it and a host-side `Map` over it reads garbage; it needs `BufferFor<Allocator, T>`, defaulting to `std::vector`, and an explicit copy to the host. #68 decides now what the accessors become, so that this adds a type rather than changes an accessor.
+
+### Where the GPU pays
+
+Each primitive is a launch of several microseconds, and a particle filter step is six to ten of them, so a step costs about a hundred microseconds before any particle moves. Against the host's parallel path the device should win from about $10^4$ to $10^5$ particles, earlier for a dear model, and never for a mixture of a hundred components; experiment 2 measures it. The Rao-Blackwellized particle filter, a Kalman update per particle at the same launch count, is the best case.
+
+Consumer GPUs run `double` at a thirty-second of the `float` rate, so the device path will mostly be `float`. In single precision the standard resamplers are biased above a few hundred thousand particles, and the Metropolis and rejection resamplers of Murray, Lee, and Jacob (2016), which #74 brings to the host first, are not.
+
+A direction, not a plan: C++26's `std::execution` (senders and receivers) would let a scheduler fuse a propagation and the update after it into one launch, with no `propagateAndUpdate()` in the API. NVHPC 26.3 ships a draft; look again when two toolchains do.
+
+### The work
+
+- [ ] The experiments above.
+- [ ] `EMRYS_FILTER_DEVICE` on what a kernel body reaches, and the CI job that compiles a device-only instantiation with clang.
+- [ ] The device-callable fixed-size Cholesky, triangular solves, and log-determinant in `Core/`.
+- [ ] `Device` over Thrust (CUDA and rocThrust): the for-each, the reductions, resampling by scan and search, compaction, and a `UniversalAllocator` alias, on shared memory.
+- [ ] A second backend over oneDPL and SYCL, which runs the device path on a CPU device in CI.
+- [ ] Later: `BufferFor<Allocator, T>` for device-only memory, with an explicit copy to the host.
+- [ ] Tests: propagations equal `Sequential` bitwise from the same counter-based seed, reductions within tolerance; compiled in CI, run on hardware by hand.
+- [ ] Benchmark: the device path against the host's parallel path over the particle count.
+
+Open questions:
+
+- Where the device gets its normal draws: the standard distributions are not callable on a device, and the library writes no transform of its own. Drawing on the host before the loop is the fallback, and at $10^6$ particles in six dimensions it is $6 \times 10^6$ draws per step, about a tenth of a second, which by Amdahl's law caps the speedup at a few times.
+- Whether a `float` log-sum-exp over $10^7$ particles is accurate enough, or the evidence wants a `double` accumulator while the weights stay `float`.
 
 ## Documentation — in progress
 
@@ -272,7 +97,7 @@ The aim is documentation that can accompany a graduate course: every algorithm c
 | Contributor | `style.md`, `decisions.md`, `roadmap.md`, the guides | `style.md`, `decisions.md`, `roadmap.md` |
 | User and user's agent | `docs/usage.md`, `examples/`, the public reference, `CHANGELOG.md` | the same |
 
-- [ ] As each guide section settles, move it into the user's pages or the reference: explanation to a Markdown page in `docs/` (style.md, Documentation), examples to `examples/`, reasons to decisions.md; the section becomes a pointer. 0.1.0 was released with the guides as they were, about 8,800 lines and 93 open questions (decided 2026-11-12), and the move continues. The advertised launch waits for every guide reviewed and emptied, every question answered and none moved here (decided 2026-11-16). A step above whose area no guide covers gets a review of its own, written as docs/guide/README.md says, before it is done. The guide README's table tracks both.
+- [ ] As each guide section settles, move it into the user's pages or the reference: explanation to a Markdown page in `docs/` (style.md, Documentation), examples to `examples/`, reasons to decisions.md; the section becomes a pointer. 0.1.0 was released with the guides as they were, about 8,800 lines and 93 open questions (decided 2026-11-12), and the move continues. The advertised launch waits for every guide reviewed and emptied, every question answered and none moved here (decided 2026-11-16). Work whose area no guide covers gets a review of its own, written as docs/guide/README.md says, before it is done. The guide README's table tracks both.
 - [ ] A placed part held by reference, `additiveNoise(on<Range>(std::cref(mixture)))`, which `additiveNoise()` refuses today, though it takes `std::cref()` of a whole noise; `std::cref()` of a placed temporary cannot be written, so `on<>()` outside is the one order (found 2026-12-08).
 - [ ] Lookup in both directions (#63, 2026-12-08, from the user's own use of the library): for each call that takes named arguments, marks, or policies, the list of what it takes and under what conditions, and for each of those the calls it may be given to, both checked against the code. The plan discussed: one table as data; a check over the Doxygen XML that each function's comment and each argument's comment agree with it, as `tools/check_policies.py` checks the policy namespaces; a compiled line for each accepted pair and a negative compile test for each refused one; and Doxygen subgroups of `Models` for named arguments, marks, and each kind of policy, so that each has a generated list. [patterns.md](../patterns.md) holds the lists by hand until then.
 - [ ] Split usage.md into pages of one task each, small enough for one read by an agent (#55, #63), with a quick reference of compiled spellings by layer, and copy each code block of the user's pages from a compiled file by a tool with a `--check` mode, and check the links between the pages, which Doxygen breaks without a warning when they name a section or a file outside its inputs.
@@ -303,7 +128,7 @@ Done when: a fresh agent's estimator passes its consistency check on the evaluat
 Evidence that the library is efficient and builds where embedded users need it [benchmarks], [coverage], [embedded-builds], in the order each supports the next.
 
 - [ ] Warnings: the tests, examples, and benchmarks build with `-Werror` and `/WX` (`EMRYS_FILTER_WARNINGS`, GCC without `-Wmaybe-uninitialized`, which Eigen's inlined code trips), and with `-Wshadow -Wconversion -Wsign-conversion -Wold-style-cast` under GCC and Clang since 2026-11-22. Left: a release build of the test suite in CI: the release presets build only the benchmark runners and the compile-cost units, so a variable read only by `EMRYS_FILTER_ASSERT` goes unused under `NDEBUG` unseen, as `ProcessModel.h`'s `propagate()` did until the Cortex-M build found it.
-- [ ] Coverage [coverage]: `tools/coverage.py` and the `coverage` job report the headers by layer. On 2026-11-06, after 17u, every one of the 1439 public functions was instantiated, 99.9% of 7055 regions executed, 96.5% of 2082 branch outcomes, and about 88% of 86,500 instantiations ran. The 10 regions never executed, listed in `coverage_unexecuted.txt` in the build directory, are accepted, not worth chasing: guards no input was found to reach, the modified Lentz method's two in `ChiSquared.h`, the quantile's bracket doubling to infinity (no probability below one at up to 1e9 degrees of freedom, in `float` or `double`), and `FormSteps.h:1166`; a factor's conditional failing in `Product.h` and `StudentT.h`, which no factor that passed its check does (a product checks its factors when it is made); `WithFallbacks::rootFromFactor()`'s assertion that a last fallback that cannot fail did not (`Roots.h:1097`); and `leafSupport()` (`Composite.h:690`), evaluated only at compile time but `constexpr` for MSVC. Each claimed compile error has a negative compile test, which `tools/check_compile_errors.py` checks, and the tests run in each `<compiler>-compile-errors` workflow. Found by the region tests and not fixed: `chiSquaredCdf()` in `float` loses its accuracy past about a million degrees of freedom, where its log-prefactor cancels. Left: the axis checklist with typed suites, for the branch outcomes and instantiations.
+- [ ] Coverage [coverage]: `tools/coverage.py` and the `coverage` job report the headers by layer. On 2026-11-06 every one of the 1439 public functions was instantiated, 99.9% of 7055 regions executed, 96.5% of 2082 branch outcomes, and about 88% of 86,500 instantiations ran. The 10 regions never executed, listed in `coverage_unexecuted.txt` in the build directory, are accepted, not worth chasing: guards no input was found to reach, the modified Lentz method's two in `ChiSquared.h`, the quantile's bracket doubling to infinity (no probability below one at up to 1e9 degrees of freedom, in `float` or `double`), and `FormSteps.h:1166`; a factor's conditional failing in `Product.h` and `StudentT.h`, which no factor that passed its check does (a product checks its factors when it is made); `WithFallbacks::rootFromFactor()`'s assertion that a last fallback that cannot fail did not (`Roots.h:1097`); and `leafSupport()` (`Composite.h:690`), evaluated only at compile time but `constexpr` for MSVC. Each claimed compile error has a negative compile test, which `tools/check_compile_errors.py` checks, and the tests run in each `<compiler>-compile-errors` workflow. Found by the region tests and not fixed: `chiSquaredCdf()` in `float` loses its accuracy past about a million degrees of freedom, where its log-prefactor cancels. Left: the axis checklist with typed suites, for the branch outcomes and instantiations.
 - [ ] No exceptions [embedded-builds]: the `gcc-no-exceptions` preset and CI job build the suite with `-fno-exceptions -fno-rtti`, leaving out the tests of the standard parallel policies, whose libstdc++ implementation catches exceptions (`tests/standard_policies.h`). Credible once the instantiation tier of coverage is met.
 - [ ] Cortex-M [embedded-builds]: `benchmarks/cortex_m/` and its CI job run the ranging tests in `float` on the M4F and M7 under QEMU, with no heap, and report `.text`, `.data`, and stack per function. With `-DEMRYS_CORTEX_M_TARGET=nucleo` the same programs run on a NUCLEO-F446RE and a NUCLEO-F767ZI through OpenOCD, and `cycles.cpp` counts the cycles of a step; CI builds them for the boards and runs none. Left for benchmark 6 (benchmarks.md): a program of the filter alone, since the sizes now include the tests' double reference filter, simulator, and chi-squared quantiles, and the attitude filter, which is `double` only.
 - [ ] Benchmarks [benchmarks]: the Callgrind CI job and the instruction-count ceiling (benchmarks.md has the plan). The ranging, attitude, and particle pairs exist and agree with their hand code; their ratios are in `docs/benchmarks.md`, and the cases over the ceiling are in benchmarks.md, section 1.
@@ -314,7 +139,7 @@ Done when: CI is warning-free with warnings as errors, the coverage job reports 
 
 What a first visitor meets before any feature matters, then what a reviewer looks for.
 
-The launch is in two parts (decided 2026-11-12). The soft launch was 0.1.0, released on 2026-11-13 without an announcement, before the guides are empty (Documentation above). The advertised launch, the posts under "Getting the word out" below, follows it, and waits for what the opening of this file says (decided 2026-11-16). Each guide question answered goes into a 0.x release with its `CHANGELOG.md` entry. The vcpkg and Conan submissions wait for the advertised launch (decided 2026-11-12), and Discussions are turned on with it.
+The launch is in two parts (decided 2026-11-12). The soft launch was 0.1.0, without an announcement, before the guides are empty (Documentation above). The advertised launch, the posts under "Getting the word out" below, follows it, and waits for what the opening of this file says (decided 2026-11-16). Each guide question answered goes into a 0.x release with its `CHANGELOG.md` entry. The vcpkg and Conan submissions wait for the advertised launch (decided 2026-11-12), and Discussions are turned on with it.
 
 The repository is public since 2026-11-12, from one squashed commit, `cccafd0`. A release is tagged on `main`, which `dev` fast-forwards, and published there as a GitHub release; Zenodo archives each published release, not a pushed tag, so a release is published only from its tag. The reference is on Pages, and Discussions are off.
 
@@ -334,13 +159,13 @@ The front door:
 Getting the word out, once the front door is done: the README's comparison table and its numbers are what a reader checks in the first hour, and a thread that finds them wrong is the launch.
 
 - [ ] The code checked against [value-preconditions], before the advertised launch: `SECURITY.md` names a breach as a vulnerability, but nothing has audited for one yet. Read each `EMRYS_FILTER_ASSERT` on a floating-point value, and each loop or index computed from one, for what follows when the assertion is compiled out; then add tests that pass NaN and infinities to each filter's propagate and update, each resampler, each distribution's factory and draw (the standard rejection samplers, `std::gamma_distribution` among them, included), and the mixture reductions, run in a build with `NDEBUG` under the sanitizers.
-- [ ] The review of every algorithm against its source, before the advertised launch (decided 2026-11-16): every entry of `docs/reference/bibliography.md`, those the steps above add included, read in full, and every algorithm in the headers checked against the equations it cites, as the bibliography's opening says. Each comment cites its source's sections and equations where the code follows it, and each departure is said in the entry's note. The entries marked **Not read.**, which comments credit while taking their numbers from a free source, are the first. The maintainer obtains the paywalled papers and keeps them out of the repository, which is public. Done when no entry says **Not read.** and a reader who checks a citation finds what the comment says there. The review also sorts each composition by [published-compositions] and settles each that needs a source of its own: a source cited, an exception marked with its reason, or the composition taken out. Nothing is removed before it is checked. To investigate first, found on 2026-11-29:
+- [ ] The review of every algorithm against its source, before the advertised launch (decided 2026-11-16): every entry of `docs/reference/bibliography.md`, those later work adds included, read in full, and every algorithm in the headers checked against the equations it cites, as the bibliography's opening says. Each comment cites its source's sections and equations where the code follows it, and each departure is said in the entry's note. The entries marked **Not read.**, which comments credit while taking their numbers from a free source, are the first. The maintainer obtains the paywalled papers and keeps them out of the repository, which is public. Done when no entry says **Not read.** and a reader who checks a citation finds what the comment says there. The review also sorts each composition by [published-compositions] and settles each that needs a source of its own: a source cited, an exception marked with its reason, or the composition taken out. Nothing is removed before it is checked. To investigate first, found on 2026-11-29:
       - Hybrid particles in `RbParticleFilter`: an IMM per particle, whose evidence, from the IMM's mixing approximation, reweights the particles, as the IMM per cell does in the point-mass filter [rb-point-mass]. It cites no source for the hybrid case and is not marked an exception. Search the Rao-Blackwellized filters for jump Markov nonlinear systems.
       - `SharedCovariance`, the default of both Rao-Blackwellized filters, on a rest that is not affine with one Jacobian: the one transform at the most probable point linearizes every point's evidence, which weights it, where the shared gain of [Schön et al. (2005)](../reference/bibliography.md#schon2005) is derived for the affine case. If no source covers it: mark it, or steer a nonlinear rest to `PerPointCovariance`, refusing where the types can tell (a model without `affine()`).
       - `PerPointCovariance` on a nonlinear rest: each point's linearized or sigma-point evidence weights it. FastSLAM (Montemerlo et al. 2002) is likely its source; check it and cite it.
       - The mixture of IMMs (`MixtureFilter` over hybrid components), which cites Pasha, Vo, Tuan, and Ma (2009) for mode-matched components: check that the paper covers the mixing within each component that an IMM component does.
       - Not yet sorted: the smoothers over compositions, and the mixture-noise updates of the Rao-Blackwellized filters, whose collapsed branches feed the next evidence.
-- [ ] Benchmarks against the other libraries that run the same problem, those in the README's comparison table and the ones a user would otherwise pick, by the method of benchmarks.md (claim 9), since a reader's first question is "how fast against X". The pairs written, the library paired for each claim and kind of user with each reason (the user's decisions, 2026-11-28), and what was found and left are in design/benchmarks.md, sections 1, 3, and 9; the results are in `docs/benchmarks.md`. A pair that does not agree is timed with a mark [benchmarks], behind a test that the difference is the other library's. OpenCV is found rather than fetched (`EMRYS_FILTER_BENCHMARK_OPENCV`, off by default). The pivoted LDLTs of a block that may be singular, and the LU inverses of `inverseFrom()`, stay Eigen's (the user's decision, 2026-11-26), and the fixed cost at 2D with 4 anchors is left as it is (the user's decision, 2026-11-29). Cycles per step on the Cortex-M are counted on a NUCLEO-F446RE and a NUCLEO-F767ZI against the hand code and TinyEKF (since 2026-12-03; omitted before for want of a board). To do: remove FrancoisCarouge/Kalman's pair, whose user is mherb/kalman's and whose times are those of an example backend, and move its Joseph-form finding to the options table; make OpenCV's rows on the results page a sentence, the pair staying; read sfwa/ukf's attitude error, and pair its UKF with the library's on the attitude problem if the two can agree. Decided later: beluga on the thread sweep, at step 18; KFCore beside the UD filter, at step 17zk; IKFoM only if kalmanif does not build against Eigen 5.0, after the user settles whether a benchmark file may include a GPL-2.0 header. SymForce, which ships no recursive filter, and MCKL are not compared. Issue #35 tracks these, the pairs against kalmanif and pf included, and says what it waits for.
+- [ ] Benchmarks against the other libraries that run the same problem, those in the README's comparison table and the ones a user would otherwise pick, by the method of benchmarks.md (claim 9), since a reader's first question is "how fast against X". The pairs written, the library paired for each claim and kind of user with each reason (the user's decisions, 2026-11-28), and what was found and left are in design/benchmarks.md, sections 1, 3, and 9; the results are in `docs/benchmarks.md`. A pair that does not agree is timed with a mark [benchmarks], behind a test that the difference is the other library's. OpenCV is found rather than fetched (`EMRYS_FILTER_BENCHMARK_OPENCV`, off by default). The pivoted LDLTs of a block that may be singular, and the LU inverses of `inverseFrom()`, stay Eigen's (the user's decision, 2026-11-26), and the fixed cost at 2D with 4 anchors is left as it is (the user's decision, 2026-11-29). Cycles per step on the Cortex-M are counted on a NUCLEO-F446RE and a NUCLEO-F767ZI against the hand code and TinyEKF (since 2026-12-03; omitted before for want of a board). To do: remove FrancoisCarouge/Kalman's pair, whose user is mherb/kalman's and whose times are those of an example backend, and move its Joseph-form finding to the options table; make OpenCV's rows on the results page a sentence, the pair staying; read sfwa/ukf's attitude error, and pair its UKF with the library's on the attitude problem if the two can agree. Decided later: beluga on the thread sweep; KFCore beside the UD filter (#46); IKFoM only if kalmanif does not build against Eigen 5.0, after the user settles whether a benchmark file may include a GPL-2.0 header. SymForce, which ships no recursive filter, and MCKL are not compared. Issue #35 tracks these, the pairs against kalmanif and pf included, and says what it waits for.
 - [ ] GitHub Discussions turned on, so questions have somewhere to go besides issues. The repository's 20 topics, GitHub's limit, were chosen on 2026-11-12 by how many public repositories use each, so that each has an audience browsing it; a filter named in the README is found by search without a topic.
 - [ ] The day of the advertised launch: a Show HN (a Hacker News post of one's own work, with a first comment from the submitter saying what it is and what feedback is wanted; one attempt, a weekday morning US time, since a post climbs in its first hour or sinks and reposts are discouraged) and an r/cpp post, both leading with the README's opening and its example. The story for that audience is the design, not another Kalman filter: one recursion over any space, allocation-free under `EIGEN_RUNTIME_NO_MALLOC`, no exceptions, Cortex-M under QEMU, execution policies, C++23 throughout. The thread's value is its bug and platform reports.
 - [ ] The week after: r/robotics, r/ControlTheory, ROS Discourse, and the Eigen mailing list, where a serious consumer of Eigen 5.0 is news the maintainers relay; pull requests to the awesome-cpp and awesome-robotics lists.
@@ -380,13 +205,13 @@ Performance with no change to results:
 - **The project boundary.** This library does sequential inference on one state over time, with propagate and update, continuous, discrete, or hybrid. Work whose difficulty is which measurement belongs to which object, or which variable connects to which, is another project that uses this one per node: data association and track management in the tracker, Bayes nets and factor graphs in the graph library. Single-target probabilistic data association stays here, as clutter is mixture noise [additive-noise]. Distributed fusion splits by [distributed-fusion].
 - **The organization's projects.** Each is named `Emrys` and a noun for what it provides, never a verb: EmrysFilter, EmrysTracker, EmrysAnalysis (a mass noun, for a pipeline). A name mostly appears where a noun goes, and EmrysTrack would take the name of the tracker's central type. The repository is the kebab-case form, the include directory the name. In dependency order:
   - **EmrysTracker:** data association and track management: JPDA, MHT, and the random finite set filters (PHD, CPHD, multi-Bernoulli, PMBM); the variable-structure IMM, whose mode set depends on context such as a road network; the node bookkeeping of distributed fusion [distributed-fusion]; and the tracking sensor and motion models: polar, spherical, and range-Doppler radar, bearings-only, and time difference of arrival measurements, and the coordinated turn and Singer motion models.
-  - **EmrysAnalysis** [analysis-project]: noise tuning over recorded runs, by expectation-maximization (Shumway and Stoffer 1982), innovation correlation (Mehra 1970), and covariance matching; a finite-difference check of Jacobians; and fault detection. The online adaptive updates are this library's (step 17zg).
+  - **EmrysAnalysis** [analysis-project]: noise tuning over recorded runs, by expectation-maximization (Shumway and Stoffer 1982), innovation correlation (Mehra 1970), and covariance matching; a finite-difference check of Jacobians; and fault detection. The online adaptive updates are this library's (#44).
   - **EmrysController:** LQR and LQG, iLQR and DDP, belief-space control and sensor scheduling, up to what a Riccati sweep computes; model predictive control would take a user's solver. Also H-infinity filtering, the dual of H-infinity control on the same Riccati machinery. Its matrix bounds the error rather than being its covariance, so it fits none of this library's distributions or consistency checks.
   - **EmrysOptimizer:** Gauss-Newton, Levenberg-Marquardt, and dogleg on the spaces, the engine under the graph library, nonlinear MPC, and the analysis project's fitting. Also moving horizon estimation and estimation under nonlinear state constraints, each an optimization at every step.
   - **EmrysGraph:** factor graphs and Bayes nets on Eigen's sparse module and this library's factor operations, with incremental smoothing (iSAM) and the SLAM back ends built on it.
   - **EmrysSampler:** MCMC, SMC samplers, Hamiltonian Monte Carlo on the spaces, quasi-random sequences, and particle MCMC (PMMH and particle Gibbs) on this library's particle filter likelihood.
   - **EmrysNavigation:** dead reckoning and aiding for a vehicle or robot, as domain models on this library's groups [lie-groups]. Propagation: inertial mechanization, IMU preintegration, wheel odometry (differential drive, Ackermann, skid steer, with scale factor and slip states), and legged contact on the invariant EKF (Hartley et al. 2020), from the user's leg kinematics. Aiding: GNSS, magnetometers, and the camera models of visual-inertial odometry. Also gravity, geodetic frames, and time scales, and Sage-Husa adaptive noise in an INS/GNSS example. Manipulator proprioception (joint torque, friction, momentum observers) is not navigation, and is out of scope below.
-  - **EmrysOrbit:** orbit determination: two-body motion with zonal gravity, drag, and solar radiation pressure; the inertial and Earth-fixed frames; and range, range-rate, angle, and GNSS-on-orbit measurements. It takes time scales and Earth frames from EmrysNavigation, and consider states (step 17v) come from its literature.
+  - **EmrysOrbit:** orbit determination: two-body motion with zonal gravity, drag, and solar radiation pressure; the inertial and Earth-fixed frames; and range, range-rate, angle, and GNSS-on-orbit measurements. It takes time scales and Earth frames from EmrysNavigation, and consider states [consider-states] come from its literature.
   - **EmrysBattery:** state of charge and state of health from equivalent-circuit models (Thevenin and two-RC), open-circuit-voltage curves, and hysteresis, with the circuit's parameters estimated jointly. Its users are embedded, which is where this library's fixed sizes, `float`, and no allocation [allocation] matter most.
 
   A project fits when it is a state-space or probabilistic problem, reuses the spaces and models, has a literature to cite, and runs on Eigen alone. `Core`, `Spaces`, and `Models` split into a base project only when a third consumer appears. Not projects: smoothers, hidden Markov models, single-target data association, and the per-library metrics. Set aside: Gaussian processes (the name collides with process models), fault detection (a directory of the analysis project), classical signal processing (whose "filter" would make EmrysFilter ambiguous), and motion planning.
@@ -396,8 +221,8 @@ Performance with no change to results:
 Estimators with users that neither this library nor any planned project will carry:
 
 - **Set-membership estimators** (ellipsoidal, interval, zonotope). They aren't probabilistic, and they need an arithmetic of their own (interval arithmetic, zonotope order reduction).
-- **The Kalman-Bucy filter**, for measurements taken continuously. Software receives sampled measurements, which the continuous-discrete filters (step 17zq) serve.
-- **4D-Var.** It needs adjoint models, at the scale of operational weather and ocean assimilation. The ensemble Kalman filter (step 17d) is the part of that field's methods that fits here.
+- **The Kalman-Bucy filter**, for measurements taken continuously. Software receives sampled measurements, which the continuous-discrete filters (#49) serve.
+- **4D-Var.** It needs adjoint models, at the scale of operational weather and ocean assimilation. The ensemble Kalman filter (#45) is the part of that field's methods that fits here.
 - **Learned filters** (KalmanNet, deep Kalman filters). There's no Eigen-only implementation, and no settled published algorithm [published-algorithms-only].
 - **Manipulator proprioception**: joint torque estimation, friction models, and momentum observers for collision detection. They need a rigid-body dynamics library, and a momentum observer is deterministic, not Bayesian.
 - Gaussian processes and classical signal processing, such as the Wiener filter, are set aside above.
@@ -412,79 +237,8 @@ General-purpose pieces Eigen lacks, to offer once ours have settled [eigen-partn
 
 ## Deferred past the advertised launch
 
-- Step 19, the GPU backend, with its API made ready by step 19b.
-- Step 18b, counter-based random numbers (decided 2026-11-21): `std::philox4x32` is standardized in C++26, so the step waits for a standard library that has it and brings no generator of its own.
+- The GPU backend (above), with its API made ready by #68.
+- Counter-based random numbers, #74 (decided 2026-11-21): `std::philox4x32` is standardized in C++26, so the work waits for a standard library that has it and brings no generator of its own.
 - Particle flow as a proposal (Daum and Huang 2007; Li and Coates 2017).
 - Teaching aids (decided 2026-11-16): a course syllabus, an ordered path through the examples and the module pages that a graduate course can follow, from the constant-velocity Kalman filter to the hybrid filters, with the fixed-gain, GPB, and ensemble filters where a course meets them; and a Gemini Gem for students, given the syllabus, usage.md, choosing.md, and the examples as its knowledge.
 - Maybe before the advertised launch, undecided (2026-11-16): the Rao-Blackwellized point-mass filter's propagation between cells (Šmídl and Gašperin 2013; Duník et al. 2019): the block moves by a convolution of the cell probabilities with its transition density, the rest entering as noise on the block (Pocoma et al. 2023, §III-D), which [rb-point-mass] now rejects. It revives pruned cells and costs a pass over cell pairs, so it waits for a use whose fixed block moves; until then that use is `RbParticleFilter`'s.
-
-## Done
-
-Finished steps, kept so that the step numbers the headers, tests, and documents cite still resolve.
-
-| Step | What | Decisions |
-|---|---|---|
-| 1 | Model interface | [templated-measurements], [method-per-measurement], [additive-noise], [weighted-branches], [sensors], [continuous-time-noise], [propagation-inputs] |
-| 2 | Kalman filter | [filters-and-recursions], [reduction-policies] |
-| 2b | Chi-squared gating and consistency | [composed-features] |
-| 3 | Factored unscented transform | [affine-coordinates] |
-| 4 | Gaussian mixture filter | [mixture-filter] |
-| 5a | Discrete spaces | [discrete-spaces] |
-| 5b | IMM | [imm], [switching-models] |
-| 6 | Rao-Blackwellized point-mass filter | [rb-point-mass] |
-| 7 | Particle filter | [upkeep] |
-| 8a | Rao-Blackwellized core and sparse grid state | [rao-blackwellized-core] |
-| 8b | Rao-Blackwellized particle filter | [rb-particle-filter] |
-| 9 | Bayesian grid filter | [rb-point-mass] |
-| 9a | Likelihood-only measurements in the sample-based filters | [likelihood-measurements] |
-| 10 | Allocation control | [allocation] |
-| 11 | Sizes and dimensions | [sizes-and-dimensions] |
-| 12 | Density and probability names | [density-names] |
-| 12a | Stored matrix arguments forward | [forwarded-matrices] |
-| 12b | Divergences | [divergences] |
-| 12c | Uniform mixtures | [uniform-mixtures] |
-| 13 | New name, home, and organization | [eigen-partner], [layered-headers] |
-| 13b | Reference documentation for the maintainer | [layered-headers], [published-algorithms-only] |
-| 13c | Covariance update forms and statistical linearization | [covariance-update-forms] |
-| 13d | Fixed-step models | [fixed-step-models], [returned-jacobians] |
-| 13e | Covariance reset | [covariance-reset] |
-| 14 | Smoothing | [smoothing] |
-| 15 | Hidden Markov models | [emissions] |
-| 15b | Unit quaternion space | [unit-quaternion] |
-| 15c | Component-parameterized owners and recursions | [component-first], [filters-and-recursions] |
-| 16 | Information filter | [gaussian-forms] |
-| 16d | A linear measurement is a sensor made from its matrix | [linear-sensors] |
-| 17 | Square-root filters | [gaussian-forms] |
-| 17a | Views check a modification stamp | [view-stamp] |
-| 17b | Iterated extended Kalman filter | [iterated-update] |
-| 17c | Autonomous multiple model estimator | [autonomous-multiple-model] |
-| 17e | Sigma-point sets and the iterated posterior linearization filter | [sigma-point-sets] |
-| 17f | Time as a template parameter | [time-steps] |
-| 17h | Several resizable blocks in one space | [several-resizable-blocks] |
-| 17i | Plain names that evaluate, parameters, and abbreviations | [params-and-density] |
-| 17j | A sensor predicts the measurement | [sensors] |
-| 17k | The innovation covariance is factored by Cholesky, and an update can fail | [innovation-cholesky] |
-| 17l | Marginals read their source, and iterate the elements of a distribution made of them | [element-marginals] |
-| 17m | A categorical distribution has parameters | [categorical-params] |
-| 17n | Gamma and Uniform are built by factories that check them | [checked-factories] |
-| 17o | A Gaussian conditional can return its evidence |  |
-| 17p | `wsse()` is `squaredMahalanobisDistance()` |  |
-| 17q | A categorical distribution has an entropy |  |
-| 17r | The four forms are read alike through their densities | [form-densities] |
-| 17s | Policies are made by factories, in namespaces | [policy-factories], [upkeep] |
-| 17t | Sigma-point axes and repairs: `methods::spread(rule, axes)`, `squareRoot()` and its fallbacks, and updates whose axes can fail | [sigma-point-axes] |
-| 17u | Linearization forms, and `condition()` | [linearization-forms], [covariance-update-forms] |
-| 17v | Consider states: `consider(path<Bias>)` in an update, carried by `kalmanConditionInPlace()` and the iterated update | [consider-states] |
-| 17z | Models as functions with reads and writes: `processModel()`, `measurementModel()`, policies, composition and placement, affine coordinates | [model-arguments], [model-placement], [affine-coordinates], [returned-jacobians], [propagation-inputs] |
-| 17zb | Whole-state models, function forms, and `transform()` with a measurement model's policies | [whole-state-models], [transform-arguments], [model-arguments], [sensors] |
-| 17zc | A function takes its scalar as a template parameter, `zeros<T>(out)` replaces `vectorIn()`, and the examples name the steps their models apply | [function-scalars] |
-| 17ze | A measurement per value of a mode axis, `switchingMeasurement<Path>()`, for the IMM's update | [imm] |
-| 17zs | One spelling for what depends on the mode, `byMode<Axis>(when<Value>(part), ...)`: noise by mode axis, a measurement per value, nested, in every filter that holds hybrids; a hybrid filter takes the chain and the motion, `ImmFilter{chain, motion, prior}` | [by-mode], [switching-models], [imm] |
-| 17zt | Constant items `on<Name>(H)` and `offset()` in `affine()`, models without a function in place of the matrix forms, functions that write their Jacobians by block (`writesJacobians()`, `BatchedOutput`'s free functions), `shared(path<Name>)`, and compositions that forward their parts' Jacobians in a batch | [affine-coordinates], [returned-jacobians], [linear-sensors], [whole-state-models], [transform-arguments], [batched-functions], [fixed-step-models] |
-| 17zv | `OrnsteinUhlenbeck<B, RevertingTo<M>>`, an Ornstein-Uhlenbeck block about a mean read from another block | [continuous-time-noise] |
-| 17zw | What 17zt left: constant items read in closed form and taken by a batched function, the blocks wanted passed on by the update given a block, a composition at a point, and `transform()`, and `onEach()` of a model that names `shared(path<Name>)` | [affine-coordinates], [returned-jacobians], [batched-functions] |
-| 17zr | `WhitenessMonitor`, the autocorrelation of a run's whitened innovations at lags 1 to $L$ and its chi-squared test | [innovation-statistics], [printing-and-simulation] |
-| 17zi | Steps that propose by the measurement, `step()`, `auxiliaryStep()`, and `metropolisMove()`, in `ParticleFilter` and `RbParticleFilter`, and KLD-resampling | [particle-steps], [kld-resampling] |
-| 17zu | Selections of a repeated block, `path<Landmarks>[k]`, `[Eigen::seqN(first, n)]`, or a list, in `reads()`, `writes()`, placements, compositions, the accessors, every distribution, and every filter | [repetition-selections], [selected-reads], [selected-writes], [composed-selections], [model-placement] |
-| 18 | Execution policies: every loop over a count takes a policy as its first argument, `execution::sequential` by default | [execution-policies] |
-| 18c | Batched functions, `batched(f)` and `batchSize(n)`, called once per batch at every call site: the particle filter, the point-mass filter, the Rao-Blackwellized reweighting, the sigma-point transforms, the update given a block, `on()`, `blockwise()`, and `onEach()` | [batched-functions] |

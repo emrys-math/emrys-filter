@@ -2,7 +2,7 @@
 // one of eigen_particles.h, allocates on the heap in its steps once it has run a few, so the
 // benchmark's timings contain no allocator. The target is built with EIGEN_RUNTIME_NO_MALLOC, so
 // Eigen asserts on any heap allocation while it is forbidden, and heap_counter.cpp's operator new
-// counts what anything else asks of the heap. Roadmap: step 18 and Verification, Benchmarks.
+// counts what anything else asks of the heap. Roadmap: Verification, Benchmarks.
 
 #include "../heap_counter.h"
 #include "cases.h"

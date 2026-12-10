@@ -1,4 +1,4 @@
-// The named arguments of Models/NamedArguments.h (roadmap step 17z, decisions.md [model-arguments], [tag-addressing],
+// The named arguments of Models/NamedArguments.h (decisions.md [model-arguments], [tag-addressing],
 // [additive-noise]): reads() and the input space it names, with items renamed by on<Name>(); writes() and its output
 // space; affine(); additiveNoise() unplaced, by reference, and placed by tag path, and its placing in an output
 // space as one Gaussian; continuousNoise(); logLikelihood(); outputSpace() given an instance or a function; the

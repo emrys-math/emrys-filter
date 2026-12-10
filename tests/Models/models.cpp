@@ -1,4 +1,4 @@
-// ProcessModel and Measurement (steps 1, 2; [templated-measurements], [method-per-measurement], [additive-noise],
+// ProcessModel and Measurement ([templated-measurements], [method-per-measurement], [additive-noise],
 // [weighted-branches], [continuous-time-noise], [unused-blocks], and [propagation-inputs]): blocks compose the
 // transition and the noise and must partition the state, a constant-velocity block takes a density matrix, each
 // method's propagation and hand-driven propagate/update match the closed form, a Zero block resets whatever the step, a

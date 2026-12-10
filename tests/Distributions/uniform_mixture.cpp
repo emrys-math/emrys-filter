@@ -1,4 +1,4 @@
-// uniformComponents() (step 12c, [uniform-mixtures]): the grid of components over a Uniform's
+// uniformComponents() ([uniform-mixtures]): the grid of components over a Uniform's
 // box, given one at a time to fill a mixture made elsewhere without allocating, their
 // equal weights and shared covariance, the moments it matches at the narrow width, and its
 // density against the Poisson-summation closed form, inside a linear box, at a face, and round a

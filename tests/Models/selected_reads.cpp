@@ -1,4 +1,4 @@
-// Items of reads() that select repetitions of a repeated block (roadmap step 17zu, decisions.md
+// Items of reads() that select repetitions of a repeated block (decisions.md
 // [selected-reads], [repetition-selections]): path<Landmarks>[k], a sequence, and a list, read by a
 // measurement model. A state written with one tag per repetition, Composite<Position, Heading, First,
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,

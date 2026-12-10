@@ -1,5 +1,5 @@
-// The ParticleSet (step 7; [upkeep], [allocation], [sizes-and-dimensions]): moments and effective sample size
-// against references, resampling that keeps the states, normalizes, and is counted (resampleCount(), for step 14's
+// The ParticleSet ([upkeep], [allocation], [sizes-and-dimensions]): moments and effective sample size
+// against references, resampling that keeps the states, normalizes, and is counted (resampleCount(), for the
 // ParticleHistory; [smoothing]), weight validation and failure that leaves the set unchanged, the editing operations
 // the filters and upkeep use (remove, forEach, bulk updates, removeIf, append, resize), and the check a
 // KernelDensity keeps, with the same death tests Gaussian has [view-stamp].
