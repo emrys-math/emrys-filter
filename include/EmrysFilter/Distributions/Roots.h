@@ -2,8 +2,8 @@
 
 /** \file
  * Square roots of a covariance (decisions.md [sigma-point-axes]): the Axes and Repair concepts that a root of the
- * user's own meets [user-extension-points], the library's axes roots::cholesky(), roots::pivoted(),
- * roots::principal(), roots::symmetric(), and roots::along(), the repair roots::ridge(), the flat
+ * user's own meets [user-extension-points], the library's axes roots::triangular(), roots::cholesky(),
+ * roots::pivoted(), roots::principal(), roots::symmetric(), and roots::along(), the repair roots::ridge(), the flat
  * list of fallbacks that axes which can fail take, and roots::squareRoot() and
  * roots::squareRootWithReport(), which take a root by them. Also GaussianError, the reasons a root
  * or a density can fail. Read Gaussian.h next.
@@ -165,10 +165,10 @@ fixColumnSigns(Matrix & root)
     }
 }
 
-/** Whether \a a is square and lower triangular with a nonnegative diagonal, as the factor a
- * square-root form holds is.
+/** Whether \a a is square and triangular in \a Triangle with a nonnegative diagonal, as the root a
+ * form holds is: lower in the square-root form, upper in the U-D form and the information forms.
  */
-template <typename Derived>
+template <Eigen::UpLoType Triangle = Eigen::Lower, typename Derived>
 [[nodiscard]] bool
 isTriangularRoot(Eigen::MatrixBase<Derived> const & a)
 {
@@ -183,7 +183,10 @@ isTriangularRoot(Eigen::MatrixBase<Derived> const & a)
         {
             return false;
         }
-        for (Eigen::Index i = 0; i < j; ++i)
+        // The other triangle: above the diagonal for a lower root, below it for an upper one.
+        Eigen::Index const begin = Triangle == Eigen::Lower ? 0 : j + 1;
+        Eigen::Index const end = Triangle == Eigen::Lower ? j : a.rows();
+        for (Eigen::Index i = begin; i < end; ++i)
         {
             if (a(i, j) != Scalar(0))
             {
@@ -194,23 +197,23 @@ isTriangularRoot(Eigen::MatrixBase<Derived> const & a)
     return true;
 }
 
-/** The square lower-triangular \f$ L \f$ with a nonnegative diagonal and \f$ L L^T = F F^T \f$ for the
- * factor \a factor, which may be wide: \a factor itself when it is already one, as a square-root
- * form's is, and otherwise its triangularization.
+/** The square \f$ T \f$, triangular in \a Triangle with a nonnegative diagonal, with \f$ T T^T = F F^T \f$
+ * for the factor \a factor, which may be wide: \a factor itself when it is already one, as a form's held
+ * root is, and otherwise its triangularization (triangularRootIn()).
  */
-template <typename Derived>
+template <Eigen::UpLoType Triangle = Eigen::Lower, typename Derived>
 [[nodiscard]] SquareMatrixOf<Derived>
 triangularRootOf(Eigen::MatrixBase<Derived> const & factor)
 {
     if constexpr (Derived::ColsAtCompileTime == Eigen::Dynamic
                   || Derived::ColsAtCompileTime == Derived::RowsAtCompileTime)
     {
-        if (isTriangularRoot(factor))
+        if (isTriangularRoot<Triangle>(factor))
         {
             return SquareMatrixOf<Derived>{factor};
         }
     }
-    return lowerTriangularRoot(factor);
+    return triangularRootIn<Triangle>(factor);
 }
 
 /** The eigenvalues and eigenvectors of the covariance \a cov, of which only the lower triangle is read,
@@ -278,8 +281,8 @@ inline constexpr bool isFallbackList = false;
  * \f$ L Q \f$, with \f$ L \f$ the lower Cholesky factor and \f$ Q \f$ orthogonal, so the axes are the
  * choice of \f$ Q \f$, and a rule's moments of a function it does not integrate exactly depend on it.
  *
- * roots::cholesky(), roots::pivoted(), roots::principal(), roots::symmetric(), and roots::along()
- * are the library's, and a list of fallbacks after axes that can fail is axes too. Axes of the
+ * roots::triangular(), roots::cholesky(), roots::pivoted(), roots::principal(), roots::symmetric(),
+ * and roots::along() are the library's, and a list of fallbacks after axes that can fail is axes too. Axes of the
  * user's own are any type with the members below (decisions.md [user-extension-points]); usage.md,
  * "Writing axes", writes one.
  *
@@ -337,7 +340,7 @@ struct NoRepair
 
 /** \ingroup Distributions
  * \brief The axes and repairs, each made by its factory (decisions.md [policy-factories]), and the
- * roots taken by them: cholesky(), pivoted(), principal(), symmetric(), along(), ridge(),
+ * roots taken by them: triangular(), cholesky(), pivoted(), principal(), symmetric(), along(), ridge(),
  * squareRoot(), and squareRootWithReport().
  */
 namespace roots
@@ -379,28 +382,42 @@ struct RidgeReport
 };
 
 /** \ingroup Distributions
- * Cholesky axes: the lower Cholesky factor \f$ L \f$, \f$ L L^T = P \f$, by Eigen's \c LLT, which
- * fails on a covariance that is not positive definite. The unique root of a positive definite
- * matrix that is lower triangular with a positive diagonal, an analytic function of \f$ P \f$, the
- * cheapest to take, and the factor the square-root forms hold, so that every form spreads the same
- * points (decisions.md [sigma-point-axes]). Column \f$ j \f$ is the variation of coordinates \f$ j \f$ onward given
- * the earlier ones, so the axes depend on the order of the coordinates.
+ * Triangular axes: the root \f$ T \f$, \f$ T T^T = P \f$, triangular in \a Triangle with a positive
+ * diagonal, which fails on a covariance that is not positive definite. Of a positive definite matrix
+ * there is one such root in each triangle, an analytic function of \f$ P \f$ and the cheapest root to
+ * take. The lower one is the Cholesky factor \f$ L \f$ (Cholesky), whose column \f$ j \f$ is the
+ * variation of coordinates \f$ j \f$ onward given the earlier ones; the upper one is \f$ U D^{1/2} \f$
+ * of \f$ P = U D U^T \f$, whose column \f$ j \f$ is the variation of coordinates \f$ j \f$ and before
+ * given the later ones. Either depends on the order of the coordinates. Each is the root a form holds
+ * or gets without a second factorization, the lower in the covariance and square-root forms, the upper in
+ * the U-D form and the information forms, and so the axes those forms spread a sigma-point rule from when
+ * it names none (decisions.md [sigma-point-axes]).
  *
- * From a factor it triangularizes, which never fails: a factor of a singular matrix gives a root with
- * a zero on its diagonal, where the covariance's factorization fails and a list moves on to its
- * fallbacks. A covariance with NaN or infinity in its lower triangle fails with
- * GaussianError::NonFinite, one that is not positive definite with
- * GaussianError::NotPositiveDefinite.
+ * The lower root is the Cholesky factorization of \f$ P \f$ (CholeskyFactorization, decisions.md
+ * [own-cholesky]); the upper root is \f$ J L J \f$ for the lower Cholesky factor \f$ L \f$ of
+ * \f$ J P J \f$, \f$ P \f$ with its coordinates reversed by the exchange matrix \f$ J \f$. From a factor
+ * it takes the factor as it is when it is already triangular in \a Triangle with a nonnegative diagonal,
+ * as a form's held root is, and otherwise triangularizes it, which never fails: a factor of a singular
+ * matrix gives a root with a zero on its diagonal, where the covariance's factorization fails and a list
+ * moves on to its fallbacks. A covariance with NaN or infinity in its lower triangle fails with
+ * GaussianError::NonFinite, one that is not positive definite with GaussianError::NotPositiveDefinite.
  *
- * \sa cholesky(), \ref Golub2013 "Golub and Van Loan (2013)",
+ * \tparam Triangle  `Eigen::Lower` or `Eigen::Upper`
+ *
+ * \sa triangular(), cholesky(), \ref Golub2013 "Golub and Van Loan (2013)",
  * [Cholesky decomposition](https://en.wikipedia.org/wiki/Cholesky_decomposition#Statement)
  */
-struct Cholesky
+template <Eigen::UpLoType Triangle>
+struct Triangular
 {
-    static constexpr bool canFail = true;  ///< a covariance that is not positive definite has no Cholesky factor
+    static_assert(Triangle == Eigen::Lower || Triangle == Eigen::Upper, "a triangle is Eigen::Lower or Eigen::Upper");
 
-    /** \returns the lower Cholesky factor of \a cov, of which only the lower triangle's values are
-     *           used (CholeskyFactorization, decisions.md [own-cholesky])
+    static constexpr bool canFail = true;  ///< a covariance that is not positive definite has no triangular root
+
+    static constexpr Eigen::UpLoType triangle = Triangle;  ///< \a Triangle
+
+    /** \returns the root of \a cov triangular in \a Triangle, of which only the lower triangle's values
+     *           are used
      */
     template <typename Derived>
     [[nodiscard]] std::expected<internal::SquareMatrixOf<Derived>, GaussianError>
@@ -411,15 +428,33 @@ struct Cholesky
         {
             return std::unexpected{GaussianError::NonFinite};
         }
-        auto const cholesky = CholeskyFactorization<Matrix>{cov};
-        if (!cholesky.isPositiveDefinite())
+        if constexpr (Triangle == Eigen::Lower)
         {
-            return std::unexpected{GaussianError::NotPositiveDefinite};
+            auto const cholesky = CholeskyFactorization<Matrix>{cov};
+            if (!cholesky.isPositiveDefinite())
+            {
+                return std::unexpected{GaussianError::NotPositiveDefinite};
+            }
+            return cholesky.lower();
         }
-        return cholesky.lower();
+        else
+        {
+            // J P J's entry (i, j) is P's (n-1-i, n-1-j); for i >= j that is in P's upper triangle, so it
+            // is read as its transpose's, (n-1-j, n-1-i), in the lower.
+            auto const cholesky = CholeskyFactorization<Matrix>{Matrix{cov.transpose().reverse()}};
+            if (!cholesky.isPositiveDefinite())
+            {
+                return std::unexpected{GaussianError::NotPositiveDefinite};
+            }
+            Matrix upper = cholesky.lower();
+            upper.reverseInPlace();
+            return upper;
+        }
     }
 
-    /** \returns the lower-triangular root of \f$ F F^T \f$ for \a factor, by triangularization */
+    /** \returns the root of \f$ F F^T \f$ for \a factor triangular in \a Triangle: \a factor itself when
+     *           it is one, and otherwise its triangularization
+     */
     template <typename Derived>
     [[nodiscard]] std::expected<internal::SquareMatrixOf<Derived>, GaussianError>
     rootFromFactor(Eigen::MatrixBase<Derived> const & factor) const
@@ -428,9 +463,16 @@ struct Cholesky
         {
             return std::unexpected{GaussianError::NonFinite};
         }
-        return internal::triangularRootOf(factor);
+        return internal::triangularRootOf<Triangle>(factor);
     }
 };
+
+/** \ingroup Distributions
+ * Cholesky axes: the lower Cholesky factor \f$ L \f$, \f$ L L^T = P \f$, the lower Triangular axes.
+ *
+ * \sa cholesky()
+ */
+using Cholesky = Triangular<Eigen::Lower>;
 
 /** \ingroup Distributions
  * Pivoted axes: \f$ \Pi^T L D^{1/2} \f$ from Eigen's pivoted
@@ -1170,8 +1212,20 @@ namespace roots
 {
 
 /** \ingroup Distributions
- * \returns Cholesky axes, followed by \a fallbacks when it fails (WithFallbacks):
- * <tt>cholesky()</tt>, which can fail, or <tt>cholesky(pivoted())</tt>, the default, which cannot
+ * \returns Triangular axes in \a Triangle, followed by \a fallbacks when it fails (WithFallbacks):
+ * <tt>triangular\<Eigen::Upper\>(pivoted())</tt>, the axes of the U-D form and the information forms
+ */
+template <Eigen::UpLoType Triangle, typename... Fallbacks>
+[[nodiscard]] constexpr auto
+triangular(Fallbacks... fallbacks)
+{
+    return internal::withFallbacks(Triangular<Triangle>{}, std::move(fallbacks)...);
+}
+
+/** \ingroup Distributions
+ * \returns Cholesky axes, the lower Triangular axes, followed by \a fallbacks when it fails
+ * (WithFallbacks): <tt>cholesky()</tt>, which can fail, or <tt>cholesky(pivoted())</tt>, the default,
+ * which cannot
  */
 template <typename... Fallbacks>
 [[nodiscard]] constexpr auto
@@ -1251,9 +1305,11 @@ withFallbacks(Head axes, First first, Rest... rest)
 }
 
 /** \ingroup Distributions
- * The axes every root the library takes uses unless told otherwise, cholesky(pivoted()): the
- * Cholesky factor of a positive definite covariance, and the pivoted root of any other, so it never
- * fails and never repairs (decisions.md [sigma-point-axes]).
+ * The axes of every root the library takes other than a sigma-point spread, and of a spread over an
+ * input that states no axes of its own, cholesky(pivoted()): the Cholesky factor of a positive definite
+ * covariance, and the pivoted root of any other, so it never fails and never repairs (decisions.md
+ * [sigma-point-axes]). A form spreads from its own axes, its <tt>Axes</tt>, which are these in the
+ * covariance and square-root forms.
  */
 using DefaultAxes = WithFallbacks<Cholesky, Pivoted>;
 

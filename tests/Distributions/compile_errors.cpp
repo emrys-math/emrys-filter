@@ -1050,6 +1050,14 @@ rootsRidgeNegative()
 }
 #endif
 
+#if defined(ROOTS_TRIANGULAR_NOT_A_TRIANGLE)  // static_assert: Roots.h: a triangle is Eigen::Lower or Eigen::Upper
+[[maybe_unused]] void
+rootsTriangularNotATriangle()
+{
+    [[maybe_unused]] auto const axes = Emrys::roots::Triangular<Eigen::StrictlyLower>{};
+}
+#endif
+
 #if defined(ROOTS_ALONG_ROW)  // static_assert: Roots.h: along() takes a direction as a column vector
 [[maybe_unused]] void
 rootsAlongRow()

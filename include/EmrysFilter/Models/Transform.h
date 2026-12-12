@@ -108,8 +108,8 @@ namespace Emrys
  * method, which transform() refuses (decisions.md [iterated-update]). For \f$ x^2 \f$ the
  * third-degree rules get the mean and miss the variance, which needs the fourth moment;
  * methods::unscented() gets it through \f$ \beta = 2 \f$ (see statisticalLinearization()). A
- * sigma-point rule is spread by the axes of methods::spread(), or by the default root otherwise
- * (decisions.md [sigma-point-axes]).
+ * sigma-point rule is spread by the axes of methods::spread(), or otherwise by each input's own, the
+ * axes its form states (decisions.md [sigma-point-axes]).
  *
  * To be differentiated by Linearized, \a f must be generic in its scalar type: take uncertain
  * input as <tt>const auto&</tt> and build outputs with ScalarOf. A sure input reaches \a f in the
@@ -691,7 +691,7 @@ sigmaRootFrom(
  * and the mean are those of transformResult(); the square-root unscented filter of
  * \ref VanDerMerwe2001 "van der Merwe and Wan (2001)" triangularizes them.
  */
-template <UnscentedRule Rule, typename Problem, typename A = roots::DefaultAxes>
+template <UnscentedRule Rule, typename Problem, typename A = OwnAxes>
 [[nodiscard]] SigmaRoot<Problem>
 transformRoot(Rule const & method, Problem const & problem, A const & axes = {})
 {
@@ -725,7 +725,7 @@ finishRoot(Rule const & method, Problem const & problem, Root const & /*root*/, 
  * for each column of a root \f$ S \f$ of the joint covariance, then sigmaMoments(), in the root form:
  * \f$ S \f$, \f$ \Psi \f$, and \f$ \Omega \f$.
  */
-template <UnscentedRule Rule, typename Problem, typename A = roots::DefaultAxes>
+template <UnscentedRule Rule, typename Problem, typename A = OwnAxes>
 [[nodiscard]] typename Problem::RootResult
 transformResult(Rule const & method, Problem const & problem, A const & axes = {})
 {
@@ -985,7 +985,7 @@ pointRootFrom(Problem const & problem, Unit const & unit, Root const & inputRoot
  * deviations rather than summed into a covariance (see SigmaRoot), for the square-root forms:
  * the points and the mean are those of transformResult().
  */
-template <typename Points, typename Problem, typename A = roots::DefaultAxes>
+template <typename Points, typename Problem, typename A = OwnAxes>
     requires isPointSet<Points>
 [[nodiscard]] auto
 transformRoot(Points const & set, Problem const & problem, A const & axes = {})
@@ -1031,7 +1031,7 @@ finishRoot(Points const & set, Problem const & problem, Root const & root, Given
  * the root form: \f$ S \f$, \f$ \Psi = \sum_j w_j \xi_j \, (y_j \boxminus \bar y)^T \f$, and
  * \f$ \Omega \f$.
  */
-template <typename Points, typename Problem, typename A = roots::DefaultAxes>
+template <typename Points, typename Problem, typename A = OwnAxes>
     requires isPointSet<Points>
 [[nodiscard]] typename Problem::RootResult
 transformResult(Points const & set, Problem const & problem, A const & axes = {})
@@ -1123,13 +1123,13 @@ preparePoints(methods::Spread<Rule, A> const & method, Problem const & problem, 
     return preparePoints(method.rule, problem, method.axes, put);
 }
 
-/** A sigma-point rule spread by the default axes: preparePoints() over roots::DefaultAxes. */
+/** A sigma-point rule that names no axes: preparePoints() over each input's own (OwnAxes). */
 template <typename Rule, typename Problem, typename Put>
     requires(UnscentedRule<Rule> || isPointSet<Rule>)
 [[nodiscard]] typename Problem::InputMatrix
 preparePoints(Rule const & method, Problem const & problem, Put const & put)
 {
-    return preparePoints(method, problem, roots::DefaultAxes{}, put);
+    return preparePoints(method, problem, OwnAxes{}, put);
 }
 
 /** A rule spread by axes of its own: its rule's last stage. */
@@ -1439,7 +1439,7 @@ withFactoredPoints(
             gain = transposedSolve<AffineRest>(ldlt, restAffine);
             conditional.noalias() -= multiply(gain, restAffine);
             refuseFailingAxes<AxesOf<Points>>();
-            restRoot = rootValue(axesOf(method.points).root(lowerSymmetricBlock(cov, rest, rest)));
+            restRoot = rootValue(Problem::spreadAxes(axesOf(method.points)).root(lowerSymmetricBlock(cov, rest, rest)));
         }
     }
     internal::symmetrize(conditional);

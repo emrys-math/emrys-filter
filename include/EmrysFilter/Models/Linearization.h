@@ -33,13 +33,15 @@ namespace Emrys
 
 /** \ingroup Transforms
  * An argument of transform() that is uncertain: something with a mean, a space, and either a
- * covariance, whose lower triangle \c covarianceLower() gives, or a lower-triangular root
- * \f$ S \f$ of it, \f$ S S^T = \Sigma \f$, which \c root() gives, or a form of the %Gaussian other than
+ * covariance, whose lower triangle \c covarianceLower() gives, or a root \f$ S \f$ of it,
+ * \f$ S S^T = \Sigma \f$, which \c root() gives, or a form of the %Gaussian other than
  * the information forms (GaussianForm), whose covarianceRoot() never fails. A GaussianParams, a Gaussian,
  * and a GaussianMarginal give the covariance; a SqrtGaussianParams and a SqrtGaussian give the
- * root, and a UdGaussianParams and a UdGaussian the upper-triangular root \f$ U D^{1/2} \f$; the
+ * lower-triangular root, and a UdGaussianParams and a UdGaussian the upper-triangular root \f$ U D^{1/2} \f$; the
  * sigma-point methods' axes take a root from either as a factor (Transform::root()), and the covariance
- * is formed only where a method needs it. The information forms are not inputs,
+ * is formed only where a method needs it. A sigma-point method that names no axes spreads an input from
+ * the axes its <tt>Axes</tt> states, as a form does, which take its own root as it is, or from
+ * roots::DefaultAxes where it states none (decisions.md [sigma-point-axes]). The information forms are not inputs,
  * since their mean fails where the precision is singular: convert one with toSqrt() or
  * toGaussian(), which report that failure.
  */
@@ -62,9 +64,58 @@ namespace internal
 template <typename Input>
 inline constexpr bool givesInputRoot = !requires(Input const & input) { input.covarianceLower(); };
 
+/** The axes the UncertainInput \a Input is spread from by a sigma-point method that names none (decisions.md
+ * [sigma-point-axes]): its own <tt>Axes</tt>, as a form states them, or its parameters' (a density's
+ * <tt>ParamsType</tt>), and roots::DefaultAxes where it states none.
+ */
+template <typename Input>
+struct InputAxesOf
+{
+    using type = roots::DefaultAxes;  ///< roots::DefaultAxes
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Input>
+    requires(
+        requires { typename Input::ParamsType::Axes; } && !requires { typename Input::Axes; }
+    )
+struct InputAxesOf<Input>
+{
+    using type = typename Input::ParamsType::Axes;
+};
+
+template <typename Input>
+    requires requires { typename Input::Axes; }
+struct InputAxesOf<Input>
+{
+    using type = typename Input::Axes;
+};
+
+/// \endcond
+
+/** The axes of \a Input (InputAxesOf). */
+template <typename Input>
+using InputAxes = typename InputAxesOf<Input>::type;
+
+/** The triangle of the axes \a A, where they are roots::Triangular, alone or first in a list: what a step that
+ * keeps a root of a block of an input in a triangle keeps it in. Lower for any other axes.
+ */
+template <typename A>
+inline constexpr Eigen::UpLoType axesTriangle = Eigen::Lower;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <Eigen::UpLoType Triangle>
+inline constexpr Eigen::UpLoType axesTriangle<roots::Triangular<Triangle>>{Triangle};
+
+template <Eigen::UpLoType Triangle, typename... Fallbacks>
+inline constexpr Eigen::UpLoType axesTriangle<roots::WithFallbacks<roots::Triangular<Triangle>, Fallbacks...>>{
+    Triangle
+};
+
+/// \endcond
+
 /** \returns a root \f$ S \f$ of the covariance of \a input, \f$ S S^T = \Sigma \f$, where it gives one
- * (givesInputRoot): its \c root(), lower triangular, or a form's covarianceRoot(), in the triangle the form
- * states (rootTriangle)
+ * (givesInputRoot): its \c root(), or a form's covarianceRoot(), in the triangle the form states (rootTriangle)
  */
 template <typename Input>
     requires givesInputRoot<Input>
@@ -169,12 +220,12 @@ using CrossMatrixOf = MatrixOf<
     maxValueDimensionAtCompileTime<DifferenceSpace<InputSpace>>,
     maxValueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>>;
 
-/** Whether the square \a root is lower triangular with a positive diagonal, as a Cholesky factor
- * is, so that a solve with it is a triangular one.
+/** Whether the square \a root is triangular in \a Triangle with a positive diagonal, as a form's
+ * Triangular axes give it, so that a solve with it is a triangular one.
  */
-template <typename Derived>
+template <Eigen::UpLoType Triangle, typename Derived>
 [[nodiscard]] bool
-isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
+isInvertibleTriangular(Eigen::MatrixBase<Derived> const & root)
 {
     using Scalar = typename Derived::Scalar;
     for (Eigen::Index j = 0; j < root.cols(); ++j)
@@ -183,7 +234,10 @@ isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
         {
             return false;
         }
-        for (Eigen::Index i = 0; i < j; ++i)
+        // The other triangle: above the diagonal for a lower root, below it for an upper one.
+        Eigen::Index const begin = Triangle == Eigen::Lower ? 0 : j + 1;
+        Eigen::Index const end = Triangle == Eigen::Lower ? j : root.rows();
+        for (Eigen::Index i = begin; i < end; ++i)
         {
             if (root(i, j) != Scalar(0))
             {
@@ -197,7 +251,8 @@ isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
 /** \returns a solution \f$ X \f$ of \f$ S^T X = \Psi \f$ for the root \a root, \f$ S \f$, and
  * \a whitened, \f$ \Psi \f$, \f$ S^{-T} \Psi = P^{-1} \Sigma_{xy} \f$ where \f$ S \f$ is invertible, so
  * that \f$ X^T = \Psi^T S^{-1} \f$ is the Jacobian of the root form (decisions.md [linearization-forms]): by a
- * triangular solve when \f$ S \f$ is a Cholesky factor, and otherwise by a pivoted LDLT of
+ * triangular solve when \f$ S \f$ is triangular with a positive diagonal, as a form's own axes give it, in
+ * either triangle, and otherwise by a pivoted LDLT of
  * \f$ P = S S^T \f$ applied to \f$ \Sigma_{xy} = S \Psi \f$, which allocates nothing on a bounded size.
  * Where a semidefinite input's root has a zero column, whose row of \f$ \Psi \f$ is zero, the LDLT
  * drops the directions \f$ P \f$ does not span, and any solution serves: they differ only in
@@ -214,9 +269,13 @@ solveWithRoot(Eigen::MatrixBase<Root> const & root, Eigen::MatrixBase<Whitened> 
     // MSVC can't form an empty solve.
     if constexpr (Root::RowsAtCompileTime != 0)
     {
-        if (isInvertibleLowerTriangular(root))
+        if (isInvertibleTriangular<Eigen::Lower>(root))
         {
             solveInPlace(root.template triangularView<Eigen::Lower>().transpose(), result);
+        }
+        else if (isInvertibleTriangular<Eigen::Upper>(root))
+        {
+            solveInPlace(root.template triangularView<Eigen::Upper>().transpose(), result);
         }
         else
         {

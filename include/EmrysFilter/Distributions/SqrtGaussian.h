@@ -110,6 +110,10 @@ public:
     /// the triangle of covarianceRoot() and precisionRoot(), the stored root and its inverse
     static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
+    /// the axes a sigma-point method that names none spreads it by: the triangle of its roots, falling
+    /// back to the pivoted root (decisions.md [sigma-point-axes])
+    using Axes = roots::WithFallbacks<roots::Triangular<RootTriangle>, roots::Pivoted>;
+
     /** Constructs a SqrtGaussianParams in a default space, with a zero mean and root. */
     SqrtGaussianParams()
         : SqrtGaussianParams{Space_{}}

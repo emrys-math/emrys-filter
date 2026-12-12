@@ -98,6 +98,10 @@ public:
     /// the triangle of covarianceRoot() and precisionRoot(), \f$ R^{-1} \f$ and the stored root \f$ R \f$
     static constexpr Eigen::UpLoType RootTriangle = Eigen::Upper;
 
+    /// the axes a sigma-point method that names none spreads it by: the triangle of its roots, falling
+    /// back to the pivoted root (decisions.md [sigma-point-axes])
+    using Axes = roots::WithFallbacks<roots::Triangular<RootTriangle>, roots::Pivoted>;
+
     /** Constructs a SqrtInfoGaussianParams in a default space, with a zero reference and no
      * information.
      */

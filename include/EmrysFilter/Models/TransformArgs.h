@@ -597,6 +597,24 @@ struct TransformArgs
         }
         return count;
     }();
+
+    /** Argument position of the input a sigma-point method's axes spread: the one marked by withCross(), or the
+     * first uncertain one when none is.
+     */
+    static constexpr std::size_t spreadPosition = [] {
+        if (crossPosition < count)
+        {
+            return crossPosition;
+        }
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (uncertain[i])
+            {
+                return i;
+            }
+        }
+        return count;
+    }();
 };
 
 /** Tags a Transform whose output space is already sized, which does not call its function to size it. */
@@ -814,36 +832,53 @@ public:
 
     /** \returns a square root \f$ S \f$ of covarianceLower(), \f$ S S^T = \Sigma \f$, block by block
      * (decisions.md [sigma-point-axes]): the input marked by withCross(), or the first uncertain input when none is,
-     * by \a axes, and every other by roots::DefaultAxes. An input that holds a root of its own (a
-     * \c root() member, as the square-root forms' read blocks do, decisions.md [gaussian-forms]) gives
-     * it to its axes as a factor, so that every form spreads the same points; any other gives its
-     * covariance, of which the axes read the lower triangle alone.
+     * by \a axes, and every other by its own axes (InputAxes); \a axes internal::OwnAxes, a method's that names
+     * none, are the marked input's own too. An input that holds a root of its own (a \c root() member, as the
+     * blocks a form's step reads do, or a form's covarianceRoot(), decisions.md [gaussian-forms]) gives it to its
+     * axes as a factor, which its own axes take as it is; any other gives its covariance, of which the axes read
+     * the lower triangle alone.
      *
      * A transform returns no \c std::expected, so \a axes that can fail are refused.
      */
-    template <typename A = roots::DefaultAxes>
+    template <typename A = internal::OwnAxes>
     [[nodiscard]] InputMatrix
     root(A const & axes = {}) const
     {
         internal::refuseFailingAxes<A>();
         InputMatrix result = InputMatrix::Zero(m_inputDifferenceSize, m_inputDifferenceSize);
         forEachUncertain([&]<std::size_t I>(auto const & input) {
+            using Input = std::remove_cvref_t<decltype(input)>;
             Index const d = input.differenceDimension();
             auto const take = [&](auto const & entry) {
                 return internal::rootValue(internal::inputRoot(entry, input));
             };
-            constexpr bool spread =
-                ArgInfo::crossPosition < ArgInfo::count ? I == ArgInfo::crossPosition : ArgInfo::ordinal[I] == 0;
-            if constexpr (spread)
+            if constexpr (I == ArgInfo::spreadPosition && !internal::isOwnAxes<A>)
             {
                 result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) = take(axes);
             }
             else
             {
-                result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) = take(roots::DefaultAxes{});
+                result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) = take(internal::InputAxes<Input>{});
             }
         });
         return result;
+    }
+
+    /** \returns the axes the input that root() spreads by \a axes is spread from: \a axes, or, where they are
+     * internal::OwnAxes, that input's own (InputAxes).
+     */
+    template <typename A>
+    [[nodiscard]] static auto
+    spreadAxes(A const & axes)
+    {
+        if constexpr (internal::isOwnAxes<A>)
+        {
+            return internal::InputAxes<typename ArgTraits<ArgAt<ArgInfo::spreadPosition>>::Input>{};
+        }
+        else
+        {
+            return axes;
+        }
     }
 
     /** \returns the joint uncertain input \a x moved by the joint difference \a d: each input's

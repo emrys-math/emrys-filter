@@ -1,9 +1,9 @@
 // The square-root, information, and square-root information filters under the Iterated method of
 // Models/Transform.h, through the form steps of Models/FormSteps.h, over range and bearing on a
 // constant-velocity state: with Linearized they equal the Kalman filter (decisions.md [iterated-update]), with Cubature
-// they agree with one another and with the Kalman filter to the transform's dependence on its root
-// ([sigma-point-sets]), and an information form with no information has nothing to spread its points by. The same
-// comparisons on an attitude are in iterated_forms_attitude.cpp.
+// they equal the Kalman filter spread from each form's own axes ([sigma-point-sets], [sigma-point-axes]), and an
+// information form with no information has nothing to spread its points by. The same comparisons on an attitude are in
+// iterated_forms_attitude.cpp.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Models/Transform.h>
@@ -27,19 +27,19 @@ namespace methods = Emrys::methods;
 TEST(IteratedUpdate, TheFormsEqualTheKalmanFilter)
 {
     auto const method = methods::iterated(methods::linearized(), {.tolerance = 1e-10, .maxIterations = 20});
-    expectFormsEqualKalman(makeModel(), makeInitial(), [&](int k) {
-        return makeRangeBearing(rangeBearingAt(k), method);
+    expectFormsEqualKalman(makeModel(), makeInitial(), method, [](int k, auto const & by) {
+        return makeRangeBearing(rangeBearingAt(k), by);
     });
 }
 
 // The square-root, information, and square-root information filters under Iterated<Cubature>
-// equal the Kalman filter to rounding over several steps of range and bearing, as every form spreads
-// its points by the same default axes ([sigma-point-axes]).
+// equal the Kalman filter to rounding over several steps of range and bearing, spread from each form's own axes, the
+// lower root for the square-root form and the upper for the information forms ([sigma-point-axes]).
 TEST(IteratedPosteriorLinearization, TheFormsAgree)
 {
     auto const method = methods::iterated(methods::cubature(), {.tolerance = 1e-10, .maxIterations = 20});
-    expectFormsEqualKalman(makeModel(), makeInitial(), [&](int k) {
-        return makeRangeBearing(rangeBearingAt(k), method);
+    expectFormsEqualKalman(makeModel(), makeInitial(), method, [](int k, auto const & by) {
+        return makeRangeBearing(rangeBearingAt(k), by);
     });
 }
 

@@ -83,38 +83,52 @@ makeRangeBearingWithInputNoise(Eigen::Vector2d const & z, Method const & method)
 }
 
 // Runs the Kalman filter and the square-root, information, and square-root information filters
-// from initial under model over four steps, each updated by makeMeasurement(k), and checks that
-// the forms equal the Kalman filter in state and log-likelihood, to tolerance, and report the same iterations.
+// from initial under model over four steps, each updated by makeMeasurement(k, method), and checks that
+// the forms equal the Kalman filter in state and log-likelihood, to tolerance, and report the same iterations. The
+// information forms, which spread from the upper-triangular root, are compared with a Kalman filter whose method is
+// spread from their axes (spreadAsIn(), [sigma-point-axes]), and the square-root form with the one spread from its own,
+// the lower.
 void
-expectFormsEqualKalman(auto const & model, auto const & initial, auto const & makeMeasurement, double tolerance = 1e-9)
+expectFormsEqualKalman(
+    auto const & model,
+    auto const & initial,
+    auto const & method,
+    auto const & makeMeasurement,
+    double tolerance = 1e-9
+)
 {
+    auto const upperMethod = spreadAsIn<Emrys::InfoGaussianParams<State>>(method);
     auto kalman = Emrys::KalmanFilter{model, initial};
+    auto upperKalman = Emrys::KalmanFilter{model, initial};
     auto root = Emrys::SqrtKalmanFilter{model, Emrys::toSqrt(initial).value()};
     auto info = Emrys::InfoFilter{model, Emrys::toInfo(initial).value()};
     auto rootInfo = Emrys::SqrtInfoFilter{model, Emrys::toSqrtInfo(initial).value()};
     for (int k = 1; k <= 4; ++k)
     {
         kalman.propagate(timeStep);
+        upperKalman.propagate(timeStep);
         ASSERT_TRUE(root.propagate(timeStep));
         ASSERT_TRUE(info.propagate(timeStep));
         ASSERT_TRUE(rootInfo.propagate(timeStep));
-        auto const expected = kalman.update(makeMeasurement(k));
-        auto const fromRoot = root.update(makeMeasurement(k));
-        auto const fromInfo = info.update(makeMeasurement(k));
-        auto const fromRootInfo = rootInfo.update(makeMeasurement(k));
-        ASSERT_TRUE(expected && fromRoot && fromInfo && fromRootInfo);
-        for (auto const * branch :
-             {&fromRoot->branches.front(), &fromInfo->branches.front(), &fromRootInfo->branches.front()})
+        auto const expected = kalman.update(makeMeasurement(k, method));
+        auto const upperExpected = upperKalman.update(makeMeasurement(k, upperMethod));
+        auto const fromRoot = root.update(makeMeasurement(k, method));
+        auto const fromInfo = info.update(makeMeasurement(k, method));
+        auto const fromRootInfo = rootInfo.update(makeMeasurement(k, method));
+        ASSERT_TRUE(expected && upperExpected && fromRoot && fromInfo && fromRootInfo);
+        EXPECT_EQ(fromRoot->branches.front().iterations, expected->branches.front().iterations);
+        EXPECT_EQ(fromRoot->branches.front().converged, expected->branches.front().converged);
+        for (auto const * branch : {&fromInfo->branches.front(), &fromRootInfo->branches.front()})
         {
-            EXPECT_EQ(branch->iterations, expected->branches.front().iterations);
-            EXPECT_EQ(branch->converged, expected->branches.front().converged);
+            EXPECT_EQ(branch->iterations, upperExpected->branches.front().iterations);
+            EXPECT_EQ(branch->converged, upperExpected->branches.front().converged);
         }
         EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), tolerance);
-        EXPECT_NEAR(fromInfo->logLikelihood(), expected->logLikelihood(), tolerance);
-        EXPECT_NEAR(fromRootInfo->logLikelihood(), expected->logLikelihood(), tolerance);
+        EXPECT_NEAR(fromInfo->logLikelihood(), upperExpected->logLikelihood(), tolerance);
+        EXPECT_NEAR(fromRootInfo->logLikelihood(), upperExpected->logLikelihood(), tolerance);
         expectSameState(root.state(), kalman.state(), tolerance);
-        expectSameState(info.state(), kalman.state(), tolerance);
-        expectSameState(rootInfo.state(), kalman.state(), tolerance);
+        expectSameState(info.state(), upperKalman.state(), tolerance);
+        expectSameState(rootInfo.state(), upperKalman.state(), tolerance);
     }
 }
 

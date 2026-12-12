@@ -700,11 +700,11 @@ namespace methods
 /** \ingroup Transforms
  * A sigma-point rule spread by axes of its own (decisions.md [sigma-point-axes]): \a Rule's unit points and
  * weights, an UnscentedRule or a PointSet, carried into the input by the root \a A takes (Axes), in
- * place of the default, roots::cholesky(roots::pivoted()). The axes apply to the input marked by
- * withCross(), or to the first uncertain input when none is marked; the other inputs take the
- * default, and an input that holds a root of its own, as a square-root form's blocks do, gives it to
- * the axes as a factor. Wherever a rule is a method, a spread rule is: a measurement's method, a filter's
- * propagation method, and the method an Iterated relinearizes.
+ * place of the input's own, the axes its form states (roots::cholesky(roots::pivoted()) in the covariance
+ * and square-root forms). The axes apply to the input marked by withCross(), or to the first uncertain
+ * input when none is marked; the other inputs take their own, and an input that holds a root of its own,
+ * as a form's blocks do, gives it to the axes as a factor. Wherever a rule is a method, a spread rule is: a
+ * measurement's method, a filter's propagation method, and the method an Iterated relinearizes.
  *
  * A transform returns no \c std::expected, so axes that can fail are refused there at compile time,
  * with a message naming roots::pivoted() to append and roots::squareRoot() for a caller who wants the
@@ -795,8 +795,21 @@ ruleOf(Method const & method)
     }
 }
 
+/** The axes of a sigma-point method that names none: each input's own (decisions.md [sigma-point-axes]),
+ * the axes its form states, or roots::DefaultAxes for an input that states none. Not Axes itself: a
+ * transform takes each input's in its place (Transform::root()). Its axes never fail.
+ */
+struct OwnAxes
+{
+    static constexpr bool canFail = false;  ///< no input's own axes fail
+};
+
+/** Whether \a A is OwnAxes. */
+template <typename A>
+inline constexpr bool isOwnAxes = std::same_as<A, OwnAxes>;
+
 /** \returns the axes the sigma-point method \a method spreads by: its own if it has them, and
- * roots::DefaultAxes otherwise.
+ * OwnAxes, each input's, otherwise.
  */
 template <typename Method>
 [[nodiscard]] constexpr decltype(auto)
@@ -808,7 +821,7 @@ axesOf(Method const & method)
     }
     else
     {
-        return roots::DefaultAxes{};
+        return OwnAxes{};
     }
 }
 

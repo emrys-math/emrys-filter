@@ -372,8 +372,9 @@ foldIntoUd(
 
 /** \a state, a U-D form, conditioned in place on \a measurement, whose noise has one component, by the
  * measurement's own method (decisions.md [gaussian-forms]): a linear method is linearized at the mean, and a
- * sigma-point method spreads its points from a lower-triangular root of the blocks read, the triangularized rows of
- * the root \f$ U D^{1/2} \f$ (UdGaussianParams::covarianceRoot()), then foldIntoUd(). Given a linearizedAbout() \a
+ * sigma-point method spreads its points from the form's own axes at the blocks read, the upper-triangular root of
+ * their marginal from the rows of \f$ U D^{1/2} \f$ (UdGaussianParams::covarianceRoot()) there, or from the axes it
+ * names (decisions.md [sigma-point-axes]), then foldIntoUd(). Given a linearizedAbout() \a
  * reference, the measurement is linearized about it instead, in the mean's chart (linearizeMeasurementAbout(),
  * [linearization-reference]). A measurement that considers blocks is folded by the Joseph form with the whole
  * gain's rows there zeroed, and an Iterated method's iterates keep them at the prior (foldIntoUd(), RootIteration,
@@ -449,7 +450,12 @@ updateInPlace(
         auto const & reads = resolved.reads();
         Matrix const upper = *state.covarianceRoot();
         return withValue(
-            linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.mean(), upper), resolved),
+            linearizeMeasurementAtRoot<Scalar>(
+                space,
+                reads,
+                readRootOf<Eigen::Upper>(reads, state.mean(), upper),
+                resolved
+            ),
             [&](auto const & linearization) {
                 return foldIntoUd(state, linearization, accept, considered);
             }
@@ -496,8 +502,9 @@ propagateUd(
  * it [returned-jacobians], the noise as weightedColumnsOf() gives it. Any other Linearized step is differentiated
  * at the means, and its Jacobian's block at the state times \f$ U \f$, weighted by \f$ D \f$, is stacked with its
  * blocks at the other inputs times their covariances' columns and with the noise's. A sigma-point method
- * (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads its points from the lower-triangular root of the
- * covariance, UdGaussianParams::covarianceRoot() triangularized, and its weighted deviations are stacked with unit
+ * (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads its points from the form's own axes, the upper
+ * \f$ U D^{1/2} \f$ (UdGaussianParams::covarianceRoot()) as it is, or from the axes it names (decisions.md
+ * [sigma-point-axes]), and its weighted deviations are stacked with unit
  * weights beside the noise's columns, as the square-root form triangularizes them (\ref VanDerMerwe2001 "van der Merwe
  * and Wan (2001)"); a negative center weight, which only an Unscented with \f$ \alpha < 1 \f$ and a small \f$ \beta \f$
  * gives, has its term subtracted from the formed covariance, which is then factorized and may fail. Any other
@@ -613,11 +620,10 @@ propagateUdWithNoise(
                 }
                 else if constexpr (isSigmaPointMethod<Method>)
                 {
-                    using Input = RootInput<Space, Scalar>;
+                    using Input = RootInput<Space, Scalar, Eigen::Upper>;
                     using Problem =
                         Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
-                    auto const upper = state.covarianceRoot();
-                    auto const input = Input{space, state.mean(), lowerTriangularRoot(*upper)};
+                    auto const input = Input{space, state.mean(), *state.covarianceRoot()};
                     auto const problem = Problem{f, space, input, inputs...};
                     auto deviations = transformRoot(method, problem);
                     using Deviations = decltype(deviations);

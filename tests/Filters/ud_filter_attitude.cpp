@@ -27,17 +27,19 @@ namespace methods = Emrys::methods;
 
 // On a state with a unit quaternion the U-D filter equals the Kalman filter, whose update resets the covariance to
 // the tangent space at the moved mean [covariance-reset]: the U-D form carries U by the reset Jacobian and
-// factorizes it again with the weights of D. Under Linearized and under Unscented.
+// factorizes it again with the weights of D. Under Linearized and under Unscented, whose Kalman filter spreads from
+// the U-D form's upper axes [sigma-point-axes].
 TEST(UdFilter, ResetOnAnAttitude)
 {
     auto const run = [](auto const & method) {
-        auto kalman = KalmanFilter{makeAttitudeModel(), makeAttitudeInitial(), method};
+        auto const upper = spreadAsIn<Emrys::UdGaussianParams<Motion>>(method);
+        auto kalman = KalmanFilter{makeAttitudeModel(), makeAttitudeInitial(), upper};
         auto ud = UdKalmanFilter{makeAttitudeModel(), toUd(makeAttitudeInitial()).value(), method};
         for (int k = 1; k <= 4; ++k)
         {
             kalman.propagate(1.0);
             ASSERT_TRUE(ud.propagate(1.0));
-            auto const expected = kalman.update(makeDirection(k, method));
+            auto const expected = kalman.update(makeDirection(k, upper));
             auto const actual = ud.update(makeDirection(k, method));
             ASSERT_TRUE(expected && actual);
             EXPECT_NEAR(actual->logLikelihood(), expected->logLikelihood(), 1e-9);
@@ -55,13 +57,14 @@ TEST(UdFilter, ResetOnAnAttitude)
 // step is differentiated and its Jacobian's block at the state multiplies U; and with an uncertain rate the
 // Jacobian's block at the rate multiplies the columns of the rate's covariance, stacked beside the state's. Each
 // equals the Kalman filter's propagation of the same model and input, over four steps of large turns with a
-// direction update after each, and so does an Unscented propagation with the uncertain rate.
+// direction update after each, and so does an Unscented propagation with the uncertain rate, spread in the Kalman
+// filter from the U-D form's upper axes at the state and from the rate's own lower axes [sigma-point-axes].
 TEST(UdFilter, PropagatesByAReturnedJacobianADifferentiatedStepAndAnUncertainInput)
 {
     using Rate = Eigen::Vector3d;
     Eigen::Matrix3d const rateCov{{4e-3, 1e-3, 0.0}, {1e-3, 3e-3, -5e-4}, {0.0, -5e-4, 2e-3}};
     auto const run = [&](auto const & model, auto const & method, bool uncertain) {
-        auto kalman = KalmanFilter{model, makeGyroInitial(), method};
+        auto kalman = KalmanFilter{model, makeGyroInitial(), spreadAsIn<Emrys::UdGaussianParams<GyroState>>(method)};
         auto ud = UdKalmanFilter{model, toUd(makeGyroInitial()).value(), method};
         for (int k = 1; k <= 4; ++k)
         {

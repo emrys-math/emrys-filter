@@ -1,7 +1,8 @@
 // The square-root filters (decisions.md [filters-and-recursions], [gaussian-forms]): SqrtKalmanFilter
 // and SqrtInfoFilter deduce their types and run the Kalman recursion's steps on their forms; on an affine model and on
 // a range-bearing measurement they equal KalmanFilter under Linearized, Unscented, and the sigma-point sets
-// (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state, log-likelihood, and NIS; on a
+// (Cubature, SphericalSimplex, GaussHermite), spread from each form's axes ([sigma-point-axes]), with a fixed-step
+// model too, in state, log-likelihood, and NIS; on a
 // measurement far more precise than the prior they stay positive definite where the covariance
 // form's posterior variance is exactly zero; the square-root Kalman filter equals KalmanFilter on a
 // measurement with more outputs than the state has differences, with correlated noise and with a
@@ -196,47 +197,50 @@ TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnAnAffineModel)
 }
 
 // Alternating a fix with a range-bearing measurement, whose innovation has a periodic bearing,
-// the three form filters and the Kalman filter agree to rounding under each method: every form
-// spreads its sigma points from the Cholesky factor of the same covariance, the default axes
-// ([sigma-point-axes]), which the covariance form factorizes and the others triangularize from the
-// factor they hold. The spherical simplex, whose result turns with the root more than the symmetric
-// sets' do, shows it most.
+// each form filter agrees to rounding under each method with the Kalman filter spread from the form's own axes
+// ([sigma-point-axes]): the square-root filter with the Kalman filter itself, both spreading from the Cholesky factor,
+// which the covariance form factorizes and the square-root form holds; and the two information filters with the
+// Kalman filter spread from the upper-triangular root, R^-1, which they hold. The spherical simplex, whose result turns
+// with the root more than the symmetric sets' do, shows it most.
 TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnRangeBearing)
 {
     double const kalmanTolerance = 1e-9;
+    auto const upper = spreadAsIn<SqrtInfoGaussianParams<State>>(TypeParam{});
     auto kalman = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
+    auto upperKalman = KalmanFilter{makeModel(), makeInitial(), upper};
     auto root = SqrtKalmanFilter{makeModel(), toSqrt(makeInitial()).value(), TypeParam{}};
     auto rootInfo = SqrtInfoFilter{makeModel(), toSqrtInfo(makeInitial()).value(), TypeParam{}};
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 6; ++k)
     {
         kalman.propagate(timeStep);
+        upperKalman.propagate(timeStep);
         ASSERT_TRUE(root.propagate(timeStep));
         ASSERT_TRUE(rootInfo.propagate(timeStep));
         ASSERT_TRUE(info.propagate(timeStep));
         if (k % 2 == 0)
         {
             auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
+            auto const upperExpected = upperKalman.update(makeRangeBearing(rangeBearingAt(k), upper));
             auto const fromRoot = root.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
             auto const fromRootInfo = rootInfo.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
             auto const fromInfo = info.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
-            ASSERT_TRUE(expected && fromRoot && fromRootInfo && fromInfo);
+            ASSERT_TRUE(expected && upperExpected && fromRoot && fromRootInfo && fromInfo);
             EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), kalmanTolerance);
-            EXPECT_NEAR(fromRootInfo->logLikelihood(), fromRoot->logLikelihood(), 1e-9);
-            EXPECT_NEAR(fromInfo->logLikelihood(), fromRoot->logLikelihood(), 1e-9);
+            EXPECT_NEAR(fromRootInfo->logLikelihood(), upperExpected->logLikelihood(), kalmanTolerance);
+            EXPECT_NEAR(fromInfo->logLikelihood(), upperExpected->logLikelihood(), kalmanTolerance);
         }
         else
         {
             ASSERT_TRUE(kalman.update(makeFix(fixAt(k), TypeParam{})));
+            ASSERT_TRUE(upperKalman.update(makeFix(fixAt(k), upper)));
             ASSERT_TRUE(root.update(makeFix(fixAt(k), TypeParam{})));
             ASSERT_TRUE(rootInfo.update(makeFix(fixAt(k), TypeParam{})));
             ASSERT_TRUE(info.update(makeFix(fixAt(k), TypeParam{})));
         }
         expectSameState(root.state(), kalman.state(), kalmanTolerance);
-        auto const reference = toGaussian(root.state());
-        ASSERT_TRUE(reference);
-        expectSameState(rootInfo.state(), *reference, 1e-9);
-        expectSameState(info.state(), *reference, 1e-9);
+        expectSameState(rootInfo.state(), upperKalman.state(), kalmanTolerance);
+        expectSameState(info.state(), upperKalman.state(), kalmanTolerance);
     }
 }
 

@@ -148,6 +148,30 @@ rangeBearingAt(int k)
     return Eigen::Vector2d{p.norm(), std::atan2(p(1), p(0))};
 }
 
+// The method a KalmanFilter steps by to spread its points as a filter over Form does by method ([sigma-point-axes]): a
+// sigma-point rule that names no axes spread from Form's own, the Triangular axes of its RootTriangle falling back to
+// the pivoted root, inside an Iterated too, and any other method as it is.
+template <typename Form, typename Method>
+[[nodiscard]] auto
+spreadAsIn(Method const & method)
+{
+    if constexpr (Emrys::UnscentedRule<Method> || Emrys::PointSet<Method>)
+    {
+        return methods::spread(method, Emrys::roots::triangular<Form::RootTriangle>(Emrys::roots::pivoted()));
+    }
+    else if constexpr (Emrys::internal::isIterated<Method>)
+    {
+        return methods::iterated(
+            spreadAsIn<Form>(method.method),
+            Emrys::IteratedOptions<decltype(method.tolerance)>{method.tolerance, method.maxIterations}
+        );
+    }
+    else
+    {
+        return method;
+    }
+}
+
 // The state of a filter over a form, as a Gaussian, must equal expected to tolerance.
 template <typename Form, typename Space>
 void

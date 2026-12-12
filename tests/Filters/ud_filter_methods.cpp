@@ -2,7 +2,9 @@
 // model and on a range-bearing measurement UdKalmanFilter equals KalmanFilter under Linearized, Unscented, and the
 // sigma-point sets (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state,
 // log-likelihood, NIS, and innovation covariance, under an Unscented with a negative center weight, about a
-// linearizedAbout() reference, and under an Iterated method. The other cases are in ud_filter.cpp and
+// linearizedAbout() reference, and under an Iterated method, the Kalman filter spreading its points from the U-D
+// form's axes where the model is not affine ([sigma-point-axes]); and with the lower axes named it spreads the Kalman
+// filter's own points. The other cases are in ud_filter.cpp and
 // ud_filter_attitude.cpp, apart because the memory a test file takes to compile follows the filters it instantiates.
 // Headers under test: Filters/UdKalmanFilter.h and Models/UdSteps.h.
 
@@ -25,7 +27,9 @@ using EmrysTest::UdFilters::expectFactors;
 using Emrys::FixedStepModel;
 using Emrys::KalmanFilter;
 using Emrys::linearizedAbout;
+using Emrys::toGaussian;
 using Emrys::toUd;
+using Emrys::UdGaussianParams;
 using Emrys::UdKalmanFilter;
 
 namespace methods = Emrys::methods;
@@ -113,12 +117,13 @@ TYPED_TEST(UdFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
 }
 
 // Alternating a fix with a range-bearing measurement, whose innovation has a periodic bearing, the U-D filter and
-// the Kalman filter agree to rounding under each method: the U-D form spreads its sigma points from the
-// lower-triangular root of the covariance, its root U D^{1/2} triangularized, which is the Cholesky factor the
-// covariance form spreads by, the default axes ([sigma-point-axes]).
+// the Kalman filter spread from the U-D form's axes agree to rounding under each method: the U-D form spreads its
+// sigma points from its own axes, its root U D^{1/2} as it is, the upper-triangular root of the covariance that the
+// Kalman filter takes when it names them ([sigma-point-axes]).
 TYPED_TEST(UdFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
 {
-    auto kalman = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
+    auto const spread = spreadAsIn<UdGaussianParams<State>>(TypeParam{});
+    auto kalman = KalmanFilter{makeModel(), makeInitial(), spread};
     auto ud = UdKalmanFilter{makeModel(), toUd(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 6; ++k)
     {
@@ -126,7 +131,7 @@ TYPED_TEST(UdFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
         ASSERT_TRUE(ud.propagate(timeStep));
         if (k % 2 == 0)
         {
-            auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
+            auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), spread));
             auto const actual = ud.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
             ASSERT_TRUE(expected && actual);
             EXPECT_NEAR(actual->logLikelihood(), expected->logLikelihood(), 1e-9);
@@ -134,12 +139,38 @@ TYPED_TEST(UdFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
         }
         else
         {
-            ASSERT_TRUE(kalman.update(makeFix(fixAt(k), TypeParam{})));
+            ASSERT_TRUE(kalman.update(makeFix(fixAt(k), spread)));
             ASSERT_TRUE(ud.update(makeFix(fixAt(k), TypeParam{})));
         }
         expectSameState(ud.state(), kalman.state(), 1e-9);
         expectFactors(ud);
     }
+}
+
+// Named in spread(), the lower axes, cholesky(pivoted()), spread the U-D filter's points as the Kalman filter spreads
+// its own, from the Cholesky factor, its root triangularized: alternating a fix with a range-bearing measurement under
+// Unscented, the two agree to rounding, and the U-D filter's own axes give another posterior, since the rule does not
+// integrate the range and bearing exactly ([sigma-point-axes]).
+TEST(UdFilter, TheLowerAxesNamedSpreadTheKalmanFiltersPoints)
+{
+    auto const lower = methods::spread(methods::unscented(), Emrys::roots::cholesky(Emrys::roots::pivoted()));
+    auto kalman = KalmanFilter{makeModel(), makeInitial(), methods::unscented()};
+    auto ud = UdKalmanFilter{makeModel(), toUd(makeInitial()).value(), lower};
+    auto own = UdKalmanFilter{makeModel(), toUd(makeInitial()).value(), methods::unscented()};
+    for (int k = 1; k <= 4; ++k)
+    {
+        kalman.propagate(timeStep);
+        ASSERT_TRUE(ud.propagate(timeStep));
+        ASSERT_TRUE(own.propagate(timeStep));
+        auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), methods::unscented()));
+        auto const actual = ud.update(makeRangeBearing(rangeBearingAt(k), lower));
+        ASSERT_TRUE(own.update(makeRangeBearing(rangeBearingAt(k), methods::unscented())));
+        ASSERT_TRUE(expected && actual);
+        EXPECT_NEAR(actual->logLikelihood(), expected->logLikelihood(), 1e-9);
+        expectSameState(ud.state(), kalman.state(), 1e-9);
+    }
+    auto const ownGaussian = toGaussian(own.state()).value();
+    EXPECT_GT((ownGaussian.covarianceLower() - kalman.state().covarianceLower()).norm(), 1e-6);
 }
 
 // With a FixedStepModel the filter takes the model's method and propagates over its step, matching the Kalman
@@ -179,7 +210,8 @@ TEST(UdFilter, ANegativeCenterWeightPropagatesThroughTheFactorizedCovariance)
 // The update about a linearizedAbout() reference and the propagation about one equal the Kalman filter's about
 // the same reference [linearization-reference], on a range-bearing measurement about a point away from the mean
 // and on a step about the prior; and an Iterated update, under Linearized and under Cubature, equals the Kalman
-// filter's, the iterates placed by the root U D^{1/2} and the last linearization folded into the factors.
+// filter's spread from the U-D form's axes, the iterates placed by the root U D^{1/2}, the points at each spread from
+// the upper-triangular root of its posterior, and the last linearization folded into the factors.
 TEST(UdFilter, AReferenceAndAnIteratedMethodMatchTheKalmanFilter)
 {
     auto kalman = KalmanFilter{makeModel(), makeInitial()};
@@ -211,7 +243,8 @@ TEST(UdFilter, AReferenceAndAnIteratedMethodMatchTheKalmanFilter)
         {
             iteratedKalman.propagate(timeStep);
             ASSERT_TRUE(iteratedUd.propagate(timeStep));
-            auto const expected = iteratedKalman.update(makeRangeBearing(rangeBearingAt(k), method));
+            auto const expected =
+                iteratedKalman.update(makeRangeBearing(rangeBearingAt(k), spreadAsIn<UdGaussianParams<State>>(method)));
             auto const actual = iteratedUd.update(makeRangeBearing(rangeBearingAt(k), method));
             ASSERT_TRUE(expected && actual);
             EXPECT_EQ(actual->branches[0].iterations, expected->branches[0].iterations);

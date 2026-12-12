@@ -12,8 +12,8 @@
 // Rao-Blackwellized filter's, is the update given the tagged block ([placed-selected-values]). The
 // square-root form (Models/FormSteps.h), by the Joseph form's root, and the U-D form (Models/UdSteps.h), by
 // the Joseph form's factors, give the covariance form's consider update to rounding under the same methods,
-// for a block they don't read, for a measurement of two correlated readings, in a mixture, and, the
-// square-root form, on a unit quaternion.
+// spread from the U-D form's upper axes where it is the U-D form [sigma-point-axes], for a block they don't read, for a
+// measurement of two correlated readings, in a mixture, and, the square-root form, on a unit quaternion.
 
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Filters/form_filters.h"
 #include "unequal_dimensions.h"
 
 #include <array>
@@ -48,6 +49,8 @@ using Emrys::observe;
 using Emrys::path;
 using Emrys::reads;
 using Emrys::ScalarOf;
+
+using EmrysTest::FormFilters::spreadAsIn;
 
 namespace methods = Emrys::methods;
 namespace updates = Emrys::updates;
@@ -731,7 +734,8 @@ TEST(Consider, TheUdFormGivesTheCovarianceFormsUpdate)
         Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::RandomWalk<Bias>{0.1}, Emrys::RandomWalk<Drift>{0.1});
     auto const z = Vector1{5.6};
     auto const check = [&](auto const & method, auto const & model, double tolerance) {
-        auto const reference = Emrys::update(prior, observe(method, model, z, consider(path<Bias>)));
+        auto const upper = spreadAsIn<Emrys::UdGaussianParams<State>>(method);
+        auto const reference = Emrys::update(prior, observe(upper, model, z, consider(path<Bias>)));
         auto filter = Emrys::UdKalmanFilter{process, Emrys::toUd(prior).value()};
         auto const updated = filter.update(observe(method, model, z, consider(path<Bias>)));
         ASSERT_TRUE(reference && updated);
@@ -823,10 +827,11 @@ TEST(Consider, AMixtureOfUdComponentsKeepsTheConsideredBlock)
         Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::RandomWalk<Bias>{0.1}, Emrys::RandomWalk<Drift>{0.1});
     auto expected = Emrys::MixtureFilter{process, covariance};
     auto filter = Emrys::MixtureFilter{process, factored};
-    auto const measurement =
-        observe(methods::unscented(), makeRangeModel(rangeNoise), Vector1{5.6}, consider(path<Bias>));
-    auto const reference = expected.update(measurement);
-    auto const updated = filter.update(measurement);
+    auto const upper = spreadAsIn<Emrys::UdGaussianParams<State>>(methods::unscented());
+    auto const reference =
+        expected.update(observe(upper, makeRangeModel(rangeNoise), Vector1{5.6}, consider(path<Bias>)));
+    auto const updated =
+        filter.update(observe(methods::unscented(), makeRangeModel(rangeNoise), Vector1{5.6}, consider(path<Bias>)));
     ASSERT_TRUE(reference && updated);
     EXPECT_NEAR(updated->logLikelihood(), reference->logLikelihood(), 1e-13);
     ASSERT_EQ(filter.state().size(), 2);
