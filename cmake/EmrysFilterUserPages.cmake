@@ -10,13 +10,23 @@ set(EMRYS_FILTER_USER_PAGES
   choosing.md
   patterns.md
   spaces.md
+  space-sizes.md
+  discrete-spaces.md
+  distributions.md
+  divergences.md
   process-models.md
   measurement-models.md
+  transforms.md
+  batched-functions.md
   filters.md
-  checking.md
-  trust.md
+  filter-structure.md
+  upkeep.md
   linearizing-about.md
   considering.md
+  checking.md
+  trust.md
+  execution.md
+  allocation.md
   recursions.md
   sigma-points.md
 )

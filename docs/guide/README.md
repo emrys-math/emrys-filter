@@ -31,7 +31,7 @@ Follow these rules:
 
 ## Scope of each document
 
-Headers are in `include/EmrysFilter/`, in the layer directories of [layered-headers], and tests in `tests/`, mirrored. The generated reference (`cmake --build build/docs --target docs`, then `build/docs/docs/html/index.html`) has a module page per layer, with the subgroups Allocation and Resamplers under Core, Discrete under Spaces, Upkeep and Divergences under Distributions, and Transforms under Models; a review starts from the module page and reads the headers in the order their `\file` comments give. Every test file opens with a scope comment and every test with a comment saying what it verifies, so the tests are a map of the evidence. The decisions are in [../design/decisions.md](../design/decisions.md).
+Headers are in `include/EmrysFilter/`, in the layer directories of [layered-headers], and tests in `tests/`, mirrored. The generated reference (`cmake --build build/docs --target docs`, then `build/docs/docs/html/index.html`) has a module page per layer, with the subgroups Allocation and Resamplers under Core, Discrete under Spaces, Upkeep and Divergences under Distributions, and Transforms under Models; a review starts from the module page, which names the user's pages of its area, and reads the headers in the order their `\file` comments give. Every test file opens with a scope comment and every test with a comment saying what it verifies, so the tests are a map of the evidence. The decisions are in [../design/decisions.md](../design/decisions.md).
 
 ### 1. Hidden Markov filter
 

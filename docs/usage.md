@@ -4,7 +4,7 @@ EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalma
 
 ## The pages
 
-Read the first chapter in order the first time; after that, each page stands alone. A chapter that follows a layer of the headers names that layer's module in the reference, which lists every type and function of the layer. Distributions and smoothers have no page yet: read the [Distributions](https://emrys-math.github.io/emrys-filter/group___distributions.html) and [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) modules.
+Read the first chapter in order the first time; after that, each page stands alone. A chapter that follows a layer of the headers names that layer's module in the reference, which lists every type and function of the layer. Smoothers have no page yet: read the [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) module.
 
 ### Getting started
 
@@ -24,6 +24,17 @@ A space names the parts of a state or a measurement and says how two of its valu
 | Task | Page |
 |---|---|
 | Declare a state space, and compute on its values and differences | [spaces.md](spaces.md) |
+| Size a space at run time, bound its storage, and read a block of a vector or matrix by path | [space-sizes.md](space-sizes.md) |
+| Declare a discrete space, of modes or of the values of a hidden Markov model | [discrete-spaces.md](discrete-spaces.md) |
+
+### Distributions
+
+A distribution is declared over a space, stored as its parameters, and evaluated through its density. The module is [Distributions](https://emrys-math.github.io/emrys-filter/group___distributions.html).
+
+| Task | Page |
+|---|---|
+| Hold, evaluate, share between threads, marginalize, condition, and draw from a distribution | [distributions.md](distributions.md) |
+| Measure how far apart two distributions are | [divergences.md](divergences.md) |
 
 ### Models
 
@@ -33,6 +44,8 @@ A process model says how the state moves over a time step, and a measurement mod
 |---|---|
 | Use, write, and compose process models, and give a propagation its inputs | [process-models.md](process-models.md) |
 | Write measurement models and make measurements | [measurement-models.md](measurement-models.md) |
+| Push a distribution through a function of your own, by a method you choose | [transforms.md](transforms.md) |
+| Write a model function that takes every sigma point or particle in one call | [batched-functions.md](batched-functions.md) |
 
 ### Filters
 
@@ -40,7 +53,9 @@ A filter owns a process model and a state, propagates the state through time, an
 
 | Task | Page |
 |---|---|
-| Run a filter: its state, its results, its failures, and its upkeep | [filters.md](filters.md) |
+| Run a filter: its state, its measurements, its results, and its failures | [filters.md](filters.md) |
+| See what the filters share, and what each does with a part of its state that a measurement rules out | [filter-structure.md](filter-structure.md) |
+| Resample, roughen, prune, or repair a filter's state between steps | [upkeep.md](upkeep.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
 | Update without estimating a block, the Schmidt-Kalman update | [considering.md](considering.md) |
 
@@ -50,8 +65,17 @@ Whether a filter's covariance describes its errors is a property of the filter t
 
 | Task | Page |
 |---|---|
-| Check an estimator in simulation | [checking.md](checking.md) |
+| Check an estimator in simulation, and bound the error any filter could reach | [checking.md](checking.md) |
 | Decide whether an estimate describes a posterior that may be far from one Gaussian | [trust.md](trust.md) |
+
+### Threads and memory
+
+Every loop over a run-time count of elements takes an execution policy, and every type with such a count takes an allocator. The modules are [Execution policies](https://emrys-math.github.io/emrys-filter/group___execution.html) and [Allocation](https://emrys-math.github.io/emrys-filter/group___allocation.html).
+
+| Task | Page |
+|---|---|
+| Run a filter's loops on threads, by a standard execution policy or one of your own | [execution.md](execution.md) |
+| Give a filter its memory, and keep its steps from allocating | [allocation.md](allocation.md) |
 
 ### Extending the library
 

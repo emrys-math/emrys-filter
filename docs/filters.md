@@ -1,14 +1,44 @@
 # Running a filter
 
-This page says what a filter holds, how its steps are called and what they return, how a failure is reported, and what the caller does to the state between steps.
+This page says what a filter holds, how its steps are called with measurements of any kind and what they return, how a failure is reported, and what the caller does to the state between steps.
 
 ## A filter and its state
 
 A filter owns its process model and its state, and has two operations: `propagate(dt, inputs...)` and `update(measurement)`. A filter is named by the distribution of its state (`KalmanFilter<Gaussian<State>, Model>`), and its constructor deduces it from a model and a prior. `state()` returns the state's parameters, such as a `GaussianParams` with `mean()` and `covariance()`, a mixture, a hybrid, or a particle set. A particle set's estimate is its `moments()`, a `std::expected` that fails only on invalid weights, holding `mean()` and `covarianceLower()`, of which only the lower triangle is read: take the whole matrix with `covarianceLower().selfadjointView<Eigen::Lower>()`. A mixture has two estimates: the `moments()` of its density, `state().toDensity()`, which can sit between its modes, and its most probable component, `state()[state().mostProbable()].component`.
 
+## Measurements and reduction policies
+
+`update()` takes any measurement (`MeasurementModel`): each measurement carries its own model, noise, and transform method, so one filter can take a position fix by an affine update and a range-bearing measurement by an unscented one. Different sensors are different measurement types; a stream that mixes them dispatches with `std::visit` over the user's own variant.
+
+```cpp
+auto filter = Emrys::KalmanFilter{
+    Emrys::ConstantVelocity<Position, Velocity>{0.1}, initial};
+filter.propagate(dt);
+// Gaussian noise: one branch.
+auto const updated = filter.update(fix);
+// Mixture noise, collapsed.
+auto const robust = filter.update(robustFix);
+// Mixture noise, the most probable branch kept.
+auto const selected =
+    filter.update(robustFix, Emrys::reductions::select());
+// Rejected when its NIS is improbable.
+auto const gated = filter.update(fix, Emrys::reductions::gate(0.997));
+if (!gated) {
+  // The innovation covariance was not positive definite.
+  return;
+}
+if (!gated->accepted) {
+  // The gate rejected the measurement, and the state is the prior.
+}
+```
+
+An update gives one branch per measurement-noise component (see `MeasurementUpdate`). A filter whose state is poorer than that reduces them with a policy: `Collapse` moment-matches, `Select` keeps the most probable, and `Gate` drops branches that fail a chi-squared test before passing the rest to another policy. A policy returns the new state, or adds what it keeps to the filter's output; keeping nothing rejects the measurement and keeps the prior (see `ReductionPolicy`). [filter-structure.md](filter-structure.md) says what each filter does with a part of its state whose branches are all rejected.
+
+Inside, a filter is a state and a recursion: a process model and a propagation method, with any scratch the steps need, acting on a state passed in. [recursions.md](recursions.md) says how one of your own runs inside a filter. Features that only watch the filter stay outside it: a `NisMonitor` is fed the result of each update, so a filter without one pays nothing ([checking.md](checking.md)).
+
 ## Parameters and densities
 
-A distribution that can be invalid, such as a Gaussian whose covariance is not positive definite, has two types: its parameters (`GaussianParams`), which hold the values and change step by step, and its density (`Gaussian`), which `toDensity()` returns after factorizing once. Densities evaluate with `logDensity(x)` and `density(x)`, discrete ones with `probability()` and `logProbability()`. A density borrows from its parameters and must not outlive them or be read after they change. Hold one by value, `auto const d = g.toDensity().value();`: `auto const & d = ...` binds into the temporary `std::expected` and dangles at the semicolon. A density of a mixture's or hybrid's component is not to be read after the container grows, which may move the component.
+A distribution that can be invalid, such as a Gaussian whose covariance is not positive definite, has two types: its parameters (`GaussianParams`), which hold the values and change step by step, and its density (`Gaussian`), which `toDensity()` returns after factorizing once. Densities evaluate with `logDensity(x)` and `density(x)`, discrete ones with `probability()` and `logProbability()`. A density borrows from its parameters: hold it by value, and do not read it after the parameters change. [distributions.md](distributions.md) gives the reasons, the two cases no check catches, and what threads may share.
 
 ## Failure is a value
 
@@ -16,4 +46,8 @@ Operations that can fail on valid input return `std::expected`: a Gaussian filte
 
 ## Upkeep
 
-A particle filter never resamples by itself: after each step's updates, apply upkeep such as `Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))` to `filter.state()`. Upkeep is called with the state alone; `resample(rng)` and `roughen(rng)` hold a reference to the generator, which must outlive them, and an execution policy, when wanted, goes to the factory first, as in `resample(std::execution::par, rng)`. A Gaussian mixture is pruned and merged the same way. A mixture filter started from a grid of components soon holds many whose weight the measurements have driven to nearly zero, and each one still costs an update. `Emrys::upkeep::pruneBelow(1e-6)` applied to `filter.state()` removes every component whose normalized weight is below 1e-6 and renormalizes the rest, always keeping the most probable; `upkeep::pruneTail(1e-3)` removes the lightest components while their total weight stays below 1e-3, and `upkeep::pruneToSize(32)` the lightest until 32 remain. Each returns whether it removed any, as a `std::expected` that fails as the mixture's weights do. The merge is yours to write: the library gives the merge of two components (`merged()`, `merge()`) and the divergences to cost it by, and [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) is one to start from. Resampling copies the particles that explain the measurements and drops the rest, and process noise then spreads the copies apart again. A state with little or no process noise, such as a stationary emitter or a calibration parameter under `Constant`, gets no such spread, and its cloud collapses onto a few points. Follow the resample with a `Roughen`, which moves each particle by a draw from a kernel fit to the cloud (the regularized particle filter): `Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng), Emrys::upkeep::roughen(rng))`. Each roughening widens the cloud a little, so its covariance runs slightly large. The trigger holds a reference to the generator, so a class that holds both its generator and the trigger must not be copied or moved with the default members: build the trigger where it is applied, as `benchmarks/particles/emrys_particles.h` does, since it costs nothing to make. A Kalman filter takes upkeep too: when rounding leaves its covariance not positive definite, as the default update can after a measurement far more precise than the prior, `Emrys::upkeep::repairCovariance()(filter.state())` adds a ridge to its diagonal, and returns whether it had to. Observing such a measurement with `Emrys::updates::joseph()` avoids it in the update, at more cost per update. A filter can also hold its upkeep, given last to its constructor, and run it when you call `maintain()`: `auto filter = Emrys::ParticleFilter{model, particles, Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))};` and then `filter.maintain()` after each step's updates. `Emrys::upkeep::sequence(...)` makes several actions one value, run in order.
+No filter resamples, prunes, or repairs its state by itself. After each step's updates the caller applies upkeep to `filter.state()`, such as `Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))` for a particle filter, or gives the upkeep last to the filter's constructor and calls `filter.maintain()`. [upkeep.md](upkeep.md) says what to apply to a particle filter, a mixture filter, and a Kalman filter, which state takes which action, and what each returns.
+
+## Sources
+
+Every filter is an implementation of one published in the literature, cited in its own documentation; [Särkkä (2013)](reference/bibliography.md#Sarkka2013) covers the Kalman family and the particle filter in one notation, and [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001) the tracking practice around them.

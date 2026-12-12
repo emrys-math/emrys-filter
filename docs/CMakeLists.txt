@@ -85,20 +85,26 @@ set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpa
 # written in the Markdown GitHub renders (docs/design/style.md, Documentation), and
 # tools/doxygen_markdown_filter.py turns what Doxygen would read otherwise into what it reads:
 # GitHub's math, the ids of pages and headings, the links that leave the reference, and the map's
-# chapters, which become pages with the pages they list under them.
+# chapters, which become pages with the pages they list under them. A header names a page by its
+# path, which tools/doxygen_header_filter.py turns into a reference to the page.
 include("${PROJECT_SOURCE_DIR}/cmake/EmrysFilterUserPages.cmake")
 list(TRANSFORM EMRYS_FILTER_USER_PAGES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE EMRYS_FILTER_USER_PAGE_FILES)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-# Doxygen runs the filter through the shell, with the file's name after it. On Windows the shell is
-# cmd, which takes the first and last quotation marks off a command that begins with one, so there
-# the command begins with `call`.
-set(markdownFilter
-  "\\\"${Python3_EXECUTABLE}\\\" \\\"${PROJECT_SOURCE_DIR}/tools/doxygen_markdown_filter.py\\\"")
-if(CMAKE_HOST_WIN32)
-  string(PREPEND markdownFilter "call ")
-endif()
-set(DOXYGEN_FILTER_PATTERNS "*.md=${markdownFilter}")
+# Doxygen runs the filter through the shell, with the file's name after it, once or more for every
+# file, so Python starts without its site packages, which the filters don't import. On Windows the
+# shell is cmd, which takes the first and last quotation marks off a command that begins with one,
+# so there the command begins with `call`.
+set(DOXYGEN_FILTER_PATTERNS)
+foreach(filter IN ITEMS md=doxygen_markdown_filter h=doxygen_header_filter)
+  string(REGEX MATCH "^[^=]+" extension "${filter}")
+  string(REGEX REPLACE "^[^=]+=" "" script "${filter}")
+  set(command "\\\"${Python3_EXECUTABLE}\\\" -S -E \\\"${PROJECT_SOURCE_DIR}/tools/${script}.py\\\"")
+  if(CMAKE_HOST_WIN32)
+    string(PREPEND command "call ")
+  endif()
+  list(APPEND DOXYGEN_FILTER_PATTERNS "*.${extension}=${command}")
+endforeach()
 
 doxygen_add_docs(docs
   "${PROJECT_SOURCE_DIR}/include/EmrysFilter"

@@ -4,9 +4,10 @@ A Kalman filter on a plain vector needs no names: a model given without `reads()
 
 ```cpp
 using State = Emrys::Linear<4>;  // x, y, and their rates
-auto const motion =
-    Emrys::fixedStep(Emrys::processModel(Emrys::affine(F), Emrys::additiveNoise(Q)), dt);
-auto const fix = Emrys::measurementModel(Emrys::affine(H), Emrys::additiveNoise(R));
+auto const motion = Emrys::fixedStep(
+    Emrys::processModel(Emrys::affine(F), Emrys::additiveNoise(Q)), dt);
+auto const fix =
+    Emrys::measurementModel(Emrys::affine(H), Emrys::additiveNoise(R));
 auto const prior = Emrys::GaussianParams<State>{mean, cov};
 auto filter = Emrys::KalmanFilter{motion, prior};
 filter.propagate();

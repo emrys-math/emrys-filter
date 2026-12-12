@@ -322,7 +322,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A `toDensity()` on a type that is its own parameters: generic code would still branch on what it returns. An owning copy that evaluates: it copies every factorization. `Gaussian` for the parameters: the most common name could not evaluate. All-capital acronyms: a lowercase-first name can't follow the rule, and adjacent acronyms lose their boundary. A `covariance()` returning a reference in some forms: generic code needs one return type. `kernelDensity()` for `ParticleSet`'s `toDensity()`, which builds a `KernelDensity`: one state would reach its density by its own name.
 
-**Where.** `Distributions/Params.h`; the Distributions module page.
+**Where.** `Distributions/Params.h`; `docs/distributions.md`.
 
 ### propagation-vocabulary
 

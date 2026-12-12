@@ -2,6 +2,8 @@
 
 This page says how to give a linear measurement by its matrices, how to write a nonlinear one as a function, how to read part of a repeated block, how to build a model for each measurement, and how to give a measurement known only by its likelihood.
 
+A measurement model takes one of three forms, from the convenient to the general: a model built once, a function with a fixed output space or one computed from the state's, such as `CountFrom`, or a matrix, or `Columns` that repeat with a block, which serves every count of the state's blocks; a model built per measurement, its function, space, and noise computed from that measurement's own data, such as the receivers that heard a signal or noise whose variances follow each reading's signal-to-noise ratio; and a model known only by its likelihood, `measurementModel(reads(...), logLikelihood(g))`, for the filters that weight points. `observe()` makes a measurement of it, and `update()` transforms only the blocks the model reads and corrects the rest of the state through their cross-covariance, which is exact under a Gaussian prior; it returns a branch per component of the additive noise, each with its `Innovation`. The filters that weight points take $\log p(z \mid x)$ from the same measurement, by `logLikelihoods()` (`Likelihood.h`).
+
 ## Linear measurements
 
 A measurement model predicts one kind of measurement from what it reads, and `Emrys::observe(method, model, z, inputs...)` makes the measurement a filter updates on. A linear measurement, $z = H x + v$ with $x$ the blocks read, is given by its matrix, and its update is the Kalman filter's exact one under every method, so `observe(model, z)` names none:
@@ -24,6 +26,8 @@ auto const relative = Emrys::measurementModel(
 ```
 
 Its noise is given for one repetition, `onEach<>()` placing it on every one.
+
+A constant term, $z = H x + c + v$, is an `offset()` beside the matrices, as in `affine(on<Position>(H), offset(c))`. A model with no `reads()` reads the whole state, which suits a plain `Linear<N>` state with nothing to name, and its one matrix is `affine(H)`: `measurementModel(affine(H), additiveNoise(R))`, as [first-filter.md](first-filter.md) writes it. The additive noise is given as its covariance alone when it is zero-mean, as a Gaussian, or as a Gaussian mixture, of which an update takes a branch per component ([filters.md](filters.md#measurements-and-reduction-policies)).
 
 ## Measurement functions
 
