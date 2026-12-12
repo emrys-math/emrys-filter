@@ -2188,7 +2188,7 @@ transformAbout(
 
 }  // namespace internal
 
-/** \ingroup Transforms
+/** \ingroup Marks
  * Marks the uncertain \a input, usually the state, whose cross-covariance with the output
  * transform() also returns (see OutputWithCross). At most one input may be marked.
  */
@@ -2207,7 +2207,7 @@ template <UncertainInput Input>
 void
 withCross(Input const && input) = delete;
 
-/** \ingroup Transforms
+/** \ingroup Marks
  * Marks the uncertain \a input as withCross() does, and also keeps the second differences of the
  * output along the axes of its root, which transform() returns in an OutputWithSecondDifferences
  * (decisions.md [splitting-hooks]). They come from the points the method evaluates anyway, so the
@@ -2239,7 +2239,7 @@ template <UncertainInput Input>
 void
 withSecondDifferences(Input const && input) = delete;
 
-/** \ingroup Transforms
+/** \ingroup Marks
  * withCross() of an input that linearizedAbout(reference, input) marks: the same as
  * linearizedAbout(reference, withCross(input)), since two marks on one input are taken in either order
  * (decisions.md [argument-wrappers]).
@@ -2253,7 +2253,7 @@ withCross(LinearizedInput<Reference, Input> const & marked)
     return LinearizedInput<Reference, CrossMarked<Plain>>{marked.about, CrossMarked<Plain>{marked.input}};
 }
 
-/** \ingroup Transforms
+/** \ingroup NamedArguments
  * \returns the distribution \a distribution as the reference a step linearizes about, in place of
  * its input's own mean and spread (decisions.md [linearization-reference]): every method linearizes over it,
  * Linearized at its mean and a sigma-point method over its spread, and the result is carried to the
@@ -2293,7 +2293,7 @@ template <UncertainInput Distribution>
 void
 linearizedAbout(Distribution const && distribution) = delete;
 
-/** \ingroup Transforms
+/** \ingroup NamedArguments
  * \returns the point \a point, a column vector, copied, as the reference a step linearizes at
  * (decisions.md [linearization-reference]). Only a linear method (Linearized) linearizes at a point; a
  * sigma-point method needs a distribution to spread over and refuses one at compile time.
@@ -2306,7 +2306,7 @@ linearizedAbout(Eigen::MatrixBase<Derived> const & point)
     return {typename Derived::PlainObject{point}};
 }
 
-/** \ingroup Transforms
+/** \ingroup Marks
  * \returns \a input, an uncertain input of transform() or one marked by withCross(), marked to be
  * linearized about \a reference, a point or a distribution as linearizedAbout(reference) takes it
  * (decisions.md [linearization-reference], [argument-wrappers]). withCross() may mark the same input,

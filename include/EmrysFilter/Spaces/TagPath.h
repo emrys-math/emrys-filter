@@ -655,7 +655,7 @@ inline constexpr bool isPlacedByPath<OnEach<X, Path, Selection>>{true};
 
 }  // namespace internal
 
-/** \ingroup Spaces
+/** \ingroup Marks
  * \returns \a x placed on the block that the path \a Path (a tag or a TagPath) names, in a space
  * that is given later: a factor of a Product or of Factors, such as <tt>on<Heading>(uniform)</tt>,
  * or a sensor's matrix columns for the block's coordinates, in Columns (decisions.md
@@ -672,7 +672,7 @@ on(X x)
     return {std::move(x)};
 }
 
-/** \ingroup Spaces
+/** \ingroup Marks
  * \returns \a x, given for one repetition, placed on every repetition of the repeated block that
  * the path \a Path names, as many as the space given later has: a factor of Factors, such as
  * <tt>onEach<Landmarks>(GaussianParams<Landmark>{zero, P})</tt>, which is \f$ I \otimes P \f$, or
@@ -704,7 +704,7 @@ inline constexpr bool endsAtRepeated<TagPath<Tags...>> =
 
 }  // namespace internal
 
-/** \ingroup Spaces
+/** \ingroup Marks
  * \returns \a x placed on the repetitions that \a where selects, in a space that is given later
  * (decisions.md [placed-repetitions]): on one repetition, <tt>on(path<Landmarks>[k], factor)</tt>,
  * whose space is the block that is repeated, or on several as one block, a repeated block of their
@@ -719,7 +719,7 @@ on(SelectedPath<Path, Selection> const & where, X x)
     return {std::move(x), where.selection};
 }
 
-/** \ingroup Spaces
+/** \ingroup Marks
  * \returns \a x, given for one repetition, placed on each repetition that \a where selects of a
  * repeated block, a sequence or a list, <tt>onEach(path<Landmarks>[seen], factor)</tt>, in a space
  * that is given later (decisions.md [placed-repetitions]): a factor of Factors on each repetition

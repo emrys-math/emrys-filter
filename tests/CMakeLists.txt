@@ -194,6 +194,7 @@ if(EMRYS_FILTER_TEST_SHARD_programs)
     pages/checking.cpp
     pages/extending.cpp
     pages/quick_reference.cpp
+    pages/lookup.cpp
   )
 endif()
 

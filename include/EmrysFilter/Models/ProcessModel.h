@@ -3222,7 +3222,7 @@ struct NoProcessModel
     }
 };
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the process model of \a models side by side (see Blockwise): its reads are the union
  * of theirs, its writes theirs together, and its noise block-diagonal.
  *
@@ -6053,7 +6053,7 @@ FixedStepModel(Model, Space, Time, Method) -> FixedStepModel<Space, Model, Metho
 
 /// \endcond
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns \a model taken over the step \a dt, propagating by \a method: the UnboundFixedStep
  * that a filter binds to its state's space, <tt>KalmanFilter{fixedStep(model, dt), initial}</tt>,
  * as the FixedStepModel over that space and the state's scalar.

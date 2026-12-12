@@ -359,7 +359,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Policy for every call in an argument list: it does not say where the call may go or how often. Placement as a kind of its own: `on<Range>(R)` and `on<Ownship>(model)` differ exactly as a mark and a combinator do, and `when<Value>()` labels by a mode's value as `on<Block>()` does by a block's tag. Marks for how a function is called, `batched(writesJacobians(f))`, the form until 2026-12-08: two facts of one function nested, in one order only. `batched(f, jacobians::perColumn())`, a second spelling of `writesJacobians()` for a batched function, which [policy-factories] counted as a policy though it chooses nothing about the algorithm. `batchSize(n)` beside `batched()`, a named argument that needs another, where the size is `batched()`'s own argument. A reference told apart by its position before the input it is for, the only argument the library read by position.
 
-**Where.** `Models/NamedArguments.h`, `Models/Placement.h`, `Models/ByMode.h`, `Models/Batched.h`, `Models/PointOutput.h`, `Models/Transform.h` (`withCross()`, `linearizedAbout()`); [the user's page](../patterns.md).
+**Where.** `Models/NamedArguments.h`, `Models/Placement.h`, `Models/ByMode.h`, `Models/Batched.h`, `Models/PointOutput.h`, `Models/Transform.h` (`withCross()`, `linearizedAbout()`); [the user's page](../patterns.md), and [the page](../lookup.md) that lists which call takes which, which `tools/lookup_tables.py` checks against the tests and against the reference's groups of the named arguments, the marks, and the combinators of models.
 
 ### named-values
 

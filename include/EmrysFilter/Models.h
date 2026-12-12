@@ -33,6 +33,33 @@
  * [returned-jacobians], and [whole-state-models]. Read \ref Filters next.
  */
 
+/** \defgroup NamedArguments Named arguments
+ * \ingroup Models
+ *
+ * The calls that say which fact of a model, a measurement, or a step their value is, as reads(), additiveNoise(),
+ * and consider() do (decisions.md [argument-wrappers], [model-arguments]). "Named arguments" in docs/patterns.md
+ * says what one is, and docs/lookup.md lists which call takes which, in both directions.
+ */
+
+/** \defgroup Marks Marks
+ * \ingroup Models
+ *
+ * The calls that wrap one value among a call's arguments to say something about it: the block it belongs to, as
+ * on() does; the mode it is for, as when() does; that it is the same at every point, shared(); or what else is
+ * returned about it, withCross() (decisions.md [argument-wrappers]). "Marks" in docs/patterns.md says what one is,
+ * and docs/lookup.md lists which call takes which.
+ */
+
+/** \defgroup Combinators Model combinators
+ * \ingroup Models
+ *
+ * The calls that make a model from models: blockwise(), a model per block; on() and onEach() of a model, which
+ * place it on a block; byMode(), a model per value of a mode axis; fixedStep(), a model with its step; and
+ * withMethod(), a model with its method (decisions.md [argument-wrappers], [model-placement], [by-mode]). A
+ * policy's combinators are in its namespace, as methods::iterated() is. "Combinators" in docs/patterns.md says what
+ * one is.
+ */
+
 #include <EmrysFilter/Models/AffineConstants.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>

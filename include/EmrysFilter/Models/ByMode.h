@@ -125,7 +125,7 @@ private:
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Weight m_weight;  ///< the weight, if given
 };
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns \a part as the alternative for the value named \a Value of a ByMode's axis:
  * <tt>byMode<Maneuver>(when<Cruise>(cv(0.01)), when<Turn>(cv(4.0)))</tt> [by-mode]
  */
@@ -136,7 +136,7 @@ when(T && part)
     return When<Value, std::decay_t<T>>{std::forward<T>(part)};
 }
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns \a part as an alternative served by its position, on an axis whose values have no names,
  * such as a Finite: <tt>byMode<Cell>(when(a).weight(0.5), when(b).weight(0.5))</tt> [by-mode]
  */
@@ -147,7 +147,7 @@ when(T && part)
     return When<void, std::decay_t<T>>{std::forward<T>(part)};
 }
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns \a part as the alternative for every value of a ByMode's axis that no other alternative
  * names [by-mode]. It turns off the check that every value has an alternative, so it is never implied.
  */
@@ -548,7 +548,7 @@ private:
     std::tuple<Alternatives...> m_alternatives;  ///< the alternatives, as given
 };
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the ByMode in which the value of the mode axis named by the path \a P (a tag or a
  * TagPath) selects among \a alternatives, each <tt>when<Value>(part)</tt> on an axis whose values
  * have names, or a part or <tt>when(part)</tt> per value in order on one whose values do not

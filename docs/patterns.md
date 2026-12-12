@@ -110,15 +110,7 @@ A policy chooses how an algorithm runs, and holds none of your problem's data. E
 
 A named argument says which parameter of a call a value fills. `additiveNoise(R)` tells `measurementModel()` that `R` is the noise; without the wrapper the call could not tell what `R` is. A call takes its named arguments in any order, after its positional ones, and each at most once. `batched()` takes the most points the function is given in one call, `batched(4096)`, or none for the library's default.
 
-| Call | Named arguments it takes |
-|---|---|
-| `processModel(f, ...)` | `reads()` and `writes()`, both or neither; `affine()`, with `reads()`; `continuousNoise()` or `additiveNoise()`; `batched()`; `writesJacobians()` |
-| `measurementModel(h, ...)` | `reads()`; `writes()`; `outputSpace()`; `affine()`, with `reads()`; `additiveNoise()`; `logLikelihood()`; `sample()`; `batched()`; `writesJacobians()` |
-| `transform(method, f, ...)` | `reads()`; `writes()` or `outputSpace()`; `affine()`; `additiveNoise()`; `batched()`; `writesJacobians()` |
-| `logLikelihood(g, ...)` | `batched()` |
-| `affine(...)` | `offset()` |
-| `observe(...)` | `consider()`; `linearizedAbout(reference)` |
-| `propagate(...)` | `linearizedAbout(reference)` |
+[lookup.md](lookup.md) lists the named arguments each call takes and the calls each may be given to, in both directions, and is checked against the code. Some go together. A process model gives `reads()` and `writes()` both or neither, and `continuousNoise()` or `additiveNoise()`, not both. `affine()` names items of `reads()`, or holds one matrix over the whole state. `transform()` takes `writes()` or `outputSpace()`. And `linearizedAbout(reference)` is given to a step, `propagate()` or `update()`, or to one measurement, in `observe()`.
 
 A named argument states a fact of your problem, which is what separates it from a policy: `additiveNoise(R)` holds your covariance, and `methods::unscented()` holds nothing of yours. A call that is given an argument it does not take fails to compile with a message that says why.
 

@@ -79,6 +79,8 @@ CHECKS = [
     Check('page code', 'land', 'python tools/page_snippets.py --check',
           r'^docs/|^tests/pages/|^cmake/EmrysFilterUserPages\.cmake$'
           r'|^tools/(page_snippets|doxygen_markdown_filter)\.py$'),
+    Check('lookup', 'land', 'python tools/lookup_tables.py --check',
+          r'^docs/lookup\.md$|^(tests|examples|benchmarks)/|^tools/lookup_tables\.py$'),
     Check('compile-error claims', 'land', 'python tools/check_compile_errors.py',
           HEADERS + r'|^tests/(\w+/)?compile_errors\.|^tools/check_compile_errors\.py$'),
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
@@ -94,6 +96,8 @@ CHECKS = [
           HEADERS + r'|^docs/|^README\.md$|^tools/doxygen_(markdown|header)_filter\.py$|^cmake/EmrysFilterUserPages\.cmake$'),
     Check('policies', 'pr', 'python tools/check_policies.py build/docs/docs/xml (after the docs target)',
           HEADERS + r'|^tests/policies\.cpp$|^tools/check_policies\.py$'),
+    Check('lookup groups', 'pr', 'python tools/lookup_tables.py --check build/docs/docs/xml (after the docs target)',
+          HEADERS + r'|^docs/lookup\.md$|^tools/lookup_tables\.py$'),
     # A Release build defines NDEBUG, so a name only an assertion reads is unused there: the runners
     # and the compile-cost units, which include each public header alone, build with warnings as errors.
     Check('release', 'pr', 'cmake --workflow --preset clang-release, and gcc-release (in WSL)',
@@ -142,6 +146,7 @@ CI_INPUTS = {
     'bibliography': ['layers'],
     'user pages': ['layers'],
     'page code': ['layers'],
+    'lookup': ['layers'],
     'compile-error claims': ['layers'],
     'clang': ['clang'],
     'clang compile errors': ['clang'],
@@ -151,6 +156,7 @@ CI_INPUTS = {
     'gcc compile errors': ['gcc'],
     'doxygen': ['docs'],
     'policies': ['docs'],
+    'lookup groups': ['docs'],
     'release': ['release'],
     'clang-sanitize': ['clang_sanitize'],
     'coverage': ['coverage'],

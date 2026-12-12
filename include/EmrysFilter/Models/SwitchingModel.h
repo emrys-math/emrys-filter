@@ -165,7 +165,7 @@ modeMethod(Entry const & entry, Fallback const & fallback)
 
 }  // namespace internal
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns \a model, which a mode of a SwitchingModel propagates by \a method in place of the
  * filter's method: <tt>byMode<Maneuver>(when<Cruise>(cruise), when<Turn>(withMethod(turn, methods::unscented())))</tt>
  * [switching-models]. A fixed-step model takes its method from fixedStep() instead.
