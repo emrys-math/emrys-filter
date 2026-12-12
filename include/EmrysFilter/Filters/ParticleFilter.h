@@ -961,7 +961,7 @@ private:
                 lookAhead,
                 process,
                 m_model.timeStep(),
-                m_model.noiseRoot(),
+                internal::denseOf(m_model.noiseRoot()),
                 measurement,
                 rng
             );
@@ -1274,7 +1274,7 @@ private:
     propagateParticles(
         P && policy,
         G & rng,
-        Eigen::MatrixBase<Derived> const & noiseFactor,
+        Eigen::EigenBase<Derived> const & noiseFactor,
         Propagate const & propagate,
         Inputs const &... inputs
     )
@@ -1358,7 +1358,7 @@ private:
     propagateInBatches(
         P && policy,
         G & rng,
-        Eigen::MatrixBase<Derived> const & noiseFactor,
+        Eigen::EigenBase<Derived> const & noiseFactor,
         R const & resolved,
         TimeScalar dt,
         Inputs const &... inputs

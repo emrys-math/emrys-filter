@@ -50,6 +50,15 @@ namespace Emrys
 namespace internal
 {
 
+/** The process noise \f$ Q \f$ in \a Scalar over the differences of \a Space held as a diagonal, as a model whose
+ * additive noise is diagonal gives it (decisions.md [diagonal-noise]).
+ */
+template <typename Space, typename Scalar>
+using NoiseDiagonal = Eigen::DiagonalMatrix<
+    Scalar,
+    Moments<Space, Scalar>::MatrixType::RowsAtCompileTime,
+    Moments<Space, Scalar>::MatrixType::MaxRowsAtCompileTime>;
+
 /** Counts how many of a process model's written blocks own each value coordinate of a space, as
  * the blocks' rows are pushed, in storage sized by the space: a bounded space's needs no heap, so
  * the partition check that propagate() asserts allocates nothing.
@@ -763,11 +772,55 @@ public:
 
     /** \returns the process noise \f$ Q \f$ over the step \a dt, a matrix in \a Scalar over the
      * differences of the output space instance \a outSpace: a built-in model's closed form, the spectral
-     * densities of continuousNoise() times the step, a fixed \f$ Q \f$ from additiveNoise(), or zero
+     * densities of continuousNoise() times the step, a fixed \f$ Q \f$ from additiveNoise(), or zero. A
+     * fixed \f$ Q \f$ given by its variances is an internal::NoiseDiagonal (decisions.md [diagonal-noise]).
      */
     template <typename Scalar, typename Out>
-    [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
+    [[nodiscard]] auto
     noiseOver(Out const & outSpace, [[maybe_unused]] Scalar dt) const
+    {
+        if constexpr (diagonalNoiseOver<Scalar, Out>())
+        {
+            auto const placed =
+                internal::placeNoise(outSpace, namedArgument<internal::NamedArgumentKind::additiveNoise>());
+            return internal::NoiseDiagonal<Out, Scalar>{placed.distribution().diagonal().template cast<Scalar>()};
+        }
+        else
+        {
+            return denseNoiseOver<Scalar>(outSpace, dt);
+        }
+    }
+
+    /** \returns what the types say about whether noiseOver() of the output space instance \a Out is a diagonal:
+     * where its one source is additiveNoise() and that noise, placed, is diagonal
+     */
+    template <typename Scalar, typename Out>
+    [[nodiscard]] static consteval bool
+    diagonalNoiseOver()
+    {
+        if constexpr (requires(F const & f, Out const & out, Scalar step) { f.template noiseOver<Scalar>(out, step); }
+                      || has<internal::NamedArgumentKind::discreteNoise>
+                      || has<internal::NamedArgumentKind::continuousNoise>
+                      || !has<internal::NamedArgumentKind::additiveNoise>)
+        {
+            return false;
+        }
+        else
+        {
+            using Placed = decltype(internal::placeNoise(
+                std::declval<Out const &>(),
+                std::declval<NamedArgumentType<internal::NamedArgumentKind::additiveNoise> const &>()
+            ));
+            return DiagonalExpression<std::remove_cvref_t<typename Placed::Distribution>>;
+        }
+    }
+
+private:
+
+    /** noiseOver() as a dense matrix. */
+    template <typename Scalar, typename Out>
+    [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
+    denseNoiseOver(Out const & outSpace, [[maybe_unused]] Scalar dt) const
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
         Eigen::Index const n = differenceDimension(outSpace);
@@ -803,6 +856,8 @@ public:
         }
         return q;
     }
+
+public:
 
     /** \returns what the types say about whether the model writes every coordinate of \a Space
      * exactly once (internal::StaticPartition)
@@ -3116,19 +3171,35 @@ public:
     }
 
     /** \returns the process noise \f$ Q \f$ over \a dt, over the differences of the output space
-     * instance \a outSpace: block-diagonal, each part's over its own blocks
+     * instance \a outSpace: block-diagonal, each part's over its own blocks, and a diagonal,
+     * internal::NoiseDiagonal, where every part's is (decisions.md [diagonal-noise])
      */
     template <typename Scalar, typename Out>
-    [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
+    [[nodiscard]] auto
     noiseOver(Out const & outSpace, Scalar dt) const
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
         Eigen::Index const n = differenceDimension(outSpace);
-        Matrix q = Matrix::Zero(n, n);
-        [&]<std::size_t... I>(std::index_sequence<I...>) {
-            (noisePart<I, Scalar>(outSpace, dt, q), ...);
+        constexpr bool Diagonal = []<std::size_t... I>(std::index_sequence<I...>) {
+            return (DiagonalExpression<PartNoise<I, Scalar, Out>> && ...);
         }(std::index_sequence_for<Models...>{});
-        return q;
+        if constexpr (Diagonal)
+        {
+            auto q = internal::NoiseDiagonal<Out, Scalar>{};
+            q.diagonal().setZero(n);
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                (diagonalNoisePart<I, Scalar>(outSpace, dt, q), ...);
+            }(std::index_sequence_for<Models...>{});
+            return q;
+        }
+        else
+        {
+            Matrix q = Matrix::Zero(n, n);
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                (noisePart<I, Scalar>(outSpace, dt, q), ...);
+            }(std::index_sequence_for<Models...>{});
+            return q;
+        }
     }
 
     /** \returns what the types say about whether the whole writes every coordinate of \a Space
@@ -3155,13 +3226,33 @@ private:
     template <std::size_t I>
     using Part = std::tuple_element_t<I, std::tuple<Models...>>;
 
+    /** The type of part \a I's noise over the output space instance \a Out, in \a Scalar. */
+    template <std::size_t I, typename Scalar, typename Out>
+    using PartNoise = std::remove_cvref_t<decltype(std::declval<Part<I> const &>().template noiseOver<Scalar>(
+        internal::partOut<Part<I>>(std::declval<Out const &>()),
+        std::declval<Scalar>()
+    ))>;
+
+    /** Writes part \a I's diagonal noise over \a dt into \a q, a diagonal, on its blocks of \a outSpace. */
+    template <std::size_t I, typename Scalar, typename Out, typename Q>
+    void
+    diagonalNoisePart(Out const & outSpace, Scalar dt, Q & q) const
+    {
+        auto const pout = internal::partOut<Part<I>>(outSpace);
+        auto const partNoise = std::get<I>(m_parts).template noiseOver<Scalar>(pout, dt);
+        using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
+        [&]<typename... Rows>(std::tuple<Rows...> *) {
+            ((diffBlock<Rows>(outSpace, q.diagonal()) = diffBlock<Rows>(pout, partNoise.diagonal())), ...);
+        }(static_cast<Names *>(nullptr));
+    }
+
     /** Adds part \a I's noise over \a dt to \a q, on its blocks of \a outSpace. */
     template <std::size_t I, typename Scalar, typename Out, typename Q>
     void
     noisePart(Out const & outSpace, Scalar dt, Q & q) const
     {
         auto const pout = internal::partOut<Part<I>>(outSpace);
-        auto const partNoise = std::get<I>(m_parts).template noiseOver<Scalar>(pout, dt);
+        auto const partNoise = internal::denseOf(std::get<I>(m_parts).template noiseOver<Scalar>(pout, dt));
         using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
         [&]<typename... Rows>(std::tuple<Rows...> *) {
             (noiseRow<Rows>(outSpace, q, pout, partNoise, static_cast<Names *>(nullptr)), ...);
@@ -3290,18 +3381,29 @@ template <typename Space>
 using WrittenIndices = IndexVector<Eigen::Dynamic, maxValueDimensionAtCompileTime<DifferenceSpace<Space>>>;
 
 /** processNoise() of a model that writes blocks: its noise over its output, placed on them, or on
- * the coordinates of the repetitions its writes() selects.
+ * the coordinates of the repetitions its writes() selects; a diagonal, NoiseDiagonal, where the
+ * model's own is one (decisions.md [diagonal-noise]).
  */
 template <typename Scalar, ProcessModel Model, Space S>
-[[nodiscard]] typename Moments<S, Scalar>::MatrixType
+[[nodiscard]] auto
 processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
 {
     using Matrix = typename Moments<S, Scalar>::MatrixType;
     auto const outSpace = outputOf(model, space);
     auto const partial = model.template noiseOver<Scalar>(outSpace, dt);
+    constexpr bool Diagonal = DiagonalExpression<std::remove_cvref_t<decltype(partial)>>;
+    using Result = std::conditional_t<Diagonal, NoiseDiagonal<S, Scalar>, Matrix>;
     auto const & writes = model.template namedArgument<NamedArgumentKind::writes>();
     Eigen::Index const n = differenceDimension(space);
-    Matrix q = Matrix::Zero(n, n);
+    auto q = Result{};
+    if constexpr (Diagonal)
+    {
+        q.diagonal().setZero(n);
+    }
+    else
+    {
+        q.setZero(n, n);
+    }
     [&]<std::size_t... K>(std::index_sequence<K...>) {
         std::array<BlockRows, sizeof...(K)> const outRows{differenceBlockRows<WriteNameAt<Model, K>>(outSpace)...};
         if constexpr (writesRuns<Model>)
@@ -3311,10 +3413,18 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
             };
             for (std::size_t k = 0; k < sizeof...(K); ++k)
             {
-                for (std::size_t l = 0; l < sizeof...(K); ++l)
+                if constexpr (Diagonal)
                 {
-                    q.block(rows[k].start, rows[l].start, rows[k].size, rows[l].size) =
-                        partial.block(outRows[k].start, outRows[l].start, outRows[k].size, outRows[l].size);
+                    q.diagonal().segment(rows[k].start, rows[k].size) =
+                        partial.diagonal().segment(outRows[k].start, outRows[k].size);
+                }
+                else
+                {
+                    for (std::size_t l = 0; l < sizeof...(K); ++l)
+                    {
+                        q.block(rows[k].start, rows[l].start, rows[k].size, rows[l].size) =
+                            partial.block(outRows[k].start, outRows[l].start, outRows[k].size, outRows[l].size);
+                    }
                 }
             }
         }
@@ -3331,9 +3441,16 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
              ...);
             for (Eigen::Index r = 0; r < written.size(); ++r)
             {
-                for (Eigen::Index c = 0; c < written.size(); ++c)
+                if constexpr (Diagonal)
                 {
-                    q(written(r), written(c)) = partial(r, c);
+                    q.diagonal()(written(r)) = partial.diagonal()(r);
+                }
+                else
+                {
+                    for (Eigen::Index c = 0; c < written.size(); ++c)
+                    {
+                        q(written(r), written(c)) = partial(r, c);
+                    }
                 }
             }
         }
@@ -3343,16 +3460,25 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
 
 /** \returns the process noise \f$ Q \f$ of \a model over \a dt in \a space, a matrix in \a Scalar
  * over the space's differences: the model's noise over its output, placed on the blocks it writes,
- * or the whole of it for a whole-state model
+ * or the whole of it for a whole-state model; a diagonal, NoiseDiagonal, where the model's own is one
+ * (decisions.md [diagonal-noise])
  */
 template <typename Scalar, ProcessModel Model, Space S>
-[[nodiscard]] typename Moments<S, Scalar>::MatrixType
+[[nodiscard]] auto
 processNoise(Model const & model, S const & space, Scalar dt)
 {
     using Matrix = typename Moments<S, Scalar>::MatrixType;
     if constexpr (writesWholeState<Model>)
     {
-        return Matrix{model.template noiseOver<Scalar>(space, dt)};
+        auto const q = model.template noiseOver<Scalar>(space, dt);
+        if constexpr (DiagonalExpression<std::remove_cvref_t<decltype(q)>>)
+        {
+            return NoiseDiagonal<S, Scalar>{q.diagonal()};
+        }
+        else
+        {
+            return Matrix{q};
+        }
     }
     else
     {
@@ -3516,7 +3642,7 @@ public:
             "continuousNoise() and a function of the step for a step that varies"
         );
         using Matrix = typename Moments<Space, Scalar>::MatrixType;
-        auto const partial = model().template noiseOver<Scalar>(m_out, dt);
+        auto const partial = denseOf(model().template noiseOver<Scalar>(m_out, dt));
         Matrix q = Matrix::Zero(m_stateDifferenceSize, m_stateDifferenceSize);
         if constexpr (!Runs)
         {
@@ -4636,7 +4762,7 @@ jointOf(
     using Matrix = typename PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
     Matrix cross = step.crossCovariance();
     auto propagated = std::move(step).output();
-    propagated.setCovariance(propagated.covarianceLower() + noise);
+    propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
     return {gaussianOf(prior), std::move(propagated), std::move(cross)};
 }
 
@@ -5036,7 +5162,7 @@ propagateEachBySigmaPoints(
             );
             forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
                 auto propagated = transformGivenPoints(pointsMethod, staged.given(i), f, space, state, inputs...);
-                propagated.setCovariance(propagated.covarianceLower() + noise);
+                propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
                 state = std::move(propagated);
             });
         },
@@ -5221,7 +5347,7 @@ propagateAbout(
     Prior const & prior,
     R const & resolved,
     typename Prior::Scalar dt,
-    Eigen::MatrixBase<Derived> const & noise,
+    Derived const & noise,
     LinearizedAbout<Reference> const & about
 )
 {
@@ -5236,7 +5362,7 @@ propagateAbout(
     Matrix explained = multiply(linearization.jacobian, cross);
     internal::symmetrize(explained);
     // The process noise is one more input the step does not explain.
-    Matrix others = linearization.inputs + symmetricFromLower<Matrix>(noise);
+    Matrix others = linearization.inputs + denseCovariance<Matrix>(noise);
     return Result{
         space,
         std::move(linearization.value),
@@ -5259,7 +5385,7 @@ propagateWithNoise(
     Prior const & prior,
     R const & resolved,
     typename Prior::Scalar dt,
-    Eigen::MatrixBase<Derived> const & noise,
+    Derived const & noise,
     Reference const & reference = {}
 )
 {
@@ -5270,7 +5396,7 @@ propagateWithNoise(
     else
     {
         auto propagated = transformStep(method, prior.space(), prior, resolved, dt);
-        propagated.setCovariance(propagated.covarianceLower() + noise);
+        propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
         return propagated;
     }
 }
@@ -5283,7 +5409,7 @@ propagateJointWithNoise(
     Prior const & prior,
     R const & resolved,
     typename Prior::Scalar dt,
-    Eigen::MatrixBase<Derived> const & noise,
+    Derived const & noise,
     Reference const & reference = {}
 )
 {
@@ -5308,7 +5434,7 @@ propagateResolved(
     Prior const & prior,
     R const & resolved,
     typename Prior::Scalar dt,
-    Eigen::MatrixBase<Derived> const & noise,
+    Derived const & noise,
     Reference const & reference
 )
 {
@@ -5735,6 +5861,14 @@ public:
     using MethodType = Method_;                                        ///< the propagation method
     using MatrixType = typename Moments<Space_, Scalar_>::MatrixType;  ///< \f$ F \f$ and \f$ Q \f$, over differences
 
+    /// \f$ Q \f$ and its factor: MatrixType, or internal::NoiseDiagonal where the model's noise is given by its
+    /// variances (decisions.md [diagonal-noise])
+    using NoiseMatrix = decltype(internal::processNoise<Scalar_>(
+        std::declval<Model_ const &>(),
+        std::declval<Space_ const &>(),
+        std::declval<Scalar_>()
+    ));
+
     /// whether the model reads blocks of the state alone, so a step needs no input of the call
     static constexpr bool ReadsOnlyState = internal::readsOnlyState<Model_, Space_>();
 
@@ -5854,8 +5988,10 @@ public:
         return m_timeStep;
     }
 
-    /** \returns the process noise \f$ Q \f$ over the step, over the space's differences */
-    [[nodiscard]] MatrixType const &
+    /** \returns the process noise \f$ Q \f$ over the step, over the space's differences: a dense matrix, or a
+     * diagonal where the model's noise is given by its variances (NoiseMatrix)
+     */
+    [[nodiscard]] NoiseMatrix const &
     noise() const
     {
         return m_noise;
@@ -5872,9 +6008,9 @@ public:
     /** \returns a factor \f$ G \f$ of the noise, \f$ G G^T = Q \f$, computed once (see
      * internal::defaultRoot()): what the square-root forms and the particle filter add the noise
      * through, so a fixed step factorizes it once rather than on every propagation. Held where the
-     * caches name it (StepCaches::NoiseRoot).
+     * caches name it (StepCaches::NoiseRoot). A diagonal \f$ Q \f$'s is the diagonal of its standard deviations.
      */
-    [[nodiscard]] MatrixType const &
+    [[nodiscard]] NoiseMatrix const &
     noiseRoot() const
         requires HoldsNoiseRoot
     {
@@ -5957,11 +6093,11 @@ private:
 
     /** \returns a factor of \a noise, or nothing where the model doesn't hold one */
     [[nodiscard]] static auto
-    rootOf([[maybe_unused]] MatrixType const & noise)
+    rootOf([[maybe_unused]] NoiseMatrix const & noise)
     {
         if constexpr (HoldsNoiseRoot)
         {
-            return MatrixType{internal::defaultRoot(noise)};
+            return NoiseMatrix{internal::defaultRoot(noise)};
         }
         else
         {
@@ -5976,12 +6112,12 @@ private:
     [[nodiscard]] static auto
     rootFrom(
         [[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other,
-        MatrixType const & noise
+        NoiseMatrix const & noise
     )
     {
         if constexpr (HoldsNoiseRoot && FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoiseRoot)
         {
-            return MatrixType{other.noiseRoot()};
+            return NoiseMatrix{other.noiseRoot()};
         }
         else
         {
@@ -6043,10 +6179,10 @@ private:
     Model_ m_model;                                   ///< the process model taken over the step
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
     Scalar_ m_timeStep;                               ///< \f$ \Delta t \f$, as a scalar
-    MatrixType m_noise;                               ///< \f$ Q \f$
+    NoiseMatrix m_noise;                              ///< \f$ Q \f$
 
     /** \f$ G \f$ with \f$ G G^T = Q \f$, where the caches name it */
-    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<HoldsNoiseRoot, MatrixType, internal::NoCache> m_noiseRoot;
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<HoldsNoiseRoot, NoiseMatrix, internal::NoCache> m_noiseRoot;
 
     /** \f$ F \f$, where the model caches it */
     EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<CachesTransition, MatrixType, internal::NoTransition>

@@ -1188,6 +1188,18 @@ defaultRoot(Eigen::MatrixBase<Derived> const & cov)
     return roots::WithFallbacks<roots::Cholesky, roots::Pivoted>{}.root(cov);
 }
 
+/** \returns the root of the diagonal covariance \a cov: the diagonal of its standard deviations, which is the
+ * Cholesky factor of a positive definite one, with a negative entry, which rounding may leave, taken as zero
+ * (decisions.md [diagonal-noise]). It never fails.
+ */
+template <typename Derived>
+[[nodiscard]] typename Derived::PlainObject
+defaultRoot(Eigen::DiagonalBase<Derived> const & cov)
+{
+    using Scalar = typename Derived::Scalar;
+    return typename Derived::PlainObject{cov.diagonal().cwiseMax(Scalar(0)).cwiseSqrt()};
+}
+
 /** \returns \a head alone, or \a head followed by \a fallbacks as a roots::WithFallbacks. */
 template <typename Head, typename... Fallbacks>
 [[nodiscard]] constexpr auto

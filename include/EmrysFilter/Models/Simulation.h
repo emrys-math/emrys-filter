@@ -32,18 +32,26 @@ namespace internal
  * added by \f$ \boxplus \f$, for the process noise \a noise: the body of simulate(). The draw is
  * \f$ F z \f$ for standard normals \f$ z \f$ drawn in order from \a rng and the semidefinite
  * factor \f$ F F^T = Q \f$, as a particle filter's propagation moves a particle, so a noiseless
- * block stays exact.
+ * block stays exact. A diagonal \f$ Q \f$'s factor is its standard deviations (decisions.md [diagonal-noise]).
  */
-template <typename Space_, typename Vector, typename Noise, typename G>
+template <typename Space_, typename Vector, CovarianceExpression Noise, typename G>
 [[nodiscard]] Vector
-drawProcessNoise(Space_ const & space, Vector const & moved, Eigen::MatrixBase<Noise> const & noise, G & rng)
+drawProcessNoise(Space_ const & space, Vector const & moved, Noise const & noise, G & rng)
 {
     using Scalar = typename Vector::Scalar;
     using Difference = DifferenceVector<Space_, Scalar>;
     Difference z = Difference::Zero(differenceDimension(space));
     fillStandardNormal(z, rng);
-    auto const factor = defaultRoot(noise);
-    return Emrys::plus(space, moved, Difference{multiply(factor, z)});
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        auto const deviations = noise.diagonal().template cast<Scalar>().cwiseMax(Scalar(0)).cwiseSqrt();
+        return Emrys::plus(space, moved, Difference{deviations.cwiseProduct(z)});
+    }
+    else
+    {
+        auto const factor = defaultRoot(noise.template cast<Scalar>());
+        return Emrys::plus(space, moved, Difference{multiply(factor, z)});
+    }
 }
 
 /** \returns a draw from \a distribution, a measurement model's noise or an uncertain input of the
@@ -178,7 +186,7 @@ simulate(Space_ const & space, Eigen::MatrixBase<Derived> const & x, Model const
     return internal::drawProcessNoise(
         space,
         internal::drawStep(resolved, x, Scalar(model.timeStep()), rng),
-        model.noise().template cast<Scalar>(),
+        model.noise(),
         rng
     );
 }

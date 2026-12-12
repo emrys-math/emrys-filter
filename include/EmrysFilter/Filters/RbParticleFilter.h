@@ -1493,7 +1493,7 @@ private:
     [[nodiscard]] GaussianParams<Space_, Scalar_>
     propagateWhole(
         M const & method,
-        Eigen::MatrixBase<NoiseDerived> const & noise,
+        NoiseDerived const & noise,
         Propagate const & propagate,
         PinnedVector const & pinned,
         GaussianParams<RestSpace, Scalar_> const & conditional,
@@ -1507,7 +1507,7 @@ private:
             pinned
         };
         auto propagated = internal::transformBy(method, f, m_state.space(), conditional, inputs...);
-        propagated.setCovariance(propagated.covarianceLower() + noise);
+        propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
         return propagated;
     }
 
@@ -1849,13 +1849,7 @@ private:
      */
     template <typename P, typename G, typename Derived, typename Propagate, typename... Inputs>
     void
-    moveParticles(
-        P && policy,
-        G & rng,
-        Eigen::MatrixBase<Derived> const & noise,
-        Propagate const & propagate,
-        Inputs const &... inputs
-    )
+    moveParticles(P && policy, G & rng, Derived const & noise, Propagate const & propagate, Inputs const &... inputs)
     {
         using PinnedSamples = SampleSet<typename StateType::PinnedSpace, Scalar_>;
         using PinnedNormals = SampleSet<DifferenceSpace<typename StateType::PinnedSpace>, Scalar_>;
@@ -1977,7 +1971,7 @@ private:
                         conditionals.conditional(i),
                         inputs...
                     );
-                    propagated.setCovariance(propagated.covarianceLower() + noise);
+                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
                     conditionOn(i, propagated);
                 });
             }
@@ -2018,7 +2012,7 @@ private:
                         m_state.space(),
                         conditional
                     );
-                    propagated.setCovariance(propagated.covarianceLower() + noise);
+                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
                     conditionOn(i, propagated);
                 });
             }
@@ -2039,11 +2033,7 @@ private:
      */
     template <typename Derived, typename Propagate, typename... Inputs>
     [[nodiscard]] auto
-    wholePropagation(
-        Eigen::MatrixBase<Derived> const & noise,
-        Propagate const & propagate,
-        Inputs const &... inputs
-    ) const
+    wholePropagation(Derived const & noise, Propagate const & propagate, Inputs const &... inputs) const
     {
         using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
         using WholeMoments = Moments<Space_, Scalar_>;
@@ -2110,7 +2100,7 @@ private:
      */
     template <typename Derived, typename Propagate, typename... Inputs>
     [[nodiscard]] auto
-    priorsGiven(Eigen::MatrixBase<Derived> const & noise, Propagate const & propagate, Inputs const &... inputs) const
+    priorsGiven(Derived const & noise, Propagate const & propagate, Inputs const &... inputs) const
     {
         auto each = wholePropagation(noise, propagate, inputs...);
         if constexpr (Shared)

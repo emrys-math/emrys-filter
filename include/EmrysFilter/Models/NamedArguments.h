@@ -2085,6 +2085,52 @@ addNoiseCovariance(Matrix & matrix, Noise const & noise)
     }
 }
 
+/** \returns \a matrix plus \a q, a covariance held as a dense matrix or as a diagonal, such as a fixed step's
+ * \f$ Q \f$: added on the diagonal alone for a diagonal (decisions.md [diagonal-noise]).
+ */
+template <typename Derived, CovarianceExpression Q>
+[[nodiscard]] typename Derived::PlainObject
+plusCovariance(Eigen::MatrixBase<Derived> const & matrix, Q const & q)
+{
+    typename Derived::PlainObject result = matrix;
+    result += q;
+    return result;
+}
+
+/** \returns \a q, a covariance held as a dense matrix of which the lower triangle is read or as a diagonal, as the
+ * dense symmetric \a Matrix it is: for a reader that has no use for the diagonal (decisions.md [diagonal-noise]).
+ */
+template <typename Matrix, CovarianceExpression Q>
+[[nodiscard]] Matrix
+denseCovariance(Q const & q)
+{
+    if constexpr (DiagonalExpression<Q>)
+    {
+        return Matrix{q.toDenseMatrix()};
+    }
+    else
+    {
+        return symmetricFromLower<Matrix>(q);
+    }
+}
+
+/** \returns \a q, a covariance held as a dense matrix or as a diagonal: itself where it is dense, and the dense
+ * matrix of a diagonal otherwise, for a reader that indexes its entries (decisions.md [diagonal-noise]).
+ */
+template <CovarianceExpression Q>
+[[nodiscard]] decltype(auto)
+denseOf(Q const & q)
+{
+    if constexpr (DiagonalExpression<Q>)
+    {
+        return typename Q::DenseMatrixType{q.toDenseMatrix()};
+    }
+    else
+    {
+        return (q);
+    }
+}
+
 /** The log-density of zero-mean noise whose covariance is diagonal, factored once to be evaluated at
  * many residuals: the reciprocals of the variances and the log of the normalizer, as
  * Gaussian::logDensity() gives them for a diagonal covariance, without a Cholesky factorization or a

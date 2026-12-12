@@ -1021,7 +1021,7 @@ public:
         Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
         InnerOut const innerOut{};
-        auto const inner = m_model.template noiseOver<Scalar>(innerOut, dt);
+        auto const inner = denseOf(m_model.template noiseOver<Scalar>(innerOut, dt));
         Eigen::Index const count = pathBlock<RepeatedTag>(outSpace).count();
         Eigen::Index const start = differenceBlockRows<RepeatedTag>(outSpace).start;
         for (Eigen::Index i = 0; i < count; ++i)

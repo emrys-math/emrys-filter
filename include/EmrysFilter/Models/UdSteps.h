@@ -67,6 +67,26 @@ weightedColumnsOf(Matrix const & covariance)
     return {Matrix{roots::Pivoted{}.root(covariance)}, Weights::Ones(covariance.rows())};
 }
 
+/** \returns the process noise \a noise, a covariance held as a dense matrix of which the lower triangle is read or
+ * as a diagonal, as WeightedColumns of the dense \a Matrix: a diagonal's are the identity weighted by its variances,
+ * its own U-D factors, with nothing to factorize (decisions.md [diagonal-noise]), and a dense one's
+ * weightedColumnsOf() gives.
+ */
+template <typename Matrix, typename Noise>
+[[nodiscard]] WeightedColumns<Matrix>
+weightedColumnsOfNoise(Noise const & noise)
+{
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        Eigen::Index const n = noise.rows();
+        return {Matrix::Identity(n, n), noise.diagonal()};
+    }
+    else
+    {
+        return weightedColumnsOf(symmetricFromLower<Matrix>(noise));
+    }
+}
+
 /** \returns whether every entry of \a matrix below its diagonal is zero: whether a covariance of which only the lower
  * triangle is read is diagonal, and so its own U-D factors.
  */
@@ -554,7 +574,7 @@ propagateUdWithNoise(
     UdGaussianParams<Space, Scalar> & state,
     R const & resolved,
     Scalar dt,
-    Eigen::MatrixBase<Noise> const & noise,
+    Noise const & noise,
     Reference const & about = {}
 )
 {
@@ -580,7 +600,7 @@ propagateUdWithNoise(
     }
     else if constexpr (propagatesByJacobian<Method, R>)
     {
-        auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+        auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
         auto step = stepWithJacobian(resolved, state.mean(), dt);
         propagateUd(state, step.jacobian, columns.columns, columns.weights, std::move(step.value));
         return {};
@@ -592,7 +612,7 @@ propagateUdWithNoise(
                 auto const f = ProcessStep{resolved, dt};
                 if constexpr (isLinearMethod<Method>)
                 {
-                    auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+                    auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
                     using Input = UdInput<Space, Scalar>;
                     using Problem =
                         Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
@@ -657,7 +677,7 @@ propagateUdWithNoise(
                     Eigen::Index const points = deviations.root.cols();
                     if (!deviations.centerNegative)
                     {
-                        auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+                        auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
                         using Stacked = MatrixOf<
                             Scalar,
                             N,
@@ -682,7 +702,7 @@ propagateUdWithNoise(
                     }
                     auto const spread = deviations.root.leftCols(points - 1);
                     auto const center = deviations.root.col(points - 1);
-                    MatrixType cov = symmetricFromLower<MatrixType>(noise);
+                    MatrixType cov = denseCovariance<MatrixType>(noise);
                     cov.noalias() += multiply(spread, spread.transpose());
                     cov.noalias() -= multiply(center, center.transpose());
                     internal::symmetrize(cov);
@@ -767,7 +787,19 @@ propagateInPlace(
             "a U-D filter's fixed-step model keeps the root of its noise: "
             "give the filter fixedStep(model, dt), or name its model with StepCaches::NoiseRoot"
         );
-        if constexpr (Model::HoldsNoiseRoot)
+        if constexpr (DiagonalExpression<typename Model::NoiseMatrix>)
+        {
+            // A diagonal Q is its own U-D factors: the identity's columns weighted by its variances.
+            Eigen::Index const n = state.differenceDimension();
+            propagateUd(
+                state,
+                model.transition(),
+                UdGaussianParams<Space, Scalar>::MatrixType::Identity(n, n),
+                model.noise().diagonal(),
+                model.propagate(state.space(), state.mean())
+            );
+        }
+        else if constexpr (Model::HoldsNoiseRoot)
         {
             propagateUd(
                 state,

@@ -9,6 +9,7 @@
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
+#include <EmrysFilter/Filters/ParticleFilter.h>
 #include <EmrysFilter/Filters/SqrtInfoFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Filters/UdKalmanFilter.h>
@@ -35,6 +36,8 @@ using Emrys::continuousNoise;
 using Emrys::InfoFilter;
 using Emrys::KalmanFilter;
 using Emrys::on;
+using Emrys::ParticleFilter;
+using Emrys::ParticleSet;
 using Emrys::PosteriorCramerRaoBound;
 using Emrys::processModel;
 using Emrys::SqrtInfoFilter;
@@ -366,4 +369,150 @@ TEST(DiagonalNoise, TheCramerRaoBoundMatchesTheDenseNoise)
     ASSERT_TRUE(diagonal.update(truth, diagonalFix).has_value());
     ASSERT_TRUE(dense.update(truth, denseFix).has_value());
     EXPECT_TRUE(diagonal.info().isApprox(dense.info(), 1e-13));
+}
+
+namespace
+{
+
+Eigen::Vector4d const processVariances{0.01, 0.02, 0.1, 0.2};
+
+// A constant velocity over the step whose Q is given as noise: its variances as a diagonal, or the dense matrix.
+template <typename Noise>
+auto
+constantVelocity(Noise const & noise)
+{
+    Eigen::Matrix4d f = Eigen::Matrix4d::Identity();
+    f.topRightCorner<2, 2>() = timeStep * Eigen::Matrix2d::Identity();
+    return processModel(affine(f), additiveNoise(noise));
+}
+
+// Propagates filter over its fixed step, true where it propagated: a KalmanFilter always does, and a form filter says.
+template <typename Filter>
+bool
+steppedOnce(Filter & filter)
+{
+    if constexpr (std::is_void_v<decltype(filter.propagate())>)
+    {
+        filter.propagate();
+        return true;
+    }
+    else
+    {
+        return filter.propagate().has_value();
+    }
+}
+
+// Two filters, one given each Q, propagate over the fixed step and take a fix in turn; their states agree to
+// tolerance at each step.
+template <typename DiagonalFilter, typename DenseFilter>
+void
+expectPropagatesAsTheDenseQ(DiagonalFilter diagonal, DenseFilter dense, double tolerance)
+{
+    for (int k = 1; k <= 4; ++k)
+    {
+        ASSERT_TRUE(steppedOnce(diagonal));
+        ASSERT_TRUE(steppedOnce(dense));
+        auto const expected = Emrys::toGaussian(dense.state());
+        ASSERT_TRUE(expected);
+        expectSameState(diagonal.state(), *expected, tolerance);
+        ASSERT_TRUE(diagonal.update(observe(methods::linearized(), denseFix, fixAt(k))));
+        ASSERT_TRUE(dense.update(observe(methods::linearized(), denseFix, fixAt(k))));
+    }
+}
+
+}  // namespace
+
+// A fixed step of a model whose additive noise is given by its variances holds Q, and its factor, as diagonals; one
+// whose noise is dense, or a composite with a dense part, holds them dense. A model that writes one block places its
+// diagonal on that block's coordinates.
+TEST(DiagonalNoise, AFixedStepHoldsADiagonalQ)
+{
+    auto const diagonal = Emrys::FixedStepModel{constantVelocity(processVariances.asDiagonal()), State{}, timeStep};
+    using DiagonalQ = decltype(diagonal)::NoiseMatrix;
+    static_assert(Emrys::DiagonalExpression<DiagonalQ>);
+    EXPECT_EQ(diagonal.noise().diagonal(), processVariances);
+    using Diagonal = std::remove_cvref_t<decltype(diagonal)>;
+    using Rooted =
+        Emrys::FixedStepModel<State, Diagonal::ModelType, Diagonal::MethodType, double, Emrys::StepCaches::NoiseRoot>;
+    auto const rooted = Rooted{diagonal};
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(rooted.noiseRoot())>, DiagonalQ>);
+    EXPECT_EQ(rooted.noiseRoot().diagonal(), processVariances.cwiseSqrt());
+    auto const dense =
+        Emrys::FixedStepModel{constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()}), State{}, timeStep};
+    static_assert(!Emrys::DiagonalExpression<decltype(dense)::NoiseMatrix>);
+
+    auto const velocityOnly = processModel(
+        [](auto const &, auto const &, auto const & x, auto) {
+            return x;
+        },
+        reads(path<Velocity>),
+        Emrys::writes(path<Velocity>),
+        additiveNoise(processVariances.tail<2>().asDiagonal())
+    );
+    auto const placed = Emrys::internal::processNoise<double>(velocityOnly, State{}, timeStep);
+    static_assert(Emrys::DiagonalExpression<std::remove_cvref_t<decltype(placed)>>);
+    EXPECT_EQ(placed.diagonal(), (Eigen::Vector4d{0.0, 0.0, 0.1, 0.2}));
+}
+
+// Each Gaussian form propagates by a diagonal Q as by the dense one: the covariance form adds it on the diagonal, the
+// square-root forms stack its standard deviations, and the U-D form weighs the identity's columns by its variances.
+TEST(DiagonalNoise, FiltersPropagateByADiagonalQAsByTheDenseQ)
+{
+    auto const initial = makeInitial();
+    auto const diagonal = Emrys::fixedStep(constantVelocity(processVariances.asDiagonal()), timeStep);
+    auto const dense = Emrys::fixedStep(constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()}), timeStep);
+    expectPropagatesAsTheDenseQ(KalmanFilter{diagonal, initial}, KalmanFilter{dense, initial}, 1e-13);
+    expectPropagatesAsTheDenseQ(
+        SqrtKalmanFilter{diagonal, toSqrt(initial).value()},
+        SqrtKalmanFilter{dense, toSqrt(initial).value()},
+        1e-12
+    );
+    expectPropagatesAsTheDenseQ(
+        InfoFilter{diagonal, toInfo(initial).value()},
+        InfoFilter{dense, toInfo(initial).value()},
+        1e-10
+    );
+    expectPropagatesAsTheDenseQ(
+        SqrtInfoFilter{diagonal, toSqrtInfo(initial).value()},
+        SqrtInfoFilter{dense, toSqrtInfo(initial).value()},
+        1e-10
+    );
+    expectPropagatesAsTheDenseQ(
+        UdKalmanFilter{diagonal, toUd(initial).value()},
+        UdKalmanFilter{dense, toUd(initial).value()},
+        1e-12
+    );
+}
+
+// A particle filter and simulate() draw a diagonal Q's noise as each normal times a standard deviation, which the
+// dense Q's Cholesky factor, that diagonal, gives from the same normals.
+TEST(DiagonalNoise, ParticlesAndSimulationDrawADiagonalQAsTheDenseQ)
+{
+    auto const diagonalModel = constantVelocity(processVariances.asDiagonal());
+    auto const denseModel = constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()});
+    auto rng = std::mt19937_64{5};
+    auto const initial = makeInitial();
+    auto const particles = ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 20, rng)};
+    auto diagonal = ParticleFilter{Emrys::FixedStepModel{diagonalModel, State{}, timeStep}, particles};
+    auto dense = ParticleFilter{Emrys::FixedStepModel{denseModel, State{}, timeStep}, particles};
+    auto diagonalRng = std::mt19937_64{11};
+    auto denseRng = std::mt19937_64{11};
+    for (int k = 0; k < 3; ++k)
+    {
+        diagonal.propagate(diagonalRng);
+        dense.propagate(denseRng);
+    }
+    for (Eigen::Index i = 0; i < dense.state().size(); ++i)
+    {
+        EXPECT_LT((diagonal.state().state(i) - dense.state().state(i)).cwiseAbs().maxCoeff(), 1e-14) << i;
+    }
+
+    auto const diagonalStep = Emrys::FixedStepModel{diagonalModel, State{}, timeStep};
+    auto const denseStep = Emrys::FixedStepModel{denseModel, State{}, timeStep};
+    auto simulateRng = std::mt19937_64{3};
+    auto referenceRng = std::mt19937_64{3};
+    Eigen::Vector4d const truth = initial.mean();
+    Eigen::Vector4d const fromDiagonal = Emrys::simulate(State{}, truth, diagonalStep, simulateRng);
+    Eigen::Vector4d const fromDense = Emrys::simulate(State{}, truth, denseStep, referenceRng);
+    EXPECT_LT((fromDiagonal - fromDense).cwiseAbs().maxCoeff(), 1e-14);
 }

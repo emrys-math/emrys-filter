@@ -1942,7 +1942,7 @@ applyRootDeviations(
     SqrtGaussianParams<Space, Scalar> & state,
     Deviations deviations,
     NoiseRoot const & noiseRoot,
-    Eigen::MatrixBase<Noise> const & noise
+    Noise const & noise
 )
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
@@ -1963,7 +1963,7 @@ applyRootDeviations(
     }
     auto const spread = deviations.root.leftCols(points - 1);
     auto const center = deviations.root.col(points - 1);
-    MatrixType cov = symmetricFromLower<MatrixType>(noise);
+    MatrixType cov = denseCovariance<MatrixType>(noise);
     cov.noalias() += multiply(spread, spread.transpose());
     cov.noalias() -= multiply(center, center.transpose());
     internal::symmetrize(cov);
@@ -2007,7 +2007,7 @@ propagateRootWithNoise(
     SqrtGaussianParams<Space, Scalar> & state,
     R const & resolved,
     Scalar dt,
-    Eigen::MatrixBase<Noise> const & noise,
+    Noise const & noise,
     Reference const & about = {}
 )
 {
@@ -2034,7 +2034,7 @@ propagateRootWithNoise(
     }
     else if constexpr (propagatesByJacobian<Method, R>)
     {
-        MatrixType const noiseRoot = defaultRoot(symmetricFromLower<MatrixType>(noise));
+        MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
         auto step = stepWithJacobian(resolved, state.mean(), dt);
         propagateRoot(state, step.jacobian, noiseRoot, std::move(step.value));
         return {};
@@ -2043,7 +2043,7 @@ propagateRootWithNoise(
     {
         return std::apply(
             [&](auto const &... inputs) -> std::expected<void, GaussianError> {
-                MatrixType const noiseRoot = defaultRoot(symmetricFromLower<MatrixType>(noise));
+                MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
                 auto const f = ProcessStep{resolved, dt};
                 using Input = RootInput<Space, Scalar>;
                 using Problem = Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
@@ -2367,7 +2367,7 @@ propagateRootInfoWithNoise(
     SqrtInfoGaussianParams<Space, Scalar> & state,
     R const & resolved,
     Scalar dt,
-    Eigen::MatrixBase<Noise> const & noise,
+    Noise const & noise,
     Reference const & about = {}
 )
 {
@@ -2388,7 +2388,7 @@ propagateRootInfoWithNoise(
             return std::unexpected{mean.error()};
         }
         VectorType const & reference = state.reference();
-        MatrixType total = symmetricFromLower<MatrixType>(noise);
+        MatrixType total = denseCovariance<MatrixType>(noise);
         if constexpr (isLinearizedAbout<Reference>)
         {
             // The step linearized about the given reference, in the chart of the form's own.
@@ -2609,12 +2609,12 @@ propagateRootsStaged(
     StateAt const & stateAt,
     ForEachState const & forEachState,
     Scratch & scratch,
-    Eigen::MatrixBase<Noise> const & noise
+    Noise const & noise
 )
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
     using MatrixType = typename Form::MatrixType;
-    MatrixType const noiseRoot = defaultRoot(symmetricFromLower<MatrixType>(noise));
+    MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
     if constexpr (std::is_same_v<Method, methods::Linearized>)
     {
         auto const evaluations = evaluateEachForStep<Scalar>(
