@@ -25,6 +25,7 @@ set(EMRYS_FILTER_USER_PAGES
   kalman-forms.md
   mixture-filters.md
   multiple-models.md
+  particle-filters.md
   filter-structure.md
   upkeep.md
   linearizing-about.md
