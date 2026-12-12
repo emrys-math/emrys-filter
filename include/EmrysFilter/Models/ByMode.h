@@ -9,11 +9,13 @@
  */
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 
+#include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -59,16 +61,18 @@ public:
     /// whether the alternative has a weight
     static constexpr bool Weighted = !std::is_same_v<Weight, internal::NoWeight>;
 
-    /** \a part, with no weight. */
-    explicit When(T part)
-        requires(!Weighted)
-        : m_part{std::move(part)}
+    /** \a part, with no weight, moved in or copied once (decisions.md [moved-models]). */
+    template <typename U>
+        requires(!Weighted && !std::is_same_v<std::remove_cvref_t<U>, When> && std::constructible_from<T, U>)
+    explicit When(U && part)
+        : m_part{std::forward<U>(part)}
     {}
 
-    /** \a part, with the weight \a weight. */
-    When(T part, Weight probability)
-        requires Weighted
-        : m_part{std::move(part)}
+    /** \a part, with the weight \a weight, moved in or copied once. */
+    template <typename U>
+        requires(Weighted && std::constructible_from<T, U>)
+    When(U && part, Weight probability)
+        : m_part{std::forward<U>(part)}
         , m_weight{probability}
     {}
 
@@ -211,14 +215,16 @@ remapped(When<Value, T, Weight> const & alternative, U part)
     }
 }
 
-/** \returns \a part as an alternative: itself if it is a When, and otherwise a positional When of it */
+/** \returns \a part as an alternative: itself, forwarded, if it is a When, so that ByMode moves it
+ * in once, and otherwise a positional When of it
+ */
 template <typename T>
-[[nodiscard]] typename AsWhenOf<std::decay_t<T>>::type
+[[nodiscard]] decltype(auto)
 asWhen(T && part)
 {
     if constexpr (isWhen<std::decay_t<T>>)
     {
-        return std::forward<T>(part);
+        return static_cast<T &&>(part);
     }
     else
     {
@@ -358,9 +364,13 @@ public:
     template <std::size_t I>
     using PartType = typename AlternativeType<I>::PartType;
 
-    /** \a alternatives, one per value of the axis \a Path_, in any order. */
-    explicit ByMode(Alternatives... alternatives)
-        : m_alternatives{std::move(alternatives)...}
+    /** \a alternatives, one per value of the axis \a Path_, in any order, each moved in or copied
+     * once (decisions.md [moved-models]).
+     */
+    template <typename... Given>
+        requires(internal::constructsEach<std::tuple<Alternatives...>, Given...>)
+    explicit ByMode(Given &&... alternatives)
+        : m_alternatives{std::forward<Given>(alternatives)...}
     {}
 
     /** \returns alternative \a I, as given */

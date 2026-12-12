@@ -10,6 +10,7 @@
  */
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <optional>
 #include <tuple>
@@ -373,9 +374,11 @@ public:
         typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace;  ///< the model's input
     using InnerOut = OutputSpaceOf<Model>;                                                 ///< and its output
 
-    /** The function of \a model placed. */
-    explicit PlacedStep(Model model)
-        : m_model{std::move(model)}
+    /** The function of \a model placed, the model moved in or copied once (decisions.md [moved-models]). */
+    template <typename M>
+        requires(!std::is_same_v<std::remove_cvref_t<M>, PlacedStep> && std::constructible_from<Model, M>)
+    explicit PlacedStep(M && model)
+        : m_model{std::forward<M>(model)}
     {}
 
     /** \returns the model placed */
@@ -815,9 +818,13 @@ private:
 
 public:
 
-    /** The function of \a model on every repetition. */
-    explicit EachStep(Model model)
-        : m_model{std::move(model)}
+    /** The function of \a model on every repetition, the model moved in or copied once (decisions.md
+     * [moved-models]).
+     */
+    template <typename M>
+        requires(!std::is_same_v<std::remove_cvref_t<M>, EachStep> && std::constructible_from<Model, M>)
+    explicit EachStep(M && model)
+        : m_model{std::forward<M>(model)}
     {}
 
     /** \returns the model placed */
@@ -1476,9 +1483,11 @@ class PlacedMeasure
 {
 public:
 
-    /** The function \a function placed. */
-    explicit PlacedMeasure(F function)
-        : m_function{std::move(function)}
+    /** The function \a function placed, moved in or copied once (decisions.md [moved-models]). */
+    template <typename G>
+        requires(!std::is_same_v<std::remove_cvref_t<G>, PlacedMeasure> && std::constructible_from<F, G>)
+    explicit PlacedMeasure(G && function)
+        : m_function{std::forward<G>(function)}
     {}
 
     /** \returns the measurement of \a x, a vector in the placed input space \a inSpace, in \a outSpace */
@@ -1669,9 +1678,11 @@ class MeasurementParts
 {
 public:
 
-    /** The function of \a models side by side. */
-    explicit MeasurementParts(Models... models)
-        : m_parts{std::move(models)...}
+    /** The function of \a models side by side, each moved in or copied once (decisions.md [moved-models]). */
+    template <typename... Given>
+        requires(constructsEach<std::tuple<Models...>, Given...>)
+    explicit MeasurementParts(Given &&... models)
+        : m_parts{std::forward<Given>(models)...}
     {}
 
     /** \returns the models, in order */
@@ -1762,7 +1773,14 @@ private:
 template <typename Out, typename... Models>
 struct SumOfLikelihoods
 {
-    std::tuple<Models...> parts;  ///< the models
+    /// the log-likelihood function of \a Model
+    template <typename Model>
+    using FunctionOf = std::remove_cvref_t<
+        decltype(std::declval<typename Model::template NamedArgumentType<NamedArgumentKind::logLikelihood> const &>()
+                     .function)>;
+
+    /// each model's log-likelihood function, all the sum reads of the models, which the composition holds
+    std::tuple<FunctionOf<Models>...> functions;
 
     /** \returns \f$ \sum_i \log p(z_i \mid x) \f$ at \a x, a vector in the whole's input \a inSpace */
     template <typename In, typename X, typename Z>
@@ -1791,12 +1809,7 @@ private:
         [&]<typename... Names>(std::tuple<Names...> *) {
             ((block<Names>(pout, pz) = block<Names>(outSpace, z)), ...);
         }(static_cast<CompositeBlocks<PartOut> *>(nullptr));
-        return callWithScalar<typename X::Scalar>(
-            std::get<I>(parts).template namedArgument<NamedArgumentKind::logLikelihood>().function,
-            pin,
-            px,
-            pz
-        );
+        return callWithScalar<typename X::Scalar>(std::get<I>(functions), pin, px, pz);
     }
 };
 
@@ -1834,78 +1847,93 @@ placedNoiseParts(Model const & model)
 }
 
 /** \returns the process model \a model placed on the block that \a Prefix names with the renames
- * \a renames (see on()), or on its repetition \a where where that is an integer
+ * \a renames (see on()), or on its repetition \a where where that is an integer; a model that is a
+ * temporary is moved into the placement (decisions.md [moved-models])
  */
-template <typename Prefix, typename Selection, typename Model, typename... Renames>
+template <typename Prefix, typename Selection, typename ModelArgument, typename... Renames>
 [[nodiscard]] auto
-placeProcess(Selection const & where, Model const & model, Renames const &...)
+placeProcess(Selection const & where, ModelArgument && model, Renames const &...)
 {
+    using Model = std::remove_cvref_t<ModelArgument>;
     static_assert(wholeStateRefused<Model>);
     using Placement = internal::Placement<Prefix, Selection, Model, Renames...>;
     using Step = PlacedStep<Prefix, Model, Selection>;
+    // The reads and writes are made before the model is moved into its step.
+    auto reads =
+        placedReads<typename Placement::ReadsArgument>(model.template namedArgument<NamedArgumentKind::reads>(), where);
+    auto writes = placedWrites<Prefix>(model, where);
     return ProcessFunction<
         Step,
         typename Placement::ReadsArgument,
         PlacedWrites<Prefix, Model, Selection>,
         typename Placement::AffineArgument,
         typename Placement::SharedArgument>{
-        Step{model},
-        placedReads<typename Placement::ReadsArgument>(model.template namedArgument<NamedArgumentKind::reads>(), where),
-        placedWrites<Prefix>(model, where),
+        Step{std::forward<ModelArgument>(model)},
+        std::move(reads),
+        std::move(writes),
         typename Placement::AffineArgument{},
         typename Placement::SharedArgument{}
     };
 }
 
 /** \returns the measurement model \a model placed on the block that \a Prefix names with the
- * renames \a renames (see on()), or on its repetition \a where where that is an integer
+ * renames \a renames (see on()), or on its repetition \a where where that is an integer; the
+ * function of a model that is a temporary is moved into the placement (decisions.md [moved-models])
  */
-template <typename Prefix, typename Selection, typename Model, typename... Renames>
+template <typename Prefix, typename Selection, typename ModelArgument, typename... Renames>
 [[nodiscard]] auto
-placeMeasurement(Selection const & where, Model const & model, Renames const &...)
+placeMeasurement(Selection const & where, ModelArgument && model, Renames const &...)
 {
+    using Model = std::remove_cvref_t<ModelArgument>;
     static_assert(wholeStateRefused<Model>);
     using Placement = internal::Placement<Prefix, Selection, Model, Renames...>;
     using InnerIn = typename Model::template NamedArgumentType<NamedArgumentKind::reads>::InputSpace;
     using ReadsArgument = typename Placement::ReadsArgument;
     using AffineArgument = typename Placement::AffineArgument;
     using SharedArgument = typename Placement::SharedArgument;
-    auto const function = [&] {
+    auto function = [&] {
         if constexpr (Model::HasFunction)
         {
-            return PlacedMeasure<Prefix, typename Model::FunctionType, InnerIn, Selection>{model.function()};
+            return PlacedMeasure<Prefix, typename Model::FunctionType, InnerIn, Selection>{
+                std::forward<ModelArgument>(model).function()
+            };
         }
         else
         {
             return NoFunction{};
         }
     }();
+    // The named arguments are placed into new ones, read from the model, whose function alone has moved.
     return std::apply(
         [&](auto const &... namedArguments) {
             return MeasurementFunction<
-                std::remove_cvref_t<decltype(function)>,
+                decltype(function),
                 decltype(placedArgument<Prefix, InnerIn, ReadsArgument, AffineArgument, SharedArgument>(
                     namedArguments,
                     where
                 ))...>{
-                function,
+                std::move(function),
                 placedArgument<Prefix, InnerIn, ReadsArgument, AffineArgument, SharedArgument>(namedArguments, where)...
             };
         },
-        model.namedArguments()
+        std::as_const(model).namedArguments()
     );
 }
 
 /** \returns the process model \a model placed on every repetition of the repeated block that
- * \a Prefix names with the renames \a renames (see onEach()), or on each that \a where selects
+ * \a Prefix names with the renames \a renames (see onEach()), or on each that \a where selects; a
+ * model that is a temporary is moved into the placement (decisions.md [moved-models])
  */
-template <typename Prefix, typename Selection, typename Model, typename... Renames>
+template <typename Prefix, typename Selection, typename ModelArgument, typename... Renames>
 [[nodiscard]] auto
-placeEach(Selection const & where, Model const & model, Renames const &...)
+placeEach(Selection const & where, ModelArgument && model, Renames const &...)
 {
+    using Model = std::remove_cvref_t<ModelArgument>;
     static_assert(wholeStateRefused<Model>);
     using Each = EachPlacement<Prefix, Model, Selection, Renames...>;
     using Step = EachStep<Prefix, Model, Selection, Renames...>;
+    // The reads are made before the model is moved into its step.
+    auto reads = Each::makeReads(model.template namedArgument<NamedArgumentKind::reads>(), where);
     if constexpr (std::tuple_size_v<typename Each::SharedNames> == 0)
     {
         return ProcessFunction<
@@ -1913,8 +1941,8 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
             typename Each::ReadsOfEach,
             typename Each::WritesOfEach,
             typename Each::AffineOfEach>{
-            Step{model},
-            Each::makeReads(model.template namedArgument<NamedArgumentKind::reads>(), where),
+            Step{std::forward<ModelArgument>(model)},
+            std::move(reads),
             Each::makeWrites(where),
             typename Each::AffineOfEach{}
         };
@@ -1927,8 +1955,8 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
             typename Each::WritesOfEach,
             typename Each::AffineOfEach,
             typename Each::SharedOfEach>{
-            Step{model},
-            Each::makeReads(model.template namedArgument<NamedArgumentKind::reads>(), where),
+            Step{std::forward<ModelArgument>(model)},
+            std::move(reads),
             Each::makeWrites(where),
             typename Each::AffineOfEach{},
             typename Each::SharedOfEach{}
@@ -1952,11 +1980,16 @@ placeEach(Selection const & where, Model const & model, Renames const &...)
  * auto const pair = blockwise(on<Ownship>(vehicle), on<Target>(vehicle, on<TargetForce>(path<SpecificForce>)));
  * \endcode
  */
-template <typename Path, ProcessModel Model, typename... Renames>
+template <typename Path, typename Model, typename... Renames>
+    requires ProcessModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-on(Model const & model, Renames const &... renames)
+on(Model && model, Renames const &... renames)
 {
-    return internal::placeProcess<internal::AsTagPath<Path>>(internal::NoSelection{}, model, renames...);
+    return internal::placeProcess<internal::AsTagPath<Path>>(
+        internal::NoSelection{},
+        std::forward<Model>(model),
+        renames...
+    );
 }
 
 /** \ingroup Models
@@ -1973,16 +2006,17 @@ on(Model const & model, Renames const &... renames)
  * auto const fleet = blockwise(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
  * \endcode
  */
-template <typename Path, typename Selection, ProcessModel Model, typename... Renames>
+template <typename Path, typename Selection, typename Model, typename... Renames>
+    requires ProcessModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-on(SelectedPath<Path, Selection> const & where, Model const & model, Renames const &... renames)
+on(SelectedPath<Path, Selection> const & where, Model && model, Renames const &... renames)
 {
     static_assert(
         internal::RepetitionIndex<Selection>,
         "on(path<Block>[k], model) places a model on one repetition; onEach(path<Block>[repetitions], model) places "
         "it on each of several"
     );
-    return internal::placeProcess<Path>(where.selection, model, renames...);
+    return internal::placeProcess<Path>(where.selection, std::forward<Model>(model), renames...);
 }
 
 /** \ingroup Models
@@ -1992,11 +2026,16 @@ on(SelectedPath<Path, Selection> const & where, Model const & model, Renames con
  * has it and otherwise an input of the call by its tag unless \a renames rename it, as on() of a
  * process model does. Its output is its own, since a measurement is not part of the state.
  */
-template <typename Path, MeasurementModel Model, typename... Renames>
+template <typename Path, typename Model, typename... Renames>
+    requires MeasurementModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-on(Model const & model, Renames const &... renames)
+on(Model && model, Renames const &... renames)
 {
-    return internal::placeMeasurement<internal::AsTagPath<Path>>(internal::NoSelection{}, model, renames...);
+    return internal::placeMeasurement<internal::AsTagPath<Path>>(
+        internal::NoSelection{},
+        std::forward<Model>(model),
+        renames...
+    );
 }
 
 /** \ingroup Models
@@ -2006,16 +2045,17 @@ on(Model const & model, Renames const &... renames)
  * into the state it reads running through the repetition. Its items in that block select no
  * repetitions; one outside it is kept, as on<Path>(model) keeps it.
  */
-template <typename Path, typename Selection, MeasurementModel Model, typename... Renames>
+template <typename Path, typename Selection, typename Model, typename... Renames>
+    requires MeasurementModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-on(SelectedPath<Path, Selection> const & where, Model const & model, Renames const &... renames)
+on(SelectedPath<Path, Selection> const & where, Model && model, Renames const &... renames)
 {
     static_assert(
         internal::RepetitionIndex<Selection>,
         "on(path<Block>[k], model) places a model on one repetition; a measurement of several is a composition of "
         "placements, or a model whose reads() selects them"
     );
-    return internal::placeMeasurement<Path>(where.selection, model, renames...);
+    return internal::placeMeasurement<Path>(where.selection, std::forward<Model>(model), renames...);
 }
 
 /** \ingroup Models
@@ -2031,11 +2071,16 @@ on(SelectedPath<Path, Selection> const & where, Model const & model, Renames con
  * auto const fleet = blockwise(on<Ownship>(vehicle), onEach<Targets>(vehicle, on<TargetForces>(path<SpecificForce>)));
  * \endcode
  */
-template <typename Path, ProcessModel Model, typename... Renames>
+template <typename Path, typename Model, typename... Renames>
+    requires ProcessModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-onEach(Model const & model, Renames const &... renames)
+onEach(Model && model, Renames const &... renames)
 {
-    return internal::placeEach<internal::AsTagPath<Path>>(internal::NoSelection{}, model, renames...);
+    return internal::placeEach<internal::AsTagPath<Path>>(
+        internal::NoSelection{},
+        std::forward<Model>(model),
+        renames...
+    );
 }
 
 /** \ingroup Models
@@ -2050,9 +2095,10 @@ onEach(Model const & model, Renames const &... renames)
  * auto const fleet = blockwise(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
  * \endcode
  */
-template <typename Path, typename Selection, ProcessModel Model, typename... Renames>
+template <typename Path, typename Selection, typename Model, typename... Renames>
+    requires ProcessModel<std::remove_cvref_t<Model>>
 [[nodiscard]] auto
-onEach(SelectedPath<Path, Selection> const & where, Model const & model, Renames const &... renames)
+onEach(SelectedPath<Path, Selection> const & where, Model && model, Renames const &... renames)
 {
     static_assert(
         !internal::RepetitionIndex<Selection>,
@@ -2064,16 +2110,18 @@ onEach(SelectedPath<Path, Selection> const & where, Model const & model, Renames
         "onEach(path<Block>[repetitions], model) places a model on repetitions of the repeated block the path names, "
         "so the path ends at it"
     );
-    return internal::placeEach<Path>(where.selection, model, renames...);
+    return internal::placeEach<Path>(where.selection, std::forward<Model>(model), renames...);
 }
 
 namespace internal
 {
 
-/** \returns the measurement model of \a models side by side (see blockwise()) */
-template <typename... Models>
+/** \returns the measurement model of \a models, of the types \a Models, side by side (see
+ * blockwise()), each that is a temporary moved into it (decisions.md [moved-models])
+ */
+template <typename... Models, typename... Given>
 [[nodiscard]] auto
-composeMeasurements(Models... models)
+composeMeasurements(Given &&... models)
 {
     static_assert((wholeStateRefused<Models> && ...));
     // A whole-state model has no writes() either, which its own refusal says.
@@ -2127,7 +2175,12 @@ composeMeasurements(Models... models)
         if constexpr (likelihoods > 0)
         {
             using Sum = SumOfLikelihoods<typename WritesArgument::OutputSpace, Models...>;
-            return std::tuple_cat(withNoise, std::tuple{LogLikelihood<Sum>{Sum{std::tuple{models...}}}});
+            return std::tuple_cat(
+                withNoise,
+                std::tuple{LogLikelihood<Sum>{
+                    Sum{std::tuple{models.template namedArgument<NamedArgumentKind::logLikelihood>().function...}}
+                }}
+            );
         }
         else
         {
@@ -2137,7 +2190,7 @@ composeMeasurements(Models... models)
     return std::apply(
         [&](auto const &... each) {
             return MeasurementFunction<Function, std::remove_cvref_t<decltype(each)>...>{
-                Function{std::move(models)...},
+                Function{std::forward<Given>(models)...},
                 each...
             };
         },
@@ -2164,7 +2217,7 @@ template <MeasurementModel... Models>
 [[nodiscard]] auto
 blockwise(Models &&... models)
 {
-    return internal::composeMeasurements(std::remove_cvref_t<Models>{std::forward<Models>(models)}...);
+    return internal::composeMeasurements<std::remove_cvref_t<Models>...>(std::forward<Models>(models)...);
 }
 
 }  // namespace Emrys

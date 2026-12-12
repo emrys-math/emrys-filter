@@ -177,17 +177,26 @@ public:
     template <internal::NamedArgumentKind K>
     using NamedArgumentType = typename Set::template Type<K>;
 
-    /** The model of \a function with \a namedArguments. */
-    explicit MeasurementFunction(F function, NamedArguments... namedArguments)
-        : m_function{std::move(function)}
-        , m_namedArguments{std::move(namedArguments)...}
+    /** The model of \a function with \a namedArguments, each moved in or copied once [moved-models]. */
+    template <typename G, typename... Ns>
+        requires(internal::constructsEach<std::tuple<F, NamedArguments...>, G, Ns...>)
+    explicit MeasurementFunction(G && function, Ns &&... namedArguments)
+        : m_function{std::forward<G>(function)}
+        , m_namedArguments{std::forward<Ns>(namedArguments)...}
     {}
 
     /** \returns the function */
     [[nodiscard]] F const &
-    function() const
+    function() const &
     {
         return m_function;
+    }
+
+    /** \returns the function, to move from a model that is a temporary */
+    [[nodiscard]] F &&
+    function() &&
+    {
+        return std::move(m_function);
     }
 
     /** \returns the named argument of kind \a K, which the model must have */

@@ -9,6 +9,7 @@
  */
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <tuple>
 #include <type_traits>
@@ -293,9 +294,11 @@ public:
     /// a function marked to write its Jacobians
     static constexpr bool WritesPointJacobians = true;
 
-    /** \a function marked. */
-    explicit WritesJacobiansFunction(F function)
-        : m_function{std::move(function)}
+    /** \a function marked, moved in or copied once (decisions.md [moved-models]). */
+    template <typename G>
+        requires(!std::is_same_v<std::remove_cvref_t<G>, WritesJacobiansFunction> && std::constructible_from<F, G>)
+    explicit WritesJacobiansFunction(G && function)
+        : m_function{std::forward<G>(function)}
     {}
 
     /** \returns the function marked */

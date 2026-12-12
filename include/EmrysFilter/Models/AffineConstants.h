@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Models/Batched.h>
@@ -180,11 +181,15 @@ public:
     template <typename Name>
     static constexpr bool ConstantColumns = (std::is_same_v<ConstantName<Constants>, Name> || ... || false);
 
-    /** \a function with the constant items \a constants and the offset \a offset. */
-    ConstantAffineFunction(F function, std::tuple<Constants...> constants, Offset offset)
-        : m_function{std::move(function)}
-        , m_constants{std::move(constants)}
-        , m_offset{std::move(offset)}
+    /** \a function with the constant items \a constants and the offset \a offset, each moved in or
+     * copied once (decisions.md [moved-models]).
+     */
+    template <typename G, typename C, typename O>
+        requires(internal::constructsEach<std::tuple<F, std::tuple<Constants...>, Offset>, G, C, O>)
+    ConstantAffineFunction(G && function, C && constants, O && offset)
+        : m_function{std::forward<G>(function)}
+        , m_constants{std::forward<C>(constants)}
+        , m_offset{std::forward<O>(offset)}
     {}
 
     /** \returns the function given, which reads its own items alone */

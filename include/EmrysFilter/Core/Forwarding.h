@@ -4,11 +4,13 @@
  * How a function that stores a matrix argument takes it (decisions.md [forwarded-matrices]): the concept
  * MatrixExpression, which constrains its forwarding reference so that an rvalue is
  * moved, and internal::castScalar(), which forwards a matrix that already has the scalar
- * rather than copying it; and internal::forwardLike(), std::forward_like for every standard
- * library. Read Allocation.h next.
+ * rather than copying it; internal::forwardLike(), std::forward_like for every standard
+ * library; and internal::constructsEach, the constraint on a constructor that forwards a model to
+ * its member (decisions.md [moved-models]). Read Allocation.h next.
  */
 
 #include <concepts>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -95,6 +97,20 @@ forwardLike(U && u) noexcept
 {
     return static_cast<ForwardedLike<T, U>>(u);
 }
+
+/** Whether each type of \a Members, a std::tuple, is constructible from the argument in its place
+ * among \a Args, as many as there are: the constraint on a constructor that forwards each argument
+ * to its member, so that a model it keeps is moved in once (decisions.md [moved-models]).
+ */
+template <typename Members, typename... Args>
+inline constexpr bool constructsEach = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Members, typename... Args>
+    requires(sizeof...(Members) == sizeof...(Args))
+inline constexpr bool constructsEach<std::tuple<Members...>, Args...> = (std::constructible_from<Members, Args> && ...);
+
+/// \endcond
 
 }  // namespace internal
 

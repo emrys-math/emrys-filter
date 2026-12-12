@@ -18,7 +18,7 @@ Read the index, then the decisions your change touches.
 | **Core and cross-cutting** | |
 | [allocation](#allocation) | Allocation happens only where it's needed, once, and the caller controls it |
 | [forwarded-matrices](#forwarded-matrices) | A function that stores a matrix argument forwards it; one that reads it takes `MatrixBase const &` |
-| [moved-models](#moved-models) | A filter's constructor moves the model once, from its parameter into where the filter keeps it |
+| [moved-models](#moved-models) | A model given as a temporary moves once into each object that holds it, and is never copied |
 | [embedded-builds](#embedded-builds) | The library builds warning-free, without exceptions, and for Cortex-M |
 | [value-preconditions](#value-preconditions) | No floating-point value reaches undefined behavior or a loop that does not end, whether or not an assertion checks it |
 | [fallible-steps](#fallible-steps) | A step returns a `std::expected` exactly when it can fail on valid inputs, and generic code tells the two apart at compile time |
@@ -174,17 +174,17 @@ Read the index, then the decisions your change touches.
 
 ### moved-models
 
-*A filter's constructor moves the model once, from its parameter into where the filter keeps it.*
+*A model given as a temporary moves once into each object that holds it, and is never copied.*
 
-**Rule.** A filter's public constructors take the process model, the state, the method, and the upkeep by value. Each forwards them, by rvalue reference, to one constructor that takes `std::in_place_t` first and initializes the members: protected where a derived filter forwards to it too, private otherwise. Whatever lies between that constructor and the member the model lands in takes it by rvalue reference: a recursion's constructor, which has a `const &` overload beside it for a caller's own copy, and a helper that builds the recursion or a switching model. So a model given as a temporary moves once, and one given from a chain and a motion moves twice, the motion into the switching model and that into the recursion; neither is copied.
+**Rule.** A model, or a function a model is made of, given as a temporary moves once into each object that comes to hold it, and is copied only where the caller gives its own. A filter's public constructors take the process model, the state, the method, and the upkeep by value. Each forwards them, by rvalue reference, to one constructor that takes `std::in_place_t` first and initializes the members: protected where a derived filter forwards to it too, private otherwise. Whatever lies between that constructor and the member the model lands in takes it by rvalue reference: a recursion's constructor, which has a `const &` overload beside it for a caller's own copy, and a helper that builds the recursion or a switching model. A function that makes a model takes it by value, as `fixedStep()` and `withMethod()` do, or by forwarding reference, as `processModel()`, `on()`, and `blockwise()` do, and the class it makes takes it by forwarding reference, constrained by `internal::constructsEach`, so that it is moved into the member directly. A conversion from a model that is a temporary, a `FixedStepModel` from an `UnboundFixedStep` or from one with other caches, or a `SwitchingModel` from one of unbound steps, moves its models out of it. So a model moves once per holder: once into a filter, three times through `KalmanFilter{fixedStep(model, dt), initial}` (the unbound step, the `FixedStepModel`, the filter), and twice through a filter built from a chain and a motion (the switching model, the recursion).
 
-**Why.** A model of fixed-size Eigen matrices moves by copying them, so each by-value step between the constructor and the member is a copy of the model per construction, whose cost grows with the model. Whether the compiler removes such a copy depends on the code around it: in the `gaussian_mixture` example a 272-byte copy appeared when an unrelated change made the filter larger (#84).
+**Why.** A model of fixed-size Eigen matrices moves by copying them, so each by-value step between the constructor and the member is a copy of the model per construction, whose cost grows with the model. Whether the compiler removes such a copy depends on the code around it: in the `gaussian_mixture` example a 272-byte copy appeared when an unrelated change made the filter larger (#84). A function that reads a model through a `const &` and keeps it copies the model even when the caller has no further use for it, as `on()` and a binding of `fixedStep()` did.
 
-**Rejected.** Forwarding references in the public constructors, which the deduction guides would have to deduce through and which would take any type that converts. Leaving the elision to the optimizer, which removes a copy or not with the size of the code around it.
+**Rejected.** Forwarding references in the filters' public constructors, which the deduction guides would have to deduce through and which would take any type that converts; the model classes have no deduction guides, so theirs take forwarding references. Leaving the elision to the optimizer, which removes a copy or not with the size of the code around it. Building a model in place in its holder from a callable that makes it, which would save the one move per holder at the cost of an interface no caller writes.
 
-**Evidence.** `tests/Filters/model_moves.cpp` counts the copies and moves of a model through every filter's constructors.
+**Evidence.** `tests/Filters/model_moves.cpp` counts the copies and moves of a model through every filter's constructors and every function that makes a model of another.
 
-**Where.** The `std::in_place_t` constructors of `KalmanFilter`, `MixtureFilter`, `ImmFilter`, `RbParticleFilter`, and `RbPointMassFilter`; the constructors of `KalmanRecursion`, `ImmRecursion`, `PointSteps`, and `SwitchingModel`; `AmmFilter::switchingOf()`.
+**Where.** The `std::in_place_t` constructors of `KalmanFilter`, `MixtureFilter`, `ImmFilter`, `RbParticleFilter`, `RbPointMassFilter`, and `FixedStepModel`; the constructors of `KalmanRecursion`, `ImmRecursion`, `PointSteps`, `SwitchingModel`, `ProcessFunction`, `MeasurementFunction`, `Blockwise`, `When`, `ByMode`, `ModelWithMethod`, `UnboundFixedStep`, and the placed and wrapped functions; `AmmFilter::switchingOf()`; `internal::constructsEach` in `Core/Forwarding.h`; `on()`, `onEach()`, and the measurement `blockwise()` in `Models/Placement.h`.
 
 ### embedded-builds
 

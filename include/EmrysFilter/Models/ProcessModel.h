@@ -714,10 +714,12 @@ public:
     using OutputSpace =
         typename internal::ProcessWrites<Whole, NamedArgumentType<internal::NamedArgumentKind::writes>>::OutputSpace;
 
-    /** The model of \a function with \a namedArguments. */
-    explicit ProcessFunction(F function, NamedArguments... namedArguments)
-        : m_function{std::move(function)}
-        , m_namedArguments{std::move(namedArguments)...}
+    /** The model of \a function with \a namedArguments, each moved in or copied once [moved-models]. */
+    template <typename G, typename... Ns>
+        requires(internal::constructsEach<std::tuple<F, NamedArguments...>, G, Ns...>)
+    explicit ProcessFunction(G && function, Ns &&... namedArguments)
+        : m_function{std::forward<G>(function)}
+        , m_namedArguments{std::forward<Ns>(namedArguments)...}
     {}
 
     /** \returns the function */
@@ -2965,9 +2967,11 @@ public:
     /** The output space: the Composite of the blocks written, in order. */
     using OutputSpace = typename WritesArgument::OutputSpace;
 
-    /** The composition of \a models. */
-    explicit Blockwise(Models... models)
-        : m_parts{std::move(models)...}
+    /** The composition of \a models, each moved in or copied once [moved-models]. */
+    template <typename... Parts>
+        requires(internal::constructsEach<std::tuple<Models...>, Parts...>)
+    explicit Blockwise(Parts &&... models)
+        : m_parts{std::forward<Parts>(models)...}
         , m_reads{std::apply(
               [](Models const &... parts) {
                   return internal::unionReads<ReadsArgument>(parts...);
@@ -5571,18 +5575,29 @@ public:
     using MethodType = Method_;  ///< the propagation method
     using TimeType = Time_;      ///< the time step's type
 
-    /** \a model taken over the step \a dt, propagating by \a method */
-    UnboundFixedStep(Model_ model, Time_ dt, Method_ method)
-        : m_model{std::move(model)}
-        , m_method{std::move(method)}
-        , m_timeStep{std::move(dt)}
+    /** \a model taken over the step \a dt, propagating by \a method, each moved in or copied once
+     * (decisions.md [moved-models])
+     */
+    template <typename M, typename T, typename N>
+        requires(internal::constructsEach<std::tuple<Model_, Time_, Method_>, M, T, N>)
+    UnboundFixedStep(M && model, T && dt, N && method)
+        : m_model{std::forward<M>(model)}
+        , m_method{std::forward<N>(method)}
+        , m_timeStep{std::forward<T>(dt)}
     {}
 
     /** \returns the process model taken over the step */
     [[nodiscard]] Model_ const &
-    model() const
+    model() const &
     {
         return m_model;
+    }
+
+    /** \returns the process model taken over the step, to move from a step that is a temporary */
+    [[nodiscard]] Model_ &&
+    model() &&
+    {
+        return std::move(m_model);
     }
 
     /** \returns the propagation method */
@@ -5725,16 +5740,8 @@ public:
      * TimeStep, converted once to \a Scalar_ (see \ref Time).
      */
     FixedStepModel(Model_ model, Space_ const & space, TimeStep<Scalar_> auto const & dt, Method_ method = {})
-        : m_model{std::move(model)}
-        , m_method{std::move(method)}
-        , m_timeStep{internal::toScalarTime<Scalar_>(dt)}
-        , m_noise{internal::processNoise<Scalar_>(m_model, space, m_timeStep)}
-        , m_noiseRoot{rootOf(m_noise)}
-        , m_transition{transitionOf(m_model, space, m_timeStep)}
-        , m_transitionInverse{inverseOf(m_transition)}
-    {
-        internal::assertPartitions(m_model, space);
-    }
+        : FixedStepModel{std::in_place, std::move(model), space, internal::toScalarTime<Scalar_>(dt), std::move(method)}
+    {}
 
     /** \a other with the caches \a Caches_ in place of its own: its model, step, \f$ Q \f$, and
      * \f$ F \f$ are copied, and a cache it doesn't hold is computed. Implicit, so that a filter keeps
@@ -5753,13 +5760,46 @@ public:
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
 
+    /** \a other with the caches \a Caches_ in place of its own, as from a copy, but with its model
+     * and method moved (decisions.md [moved-models]).
+     */
+    template <StepCaches Other>
+        requires(Other != Caches_)
+    FixedStepModel(FixedStepModel<Space_, Model_, Method_, Scalar_, Other> && other)
+        : m_model{std::move(other.m_model)}
+        , m_method{std::move(other.m_method)}
+        , m_timeStep{other.m_timeStep}
+        , m_noise{std::move(other.m_noise)}
+        , m_noiseRoot{rootFrom(other, m_noise)}
+        , m_transition{transitionFrom(other)}
+        , m_transitionInverse{inverseFrom(other, m_transition)}
+    {}
+
     /** \a step bound to the space \a Space_, which is fixed-size and so has one instance: how a filter
      * given fixedStep(model, dt) makes its model. Implicit, so that a filter's constructor takes
      * the step where its deduction guide names this type.
      */
     template <TimeStep<Scalar_> Time>
     FixedStepModel(UnboundFixedStep<Model_, Method_, Time> const & step)
-        : FixedStepModel{step.model(), internal::boundSpace<Space_>(), step.timeStep(), step.method()}
+        : FixedStepModel{
+              std::in_place,
+              step.model(),
+              internal::boundSpace<Space_>(),
+              internal::toScalarTime<Scalar_>(step.timeStep()),
+              step.method()
+          }
+    {}
+
+    /** \a step bound as from a copy, but with its model moved (decisions.md [moved-models]). */
+    template <TimeStep<Scalar_> Time>
+    FixedStepModel(UnboundFixedStep<Model_, Method_, Time> && step)
+        : FixedStepModel{
+              std::in_place,
+              std::move(step).model(),
+              internal::boundSpace<Space_>(),
+              internal::toScalarTime<Scalar_>(step.timeStep()),
+              step.method()
+          }
     {}
 
     /** \returns what the process model's types say about whether it writes every coordinate of
@@ -5851,6 +5891,26 @@ public:
     }
 
 private:
+
+    template <Space, typename, typename, RealScalar, StepCaches>
+    friend class FixedStepModel;
+
+    /** \a model taken over the step \a dt in \a space, propagating by \a method: what the other
+     * constructors make, with the model and the method moved in or copied once (decisions.md
+     * [moved-models])
+     */
+    template <typename M, typename N>
+    FixedStepModel(std::in_place_t, M && model, Space_ const & space, Scalar_ dt, N && method)
+        : m_model{std::forward<M>(model)}
+        , m_method{std::forward<N>(method)}
+        , m_timeStep{dt}
+        , m_noise{internal::processNoise<Scalar_>(m_model, space, m_timeStep)}
+        , m_noiseRoot{rootOf(m_noise)}
+        , m_transition{transitionOf(m_model, space, m_timeStep)}
+        , m_transitionInverse{inverseOf(m_transition)}
+    {
+        internal::assertPartitions(m_model, space);
+    }
 
     /** \returns the model's transition matrix over the step \a dt in \a space, or nothing where the
      * model doesn't cache one

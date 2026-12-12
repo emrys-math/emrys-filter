@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -62,10 +63,12 @@ public:
     using ModelType = Model_;    ///< the process model
     using MethodType = Method_;  ///< the propagation method
 
-    /** \a model, propagated by \a method. */
-    ModelWithMethod(Model_ model, Method_ method)
-        : m_model{std::move(model)}
-        , m_method{std::move(method)}
+    /** \a model, propagated by \a method, each moved in or copied once (decisions.md [moved-models]). */
+    template <typename M, typename N>
+        requires(internal::constructsEach<std::tuple<Model_, Method_>, M, N>)
+    ModelWithMethod(M && model, N && method)
+        : m_model{std::forward<M>(model)}
+        , m_method{std::forward<N>(method)}
     {}
 
     /** \returns the process model */
@@ -331,23 +334,26 @@ struct BoundMotionOf<ByMode<P, When<Values, Parts, Weights>...>, Space, Scalar, 
 /// \endcond
 
 /** \returns \a motion converted to \a Target, a motion of the same shape whose process models each
- * convert from its: how a filter binds fixed-step models to its state's space
+ * convert from its: how a filter binds fixed-step models to its state's space. The models of a
+ * motion that is a temporary are moved (decisions.md [moved-models]).
  */
 template <typename Target, typename Motion>
 [[nodiscard]] Target
-convertMotion(Motion const & motion)
+convertMotion(Motion && motion)
 {
-    if constexpr (isByModePart<Motion>)
+    if constexpr (isByModePart<std::remove_cvref_t<Motion>>)
     {
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return Target{typename Target::template AlternativeType<I>{
-                convertMotion<typename Target::template PartType<I>>(motion.template alternative<I>().part())
-            }...};
-        }(std::make_index_sequence<Motion::Count>{});
+            return Target{
+                typename Target::template AlternativeType<I>{convertMotion<typename Target::template PartType<I>>(
+                    forwardLike<Motion>(motion.template alternative<I>().part())
+                )}...
+            };
+        }(std::make_index_sequence<std::remove_cvref_t<Motion>::Count>{});
     }
     else
     {
-        return Target(motion);
+        return Target(std::forward<Motion>(motion));
     }
 }
 
@@ -455,22 +461,18 @@ public:
 
     /** The chain \a chain on the modes, and the motion \a motion, copied, one process model or a ByMode of them. */
     SwitchingModel(ChainType chain, Motion_ const & motion)
-        : SwitchingModel{std::move(chain), Motion_(motion)}
-    {}
+        : m_chain{std::move(chain)}
+        , m_motion{motion}
+    {
+        checkMotion();
+    }
 
     /** As SwitchingModel(chain, motion), with \a motion moved in once (decisions.md [moved-models]). */
     SwitchingModel(ChainType chain, Motion_ && motion)
         : m_chain{std::move(chain)}
         , m_motion{std::move(motion)}
     {
-        if constexpr (FixedSteps)
-        {
-            EMRYS_FILTER_ASSERT(sharesOneStep() && "a switching model's fixed-step models must share one step");
-        }
-        EMRYS_FILTER_ASSERT(
-            internal::servesEveryValue(m_motion, modeSpace()) && "give one process model per value of the axis that "
-                                                                  "selects it"
-        );
+        checkMotion();
     }
 
     /** The continuous-time chain \a chain taken over the step of the fixed-step models of \a motion,
@@ -478,7 +480,7 @@ public:
      */
     SwitchingModel(ContinuousTimeMarkovChain<ModeSpace_, Scalar_> const & chain, Motion_ const & motion)
         requires FixedSteps
-        : SwitchingModel{chain.transition(firstStep(motion)), Motion_(motion)}
+        : SwitchingModel{chain.transition(firstStep(motion)), motion}
     {}
 
     /** As SwitchingModel(chain, motion) with a continuous-time chain, with \a motion moved in once. */
@@ -510,8 +512,23 @@ public:
     template <typename Other>
         requires(!std::is_same_v<Other, Motion_>)
     SwitchingModel(SwitchingModel<ModeSpace_, Scalar_, Other> const & other)
-        : SwitchingModel{other.chain(), internal::convertMotion<Motion_>(other.motion())}
-    {}
+        : m_chain{other.chain()}
+        , m_motion{internal::convertMotion<Motion_>(other.motion())}
+    {
+        checkMotion();
+    }
+
+    /** \a other with each of its models converted to this one's, as from a copy, but with its models
+     * moved (decisions.md [moved-models]).
+     */
+    template <typename Other>
+        requires(!std::is_same_v<Other, Motion_>)
+    SwitchingModel(SwitchingModel<ModeSpace_, Scalar_, Other> && other)
+        : m_chain{std::move(other.chain())}
+        , m_motion{internal::convertMotion<Motion_>(std::move(other.motion()))}
+    {
+        checkMotion();
+    }
 
     /** \returns the Markov chain on the modes */
     [[nodiscard]] ChainType const &
@@ -633,6 +650,20 @@ public:
     }
 
 private:
+
+    /** Asserts that the fixed-step models share one step and that the motion serves every mode. */
+    void
+    checkMotion() const
+    {
+        if constexpr (FixedSteps)
+        {
+            EMRYS_FILTER_ASSERT(sharesOneStep() && "a switching model's fixed-step models must share one step");
+        }
+        EMRYS_FILTER_ASSERT(
+            internal::servesEveryValue(m_motion, modeSpace()) && "give one process model per value of the axis that "
+                                                                  "selects it"
+        );
+    }
 
     /** \returns whether the fixed-step models all share one step */
     [[nodiscard]] bool
