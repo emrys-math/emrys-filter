@@ -57,6 +57,25 @@ set(DOXYGEN_USE_MATHJAX YES)
 set(DOXYGEN_MATHJAX_VERSION MathJax_3)
 set(DOXYGEN_MATHJAX_EXTENSIONS ams)
 set(DOXYGEN_SOURCE_BROWSER NO)
+
+# The pages' look is doxygen-awesome-css (MIT), fetched at a release and not copied into the
+# repository. Each of its releases supports a range of Doxygen's, named in its release notes, so
+# raise it together with the Doxygen that tools/install_doxygen.sh installs. This is its
+# sidebar-only layout: the navigation tree at the left and no title bar above the page. The theme
+# needs the tree, the index left on, the sidebar not full height, and Doxygen's light colors, over
+# which it follows the reader's light or dark setting by itself.
+FetchContent_Declare(doxygen_awesome_css
+  URL https://github.com/jothepro/doxygen-awesome-css/archive/refs/tags/v2.5.0.tar.gz
+  URL_HASH SHA256=959b6e9369a0f5c7c0a9beba34b18a02bc5e788e68f6733975908f133a784dd5
+)
+FetchContent_MakeAvailable(doxygen_awesome_css)
+set(DOXYGEN_HTML_EXTRA_STYLESHEET
+  "${doxygen_awesome_css_SOURCE_DIR}/doxygen-awesome.css"
+  "${doxygen_awesome_css_SOURCE_DIR}/doxygen-awesome-sidebar-only.css")
+set(DOXYGEN_GENERATE_TREEVIEW YES)
+set(DOXYGEN_DISABLE_INDEX NO)
+set(DOXYGEN_FULL_SIDEBAR NO)
+set(DOXYGEN_HTML_COLORSTYLE LIGHT)
 set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpage.md")
 
 doxygen_add_docs(docs
