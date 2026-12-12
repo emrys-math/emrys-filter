@@ -11,7 +11,8 @@
 // methods::unscented() at alpha = 1, beta = 2, kappa = 0, the defaults of both libraries, with a
 // measurement model that reads the whole state, so that the sigma points spread over the whole
 // state as mherb/kalman's do; one that read only the position would spread fewer points with
-// other weights. Compare mherb_ranging.h.
+// other weights. Each is given the ranges' noise as a dense covariance or by its variances, as
+// emrys_ranging.h is. Compare mherb_ranging.h.
 
 #include "emrys_ranging.h"
 #include "scenario.h"
@@ -31,8 +32,14 @@
 namespace Ranging
 {
 
-/// The ranging filter \a Kind with EmrysFilter in \a Scalar.
-template <int Dimension, int AnchorCount, FilterKind Kind, typename Scalar = double>
+/// The ranging filter \a Kind with EmrysFilter in \a Scalar, given the ranges' noise as \a Noise
+/// says.
+template <
+    int Dimension,
+    int AnchorCount,
+    FilterKind Kind,
+    typename Scalar = double,
+    RangeNoise Noise = RangeNoise::Dense>
 class EmrysRangingKind
 {
 public:
@@ -45,7 +52,7 @@ public:
 
     explicit EmrysRangingKind(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeNoise{Ranges::Zero(), RangeMatrix{Scalar(scenario.rangeStdDev * scenario.rangeStdDev) * RangeMatrix::Identity()}}
+        , m_rangeNoise{makeRangeNoise<Noise, Scalar>(scenario)}
         , m_filter{makeFilter(scenario)}
     {}
 
@@ -120,13 +127,25 @@ public:
                             (-(toAnchor.array().rowwise() / distances.transpose().array())).matrix().transpose();
                     }
                 };
-            auto const model = Emrys::measurementModel(
-                withJacobian,
-                Emrys::writesJacobians(),
-                Emrys::reads(Emrys::path<Position<Dimension>>),
-                Emrys::additiveNoise(std::cref(m_rangeNoise))
-            );
-            return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
+            auto const reads = Emrys::reads(Emrys::path<Position<Dimension>>);
+            auto const noise = Emrys::additiveNoise(std::cref(m_rangeNoise));
+            if constexpr (Noise == RangeNoise::Variances)
+            {
+                // Variances alone name no space, so the model names its output space.
+                auto const model = Emrys::measurementModel(
+                    withJacobian,
+                    Emrys::writesJacobians(),
+                    reads,
+                    Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
+                    noise
+                );
+                return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
+            }
+            else
+            {
+                auto const model = Emrys::measurementModel(withJacobian, Emrys::writesJacobians(), reads, noise);
+                return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
+            }
         }
     }
 
@@ -157,7 +176,6 @@ private:
     /// Whether the filter keeps a root or factors of the covariance, and its steps return a result.
     static constexpr bool KeepsFactors = isSqrt(Kind) || isUd(Kind);
 
-    using RangeMatrix = Eigen::Matrix<Scalar, AnchorCount, AnchorCount>;
     using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
     // The square-root and U-D forms read the factor of the noise, and the covariance form nothing.
     using StepModel = Emrys::FixedStepModel<
@@ -200,9 +218,9 @@ private:
         }
     }
 
-    Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;                 ///< one anchor per column
-    Emrys::GaussianParams<Emrys::Linear<AnchorCount>, Scalar> m_rangeNoise;  ///< independent noise on each range
-    Filter m_filter;                                                         ///< the filter
+    Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
+    RangeNoiseOf<Noise, AnchorCount, Scalar> m_rangeNoise;    ///< independent noise on each range
+    Filter m_filter;                                          ///< the filter
 };
 
 }  // namespace Ranging

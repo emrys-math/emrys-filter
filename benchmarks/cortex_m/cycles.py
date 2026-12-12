@@ -13,7 +13,15 @@ import subprocess
 import sys
 
 # The programs in the order of the table's rows within a case, the hand code first as the reference.
-PROGRAMS = ["hand", "emrysfilter", "tinyekf", "emrysfilter_ud", "kfcore"]
+PROGRAMS = [
+    "hand",
+    "emrysfilter",
+    "emrysfilter_variances",
+    "tinyekf",
+    "emrysfilter_ud",
+    "emrysfilter_ud_variances",
+    "kfcore",
+]
 
 
 def run(ctest, build_dir, name, core):

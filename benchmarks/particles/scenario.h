@@ -22,13 +22,15 @@ using Scenario = Ranging::Scenario<Dimension, AnchorCount>;
 
 /// How the EmrysFilter filter gets the likelihood of the ranges: from the density of the
 /// measurement's additive Gaussian noise, which the library evaluates by factorizing R once and
-/// solving against it at each particle; from the measurement's own closed form for independent
-/// ranges, which is what the plain-Eigen filter computes; or from the noise's density at the ranges
-/// of a batched function, which computes every particle's in one call (decisions.md
-/// [batched-functions]).
+/// solving against it at each particle; from the density of the same noise given by its variances,
+/// which the library keeps diagonal and evaluates in closed form (decisions.md [diagonal-noise]);
+/// from the measurement's own closed form for independent ranges, which is what the plain-Eigen
+/// filter computes; or from the noise's density at the ranges of a batched function, which computes
+/// every particle's in one call (decisions.md [batched-functions]).
 enum class Likelihood
 {
     Noise,
+    Variances,
     Own,
     Batched
 };

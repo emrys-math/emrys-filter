@@ -4,7 +4,8 @@
 // scalar KFCore has. Both run Thornton's propagation and Bierman's update, so they compute the same
 // posterior by nearly the same arithmetic; EmrysFilter's propagation weighs the process noise's
 // Cholesky factor by ones where KFCore's weighs its U-D factors by their diagonal, and EmrysFilter
-// solves the ranges' noise into independent components, which a diagonal noise leaves as they are.
+// decorrelates the ranges by their noise, which a diagonal noise leaves as they are: given as a
+// dense matrix, it finds the noise diagonal at run time, and given by its variances, by its type.
 // The EmrysFilter EKF's consistency carries to KFCore's through the agreement; agreement.cpp tests
 // it. Issue #35.
 
@@ -38,7 +39,7 @@ TYPED_TEST(RangingKfCoreTest, ImplementationsAgree)
     double const tolerance = Ranging::agreementTolerance<float>;
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, 500, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, TypeParam::Noise>{scenario};
     auto kfcore = Ranging::KfCoreRanging<D, A>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {

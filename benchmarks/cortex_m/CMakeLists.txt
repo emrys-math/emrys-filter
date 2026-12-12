@@ -170,14 +170,15 @@ function(emrys_cortex_m_program target core test)
 endfunction()
 
 # The footprint programs, by the value of FOOTPRINT_FILTER that footprint.cpp reads.
-set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf emrysfilter_ud kfcore)
+set(EMRYS_FOOTPRINT_PROGRAMS
+  simulator emrysfilter hand tinyekf emrysfilter_ud kfcore emrysfilter_variances emrysfilter_ud_variances)
 
 set(footprint_arguments)
 set(footprint_targets)
 set(cycles_targets)
 foreach(core IN LISTS EMRYS_CORES)
   emrys_cortex_m_program(ranging_${core} ${core} cortex_m.ranging.${core} ranging.cpp startup.cpp)
-  foreach(index RANGE 5)
+  foreach(index RANGE 7)
     list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
     set(target footprint_${name}_${core})
     emrys_cortex_m_program(${target} ${core} cortex_m.footprint.${name}.${core} footprint.cpp startup.cpp)
@@ -194,7 +195,7 @@ foreach(core IN LISTS EMRYS_CORES)
   # The cycles of a step, on a board only, since QEMU does not model the cycle counter: a program
   # per filter, by the value of CYCLES_FILTER that cycles.cpp reads, numbered as the footprint's.
   if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
-    foreach(index RANGE 1 5)
+    foreach(index RANGE 1 7)
       list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
       set(target cycles_${name}_${core})
       emrys_cortex_m_program(${target} ${core} cortex_m.cycles.${name}.${core} cycles.cpp startup.cpp)

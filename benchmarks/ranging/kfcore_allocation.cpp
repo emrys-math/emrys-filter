@@ -36,7 +36,7 @@ TYPED_TEST(RangingKfCoreAllocation, StepsDoNotAllocate)
     constexpr int A = TypeParam::AnchorCount;
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, 21, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, TypeParam::Noise>{scenario};
     auto kfcore = Ranging::KfCoreRanging<D, A>{scenario};
     emrys.propagate();
     emrys.update(ranges[0]);

@@ -47,7 +47,18 @@ constexpr int LabelWidth = 23;
 [[nodiscard]] char const *
 nameOf(Likelihood kind)
 {
-    return kind == Likelihood::Noise ? "noise" : kind == Likelihood::Own ? "own" : "batch";
+    switch (kind)
+    {
+        case Likelihood::Noise:
+            return "noise";
+        case Likelihood::Variances:
+            return "vars";
+        case Likelihood::Own:
+            return "own";
+        case Likelihood::Batched:
+            return "batch";
+    }
+    return "";
 }
 
 /// Benchmarks one case at \a count particles and prints its row, or reports that the filters
@@ -122,9 +133,10 @@ template <int D, int A>
 benchmarkSize(Options const & options, Eigen::Index count)
 {
     bool const noise = benchmarkCase<D, A, Likelihood::Noise>(options, count);
+    bool const variances = benchmarkCase<D, A, Likelihood::Variances>(options, count);
     bool const own = benchmarkCase<D, A, Likelihood::Own>(options, count);
     bool const batch = benchmarkCase<D, A, Likelihood::Batched>(options, count);
-    return noise && own && batch;
+    return noise && variances && own && batch;
 }
 
 }  // namespace
@@ -147,7 +159,8 @@ main(int argc, char ** argv)
         );
         std::printf(
             "Case: dimension, anchor count, particle count, and whether the likelihood comes from the noise's\n"
-            "density, the measurement's own closed form, or the noise's density at a batched function's ranges.\n"
+            "density, the density of the noise given by its variances, the measurement's own closed form, or the\n"
+            "noise's density at a batched function's ranges.\n"
             "Ratio: EmrysFilter's time over Eigen's.\n\n"
         );
         Benchmark::printColumns("case   particles  lik.", LabelWidth);

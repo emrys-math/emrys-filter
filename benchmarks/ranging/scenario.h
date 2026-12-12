@@ -35,6 +35,16 @@ enum class Factorization
     EigenLlt
 };
 
+/// How EmrysFilter's filters are given the ranges' noise, independent with one variance per range:
+/// as a dense covariance, or by its variances, which the library keeps diagonal, so that it adds
+/// the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
+/// (decisions.md [diagonal-noise]).
+enum class RangeNoise
+{
+    Dense,
+    Variances
+};
+
 /// Which Kalman filter an implementation runs: for the pairs against mherb/kalman, which has the
 /// first four, the extended and the unscented, each in the covariance form or the square-root form;
 /// and for the pair against KFCore, the extended filter in U-D form.
