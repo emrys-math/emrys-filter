@@ -61,6 +61,7 @@ A filter owns a process model and a state, propagates the state through time, an
 | Carry a posterior that is not one Gaussian as a mixture of them, from a box of components to one, and take outliers by mixture noise | [mixture-filters.md](mixture-filters.md) |
 | Track a system that switches between models, by an interacting multiple model filter, and tell which of several models holds | [multiple-models.md](multiple-models.md) |
 | Carry a posterior as particles, resample them, guide them by a measurement, and sample only the blocks that need it | [particle-filters.md](particle-filters.md) |
+| Carry a posterior over the cells of a grid, or over the values of a hidden Markov model | [grid-filters.md](grid-filters.md) |
 | See what the filters share, and what each does with a part of its state that a measurement rules out | [filter-structure.md](filter-structure.md) |
 | Resample, roughen, prune, or repair a filter's state between steps | [upkeep.md](upkeep.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |

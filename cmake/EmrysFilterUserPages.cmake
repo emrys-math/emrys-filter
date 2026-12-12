@@ -26,6 +26,7 @@ set(EMRYS_FILTER_USER_PAGES
   mixture-filters.md
   multiple-models.md
   particle-filters.md
+  grid-filters.md
   filter-structure.md
   upkeep.md
   linearizing-about.md
