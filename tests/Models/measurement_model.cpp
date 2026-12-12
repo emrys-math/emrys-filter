@@ -129,8 +129,9 @@ TEST(MeasurementModel, ALinearModelUpdatesAsTheKalmanFilterDoes)
     EXPECT_LT((posteriorCov - cov).norm(), 1e-12);
 }
 
-// additiveNoise() and on<>() take a covariance as a diagonal, its variances, and hold the dense
-// matrix it is, so a model given the diagonal updates exactly as one given that matrix.
+// additiveNoise() and on<>() take a covariance as a diagonal, its variances, and hold it as a diagonal matrix
+// (decisions.md [diagonal-noise]); a model given the diagonal updates as one given the dense matrix it is, to rounding,
+// since the diagonal is added to S alone.
 TEST(MeasurementModel, NoiseTakesADiagonalCovariance)
 {
     auto const variances = Eigen::Vector2d{0.1, 0.4};
@@ -138,10 +139,12 @@ TEST(MeasurementModel, NoiseTakesADiagonalCovariance)
     auto const diagonal = additiveNoise(variances.asDiagonal());
     using Noise = std::remove_cvref_t<decltype(diagonal)>;
     static_assert(Noise::ZeroMean);
-    static_assert(std::is_same_v<Noise::Distribution, Eigen::Matrix2d>);
-    EXPECT_EQ(diagonal.distribution(), r);
+    static_assert(std::is_same_v<Noise::Distribution, Eigen::DiagonalMatrix<double, 2>>);
+    EXPECT_EQ(diagonal.distribution().toDenseMatrix(), r);
     [[maybe_unused]] auto const placed = additiveNoise(on<Position>(variances.asDiagonal()));
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(std::get<0>(placed.parts()).value)>, Eigen::Matrix2d>);
+    static_assert(std::is_same_v<
+                  std::remove_cvref_t<decltype(std::get<0>(placed.parts()).value)>,
+                  Eigen::DiagonalMatrix<double, 2>>);
 
     auto const prior = makePrior();
     Eigen::Vector2d const z{3.5, 3.8};
@@ -151,10 +154,11 @@ TEST(MeasurementModel, NoiseTakesADiagonalCovariance)
     auto const expected = update(prior, observe(dense, z));
     auto const actual = update(prior, observe(fromDiagonal, z));
     ASSERT_TRUE(expected && actual);
-    EXPECT_EQ(actual->branches.front().posterior.mean(), expected->branches.front().posterior.mean());
-    EXPECT_EQ(
-        actual->branches.front().posterior.covarianceLower(),
-        expected->branches.front().posterior.covarianceLower()
+    EXPECT_LT((actual->branches.front().posterior.mean() - expected->branches.front().posterior.mean()).norm(), 1e-14);
+    EXPECT_LT(
+        (actual->branches.front().posterior.covarianceLower() - expected->branches.front().posterior.covarianceLower())
+            .norm(),
+        1e-14
     );
 }
 

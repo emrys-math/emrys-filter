@@ -76,7 +76,19 @@ widenedLogDensity(Noise const & noise, Residual const & residual, Omega const & 
         EMRYS_FILTER_ASSERT(density && "the measurement noise must factorize");
         return Scalar(density->logDensity(residual));
     };
-    if constexpr (isGaussianMixture<Noise>)
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        // The widened covariance is dense whatever the noise was.
+        using Widened = GaussianParams<Linear<Omega::RowsAtCompileTime, Omega::MaxRowsAtCompileTime>, Scalar>;
+        using Matrix = typename Widened::MatrixType;
+        Matrix cov = omega;
+        addNoiseCovariance(cov, noise);
+        auto const widened = Widened{Widened::VectorType::Zero(cov.rows()), std::move(cov)};
+        auto const density = widened.toDensity();
+        EMRYS_FILTER_ASSERT(density && "the measurement noise must factorize");
+        return Scalar(density->logDensity(residual));
+    }
+    else if constexpr (isGaussianMixture<Noise>)
     {
         auto const total = noise.logTotalWeight();
         EMRYS_FILTER_ASSERT(total && "the noise mixture's weights must be valid");
@@ -208,8 +220,7 @@ fillLogLikelihoods(
         if constexpr (R::InputCount == 0 && R::BatchedFunction)
         {
             // The function once per batch, its outputs after its inputs in the scratch.
-            auto const & noise = resolved.noise().distribution();
-            auto const density = noise.toDensity();
+            auto const density = noiseDensity(resolved.noise().distribution());
             EMRYS_FILTER_ASSERT(density && "the measurement noise must factorize");
             using InMatrix = typename R::template InMatrix<Scalar>;
             using OutMatrix = typename R::template OutMatrix<Scalar>;
@@ -243,8 +254,7 @@ fillLogLikelihoods(
         }
         else if constexpr (R::InputCount == 0)
         {
-            auto const & noise = resolved.noise().distribution();
-            auto const density = noise.toDensity();
+            auto const density = noiseDensity(resolved.noise().distribution());
             EMRYS_FILTER_ASSERT(density && "the measurement noise must factorize");
             forEachIndex(std::forward<P>(policy), states.cols(), [&](Eigen::Index j) {
                 auto const predicted = valueOf(resolved.evaluateAtState(states.col(j))).eval();

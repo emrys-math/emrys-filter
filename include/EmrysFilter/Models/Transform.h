@@ -3610,10 +3610,10 @@ plusNoise(GaussianParams<Space, Scalar> const & result, Noise const & noise)
 {
     using Matrix = typename GaussianParams<Space, Scalar>::MatrixType;
     Matrix cov = symmetricFromLower<Matrix>(result.covarianceLower());
-    cov += symmetricFromLower<Matrix>(noise.covarianceLower().template cast<Scalar>());
+    addNoiseCovariance(cov, noise);
     return GaussianParams<Space, Scalar>{
         result.space(),
-        Emrys::plus(result.space(), result.mean(), noise.mean().template cast<Scalar>()),
+        plusNoiseMean(result.space(), result.mean(), noise),
         std::move(cov)
     };
 }
@@ -3628,10 +3628,9 @@ plusNoise(OutputWithCross<InputSpace, Space, Form, Scalar> const & result, Noise
     using Result = OutputWithCross<InputSpace, Space, Form, Scalar>;
     using Matrix = typename Result::OutputMatrix;
     Matrix inputs = result.inputsCovariance();
-    inputs += symmetricFromLower<Matrix>(noise.covarianceLower().template cast<Scalar>());
+    addNoiseCovariance(inputs, noise);
     auto const & space = result.output().space();
-    typename Result::OutputVector mean =
-        Emrys::plus(space, result.output().mean(), noise.mean().template cast<Scalar>());
+    typename Result::OutputVector mean = plusNoiseMean(space, result.output().mean(), noise);
     if constexpr (std::is_same_v<Form, RootForm>)
     {
         return Result{

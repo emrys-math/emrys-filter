@@ -859,7 +859,7 @@ template <typename X>
 [[nodiscard]] consteval int
 noiseRowsAtCompileTime()
 {
-    if constexpr (MatrixExpression<X>)
+    if constexpr (CovarianceExpression<X>)
     {
         return X::RowsAtCompileTime;
     }

@@ -218,7 +218,8 @@ updateGivenShared(
     auto const & noise = resolved.noise().distribution();
     using InnovationMatrix = typename std::remove_cvref_t<decltype(y)>::MatrixType;
     using InnovationVector = typename std::remove_cvref_t<decltype(y)>::DifferenceVectorType;
-    InnovationMatrix s = y.covarianceLower() + noise.covarianceLower();
+    InnovationMatrix s = y.covarianceLower();
+    s += noiseCovarianceOf(noise);
     auto const factored = innovationCholesky<typename R::InnovationRepair>(s);
     if (!factored)
     {
@@ -251,7 +252,7 @@ updateGivenShared(
     auto const updatePoint = [&](Eigen::Index i, auto const & value) {
         // The predicted measurement moved by the noise's mean, and the observation's residual from it.
         InnovationVector residual =
-            observedResidual<Scalar>(resolved, y.space(), Emrys::plus(y.space(), value, noise.mean()));
+            observedResidual<Scalar>(resolved, y.space(), plusNoiseMean(y.space(), value, noise));
         // One forward substitution, |L^-1 r|^2, where a solve and a dot product take two and more.
         Scalar const nis = cholesky.inverseQuadraticForm(residual);
         result.nisData[std::size_t(i)] = nis;
@@ -334,9 +335,11 @@ updateGivenShared(
             posterior.sharedCovariance() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
                 auto linearization = statisticalLinearization(predicted);
                 using Linearization = decltype(linearization);
+                InnovationMatrix unexplained = linearization.errorCov;
+                unexplained += noiseCovarianceOf(noise);
                 return JosephTerms<typename Linearization::JacobianMatrix, InnovationMatrix>{
                     std::move(linearization.jacobian),
-                    InnovationMatrix{linearization.errorCov + noise.covarianceLower()}
+                    std::move(unexplained)
                 };
             });
         }

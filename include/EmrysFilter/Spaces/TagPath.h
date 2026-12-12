@@ -590,12 +590,16 @@ struct HeldOf<X>
     using type = typename CrtpDerived<X>::PlainObject;
 };
 
-/** A diagonal, such as a covariance given by its variances, held as the dense matrix it is. */
+/** A diagonal, such as a covariance given by its variances, held as a diagonal matrix of its
+ * entries, so that what reads it knows from the type that the rest is zero (decisions.md
+ * [diagonal-noise]). A reference to one, as <tt>std::cref()</tt> gives, is held as a copy, as a
+ * dense matrix's is.
+ */
 template <DiagonalExpression X>
 struct HeldOf<X>
 {
-    /** The plain dense matrix. */
-    using type = typename X::DenseMatrixType;
+    /** The plain diagonal matrix. */
+    using type = typename std::remove_cvref_t<X>::PlainObject;
 };
 
 /** \a value placed on the repetitions that \a Selection selects of the repeated block the path

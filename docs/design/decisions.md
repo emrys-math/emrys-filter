@@ -76,6 +76,7 @@ Read the index, then the decisions your change touches.
 | **Models** | |
 | [method-per-measurement](#method-per-measurement) | Each measurement chooses its transform method |
 | [additive-noise](#additive-noise) | Additive noise is explicit, and it may be a mixture |
+| [diagonal-noise](#diagonal-noise) | Noise given by its variances stays an Eigen diagonal matrix, and the code that reads it branches on that type |
 | [weighted-branches](#weighted-branches) | An update returns weighted branches |
 | [switching-models](#switching-models) | A switching process model is a set of per-mode models plus Π |
 | [by-mode](#by-mode) | A part of a model that depends on the mode is `byMode<Axis>()` of alternatives labeled by value |
@@ -862,6 +863,20 @@ Read the index, then the decisions your change touches.
 **Rejected.** Mixture input noise, which would need a transform per component. A kind of noise for an uncertain input (`inputNoise()`): it is a thing the function reads, like a block of the state. A scalar variance for every axis, as `continuousNoise()` takes, which reads as a standard deviation as easily as a variance.
 
 **Where.** `Models/NamedArguments.h` (`internal::placeNoise()`), `Models/MeasurementReads.h`.
+
+### diagonal-noise
+
+*Noise given by its variances stays an Eigen diagonal matrix, and the code that reads it branches on that type.*
+
+**Rule.** A covariance given as a diagonal, `variances.asDiagonal()`, to `additiveNoise()`, `on()`, or `onEach()` is held as an `Eigen::DiagonalMatrix`. Additive noise of a diagonal alone, or of parts placed by path that are all diagonal, reaches the update as that diagonal; a dense part beside a diagonal one makes the whole a dense Gaussian, and a block-diagonal noise is dense. Each reader of the noise takes either covariance through a few overloads in `internal`: the mean it shifts the prediction by (none, for a covariance alone), its covariance added to a matrix (on the diagonal alone), its log-density (a closed form, with no factorization), and a draw (each normal times a standard deviation, the draw the dense noise makes from the same normals). A reader that has no use for the diagonal, such as a likelihood widened by uncertain inputs, adds it to a dense matrix. `affine()` reads a diagonal placed as columns as the dense matrix it is, and `continuousNoise()` adds a diagonal density to a dense $Q$, since a model's dynamics couple what a density leaves independent. Mixture components and noise by mode are `GaussianParams`.
+
+**Why.** A diagonal is the common case of noise, independent readings, and a dense matrix of it is added, factored, and copied in full where its variances would do (#61). Eigen's `DiagonalMatrix` already stores the variances alone, adds to a dense matrix on its diagonal, and scales rows and columns, so the type says what the noise is and nothing of the library's own needs to.
+
+**Rejected.** A distribution of the library's own for diagonal noise, whose accessors would mimic `GaussianParams`'s: it saves no reader any code that an overload on Eigen's type doesn't. A covariance storage parameter of `GaussianParams`: a state's covariance is dense after its first update, so it would reach every use of a Gaussian to serve only the noise. A run-time check for a diagonal: the storage and copies stay dense, and every path gains a branch. An isotropic case, $\sigma^2 I$: it would save storing the other variances, and a scalar alone reads as a standard deviation as easily as a variance [additive-noise].
+
+**Evidence.** `tests/Models/diagonal_noise.cpp`.
+
+**Where.** `Spaces/TagPath.h` (`internal::HeldOf`), `Models/NamedArguments.h` (`internal::placeNoise()` and the overloads after it), `Models/MeasurementReads.h` (`innovationCovariancePlus()`), `Models/Simulation.h`.
 
 ### weighted-branches
 

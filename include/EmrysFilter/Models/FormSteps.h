@@ -249,8 +249,9 @@ assembleLinearization(
             "branches are collapsed by moment matching, is the covariance form's (decisions.md [gaussian-forms])"
         );
         auto const & noise = resolved.noise().distribution();
-        result.predicted = Emrys::plus(measurementSpace, predicted, noise.mean());
-        result.noise = omega + symmetricFromLower<NoiseMatrix>(noise.covarianceLower());
+        result.predicted = plusNoiseMean(measurementSpace, predicted, noise);
+        result.noise = omega;
+        addNoiseCovariance(result.noise, noise);
     }
     internal::symmetrize(result.noise);
     observeLinearization<Scalar>(resolved, result);

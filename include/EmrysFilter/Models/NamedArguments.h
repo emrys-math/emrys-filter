@@ -28,6 +28,7 @@
 #include <EmrysFilter/Models/PointOutput.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
+#include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -657,25 +658,25 @@ struct OnPathParts<OnEach<X, Path, Selection>>
 };
 
 /** Whether \a T is a constant item of affine(), <tt>on<Name>(H)</tt> or <tt>onEach<Block>(H)</tt>,
- * or either of a selection: a matrix placed on an input.
+ * or either of a selection: a matrix placed on an input, dense or diagonal.
  */
 template <typename T>
 inline constexpr bool isConstantItem = false;
 
 /** An OnPath of a matrix is one. */
 template <typename X, typename Path, typename Selection>
-inline constexpr bool isConstantItem<OnPath<X, Path, Selection>> = MatrixExpression<X>;
+inline constexpr bool isConstantItem<OnPath<X, Path, Selection>> = MatrixExpression<X> || DiagonalExpression<X>;
 
 /** An OnEach of a matrix is one. */
 template <typename X, typename Path, typename Selection>
-inline constexpr bool isConstantItem<OnEach<X, Path, Selection>> = MatrixExpression<X>;
+inline constexpr bool isConstantItem<OnEach<X, Path, Selection>> = MatrixExpression<X> || DiagonalExpression<X>;
 
 /** Whether \a T is an offset() part of a block, <tt>on<Block>(c)</tt>. */
 template <typename T>
 inline constexpr bool isOffsetPart = [] {
     if constexpr (isConstantItem<T>)
     {
-        return OnPathParts<T>::Unselected;
+        return OnPathParts<T>::Unselected && MatrixExpression<typename OnPathParts<T>::Value>;
     }
     else
     {
@@ -708,6 +709,27 @@ pointNameOf(Item const *)
     }
 }
 
+/** \returns the constant item \a item of affine() with a diagonal matrix made the dense matrix it
+ * is, since the columns of \f$ H \f$ are read as a dense block, and \a item itself otherwise
+ */
+template <template <typename, typename, typename> typename Placed, typename X, typename Path, typename Selection>
+[[nodiscard]] auto
+denseConstant(Placed<X, Path, Selection> const & item)
+{
+    if constexpr (!DiagonalExpression<X>)
+    {
+        return item;
+    }
+    else if constexpr (std::is_same_v<Selection, NoSelection>)
+    {
+        return Placed<typename X::DenseMatrixType, Path, Selection>{item.value.toDenseMatrix()};
+    }
+    else
+    {
+        return Placed<typename X::DenseMatrixType, Path, Selection>{item.value.toDenseMatrix(), item.selection};
+    }
+}
+
 /** \returns \a item as the tuple of the constant items it gives affine() */
 template <typename Item>
 [[nodiscard]] auto
@@ -715,7 +737,7 @@ constantOf(Item const & item)
 {
     if constexpr (isConstantItem<Item>)
     {
-        return std::tuple<Item>{item};
+        return std::tuple{denseConstant(item)};
     }
     else
     {
@@ -1069,7 +1091,7 @@ inline constexpr bool isGaussianMixture<GaussianMixtureParams<Space, Scalar, All
  * noise over the differences of what it covers, whose space the model's output gives.
  */
 template <typename T>
-inline constexpr bool isNoiseCovariance = MatrixExpression<T>;
+inline constexpr bool isNoiseCovariance = CovarianceExpression<T>;
 
 /** Whether \a T places a covariance alone by tag path, <tt>on<Path>(R)</tt> or <tt>onEach<Path>(R)</tt>. */
 template <typename T>
@@ -1854,7 +1876,7 @@ using ZeroMeanOf =
     Eigen::Matrix<typename X::Scalar, X::RowsAtCompileTime, 1, Eigen::ColMajor, X::MaxRowsAtCompileTime, 1>;
 
 /** \returns the covariance \a part placed on a block as a zero-mean %Gaussian in the block's space */
-template <typename Space, MatrixExpression X, typename Path>
+template <typename Space, CovarianceExpression X, typename Path>
 [[nodiscard]] auto
 noiseFactor(Space const & space, OnPath<X, Path> const & part)
 {
@@ -1866,7 +1888,7 @@ noiseFactor(Space const & space, OnPath<X, Path> const & part)
 /** \returns the covariance \a part placed on the repetitions it selects as a zero-mean %Gaussian in
  * their space: the block that is repeated for one, or a repeated block of their count for several
  */
-template <typename Space, MatrixExpression X, typename Path, typename Selection>
+template <typename Space, CovarianceExpression X, typename Path, typename Selection>
 [[nodiscard]] auto
 noiseFactor(Space const & space, OnPath<X, Path, Selection> const & part)
 {
@@ -1881,7 +1903,7 @@ noiseFactor(Space const & space, OnPath<X, Path, Selection> const & part)
 /** \returns the covariance \a part placed on each repetition it selects as a zero-mean %Gaussian in
  * one repetition's space
  */
-template <typename Space, MatrixExpression X, typename Path, typename Selection>
+template <typename Space, CovarianceExpression X, typename Path, typename Selection>
 [[nodiscard]] auto
 noiseFactor(Space const &, OnEach<X, Path, Selection> const & part)
 {
@@ -1893,7 +1915,7 @@ noiseFactor(Space const &, OnEach<X, Path, Selection> const & part)
 /** \returns the covariance \a part placed on each repetition of a block as a zero-mean %Gaussian in
  * one repetition's space
  */
-template <typename Space, MatrixExpression X, typename Path>
+template <typename Space, CovarianceExpression X, typename Path>
 [[nodiscard]] auto
 noiseFactor(Space const &, OnEach<X, Path> const & part)
 {
@@ -1912,11 +1934,26 @@ noiseFactor(Space const &, OnEach<X, Path> const & part)
     }
 }
 
+/** Whether \a T, a part of additiveNoise(), places a diagonal covariance by tag path. */
+template <typename T>
+inline constexpr bool placesDiagonal = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X, typename Path, typename Selection>
+inline constexpr bool placesDiagonal<OnPath<X, Path, Selection>> = DiagonalExpression<X>;
+
+template <typename X, typename Path, typename Selection>
+inline constexpr bool placesDiagonal<OnEach<X, Path, Selection>> = DiagonalExpression<X>;
+
+/// \endcond
+
 /** \returns the additive noise \a noise placed in \a space, the output space instance, as one
- * AdditiveNoise over the whole space: the unplaced distribution itself, by reference; a covariance
- * alone as a zero-mean %Gaussian over the space's differences in a Linear space; or the Product of
- * the placed parts, each a distribution or a zero-mean %Gaussian of a covariance in its block's
- * space, as one %Gaussian over the space's differences in a Linear space
+ * AdditiveNoise over the whole space (decisions.md [diagonal-noise]): the unplaced distribution
+ * itself, by reference; a diagonal covariance alone itself, by reference; a dense covariance alone
+ * as a zero-mean %Gaussian over the space's differences in a Linear space; parts that are all
+ * diagonal covariances as the diagonal covariance they place together; or the Product of other
+ * placed parts, each a distribution or a zero-mean %Gaussian of a covariance in its block's space,
+ * as one %Gaussian over the space's differences in a Linear space
  */
 template <typename Space, typename... Parts>
 [[nodiscard]] auto
@@ -1936,8 +1973,16 @@ placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
             cov.rows() == differenceDimension(space) && cov.cols() == cov.rows()
             && "additiveNoise(R) is over the output's differences, so R is square with a row for each"
         );
-        using Noise = GaussianParams<Linear<Rows, maxValueDimensionAtCompileTime<Differences>>, typename Cov::Scalar>;
-        return AdditiveNoise<Noise>{Noise{ZeroMeanOf<Cov>::Zero(cov.rows()), cov}};
+        if constexpr (DiagonalExpression<Cov>)
+        {
+            return AdditiveNoise<Cov const &>{cov};
+        }
+        else
+        {
+            using Noise =
+                GaussianParams<Linear<Rows, maxValueDimensionAtCompileTime<Differences>>, typename Cov::Scalar>;
+            return AdditiveNoise<Noise>{Noise{ZeroMeanOf<Cov>::Zero(cov.rows()), cov}};
+        }
     }
     else if constexpr (AdditiveNoise<Parts...>::Placed)
     {
@@ -1948,22 +1993,156 @@ placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
             noise.parts()
         );
         using Scalar = typename decltype(product)::Scalar;
-        using Noise =
-            GaussianParams<Linear<valueDimensionAtCompileTime<Space>, maxValueDimensionAtCompileTime<Space>>, Scalar>;
         auto const moments = product.moments();
-        if constexpr (isExpected<std::remove_cvref_t<decltype(moments)>>)
+        auto const & placed = [&]() -> auto const & {
+            if constexpr (isExpected<std::remove_cvref_t<decltype(moments)>>)
+            {
+                EMRYS_FILTER_ASSERT(moments && "the noise's parts must have moments");
+                return *moments;
+            }
+            else
+            {
+                return moments;
+            }
+        }();
+        if constexpr ((placesDiagonal<Parts> && ...))
         {
-            EMRYS_FILTER_ASSERT(moments && "the noise's parts must have moments");
-            return AdditiveNoise<Noise>{Noise{moments->mean(), moments->covarianceLower()}};
+            using Differences = DifferenceSpace<Space>;
+            using Noise = Eigen::DiagonalMatrix<
+                Scalar,
+                valueDimensionAtCompileTime<Differences>,
+                maxValueDimensionAtCompileTime<Differences>>;
+            return AdditiveNoise<Noise>{Noise{placed.covarianceLower().diagonal()}};
         }
         else
         {
-            return AdditiveNoise<Noise>{Noise{moments.mean(), moments.covarianceLower()}};
+            using Noise = GaussianParams<
+                Linear<valueDimensionAtCompileTime<Space>, maxValueDimensionAtCompileTime<Space>>,
+                Scalar>;
+            return AdditiveNoise<Noise>{Noise{placed.mean(), placed.covarianceLower()}};
         }
     }
     else
     {
         return AdditiveNoise<typename AdditiveNoise<Parts...>::Distribution const &>{noise.distribution()};
+    }
+}
+
+/** \returns \a predicted, a predicted measurement in \a space, moved by the mean of \a noise, the
+ * distribution of a placed additive noise: as it is where the noise is a covariance alone, which is
+ * zero-mean (decisions.md [diagonal-noise])
+ */
+template <typename Space, typename Vector, typename Noise>
+[[nodiscard]] typename Vector::PlainObject
+plusNoiseMean(Space const & space, Eigen::MatrixBase<Vector> const & predicted, Noise const & noise)
+{
+    using Plain = typename Vector::PlainObject;
+    if constexpr (isNoiseCovariance<Noise>)
+    {
+        return Plain{predicted};
+    }
+    else
+    {
+        return Plain{Emrys::plus(space, predicted, noise.mean().template cast<typename Vector::Scalar>())};
+    }
+}
+
+/** \returns the covariance of \a noise, the distribution of a placed additive noise, as it is held:
+ * the diagonal matrix of a diagonal noise, whose other entries are known to be zero, and the stored
+ * lower triangle of a %Gaussian's (decisions.md [diagonal-noise])
+ */
+template <typename Noise>
+[[nodiscard]] decltype(auto)
+noiseCovarianceOf(Noise const & noise)
+{
+    if constexpr (isNoiseCovariance<Noise>)
+    {
+        return (noise);
+    }
+    else
+    {
+        return noise.covarianceLower();
+    }
+}
+
+/** Adds the covariance of \a noise, the distribution of a placed additive noise, to \a matrix, a
+ * symmetric matrix over the same differences: on the diagonal alone for a diagonal noise, and the
+ * whole symmetric matrix of a %Gaussian's lower triangle otherwise (decisions.md [diagonal-noise]).
+ */
+template <typename Matrix, typename Noise>
+void
+addNoiseCovariance(Matrix & matrix, Noise const & noise)
+{
+    using Scalar = typename Matrix::Scalar;
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        matrix.diagonal() += noise.diagonal().template cast<Scalar>();
+    }
+    else
+    {
+        using Plain = typename Matrix::PlainObject;
+        matrix += symmetricFromLower<Plain>(noise.covarianceLower().template cast<Scalar>());
+    }
+}
+
+/** The log-density of zero-mean noise whose covariance is diagonal, factored once to be evaluated at
+ * many residuals: the reciprocals of the variances and the log of the normalizer, as
+ * Gaussian::logDensity() gives them for a diagonal covariance, without a Cholesky factorization or a
+ * triangular solve (decisions.md [diagonal-noise]).
+ *
+ * \tparam Vector  the variances' vector type
+ */
+template <typename Vector>
+struct DiagonalNoiseDensity
+{
+    using Scalar = typename Vector::Scalar;  ///< the scalar type
+
+    Vector reciprocals;    ///< \f$ 1 / \sigma_i^2 \f$
+    Scalar logNormalizer;  ///< \f$ -\tfrac12 \left( m \log 2\pi + \sum_i \log \sigma_i^2 \right) \f$
+
+    /** \returns the log-density at the residual \a residual */
+    template <typename Derived>
+    [[nodiscard]] Scalar
+    logDensity(Eigen::MatrixBase<Derived> const & residual) const
+    {
+        return logNormalizer - Scalar(0.5) * residual.cwiseAbs2().dot(reciprocals);
+    }
+};
+
+/** \returns the density of \a noise, the distribution of a placed additive noise, factored once to
+ * be evaluated at many residuals, as an object that converts to \c bool and reads through
+ * <tt>-></tt>: for a diagonal covariance, the DiagonalNoiseDensity of its variances, or nothing
+ * where one of them is not positive and finite; for a %Gaussian, its toDensity()
+ */
+template <typename Noise>
+[[nodiscard]] auto
+noiseDensity(Noise const & noise)
+{
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        using Vector = typename Noise::PlainObject::DiagonalVectorType;
+        using Scalar = typename Vector::Scalar;
+        auto const & variances = noise.diagonal();
+        Eigen::Index const m = variances.size();
+        auto result = std::optional<DiagonalNoiseDensity<Vector>>{};
+        Scalar logDeterminant = 0;
+        for (Eigen::Index i = 0; i < m; ++i)
+        {
+            if (!(variances(i) > Scalar(0)) || !isFinite(Scalar(variances(i))))
+            {
+                return result;
+            }
+            logDeterminant += Eigen::numext::log(Scalar(variances(i)));
+        }
+        result.emplace(
+            Vector{variances.cwiseInverse()},
+            Scalar(-0.5) * (Scalar(m) * log2Pi<Scalar>() + logDeterminant)
+        );
+        return result;
+    }
+    else
+    {
+        return noise.toDensity();
     }
 }
 

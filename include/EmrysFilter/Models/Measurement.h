@@ -1299,17 +1299,19 @@ conditionOnPredictedMeasurement(
     auto const considered = consideredRows(resolved, prior.space());
 
     // What the updates take to make updates::Joseph's terms for a noise component whose covariance is
-    // noise: a callable that makes them when the form asks, and nothing for the forms that never
-    // ask. noise must outlive the callable.
-    auto const termsFor = [&]([[maybe_unused]] InnovationMatrix const & noise) {
+    // noise, dense or diagonal: a callable that makes them when the form asks, and nothing for the
+    // forms that never ask. noise must outlive the callable.
+    auto const termsFor = [&]([[maybe_unused]] auto const & noise) {
         if constexpr (std::is_same_v<Form, updates::Joseph>)
         {
             return [&] {
                 // The Jacobian is the same for every component, so the terms borrow it.
                 using Linearization = StatisticalLinearization<Space, MeasurementSpace, Scalar>;
+                InnovationMatrix unexplained = linearization.errorCov;
+                unexplained += noise;
                 return JosephTerms<typename Linearization::JacobianMatrix const &, InnovationMatrix>{
                     linearization.jacobian,
-                    InnovationMatrix{linearization.errorCov + noise}
+                    std::move(unexplained)
                 };
             };
         }
@@ -1325,7 +1327,7 @@ conditionOnPredictedMeasurement(
     // gain's factorization when they will be read, as weighting a mixture's branches reads them.
     auto const condition = [&](MeasurementVector const & mean,
                                auto const & makeCov,
-                               InnovationMatrix const & noise,
+                               auto const & noise,
                                Eigen::Index component) -> std::expected<Branch, GaussianError> {
         InnovationVector residual = Emrys::minus(y.space(), observedVector, mean);
         InnovationMatrix cov = makeCov();
@@ -1404,7 +1406,7 @@ conditionOnPredictedMeasurement(
         auto const inPlace = [&](auto & into,
                                  MeasurementVector const & mean,
                                  auto const & makeCov,
-                                 InnovationMatrix const & noise) -> std::expected<InPlaceUpdate, GaussianError> {
+                                 auto const & noise) -> std::expected<InPlaceUpdate, GaussianError> {
             auto failure = std::optional<GaussianError>{};
             bool accepted = true;
             auto const terms = termsFor(noise);
@@ -1455,7 +1457,7 @@ conditionOnPredictedMeasurement(
         };
 
         // The one branch, or the error of its conditioning.
-        auto const single = [&](MeasurementVector const & mean, auto const & makeCov, InnovationMatrix const & noise) {
+        auto const single = [&](MeasurementVector const & mean, auto const & makeCov, auto const & noise) {
             if constexpr (InPlace)
             {
                 return inPlace(sink, mean, makeCov, noise);
@@ -1485,11 +1487,11 @@ conditionOnPredictedMeasurement(
         {
             auto const & noise = resolved.noise().distribution();
             return single(
-                Emrys::plus(y.space(), y.mean(), noise.mean()),
+                plusNoiseMean(y.space(), y.mean(), noise),
                 [&] {
-                    return innovationCovariancePlus<InnovationMatrix>(y, noise.covarianceLower());
+                    return innovationCovariancePlus<InnovationMatrix>(y, noiseCovarianceOf(noise));
                 },
-                noise.covarianceLower()
+                noiseCovarianceOf(noise)
             );
         }
     }

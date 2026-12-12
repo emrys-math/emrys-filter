@@ -443,6 +443,12 @@ addSpectralDensity(Matrix & q, BlockRows const & rows, Value const & value, Scal
         );
         q.block(rows.start, rows.start, rows.size, rows.size) += dt * value.template cast<Scalar>();
     }
+    else if constexpr (DiagonalExpression<Value>)
+    {
+        EMRYS_FILTER_ASSERT(value.rows() == rows.size && "a spectral density matrix is over the block's differences");
+        q.block(rows.start, rows.start, rows.size, rows.size).diagonal() +=
+            dt * value.diagonal().template cast<Scalar>();
+    }
     else
     {
         q.block(rows.start, rows.start, rows.size, rows.size).diagonal().array() += dt * Scalar(value);
@@ -479,6 +485,17 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
                         && "a spectral density matrix is over the block's differences"
                     );
                     q(rows, rows) += dt * placed.value.template cast<Scalar>();
+                }
+                else if constexpr (DiagonalExpression<X>)
+                {
+                    EMRYS_FILTER_ASSERT(
+                        placed.value.rows() == rows.size()
+                        && "a spectral density matrix is over the block's differences"
+                    );
+                    for (Eigen::Index i = 0; i < rows.size(); ++i)
+                    {
+                        q(rows(i), rows(i)) += dt * Scalar(placed.value.diagonal()(i));
+                    }
                 }
                 else
                 {
@@ -782,8 +799,7 @@ public:
                 "a process model's additive noise is one Gaussian; a mixture over the step would be a mixture "
                 "argument of propagate(), which is not built yet (issue #72)"
             );
-            auto const & distribution = placed.distribution();
-            q = internal::symmetricFromLower<Matrix>(distribution.covarianceLower().template cast<Scalar>());
+            internal::addNoiseCovariance(q, placed.distribution());
         }
         return q;
     }

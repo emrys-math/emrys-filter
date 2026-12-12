@@ -1314,7 +1314,7 @@ public:
      * coefficient of the product. There the copy is read back by the accumulation in packets other
      * than those it was written in, and in `float` at six measurements with AVX the processor
      * waited on each, 20 ns of a 200 ns step [benchmarks]. At other sizes the one pass took more
-     * instructions and no less time.
+     * instructions and no less time. A diagonal \a noise is added to the product's diagonal.
      */
     template <typename Matrix, typename Noise>
     [[nodiscard]] Matrix
@@ -1323,10 +1323,18 @@ public:
         using JacobianType = std::remove_cvref_t<decltype(m_jacobian)>;
         using CrossType = std::remove_cvref_t<decltype(m_cross)>;
         constexpr int rows = Matrix::RowsAtCompileTime;
-        if constexpr (JacobianType::RowsAtCompileTime != Eigen::Dynamic
-                      && JacobianType::ColsAtCompileTime != Eigen::Dynamic
-                      && CrossType::ColsAtCompileTime != Eigen::Dynamic && rows != Eigen::Dynamic
-                      && paddedSize<typename Matrix::Scalar, rows> != rows)
+        if constexpr (DiagonalExpression<Noise>)
+        {
+            // A diagonal noise is added to the product's diagonal alone (decisions.md [diagonal-noise]).
+            auto result = Matrix{};
+            result.noalias() = multiply(m_jacobian, m_cross);
+            result += noise;
+            return result;
+        }
+        else if constexpr (JacobianType::RowsAtCompileTime != Eigen::Dynamic
+                           && JacobianType::ColsAtCompileTime != Eigen::Dynamic
+                           && CrossType::ColsAtCompileTime != Eigen::Dynamic && rows != Eigen::Dynamic
+                           && paddedSize<typename Matrix::Scalar, rows> != rows)
         {
             Matrix result = noise + m_jacobian.lazyProduct(m_cross);
             return result;
@@ -1363,7 +1371,8 @@ private:
 
 /** \returns the covariance of the predicted measurement \a y plus the noise covariance \a noise, as
  * a \a Matrix: by PredictedMeasurementMoments::covariancePlus() when \a y has it, and otherwise as \a y's
- * covariance added to a copy of \a noise.
+ * covariance added to a copy of \a noise, or a diagonal \a noise added to the diagonal of a copy of
+ * \a y's covariance.
  */
 template <typename Matrix, typename Output, typename Noise>
 [[nodiscard]] Matrix
@@ -1372,6 +1381,12 @@ innovationCovariancePlus(Output const & y, Noise const & noise)
     if constexpr (requires { y.template covariancePlus<Matrix>(noise); })
     {
         return y.template covariancePlus<Matrix>(noise);
+    }
+    else if constexpr (DiagonalExpression<Noise>)
+    {
+        Matrix result = y.covarianceLower();
+        result += noise;
+        return result;
     }
     else
     {

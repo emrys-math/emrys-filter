@@ -48,13 +48,23 @@ drawProcessNoise(Space_ const & space, Vector const & moved, Eigen::MatrixBase<N
 
 /** \returns a draw from \a distribution, a measurement model's noise or an uncertain input of the
  * call, by drawSample() of its density: the density its toDensity() returns, which must exist, or
- * itself when it has none
+ * itself when it has none. Zero-mean noise with a diagonal covariance is each standard normal times
+ * the square root of its variance, the draw a %Gaussian with that covariance makes from the same
+ * normals, since its Cholesky factor is that diagonal (decisions.md [diagonal-noise]).
  */
 template <typename Distribution, typename G>
 [[nodiscard]] auto
 drawMeasurementNoise(Distribution const & distribution, G & rng)
 {
-    if constexpr (requires { distribution.toDensity(); })
+    if constexpr (DiagonalExpression<Distribution>)
+    {
+        using Vector = typename Distribution::PlainObject::DiagonalVectorType;
+        auto const & variances = distribution.diagonal();
+        EMRYS_FILTER_ASSERT((variances.array() >= 0).all() && "the measurement's noise must factorize");
+        Vector const z = standardNormalVector<Vector>(variances.size(), rng);
+        return Vector{variances.cwiseSqrt().cwiseProduct(z)};
+    }
+    else if constexpr (requires { distribution.toDensity(); })
     {
         auto const density = distribution.toDensity();
         EMRYS_FILTER_ASSERT(density && "the measurement's noise must factorize");

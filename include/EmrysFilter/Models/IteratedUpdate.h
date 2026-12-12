@@ -645,9 +645,9 @@ iterateFrom(
             auto const & noise = resolved.noise().distribution();
             return std::pair{
                 InnovationVector{
-                    observedResidual<Scalar>(resolved, y.space(), Emrys::plus(y.space(), y.mean(), noise.mean()))
+                    observedResidual<Scalar>(resolved, y.space(), plusNoiseMean(y.space(), y.mean(), noise))
                 },
-                innovationCovariancePlus<InnovationMatrix>(y, noise.covarianceLower())
+                innovationCovariancePlus<InnovationMatrix>(y, noiseCovarianceOf(noise))
             };
         }
     }();

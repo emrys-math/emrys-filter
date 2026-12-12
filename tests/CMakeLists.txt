@@ -158,6 +158,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/batched_across.cpp
     Models/batched_forms.cpp
     Models/measurement_model.cpp
+    Models/diagonal_noise.cpp
     Models/whole_state_models.cpp
     Models/placement.cpp
     Models/placement_jacobians.cpp
