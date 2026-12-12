@@ -226,6 +226,12 @@ L. R. Rabiner. A tutorial on hidden Markov models and selected applications in s
 \anchor Rahmathullah2014
 A. S. Rahmathullah, L. Svensson, and D. Svensson. Merging-based forward-backward smoothing on %Gaussian mixtures. In *Proceedings of the 17th International Conference on Information Fusion*, 2014. No DOI. Section IV and Algorithm 2 give the backward pass through merged components that the mixture smoother follows; its equation (16) as printed drops the division by the merged weight that its (15) has. Free: [PDF](https://publications.lib.chalmers.se/records/fulltext/198613/local_198613.pdf).
 
+\anchor Raitoharju2012
+M. Raitoharju and S. Ali-Löytty. An adaptive derivative free method for Bayesian posterior approximation. *IEEE Signal Processing Letters*, 19(2):87–90, 2012. [doi:10.1109/LSP.2011.2179800](https://doi.org/10.1109/LSP.2011.2179800). **Not read.** \ref Raitoharju2015 "Raitoharju, Ali-Löytty, and Piché (2015)", §4.1, eq. 47, gives its Hessians from sigma points. No free copy found.
+
+\anchor Raitoharju2015
+M. Raitoharju, S. Ali-Löytty, and R. Piché. Binomial %Gaussian mixture filter. *EURASIP Journal on Advances in Signal Processing*, 2015:36, 2015. [doi:10.1186/s13634-015-0221-2](https://doi.org/10.1186/s13634-015-0221-2). Free: [publisher, open access](https://asp-eurasipjournals.springeropen.com/articles/10.1186/s13634-015-0221-2).
+
 \anchor Ramos2022
 J. H. Ramos, K. M. Brink, P. Ganesh, and J. E. Hurtado. A summary on the UD Kalman filter. arXiv:2203.06105, 2022. [doi:10.48550/arXiv.2203.06105](https://doi.org/10.48550/arXiv.2203.06105). Appendix III.D makes correlated measurement noise diagonal by its own U-D factors, so that the measurements are processed one scalar at a time. Free: [arXiv](https://arxiv.org/abs/2203.06105).
 

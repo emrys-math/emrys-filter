@@ -4,9 +4,10 @@
  * The second-order expansion of a function at its inputs' means (decisions.md [splitting-hooks]):
  * hessians(), over the inputs transform() takes, with its value, its Jacobian, and its Hessians in the
  * joint input's differences, from the Hessians the function writes (writesHessians()), from
- * forward-over-forward automatic differentiation, or, when asked for by name, from central finite
- * differences (finiteDifferences()). A hook for a split by nonlinearity, and what a second-order
- * filter reads.
+ * forward-over-forward automatic differentiation, or, when asked for by name, from differences of its
+ * values: central finite differences (finiteDifferences()) or differences at the sigma points
+ * (sigmaPointDifferences()). What a split by nonlinearity (NonlinearSplit.h) and a second-order filter
+ * read.
  */
 
 #include <cmath>
@@ -17,6 +18,7 @@
 #include <utility>
 #include <variant>
 
+#include <Eigen/Cholesky>
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Macros.h>
@@ -170,12 +172,58 @@ finiteDifferences(double relativeStep = 0)
     return {relativeStep};
 }
 
+/** \ingroup Transforms
+ * \brief The source of hessians() that differences the function's values along the columns of a root
+ * of the inputs' covariance, made by sigmaPointDifferences() (decisions.md [splitting-hooks]).
+ */
+struct SigmaPointDifferences
+{
+    /// \f$ \gamma \f$, the step along each column of the root, in the root's units
+    double scale = 1;
+};
+
+/** \ingroup Transforms
+ * \returns the source of hessians() that differences the function's values at the sigma points of
+ * the inputs' %Gaussian, \f$ x_{\pm i} = \mu \boxplus \pm \gamma l_i \f$ and
+ * \f$ x_{\pm ij} = \mu \boxplus \pm \gamma (l_i + l_j) \f$, with \f$ l_i \f$ the columns of the Cholesky
+ * factor \f$ L \f$ of the joint covariance and \f$ \gamma \f$ \a scale (\ref Raitoharju2012
+ * "Raitoharju and Ali-Löytty (2012)"; \ref Raitoharju2015 "Raitoharju, Ali-Löytty, and Piché (2015)",
+ * eq. 47). The second differences
+ * \f[ Q_{ii} = h(x_{+i}) + h(x_{-i}) - 2 h(\mu), \quad
+ *     Q_{ij} = \tfrac12 [h(x_{+ij}) + h(x_{-ij}) - 2 h(\mu) - Q_{ii} - Q_{jj}] \f]
+ * give \f$ L^T H L = Q / \gamma^2 \f$, and the first differences \f$ J L \f$; hessians() returns
+ * \f$ H \f$ and \f$ J \f$ in the joint differences, as its other sources do. Both are exact for a
+ * quadratic function whatever the step. For any other, they are the curvature and slope of the
+ * quadratic through the points, which take in the function over \f$ \gamma \f$ standard deviations,
+ * where a Hessian at the mean sees only the mean: a function that is piecewise linear has none,
+ * and differences across its kinks do. The step of the unscented transform, \f$ \alpha \sqrt{n + \kappa} \f$,
+ * puts the points on its own; one standard deviation is the default.
+ *
+ * It costs \f$ n^2 + n + 1 \f$ calls over \f$ n \f$ joint difference coordinates, needs no derivative
+ * of the function, and needs the joint covariance positive definite.
+ */
+[[nodiscard]] constexpr SigmaPointDifferences
+sigmaPointDifferences(double scale = 1)
+{
+    return {scale};
+}
+
 namespace internal
 {
 
 /** Whether \a T is the FiniteDifferences source. */
 template <typename T>
 inline constexpr bool isFiniteDifferences = std::is_same_v<std::remove_cvref_t<T>, FiniteDifferences>;
+
+/** Whether \a T is the SigmaPointDifferences source. */
+template <typename T>
+inline constexpr bool isSigmaPointDifferences = std::is_same_v<std::remove_cvref_t<T>, SigmaPointDifferences>;
+
+/** Whether \a T is a source of hessians() that differences the function's values, which hessians()
+ * takes before the function: FiniteDifferences or SigmaPointDifferences.
+ */
+template <typename T>
+inline constexpr bool isDifferenceSource = isFiniteDifferences<T> || isSigmaPointDifferences<T>;
 
 /** The SecondOrderExpansion hessians() returns for \a Problem. */
 template <typename Problem>
@@ -371,9 +419,82 @@ hessiansByDifferences(Problem const & problem, FiniteDifferences const & source)
     return Result{problem.outputSpace(), std::move(center), std::move(jacobian), std::move(hessians)};
 }
 
+/** hessians() by differences of \a problem's function's values along the columns of the Cholesky factor
+ * of the joint covariance, \a source's scale times each (sigmaPointDifferences())
+ */
+template <typename Problem>
+[[nodiscard]] SecondOrderExpansionOf<Problem>
+hessiansBySigmaPoints(Problem const & problem, SigmaPointDifferences const & source)
+{
+    using Result = SecondOrderExpansionOf<Problem>;
+    using Scalar = typename Problem::Scalar;
+    using Difference = typename Problem::template InputDifferenceVector<Scalar>;
+    using OutputDifference = typename Problem::template OutputDifferenceVector<Scalar>;
+    using InputMatrix = typename Problem::InputMatrix;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    Eigen::Index const m = problem.outputDifferenceSize();
+    EMRYS_FILTER_ASSERT(source.scale > 0 && "sigmaPointDifferences() steps a positive multiple of each root column");
+    Scalar const gamma = Scalar(source.scale);
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    typename Problem::template OutputVector<Scalar> center{problem.template evaluate<Scalar>(mu)};
+    normalizeValues(problem.outputSpace(), center);
+    Eigen::LLT<InputMatrix> const cholesky{InputMatrix{problem.covarianceLower()}};
+    EMRYS_FILTER_ASSERT(
+        cholesky.info() == Eigen::Success
+        && "sigmaPointDifferences() steps along the Cholesky factor of the inputs' covariance, which must be positive "
+           "definite"
+    );
+    InputMatrix const root = cholesky.matrixL();
+    auto const at = [&](Difference const & d) {
+        typename Problem::template InputVector<Scalar> const x{problem.stepInputs(mu, d)};
+        typename Problem::template OutputVector<Scalar> const y{problem.template evaluate<Scalar>(x)};
+        return OutputDifference{outputDifference(problem, y, center)};
+    };
+    // J L and the stacked L^T H_k L, from the differences along the root's columns and their sums.
+    typename Result::JacobianMatrix rootJacobian = Result::JacobianMatrix::Zero(m, n);
+    typename Result::HessiansMatrix rootHessians = Result::HessiansMatrix::Zero(m * n, n);
+    for (Eigen::Index i = 0; i < n; ++i)
+    {
+        Difference const step = gamma * root.col(i);
+        OutputDifference const plus = at(step);
+        OutputDifference const minus = at(Difference{-step});
+        rootJacobian.col(i) = (plus - minus) / (Scalar(2) * gamma);
+        for (Eigen::Index k = 0; k < m; ++k)
+        {
+            rootHessians(k * n + i, i) = plus(k) + minus(k);
+        }
+    }
+    for (Eigen::Index i = 0; i < n; ++i)
+    {
+        for (Eigen::Index j = 0; j < i; ++j)
+        {
+            Difference const step = gamma * (root.col(i) + root.col(j));
+            OutputDifference const sum = at(step) + at(Difference{-step});
+            for (Eigen::Index k = 0; k < m; ++k)
+            {
+                Scalar const q = (sum(k) - rootHessians(k * n + i, i) - rootHessians(k * n + j, j)) / Scalar(2);
+                rootHessians(k * n + i, j) = q;
+                rootHessians(k * n + j, i) = q;
+            }
+        }
+    }
+    rootHessians /= gamma * gamma;
+    // Back to the joint differences: J = (J L) L^{-1}, and H_k = L^{-T} (L^T H_k L) L^{-1}, which is
+    // L^{-T} Y^T for Y = L^{-T} (L^T H_k L), the block being symmetric.
+    auto const upper = root.transpose().template triangularView<Eigen::Upper>();
+    typename Result::JacobianMatrix jacobian{upper.solve(rootJacobian.transpose()).transpose()};
+    typename Result::HessiansMatrix hessians = Result::HessiansMatrix::Zero(m * n, n);
+    for (Eigen::Index k = 0; k < m; ++k)
+    {
+        InputMatrix const halfway = upper.solve(rootHessians.middleRows(k * n, n));
+        hessians.middleRows(k * n, n) = upper.solve(halfway.transpose());
+    }
+    return Result{problem.outputSpace(), std::move(center), std::move(jacobian), std::move(hessians)};
+}
+
 /** \returns hessians() of the measurement model \a model at \a inputs, from \a source: the
- * FiniteDifferences given, or, given std::monostate, the Hessians the model's function writes, else
- * automatic differentiation forward over forward
+ * FiniteDifferences or SigmaPointDifferences given, or, given std::monostate, the Hessians the
+ * model's function writes, else automatic differentiation forward over forward
  */
 template <typename Source, typename Model, typename... Inputs>
 [[nodiscard]] auto
@@ -403,6 +524,10 @@ hessiansOfModel(Source const & source, Model const & model, Inputs const &... in
         {
             return hessiansByDifferences(problem, source);
         }
+        else if constexpr (isSigmaPointDifferences<Source>)
+        {
+            return hessiansBySigmaPoints(problem, source);
+        }
         else if constexpr (writesPointHessians<typename Model::FunctionType>)
         {
             return hessiansWritten(problem, g);
@@ -413,7 +538,8 @@ hessiansOfModel(Source const & source, Model const & model, Inputs const &... in
                 returnsDuals<Problem, SecondDualOf<Problem>>,
                 "hessians() differentiates f twice automatically, so f must take its uncertain inputs as const auto& "
                 "and build its result with their scalar, []<typename T>(auto const & x); or write its Hessians, "
-                "given writesHessians(); or be differenced, hessians(finiteDifferences(), f, ...)"
+                "given writesHessians(); or be differenced, hessians(sigmaPointDifferences(), f, ...) or "
+                "hessians(finiteDifferences(), f, ...)"
             );
             if constexpr (returnsDuals<Problem, SecondDualOf<Problem>>)
             {
@@ -473,8 +599,7 @@ hessiansOfFunction(Source const & source, F const & f, Args const &... args)
  */
 template <typename F, typename... Args>
     requires(
-        !MeasurementModel<F> && !internal::isModel<F> && !internal::NamedArgument<F>
-        && !internal::isFiniteDifferences<F>
+        !MeasurementModel<F> && !internal::isModel<F> && !internal::NamedArgument<F> && !internal::isDifferenceSource<F>
     )
 [[nodiscard]] auto
 hessians(F const & f, Args const &... args)
@@ -506,24 +631,29 @@ hessians(Model const & model, Inputs const &... inputs)
 }
 
 /** \ingroup Transforms
- * \returns hessians(f, args...) with the Jacobian and Hessians by central finite differences of
- * \a f's values (finiteDifferences()), which takes any \a f
+ * \returns hessians(f, args...) with the Jacobian and Hessians from differences of \a f's values, which
+ * takes any \a f: central finite differences along each coordinate, \a source being finiteDifferences(),
+ * or differences along the root of the inputs' covariance, \a source being sigmaPointDifferences()
  */
-template <typename F, typename... Args>
-    requires(!MeasurementModel<F> && !internal::isModel<F> && !internal::NamedArgument<F>)
+template <typename Source, typename F, typename... Args>
+    requires(
+        internal::isDifferenceSource<Source> && !MeasurementModel<F> && !internal::isModel<F>
+        && !internal::NamedArgument<F>
+    )
 [[nodiscard]] auto
-hessians(FiniteDifferences const & source, F const & f, Args const &... args)
+hessians(Source const & source, F const & f, Args const &... args)
 {
     return internal::hessiansOfFunction(source, f, args...);
 }
 
 /** \ingroup Transforms
- * \returns hessians(model, inputs...) by central finite differences (finiteDifferences())
+ * \returns hessians(model, inputs...) from differences of the function's values, \a source being
+ * finiteDifferences() or sigmaPointDifferences()
  */
-template <typename Model, typename... Inputs>
-    requires(MeasurementModel<Model> || internal::isModel<Model>)
+template <typename Source, typename Model, typename... Inputs>
+    requires(internal::isDifferenceSource<Source> && (MeasurementModel<Model> || internal::isModel<Model>))
 [[nodiscard]] auto
-hessians(FiniteDifferences const & source, Model const & model, Inputs const &... inputs)
+hessians(Source const & source, Model const & model, Inputs const &... inputs)
 {
     static_assert(
         MeasurementModel<Model>,

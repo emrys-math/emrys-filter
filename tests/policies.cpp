@@ -11,10 +11,14 @@
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GridGaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
+#include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
+#include <EmrysFilter/Distributions/Splitting.h>
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Measurement.h>
+#include <EmrysFilter/Models/MeasurementModel.h>
+#include <EmrysFilter/Models/NonlinearSplit.h>
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -35,6 +39,7 @@ namespace execution = Emrys::execution;
 namespace methods = Emrys::methods;
 namespace reductions = Emrys::reductions;
 namespace resamplers = Emrys::resamplers;
+namespace splits = Emrys::splits;
 namespace updates = Emrys::updates;
 namespace upkeep = Emrys::upkeep;
 
@@ -44,6 +49,7 @@ using Emrys::MixtureReductionPolicy;
 using Emrys::ReductionPolicy;
 using Emrys::Resampler;
 using Emrys::TransformMethod;
+using Emrys::UnivariateSplit;
 using Emrys::UpkeepOperation;
 
 namespace
@@ -72,6 +78,20 @@ struct Velocity : Emrys::Linear<2>
 using Grid = Emrys::GridGaussianParams<
     Emrys::PointGrid<Emrys::Composite<Position, Velocity>, Position, Emrys::GridCells<Position>>>;
 using Hybrid = Emrys::HybridGaussianParams<State, Emrys::Finite<2>>;
+using Mixture = Emrys::GaussianMixtureParams<State>;
+
+// A scalar measurement model, which a split by nonlinearity holds: the range from the origin.
+struct Range
+{
+    template <typename T, typename Input>
+    [[nodiscard]] Eigen::Matrix<T, 1, 1>
+    operator()(Input const & x) const
+    {
+        return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(x.squaredNorm())};
+    }
+};
+
+using RangeModel = decltype(Emrys::measurementModel(Range{}, Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{1.0})));
 
 // A caller's predicate for When.
 struct SizeAbove
@@ -133,6 +153,10 @@ static_assert(Resampler<decltype(resamplers::stratified()), double, Generator>);
 static_assert(Resampler<decltype(resamplers::systematic()), double, Generator>);
 static_assert(Resampler<decltype(resamplers::residual(resamplers::stratified())), double, Generator>);
 
+// splits: each a UnivariateSplit.
+static_assert(UnivariateSplit<splits::Binomial>);
+static_assert(UnivariateSplit<decltype(splits::binomial())>);
+
 // upkeep: each an UpkeepOperation of the states it acts on, called with the state alone; Resample and Roughen
 // hold their generator.
 static_assert(UpkeepOperation<upkeep::Resample<Generator>, Particles>);
@@ -144,6 +168,7 @@ static_assert(UpkeepOperation<upkeep::PruneToSize, Particles>);
 static_assert(UpkeepOperation<upkeep::Subdivide, Grid>);
 static_assert(UpkeepOperation<upkeep::FloorModes<>, Hybrid>);
 static_assert(UpkeepOperation<upkeep::RepairCovariance<>, Posterior>);
+static_assert(UpkeepOperation<upkeep::SplitByNonlinearity<RangeModel>, Mixture>);
 static_assert(UpkeepOperation<upkeep::When<SizeAbove>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenEss<std::less<>, double>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenSize<std::greater<>>, Particles>);
@@ -170,6 +195,7 @@ static_assert(UpkeepOperation<decltype(upkeep::subdivide()), Grid>);
 static_assert(UpkeepOperation<decltype(upkeep::floorModes(1e-3)), Hybrid>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance()), Posterior>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance(Emrys::roots::ridge<1.0, 1e-12>())), Posterior>);
+static_assert(UpkeepOperation<decltype(upkeep::splitByNonlinearity(std::declval<RangeModel>(), 1.0, 16)), Mixture>);
 static_assert(UpkeepOperation<
               decltype(upkeep::whenEss(
                   std::less{},
@@ -199,6 +225,7 @@ static_assert(UpkeepOperation<decltype(upkeep::none()), AnyState>);
 static_assert(!UpkeepOperation<upkeep::Resample<Generator>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::Roughen<Generator>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneBelow<>, AnyState>);
+static_assert(!UpkeepOperation<upkeep::SplitByNonlinearity<RangeModel>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneTail<>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneToSize, AnyState>);
 static_assert(!UpkeepOperation<upkeep::Subdivide, AnyState>);

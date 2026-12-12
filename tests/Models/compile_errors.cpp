@@ -2754,4 +2754,72 @@ struct Cells : Emrys::Finite<2>
 );
 #endif
 
+
+// The split by nonlinearity of NonlinearSplit.h ([splitting-hooks]).
+
+#if defined(SPLIT_NOT_A_MODEL)  // static_assert: NonlinearSplit.h: a split by nonlinearity takes the measurement model
+[[maybe_unused]] auto const split = Emrys::upkeep::splitByNonlinearity(readPosition, 1.0, 4);
+#endif
+
+#if defined(SPLIT_WITHOUT_NOISE)  // static_assert: NonlinearSplit.h: so the model declares additiveNoise() of one
+[[maybe_unused]] auto const split = Emrys::upkeep::splitByNonlinearity(
+    Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{x(0)};
+        },
+        Emrys::outputSpace(Emrys::Linear<1>{})
+    ),
+    1.0,
+    4
+);
+#endif
+
+#if defined(SPLIT_SOURCE)  // static_assert: NonlinearSplit.h: a split by nonlinearity reads the Hessians from
+[[maybe_unused]] auto const split = Emrys::upkeep::splitByNonlinearity(
+    Emrys::measurementModel(readPosition, Emrys::additiveNoise(Eigen::Matrix2d{Eigen::Matrix2d::Identity()})),
+    1.0,
+    4,
+    Emrys::splits::binomial(),
+    3
+);
+#endif
+
+#if defined(SPLIT_NOT_UNIVARIATE)  // static_assert: NonlinearSplit.h: a univariate split gives split.logWeight(m, k)
+[[maybe_unused]] auto const split = Emrys::upkeep::splitByNonlinearity(
+    Emrys::measurementModel(readPosition, Emrys::additiveNoise(Eigen::Matrix2d{Eigen::Matrix2d::Identity()})),
+    1.0,
+    4,
+    3
+);
+#endif
+
+#if defined(SPLIT_VECTOR_MEASUREMENT)  // static_assert: NonlinearSplit.h: a split by nonlinearity measures one scalar
+[[maybe_unused]] auto const choice = Emrys::chooseSplit(
+    makeNoise(),
+    Emrys::measurementModel(readPosition, Emrys::additiveNoise(Eigen::Matrix2d{Eigen::Matrix2d::Identity()})),
+    1.0,
+    4
+);
+#endif
+
+#if defined(SPLIT_MIXTURE_NOISE)  // static_assert: NonlinearSplit.h: so the noise is one Gaussian
+[[maybe_unused]] void
+splitMixtureNoise()
+{
+    auto noise = Emrys::GaussianMixtureParams<Emrys::Linear<1>>{Emrys::Linear<1>{}};
+    noise.add(0.0, Eigen::Matrix<double, 1, 1>::Zero().eval(), Eigen::Matrix<double, 1, 1>::Identity().eval());
+    auto const model = Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{x(0) * x(1)};
+        },
+        Emrys::additiveNoise(noise)
+    );
+    [[maybe_unused]] auto const choice = Emrys::chooseSplit(makeNoise(), model, 1.0, 4);
+}
+#endif
+
+#if defined(SPLIT_COUNTS_MATRIX)  // static_assert: NonlinearSplit.h: splitCounts() takes a vector of curvatures
+[[maybe_unused]] auto const splitCountsMatrix = Emrys::splitCounts(Eigen::Matrix2d::Identity(), 1.0, 4);
+#endif
+
 }  // namespace
