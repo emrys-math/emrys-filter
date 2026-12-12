@@ -113,7 +113,7 @@ jobs:
       run: ${{ steps.plan.outputs.run }}
       all: ${{ steps.plan.outputs.all }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name != 'workflow_dispatch'
         with:
           fetch-depth: 0
@@ -193,7 +193,7 @@ jobs:
       JOB: ${{ matrix.job }}
       COMPILER: ${{ startsWith(matrix.job, 'gcc') && 'g++' || 'clang++' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install tools
         run: |
@@ -239,7 +239,7 @@ jobs:
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # llvm-profdata and llvm-cov are in the llvm package, which clang's doesn't bring in; they
       # install beside clang++, where tools/coverage.py looks.
@@ -272,7 +272,7 @@ jobs:
 
       - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: |
@@ -297,7 +297,7 @@ jobs:
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Ninja
         run: brew install ninja
@@ -333,7 +333,7 @@ jobs:
             ca-certificates git cmake ninja-build python3 qemu-system-arm \
             gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show compiler
         run: arm-none-eabi-g++ --version
@@ -373,7 +373,7 @@ jobs:
       matrix:
         job: [msvc-models, msvc-distributions, msvc-filters, msvc-programs, msvc-compile-errors]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show processor
         run: |
@@ -413,7 +413,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The release the maintainer builds with, not Ubuntu's 1.9.8 (tools/install_doxygen.sh).
       - name: Install Doxygen
@@ -450,7 +450,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install tools
         run: |
@@ -498,7 +498,7 @@ jobs:
       matrix:
         compiler: [gcc, clang]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install tools
         run: |
@@ -547,7 +547,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check that no header includes from a later layer
         run: python3 tools/check_layers.py
@@ -577,7 +577,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install clang-format
         run: |
@@ -603,7 +603,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install tools
         run: |
