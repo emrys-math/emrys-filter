@@ -85,7 +85,7 @@ CHECKS = [
     Check('msvc compile errors', 'pr',
           'cmake --workflow --preset msvc-compile-errors (from an x64 developer environment)', COMPILE_ERRORS),
     Check('doxygen', 'pr', 'cmake --build build/docs --target docs (configured with EMRYS_FILTER_BUILD_DOCS)',
-          HEADERS + r'|^docs/|^README\.md$'),
+          HEADERS + r'|^docs/|^README\.md$|^tools/doxygen_markdown_filter\.py$|^cmake/EmrysFilterUserPages\.cmake$'),
     Check('policies', 'pr', 'python tools/check_policies.py build/docs/docs/xml (after the docs target)',
           HEADERS + r'|^tests/policies\.cpp$|^tools/check_policies\.py$'),
     # A Release build defines NDEBUG, so a name only an assertion reads is unused there: the runners
