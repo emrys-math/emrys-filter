@@ -114,6 +114,16 @@ doxygen_add_docs(docs
   COMMENT "Generating the reference documentation with Doxygen"
 )
 
+# A page names the library's types and functions without `Emrys::`, and Doxygen links a name in a
+# Markdown page only when it is qualified, so tools/link_page_names.py links them in the HTML, from
+# the XML's index of the same run.
+add_custom_command(TARGET docs POST_BUILD
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/link_page_names.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/html" "${CMAKE_CURRENT_BINARY_DIR}/xml"
+  COMMENT "Linking the names in the user's pages to the reference"
+  VERBATIM
+)
+
 # The same pages as the Markdown they are written in, beside the HTML Doxygen wrote from them, with
 # the example programs and llms.txt, the index of them an agent asks a site for: what an agent
 # reads that has the published reference and neither the repository nor the installed skill.
