@@ -32,7 +32,7 @@ The rules for the inputs: all uncertain inputs share one scalar; at least one in
 
 ## The result
 
-The result is a Gaussian in the output space. Marking one uncertain input with `withCross()`, usually the state, also returns its cross-covariance with *y* (see `OutputWithCross`), and `condition()` then conditions that input on an observation of *y*: the Kalman update. The other uncertain inputs are nuisance parameters, such as noise or an uncertain sensor position, whose correlations are not tracked; anything worth tracking belongs in the state.
+The result is a Gaussian in the output space. Marking one uncertain input with `withCross()`, usually the state, also returns its cross-covariance with *y* (see `OutputWithCross`), and `condition()` then conditions that input on an observation of *y*: the Kalman update. The other uncertain inputs are nuisance parameters, such as noise or an uncertain sensor position, whose correlations are not tracked; anything worth tracking belongs in the state. `withSecondDifferences()` marks an input as `withCross()` does and also keeps the second differences of the output along each axis of the input's root, from the points the method evaluates anyway: the method needs a center and a symmetric pair of points on each axis, so `methods::cubature()`, `methods::sphericalSimplex()`, and `methods::linearized()` refuse it. `hessians()` takes the same function and inputs with no method and returns the value, the Jacobian, and the Hessians at the inputs' means.
 
 The output space is `outputSpace()`'s, an instance or a function of the input space; else the `Composite` of `writes()`; else the space of the additive noise; and otherwise `Linear`, sized by *f*'s return type.
 
