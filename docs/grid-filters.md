@@ -1,0 +1,147 @@
+# Grid filters and hidden Markov models
+
+Some states are best carried as a probability for each of a fixed set of values: the cells of a grid laid over a block that does not move, or the values of a discrete space that a chain moves between. Neither needs a method or a Gaussian. An update multiplies each probability by the likelihood of the measurement at its value, whatever the shape of the measurement's error.
+
+| Filter | Its values | They move by |
+|---|---|---|
+| `PointMassFilter` | The cells of a grid over the whole state | Nothing: the state is fixed |
+| `RbPointMassFilter` | The cells of a grid over one block, with a Gaussian of the other blocks for each cell | A process model for the Gaussian blocks |
+| `HiddenMarkovFilter` | The values of a discrete space | A Markov chain |
+
+[choosing.md](choosing.md) says when a grid fits a problem, under "Choosing a representation": a bounded block of one to three dimensions that is constant over the run. The worked cases are [point_mass_filter.cpp](../examples/point_mass_filter.cpp) and [terrain_lookup.cpp](../examples/terrain_lookup.cpp).
+
+## A grid over the state
+
+This is the first example's problem with a simpler error: a tag at a fixed place on a floor, located by its ranges to four anchors.
+
+<!-- snippet: tests/pages/grid_filters.cpp grid -->
+```cpp
+// 100 by 100 cells of 0.2 m over a floor 20 m on a side: the center of
+// the first cell, the spacing, and the count along each axis.
+auto const grid = Emrys::regularGrid<State, Position>(
+    Emrys::ValueVector<Position>{0.1, 0.1},
+    Emrys::DifferenceVector<Position>{0.2, 0.2},
+    {100, 100});
+// Every cell starts equally probable. The cells do not move, so the
+// filter has no process model.
+auto filter = Emrys::PointMassFilter{grid};
+```
+
+`regularGrid<State, Path>()` lays the grid over the block that `Path` names, here the whole state. Its cost is the number of cells, which grows as a power of the gridded dimension.
+
+## A measurement known by its likelihood
+
+A grid filter evaluates a measurement only at its cells' centers, so the model needs no function to linearize and no Gaussian noise. One that is known by its likelihood alone gives the logarithm of the density of the observation at a state ([measurement-models.md](measurement-models.md)):
+
+<!-- snippet: tests/pages/grid_filters.cpp range-model -->
+```cpp
+// A range to an anchor whose error has heavy tails, a Laplace
+// distribution of scale 0.3 m. The model is known by its likelihood alone:
+// the logarithm of the density of the observation z at the state x.
+auto rangeTo(Eigen::Vector2d const & anchor) {
+    auto const logLikelihood =
+        [anchor](auto const & inSpace, auto const & x, auto const & z) {
+            double const range =
+                (Emrys::block<Position>(inSpace, x) - anchor).norm();
+            double const scale = 0.3;
+            return -std::abs(z(0) - range) / scale - std::log(2.0 * scale);
+        };
+    return Emrys::measurementModel(
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::logLikelihood(logLikelihood));
+}
+```
+
+## A step
+
+<!-- snippet: tests/pages/grid_filters.cpp prune step -->
+```cpp
+auto const prune = Emrys::upkeep::pruneBelow(1e-9);
+
+// The update multiplies each cell's weight by the likelihood at
+// its center, so observe() takes no method.
+auto const updated = filter.update(Emrys::observe(rangeTo(anchor), z));
+if (!updated || !updated->accepted) {
+    break;
+}
+// Drops the cells that the ranges so far rule out, so that later
+// updates cost less.
+if (!prune(filter.state())) {
+    break;
+}
+```
+
+The update is rejected, and leaves the weights alone, where no cell can explain the measurement. Pruning cannot be undone, and no probability passes between cells, so a cell that is dropped is gone: set the threshold for the worst measurement you expect, and gate or model outliers before it ([choosing.md](choosing.md)). `upkeep::subdivide()` refines the cells that are left, and a filter can hold its upkeep and apply it at `maintain()` ([upkeep.md](upkeep.md)).
+
+## Reading the state
+
+<!-- snippet: tests/pages/grid_filters.cpp read -->
+```cpp
+// The cells that are left: each a center and a weight, kept as its
+// logarithm.
+Eigen::Index const best = filter.state().mostProbable();
+Emrys::ValueVector<State> const mode = filter.state().center(best);
+double const logWeight = filter.state().logWeight(best);
+// The mean and the covariance over the cells.
+auto const density = filter.state().toDensity();
+if (!density) {
+    return;
+}
+auto const moments = density->moments();
+```
+
+The cells holding most of the probability are a region of any shape, which is the grid's own answer; the moments summarize it once it is one compact region ([trust.md](trust.md)).
+
+## A grid over one block
+
+`RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The gridded block still does not move. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
+
+## A hidden Markov model
+
+A `HiddenMarkovFilter`'s state is a distribution over a discrete space ([discrete-spaces.md](discrete-spaces.md)), which a chain moves and an observation updates:
+
+<!-- snippet: tests/pages/grid_filters.cpp weather hidden-markov -->
+```cpp
+struct Dry {};
+struct Wet {};
+struct Weather : Emrys::Named<Dry, Wet> {};
+// What is seen each day: 0, no umbrella, or 1, an umbrella.
+using Umbrella = Emrys::Finite<2>;
+
+// Row i of the chain is the distribution of tomorrow's weather given
+// today's value i, and row i of the table that of what is seen then.
+auto const chain = Emrys::MarkovChain<Weather>::create(
+    Eigen::Matrix2d{{0.7, 0.3}, {0.3, 0.7}});
+auto const table = Emrys::EmissionTable<Weather, Umbrella>::create(
+    Eigen::Matrix2d{{0.8, 0.2}, {0.1, 0.9}});
+if (!chain || !table) {
+    return;  // a row was not a distribution
+}
+auto filter = Emrys::HiddenMarkovFilter{
+    *chain,
+    Emrys::CategoricalParams<Weather>::fromWeights(0.5, 0.5)};
+for (Eigen::Index const seen : umbrellas) {
+    filter.propagate();
+    auto const updated = filter.update(table->observe(seen));
+    if (!updated || !updated->accepted) {
+        break;
+    }
+    // The log-probability of this observation given those before it;
+    // their sum is the log-evidence of the model.
+    evidence += updated->logLikelihood();
+}
+// The state is the distribution of today's weather.
+auto const today = filter.state().toDensity();
+if (!today) {
+    return;
+}
+double const wetToday = today->probability<Wet>();
+```
+
+The chain is a `MarkovChain`, for steps of one length, or a `ContinuousTimeMarkovChain`, and `propagate(dt)` then takes the step ([multiple-models.md](multiple-models.md)). An `EmissionTable` gives the probability of each observed value for each hidden one, and `observe()` makes a measurement of one observed value; the [Models](https://emrys-math.github.io/emrys-filter/group___models.html) module lists the other emissions.
+
+A `CategoricalHistory` smooths the run, and gives the most probable sequence of values by the Viterbi algorithm ([smoothers.md](smoothers.md)).
+
+## Sources
+
+The point-mass filter is that of [Bucy and Senne (1971)](reference/bibliography.md#Bucy1971), for a state that does not move, and the hidden Markov model filter is the forward algorithm of [Rabiner (1989)](reference/bibliography.md#Rabiner1989). The reference entries of the filters give the texts they follow and their departures.

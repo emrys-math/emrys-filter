@@ -6,6 +6,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Added
 
+- [docs/grid-filters.md](docs/grid-filters.md), a page on the filters over a fixed set of values: a grid over the state with a measurement known by its likelihood, pruning, reading the cells, the grid over one block, and a hidden Markov model filter, with code that is compiled and run with the tests.
 - [docs/particle-filters.md](docs/particle-filters.md), a page on the particle filters: a filter from draws of a prior, a step, resampling, reading the particles, a step guided by its measurement, and the Rao-Blackwellized filter that samples only some blocks, with code that is compiled and run with the tests.
 - [docs/mixture-filters.md](docs/mixture-filters.md), a page on the Gaussian mixture filter: a prior of components over a box, a step, pruning, reading the state, mixture noise for outliers with the reduction policies, and merging, with code that is compiled and run with the tests.
 - [docs/multiple-models.md](docs/multiple-models.md), a page on models that switch: the chain over the modes, a model for each mode, the steps and the state of an `ImmFilter`, simulating a switching system, a mode space of more than one axis with a noise by mode, and `AmmFilter` for one unknown model, with code that is compiled and run with the tests.
