@@ -1984,9 +1984,11 @@ applyRootDeviations(
  * propagateRoot() with it [returned-jacobians]. Any other Linearized step is differentiated at the means and its
  * Jacobian's blocks times the inputs' roots are stacked with the noise root. SecondOrder stacks \f$ J L \f$ for the
  * joint root \f$ L \f$, a factor of its \f$ \Omega \f$ (secondOrderRoot()), and the noise root, and triangularizes
- * them, so no covariance is formed. A sigma-point method (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads
- * its points from the factor itself (Transform::root()) and triangularizes their weighted deviations with the noise
- * root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"); a negative center weight, which only an Unscented with
+ * them, so no covariance is formed; a DividedDifference method stacks its \f$ S^{(1)} \f$ and \f$ S^{(2)} \f$
+ * (dividedDifferenceRoot()) so, as the DD filters of \ref Norgaard2000 "Nørgaard, Poulsen, and Ravn (2000)" do. A
+ * sigma-point method (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads its points from the factor itself
+ * (Transform::root()) and triangularizes their weighted deviations with the noise root (\ref VanDerMerwe2001 "van der
+ * Merwe and Wan (2001)"); a negative center weight, which only an Unscented with
  * \f$ \alpha < 1 \f$ and a small
  * \f$ \beta \f$ gives, has its term subtracted from the formed covariance, which is then
  * factorized and may fail. Any other method propagates through
@@ -2089,18 +2091,20 @@ propagateRootWithNoise(
                     state.setRoot(lowerTriangularRoot(stacked));
                     return {};
                 }
-                else if constexpr (isSecondOrderMethod<Method>)
+                else if constexpr (factorsMoments<Method>)
                 {
-                    // The quadratic terms' covariance by its factor, stacked beside J L and the noise's root, so
-                    // that no covariance is formed (decisions.md [second-order-methods]).
+                    // The unexplained covariance by its factor, stacked beside the explained factor and the noise's
+                    // root, so that no covariance is formed (decisions.md [second-order-methods],
+                    // [divided-difference-methods]).
                     auto const problem = Problem{f, space, input, inputs...};
-                    auto const moments = secondOrderRoot(method, problem, problem.root());
+                    auto const moments = rootMoments(method, problem, problem.root());
+                    using Unexplained = decltype(moments.unexplained);
                     using Stacked = MatrixOf<
                         Scalar,
                         N,
-                        sizeSum<Problem::InputDifferenceSize, pairCount<Problem::InputDifferenceSize>, N>,
+                        sizeSum<Problem::InputDifferenceSize, Unexplained::ColsAtCompileTime, N>,
                         NMax,
-                        sizeSum<Problem::InputDifferenceMaxSize, pairCount<Problem::InputDifferenceMaxSize>, NMax>>;
+                        sizeSum<Problem::InputDifferenceMaxSize, Unexplained::MaxColsAtCompileTime, NMax>>;
                     Eigen::Index const width = moments.explained.cols();
                     Eigen::Index const pairs = moments.unexplained.cols();
                     Stacked stacked(n, width + pairs + n);

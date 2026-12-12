@@ -105,6 +105,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/ud_filter_methods.cpp
     Filters/ud_filter_attitude.cpp
     Filters/second_order_forms.cpp
+    Filters/divided_difference_forms.cpp
     Filters/filter_axes.cpp
     Filters/precise_input_noise.cpp
     Filters/gaussian_mixture_filter.cpp
@@ -120,6 +121,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/rb_particle_filter.cpp
     Filters/rb_particle_steps.cpp
     Filters/second_order_particles.cpp
+    Filters/divided_difference_particles.cpp
     Filters/hidden_markov_filter.cpp
     Filters/mixture_filter.cpp
     Filters/time_steps.cpp
@@ -142,6 +144,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/second_differences.cpp
     Models/hessians.cpp
     Models/second_order.cpp
+    Models/divided_difference.cpp
     Models/nonlinear_split.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp

@@ -44,6 +44,8 @@ The method is any `TransformMethod`, made by a factory in `methods`. They differ
 |---|---|---|
 | `methods::linearized()` | 1 | affine |
 | `methods::secondOrder()` | 1 | quadratic, with a Gaussian input |
+| `methods::dividedDifference<1>()` | $2L + 1$ | affine |
+| `methods::dividedDifference<2>()` | $2L + 1$ | affine; quadratic, for the mean |
 | `methods::unscented()` | $2L + 1$ | affine, or with the defaults quadratic |
 | `methods::fourthMomentUnscented()`, a user's `UnscentedRule` | $2L + 1$ | affine, or one coordinate squared |
 | `methods::cubature()` | $2L$ | affine; quadratic, for the mean |
@@ -51,7 +53,7 @@ The method is any `TransformMethod`, made by a factory in `methods`. They differ
 | `methods::gaussHermite<N>()` | $N^L$ | of degree $2N - 1$ per coordinate, for the mean |
 | a user's `PointSet` | its `pointCount(L)` | as its points integrate |
 
-`Linearized` calls *f* once with dual numbers carrying $L$ derivatives, or with plain scalars when *f* returns its Jacobian; `SecondOrder` calls it once with dual numbers nested twice, or with plain scalars when *f* writes its Hessians, or takes differences of its values, $2L^2 + 1$ calls by `secondOrder(finiteDifferences())` and $L^2 + L + 1$ by `secondOrder(sigmaPointDifferences())`; every other method takes any callable. A point set over a fixed $L$ has at most 4096 points. A model's `affine()` factors the coordinates it names out of every sigma-point method, and `methods::iterated()` is a measurement update's method, which `transform()` refuses. For $x^2$ the third-degree rules get the mean and miss the variance, which needs the fourth moment; `methods::unscented()` gets it through $\beta = 2$ (see `statisticalLinearization()`). A sigma-point rule is spread by the axes of `methods::spread()`, or otherwise by each input's own, the axes its form states.
+`Linearized` calls *f* once with dual numbers carrying $L$ derivatives, or with plain scalars when *f* returns its Jacobian; `SecondOrder` calls it once with dual numbers nested twice, or with plain scalars when *f* writes its Hessians, or takes differences of its values, $2L^2 + 1$ calls by `secondOrder(finiteDifferences())` and $L^2 + L + 1$ by `secondOrder(sigmaPointDifferences())`; every other method takes any callable. A point set over a fixed $L$ has at most 4096 points. A model's `affine()` factors the coordinates it names out of every sigma-point method, and `methods::iterated()` is a measurement update's method, which `transform()` refuses. For $x^2$ the third-degree rules get the mean and miss the variance, which needs the fourth moment; `methods::unscented()` gets it through $\beta = 2$ (see `statisticalLinearization()`). A sigma-point rule is spread by the axes of `methods::spread()`, or otherwise by each input's own, the axes its form states; a divided-difference method always by each input's own.
 
 ## A function that Linearized differentiates
 

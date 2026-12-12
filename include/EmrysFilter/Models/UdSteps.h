@@ -665,21 +665,22 @@ propagateUdWithNoise(
                     state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
                     return {};
                 }
-                else if constexpr (isSecondOrderMethod<Method>)
+                else if constexpr (factorsMoments<Method>)
                 {
-                    // J L for the upper root L and the factor of the quadratic terms' covariance, each column of
-                    // weight one, beside the noise's weighted columns (decisions.md [second-order-methods]).
+                    // The explained and unexplained factors over the upper root L, each column of weight one, beside
+                    // the noise's weighted columns (decisions.md [second-order-methods],
+                    // [divided-difference-methods]).
                     using Input = RootInput<Space, Scalar, Eigen::Upper>;
                     using Problem =
                         Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
                     auto const input = Input{space, state.mean(), *state.covarianceRoot()};
                     auto const problem = Problem{f, space, input, inputs...};
-                    auto const moments = secondOrderRoot(method, problem, problem.root());
+                    auto const moments = rootMoments(method, problem, problem.root());
                     auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
-                    constexpr int Width =
-                        sizeSum<Problem::InputDifferenceSize, pairCount<Problem::InputDifferenceSize>>;
+                    using Unexplained = decltype(moments.unexplained);
+                    constexpr int Width = sizeSum<Problem::InputDifferenceSize, Unexplained::ColsAtCompileTime>;
                     constexpr int MaxWidth =
-                        sizeSum<Problem::InputDifferenceMaxSize, pairCount<Problem::InputDifferenceMaxSize>>;
+                        sizeSum<Problem::InputDifferenceMaxSize, Unexplained::MaxColsAtCompileTime>;
                     using Stacked = MatrixOf<Scalar, N, sizeSum<Width, N>, NMax, sizeSum<MaxWidth, NMax>>;
                     using StackedWeights = MatrixOf<Scalar, sizeSum<Width, N>, 1, sizeSum<MaxWidth, NMax>, 1>;
                     Eigen::Index const explained = moments.explained.cols();

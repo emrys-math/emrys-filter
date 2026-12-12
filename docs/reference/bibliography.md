@@ -208,6 +208,12 @@ N. Nadarajah. *Retrodiction for Multitarget Tracking*. PhD thesis, McMaster Univ
 \anchor Nadarajah2012
 N. Nadarajah, R. Tharmarasa, M. McDonald, and T. Kirubarajan. IMM forward filtering and backward smoothing for maneuvering target tracking. *IEEE Transactions on Aerospace and Electronic Systems*, 48(3):2673–2678, 2012. [doi:10.1109/taes.2012.6237617](https://doi.org/10.1109/taes.2012.6237617). The journal version of Nadarajah (2009), chapter 8; the code follows the thesis, which is the text checked. **Not read.** The comment that cites it follows \ref Nadarajah2009 "Nadarajah (2009)", which this pass did not recheck. No free copy found.
 
+\anchor Norgaard2000
+M. Nørgaard, N. K. Poulsen, and O. Ravn. New developments in state estimation for nonlinear systems. *Automatica*, 36(11):1627–1638, 2000. [doi:10.1016/s0005-1098(00)00089-3](https://doi.org/10.1016/s0005-1098%2800%2900089-3). The divided-difference filters DD1 and DD2, methods::DividedDifference. **Not read.** As given in the authors' report, \ref Norgaard2004 "Nørgaard, Poulsen, and Ravn (2004)". No free copy found.
+
+\anchor Norgaard2004
+M. Nørgaard, N. K. Poulsen, and O. Ravn. Advances in derivative-free state estimation for nonlinear systems. Technical report IMM-REP-1998-15, revised edition, Technical University of Denmark, 29 October 2004. No DOI. §3.1 and §3.2 give the first- and second-order approximations, equations (25) to (43), with the interval $h^2$ the kurtosis, (42); §4.2 and §4.3 the DD1 and DD2 filters, equations (92) to (115), with $S^{(2)}$ on page 24. Free: [PDF](https://www2.imm.dtu.dk/pubdb/edoc/imm2706.pdf).
+
 \anchor Pasha2009
 S. A. Pasha, B.-N. Vo, H. D. Tuan, and W.-K. Ma. A %Gaussian mixture PHD filter for jump Markov system models. *IEEE Transactions on Aerospace and Electronic Systems*, 45(3):919–936, 2009. [doi:10.1109/taes.2009.5259174](https://doi.org/10.1109/taes.2009.5259174). Free: [repository](https://curate.curtin.edu.au/articles/A_Gaussian_Mixture_PHD_Filter_for_Jump_Markov_System_Models/31758640).
 

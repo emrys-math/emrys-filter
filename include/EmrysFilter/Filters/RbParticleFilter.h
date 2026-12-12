@@ -799,9 +799,9 @@ public:
      * PerPointCovariance, each particle's branches are collapsed, as update(measurement, policy)
      * does with Collapse. If no particle can explain the observation, the state is unchanged.
      *
-     * Under methods::secondOrder(), \f$ p(z \mid i) \f$ is the density of the second-order moments, an
-     * approximate evidence that weights the particles, a composition no source analyzes (decisions.md
-     * [published-compositions], [second-order-methods]).
+     * Under methods::secondOrder() or methods::dividedDifference(), \f$ p(z \mid i) \f$ is the density of the
+     * method's moments, an approximate evidence that weights the particles, a composition no source analyzes
+     * (decisions.md [published-compositions], [second-order-methods], [divided-difference-methods]).
      *
      * A measurement whose model supplies its own logLikelihood(g), with or without a function,
      * instead multiplies each particle's weight by that likelihood at the particle and leaves every

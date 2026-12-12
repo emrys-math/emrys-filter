@@ -535,9 +535,9 @@ public:
      * the optimal importance function: the weight is \f$ p(z \mid x) \f$, whatever the draw. The
      * proposal is over the draws rather than the state, so a singular \f$ Q \f$ needs no special
      * case: a direction the noise does not reach is a zero column of \f$ F \f$. Under
-     * methods::secondOrder() the proposal is the second-order moments' %Gaussian, which no source
-     * proposes; the weight still corrects for it (decisions.md [published-compositions],
-     * [second-order-methods]).
+     * methods::secondOrder() or methods::dividedDifference() the proposal is the %Gaussian of the method's
+     * moments, which no source proposes; the weight still corrects for it (decisions.md [published-compositions],
+     * [second-order-methods], [divided-difference-methods]).
      *
      * A measurement observed without a method, <tt>observe(model, z)</tt>, draws from the process
      * model alone, and the step is propagate() followed by update(), with the same draws.
@@ -843,9 +843,10 @@ private:
             using Method = std::remove_cvref_t<decltype(sensor.method())>;
             static_assert(
                 internal::isLinearMethod<Method> || internal::isSecondOrderMethod<Method>
-                    || internal::isSigmaPointMethod<Method>,
+                    || internal::isDividedDifference<Method> || internal::isSigmaPointMethod<Method>,
                 "a particle filter's step() proposes by a measurement's method that linearizes once, Linearized, "
-                "SecondOrder, or a sigma-point method; observe the measurement without a method to draw from the "
+                "SecondOrder, DividedDifference, or a sigma-point method; observe the measurement without a method to "
+                "draw from the "
                 "process model alone"
             );
             static_assert(

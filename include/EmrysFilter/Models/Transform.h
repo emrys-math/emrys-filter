@@ -829,6 +829,153 @@ stagedPointCount(Rule const & /*method*/, Problem const & problem)
     return 2 * problem.inputDifferenceSize() + 1;
 }
 
+/** The number of columns of a divided-difference method's factor of the unexplained covariance over \a N
+ * coordinates: \a N for DD2, a column of \f$ S^{(2)} \f$ per column of the root, and none for DD1.
+ */
+template <int Order, int N>
+inline constexpr int secondDifferenceColumns = Order == 2 ? N : 0;
+
+/** A DividedDifference method's moments in the root form (decisions.md [divided-difference-methods]), which
+ * transformResult() returns as the sigma-point methods' result and a square-root or U-D form stacks with its
+ * noise's root and triangularizes: the mean, \f$ S^{(1)} \f$ with \f$ \Sigma_y = S^{(1)} S^{(1)T} + S^{(2)}
+ * S^{(2)T} \f$ and \f$ \Sigma_{xy} = L S^{(1)T} \f$ for the root \f$ L \f$ that spread the points, and
+ * \f$ S^{(2)} \f$, which DD1 does not have (\ref Norgaard2000 "Nørgaard, Poulsen, and Ravn (2000)").
+ */
+template <typename Problem, int Order>
+struct DividedDifferenceRootAt
+{
+    typename Problem::template OutputVector<typename Problem::Scalar> mean;  ///< the output mean, normalized
+
+    /// \f$ S^{(1)} \f$: a row per output difference coordinate, a column per column of \f$ L \f$
+    typename Problem::template OutputDeviations<> explained;
+
+    /// \f$ S^{(2)} \f$: a column per column of \f$ L \f$ for DD2, none for DD1
+    typename Problem::template OutputDeviations<
+        secondDifferenceColumns<Order, Problem::InputDifferenceSize>,
+        secondDifferenceColumns<Order, Problem::InputDifferenceMaxSize>>
+        unexplained;
+
+    /// \f$ \tfrac12 (d_{+j} + d_{-j}) \f$, a column per column \f$ j \f$ of \f$ L \f$
+    typename Problem::JacobianMatrix second;
+};
+
+/** \returns the DividedDifferenceRootAt of \a problem by a DividedDifference method of order \a Order with
+ * the squared interval \a IntervalSquared, \f$ h^2 \f$, from a root \a root, \f$ L \f$, of its joint
+ * covariance: \f$ f \f$ at the mean and at \f$ \mu \boxplus \pm h L_j \f$ for each column \f$ j \f$, with
+ * \f$ d_{\pm j} = f(\mu \boxplus \pm h L_j) \boxminus f(\mu) \f$ the output differences there,
+ * \f$ S^{(1)}_j = (d_{+j} - d_{-j}) / (2h) \f$ and \f$ S^{(2)}_j = \sqrt{h^2 - 1} / (2h^2) \, (d_{+j} +
+ * d_{-j}) \f$. DD1's mean is \f$ f(\mu) \f$ and DD2's \f$ f(\mu) \boxplus \sum_j (d_{+j} + d_{-j}) / (2h^2)
+ * \f$ (\ref Norgaard2004 "Nørgaard, Poulsen, and Ravn (2004)", equations (25), (32), (93), and page 24),
+ * the differences taken in the output space, as an unscented transform's deviations are.
+ */
+template <int Order, double IntervalSquared, typename Problem, typename Root>
+[[nodiscard]] DividedDifferenceRootAt<Problem, Order>
+dividedDifferenceRoot(
+    methods::DividedDifference<Order, IntervalSquared> const & /*method*/,
+    Problem const & problem,
+    Root const & root
+)
+{
+    using Scalar = typename Problem::Scalar;
+    using Result = DividedDifferenceRootAt<Problem, Order>;
+    using Shift = typename Problem::template OutputDifferenceVector<Scalar>;
+    constexpr double interval = compileTimeSqrt(IntervalSquared);
+    Eigen::Index const n = problem.inputDifferenceSize();
+    Eigen::Index const m = problem.outputDifferenceSize();
+    EMRYS_FILTER_ASSERT(root.rows() == n && root.cols() == n && "a root of the joint covariance is square over it");
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    typename Problem::InputMatrix const spread = Scalar(interval) * root;
+    SigmaOutputs<Problem> const outputs = evaluateSigmaPoints(problem, mu, spread);
+    auto result = Result{};
+    result.explained.resize(m, n);
+    result.second.resize(m, n);
+    for (Eigen::Index j = 0; j < n; ++j)
+    {
+        Shift const plus = outputDifference(problem, outputs.plus.col(j), outputs.center);
+        Shift const minus = outputDifference(problem, outputs.minus.col(j), outputs.center);
+        result.explained.col(j) = (plus - minus) / Scalar(2 * interval);
+        result.second.col(j) = (plus + minus) / Scalar(2);
+    }
+    if constexpr (Order == 2)
+    {
+        result.unexplained = Scalar(compileTimeSqrt(IntervalSquared - 1) / IntervalSquared) * result.second;
+        Shift const shift = result.second.rowwise().sum() / Scalar(IntervalSquared);
+        result.mean = Emrys::plus(problem.outputSpace(), outputs.center, shift);
+    }
+    else
+    {
+        result.unexplained.resize(m, 0);
+        result.mean = outputs.center;
+    }
+    normalizeValues(problem.outputSpace(), result.mean);
+    return result;
+}
+
+/** A DividedDifference method's result (decisions.md [divided-difference-methods]): dividedDifferenceRoot() over
+ * the root \f$ L \f$ of the joint covariance, in the root form of the sigma-point methods, with
+ * \f$ \Psi = S^{(1)T} \f$, so that \f$ \Sigma_{xy} = L \Psi \f$, and \f$ \Omega = S^{(2)} S^{(2)T} \f$, zero for
+ * DD1, which a square-root or U-D form's propagation factors by dividedDifferenceRoot() instead.
+ */
+template <int Order, double IntervalSquared, typename Problem>
+[[nodiscard]] typename Problem::RootResult
+transformResult(methods::DividedDifference<Order, IntervalSquared> const & method, Problem const & problem)
+{
+    typename Problem::InputMatrix root = problem.root();
+    auto moments = dividedDifferenceRoot(method, problem, root);
+    Eigen::Index const m = problem.outputDifferenceSize();
+    typename Problem::OutputMatrix unexplained(m, m);
+    if constexpr (Order == 2)
+    {
+        unexplained.noalias() = multiply(moments.unexplained, moments.unexplained.transpose());
+    }
+    else
+    {
+        unexplained.setZero();
+    }
+    typename Problem::CrossMatrix whitened = moments.explained.transpose();
+    if constexpr (Problem::KeepsSecondDifferences)
+    {
+        return {
+            std::move(moments.mean),
+            std::move(root),
+            std::move(whitened),
+            std::move(unexplained),
+            std::move(moments.second)
+        };
+    }
+    else
+    {
+        return {std::move(moments.mean), std::move(root), std::move(whitened), std::move(unexplained)};
+    }
+}
+
+/** Whether \a Method's moments have a root form of a mean, an explained factor with a column per column of the
+ * joint root, and an unexplained factor, which a square-root or U-D form's propagation stacks with its noise's
+ * root and triangularizes (rootMoments()): SecondOrder's and a DividedDifference method's.
+ */
+template <typename Method>
+inline constexpr bool factorsMoments = isSecondOrderMethod<Method> || isDividedDifference<Method>;
+
+/** \returns SecondOrder's moments in the root form, secondOrderRoot() (see factorsMoments) */
+template <typename Source, typename Problem, typename Root>
+[[nodiscard]] auto
+rootMoments(methods::SecondOrder<Source> const & method, Problem const & problem, Root const & root)
+{
+    return secondOrderRoot(method, problem, root);
+}
+
+/** \returns a DividedDifference method's moments in the root form, dividedDifferenceRoot() (see factorsMoments) */
+template <int Order, double IntervalSquared, typename Problem, typename Root>
+[[nodiscard]] auto
+rootMoments(
+    methods::DividedDifference<Order, IntervalSquared> const & method,
+    Problem const & problem,
+    Root const & root
+)
+{
+    return dividedDifferenceRoot(method, problem, root);
+}
+
 /** The first stage of transformResult() by an UnscentedRule, where a staged step evaluates several
  * transforms' points in one batch (evaluatePointsForEach()): gives the joint input at each sigma point
  * \a k to <tt>put(k, point)</tt>, in sigmaPointAt()'s order. \returns the root that spread them, which
@@ -2184,7 +2331,8 @@ checkReference()
     }
     static_assert(
         isLinearMethod<Method> || About::IsDistribution,
-        "a sigma-point method linearizes over a distribution, and a second-order method takes its moments over one, "
+        "a sigma-point method linearizes over a distribution, as a divided-difference method does, and a second-order "
+        "method takes its moments over one, "
         "so give linearizedAbout() one, such as another filter's state, rather than a point"
     );
     return true;

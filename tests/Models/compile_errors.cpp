@@ -1842,6 +1842,18 @@ mixedWithoutAffine()
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::SecondOrder<int>);
 #endif
 
+#if defined(DIVIDED_DIFFERENCE_ORDER)  // static_assert: Methods.h: a divided-difference method is of order 1
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::DividedDifference<3>);
+#endif
+
+#if defined(DIVIDED_DIFFERENCE_INTERVAL)  // static_assert: Methods.h: a divided-difference method's squared interval
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::DividedDifference<2, 0.5>);
+#endif
+
+#if defined(ITERATED_DIVIDED_DIFFERENCE)  // static_assert: Methods.h: DividedDifference none the library takes
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::Iterated<Emrys::methods::DividedDifference<1>>);
+#endif
+
 #if defined(HESSIANS_MARKED)  // static_assert: Hessians.h: hessians() takes its inputs unmarked
 [[maybe_unused]] void
 hessiansOfMarked()
@@ -2050,6 +2062,11 @@ auto const reference = makeNoise();
 
 #if defined(SPREAD_NOT_A_RULE)  // static_assert: Methods.h: spread() takes a sigma-point rule
 [[maybe_unused]] auto const spreadLinearized = methods::spread(methods::linearized(), Emrys::roots::principal());
+#endif
+
+#if defined(SPREAD_DIVIDED_DIFFERENCE)  // static_assert: Methods.h: whose points lie along the input's own root
+[[maybe_unused]] auto const spreadDifferences =
+    methods::spread(methods::dividedDifference<2>(), Emrys::roots::principal());
 #endif
 
 #if defined(SPREAD_NOT_AXES)  // static_assert: Methods.h: spread() takes axes

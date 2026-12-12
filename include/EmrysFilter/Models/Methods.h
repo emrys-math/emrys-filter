@@ -4,8 +4,8 @@
  * The transform methods, as policies made by their factories (decisions.md [policy-factories],
  * [method-per-measurement], [affine-coordinates], [returned-jacobians], [iterated-update],
  * [sigma-point-sets], [user-extension-points], [second-order-methods]): methods::linearized(), secondOrder(),
- * unscented(), fourthMomentUnscented(), cubature(), sphericalSimplex(), gaussHermite(), spread(), and
- * iterated(); the sources of Hessians by differences, finiteDifferences() and sigmaPointDifferences(); the
+ * dividedDifference(), unscented(), fourthMomentUnscented(), cubature(), sphericalSimplex(), gaussHermite(), spread(),
+ * and iterated(); the sources of Hessians by differences, finiteDifferences() and sigmaPointDifferences(); the
  * UnscentedRule and PointSet concepts a rule or a point set of the user's own meets; the TransformMethod
  * concept observe() requires of its method; and the WithJacobian of a function that knows its Jacobian. What each
  * method computes is in Transform.h. Read TransformArgs.h next.
@@ -506,6 +506,60 @@ secondOrder(Source source)
 }
 
 /** \ingroup Transforms
+ * Divided-difference method: the function's values at the mean and at \f$ \mu \boxplus \pm h S_j \f$ for each
+ * column \f$ S_j \f$ of a root of the joint covariance, \f$ 2L + 1 \f$ calls over \f$ L \f$ coordinates, and the
+ * moments of the interpolating polynomial of \a Order through them. With \f$ e_{\pm j} \f$ the output's
+ * differences from its value \f$ y_0 \f$ at the mean, the columns
+ * \f[ S^{(1)}_j = \frac{e_{+j} - e_{-j}}{2h}, \qquad S^{(2)}_j = \frac{\sqrt{h^2 - 1}}{2h^2} (e_{+j} + e_{-j}) \f]
+ * give the cross-covariance \f$ \Sigma_{xy} = S \, S^{(1)T} \f$ and the output covariance
+ * \f$ S^{(1)} S^{(1)T} \f$ for \a Order 1, the mean being \f$ y_0 \f$, and
+ * \f$ S^{(1)} S^{(1)T} + S^{(2)} S^{(2)T} \f$ for \a Order 2, whose mean is
+ * \f$ y_0 \boxplus \tfrac{1}{2h^2} \sum_j (e_{+j} + e_{-j}) \f$. \f$ S^{(1)} \f$ is the part of the covariance
+ * the inputs explain, through the root form's \f$ \Psi = S^{(1)T} \f$, and \f$ S^{(2)} S^{(2)T} \f$ the part none
+ * explains (OutputWithCross::unexplainedCovariance()), a sum of squares and so positive semidefinite.
+ *
+ * The first- and second-order approximations of \ref Norgaard2000 "Nørgaard, Poulsen, and Ravn (2000)", as given
+ * in their technical report, \ref Norgaard2004 "Nørgaard, Poulsen, and Ravn (2004)", §3.1, equations (25),
+ * (27), and (29), and §3.2, equations (32), (41), and (43), which as a filter's prediction and update are its
+ * DD1 and DD2 filters, §4.2 and §4.3, equations (93) to (115), the noise taken as one more input of the joint, as
+ * their equation (95) takes it. The report's filters update the covariance's root by its equation (115); the
+ * library's forms update theirs by their own arithmetic from the same moments. Each form spreads the points by
+ * its own root (decisions.md [sigma-point-axes]), as the report allows any Cholesky factor, equation (22).
+ *
+ * \a IntervalSquared is \f$ h^2 \f$, best the kurtosis of the input's distribution, 3 for a %Gaussian, and at
+ * least 1, equation (42). It is a compile-time constant, as Unscented's parameters are, so a \c float filter holds
+ * no \c double (decisions.md [policy-factories]). The method is accepted wherever a sigma-point method is, but
+ * not by Iterated, and not by methods::spread(): its points lie along the input's own root (decisions.md
+ * [divided-difference-methods]).
+ *
+ * \tparam Order            1 for DD1 or 2 for DD2
+ * \tparam IntervalSquared  \f$ h^2 \f$, at least 1
+ */
+template <int Order, double IntervalSquared = 3.0>
+struct DividedDifference
+{
+    static_assert(Order == 1 || Order == 2, "a divided-difference method is of order 1 (DD1) or 2 (DD2)");
+    static_assert(
+        IntervalSquared >= 1,
+        "a divided-difference method's squared interval h^2 is the kurtosis of the input's distribution, at least 1"
+    );
+
+    static constexpr int order = Order;                         ///< \a Order
+    static constexpr double intervalSquared = IntervalSquared;  ///< \a IntervalSquared, \f$ h^2 \f$
+};
+
+/** \ingroup Transforms
+ * \returns the DividedDifference method of \a Order, 1 for DD1 or 2 for DD2, with \f$ h^2 \f$
+ * \a IntervalSquared, 3 for a %Gaussian (<tt>dividedDifference<2>()</tt>)
+ */
+template <int Order, double IntervalSquared = 3.0>
+[[nodiscard]] constexpr DividedDifference<Order, IntervalSquared>
+dividedDifference()
+{
+    return {};
+}
+
+/** \ingroup Transforms
  * Unscented method: \f$ 2L + 1 \f$ sigma points over the joint input space of dimension
  * \f$ L \f$, spread by \f$ \lambda = \alpha^2 (L + \kappa) - L \f$.
  *
@@ -948,8 +1002,8 @@ struct Spread
 {
     static_assert(
         UnscentedRule<Rule> || PointSet<Rule>,
-        "spread() takes a sigma-point rule, an UnscentedRule or a PointSet, not linearized(), iterated(), or a "
-        "rule spread already"
+        "spread() takes a sigma-point rule, an UnscentedRule or a PointSet, not linearized(), secondOrder(), "
+        "dividedDifference(), whose points lie along the input's own root, iterated(), or a rule spread already"
     );
     static_assert(Axes<A>, "spread() takes axes, such as roots::principal(), after its rule");
 
@@ -1144,6 +1198,18 @@ inline constexpr bool isSecondOrderMethod<methods::SecondOrder<Source>>{true};
 
 /// \endcond
 
+/** Whether \a T is a DividedDifference method, which interpolates the function along a root of the inputs'
+ * covariance and so needs it, as a sigma-point method does.
+ */
+template <typename T>
+inline constexpr bool isDividedDifference = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <int Order, double IntervalSquared>
+inline constexpr bool isDividedDifference<methods::DividedDifference<Order, IntervalSquared>>{true};
+
+/// \endcond
+
 }  // namespace internal
 
 /** \ingroup Transforms
@@ -1236,7 +1302,8 @@ struct Iterated
         internal::isLinearMethod<Method> || internal::isSigmaPointMethod<Method>,
         "Iterated relinearizes Linearized or a sigma-point method (an UnscentedRule such as Unscented, or a PointSet "
         "such as Cubature, SphericalSimplex, GaussHermite, or the user's own), and no other; SecondOrder has no "
-        "published iterated form (decisions.md [iterated-update], [sigma-point-sets], [second-order-methods])"
+        "published iterated form, and DividedDifference none the library takes (decisions.md [iterated-update], "
+        "[sigma-point-sets], [second-order-methods], [divided-difference-methods])"
     );
 
     Method method{};                  ///< the method relinearized at each iterate
@@ -1279,7 +1346,7 @@ inline constexpr bool isIterated<methods::Iterated<Method, Scalar>>{true};
 }  // namespace internal
 
 /** \ingroup Transforms
- * \brief A method observe() can take: Linearized, SecondOrder, an UnscentedRule (Unscented,
+ * \brief A method observe() can take: Linearized, SecondOrder, DividedDifference, an UnscentedRule (Unscented,
  * FourthMomentUnscented, or one of the user's own), a PointSet (Cubature, SphericalSimplex,
  * GaussHermite, or one of the user's own), or an Iterated Linearized or sigma-point method.
  *
@@ -1290,6 +1357,7 @@ inline constexpr bool isIterated<methods::Iterated<Method, Scalar>>{true};
 template <typename M>
 concept TransformMethod =
     internal::isLinearMethod<std::remove_cvref_t<M>> || internal::isSecondOrderMethod<std::remove_cvref_t<M>>
-    || internal::isSigmaPointMethod<std::remove_cvref_t<M>> || internal::isIterated<std::remove_cvref_t<M>>;
+    || internal::isDividedDifference<std::remove_cvref_t<M>> || internal::isSigmaPointMethod<std::remove_cvref_t<M>>
+    || internal::isIterated<std::remove_cvref_t<M>>;
 
 }  // namespace Emrys
