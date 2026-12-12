@@ -36,7 +36,7 @@ A distribution is declared over a space, stored as its parameters, and evaluated
 
 | Task | Page |
 |---|---|
-| Hold, evaluate, share between threads, marginalize, condition, and draw from a distribution | [distributions.md](distributions.md) |
+| See which distributions there are, and hold, evaluate, share between threads, marginalize, condition, and draw from one | [distributions.md](distributions.md) |
 | Measure how far apart two distributions are | [divergences.md](divergences.md) |
 
 ### Models

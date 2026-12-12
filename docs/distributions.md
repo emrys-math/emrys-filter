@@ -1,6 +1,6 @@
 # Using a distribution
 
-A distribution is stored as its parameters and evaluated through its density. This page says why there are two types, what a density may be used for and when it stops being valid, what threads may share, and how to take a marginal, a conditional, or a draw. The types are those of the [Distributions](https://emrys-math.github.io/emrys-filter/group___distributions.html) module.
+A distribution is stored as its parameters and evaluated through its density. This page says why there are two types, lists the distributions with the two types of each, and says what a density may be used for and when it stops being valid, what threads may share, and how to take a marginal, a conditional, or a draw. The types are those of the [Distributions](https://emrys-math.github.io/emrys-filter/group___distributions.html) module.
 
 ## Parameters and densities
 
@@ -44,6 +44,27 @@ The split also lets values be written one at a time where the check is of all of
 A distribution whose values are always valid, such as `Uniform`, `Gamma`, `StudentT`, or `Product`, has nothing to cache, so it is one type: it checks its values when it is built, as `StudentT::create()` does, and is its own parameters and its own density. `Params<D>` and `Density<P>` (`Params.h`) map each type to the other, and a type of the first kind to itself. Filters, mixtures, and hybrids are named by the density and store its parameters: `KalmanFilter<Gaussian<State>, Model>` holds a `GaussianParams`, which each step changes in place, and its state's `toDensity()` gives the `Gaussian`. Generic code is written against the density, since every distribution has one, and the `HasLogDensity` concept (`Product.h`) says what a continuous density can do.
 
 A statistic that reads the components is the density's: a mixture's or a hybrid's moments and collapse, and a Rao-Blackwellized state's collapse. It needs no factorization to compute, but only the factorization checks that each component is a distribution, so on the parameters it could describe none. One that reads only the weights, such as `MixtureParams::ess()`, is on the parameters too, a `std::expected` of the weights' error.
+
+## The distributions
+
+Each row is one distribution, with the type that holds its parameters and the type its `toDensity()` returns. The last four are their own parameters and density.
+
+| Distribution | Parameters | Density | More |
+|---|---|---|---|
+| A Gaussian, as its mean and covariance | `GaussianParams` | `Gaussian` | This page |
+| A Gaussian, as its mean and a root of its covariance | `SqrtGaussianParams` | `SqrtGaussian` | [kalman-forms.md](kalman-forms.md) |
+| A Gaussian, as its precision and information vector | `InfoGaussianParams` | `InfoGaussian` | [kalman-forms.md](kalman-forms.md) |
+| A Gaussian, as a root of its precision | `SqrtInfoGaussianParams` | `SqrtInfoGaussian` | [kalman-forms.md](kalman-forms.md) |
+| A weighted sum of components of one type | `MixtureParams`, and of Gaussians `GaussianMixtureParams` | `Mixture`, `GaussianMixture` | [mixture-filters.md](mixture-filters.md) |
+| A discrete mode, and a component for each mode | `HybridParams`, and of Gaussians `HybridGaussianParams` | `Hybrid`, `HybridGaussian` | [multiple-models.md](multiple-models.md) |
+| Weighted samples | `ParticleSet` | `KernelDensity` | [particle-filters.md](particle-filters.md) |
+| Weighted particles of one block, each with a Gaussian over the rest of the state | `ParticleGaussianParams` | `ParticleGaussian` | [particle-filters.md](particle-filters.md) |
+| The cells of a grid over one block, each with a Gaussian over the rest of the state where there is a rest | `GridGaussianParams` | `GridGaussian` | [grid-filters.md](grid-filters.md) |
+| A weight for each value of a discrete space | `CategoricalParams` | `Categorical` | [discrete-spaces.md](discrete-spaces.md) |
+| The uniform distribution over a box | `Uniform` | `Uniform` | [mixture-filters.md](mixture-filters.md) |
+| Independent Gamma distributions on the coordinates, for positive quantities | `Gamma` | `Gamma` | [patterns.md](patterns.md) |
+| The multivariate Student-t distribution | `StudentT` | `StudentT` | [choosing.md](choosing.md) |
+| A product of independent densities, each on its own coordinates | `Product` | `Product` | [mixture-filters.md](mixture-filters.md) |
 
 ## What a view's check catches
 
