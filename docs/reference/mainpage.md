@@ -6,6 +6,8 @@ The reference for every header in `include/EmrysFilter/`, internals included. It
 The reference for the public API of every header in `include/EmrysFilter/`. Start using the library from [the user's pages](../usage.md), which cover one task each, and the programs in [`examples/`](https://github.com/emrys-math/emrys-filter/tree/dev/examples); this reference is where to look up a class or a function they use.
 \endif
 
+Each of the user's pages is also here as the Markdown it is written in, under its own name, so that `spaces.md` is beside `spaces.html`, and <a href="llms.txt">llms.txt</a> lists those files and the example programs for a coding agent.
+
 Start with the modules page, which groups the headers by what they provide. One idea runs through all of them: a distribution is stored as its parameters, which a filter changes step by step, and evaluated through its density, which borrows what the parameters cached, so that a covariance is factorized once and evaluated many times. \ref distributions-parameters-and-densities "Parameters and densities", in the user's page on distributions, explains it, and it is the one section to read before any other. The design decisions behind them are in `docs/design/decisions.md`, the planned work in the GitHub issues and `docs/design/roadmap.md`, and the design reviews of the areas still under review in `docs/guide/`.
 
 Every algorithm here is an implementation of one published in the public literature. Each cites its source where it is documented, and the \ref bibliography collects the entries. Where a concept is foundational rather than an algorithm, such as a distribution or a divergence, the documentation links to its Wikipedia article.

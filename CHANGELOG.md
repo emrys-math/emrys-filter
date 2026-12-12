@@ -6,6 +6,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Added
 
+- The published reference holds each of the user's pages as the Markdown it is written in, beside the page's HTML, with the example programs, and [llms.txt](https://emrys-math.github.io/emrys-filter/llms.txt) lists them by chapter with the task each covers, so that a coding agent with neither the repository nor the installed skill reads the same pages. `tools/publish_markdown.py` writes them after Doxygen in the `docs` target.
 - [docs/grid-filters.md](docs/grid-filters.md), a page on the filters over a fixed set of values: a grid over the state with a measurement known by its likelihood, pruning, reading the cells, the grid over one block, and a hidden Markov model filter, with code that is compiled and run with the tests.
 - [docs/particle-filters.md](docs/particle-filters.md), a page on the particle filters: a filter from draws of a prior, a step, resampling, reading the particles, a step guided by its measurement, and the Rao-Blackwellized filter that samples only some blocks, with code that is compiled and run with the tests.
 - [docs/mixture-filters.md](docs/mixture-filters.md), a page on the Gaussian mixture filter: a prior of components over a box, a step, pruning, reading the state, mixture noise for outliers with the reduction policies, and merging, with code that is compiled and run with the tests.
