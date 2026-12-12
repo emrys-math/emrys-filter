@@ -462,7 +462,7 @@ public:
         Scalar const step = internal::toScalarTime<Scalar>(dt);
         if constexpr (stagesPropagation<Inputs...>)
         {
-            propagateStaged(std::forward<P>(policy), step, inputs...);
+            return propagateStaged(std::forward<P>(policy), step, inputs...);
         }
         else
         {
@@ -495,7 +495,7 @@ public:
         EMRYS_FILTER_ASSERT(!m_state.empty() && "the mixture must have a component");
         if constexpr (stagesPropagation<Inputs...>)
         {
-            propagateStaged(std::forward<P>(policy), inputs...);
+            return propagateStaged(std::forward<P>(policy), inputs...);
         }
         else
         {
@@ -759,7 +759,7 @@ public:
             {
                 // One call of the model's batched function per batch of the components' means or sigma
                 // points, each component's update then given its own outputs (decisions.md [batched-functions]).
-                auto const staged = internal::evaluateForUpdate<Scalar>(
+                auto const staged = m_recursion.evaluateForUpdate(
                     executionPolicy,
                     measurement,
                     m_state.space(),
@@ -943,28 +943,63 @@ private:
      * \a arguments after its scratch, the time step where the model takes one, then the inputs: one call
      * of the model's batched function per batch of the components (decisions.md [batched-functions]),
      * each component's step under \a policy.
+     *
+     * \returns what propagateComponents() returns
      */
     template <ExecutionPolicy P, typename... Arguments>
-    void
+    [[nodiscard]] auto
     propagateStaged(P && policy, Arguments const &... arguments)
     {
-        m_recursion.propagateEach(
-            std::forward<P>(policy),
-            m_state.space(),
-            m_state.size(),
-            [&](Eigen::Index i) -> auto const & {
-                return m_state[i].component;
-            },
-            [&](auto && eachPolicy, auto const & f) {
-                m_state.forEach(std::forward<decltype(eachPolicy)>(eachPolicy), [&](auto & entry) {
-                    entry.updateComponent([&](ComponentType & component) {
-                        f(entry.index(), component);
+        using Moved = decltype(m_recursion.propagate(std::declval<ComponentType &>(), arguments...));
+        if constexpr (std::is_void_v<Moved>)
+        {
+            m_recursion.propagateEach(
+                std::forward<P>(policy),
+                m_state.space(),
+                m_state.size(),
+                [&](Eigen::Index i) -> auto const & {
+                    return m_state[i].component;
+                },
+                [&](auto && eachPolicy, auto const & f) {
+                    m_state.forEach(std::forward<decltype(eachPolicy)>(eachPolicy), [&](auto & entry) {
+                        entry.updateComponent([&](ComponentType & component) {
+                            f(entry.index(), component);
+                        });
                     });
-                });
-            },
-            m_batch,
-            arguments...
-        );
+                },
+                m_batch,
+                arguments...
+            );
+        }
+        else
+        {
+            // The first error any component reports, written once under any policy, as propagateComponents()
+            // keeps it.
+            auto failed = std::atomic_flag{};
+            auto error = typename Moved::error_type{};
+            m_recursion.propagateEach(
+                std::forward<P>(policy),
+                m_state.space(),
+                m_state.size(),
+                [&](Eigen::Index i) -> auto const & {
+                    return m_state[i].component;
+                },
+                [&](auto && eachPolicy, auto const & f) {
+                    m_state.forEach(std::forward<decltype(eachPolicy)>(eachPolicy), [&](auto & entry) {
+                        Moved const moved = entry.updateComponent([&](ComponentType & component) {
+                            return f(entry.index(), component);
+                        });
+                        if (!moved && !failed.test_and_set())
+                        {
+                            error = moved.error();
+                        }
+                    });
+                },
+                m_batch,
+                arguments...
+            );
+            return failed.test() ? Moved{std::unexpected{error}} : Moved{};
+        }
     }
 
     /** Moves each component in place by \a propagateOne, which returns what the recursion's

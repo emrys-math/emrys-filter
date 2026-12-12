@@ -290,6 +290,144 @@ toPriorChart(
     }
 }
 
+/** A sigma-point \a method whose function's values at an iterate's points are \a given, a GivenPoints from a staged
+ * Iterated update's batch (iterateEachForUpdate(), decisions.md [batched-functions]), which linearizeReadsAt() takes
+ * in place of evaluating them.
+ */
+template <typename Method, typename Given>
+struct GivenPointsOf
+{
+    Method const & method;  ///< the sigma-point method
+    Given const & given;    ///< the root that spread the points and the function's values there
+};
+
+/** Whether \a T is a GivenPointsOf. */
+template <typename T>
+inline constexpr bool isGivenPointsOf = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Method, typename Given>
+inline constexpr bool isGivenPointsOf<GivenPointsOf<Method, Given>>{true};
+
+/// \endcond
+
+/** Where a staged Iterated update left one %Gaussian's iteration (iterateEachForUpdate(), decisions.md
+ * [batched-functions]): the last iterate, as its step in the blocks read \a readStep, the covariance
+ * \a spreadCov a sigma-point method spreads its points there by, or \c std::monostate for a linear one, the
+ * iterations before it, whether a step within the tolerance stopped them, the error of a step that failed, and
+ * \a evaluation, the function's evaluation there, a GivenEvaluation or a GivenPoints, which the update's last
+ * linearization takes in place of evaluating it (iteratedUpdate()).
+ */
+template <typename ReadStep, typename SpreadCov, typename Evaluation>
+struct GivenIterate
+{
+    ReadStep readStep;                     ///< \f$ \delta_S \f$ of the last iterate, or its whole \f$ \delta \f$
+    SpreadCov spreadCov;                   ///< the covariance or root the points are spread by, or std::monostate
+    std::size_t iteration;                 ///< the iterations before the last iterate
+    bool converged;                        ///< whether a step within the tolerance stopped them
+    std::optional<GaussianError> failure;  ///< the error of a step that failed, which ended them
+    Evaluation evaluation;                 ///< the function's evaluation at the last iterate
+};
+
+/** Whether \a T is a GivenIterate. */
+template <typename T>
+inline constexpr bool isGivenIterate = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename ReadStep, typename SpreadCov, typename Evaluation>
+inline constexpr bool isGivenIterate<GivenIterate<ReadStep, SpreadCov, Evaluation>>{true};
+
+/// \endcond
+
+/** The iterations a staged Iterated update ran for each of several %Gaussians, and the function's evaluations at
+ * their last iterates, \a Evaluations, a StagedEvaluations or a StagedPoints, one state's given() to its update
+ * (iterateEachForUpdate(), iterateRootsForUpdate(), decisions.md [batched-functions]). Each state's iteration is a
+ * record of \a stride scalars in a filter's scratch, which begins with the iterations taken, 1 where a step within
+ * the tolerance stopped them, 1 plus the error of a step that failed, the step \a ReadStep, of the blocks read in
+ * the covariance form and of the whole state in the square-root form, and the matrix \a SpreadMatrix the points
+ * are spread by, a covariance or a root, where a sigma-point method spreads them. Valid while the scratch is
+ * unchanged.
+ */
+template <typename Scalar, typename ReadStep, typename SpreadMatrix, typename Evaluations>
+class StagedIterates
+{
+public:
+
+    static constexpr bool Spreads = !std::is_same_v<SpreadMatrix, std::monostate>;  ///< whether it keeps a spread
+
+    /** The iterations at \a records, each \a stride scalars, with a step of \a steps coordinates and a spread
+     * over \a k, and the evaluations at their last iterates.
+     */
+    StagedIterates(
+        Evaluations evaluations,
+        Scalar const * records,
+        Eigen::Index stride,
+        Eigen::Index steps,
+        Eigen::Index k
+    )
+        : m_evaluations{std::move(evaluations)}
+        , m_records{records}
+        , m_stride{stride}
+        , m_steps{steps}
+        , m_k{k}
+    {}
+
+    /** \returns where state \a i's iteration ended, as its update takes it in place of a reference */
+    [[nodiscard]] auto
+    given(Eigen::Index i) const
+    {
+        Scalar const * const r = m_records + m_stride * i;
+        ReadStep readStep = Eigen::Map<ReadStep const>{r + 3, m_steps};
+        auto spreadCov = SpreadMatrix{};
+        if constexpr (Spreads)
+        {
+            spreadCov = Eigen::Map<SpreadMatrix const>{r + 3 + m_steps, m_k, m_k};
+        }
+        auto failure = std::optional<GaussianError>{};
+        if (r[2] != Scalar(0))
+        {
+            failure = static_cast<GaussianError>(static_cast<int>(r[2]) - 1);
+        }
+        using Evaluation = decltype(m_evaluations.given(i));
+        return GivenIterate<ReadStep, SpreadMatrix, Evaluation>{
+            std::move(readStep),
+            std::move(spreadCov),
+            std::size_t(r[0]),
+            r[1] != Scalar(0),
+            failure,
+            m_evaluations.given(i)
+        };
+    }
+
+private:
+
+    Evaluations m_evaluations;  ///< the evaluations at the last iterates
+    Scalar const * m_records;   ///< the records, in the scratch
+    Eigen::Index m_stride;      ///< a record's scalars
+    Eigen::Index m_steps;       ///< a step's coordinates
+    Eigen::Index m_k;           ///< the difference coordinates of the blocks read
+};
+
+/** \returns the method an iterate's linearization takes in place of the inner method \a inner of an Iterated
+ * update by \a resolved, from \a evaluation, a staged update's evaluation of the function there: a
+ * GivenLinearization of a GivenEvaluation, or a GivenPointsOf of a GivenPoints
+ */
+template <typename R, typename Inner, typename Evaluation>
+[[nodiscard]] auto
+givenInner(R const & resolved, Inner const & inner, Evaluation const & evaluation)
+{
+    if constexpr (isGivenEvaluation<Evaluation>)
+    {
+        static_cast<void>(inner);
+        return GivenLinearization<R, Evaluation>{resolved, evaluation};
+    }
+    else
+    {
+        static_cast<void>(resolved);
+        return GivenPointsOf<Inner, Evaluation>{inner, evaluation};
+    }
+}
+
 /** Calls \a use(y, cross, readJacobian) with \a resolved, a measurement resolved against the
  * prior's space, linearized by \a method, a linear or a sigma-point method, over the blocks read
  * \a reads, given as \a read with prior mean \a readMean, and its moments about the prior: an
@@ -304,7 +442,9 @@ toPriorChart(
  * the Jacobian (\f$ \Sigma_{Sy}^T W^{-1} \f$ for a sigma-point method spread by \f$ W \f$) carried
  * to the prior's chart, the mean moved back by it to \f$ \delta = 0 \f$, the innovation covariance
  * \f$ A P_{SS} A^T + \Omega \f$, and the cross-covariance with the whole state \f$ P_{xS} A^T \f$, as
- * updateResolved() forms them for Linearized. Unmoved, these are the method's own update's moments.
+ * updateResolved() forms them for Linearized. Unmoved, these are the method's own update's moments. \a method may be
+ * a GivenLinearization or a GivenPointsOf, a staged update's evaluation at the iterate (givenInner()), which it
+ * takes in place of calling the function, the same bitwise.
  */
 template <
     typename Space,
@@ -335,7 +475,7 @@ linearizeReadsAt(
 )
 {
     using ReadVector = typename MovedInput<Read>::VectorType;
-    if constexpr (!isLinearMethod<Method>)
+    if constexpr (!isLinearMethod<Method> && !isGivenLinearization<Method>)
     {
         using ReadMatrix = SpreadCov;
         auto const input = RespreadInput<Read, ReadMatrix>{
@@ -347,8 +487,31 @@ linearizeReadsAt(
         // its parts, so that spreadCov is neither factorized again nor subtracted from (decisions.md
         // [linearization-forms]).
         // A spread by axes that can fail gives the step its error when their root does (decisions.md
-        // [sigma-point-axes]).
-        return withValue(transformMeasurement(resolved, method, f, input), [&](auto const & predicted) {
+        // [sigma-point-axes]). A staged update gives the function's values at the points (decisions.md
+        // [batched-functions]).
+        auto const transformed = [&] {
+            if constexpr (isGivenPointsOf<Method>)
+            {
+                return std::apply(
+                    [&](auto const &... inputs) {
+                        return transformGivenPoints(
+                            factoringAffine<false>(method.method, resolved),
+                            method.given,
+                            f,
+                            resolved.space(),
+                            withCross(input),
+                            inputs...
+                        );
+                    },
+                    resolved.inputs()
+                );
+            }
+            else
+            {
+                return transformMeasurement(resolved, method, f, input);
+            }
+        };
+        return withValue(transformed(), [&](auto const & predicted) {
             using InnovationGaussian = std::remove_cvref_t<decltype(predicted.output())>;
             using InnovationMatrix = typename InnovationGaussian::MatrixType;
             using Predicted = OutputWithCross<Space, typename InnovationGaussian::SpaceType, JacobianForm, Scalar>;
@@ -428,6 +591,128 @@ linearizeReadsAt(
     }
 }
 
+/** The Kalman step of an Iterated update from the prior under one linearization, its predicted measurement \a y and
+ * its cross-covariance with the whole state \a cross (decisions.md [iterated-update]): \f$ \delta = K r \f$, with
+ * \f$ K \f$ and \f$ r \f$ as conditionOnPredictedMeasurement() forms them for noise of one component, over \a n
+ * difference coordinates. For a sigma-point method it also sets \a spreadCov to the posterior covariance of the
+ * blocks read \a reads under that linearization, \f$ P_{SS} - C_S S^{-1} C_S^T \f$ from their prior covariance
+ * \a priorReadCov, with \f$ C_S \f$ the rows of the cross-covariance at them, carried to the next iterate's chart
+ * from the prior mean of the blocks \a readMean; a linear method's \a spreadCov is a \c std::monostate. The rows of
+ * the blocks the measurement considers, \a considered, are not stepped, and keep their covariance with each other.
+ * An \f$ S \f$ that is not positive definite is repaired as the measurement says, and one that stays so gives its
+ * error (decisions.md [innovation-cholesky]).
+ */
+template <
+    typename Space,
+    typename Scalar,
+    typename R,
+    typename Reads,
+    typename Considered,
+    typename SpreadMatrix,
+    typename ReadVector,
+    typename Y,
+    typename Cross>
+[[nodiscard]] std::expected<typename GaussianParams<Space, Scalar>::DifferenceVectorType, GaussianError>
+iterateFrom(
+    R const & resolved,
+    Reads const & reads,
+    Considered const & considered,
+    SpreadMatrix const & priorReadCov,
+    SpreadMatrix & spreadCov,
+    ReadVector const & readMean,
+    Eigen::Index n,
+    Y const & y,
+    Cross const & cross
+)
+{
+    using Difference = typename GaussianParams<Space, Scalar>::DifferenceVectorType;
+    using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+    constexpr bool Considers = R::ConsiderType::Count > 0;
+    constexpr bool Spreads = !std::is_same_v<SpreadMatrix, std::monostate>;
+    using MeasurementSpace = std::remove_cvref_t<decltype(y.space())>;
+    using InnovationVector = typename GaussianParams<MeasurementSpace, Scalar>::DifferenceVectorType;
+    using InnovationMatrix = typename GaussianParams<MeasurementSpace, Scalar>::MatrixType;
+    auto [residual, cov] = [&] {
+        if constexpr (!R::HasAdditiveNoise)
+        {
+            return std::pair{
+                observedResidual<Scalar>(resolved, y.space(), y.mean()),
+                InnovationMatrix{y.covarianceLower()}
+            };
+        }
+        else
+        {
+            auto const & noise = resolved.noise().distribution();
+            return std::pair{
+                InnovationVector{
+                    observedResidual<Scalar>(resolved, y.space(), Emrys::plus(y.space(), y.mean(), noise.mean()))
+                },
+                innovationCovariancePlus<InnovationMatrix>(y, noise.covarianceLower())
+            };
+        }
+    }();
+    auto const factored = innovationCholesky<typename R::InnovationRepair>(cov);
+    if (!factored)
+    {
+        return std::unexpected{factored.error()};
+    }
+    auto const & cholesky = *factored;
+    auto next = Difference{};
+    next.resize(n);
+    next.noalias() = multiply(cross, cholesky.solve(residual));
+    if constexpr (Considers)
+    {
+        zeroConsideredRows(next, considered);
+    }
+    if constexpr (Spreads)
+    {
+        auto const readCross = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
+        spreadCov = priorReadCov;
+        using ReadCross = internal::MatrixOf<
+            Scalar,
+            Reads::DifferenceSize,
+            InnovationMatrix::RowsAtCompileTime,
+            Reads::DifferenceMaxSize,
+            InnovationMatrix::MaxRowsAtCompileTime>;
+        spreadCov.noalias() -=
+            multiply(internal::transposedSolve<ReadCross>(cholesky, readCross.transpose()), readCross.transpose());
+        internal::symmetrize(spreadCov);
+        if constexpr (Considers)
+        {
+            // The considered blocks the model reads keep their covariance with each other.
+            auto const & rows = reads.differenceIndices();
+            auto const isConsidered = [&](Eigen::Index row) {
+                for (BlockRows const block : considered)
+                {
+                    if (row >= block.start && row < block.start + block.size)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (Eigen::Index i = 0; i < rows.size(); ++i)
+            {
+                for (Eigen::Index j = 0; j <= i; ++j)
+                {
+                    if (isConsidered(rows(i)) && isConsidered(rows(j)))
+                    {
+                        spreadCov(i, j) = priorReadCov(i, j);
+                        spreadCov(j, i) = priorReadCov(i, j);
+                    }
+                }
+            }
+        }
+        if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
+        {
+            ReadDifference const nextReadStep = next(reads.differenceIndices());
+            auto const reset = resetJacobian(reads.space(), readMean, nextReadStep);
+            spreadCov = multiply(multiply(reset, spreadCov), reset.transpose()).eval();
+        }
+    }
+    return next;
+}
+
 /** The update of \a prior by \a resolved, a measurement resolved against the prior's space whose
  * method is Iterated and whose noise has one component, with the posterior put where \a sink says
  * (decisions.md [iterated-update]): the inner method's update at each iterate, as Iterated describes,
@@ -435,7 +720,9 @@ linearizeReadsAt(
  * \a stateRead, the prior's \f$ P_{xS} \f$, from updateResolved(). The last linearization's update
  * is the result, each branch reporting the iterations and whether they stopped by the tolerance.
  * The blocks the measurement considers stay at the prior's mean at every iterate, and keep their
- * covariance block in the spread (decisions.md [consider-states]).
+ * covariance block in the spread (decisions.md [consider-states]). \a given, a GivenIterate from a staged
+ * update (iterateEachForUpdate()), gives where the iteration ended and the function's evaluation there, and the
+ * update runs only the last linearization, from it, the same bitwise.
  */
 template <
     bool Statistics,
@@ -445,7 +732,8 @@ template <
     typename Read,
     typename F,
     typename StateRead,
-    typename Sink>
+    typename Sink,
+    typename Given = std::monostate>
 [[nodiscard]] decltype(auto)
 iteratedUpdate(
     Prior const & prior,
@@ -454,7 +742,8 @@ iteratedUpdate(
     Read const & read,
     F const & f,
     StateRead const & stateRead,
-    Sink && sink
+    Sink && sink,
+    Given const & given = {}
 )
 {
     using Scalar = typename Prior::Scalar;
@@ -470,7 +759,6 @@ iteratedUpdate(
     std::size_t iteration = 0;
     bool converged = false;
     auto const considered = consideredRows(resolved, prior.space());
-    constexpr bool Considers = R::ConsiderType::Count > 0;
 
     // A sigma-point method spreads its points by the posterior covariance of the blocks read at the
     // iterate, in the iterate's chart, the prior's at first [sigma-point-sets]. A linear method reads no
@@ -495,10 +783,10 @@ iteratedUpdate(
     // The linearization at the iterate mu + delta, the prior mean at first, with its moments about the
     // prior (linearizeReadsAt()): by the inner method, Linearized at the iterate or a sigma-point method
     // over its posterior, spread by spreadCov.
-    auto const atIterate = [&](auto const & use) -> decltype(auto) {
+    auto const atIterateBy = [&](auto const & inner, auto const & use) -> decltype(auto) {
         return linearizeReadsAt<Space, Scalar>(
             resolved,
-            method.method,
+            inner,
             reads,
             read,
             f,
@@ -510,97 +798,24 @@ iteratedUpdate(
             use
         );
     };
+    auto const atIterate = [&](auto const & use) -> decltype(auto) {
+        return atIterateBy(method.method, use);
+    };
 
-    // The Kalman step from the prior under one linearization: delta = K r, with K and r as
-    // conditionOnPredictedMeasurement() forms them for noise of one component. For a sigma-point method it
-    // also sets spreadCov to the posterior covariance of the blocks read under that linearization,
-    // P_SS - C_S S^-1 C_S^T with C_S the rows of the cross-covariance at them, carried to the
-    // next iterate's chart. An S that is not positive definite is repaired as the measurement says,
-    // and one that stays so ends the iteration with its error (decisions.md [innovation-cholesky]).
+    // The Kalman step from the prior under one linearization (iterateFrom()).
     auto const step =
         [&](auto const & y, auto const & cross, auto const &) -> std::expected<Difference, GaussianError> {
-        using MeasurementSpace = std::remove_cvref_t<decltype(y.space())>;
-        using InnovationVector = typename GaussianParams<MeasurementSpace, Scalar>::DifferenceVectorType;
-        using InnovationMatrix = typename GaussianParams<MeasurementSpace, Scalar>::MatrixType;
-        auto [residual, cov] = [&] {
-            if constexpr (!R::HasAdditiveNoise)
-            {
-                return std::pair{
-                    observedResidual<Scalar>(resolved, y.space(), y.mean()),
-                    InnovationMatrix{y.covarianceLower()}
-                };
-            }
-            else
-            {
-                auto const & noise = resolved.noise().distribution();
-                return std::pair{
-                    InnovationVector{
-                        observedResidual<Scalar>(resolved, y.space(), Emrys::plus(y.space(), y.mean(), noise.mean()))
-                    },
-                    innovationCovariancePlus<InnovationMatrix>(y, noise.covarianceLower())
-                };
-            }
-        }();
-        auto const factored = innovationCholesky<typename R::InnovationRepair>(cov);
-        if (!factored)
-        {
-            return std::unexpected{factored.error()};
-        }
-        auto const & cholesky = *factored;
-        auto next = Difference{};
-        next.resize(delta.size());
-        next.noalias() = multiply(cross, cholesky.solve(residual));
-        if constexpr (Considers)
-        {
-            zeroConsideredRows(next, considered);
-        }
-        if constexpr (Spreads)
-        {
-            auto const readCross = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
-            spreadCov = priorReadCov;
-            using ReadCross = internal::MatrixOf<
-                Scalar,
-                Reads::DifferenceSize,
-                InnovationMatrix::RowsAtCompileTime,
-                Reads::DifferenceMaxSize,
-                InnovationMatrix::MaxRowsAtCompileTime>;
-            spreadCov.noalias() -=
-                multiply(internal::transposedSolve<ReadCross>(cholesky, readCross.transpose()), readCross.transpose());
-            internal::symmetrize(spreadCov);
-            if constexpr (Considers)
-            {
-                // The considered blocks the model reads keep their covariance with each other.
-                auto const & rows = reads.differenceIndices();
-                auto const isConsidered = [&](Eigen::Index row) {
-                    for (BlockRows const block : considered)
-                    {
-                        if (row >= block.start && row < block.start + block.size)
-                        {
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-                for (Eigen::Index i = 0; i < rows.size(); ++i)
-                {
-                    for (Eigen::Index j = 0; j <= i; ++j)
-                    {
-                        if (isConsidered(rows(i)) && isConsidered(rows(j)))
-                        {
-                            spreadCov(i, j) = priorReadCov(i, j);
-                            spreadCov(j, i) = priorReadCov(i, j);
-                        }
-                    }
-                }
-            }
-            if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
-            {
-                ReadDifference const nextReadStep = next(reads.differenceIndices());
-                auto const reset = resetJacobian(reads.space(), readMean, nextReadStep);
-                spreadCov = multiply(multiply(reset, spreadCov), reset.transpose()).eval();
-            }
-        }
-        return next;
+        return iterateFrom<Space, Scalar>(
+            resolved,
+            reads,
+            considered,
+            priorReadCov,
+            spreadCov,
+            readMean,
+            delta.size(),
+            y,
+            cross
+        );
     };
 
     // The update under the last linearization, reporting the iterations.
@@ -626,22 +841,37 @@ iteratedUpdate(
         return result;
     };
 
-    // A step that moved too little to count stops the iteration at the linearization after it.
-    for (; iteration + 1 < method.maxIterations && !converged; ++iteration)
+    // A staged update gives where its iteration ended and the function's evaluation there, which the last
+    // linearization takes in place of evaluating it (decisions.md [batched-functions]).
+    if constexpr (isGivenIterate<Given>)
     {
-        auto const next = atIterate(step);
-        if (!next)
-        {
-            failure = next.error();
-            break;
-        }
-        converged = withinScale(*next, delta, scale);
-        delta = *next;
-        // Through noalias(), since Eigen evaluates an indexed view assigned with = into a matrix
-        // of no bound first (internal::Evaluated).
-        readStep.noalias() = delta(reads.differenceIndices());
+        readStep = given.readStep;
+        spreadCov = given.spreadCov;
+        iteration = given.iteration;
+        converged = given.converged;
+        failure = given.failure;
+        return atIterateBy(givenInner(resolved, method.method, given.evaluation), finish);
     }
-    return atIterate(finish);
+    else
+    {
+        static_cast<void>(given);
+        // A step that moved too little to count stops the iteration at the linearization after it.
+        for (; iteration + 1 < method.maxIterations && !converged; ++iteration)
+        {
+            auto const next = atIterate(step);
+            if (!next)
+            {
+                failure = next.error();
+                break;
+            }
+            converged = withinScale(*next, delta, scale);
+            delta = *next;
+            // Through noalias(), since Eigen evaluates an indexed view assigned with = into a matrix
+            // of no bound first (internal::Evaluated).
+            readStep.noalias() = delta(reads.differenceIndices());
+        }
+        return atIterate(finish);
+    }
 }
 
 }  // namespace internal

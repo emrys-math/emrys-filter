@@ -257,7 +257,9 @@ assembleLinearization(
  * by \a method, a linear method (Linearized), at the state \a point in \a space: the measurement
  * and its Jacobian at the point, with the call's uncertain inputs carried through the function's
  * Jacobian in them. Needs no covariance, so an information form with no information linearizes at
- * its reference.
+ * its reference. \a method may be a GivenLinearization, the function's value and Jacobian at the point
+ * from a staged update's batch, which it then takes in place of calling the function (decisions.md
+ * [batched-functions]).
  */
 template <typename Scalar, typename Space, typename R, typename Method>
 [[nodiscard]] auto
@@ -274,7 +276,7 @@ linearizeMeasurementAtPoint(
     auto const read = ReadPoint{reads.space(), typename ReadPoint::VectorType{point(reads.indices())}};
     auto const f = ResolvedFunction{resolved};
     static_assert(
-        isLinearMethod<Method>,
+        isLinearMethod<Method> || isGivenLinearization<Method>,
         "a linearization at a point is for a method that linearizes once at the means"
     );
     return linearizeMeasurement(resolved, method, f, read, [&](auto const & problem, auto const & linearized) {
@@ -514,146 +516,147 @@ linearizeMeasurementAbout(
     });
 }
 
-/** \returns the MeasurementLinearization of \a resolved, a measurement resolved against \a space
- * whose method is Iterated, about the prior mean \a mean in \a space, a form folds in as it folds
- * one by Linearized (decisions.md [iterated-update]): the measurement linearized at each iterate
- * \f$ \mu \boxplus \delta_i \f$, its Jacobian carried to the prior's chart and its propagation to
- * \f$ \delta = 0 \f$, as Iterated describes, with the step
- * \f$ \delta_{i+1} = P H^T (H P H^T + S_0)^{-1} r \f$ from the prior's \a spread: its covariance, or
- * a TriangularRoot of it, which the square-root forms pass so that no covariance is formed. The
- * step is only the next point to linearize at; the form's own fold of the last linearization
- * gives the posterior. Without a spread, as an information form with no information has none,
- * there is nothing to step by, and the one linearization is at \a mean. An iterate's
- * \f$ H P H^T + S_0 \f$ that is not positive definite ends the iteration with
- * GaussianError::NotPositiveDefinite (decisions.md [innovation-cholesky]).
+/** One Iterated update's iteration of a measurement resolved against \a Space, linearized at each iterate
+ * \f$ \mu \boxplus \delta_i \f$ and stepping from the prior's spread, \a Spread, its covariance or a TriangularRoot
+ * of it (iterateMeasurementLinearization(), decisions.md [iterated-update]): the step \f$ \delta \f$, the
+ * lower-triangular root of the posterior covariance of the blocks read that a sigma-point method spreads its points
+ * by at the iterate, the iterations taken, and whether a step within the tolerance stopped them. A staged update
+ * keeps these in its scratch between rounds (iterateRootsForUpdate()). Valid while the space, the mean, the
+ * spread, and the measurement are.
  */
 template <typename Scalar, typename Space, typename Spread, typename R>
-[[nodiscard]] auto
-iterateMeasurementLinearization(
-    Space const & space,
-    typename Moments<Space, Scalar>::VectorType const & mean,
-    std::optional<Spread> const & spread,
-    R const & resolved
-)
+class RootIteration
 {
-    using Reads = typename R::Reads;
-    using Vector = typename Moments<Space, Scalar>::VectorType;
-    using Difference = typename Moments<Space, Scalar>::DifferenceVectorType;
-    using ReadVector = typename Moments<typename Reads::JointSpace, Scalar>::VectorType;
-    using ReadDifference = typename Moments<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
-    auto const & method = resolved.method();
-    auto const & reads = resolved.reads();
-    ReadVector const readMean = mean(reads.indices());
-    Difference delta = Difference::Zero(differenceDimension(space));
-    std::size_t iteration = 0;
-    bool converged = false;
+public:
 
-    // A sigma-point method spreads its points by a lower-triangular root of the posterior covariance
-    // of the blocks read at the iterate, in the iterate's chart, the prior's at first [sigma-point-sets]. A linear
-    // method reads no covariance, so it keeps none.
-    using Inner = std::remove_cvref_t<decltype(method.method)>;
-    constexpr bool Spreads = !isLinearMethod<Inner>;
+    using Reads = typename R::Reads;                                                      ///< the blocks read
+    using Vector = typename Moments<Space, Scalar>::VectorType;                           ///< a state
+    using Difference = typename Moments<Space, Scalar>::DifferenceVectorType;             ///< a step
+    using ReadVector = typename Moments<typename Reads::JointSpace, Scalar>::VectorType;  ///< the blocks read
+    using Method = typename R::Method;                                                    ///< the Iterated method
+    using Inner = std::remove_cvref_t<decltype(std::declval<Method const &>().method)>;   ///< its inner method
+
+    /// whether the inner method spreads points, and so keeps a root to spread them by
+    static constexpr bool Spreads = !isLinearMethod<Inner>;
+
+    /// a matrix over the blocks read
     using ReadMatrix = MatrixOf<
         Scalar,
         Reads::DifferenceSize,
         Reads::DifferenceSize,
         Reads::DifferenceMaxSize,
         Reads::DifferenceMaxSize>;
-    using SpreadMatrix = std::conditional_t<Spreads, ReadMatrix, std::monostate>;
-    auto priorReadCov = SpreadMatrix{};
-    auto spreadRoot = SpreadMatrix{};
-    if constexpr (Spreads)
-    {
-        EMRYS_FILTER_ASSERT(spread && "a sigma-point method needs the prior's covariance to spread its points");
-        priorReadCov = readBlockCovariance(*spread, reads.differenceIndices());
-        spreadRoot = lowerTriangularRoot(defaultRoot(priorReadCov));
-    }
 
-    // The linearization about the iterate mu + delta: by Linearized at it, or by a sigma-point method
-    // over its posterior (spreadRoot). Its own lambda, since MSVC rejects a lambda inside one whose
-    // call decltype names.
-    auto const linearizeAtIterate = [&] {
+    /// the root the points are spread by, or std::monostate
+    using SpreadMatrix = std::conditional_t<Spreads, ReadMatrix, std::monostate>;
+
+    /** The iteration of \a resolved from the prior mean \a mean in \a space, with the prior's \a spread, at its
+     * start.
+     */
+    RootIteration(Space const & space, Vector const & mean, std::optional<Spread> const & spread, R const & resolved)
+        : m_space{space}
+        , m_mean{mean}
+        , m_spread{spread}
+        , m_resolved{resolved}
+        , m_readMean{mean(resolved.reads().indices())}
+        , delta{Difference::Zero(differenceDimension(space))}
+    {
+        // A sigma-point method spreads its points by a lower-triangular root of the posterior covariance
+        // of the blocks read at the iterate, in the iterate's chart, the prior's at first [sigma-point-sets]. A
+        // linear method reads no covariance, so it keeps none.
         if constexpr (Spreads)
         {
-            auto const input = RootInput<typename Reads::JointSpace, Scalar>{
-                reads.space(),
-                iteration == 0 ? readMean
-                               : ReadVector{Emrys::plus(reads.space(), readMean, delta(reads.differenceIndices()))},
-                spreadRoot
-            };
-            return linearizeMeasurementAtRoot<Scalar>(space, reads, input, resolved, method.method);
+            EMRYS_FILTER_ASSERT(spread && "a sigma-point method needs the prior's covariance to spread its points");
+            m_priorReadCov = readBlockCovariance(*spread, resolved.reads().differenceIndices());
+            spreadRoot = lowerTriangularRoot(defaultRoot(m_priorReadCov));
         }
-        else
+        if (spread)
         {
-            return linearizeMeasurementAtPoint<Scalar>(
-                space,
-                iteration == 0 ? mean : Vector{Emrys::plus(space, mean, delta)},
-                resolved,
-                method.method
-            );
+            m_scale = spreadScale(*spread, Scalar(resolved.method().tolerance));
         }
-    };
+    }
 
-    // That linearization about delta = 0 in the prior's chart, or, by axes that can fail, a
-    // std::expected of it (decisions.md [sigma-point-axes]).
-    auto const atIterate = [&] {
-        return withValue(linearizeAtIterate(), [&](auto result) {
+    /** \returns the state at the iterate, where Linearized evaluates the function */
+    [[nodiscard]] Vector
+    point() const
+    {
+        return iteration == 0 ? m_mean : Vector{Emrys::plus(m_space, m_mean, delta)};
+    }
+
+    /** \returns the blocks read at the iterate, spread by spreadRoot, where a sigma-point method spreads its
+     * points
+     */
+    [[nodiscard]] RootInput<typename Reads::JointSpace, Scalar>
+    rootInput() const
+    {
+        auto const & reads = m_resolved.reads();
+        return RootInput<typename Reads::JointSpace, Scalar>{
+            reads.space(),
+            iteration == 0 ? m_readMean
+                           : ReadVector{Emrys::plus(reads.space(), m_readMean, delta(reads.differenceIndices()))},
+            spreadRoot
+        };
+    }
+
+    /** \returns the linearization about the iterate, carried to the prior's chart at \f$ \delta = 0 \f$, or, by
+     * axes that can fail, a \c std::expected of it (decisions.md [sigma-point-axes]): by Linearized at the
+     * iterate or by a sigma-point method over its posterior, or from \a evaluation, a staged update's
+     * GivenEvaluation or GivenPoints there, in place of evaluating the function, the same bitwise.
+     */
+    template <typename Evaluation = std::monostate>
+    [[nodiscard]] auto
+    atIterate(Evaluation const & evaluation = {}) const
+    {
+        return withValue(linearizeAtIterate(evaluation), [&](auto result) {
             if (iteration > 0)
             {
-                toBaseChart<Scalar>(reads, resolved, readMean, delta, result);
+                toBaseChart<Scalar>(m_resolved.reads(), m_resolved, m_readMean, delta, result);
             }
             return result;
         });
-    };
-
-    using Linearization = typename ValueOfOutcome<decltype(atIterate())>::type;
-    using Result = std::expected<IteratedLinearization<Linearization>, GaussianError>;
-    // The iteration's result at the last linearization.
-    auto const last = [&](std::size_t iterations, bool done) {
-        return withValue(atIterate(), [&](Linearization linearization) {
-            return Result{IteratedLinearization<Linearization>{std::move(linearization), iterations, done}};
-        });
-    };
-    if (!spread)
-    {
-        return last(1, false);
     }
-    using Gain = MatrixOf<
-        Scalar,
-        Linearization::JacobianMatrix::ColsAtCompileTime,
-        Linearization::JacobianMatrix::RowsAtCompileTime,
-        Linearization::JacobianMatrix::MaxColsAtCompileTime,
-        Linearization::JacobianMatrix::MaxRowsAtCompileTime>;
-    using NoiseMatrix = typename Linearization::NoiseMatrix;
-    auto const scale = spreadScale(*spread, Scalar(method.tolerance));
-    // A step that moved too little to count stops the iteration at the linearization after it.
-    for (; iteration + 1 < method.maxIterations && !converged; ++iteration)
+
+    /** \returns the iteration's result at the last linearization, atIterate(\a evaluation): an
+     * IteratedLinearization with the iterations taken, in a \c std::expected with the error that would end it.
+     * A member, not a lambda: MSVC rejects a generic lambda that holds one, and confuses its closure with others'.
+     */
+    template <typename Evaluation = std::monostate>
+    [[nodiscard]] auto
+    last(Evaluation const & evaluation = {}) const
     {
-        auto attempt = atIterate();
-        if constexpr (isExpected<decltype(attempt)>)
-        {
-            if (!attempt)
-            {
-                return Result{std::unexpected{attempt.error()}};
-            }
-        }
-        Linearization const & linearization = [&]() -> Linearization const & {
-            if constexpr (isExpected<decltype(attempt)>)
-            {
-                return *attempt;
-            }
-            else
-            {
-                return attempt;
-            }
-        }();
+        using Linearization = typename ValueOfOutcome<decltype(atIterate())>::type;
+        using Result = std::expected<IteratedLinearization<Linearization>, GaussianError>;
+        return withValue(atIterate(evaluation), [&](Linearization linearization) {
+            return Result{IteratedLinearization<Linearization>{std::move(linearization), iteration + 1, converged}};
+        });
+    }
+
+    /** Steps from \a linearization, the one at the iterate (atIterate()): \f$ \delta_{i+1} = P H^T (H P H^T +
+     * S_0)^{-1} r \f$ from the prior's spread, and a sigma-point method's spreadRoot, the posterior's at the blocks
+     * read carried to the next iterate's chart. \returns GaussianError::NotPositiveDefinite where
+     * \f$ H P H^T + S_0 \f$ is not positive definite, which ends the iteration, leaving it as it was (decisions.md
+     * [innovation-cholesky]), and nothing otherwise.
+     */
+    template <typename Linearization>
+    [[nodiscard]] std::optional<GaussianError>
+    step(Linearization const & linearization)
+    {
+        using Gain = MatrixOf<
+            Scalar,
+            Linearization::JacobianMatrix::ColsAtCompileTime,
+            Linearization::JacobianMatrix::RowsAtCompileTime,
+            Linearization::JacobianMatrix::MaxColsAtCompileTime,
+            Linearization::JacobianMatrix::MaxRowsAtCompileTime>;
+        using NoiseMatrix = typename Linearization::NoiseMatrix;
+        using ReadDifference = typename Moments<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+        auto const & reads = m_resolved.reads();
         Gain crossed(delta.size(), linearization.residual.size());
         NoiseMatrix innovationCov = linearization.noise;
-        addSpread(*spread, linearization.jacobian, crossed, innovationCov);
+        addSpread(*m_spread, linearization.jacobian, crossed, innovationCov);
         auto const cholesky = CholeskyFactorization<NoiseMatrix>{innovationCov};
         if (!cholesky.isPositiveDefinite())
         {
-            return Result{std::unexpected{GaussianError::NotPositiveDefinite}};
+            return GaussianError::NotPositiveDefinite;
         }
         auto next = Difference{};
         next.resize(delta.size());
@@ -669,21 +672,160 @@ iterateMeasurementLinearization(
                 Gain::ColsAtCompileTime,
                 Reads::DifferenceMaxSize,
                 Gain::MaxColsAtCompileTime>;
-            ReadMatrix posterior = priorReadCov;
+            ReadMatrix posterior = m_priorReadCov;
             posterior.noalias() -=
                 multiply(transposedSolve<ReadCross>(cholesky, readCross.transpose()), readCross.transpose());
             if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
             {
                 ReadDifference const nextReadStep = next(reads.differenceIndices());
-                auto const reset = resetJacobian(reads.space(), readMean, nextReadStep);
+                auto const reset = resetJacobian(reads.space(), m_readMean, nextReadStep);
                 posterior = multiply(multiply(reset, posterior), reset.transpose()).eval();
             }
             spreadRoot = lowerTriangularRoot(defaultRoot(posterior));
         }
-        converged = withinScale(next, delta, scale);
+        converged = withinScale(next, delta, m_scale);
         delta = next;
+        ++iteration;
+        return std::nullopt;
     }
-    return last(iteration + 1, converged);
+
+private:
+
+    /** The linearization about the iterate in its own chart (atIterate()). Its own function, since MSVC rejects
+     * a lambda inside one whose call decltype names.
+     */
+    template <typename Evaluation>
+    [[nodiscard]] auto
+    linearizeAtIterate(Evaluation const & evaluation) const
+    {
+        auto const & inner = m_resolved.method().method;
+        if constexpr (Spreads)
+        {
+            if constexpr (isGivenPoints<Evaluation>)
+            {
+                return linearizeMeasurementGiven<Scalar>(
+                    m_space,
+                    m_resolved.reads(),
+                    rootInput(),
+                    m_resolved,
+                    evaluation
+                );
+            }
+            else
+            {
+                static_cast<void>(evaluation);
+                return linearizeMeasurementAtRoot<Scalar>(m_space, m_resolved.reads(), rootInput(), m_resolved, inner);
+            }
+        }
+        else if constexpr (isGivenEvaluation<Evaluation>)
+        {
+            static_cast<void>(inner);
+            return linearizeMeasurementAtPoint<Scalar>(
+                m_space,
+                point(),
+                m_resolved,
+                GivenLinearization<R, Evaluation>{m_resolved, evaluation}
+            );
+        }
+        else
+        {
+            static_cast<void>(evaluation);
+            return linearizeMeasurementAtPoint<Scalar>(m_space, point(), m_resolved, inner);
+        }
+    }
+
+    Space const & m_space;                   ///< the state's space
+    Vector const & m_mean;                   ///< the prior mean
+    std::optional<Spread> const & m_spread;  ///< the prior's spread
+    R const & m_resolved;                    ///< the measurement
+    ReadVector m_readMean;                   ///< the prior mean of the blocks read
+    SpreadMatrix m_priorReadCov{};           ///< their prior covariance, where the points are spread
+    /// the largest step that stops the iteration, per coordinate, where there is a spread
+    decltype(spreadScale(std::declval<Spread const &>(), Scalar{})) m_scale{};
+
+public:
+
+    Difference delta;           ///< \f$ \delta \f$ of the iterate
+    SpreadMatrix spreadRoot{};  ///< the root the points are spread by there, or std::monostate
+    std::size_t iteration = 0;  ///< the iterations taken
+    bool converged = false;     ///< whether a step within the tolerance stopped them
+};
+
+/** \returns the MeasurementLinearization of \a resolved, a measurement resolved against \a space
+ * whose method is Iterated, about the prior mean \a mean in \a space, a form folds in as it folds
+ * one by Linearized (decisions.md [iterated-update]): the measurement linearized at each iterate
+ * \f$ \mu \boxplus \delta_i \f$, its Jacobian carried to the prior's chart and its propagation to
+ * \f$ \delta = 0 \f$, as Iterated describes, with the step
+ * \f$ \delta_{i+1} = P H^T (H P H^T + S_0)^{-1} r \f$ from the prior's \a spread: its covariance, or
+ * a TriangularRoot of it, which the square-root forms pass so that no covariance is formed (RootIteration). The
+ * step is only the next point to linearize at; the form's own fold of the last linearization
+ * gives the posterior. Without a spread, as an information form with no information has none,
+ * there is nothing to step by, and the one linearization is at \a mean. An iterate's
+ * \f$ H P H^T + S_0 \f$ that is not positive definite ends the iteration with
+ * GaussianError::NotPositiveDefinite (decisions.md [innovation-cholesky]). \a given, a GivenIterate from a staged
+ * update (iterateRootsForUpdate()), gives where the iteration ended and the function's evaluation there, and only
+ * the last linearization is made, from it, the same bitwise.
+ */
+template <typename Scalar, typename Space, typename Spread, typename R, typename Given = std::monostate>
+[[nodiscard]] auto
+iterateMeasurementLinearization(
+    Space const & space,
+    typename Moments<Space, Scalar>::VectorType const & mean,
+    std::optional<Spread> const & spread,
+    R const & resolved,
+    Given const & given = {}
+)
+{
+    auto iterate = RootIteration<Scalar, Space, Spread, R>{space, mean, spread, resolved};
+    using Linearization = typename ValueOfOutcome<decltype(iterate.atIterate())>::type;
+    using Result = decltype(iterate.last());
+    if constexpr (isGivenIterate<Given>)
+    {
+        iterate.delta = given.readStep;
+        iterate.spreadRoot = given.spreadCov;
+        iterate.iteration = given.iteration;
+        iterate.converged = given.converged;
+        if (given.failure)
+        {
+            return Result{std::unexpected{*given.failure}};
+        }
+        return iterate.last(given.evaluation);
+    }
+    else
+    {
+        static_cast<void>(given);
+        if (!spread)
+        {
+            return iterate.last();
+        }
+        // A step that moved too little to count stops the iteration at the linearization after it.
+        while (iterate.iteration + 1 < resolved.method().maxIterations && !iterate.converged)
+        {
+            auto attempt = iterate.atIterate();
+            if constexpr (isExpected<decltype(attempt)>)
+            {
+                if (!attempt)
+                {
+                    return Result{std::unexpected{attempt.error()}};
+                }
+            }
+            Linearization const & linearization = [&]() -> Linearization const & {
+                if constexpr (isExpected<decltype(attempt)>)
+                {
+                    return *attempt;
+                }
+                else
+                {
+                    return attempt;
+                }
+            }();
+            if (auto const failure = iterate.step(linearization))
+            {
+                return Result{std::unexpected{*failure}};
+            }
+        }
+        return iterate.last();
+    }
 }
 
 /** \returns \a update, a FilterUpdate or one in a \c std::expected, with each branch reporting the
@@ -714,6 +856,30 @@ withIterations(Update update, Iterated const & iterated)
     return update;
 }
 
+/** \returns the MeasurementLinearization of \a resolved over the blocks \a reads of a state in \a space from
+ * \a predicted, the measurement's propagation by a sigma-point method in the root form: its statistical
+ * linearization in the blocks read [covariance-update-forms], \f$ H_S = \Psi^T S^{-1} \f$ for the root
+ * \f$ S \f$ that spread the points, and \f$ N + \Omega \f$ from the propagation's parts (decisions.md
+ * [linearization-forms]).
+ */
+template <typename Scalar, typename Space, typename Reads, typename R, typename Predicted>
+[[nodiscard]] auto
+linearizationOfPredicted(Space const & space, Reads const & reads, R const & resolved, Predicted const & predicted)
+{
+    // H_S and N + Omega from the propagation's parts: a solve with the root that spread the points, the
+    // read blocks' own factor where they hold one, and no subtraction (decisions.md [linearization-forms]).
+    auto const [jacobian, omega] = statisticalLinearization(predicted);
+    return assembleLinearization<Scalar>(
+        space,
+        reads,
+        resolved,
+        predicted.output().space(),
+        predicted.output().mean(),
+        jacobian,
+        omega
+    );
+}
+
 /** \returns the MeasurementLinearization of \a resolved, a measurement resolved against \a space,
  * by any method, over the blocks \a reads of a state in \a space given as \a read, an
  * UncertainInput over those blocks with a root() of its own or a covariance: the measurement's
@@ -737,19 +903,40 @@ linearizeMeasurementAtRoot(
 {
     auto const f = ResolvedFunction{resolved};
     return withValue(transformMeasurement(resolved, method, f, read), [&](auto const & predicted) {
-        // H_S and N + Omega from the propagation's parts: a solve with the root that spread the points, the
-        // read blocks' own factor where they hold one, and no subtraction (decisions.md [linearization-forms]).
-        auto const [jacobian, omega] = statisticalLinearization(predicted);
-        return assembleLinearization<Scalar>(
-            space,
-            reads,
-            resolved,
-            predicted.output().space(),
-            predicted.output().mean(),
-            jacobian,
-            omega
-        );
+        return linearizationOfPredicted<Scalar>(space, reads, resolved, predicted);
     });
+}
+
+/** linearizeMeasurementAtRoot() of \a read by the measurement's own sigma-point method from \a given, a
+ * GivenPoints: the root that spread its points and the function's values there, from a staged update's batch
+ * (evaluateRootsForUpdate(), decisions.md [batched-functions]), in place of evaluating the function. Bitwise
+ * linearizeMeasurementAtRoot()'s, with the coordinates affine() names factored out as it factors them.
+ */
+template <typename Scalar, typename Space, typename Reads, typename Read, typename R, typename Given>
+[[nodiscard]] auto
+linearizeMeasurementGiven(
+    Space const & space,
+    Reads const & reads,
+    Read const & read,
+    R const & resolved,
+    Given const & given
+)
+{
+    auto const f = ResolvedFunction{resolved};
+    auto const predicted = std::apply(
+        [&](auto const &... inputs) {
+            return transformGivenPoints(
+                factoringAffine<false>(pointsMethodOf(resolved.method()), resolved),
+                given,
+                f,
+                resolved.space(),
+                withCross(read),
+                inputs...
+            );
+        },
+        resolved.inputs()
+    );
+    return linearizationOfPredicted<Scalar>(space, reads, resolved, predicted);
 }
 
 /** linearizeMeasurementAtRoot() by the measurement's own method. */
@@ -1020,7 +1207,10 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
  * component, by the measurement's own method (decisions.md [gaussian-forms]): a linear method is linearized
  * at the mean, and a sigma-point method spreads its points from the factor's rows at the blocks
  * read, then foldIntoSqrt(). Given a linearizedAbout() \a reference, the measurement is linearized
- * about it instead, in the mean's chart (linearizeMeasurementAbout(), [linearization-reference]).
+ * about it instead, in the mean's chart (linearizeMeasurementAbout(), [linearization-reference]). Given a
+ * GivenEvaluation or a GivenPoints, a staged update's evaluation of the function at the mean or at the
+ * points (evaluateRootsForUpdate(), decisions.md [batched-functions]), the update takes it in place of
+ * calling the function, and is the same, bitwise.
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1068,12 +1258,40 @@ updateInPlace(
             }
         );
     }
+    else if constexpr (isGivenEvaluation<Reference>)
+    {
+        using Given = GivenLinearization<std::remove_cvref_t<decltype(resolved)>, Reference>;
+        return foldIntoSqrt(
+            state,
+            linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved, Given{resolved, reference}),
+            accept
+        );
+    }
+    else if constexpr (isGivenPoints<Reference>)
+    {
+        auto const & reads = resolved.reads();
+        return foldIntoSqrt(
+            state,
+            linearizeMeasurementGiven<Scalar>(space, reads, readRoot(reads, state), resolved, reference),
+            accept
+        );
+    }
     else if constexpr (isIterated<Method>)
     {
         // The factor only places the iterates; the fold of the last linearization is the factor's own.
         using Matrix = typename SqrtGaussianParams<Space, Scalar>::MatrixType;
         auto const spread = std::optional<TriangularRoot<Matrix, Eigen::Lower>>{std::in_place, state.root()};
-        auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
+        // A staged update iterated already, in batches (decisions.md [batched-functions]).
+        auto const iterated = [&] {
+            if constexpr (isGivenIterate<Reference>)
+            {
+                return iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved, reference);
+            }
+            else
+            {
+                return iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
+            }
+        }();
         using Result = decltype(foldIntoSqrt(state, iterated->linearization, accept));
         if (!iterated)
         {
@@ -1504,6 +1722,55 @@ propagateRoot(
     state.setRoot(lowerTriangularRoot(stacked));
 }
 
+/** Sets the square-root form \a state to a sigma-point propagation's result, \a deviations, a SigmaRoot, with
+ * the process noise \a noise, whose root is \a noiseRoot, added: the mean, and the factor triangularized from
+ * the weighted deviations beside the noise root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"), or, under
+ * a negative center weight, the factor of the covariance they form with the center's term subtracted.
+ *
+ * \returns nothing, or GaussianError::NotPositiveDefinite, with \a state unchanged, when that covariance is
+ *          not positive definite
+ */
+template <typename Space, typename Scalar, typename Deviations, typename NoiseRoot, typename Noise>
+[[nodiscard]] std::expected<void, GaussianError>
+applyRootDeviations(
+    SqrtGaussianParams<Space, Scalar> & state,
+    Deviations deviations,
+    NoiseRoot const & noiseRoot,
+    Eigen::MatrixBase<Noise> const & noise
+)
+{
+    using Form = SqrtGaussianParams<Space, Scalar>;
+    using MatrixType = typename Form::MatrixType;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    Eigen::Index const n = state.differenceDimension();
+    Eigen::Index const points = deviations.root.cols();
+    if (!deviations.centerNegative)
+    {
+        using Stacked = MatrixOf<Scalar, N, sizeSum<Deviations::Points, N>, NMax, sizeSum<Deviations::MaxPoints, NMax>>;
+        Stacked stacked(n, points + n);
+        stacked.leftCols(points) = deviations.root;
+        stacked.rightCols(n) = noiseRoot;
+        state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+        state.setRoot(lowerTriangularRoot(stacked));
+        return {};
+    }
+    auto const spread = deviations.root.leftCols(points - 1);
+    auto const center = deviations.root.col(points - 1);
+    MatrixType cov = symmetricFromLower<MatrixType>(noise);
+    cov.noalias() += multiply(spread, spread.transpose());
+    cov.noalias() -= multiply(center, center.transpose());
+    internal::symmetrize(cov);
+    auto const cholesky = CholeskyFactorization<MatrixType>{cov};
+    if (!cholesky.isPositiveDefinite())
+    {
+        return std::unexpected{GaussianError::NotPositiveDefinite};
+    }
+    state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+    state.setRoot(cholesky.lower());
+    return {};
+}
+
 /** Moves the square-root form \a state forward by \a dt through \a model by \a method with the
  * process noise \a noise added (decisions.md [gaussian-forms]): the body of both forms of propagateInPlace().
  *
@@ -1617,38 +1884,7 @@ propagateRootWithNoise(
                 else if constexpr (isSigmaPointMethod<Method>)
                 {
                     auto const problem = Problem{f, space, input, inputs...};
-                    auto deviations = transformRoot(method, problem);
-                    using Deviations = decltype(deviations);
-                    Eigen::Index const points = deviations.root.cols();
-                    if (!deviations.centerNegative)
-                    {
-                        using Stacked = MatrixOf<
-                            Scalar,
-                            N,
-                            sizeSum<Deviations::Points, N>,
-                            NMax,
-                            sizeSum<Deviations::MaxPoints, NMax>>;
-                        Stacked stacked(n, points + n);
-                        stacked.leftCols(points) = deviations.root;
-                        stacked.rightCols(n) = noiseRoot;
-                        state.setMean(typename Form::VectorType{std::move(deviations.mean)});
-                        state.setRoot(lowerTriangularRoot(stacked));
-                        return {};
-                    }
-                    auto const spread = deviations.root.leftCols(points - 1);
-                    auto const center = deviations.root.col(points - 1);
-                    MatrixType cov = symmetricFromLower<MatrixType>(noise);
-                    cov.noalias() += multiply(spread, spread.transpose());
-                    cov.noalias() -= multiply(center, center.transpose());
-                    internal::symmetrize(cov);
-                    auto const cholesky = CholeskyFactorization<MatrixType>{cov};
-                    if (!cholesky.isPositiveDefinite())
-                    {
-                        return std::unexpected{GaussianError::NotPositiveDefinite};
-                    }
-                    state.setMean(typename Form::VectorType{std::move(deviations.mean)});
-                    state.setRoot(cholesky.lower());
-                    return {};
+                    return applyRootDeviations(state, transformRoot(method, problem), noiseRoot, noise);
                 }
                 else
                 {
@@ -2108,6 +2344,417 @@ propagateInPlace(
             },
             args...
         );
+    }
+}
+
+/** Moves \a count square-root forms in \a space in place over \a dt through the resolved model \a resolved by
+ * \a method with the process noise \a noise, as propagateRootWithNoise() moves each, in stages (decisions.md
+ * [batched-functions]): under Linearized the function is called once per batch of the states' means
+ * (evaluateEachForStep()), and each state takes its step from its own column (propagateRoot()); under a
+ * sigma-point method each state spreads its points from its own factor, as a RootInput, the function is called
+ * once per batch of every state's points (evaluatePointsForEach()), and each state takes its deviations from its
+ * own outputs (finishRoot(), applyRootDeviations()). \a stateAt(i) gives state \a i, and
+ * \a forEachState(policy, f) calls <tt>f(i, state)</tt> for each under \a policy, where \a f returns a
+ * \c std::expected that holds a state's error, with the state unchanged. Each state's result is the one
+ * propagateRootWithNoise() gives it, bitwise.
+ */
+template <
+    typename P,
+    typename Method,
+    typename Space,
+    typename R,
+    typename Scalar,
+    typename StateAt,
+    typename ForEachState,
+    typename Scratch,
+    typename Noise>
+void
+propagateRootsStaged(
+    P && policy,
+    Method const & method,
+    Space const & space,
+    R const & resolved,
+    Scalar dt,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    ForEachState const & forEachState,
+    Scratch & scratch,
+    Eigen::MatrixBase<Noise> const & noise
+)
+{
+    using Form = SqrtGaussianParams<Space, Scalar>;
+    using MatrixType = typename Form::MatrixType;
+    MatrixType const noiseRoot = defaultRoot(symmetricFromLower<MatrixType>(noise));
+    if constexpr (std::is_same_v<Method, methods::Linearized>)
+    {
+        auto const evaluations = evaluateEachForStep<Scalar>(
+            policy,
+            resolved,
+            dt,
+            count,
+            [&](Eigen::Index i) -> auto const & {
+                return stateAt(i).mean();
+            },
+            scratch
+        );
+        forEachState(std::forward<P>(policy), [&](Eigen::Index i, Form & state) -> std::expected<void, GaussianError> {
+            auto const given = evaluations.given(i);
+            auto step = resolved.stepFrom(state.mean(), given.value, given.jacobian);
+            propagateRoot(state, step.jacobian, noiseRoot, std::move(step.value));
+            return {};
+        });
+    }
+    else
+    {
+        auto const f = ProcessStep{resolved, dt};
+        auto const identityState = [](Eigen::Index, auto const & point) -> auto const & {
+            return point;
+        };
+        using Input = RootInput<Space, Scalar>;
+        std::apply(
+            [&](auto const &... inputs) {
+                using Problem = Transform<
+                    std::remove_const_t<decltype(f)> const,
+                    Space,
+                    Input,
+                    std::remove_cvref_t<decltype(inputs)>...>;
+                auto const staged = evaluatePointsForEach<Scalar>(
+                    policy,
+                    method,
+                    count,
+                    [&](Eigen::Index i, auto const & use) {
+                        auto const & state = stateAt(i);
+                        auto const input = Input{space, state.mean(), state.root()};
+                        use(Problem{SizedOutput{}, f, space, input, inputs...});
+                    },
+                    scratch,
+                    ProcessColumns<R, Scalar, decltype(identityState)>{resolved, dt, identityState}
+                );
+                forEachState(
+                    std::forward<P>(policy),
+                    [&](Eigen::Index i, Form & state) -> std::expected<void, GaussianError> {
+                        auto const given = staged.given(i);
+                        auto const input = Input{space, state.mean(), state.root()};
+                        auto const problem = Problem{SizedOutput{}, f, space, input, inputs...};
+                        return applyRootDeviations(
+                            state,
+                            finishRoot(method, problem, given.root, given.outputs),
+                            noiseRoot,
+                            noise
+                        );
+                    }
+                );
+            },
+            resolved.inputs()
+        );
+    }
+}
+
+/** propagateInPlace(method, state, model, dt, inputs...) of \a count square-root forms in \a space, staged where
+ * stagesPropagation says so (propagateRootsStaged()): \a stateAt(i) gives state \a i, and \a forEachState,
+ * \a policy, and \a scratch are as it takes them.
+ */
+template <
+    typename P,
+    typename Method,
+    typename Space,
+    typename Scalar,
+    ProcessModel Model,
+    typename StateAt,
+    typename ForEachState,
+    typename Scratch,
+    typename... Inputs>
+    requires stagesPropagation<Method, Space, Model, Inputs...>
+void
+propagateRootsEach(
+    P && policy,
+    Method const & method,
+    Space const & space,
+    Model const & model,
+    Scalar dt,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    ForEachState const & forEachState,
+    Scratch & scratch,
+    Inputs const &... inputs
+)
+{
+    assertPartitions(model, space);
+    auto const call = modelWith(std::cref(model), inputs...);
+    auto const resolved = resolveProcess(call, space);
+    // Every state's step adds the same Q, computed once.
+    auto const q = resolved.template noise<Scalar>(dt);
+    propagateRootsStaged(
+        std::forward<P>(policy),
+        method,
+        space,
+        resolved,
+        dt,
+        count,
+        stateAt,
+        forEachState,
+        scratch,
+        q
+    );
+}
+
+/** propagateInPlace(state, model, inputs...) of \a count square-root forms in \a space over the fixed step of
+ * \a model, staged where stagesFixedStepPropagation says so (propagateRootsStaged()), with the model's cached
+ * \f$ Q \f$: \a stateAt, \a forEachState, \a policy, and \a scratch as it takes them.
+ */
+template <
+    typename P,
+    typename Space,
+    typename Space_,
+    typename Model_,
+    typename Method_,
+    typename Scalar_,
+    StepCaches Caches_,
+    typename StateAt,
+    typename ForEachState,
+    typename Scratch,
+    typename... Inputs>
+    requires stagesFixedStepPropagation<Space, FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>, Inputs...>
+void
+propagateRootsEach(
+    P && policy,
+    Space const & space,
+    FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_> const & model,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    ForEachState const & forEachState,
+    Scratch & scratch,
+    Inputs const &... inputs
+)
+{
+    assertPartitions(model, space);
+    auto const call = modelWith(std::cref(model.model()), inputs...);
+    auto const resolved = resolveProcess(call, space);
+    propagateRootsStaged(
+        std::forward<P>(policy),
+        model.method(),
+        space,
+        resolved,
+        model.timeStep(),
+        count,
+        stateAt,
+        forEachState,
+        scratch,
+        model.noise()
+    );
+}
+
+/** The first stages of an Iterated update by \a measurement of \a count square-root forms in \a space, \a stateAt(i)
+ * state \a i, where stagesIteratedUpdate says so (decisions.md [batched-functions], [iterated-update]): the
+ * iterations run in lockstep, as iterateEachForUpdate() runs the covariance form's, each round evaluating the
+ * function at the iterate of every state still iterating, at its point under Linearized (evaluateEachForUpdateBy())
+ * or at the sigma points of the blocks read there under a sigma-point method (evaluatePointsForUpdateOf()), and
+ * stepping each from its evaluation (RootIteration); a last round evaluates every state at its last iterate. Each
+ * state's iteration is kept in \a scratch before the evaluations, under \a policy. \returns the staged iterates,
+ * whose given(i) state \a i's updateInPlace() takes in place of a reference.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
+    requires stagesIteratedUpdate<Space, M>
+[[nodiscard]] auto
+iterateRootsForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    Scratch & scratch
+)
+{
+    auto const resolved = resolveMeasurement(measurement, space);
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    using Matrix = typename SqrtGaussianParams<Space, Scalar>::MatrixType;
+    using Spread = TriangularRoot<Matrix, Eigen::Lower>;
+    using Iteration = RootIteration<Scalar, Space, Spread, R>;
+    using Difference = typename Iteration::Difference;
+    using SpreadMatrix = typename Iteration::SpreadMatrix;
+    using ReadMatrix = typename Iteration::ReadMatrix;
+    constexpr bool Spreads = Iteration::Spreads;
+    Eigen::Index const n = count > 0 ? stateAt(Eigen::Index{0}).differenceDimension() : Eigen::Index{0};
+    Eigen::Index const k = resolved.reads().differenceIndices().size();
+    // Each state's iteration: the iterations taken, whether a step within the tolerance stopped them, the error of a
+    // step that failed, the step delta, and the root the points are spread by (StagedIterates); then the states of
+    // a round.
+    Eigen::Index const spreadAt = 3 + n;
+    Eigen::Index const stride = spreadAt + (Spreads ? k * k : 0);
+    Eigen::Index const roundAt = stride * count;
+    Eigen::Index const kept = roundAt + count;
+    scratch.resize(std::size_t(kept));
+    auto const record = [&](Eigen::Index i) {
+        return scratch.data() + stride * i;
+    };
+    auto const spreadOf = [&](Eigen::Index i) {
+        return std::optional<Spread>{std::in_place, stateAt(i).root()};
+    };
+    auto const store = [&](Eigen::Index i, Iteration const & iterate) {
+        Scalar * const r = record(i);
+        r[0] = Scalar(iterate.iteration);
+        r[1] = iterate.converged ? Scalar(1) : Scalar(0);
+        Eigen::Map<Difference>{r + 3, n} = iterate.delta;
+        if constexpr (Spreads)
+        {
+            Eigen::Map<ReadMatrix>{r + spreadAt, k, k} = iterate.spreadRoot;
+        }
+    };
+    auto const load = [&](Eigen::Index i, std::optional<Spread> const & spread) {
+        Scalar const * const r = record(i);
+        auto iterate = Iteration{space, stateAt(i).mean(), spread, resolved};
+        iterate.iteration = std::size_t(r[0]);
+        iterate.converged = r[1] != Scalar(0);
+        iterate.delta = Eigen::Map<Difference const>{r + 3, n};
+        if constexpr (Spreads)
+        {
+            iterate.spreadRoot = Eigen::Map<ReadMatrix const>{r + spreadAt, k, k};
+        }
+        return iterate;
+    };
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        record(i)[2] = Scalar(0);
+        store(i, Iteration{space, stateAt(i).mean(), spreadOf(i), resolved});
+    }
+
+    // The function at the iterates of \a live states, state stateOf(j) the j-th, each as its update evaluates it
+    // there (RootIteration::atIterate()).
+    auto const evaluateAt = [&](Eigen::Index live, auto const & stateOf) {
+        if constexpr (Spreads)
+        {
+            return evaluatePointsForUpdateOf<Scalar>(
+                policy,
+                measurement,
+                space,
+                live,
+                [&](Eigen::Index j, auto const &, auto const & use) {
+                    Eigen::Index const i = stateOf(j);
+                    auto const spread = spreadOf(i);
+                    use(load(i, spread).rootInput());
+                },
+                scratch,
+                kept
+            );
+        }
+        else
+        {
+            return evaluateEachForUpdateBy<Scalar>(
+                policy,
+                measurement,
+                space,
+                live,
+                [&](Eigen::Index j, auto && column, auto const & at) {
+                    Eigen::Index const i = stateOf(j);
+                    auto const spread = spreadOf(i);
+                    at.template gatherAtState<Scalar>(column, load(i, spread).point());
+                },
+                scratch,
+                kept
+            );
+        }
+    };
+
+    // State i's step from \a evaluation, the function's at its iterate.
+    auto const advance = [&](Eigen::Index i, auto const & evaluation) {
+        auto const spread = spreadOf(i);
+        auto iterate = load(i, spread);
+        auto const failure = iterate.step(iterate.atIterate(evaluation));
+        if (failure)
+        {
+            record(i)[2] = Scalar(1 + static_cast<int>(*failure));
+            return;
+        }
+        store(i, iterate);
+    };
+
+    // A round evaluates and steps the states still iterating, until none is.
+    std::size_t const maxIterations = resolved.method().maxIterations;
+    auto const roundState = [&](Eigen::Index j) {
+        return Eigen::Index(scratch.data()[roundAt + j]);
+    };
+    for (;;)
+    {
+        Eigen::Index live = 0;
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            Scalar const * const r = record(i);
+            if (std::size_t(r[0]) + 1 < maxIterations && r[1] == Scalar(0) && r[2] == Scalar(0))
+            {
+                scratch.data()[roundAt + live++] = Scalar(i);
+            }
+        }
+        if (live == 0)
+        {
+            break;
+        }
+        auto const evaluations = evaluateAt(live, roundState);
+        forEachIndex(policy, live, [&](Eigen::Index j) {
+            advance(roundState(j), evaluations.given(j));
+        });
+    }
+    auto evaluations = evaluateAt(count, [](Eigen::Index i) {
+        return i;
+    });
+    using Evaluations = decltype(evaluations);
+    return StagedIterates<Scalar, Difference, SpreadMatrix, Evaluations>{
+        std::move(evaluations),
+        scratch.data(),
+        stride,
+        n,
+        k
+    };
+}
+
+/** The first stages of an update by \a measurement of \a count square-root forms in \a space, \a stateAt(i) state
+ * \a i, where stagesAnyUpdate says so (decisions.md [batched-functions]): under Linearized the function's value and
+ * Jacobian at each state's mean in one call per batch (evaluateEachForUpdate()), and under a sigma-point method its
+ * values at every state's points, each spread from the rows of its factor at the blocks read as updateInPlace()
+ * spreads them (readRoot(), evaluatePointsForUpdateOf()), and under an Iterated method in rounds at the iterates
+ * (iterateRootsForUpdate()), into \a scratch under \a policy. \returns the staged evaluations, whose given(i) each
+ * state's updateInPlace() takes in place of a reference.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
+    requires stagesAnyUpdate<Space, M>
+[[nodiscard]] auto
+evaluateRootsForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    Scratch & scratch
+)
+{
+    if constexpr (stagesUpdate<Space, M>)
+    {
+        return evaluateEachForUpdate<Scalar>(
+            std::forward<P>(policy),
+            measurement,
+            space,
+            count,
+            [&](Eigen::Index i) -> auto const & {
+                return stateAt(i).mean();
+            },
+            scratch
+        );
+    }
+    else if constexpr (stagesPointsUpdate<Space, M>)
+    {
+        return evaluatePointsForUpdateOf<Scalar>(
+            std::forward<P>(policy),
+            measurement,
+            space,
+            count,
+            [&](Eigen::Index i, auto const & reads, auto const & use) {
+                use(readRoot(reads, stateAt(i)));
+            },
+            scratch
+        );
+    }
+    else
+    {
+        return iterateRootsForUpdate<Scalar>(std::forward<P>(policy), measurement, space, count, stateAt, scratch);
     }
 }
 

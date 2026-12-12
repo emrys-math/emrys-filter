@@ -4697,8 +4697,8 @@ propagateInPlaceByJacobian(GaussianParams<Space, Scalar> & state, R const & reso
  * batched function writes its Jacobians (decisions.md [batched-functions]): the function's input at each
  * state, \a stateAt(i), a vector in the state space, gathered into a column, and the function called once
  * per batch of its batchSize() columns under \a policy, writing each column's value and Jacobian into
- * \a scratch, a buffer of \a Scalar from the filter's allocator. \returns where they are; each state's
- * step takes its own, as ResolvedProcess::stepFrom() reads them.
+ * \a scratch, a buffer of \a Scalar from the filter's allocator, after its first \a kept, which are the caller's
+ * and kept. \returns where they are; each state's step takes its own, as ResolvedProcess::stepFrom() reads them.
  */
 template <typename Scalar, typename P, typename R, typename StateAt, typename Scratch>
 [[nodiscard]] StagedEvaluations<Scalar>
@@ -4708,7 +4708,8 @@ evaluateEachForStep(
     Scalar dt,
     Eigen::Index count,
     StateAt const & stateAt,
-    Scratch & scratch
+    Scratch & scratch,
+    Eigen::Index kept = 0
 )
 {
     using X = typename R::template Columns<typename R::In, Scalar>;
@@ -4723,9 +4724,10 @@ evaluateEachForStep(
     // Every state's value, then every one's Jacobian, then one batch's input per slot.
     Eigen::Index const jacobiansAt = outRows * count;
     Eigen::Index const inputsAt = jacobiansAt + m * n * count;
-    scratch.resize(std::size_t(inputsAt + inRows * columns));
+    scratch.resize(std::size_t(kept + inputsAt + inRows * columns));
+    Scalar * const data = scratch.data() + kept;
     forEachBatch(std::forward<P>(policy), count, size, [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
-        auto x = Eigen::Map<X>{scratch.data() + inputsAt + inRows * slot, inRows, length};
+        auto x = Eigen::Map<X>{data + inputsAt + inRows * slot, inRows, length};
         for (Eigen::Index j = 0; j < length; ++j)
         {
             resolved.template gatherColumn<Scalar>(x.col(j), stateAt(begin + j));
@@ -4733,11 +4735,11 @@ evaluateEachForStep(
         resolved.stepBatchWithJacobians(
             Eigen::Map<X const>{x.data(), inRows, length},
             dt,
-            Eigen::Map<Y>{scratch.data() + outRows * begin, outRows, length},
-            Eigen::Map<J>{scratch.data() + jacobiansAt + m * n * begin, m, n * length}
+            Eigen::Map<Y>{data + outRows * begin, outRows, length},
+            Eigen::Map<J>{data + jacobiansAt + m * n * begin, m, n * length}
         );
     });
-    return StagedEvaluations<Scalar>{scratch.data(), count, outRows, m, n};
+    return StagedEvaluations<Scalar>{data, count, outRows, m, n};
 }
 
 /** Moves \a count %Gaussians in place over \a dt through the resolved model \a resolved, whose batched
@@ -4746,7 +4748,8 @@ evaluateEachForStep(
  * \a meanAt(i), by evaluateEachForStep() into \a scratch, and each state, reached by
  * \a forEachState(policy, f), which calls <tt>f(i, state)</tt> for each under \a policy, takes its step
  * (applyStepByJacobian()), \f$ Q \f$ added by \a addNoise. Each state's result is the one
- * propagateInPlaceByJacobianWithNoise() gives it, bitwise, since a column depends only on its own input.
+ * propagateInPlaceByJacobianWithNoise() gives it, bitwise, since a column depends only on its own input. The
+ * first \a kept scalars of \a scratch are the caller's, kept.
  */
 template <
     typename P,
@@ -4765,10 +4768,11 @@ propagateEachByJacobian(
     MeanAt const & meanAt,
     ForEachState const & forEachState,
     Scratch & scratch,
-    AddNoise const & addNoise
+    AddNoise const & addNoise,
+    Eigen::Index kept = 0
 )
 {
-    auto const evaluations = evaluateEachForStep<Scalar>(policy, resolved, dt, count, meanAt, scratch);
+    auto const evaluations = evaluateEachForStep<Scalar>(policy, resolved, dt, count, meanAt, scratch, kept);
     forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
         auto const given = evaluations.given(i);
         applyStepByJacobian(state, resolved.stepFrom(state.mean(), given.value, given.jacobian), addNoise);
@@ -4951,7 +4955,8 @@ struct ProcessColumns
  * points (evaluatePointsForEach()), into \a scratch; each state, reached by \a forEachState(policy, f),
  * which calls <tt>f(i, state)</tt> for each under \a policy, then takes its moments from its own outputs
  * (transformGivenPoints()), with the process noise \a noise added. Each state's result is the one
- * propagate() gives it, bitwise, since a column depends only on its own point.
+ * propagate() gives it, bitwise, since a column depends only on its own point. The first \a kept scalars of
+ * \a scratch are the caller's, kept.
  */
 template <
     typename P,
@@ -4974,7 +4979,8 @@ propagateEachBySigmaPoints(
     StateAt const & stateAt,
     ForEachState const & forEachState,
     Scratch & scratch,
-    Noise const & noise
+    Noise const & noise,
+    Eigen::Index kept = 0
 )
 {
     auto const f = ProcessStep{resolved, dt};
@@ -5000,7 +5006,8 @@ propagateEachBySigmaPoints(
                     use(Problem{SizedOutput{}, f, space, stateAt(i), inputs...});
                 },
                 scratch,
-                ProcessColumns<R, Scalar, decltype(identityState)>{resolved, dt, identityState}
+                ProcessColumns<R, Scalar, decltype(identityState)>{resolved, dt, identityState},
+                kept
             );
             forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
                 auto propagated = transformGivenPoints(pointsMethod, staged.given(i), f, space, state, inputs...);

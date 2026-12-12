@@ -661,6 +661,31 @@ sigmaResultFrom(
     };
 }
 
+/** \returns transformRoot()'s result by an UnscentedRule with \a weights from \a outputs, the function's
+ * values at its sigma points: the weighted mean and the weighted deviations
+ */
+template <typename Problem>
+[[nodiscard]] SigmaRoot<Problem>
+sigmaRootFrom(
+    Problem const & problem,
+    SigmaWeights<typename Problem::Scalar> const & weights,
+    SigmaOutputs<Problem> const & outputs
+)
+{
+    using Scalar = typename Problem::Scalar;
+    using Result = SigmaRoot<Problem>;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    auto moments = sigmaMoments(problem, weights, outputs.center, outputs.plus, outputs.minus);
+    Eigen::Index const m = problem.outputDifferenceSize();
+    Scalar const pointRoot = Eigen::numext::sqrt(weights.point);
+    Scalar const centerRoot = Eigen::numext::sqrt(Eigen::numext::abs(weights.centerCov));
+    typename Result::RootMatrix root(m, 2 * n + 1);
+    root.leftCols(n) = pointRoot * moments.plus;
+    root.middleCols(n, n) = pointRoot * moments.minus;
+    root.col(2 * n) = centerRoot * moments.center;
+    return Result{std::move(moments.mean), std::move(root), weights.centerCov < Scalar(0)};
+}
+
 /** An UnscentedRule's sigma points over a root of the joint covariance (Transform::root()),
  * kept as weighted deviations rather than summed into a covariance (see SigmaRoot). The points
  * and the mean are those of transformResult(); the square-root unscented filter of
@@ -671,23 +696,29 @@ template <UnscentedRule Rule, typename Problem, typename A = roots::DefaultAxes>
 transformRoot(Rule const & method, Problem const & problem, A const & axes = {})
 {
     using Scalar = typename Problem::Scalar;
-    using Result = SigmaRoot<Problem>;
     Eigen::Index const n = problem.inputDifferenceSize();
     SigmaWeights<Scalar> const weights = sigmaWeights<Scalar, Problem::InputDifferenceSize>(method, n);
 
     typename Problem::template InputVector<Scalar> const mu{problem.mean()};
     typename Problem::InputMatrix const spread = weights.scale * problem.root(axes);
-    auto const outputs = evaluateSigmaPoints(problem, mu, spread);
+    return sigmaRootFrom(problem, weights, evaluateSigmaPoints(problem, mu, spread));
+}
 
-    auto moments = sigmaMoments(problem, weights, outputs.center, outputs.plus, outputs.minus);
-    Eigen::Index const m = problem.outputDifferenceSize();
-    Scalar const pointRoot = Eigen::numext::sqrt(weights.point);
-    Scalar const centerRoot = Eigen::numext::sqrt(Eigen::numext::abs(weights.centerCov));
-    typename Result::RootMatrix root(m, 2 * n + 1);
-    root.leftCols(n) = pointRoot * moments.plus;
-    root.middleCols(n, n) = pointRoot * moments.minus;
-    root.col(2 * n) = centerRoot * moments.center;
-    return Result{std::move(moments.mean), std::move(root), weights.centerCov < Scalar(0)};
+/** The last stage of transformRoot() by an UnscentedRule, where a staged step evaluated its points with
+ * other transforms' (evaluatePointsForEach(), decisions.md [batched-functions]): its result from \a given,
+ * the function's values at the points preparePoints() gave, a column per point in its order. Bitwise
+ * transformRoot()'s, since it copies the outputs into the matrices that would have held them and goes on
+ * as it does. The root that spread the points is not read.
+ */
+template <UnscentedRule Rule, typename Problem, typename Root, typename Given>
+[[nodiscard]] SigmaRoot<Problem>
+finishRoot(Rule const & method, Problem const & problem, Root const & /*root*/, Given const & given)
+{
+    using Scalar = typename Problem::Scalar;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    SigmaWeights<Scalar> const weights = sigmaWeights<Scalar, Problem::InputDifferenceSize>(method, n);
+    SigmaSamples<Problem> const outputs = given;
+    return sigmaRootFrom(problem, weights, sigmaOutputsOf<Problem>(outputs, n));
 }
 
 /** An UnscentedRule's method, Unscented's: \a f at the mean and at \f$ \mu \boxplus \pm \sqrt{n + \lambda} \, S_j \f$
@@ -938,6 +969,18 @@ pointResultFrom(Problem const & problem, Unit const & unit, Root && root, Output
     };
 }
 
+/** \returns transformRoot()'s \a Result by a point set from its \a unit points, the root \a inputRoot that spread
+ * them, and \a outputs, the function's values there: the weighted mean and the weighted deviations
+ */
+template <typename Result, typename Problem, typename Unit, typename Root, typename Outputs>
+[[nodiscard]] Result
+pointRootFrom(Problem const & problem, Unit const & unit, Root const & inputRoot, Outputs const & outputs)
+{
+    auto moments = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, inputRoot);
+    typename Result::RootMatrix root = moments.deviations * unit.weights.cwiseSqrt().asDiagonal();
+    return Result{std::move(moments.mean), std::move(root), false};
+}
+
 /** A point set's points over a root of the joint covariance (Transform::root()), kept as weighted
  * deviations rather than summed into a covariance (see SigmaRoot), for the square-root forms:
  * the points and the mean are those of transformResult().
@@ -960,16 +1003,27 @@ transformRoot(Points const & set, Problem const & problem, A const & axes = {})
     auto spread = Spread{};
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(inputRoot, unit.points);
-    auto moments = pointMoments(
-        problem,
-        unit.points,
-        unit.weights,
-        unit.reference,
-        evaluatePoints(problem, unit, spread),
-        inputRoot
+    return pointRootFrom<Result>(problem, unit, inputRoot, evaluatePoints(problem, unit, spread));
+}
+
+/** The last stage of transformRoot() by a point set, as finishRoot() by an UnscentedRule: bitwise
+ * transformRoot()'s from the root \a root that spread the points and the outputs \a given, a column per
+ * point.
+ */
+template <typename Points, typename Problem, typename Root, typename Given>
+    requires isPointSet<Points>
+[[nodiscard]] auto
+finishRoot(Points const & set, Problem const & problem, Root const & root, Given const & given)
+{
+    using Scalar = typename Problem::Scalar;
+    using Unit = UnitPoints<Scalar, Points, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>;
+    using Result = SigmaRoot<Problem, Unit::Count, Unit::MaxCount>;
+    Unit const unit = unitPoints<Scalar, Problem::InputDifferenceSize, Problem::InputDifferenceMaxSize>(
+        set,
+        problem.inputDifferenceSize()
     );
-    typename Result::RootMatrix root = moments.deviations * unit.weights.cwiseSqrt().asDiagonal();
-    return Result{std::move(moments.mean), std::move(root), false};
+    typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount> const outputs = given;
+    return pointRootFrom<Result>(problem, unit, root, outputs);
 }
 
 /** A point set (Cubature, SphericalSimplex, GaussHermite): \a f at \f$ \mu \boxplus S \xi_j \f$
@@ -1121,6 +1175,14 @@ template <typename Rule, typename A, typename Problem>
 transformRoot(methods::Spread<Rule, A> const & method, Problem const & problem)
 {
     return transformRoot(method.rule, problem, method.axes);
+}
+
+/** A rule spread by axes of its own: its rule's finishRoot(). */
+template <typename Rule, typename A, typename Problem, typename Root, typename Given>
+[[nodiscard]] auto
+finishRoot(methods::Spread<Rule, A> const & method, Problem const & problem, Root const & root, Given const & given)
+{
+    return finishRoot(method.rule, problem, root, given);
 }
 
 /** \returns \a f at \a x, a point of the joint input, with its Jacobian in the joint input's difference
@@ -2306,7 +2368,8 @@ transformGivenPoints(
  * transform (FactoredAt) the call writes the Jacobians in the affine coordinates too, with
  * <tt>evaluateFactored(outputs, jacobians, x, work, room, bytes, slot)</tt>, \c workRows(l) its work's rows
  * with \a l of them, any dual numbers it is differentiated in made in its \c dualBytes(columns) of
- * \a room's \a bytes at the batch's \a slot.
+ * \a room's \a bytes at the batch's \a slot. The first \a kept scalars of \a scratch are the caller's, kept as they
+ * were, and the rest follow them; \a withProblem may read them, through \a scratch, whose storage may move.
  */
 template <typename Scalar, typename P, typename Method, typename WithProblem, typename Scratch, typename Columns>
     requires stagesPoints<Method>
@@ -2317,7 +2380,8 @@ evaluatePointsForEach(
     Eigen::Index count,
     WithProblem const & withProblem,
     Scratch & scratch,
-    Columns const & columns
+    Columns const & columns,
+    Eigen::Index kept = 0
 )
 {
     using Matrix = MatrixOf<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic, Eigen::Dynamic>;
@@ -2325,7 +2389,7 @@ evaluatePointsForEach(
     constexpr bool Factored = isFactoredAt<Method>;
     if (count == 0)
     {
-        return StagedPoints<Scalar>{scratch.data(), 0, 0, 0, 0};
+        return StagedPoints<Scalar>{scratch.data() + kept, 0, 0, 0, 0};
     }
     auto sizes = std::array<Eigen::Index, 4>{};
     withProblem(Eigen::Index{0}, [&](auto const & problem) {
@@ -2361,8 +2425,8 @@ evaluatePointsForEach(
     Eigen::Index const workAt = inputsAt + inRows * total;
     Eigen::Index const roomAt = workAt + workRows * slots;
     std::size_t const bytes = Factored ? columns.template dualBytes<Scalar>(slots) : 0;
-    scratch.resize(std::size_t(roomAt) + (bytes + sizeof(Scalar) - 1) / sizeof(Scalar));
-    Scalar * const data = scratch.data();
+    scratch.resize(std::size_t(kept + roomAt) + (bytes + sizeof(Scalar) - 1) / sizeof(Scalar));
+    Scalar * const data = scratch.data() + kept;
     forEachIndex(policy, count, [&](Eigen::Index i) {
         withProblem(i, [&](auto const & problem) {
             EMRYS_FILTER_ASSERT(

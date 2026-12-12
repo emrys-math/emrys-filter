@@ -204,7 +204,15 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         }
         else
         {
-            return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink);
+            if constexpr (isGivenIterate<Reference>)
+            {
+                // A staged update iterated already, in batches (decisions.md [batched-functions]).
+                return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink, reference);
+            }
+            else
+            {
+                return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink);
+            }
         }
     }
     else if constexpr (internal::isLinearMethod<Method> || isGivenEvaluation<Reference>)
@@ -414,23 +422,59 @@ inline constexpr bool stagesUpdate = [] {
     }
 }();
 
-/** The first stages of an update by \a measurement of \a count %Gaussians in \a space, where stagesUpdate
- * says so (decisions.md [batched-functions]): the function's input at each state's mean, \a meanAt(i),
- * gathered into a column, and the function called once per batch of its batchSize() columns under
- * \a policy, writing each column's value and Jacobian into \a scratch, a buffer of \a Scalar from the
- * filter's allocator. Each state's update then takes its StagedEvaluations::given() in place of a
- * reference, and is, bitwise, the one that evaluates the function there itself.
+/** Whether an Iterated update by \a M of several %Gaussians in \a Space can be staged as iterateEachForUpdate()
+ * stages it, in rounds of one call of the model's function per batch of their iterates: noise of one component, and
+ * an inner method that evaluateEachForUpdate() or evaluatePointsForUpdate() stages (decisions.md
+ * [batched-functions], [iterated-update]).
  */
-template <typename Scalar, typename P, Measurement M, typename Space, typename MeanAt, typename Scratch>
-    requires stagesUpdate<Space, M>
+template <typename Space, typename M>
+inline constexpr bool stagesIteratedUpdate = [] {
+    using R = ResolvedMeasurement<M, Space>;
+    if constexpr (R::HasMethod && R::HasFunction)
+    {
+        using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
+        if constexpr (isIterated<Method> && !R::MixtureNoise)
+        {
+            using Inner = std::remove_cvref_t<decltype(std::declval<Method const &>().method)>;
+            if constexpr (std::is_same_v<Inner, methods::Linearized>)
+            {
+                return R::InputCount == 0 && R::BatchedWithJacobians;
+            }
+            else if constexpr (stagesPoints<Inner>)
+            {
+                return R::BatchedFunction;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** evaluateEachForUpdate() with the model's input at state \a i written by <tt>put(i, column, resolved)</tt>, for
+ * an update linearized at each state's mean, or at an Iterated update's iterate (iterateEachForUpdate()). \a put
+ * may read the first \a kept scalars of \a scratch, through \a scratch, whose storage may move.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename Put, typename Scratch>
+    requires(stagesUpdate<Space, M> || stagesIteratedUpdate<Space, M>)
 [[nodiscard]] StagedEvaluations<Scalar>
-evaluateEachForUpdate(
+evaluateEachForUpdateBy(
     P && policy,
     M const & measurement,
     Space const & space,
     Eigen::Index count,
-    MeanAt const & meanAt,
-    Scratch & scratch
+    Put const & put,
+    Scratch & scratch,
+    Eigen::Index kept = 0
 )
 {
     auto const resolved = resolveMeasurement(measurement, space);
@@ -447,20 +491,55 @@ evaluateEachForUpdate(
     // Every state's value, then every one's Jacobian, then one batch's input per slot.
     Eigen::Index const jacobiansAt = outRows * count;
     Eigen::Index const inputsAt = jacobiansAt + m * n * count;
-    scratch.resize(std::size_t(inputsAt + inRows * columns));
+    scratch.resize(std::size_t(kept + inputsAt + inRows * columns));
+    Scalar * const data = scratch.data() + kept;
     forEachBatch(std::forward<P>(policy), count, size, [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
-        auto x = Eigen::Map<X>{scratch.data() + inputsAt + inRows * slot, inRows, length};
+        auto x = Eigen::Map<X>{data + inputsAt + inRows * slot, inRows, length};
         for (Eigen::Index j = 0; j < length; ++j)
         {
-            resolved.template gatherAtState<Scalar>(x.col(j), meanAt(begin + j));
+            put(begin + j, x.col(j), resolved);
         }
         resolved.evaluateBatchWithJacobians(
             Eigen::Map<X const>{x.data(), inRows, length},
-            Eigen::Map<Y>{scratch.data() + outRows * begin, outRows, length},
-            Eigen::Map<J>{scratch.data() + jacobiansAt + m * n * begin, m, n * length}
+            Eigen::Map<Y>{data + outRows * begin, outRows, length},
+            Eigen::Map<J>{data + jacobiansAt + m * n * begin, m, n * length}
         );
     });
-    return StagedEvaluations<Scalar>{scratch.data(), count, outRows, m, n};
+    return StagedEvaluations<Scalar>{data, count, outRows, m, n};
+}
+
+/** The first stages of an update by \a measurement of \a count %Gaussians in \a space, where stagesUpdate
+ * says so (decisions.md [batched-functions]): the function's input at each state's mean, \a meanAt(i),
+ * gathered into a column, and the function called once per batch of its batchSize() columns under
+ * \a policy, writing each column's value and Jacobian into \a scratch, a buffer of \a Scalar from the
+ * filter's allocator, after its first \a kept, which are the caller's and kept. Each state's update then takes
+ * its StagedEvaluations::given() in place of a reference, and is, bitwise, the one that evaluates the function
+ * there itself.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename MeanAt, typename Scratch>
+    requires stagesUpdate<Space, M>
+[[nodiscard]] StagedEvaluations<Scalar>
+evaluateEachForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    MeanAt const & meanAt,
+    Scratch & scratch,
+    Eigen::Index kept = 0
+)
+{
+    return evaluateEachForUpdateBy<Scalar>(
+        std::forward<P>(policy),
+        measurement,
+        space,
+        count,
+        [&](Eigen::Index i, auto && column, auto const & resolved) {
+            resolved.template gatherAtState<Scalar>(column, meanAt(i));
+        },
+        scratch,
+        kept
+    );
 }
 
 /** Whether an update by \a M of several %Gaussians in \a Space can be staged as evaluatePointsForUpdate()
@@ -628,12 +707,105 @@ sizedOutputSpace(F const & f, OutputSpace const & outputSpace, Args const &... a
     }
 }
 
+/** \returns the sigma-point method a staged update by \a method spreads its points by: an Iterated method's
+ * inner method, and \a method itself otherwise
+ */
+template <typename Method>
+[[nodiscard]] auto const &
+pointsMethodOf(Method const & method)
+{
+    if constexpr (isIterated<Method>)
+    {
+        return method.method;
+    }
+    else
+    {
+        return method;
+    }
+}
+
+/// The Transform that evaluatePointsForUpdateOf() makes of each read \a Read, its inputs the types in \a Inputs.
+template <typename F, typename OutputSpace, typename Read, typename Inputs>
+struct PointsProblem;
+
+/// \copydoc PointsProblem
+template <typename F, typename OutputSpace, typename Read, typename... Inputs>
+struct PointsProblem<F, OutputSpace, Read, std::tuple<Inputs...>>
+{
+    using type = Transform<F const, OutputSpace, CrossMarked<Read>, Inputs...>;  ///< the transform
+};
+
 /** The first stages of an update by \a measurement of \a count %Gaussians in \a space by a sigma-point
- * method, where stagesPointsUpdate says so (decisions.md [batched-functions]): each state, \a stateAt(i),
- * spreads its points over the blocks the model reads, and the function is called once per batch of
- * every state's points under \a policy, into \a scratch, a buffer of \a Scalar from the filter's
- * allocator (evaluatePointsForEach()). Each state's update then takes its StagedPoints::given() in
- * place of a reference, and is, bitwise, the one that evaluates the function at its points itself.
+ * method, where stagesPointsUpdate says so, or by an Iterated one's (decisions.md [batched-functions]): each
+ * state, through <tt>readAt(i, reads, use)</tt>, calls \a use with its blocks \a reads read as an
+ * UncertainInput, and spreads its points over them, and the function is called once per batch of every state's
+ * points under \a policy, into \a scratch, a buffer of \a Scalar from the filter's allocator, after its first
+ * \a kept, which are the caller's and kept (evaluatePointsForEach()). Each state's update then takes its
+ * StagedPoints::given() in place of a reference, and is, bitwise, the one that evaluates the function at its points
+ * itself, from the same read of its blocks: a GaussianMarginal for the covariance form, a RootInput of its factor
+ * for the square-root form, and a RespreadInput at an Iterated update's iterate (iterateEachForUpdate()).
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename ReadAt, typename Scratch>
+    requires(stagesPointsUpdate<Space, M> || stagesIteratedUpdate<Space, M>)
+[[nodiscard]] StagedPoints<Scalar>
+evaluatePointsForUpdateOf(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    ReadAt const & readAt,
+    Scratch & scratch,
+    Eigen::Index kept = 0
+)
+{
+    auto const resolved = resolveMeasurement(measurement, space);
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    auto const & reads = resolved.reads();
+    // The function and the blocks read as the update makes them, so that each state's transform is its own, with
+    // the call's uncertain inputs after the blocks read, as transformMeasurement() lays them out.
+    auto const f = ResolvedFunction{resolved};
+    using OutputSpace = std::remove_cvref_t<decltype(resolved.space())>;
+    return std::apply(
+        [&](auto const &... inputs) {
+            // A type, not a lambda, names each read's transform: MSVC finds no local lambda named in a
+            // decltype inside the lambdas below.
+            using Inputs = std::tuple<std::remove_cvref_t<decltype(inputs)>...>;
+            using F = std::remove_const_t<decltype(f)>;
+            // The measurement space sized once, by the first state's transform.
+            OutputSpace const outputSpace = [&] {
+                auto sized = std::optional<OutputSpace>{};
+                if (count > 0)
+                {
+                    readAt(Eigen::Index{0}, reads, [&](auto const & first) {
+                        using Problem =
+                            typename PointsProblem<F, OutputSpace, std::remove_cvref_t<decltype(first)>, Inputs>::type;
+                        sized.emplace(sizedOutputSpace<Problem>(f, resolved.space(), withCross(first), inputs...));
+                    });
+                }
+                return sized ? *sized : OutputSpace{resolved.space()};
+            }();
+            return evaluatePointsForEach<Scalar>(
+                std::forward<P>(policy),
+                factoringAffine<false>(pointsMethodOf(resolved.method()), resolved),
+                count,
+                [&](Eigen::Index i, auto const & use) {
+                    readAt(i, reads, [&](auto const & read) {
+                        using Problem =
+                            typename PointsProblem<F, OutputSpace, std::remove_cvref_t<decltype(read)>, Inputs>::type;
+                        use(Problem{SizedOutput{}, f, outputSpace, withCross(read), inputs...});
+                    });
+                },
+                scratch,
+                MeasurementColumns<R>{resolved, nullptr},
+                kept
+            );
+        },
+        resolved.inputs()
+    );
+}
+
+/** evaluatePointsForUpdateOf() of %Gaussians in the covariance form, \a stateAt(i) state \a i, each read as
+ * a GaussianMarginal of the blocks the model reads, as updateResolved() reads them.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
     requires stagesPointsUpdate<Space, M>
@@ -647,61 +819,266 @@ evaluatePointsForUpdate(
     Scratch & scratch
 )
 {
+    using Prior = std::remove_cvref_t<decltype(stateAt(Eigen::Index{0}))>;
+    return evaluatePointsForUpdateOf<Scalar>(
+        std::forward<P>(policy),
+        measurement,
+        space,
+        count,
+        [&](Eigen::Index i, auto const & reads, auto const & use) {
+            using Reads = std::remove_cvref_t<decltype(reads)>;
+            using Read = GaussianMarginal<Prior, typename Reads::Selection, typename Reads::JointSpace>;
+            use(Read{stateAt(i), reads.selection(), reads.space()});
+        },
+        scratch
+    );
+}
+
+/** The first stages of an Iterated update by \a measurement of \a count %Gaussians in \a space, \a stateAt(i) state
+ * \a i, where stagesIteratedUpdate says so (decisions.md [batched-functions], [iterated-update]): the iterations run
+ * in lockstep, each round evaluating the function at the iterate of every state still iterating, in one call per
+ * batch of their means under Linearized (evaluateEachForUpdateBy()) or of their sigma points under a sigma-point
+ * method (evaluatePointsForUpdateOf()), and taking each one's step from its evaluation (iterateFrom()); a last round
+ * evaluates every state at its last iterate. Each state's iteration is kept in \a scratch, a buffer of \a Scalar
+ * from the filter's allocator, before the evaluations, under \a policy. \returns the staged iterates, whose given(i)
+ * state \a i's update takes in place of a reference, and is, bitwise, the update that iterates itself.
+ */
+template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
+    requires stagesIteratedUpdate<Space, M>
+[[nodiscard]] auto
+iterateEachForUpdate(
+    P && policy,
+    M const & measurement,
+    Space const & space,
+    Eigen::Index count,
+    StateAt const & stateAt,
+    Scratch & scratch
+)
+{
     auto const resolved = resolveMeasurement(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     using Reads = typename R::Reads;
     using Prior = std::remove_cvref_t<decltype(stateAt(Eigen::Index{0}))>;
     using Read = GaussianMarginal<Prior, typename Reads::Selection, typename Reads::JointSpace>;
+    using ReadVector = typename MovedInput<Read>::VectorType;
+    using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+    using Difference = typename GaussianParams<Space, Scalar>::DifferenceVectorType;
+    constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<Space>>;
+    constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<Space>>;
+    using StateReadMatrix = MatrixOf<Scalar, N, Reads::DifferenceSize, NMax, Reads::DifferenceMaxSize>;
+    auto const & method = resolved.method();
+    using Inner = std::remove_cvref_t<decltype(method.method)>;
+    constexpr bool Spreads = !isLinearMethod<Inner>;
+    using ReadMatrix = MatrixOf<
+        Scalar,
+        Reads::DifferenceSize,
+        Reads::DifferenceSize,
+        Reads::DifferenceMaxSize,
+        Reads::DifferenceMaxSize>;
+    using SpreadMatrix = std::conditional_t<Spreads, ReadMatrix, std::monostate>;
     auto const & reads = resolved.reads();
-    // The function and the blocks read as updateResolved() makes them, so that each state's transform is
-    // its own, with the call's uncertain inputs after the blocks read, as transformMeasurement() lays them out.
     auto const f = ResolvedFunction{resolved};
-    using OutputSpace = std::remove_cvref_t<decltype(resolved.space())>;
-    return std::apply(
-        [&](auto const &... inputs) {
-            using Problem = Transform<
-                std::remove_const_t<decltype(f)> const,
-                OutputSpace,
-                CrossMarked<Read>,
-                std::remove_cvref_t<decltype(inputs)>...>;
-            auto const readAt = [&](Eigen::Index i) {
-                return Read{stateAt(i), reads.selection(), reads.space()};
-            };
-            // The measurement space sized once, by the first state's transform.
-            OutputSpace const outputSpace = [&] {
-                if (count == 0)
-                {
-                    return OutputSpace{resolved.space()};
-                }
-                auto const first = readAt(0);
-                return sizedOutputSpace<Problem>(f, resolved.space(), withCross(first), inputs...);
-            }();
-            return evaluatePointsForEach<Scalar>(
-                std::forward<P>(policy),
-                factoringAffine<false>(resolved.method(), resolved),
-                count,
-                [&](Eigen::Index i, auto const & use) {
-                    auto const read = readAt(i);
-                    use(Problem{SizedOutput{}, f, outputSpace, withCross(read), inputs...});
+    Eigen::Index const n = count > 0 ? stateAt(Eigen::Index{0}).differenceDimension() : Eigen::Index{0};
+    Eigen::Index const k = reads.differenceIndices().size();
+    // Each state's iteration: the iterations taken, whether a step within the tolerance stopped them, the error of a
+    // step that failed, the step's rows at the blocks read, and the covariance the points are spread by there
+    // (StagedIterates), then the whole step delta; then the states of a round.
+    Eigen::Index const spreadAt = 3 + k;
+    Eigen::Index const deltaAt = spreadAt + (Spreads ? k * k : 0);
+    Eigen::Index const stride = deltaAt + n;
+    Eigen::Index const roundAt = stride * count;
+    Eigen::Index const kept = roundAt + count;
+    scratch.resize(std::size_t(kept));
+    auto const record = [&](Eigen::Index i) {
+        return scratch.data() + stride * i;
+    };
+    auto const readOf = [&](Eigen::Index i) {
+        return Read{stateAt(i), reads.selection(), reads.space()};
+    };
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        Scalar * const r = record(i);
+        std::fill(r, r + stride, Scalar(0));
+        if constexpr (Spreads)
+        {
+            auto priorReadCov = SpreadMatrix{};
+            priorReadCov = readOf(i).covarianceLower();
+            Eigen::Map<ReadMatrix>{r + spreadAt, k, k} = priorReadCov;
+        }
+    }
+    auto const stepOf = [&](Scalar const * r) {
+        return ReadDifference{Eigen::Map<ReadDifference const>{r + 3, k}};
+    };
+    auto const spreadOf = [&]([[maybe_unused]] Scalar const * r) {
+        auto spreadCov = SpreadMatrix{};
+        if constexpr (Spreads)
+        {
+            spreadCov = Eigen::Map<ReadMatrix const>{r + spreadAt, k, k};
+        }
+        return spreadCov;
+    };
+
+    // The function at the iterates of \a live states, state stateOf(j) the j-th, each as its update evaluates it
+    // there (linearizeReadsAt()).
+    auto const evaluateAt = [&](Eigen::Index live, auto const & stateOf) {
+        if constexpr (Spreads)
+        {
+            return evaluatePointsForUpdateOf<Scalar>(
+                policy,
+                measurement,
+                space,
+                live,
+                [&](Eigen::Index j, auto const &, auto const & use) {
+                    Eigen::Index const i = stateOf(j);
+                    Scalar const * const r = record(i);
+                    auto const read = readOf(i);
+                    ReadVector const readMean = read.mean();
+                    ReadDifference const readStep = stepOf(r);
+                    SpreadMatrix const spreadCov = spreadOf(r);
+                    bool const moved = r[0] > Scalar(0);
+                    use(RespreadInput<Read, SpreadMatrix>{
+                        read,
+                        moved ? ReadVector{Emrys::plus(reads.space(), readMean, readStep)} : readMean,
+                        spreadCov
+                    });
                 },
                 scratch,
-                MeasurementColumns<R>{resolved, nullptr}
+                kept
             );
-        },
-        resolved.inputs()
-    );
+        }
+        else
+        {
+            return evaluateEachForUpdateBy<Scalar>(
+                policy,
+                measurement,
+                space,
+                live,
+                [&](Eigen::Index j, auto && column, auto const & at) {
+                    Eigen::Index const i = stateOf(j);
+                    Scalar const * const r = record(i);
+                    auto const read = readOf(i);
+                    ReadVector const readMean = read.mean();
+                    ReadDifference const readStep = stepOf(r);
+                    bool const moved = r[0] > Scalar(0);
+                    ReadVector const point =
+                        moved ? ReadVector{Emrys::plus(reads.space(), readMean, readStep)} : readMean;
+                    column = at.template gather<Scalar>(point, std::tuple{});
+                },
+                scratch,
+                kept
+            );
+        }
+    };
+
+    // State i's step from \a evaluation, the function's at its iterate, as iteratedUpdate() takes it.
+    auto const advance = [&](Eigen::Index i, auto const & evaluation) {
+        Prior const & prior = stateAt(i);
+        Scalar * const r = record(i);
+        auto const read = readOf(i);
+        auto const all = consecutiveIndices<N, NMax>(0, prior.differenceDimension());
+        StateReadMatrix const stateRead = lowerSymmetricBlock(covarianceLowerOf(prior), all, reads.differenceIndices());
+        ReadVector const readMean = read.mean();
+        auto const scale = iterationScale(covarianceLowerOf(prior), Scalar(method.tolerance));
+        auto const considered = consideredRows(resolved, prior.space());
+        Difference delta = Eigen::Map<Difference const>{r + deltaAt, n};
+        ReadDifference readStep = stepOf(r);
+        auto priorReadCov = SpreadMatrix{};
+        if constexpr (Spreads)
+        {
+            priorReadCov = read.covarianceLower();
+        }
+        SpreadMatrix spreadCov = spreadOf(r);
+        auto const iteration = std::size_t(r[0]);
+        auto const next = linearizeReadsAt<Space, Scalar>(
+            resolved,
+            givenInner(resolved, method.method, evaluation),
+            reads,
+            read,
+            f,
+            stateRead,
+            readMean,
+            iteration > 0,
+            readStep,
+            spreadCov,
+            [&](auto const & y, auto const & cross, auto const &) -> std::expected<Difference, GaussianError> {
+                return iterateFrom<Space, Scalar>(
+                    resolved,
+                    reads,
+                    considered,
+                    priorReadCov,
+                    spreadCov,
+                    readMean,
+                    n,
+                    y,
+                    cross
+                );
+            }
+        );
+        if (!next)
+        {
+            r[2] = Scalar(1 + static_cast<int>(next.error()));
+            return;
+        }
+        r[1] = withinScale(*next, delta, scale) ? Scalar(1) : Scalar(0);
+        delta = *next;
+        readStep.noalias() = delta(reads.differenceIndices());
+        r[0] = Scalar(iteration + 1);
+        Eigen::Map<Difference>{r + deltaAt, n} = delta;
+        Eigen::Map<ReadDifference>{r + 3, k} = readStep;
+        if constexpr (Spreads)
+        {
+            Eigen::Map<ReadMatrix>{r + spreadAt, k, k} = spreadCov;
+        }
+    };
+
+    // A round evaluates and steps the states still iterating, until none is.
+    auto const roundState = [&](Eigen::Index j) {
+        return Eigen::Index(scratch.data()[roundAt + j]);
+    };
+    for (;;)
+    {
+        Eigen::Index live = 0;
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            Scalar const * const r = record(i);
+            if (std::size_t(r[0]) + 1 < method.maxIterations && r[1] == Scalar(0) && r[2] == Scalar(0))
+            {
+                scratch.data()[roundAt + live++] = Scalar(i);
+            }
+        }
+        if (live == 0)
+        {
+            break;
+        }
+        auto const evaluations = evaluateAt(live, roundState);
+        forEachIndex(policy, live, [&](Eigen::Index j) {
+            advance(roundState(j), evaluations.given(j));
+        });
+    }
+    auto evaluations = evaluateAt(count, [](Eigen::Index i) {
+        return i;
+    });
+    using Evaluations = decltype(evaluations);
+    return StagedIterates<Scalar, ReadDifference, SpreadMatrix, Evaluations>{
+        std::move(evaluations),
+        scratch.data(),
+        stride,
+        k,
+        k
+    };
 }
 
-/** Whether an update by \a M of several %Gaussians in \a Space is staged, by evaluateEachForUpdate() or by
- * evaluatePointsForUpdate() (decisions.md [batched-functions]).
+/** Whether an update by \a M of several %Gaussians in \a Space is staged, by evaluateEachForUpdate(), by
+ * evaluatePointsForUpdate(), or by iterateEachForUpdate() (decisions.md [batched-functions]).
  */
 template <typename Space, typename M>
-inline constexpr bool stagesAnyUpdate = stagesUpdate<Space, M> || stagesPointsUpdate<Space, M>;
+inline constexpr bool stagesAnyUpdate =
+    stagesUpdate<Space, M> || stagesPointsUpdate<Space, M> || stagesIteratedUpdate<Space, M>;
 
 /** The first stages of an update by \a measurement of \a count %Gaussians in \a space, \a stateAt(i) state
- * \a i: evaluateEachForUpdate() at their means where stagesUpdate says so, and evaluatePointsForUpdate()
- * otherwise. \returns the staged evaluations, whose given(i) each state's update takes in place of a
- * reference.
+ * \a i: evaluateEachForUpdate() at their means where stagesUpdate says so, evaluatePointsForUpdate() where
+ * stagesPointsUpdate does, and iterateEachForUpdate() for an Iterated update. \returns the staged evaluations, whose
+ * given(i) each state's update takes in place of a reference.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
     requires stagesAnyUpdate<Space, M>
@@ -728,9 +1105,13 @@ evaluateForUpdate(
             scratch
         );
     }
-    else
+    else if constexpr (stagesPointsUpdate<Space, M>)
     {
         return evaluatePointsForUpdate<Scalar>(std::forward<P>(policy), measurement, space, count, stateAt, scratch);
+    }
+    else
+    {
+        return iterateEachForUpdate<Scalar>(std::forward<P>(policy), measurement, space, count, stateAt, scratch);
     }
 }
 

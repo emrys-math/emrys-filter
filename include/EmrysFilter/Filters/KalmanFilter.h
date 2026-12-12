@@ -128,6 +128,11 @@ class KalmanRecursion
     /// whether the state is a square-root or information form, whose steps are FormSteps.h's
     static constexpr bool IsForm = internal::isOtherGaussianForm<Params<Component_>>;
 
+    /// whether the state is the square-root form, the one form a mixture holds, whose steps may be staged
+    static constexpr bool IsSqrtGaussian = std::is_same_v<
+        Params<Component_>,
+        SqrtGaussianParams<typename Params<Component_>::SpaceType, typename Params<Component_>::Scalar>>;
+
 public:
 
     using Scalar = typename Params<Component_>::Scalar;        ///< the scalar type
@@ -208,12 +213,13 @@ public:
         return internal::propagateInPlace(state, m_model, inputs...);
     }
 
-    /** Whether propagateEach() moves %Gaussians with \a Inputs by one call of the model's batched
-     * function per batch (internal::stagesPropagation, decisions.md [batched-functions]).
+    /** Whether propagateEach() moves %Gaussians with \a Inputs, in the covariance or the square-root form, by one
+     * call of the model's batched function per batch (internal::stagesPropagation, decisions.md [batched-functions]).
+     * The information forms are no mixture's components, so none takes a step of several.
      */
     template <typename... Inputs>
     static constexpr bool StagesPropagation = [] {
-        if constexpr (!isGaussian<Params<Component_>>)
+        if constexpr (!isGaussian<Params<Component_>> && !IsSqrtGaussian)
         {
             return false;
         }
@@ -228,10 +234,11 @@ public:
     }();
 
     /** Moves \a count states in \a space forward by \a dt as propagate(state, dt, inputs...) moves each, the
-     * model's batched function called once per batch of their means (internal::propagateEachInPlace()):
+     * model's batched function called once per batch of their means or their points
+     * (internal::propagateEachInPlace(), and internal::propagateRootsEach() for a form of the %Gaussian):
      * \a stateAt(i) gives state \a i, \a forEachState(policy, f) calls <tt>f(i, state)</tt> for
      * each under \a policy, and \a scratch, a buffer of scalars from the filter's allocator, holds the
-     * batches.
+     * batches. For the square-root form, \a f returns what propagate() does, which \a forEachState passes on.
      */
     template <typename P, typename StateAt, typename ForEachState, typename Scratch, typename... Inputs>
         requires(!isFixedStep<Model_> && StagesPropagation<Inputs...>)
@@ -247,18 +254,36 @@ public:
         Inputs const &... inputs
     ) const
     {
-        internal::propagateEachInPlace(
-            std::forward<P>(policy),
-            m_method,
-            space,
-            m_model,
-            dt,
-            count,
-            stateAt,
-            forEachState,
-            scratch,
-            inputs...
-        );
+        if constexpr (IsSqrtGaussian)
+        {
+            internal::propagateRootsEach(
+                std::forward<P>(policy),
+                m_method,
+                space,
+                m_model,
+                dt,
+                count,
+                stateAt,
+                forEachState,
+                scratch,
+                inputs...
+            );
+        }
+        else
+        {
+            internal::propagateEachInPlace(
+                std::forward<P>(policy),
+                m_method,
+                space,
+                m_model,
+                dt,
+                count,
+                stateAt,
+                forEachState,
+                scratch,
+                inputs...
+            );
+        }
     }
 
     /** Moves \a count states in \a space forward by the fixed-step model's step as propagate(state,
@@ -278,16 +303,32 @@ public:
         Inputs const &... inputs
     ) const
     {
-        internal::propagateEachInPlace(
-            std::forward<P>(policy),
-            space,
-            m_model,
-            count,
-            stateAt,
-            forEachState,
-            scratch,
-            inputs...
-        );
+        if constexpr (IsSqrtGaussian)
+        {
+            internal::propagateRootsEach(
+                std::forward<P>(policy),
+                space,
+                m_model,
+                count,
+                stateAt,
+                forEachState,
+                scratch,
+                inputs...
+            );
+        }
+        else
+        {
+            internal::propagateEachInPlace(
+                std::forward<P>(policy),
+                space,
+                m_model,
+                count,
+                stateAt,
+                forEachState,
+                scratch,
+                inputs...
+            );
+        }
     }
 
     /** Moves \a state forward as propagate(state, dt, inputs...) does.
@@ -401,13 +442,13 @@ public:
         return updateAboutInto(state, measurement, about, policy, result);
     }
 
-    /** Whether an update by \a M of several %Gaussians takes one call of the model's batched function
-     * per batch of their means or their sigma points, internal::evaluateForUpdate(), each state's update
-     * then given its evaluation by updateGiven() (internal::stagesAnyUpdate, decisions.md [batched-functions]).
+    /** Whether an update by \a M of several %Gaussians, in the covariance or the square-root form, takes one call of
+     * the model's batched function per batch of their means or their sigma points, evaluateForUpdate(), each state's
+     * update then given its evaluation by updateGiven() (internal::stagesAnyUpdate, decisions.md [batched-functions]).
      */
     template <typename M>
     static constexpr bool StagesUpdate = [] {
-        if constexpr (isGaussian<Params<Component_>>)
+        if constexpr (isGaussian<Params<Component_>> || IsSqrtGaussian)
         {
             return internal::stagesAnyUpdate<SpaceType, M>;
         }
@@ -417,12 +458,57 @@ public:
         }
     }();
 
+    /** The first stages of an update by \a measurement of \a count states in \a space, \a stateAt(i) state \a i:
+     * the model's batched function called once per batch of their means or their sigma points under \a policy,
+     * into \a scratch, a buffer of scalars from the filter's allocator (internal::evaluateForUpdate(), and
+     * internal::evaluateRootsForUpdate() for the square-root form). \returns the staged evaluations, whose given(i)
+     * updateGiven() takes for state \a i.
+     */
+    template <typename P, Measurement M, typename StateAt, typename Scratch>
+        requires StagesUpdate<M>
+    [[nodiscard]] auto
+    evaluateForUpdate(
+        P && policy,
+        M const & measurement,
+        SpaceType const & space,
+        Eigen::Index count,
+        StateAt const & stateAt,
+        Scratch & scratch
+    ) const
+    {
+        if constexpr (IsSqrtGaussian)
+        {
+            return internal::evaluateRootsForUpdate<Scalar>(
+                std::forward<P>(policy),
+                measurement,
+                space,
+                count,
+                stateAt,
+                scratch
+            );
+        }
+        else
+        {
+            return internal::evaluateForUpdate<Scalar>(
+                std::forward<P>(policy),
+                measurement,
+                space,
+                count,
+                stateAt,
+                scratch
+            );
+        }
+    }
+
     /** update(state, measurement, policy), with the function evaluated at the state already, \a given,
-     * a StagedEvaluations::given() or a StagedPoints::given() of internal::evaluateForUpdate(), in place
-     * of evaluating it: the same update, bitwise.
+     * a StagedEvaluations::given(), a StagedPoints::given(), or a StagedIterates::given() of
+     * internal::evaluateForUpdate(), in place of evaluating it: the same update, bitwise.
      */
     template <Measurement M, typename Given, typename Policy>
-        requires(StagesUpdate<M> && (internal::isGivenEvaluation<Given> || internal::isGivenPoints<Given>))
+        requires(
+            StagesUpdate<M>
+            && (internal::isGivenEvaluation<Given> || internal::isGivenPoints<Given> || internal::isGivenIterate<Given>)
+        )
     [[nodiscard]] UpdateType<M>
     updateGiven(Params<Component_> & state, M const & measurement, Given const & given, Policy const & policy) const
     {
@@ -433,7 +519,10 @@ public:
      * updateGiven(state, measurement, given, policy) takes it.
      */
     template <Measurement M, typename Given, typename Policy, typename Result>
-        requires(StagesUpdate<M> && (internal::isGivenEvaluation<Given> || internal::isGivenPoints<Given>))
+        requires(
+            StagesUpdate<M>
+            && (internal::isGivenEvaluation<Given> || internal::isGivenPoints<Given> || internal::isGivenIterate<Given>)
+        )
     [[nodiscard]] std::expected<void, GaussianError>
     updateGiven(
         Params<Component_> & state,

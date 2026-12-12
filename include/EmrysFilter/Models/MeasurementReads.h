@@ -1217,6 +1217,16 @@ struct GivenLinearization
     Given const & given;  ///< its function's value and Jacobian at the point
 };
 
+/** Whether \a T is a GivenLinearization. */
+template <typename T>
+inline constexpr bool isGivenLinearization = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename R, typename Given>
+inline constexpr bool isGivenLinearization<GivenLinearization<R, Given>>{true};
+
+/// \endcond
+
 /** \returns \a problem's LinearizationAt from the value and Jacobian \a method holds */
 template <typename R, typename Given, typename Problem>
 [[nodiscard]] auto

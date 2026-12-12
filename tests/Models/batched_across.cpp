@@ -21,9 +21,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <execution>
 #include <random>
 #include <type_traits>
+#include <vector>
 
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -1104,6 +1106,69 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
     };
     check(methods::unscented(), 5);
     check(methods::cubature(), 4);
+}
+
+// A Gaussian mixture filter updates by an Iterated method in rounds over its components: each round one call of the
+// batched range model at the iterates of the components still iterating, and a last one at every component's last
+// iterate, so as many calls as the most evaluations one component's update makes alone, and as many columns, times
+// the points, as all of theirs; under Sequential and in parallel; at batched(1), a call per evaluation, the
+// components and the log-likelihood are the same bitwise, and each component is the one a Kalman filter gives it.
+TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto const check = [&](auto const & method, int points) {
+        // The calls each component's update makes alone, and the components it gives.
+        auto const mixture = makeMixture();
+        int most = 0;
+        int all = 0;
+        auto alone = std::vector<GaussianParams<State>>{};
+        for (Eigen::Index i = 0; i < mixture.size(); ++i)
+        {
+            auto filter =
+                Emrys::KalmanFilter{quadraticDragModel(Emrys::batched()), mixture[i].component, methods::linearized()};
+            resetCalls();
+            ASSERT_TRUE(filter.update(observe(method, rangeModel(Emrys::batched()), z)).has_value());
+            most = std::max(most, calls);
+            all += calls;
+            alone.push_back(filter.state());
+        }
+        EXPECT_GT(most, 2);
+        auto const run = [&](Emrys::Batched batched, auto const & policy) {
+            auto filter =
+                Emrys::GaussianMixtureFilter{quadraticDragModel(batched), makeMixture(), methods::linearized()};
+            resetCalls();
+            auto const updated = filter.update(policy, observe(method, rangeModel(batched), z));
+            EXPECT_TRUE(updated.has_value());
+            return std::pair{std::move(filter), updated.has_value() ? updated->logLikelihood() : 0.0};
+        };
+        auto const [single, singleLogLikelihood] = run(Emrys::batched(1), Emrys::execution::sequential);
+        EXPECT_EQ(calls, all * points);
+        auto const compare = [&](auto const & policy) {
+            auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
+            EXPECT_EQ(calls, most);
+            EXPECT_EQ(calledColumns, all * points);
+            EXPECT_EQ(logLikelihood, singleLogLikelihood);
+            for (Eigen::Index i = 0; i < whole.state().size(); ++i)
+            {
+                EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
+                EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
+                EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower())
+                    << i;
+            }
+        };
+        compare(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+        compare(std::execution::par);
+#endif
+        for (Eigen::Index i = 0; i < mixture.size(); ++i)
+        {
+            EXPECT_EQ(single.state()[i].component.mean(), alone[std::size_t(i)].mean()) << i;
+            EXPECT_EQ(single.state()[i].component.covarianceLower(), alone[std::size_t(i)].covarianceLower()) << i;
+        }
+    };
+    check(methods::iterated(methods::linearized(), {.tolerance = 1e-9, .maxIterations = 8}), 1);
+    check(methods::iterated(methods::unscented(), {.tolerance = 1e-9, .maxIterations = 8}), 5);
+    check(methods::iterated(methods::cubature(), {.tolerance = 1e-9, .maxIterations = 3}), 4);
 }
 
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own updates every particle's
