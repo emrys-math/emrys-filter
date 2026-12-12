@@ -2452,21 +2452,6 @@ squareRootInformationConsider()
 }
 #endif
 
-#if defined(UD_CONSIDER)  // static_assert: UdSteps.h: a consider() update is the covariance form's
-[[maybe_unused]] void
-udConsider()
-{
-    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
-    auto const fix = Emrys::observe(
-        Emrys::methods::linearized(),
-        makeFixModel(),
-        Eigen::Vector2d::Zero(),
-        Emrys::consider(Emrys::path<Velocity>)
-    );
-    [[maybe_unused]] auto const updated = filter.update(fix);
-}
-#endif
-
 #if defined(LIKELIHOOD_CONSIDER)  // static_assert: Likelihood.h: consider() is a Kalman update's
 [[maybe_unused]] auto const weights = Emrys::logLikelihoods(
     Emrys::observe(makeLikelihoodModel(), Eigen::Vector2d::Zero(), Emrys::consider(Emrys::path<Velocity>)),

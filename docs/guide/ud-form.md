@@ -186,7 +186,7 @@ std::cout << filter << "\n";
 
 > **Q7.** The form refuses `consider()` and a repair of the innovation covariance at compile time, as the square-root form does, and `upkeep::RepairCovariance` does not apply to it. Is anything among these wanted in this form?
 >
-> *Decided: no repair, since the factors need none. `consider()` in the square-root and U-D forms is #85.*
+> *Decided: no repair, since the factors need none. `consider()` is taken by the Joseph form, in the square-root form too [consider-states].*
 
 ## 4. Accuracy beside the other forms
 
@@ -236,10 +236,6 @@ Each of these is a compile error with a message, and has a negative case in a `c
 
 ```cpp
 auto filter = UdKalmanFilter{model, UdGaussianParams<State>{State{}}};
-filter.update(observe(methods::linearized(), fixModel, z, consider(path<Velocity>)));
-// error: static assertion failed: a consider() update is the covariance form's: the U-D form keeps no block's
-// covariance as it was (decisions.md [consider-states]); filter in a Gaussian
-
 filter.update(observe(methods::linearized(), fixModel, z, roots::ridge()));
 // error: static assertion failed: repairing the innovation covariance is the covariance form's (decisions.md
 // [gaussian-forms])

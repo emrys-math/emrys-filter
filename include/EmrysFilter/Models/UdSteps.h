@@ -14,6 +14,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
@@ -196,18 +197,31 @@ private:
  * are updated in a copy, so that \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is
  * written (decisions.md [update-outcomes]).
  *
+ * With blocks \a considered, the consider update [consider-states]. Zeroing each scalar's gain at the considered
+ * rows would not give it: the scalars after the first would see the prior's \f$ P_{cc} \f$ where the full update's
+ * scalars see it reduced. So the scalars are folded as for the full update, for the statistics, and the gain of the
+ * whole measurement in its decorrelated coordinates, \f$ K \f$ with \f$ \delta = K U_R^{-1} r \f$, accumulates
+ * beside them as \f$ K \leftarrow (I - g_i h_i^T) K + g_i e_i^T \f$ with \f$ g_i = \bar K_i / \alpha_i \f$. Its
+ * rows at the considered blocks are zeroed, giving \f$ \tilde K \f$; the mean moves by
+ * \f$ \tilde K U_R^{-1} r \f$, and since \f$ \tilde K \f$ is not optimal, the posterior factors are the Joseph
+ * form's, \f$ (I - \tilde K H') P (I - \tilde K H')^T + \tilde K D_R \tilde K^T \f$ with \f$ H' = U_R^{-1} H \f$,
+ * by modifiedWeightedGramSchmidt() of \f$ [\,(I - \tilde K H') U \;\; \tilde K\,] \f$ with the weights
+ * \f$ (D, D_R) \f$ from the prior's factors: positive semidefinite by construction, with \f$ U \f$'s rows and zeros
+ * at the considered blocks, so \f$ P_{cc} \f$ stays the prior's to rounding.
+ *
  * \returns the update with its one branch, not accepted, with \a state unchanged, if \a accept refused it; or,
  *          with \a state unchanged, GaussianError::NotPositiveDefinite if a scalar's innovation has no variance,
  *          which makes the innovation covariance singular (decisions.md [innovation-cholesky]), or the
  *          NumericError of udFactorize() if \f$ S_0 \f$ has no factorization: a noise must be positive
  *          semidefinite, and a singular one must have its zero pivots exact, as a noiseless scalar has
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery>
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery, std::size_t K = 0>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoUd(
     UdGaussianParams<Space, Scalar> & state,
     MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
-    Accept const & accept = {}
+    Accept const & accept = {},
+    ConsideredRows<K> const & considered = {}
 )
 {
     using Form = UdGaussianParams<Space, Scalar>;
@@ -215,6 +229,14 @@ foldIntoUd(
     using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
     using Jacobian = typename Linearization::JacobianMatrix;
     using Difference = typename Form::DifferenceVectorType;
+    constexpr bool Considers = K > 0;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    constexpr int M = Jacobian::RowsAtCompileTime;
+    constexpr int MMax = Jacobian::MaxRowsAtCompileTime;
+    // The gain of the whole measurement in its decorrelated coordinates, which the consider update zeroes rows of;
+    // nothing for the full update.
+    using WholeGain = std::conditional_t<Considers, MatrixOf<Scalar, N, M, NMax, MMax>, std::monostate>;
     auto const & space = state.space();
     Eigen::Index const n = state.differenceDimension();
     Eigen::Index const m = linearization.residual.size();
@@ -257,6 +279,11 @@ foldIntoUd(
     Difference gain(n);
     Difference coefficients(n);
     auto statistics = InnovationStatistics<Scalar>{Scalar(0), Scalar(0)};
+    auto wholeGain = WholeGain{};
+    if constexpr (Considers)
+    {
+        wholeGain = WholeGain::Zero(n, m);
+    }
     for (Eigen::Index i = 0; i < m; ++i)
     {
         coefficients = rows.row(i).transpose();
@@ -273,6 +300,33 @@ foldIntoUd(
         statistics.nis += innovation * innovation / variance;
         statistics.logDeterminant += Eigen::numext::log(variance);
         step += gain * (innovation / variance);
+        if constexpr (Considers)
+        {
+            // The step so far is wholeGain times the decorrelated residual: (I - g h^T) of what it was, plus g times
+            // this scalar's residual.
+            Difference const scalarGain = gain / variance;
+            MatrixOf<Scalar, 1, M, 1, MMax> const projected = coefficients.transpose() * wholeGain;
+            wholeGain.noalias() -= scalarGain * projected;
+            wholeGain.col(i) += scalarGain;
+        }
+    }
+    if constexpr (Considers)
+    {
+        // The consider update [consider-states]: the whole gain's rows at the considered blocks zeroed, and the
+        // Joseph form's factors from the prior's, which replace the full update's.
+        zeroConsideredRows(wholeGain, considered);
+        step.noalias() = wholeGain * residual;
+        using Stacked = MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
+        using StackedWeights = MatrixOf<Scalar, sizeSum<N, M>, 1, sizeSum<NMax, MMax>, 1>;
+        Stacked stacked(n, n + m);
+        stacked.leftCols(n) = state.unitUpper();
+        stacked.leftCols(n).noalias() -=
+            multiply(wholeGain, multiply(rows, asTriangular<Eigen::Upper>(state.unitUpper())));
+        stacked.rightCols(m) = wholeGain;
+        StackedWeights weights(n + m);
+        weights.head(n) = state.diagonal();
+        weights.tail(m) = noiseVariances;
+        factors = modifiedWeightedGramSchmidt(stacked, weights);
     }
 
     // The innovation's covariance from the prior's factors, for the report: S = R + (H U) D (H U)^T, of which only
@@ -321,7 +375,9 @@ foldIntoUd(
  * sigma-point method spreads its points from a lower-triangular root of the blocks read, the triangularized rows of
  * the root \f$ U D^{1/2} \f$ (UdGaussianParams::covarianceRoot()), then foldIntoUd(). Given a linearizedAbout() \a
  * reference, the measurement is linearized about it instead, in the mean's chart (linearizeMeasurementAbout(),
- * [linearization-reference]).
+ * [linearization-reference]). A measurement that considers blocks is folded by the Joseph form with the whole
+ * gain's rows there zeroed, and an Iterated method's iterates keep them at the prior (foldIntoUd(), RootIteration,
+ * decisions.md [consider-states]).
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written (decisions.md
  * [update-outcomes]).
  *
@@ -348,11 +404,6 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(
-        !hasConsider<M>,
-        "a consider() update is the covariance form's: the U-D form keeps no block's covariance as it was "
-        "(decisions.md [consider-states]); filter in a Gaussian"
-    );
-    static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
@@ -360,12 +411,14 @@ updateInPlace(
     using Matrix = typename UdGaussianParams<Space, Scalar>::MatrixType;
     auto const & space = state.space();
     auto const resolved = resolveMeasurement(measurement, space);
+    // The blocks considered, which the fold keeps as the prior has them [consider-states].
+    auto const considered = consideredRows(resolved, space);
     if constexpr (isLinearizedAbout<Reference>)
     {
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoUd(state, linearization, accept);
+                return foldIntoUd(state, linearization, accept, considered);
             }
         );
     }
@@ -375,16 +428,21 @@ updateInPlace(
         Matrix const upper = *state.covarianceRoot();
         auto const spread = std::optional<TriangularRoot<Matrix, Eigen::Upper>>{std::in_place, upper};
         auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
-        using Result = decltype(foldIntoUd(state, iterated->linearization, accept));
+        using Result = decltype(foldIntoUd(state, iterated->linearization, accept, considered));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoUd(state, iterated->linearization, accept), *iterated);
+        return withIterations(foldIntoUd(state, iterated->linearization, accept, considered), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoUd(state, linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved), accept);
+        return foldIntoUd(
+            state,
+            linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
+            accept,
+            considered
+        );
     }
     else
     {
@@ -393,7 +451,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.mean(), upper), resolved),
             [&](auto const & linearization) {
-                return foldIntoUd(state, linearization, accept);
+                return foldIntoUd(state, linearization, accept, considered);
             }
         );
     }
