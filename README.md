@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml/badge.svg?branch=dev)](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17308/badge)](https://www.bestpractices.dev/projects/17308)
 
-**State estimation in C++23 on Eigen 5. One design from the Kalman filter to the Rao-Blackwellized particle filter, on vectors, angles, quaternions, and discrete modes. Header-only, allocation-free on bounded states, parallel by policy, and every algorithm cited to the paper it implements.**
+**Fast, flexible state estimation in C++23 using Eigen.  Composable pieces encompassing nearly every major sequential Bayesian estimator from the Kalman filter to the Rao-Blackwellized particle filter.  Low- and no-cost abstractions for speed, allocation- and exception-free on bounded states for microcontrollers, and parallel execution for multicore machines.  Engineered by humans and agents for humans and agents.**
 
-A Kalman filter that tracks a target in the plane from position fixes:
+A linear Kalman filter that tracks a target in the plane from position fixes:
 
 ```cpp
 #include <EmrysFilter/EmrysFilter.h>
@@ -54,9 +54,7 @@ Gaussian of dimension 2
         0 0.715
 ```
 
-The fixes measure the position alone, and the filter estimates the velocity from them.
-
-A model reads the blocks it names, wherever they sit in the state, so the same filter takes a nonlinear measurement with nothing else changed. A radar at the origin measures a range and a bearing, an angle that wraps at plus and minus pi:
+A measurement model names the state blocks it needs and can be used with any filter whose state includes them, regardless of layout.  The algorithm to use for processing a non-linear update is an argument to the `update()` call, so a single filter can easily mix-and-match with no other code changes.  Using the same Kalman filter from above, add a radar at the origin that measures a range and a bearing, with bearing wrapping at plus and minus pi:
 
 ```cpp
 struct Range : Linear<1> {};
@@ -76,7 +74,7 @@ auto const radar = measurementModel(
 auto const updated = filter.update(observe(methods::linearized(), radar, z));
 ```
 
-`methods::linearized()` is the extended Kalman filter's update, and it differentiates the function automatically. Write `methods::unscented()`, `methods::iterated(methods::linearized())`, or `methods::gaussHermite<3>()` in its place and the update is that of a UKF, an iterated EKF, or a Gauss-Hermite filter. Write `SqrtKalmanFilter` in place of `KalmanFilter` and the filter runs in square-root form. The state, the models, and the measurements don't change. The programs in [examples/](examples/) are complete estimators, from this filter to a Rao-Blackwellized particle filter, and each simulates its problem and checks that its filter is consistent.
+`methods::linearized()` is the extended Kalman filter's update, and it differentiates the function automatically; if your model computes a Jacobian, it will use that instead.  Write `methods::unscented()`, `methods::iterated(methods::linearized())`, or `methods::gaussHermite<3>()` in its place and the update is that of a UKF, an iterated EKF, or a Gauss-Hermite filter. Write `SqrtKalmanFilter` in place of `KalmanFilter` and the filter runs in square-root form. The state, the models, and the measurements don't change. The programs in [examples/](examples/) are complete estimators, from this filter to a Rao-Blackwellized particle filter, and each simulates its problem and checks that its filter is consistent.
 
 ## How it fits together
 
@@ -91,26 +89,24 @@ The layers a user works with, each built on the ones before it:
 
 - **One design, every representation.** A filter's state is any distribution over any space, so the estimators are combinations, not special cases: a mixture of IMM filters, a particle filter whose particles each carry a Gaussian, a grid of Kalman filters. Marginals, conditionals, smoothing, and printing are written once and work on all of them.
 - **States on manifolds.** A space knows how to add a difference to a value and how to subtract two values, so a residual across an angle wraps, and a quaternion's covariance is three by three. Code names a block (`marginal<Position>()`) and never indexes it.
-- **Efficient and embedded-friendly.** Nothing sized by a bounded space allocates, and the tests build with `EIGEN_RUNTIME_NO_MALLOC` to check it for every filter's steps. The library throws nothing, reports failure through `std::expected`, and builds with `-fno-exceptions -fno-rtti` and for Cortex-M. The scalar is a template parameter, so a `float` filter computes in `float` throughout. [The benchmark results](docs/benchmarks.md) compare a `KalmanFilter` step on the ranging problem with a hand-written Eigen EKF, by instructions and by time.
+- **Efficient and embedded-friendly.** Nothing sized by a bounded space allocates, and the tests build with `EIGEN_RUNTIME_NO_MALLOC` to check it for every filter's steps. The library throws nothing, reports failure through `std::expected`, and builds with `-fno-exceptions -fno-rtti` and for Cortex-M. The scalar is a template parameter, so a `float` filter computes in `float` throughout. [The benchmark results](docs/benchmarks.md) time EmrysFilter against other libraries and on Cortex-M boards. On the desktop EmrysFilter's EKF takes less time than each other library's in nearly every case. On the boards the optimization level decides: at `-O3` EmrysFilter's step takes fewer cycles than TinyEKF's, and at `-Os` more. The results also time each filter against the same filter written by hand, as fast as we know how to write it, to measure the library's overhead: the hand-written filter is meant to be the faster of the two.
 - **Parallel by policy.** Every loop over particles, mixture components, or grid cells takes an execution policy: `std::execution::par`, or a type of your own that wraps a thread pool.
 - **Cited, documented, tested.** Every algorithm cites the paper it implements, and the library invents none. The tests run under GCC, Clang, MSVC, and the sanitizers. Every update returns its innovation and its NIS, so `simulate()` and the consistency monitors say whether an estimator works, without a plot.
 - **Ready for a coding agent.** [AGENTS.md](AGENTS.md) routes an agent to the right page, the examples are programs to copy, and a skill in [skills/](skills/) takes an agent in your own project through building an estimator and checking it.
 
-## Which filter?
+## The estimators
 
-| Your problem | Start with |
-|---|---|
-| Linear or mildly nonlinear, one mode | `KalmanFilter`, each model with `methods::linearized()` or `unscented()` |
-| `float`, ill-conditioned covariances, long runs | `SqrtKalmanFilter` |
-| Many sensors, or a prior with no information | `InfoFilter`, `SqrtInfoFilter` |
-| Outliers, clutter, ambiguous measurements | mixture measurement noise, `GaussianMixtureFilter` |
-| Motion that switches between regimes | `ImmFilter`, `AmmFilter` |
-| Multimodal or strongly nonlinear | `ParticleFilter` |
-| Part of the state is conditionally linear | `RbParticleFilter`, `RbPointMassFilter` |
-| A discrete state, counts, or arrivals | `HiddenMarkovFilter` |
-| Estimates of past states from later data | the smoothers in `Smoothers/` |
+Each is the published algorithm, and its header cites the paper ([the bibliography](docs/reference/bibliography.md)). [docs/usage.md](docs/usage.md#which-filter) says which to use for a problem, and [docs/choosing.md](docs/choosing.md) gives the reasoning.
 
-[docs/usage.md](docs/usage.md#which-filter) has the full table, with an example for each row, and [docs/choosing.md](docs/choosing.md) gives the reasoning.
+- **The Kalman family**, in `KalmanFilter`, with a method chosen for each model: the Kalman filter; the extended Kalman filter; the unscented Kalman filter, with the spherical simplex and fourth-moment point sets as well; the cubature Kalman filter; the Gauss-Hermite filter; the iterated extended Kalman filter and the iterated posterior linearization filter; and the Schmidt-Kalman consider update. A state may be on a manifold, such as an attitude, with the multiplicative EKF's reset.
+- **The forms of the Gaussian**, each the same filter: the covariance form, the square-root form (`SqrtKalmanFilter`, which with the unscented method is the square-root UKF), the information filter (`InfoFilter`), and the square-root information filter (`SqrtInfoFilter`).
+- **Mixtures and multiple models:** the Gaussian sum filter (`GaussianMixtureFilter`), mixture measurement noise for outliers and clutter, the interacting multiple model filter (`ImmFilter`), the multiple model adaptive estimator (`AmmFilter`), and a mixture of IMM filters (`MixtureFilter`).
+- **Particle filters**, in `ParticleFilter`: the bootstrap filter; proposals from the measurement, among them the unscented particle filter's; the auxiliary particle filter; resample-move with a Metropolis-Hastings step; the regularized particle filter; KLD-sampling and KLD-resampling; and multinomial, residual, stratified, and systematic resampling.
+- **Grids and Rao-Blackwellization:** the point-mass filter (`PointMassFilter`), the Rao-Blackwellized particle filter (`RbParticleFilter`), and the Rao-Blackwellized point-mass filter (`RbPointMassFilter`), whose particles or cells each carry a Kalman filter or an IMM filter over the rest of the state.
+- **Discrete states:** the hidden Markov model's forward filter (`HiddenMarkovFilter`), in discrete or continuous time, with categorical, Poisson, and Markov-modulated Poisson measurements.
+- **Smoothers**, in `Smoothers/`: Rauch-Tung-Striebel; the two-filter smoother; fixed-point and fixed-lag smoothing; the iterated extended Kalman smoother and the iterated posterior linearization smoother; the IMM smoother, Kim's smoother, and Barber's expectation correction for switching models; forward-backward smoothing of Gaussian mixtures; ancestor tracing and backward simulation for particles; and the forward-backward and Viterbi algorithms for discrete states.
+- **Checks and bounds:** windowed NIS and NEES tests, and the posterior Cramér-Rao bound (`PosteriorCramerRaoBound`).
+- **Planned:** Lie group spaces and the invariant EKF ([#17](https://github.com/emrys-math/emrys-filter/issues/17)), fixed-gain and alpha-beta filters ([#18](https://github.com/emrys-math/emrys-filter/issues/18)), the generalized pseudo-Bayesian filters ([#20](https://github.com/emrys-math/emrys-filter/issues/20)), the U-D form ([#46](https://github.com/emrys-math/emrys-filter/issues/46)), and splitting Gaussian components by nonlinearity ([#47](https://github.com/emrys-math/emrys-filter/issues/47)).
 
 ## Install
 
@@ -130,24 +126,26 @@ One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checko
 ## Documentation
 
 - **Using it:** [docs/usage.md](docs/usage.md), the programs in [examples/](examples/), [docs/choosing.md](docs/choosing.md) for the choice of filter, [docs/patterns.md](docs/patterns.md) for the forms its calls take, and [the reference](https://emrys-math.github.io/emrys-filter/), the public API of every header, whose [file list](https://emrys-math.github.io/emrys-filter/files.html) says what each header holds.
-- **How fast it is:** [docs/benchmarks.md](docs/benchmarks.md), each benchmark against the same filter written by hand in Eigen, and how to run them on your own machine.
+- **How fast it is:** [docs/benchmarks.md](docs/benchmarks.md), EmrysFilter timed against other libraries, against the same filters written by hand in Eigen, and on Cortex-M boards, and how to run the benchmarks on your own machine.
 - **Why it is this way:** [docs/design/decisions.md](docs/design/decisions.md), the decisions and their reasons; [docs/guide/](docs/guide/), the design reviews still open; the [issues](https://github.com/emrys-math/emrys-filter/issues), the planned work; and [docs/design/roadmap.md](docs/design/roadmap.md), the plans larger than one issue.
 - **What it cites:** [docs/reference/bibliography.md](docs/reference/bibliography.md), and [docs/research.md](docs/research.md) for the problems that no published method solves yet.
 
 ## Scope
 
-EmrysFilter does sequential inference on one state over time, continuous, discrete, or hybrid. When the problem is a graph, as in batch optimization and SLAM back ends, GTSAM is the tool today. Data association and track management for many targets are planned as a separate project that builds on this one, as are navigation models and analysis tools. I/O, plotting, and Python and ROS bindings are out of scope here. The [issues](https://github.com/emrys-math/emrys-filter/issues) list what is coming, including SE(3) and the other pose groups as spaces, noise covariances adapted as the filter runs, particle proposals that use the measurement, and the ensemble Kalman filter.
+EmrysFilter does sequential inference on one state over time, continuous, discrete, or hybrid. When the problem is a graph, as in batch optimization and SLAM back ends, GTSAM is the tool today. For a robot in ROS, robot_localization's nodes fuse odometry, IMU, and GPS messages from a configuration file, with no filter to write; EmrysFilter is for a filter you write yourself, and has no node, messages, or transforms. Data association and track management for many targets are planned as a separate project that builds on this one, as are navigation models and analysis tools. I/O, plotting, and Python and ROS bindings are out of scope here. The [issues](https://github.com/emrys-math/emrys-filter/issues) list what is coming, including SE(3) and the other pose groups as spaces, noise covariances adapted as the filter runs, particle proposals that use the measurement, and the ensemble Kalman filter.
 
-| | EmrysFilter | mherb/kalman | GTSAM | manif | FilterPy |
-|---|---|---|---|---|---|
-| Language | C++23, header-only | C++11, header-only | C++, library | C++11, header-only | Python |
-| Problem | sequential estimation, any representation | EKF, UKF, square-root UKF | factor-graph smoothing and mapping | Lie groups and their Jacobians | teaching and prototyping filters |
-| States | vectors, angles, quaternions, discrete modes, composites, growing maps | vectors | Lie groups and vectors in a graph | Lie groups (not a filter) | vectors |
-| Multimodal | mixtures, IMM, particles, grids, hybrids | no | no | no | particles, IMM |
-| Allocation control, no exceptions, `float` | yes, tested | partly | no | yes | no |
-| Every algorithm cited | yes | no | partly | yes | yes, as a book |
+## Other libraries
 
-A manif group can be wrapped as a `Space` and estimated with any filter here.
+Each of these runs a recursive filter over a model that its user writes, so it is a choice in place of EmrysFilter. [docs/benchmarks.md](docs/benchmarks.md) has the measurements, and [#35](https://github.com/emrys-math/emrys-filter/issues/35) lists the comparisons still to be made.
+
+| Library | What it is | Against EmrysFilter |
+|---|---|---|
+| [TinyEKF](https://github.com/simondlevy/TinyEKF) | An EKF in one C header, for microcontrollers. Its caller writes the propagation and the Jacobians. | TinyEKF's code is several times smaller, and built with `-Os` its step takes fewer cycles. Built with `-O3`, EmrysFilter's step takes fewer on the problem measured, whose updates are of four measurements or more. On updates of one or two measurements TinyEKF is faster, and that benchmark is still to be published. |
+| [mherb/kalman](https://github.com/mherb/kalman) | The EKF, the UKF, and their square-root forms over a vector state, header-only in C++11 on Eigen 3. | EmrysFilter has each of those filters, and each takes less time than mherb/kalman's at every size measured but one, where the two EKFs are level. mherb/kalman is the choice where the compiler has no C++23 or the project stays on Eigen 3. |
+| [sfwa/ukf](https://github.com/sfwa/ukf) | A UKF and a square-root UKF over scalars, vectors, and quaternions, header-only in C++17 on Eigen, with no heap allocation and no exception in a step. | Not compared yet. |
+| [kalmanif](https://github.com/artivis/kalmanif) | An EKF, a square-root EKF, an invariant EKF, a UKF on manifolds, and a smoother over each, on the Lie groups of manif, in C++17. Its README calls it a work in progress. | kalmanif has the pose groups and the invariant EKF, which EmrysFilter does not have yet ([#17](https://github.com/emrys-math/emrys-filter/issues/17)). Not compared yet. |
+| [pf](https://github.com/tbrown122387/pf) | Bootstrap, SISR, auxiliary, and Rao-Blackwellized particle filters, header-only in C++17 on Eigen 3 and Boost. | Not compared yet. |
+| A filter written by hand in Eigen | One problem's filter, with nothing in it that the problem does not need. | Written as fast as we know how, it takes less time than EmrysFilter's in every case, and the benchmarks measure by how much. Written with `Eigen::LLT`, as a user of Eigen would write it, it takes more time than EmrysFilter's on the ranging problem and a little less on the attitude problem. |
 
 ## Status, contributing, and citing
 

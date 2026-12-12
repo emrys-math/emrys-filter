@@ -35,12 +35,15 @@ Where the table names an example, read that example in full and use its structur
 | [constant_velocity.cpp](examples/constant_velocity.cpp) | The smallest complete estimator: a linear Kalman filter and the checks |
 | [linear_kalman.cpp](examples/linear_kalman.cpp) | The textbook Kalman filter on a plain vector, its models given by F, H, Q, and R: constant_velocity.cpp's filter written another way |
 | [unicycle.cpp](examples/unicycle.cpp) | An EKF and a UKF side by side, a process model written by the user, range and bearing |
+| [landmarks.cpp](examples/landmarks.cpp) | A vehicle mapping the landmarks it sights: a repeated block, and a measurement model built for each sighting that reads one landmark, `path<Landmarks>[k]` |
 | [attitude.cpp](examples/attitude.cpp) | A unit quaternion state, a gyroscope as a propagation input, vector measurements |
+| [consider_bias.cpp](examples/consider_bias.cpp) | A gyroscope bias known only from calibration, estimated, considered (the Schmidt-Kalman update), and left out |
 | [particle_filter.cpp](examples/particle_filter.cpp) | A particle filter on a posterior split between two places, and its upkeep |
 | [imm.cpp](examples/imm.cpp) | An interacting multiple model filter over a switching model |
 | [gaussian_mixture.cpp](examples/gaussian_mixture.cpp) | A Gaussian mixture filter under outliers, and a merge of its components written by the user |
 | [rao_blackwellized.cpp](examples/rao_blackwellized.cpp) | A Rao-Blackwellized particle filter |
 | [point_mass_filter.cpp](examples/point_mass_filter.cpp) | A grid filter, and a measurement known only by its likelihood |
+| [terrain_lookup.cpp](examples/terrain_lookup.cpp) | A particle filter whose measurement looks up a terrain map, batched so that it takes every particle in one call |
 
 ## 3. Write the space, the models, and the filter
 

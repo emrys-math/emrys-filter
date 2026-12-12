@@ -1,15 +1,94 @@
 # Benchmarks
 
-Each benchmark solves one problem twice: with EmrysFilter, and in plain Eigen as a careful user would write it by hand. A ratio is the library's cost divided by the hand code's: above 1 the library costs more, below 1 it costs less.
+What a filter step costs with EmrysFilter: against other libraries, against the same filter written by hand in Eigen, and on Cortex-M boards. Unless a table says otherwise, a ratio is EmrysFilter's cost divided by the other implementation's: below 1 EmrysFilter costs less, above 1 it costs more.
 
-The EKFs have two hand-written references, which differ only in how they factorize the innovation covariance and solve for the gain:
+Two implementations are timed only after tests show that they compute the same estimate. [design/benchmarks.md](design/benchmarks.md) gives the method, the claim each benchmark backs, and why the reference is hand-written code.
+
+## Summary
+
+| EmrysFilter against | Problem | Time per step |
+|---|---|---|
+| mherb/kalman | Ranging EKF | 0.15–1.02 |
+| mherb/kalman | Ranging square-root EKF | 0.34–0.57 |
+| TinyEKF | Ranging EKF | 0.36–0.85 |
+| TinyEKF, on Cortex-M at `-O3` | Ranging EKF | 0.54–0.86 |
+| TinyEKF, on Cortex-M at `-Os` | Ranging EKF | 1.71–2.16 |
+| OpenCV's `cv::KalmanFilter` | Ranging EKF | 0.03–0.04 |
+| Eigen as its users write it | Ranging EKF | 0.35–0.80 |
+| Eigen as its users write it | Attitude EKF | 1.08–1.15 |
+| The fastest hand code we know how to write | Ranging EKF | 1.07–1.64 |
+| The fastest hand code we know how to write | Attitude EKF | 1.46–1.49 |
+| The fastest hand code we know how to write | Particle filter | 1.02–1.15 (1.28–1.41 on Windows) |
+
+A range covers every case of its row. The rows against a library on the desktop are in `double` with Clang on Linux, over the six sizes of the problem. The Cortex-M rows are cycles per step in `float`, on two boards at two sizes. The rows against Eigen and hand code are with Clang on Linux, over the cases that the table under [Against hand-written Eigen](#against-hand-written-eigen) covers.
+
+- **Other libraries.** EmrysFilter's EKF takes less time than mherb/kalman's, TinyEKF's, and OpenCV's at every size of the ranging problem but one: against mherb/kalman at 2D with 4 anchors the two are level. In `float`, the default of TinyEKF and OpenCV, EmrysFilter's ratios are lower still, and those libraries' estimates stray from the `double` estimate ([The marked pairs](#the-marked-pairs)).
+- **Hand-written Eigen.** The library's EKF takes less time than the EKF a user of Eigen would write with `Eigen::LLT` on the ranging problem, and 1.08 to 1.15 times as much on the attitude problem. The library takes more time than the fastest hand code we know how to write in every case, and that is kept so: when the library measures faster, the hand code is rewritten.
+- **Microcontrollers.** The optimization level decides. At `-O3` EmrysFilter's step takes fewer cycles than TinyEKF's, and at `-Os` about twice as many. EmrysFilter's code is 1.86 to 1.90 times the hand code's and 6.1 to 6.7 times TinyEKF's.
+- **Compile time.** A benchmark's program compiles in 1.5 to 2.3 times the time of the same program written by hand.
+
+## Against other libraries
+
+The ranging problem run by the Kalman filters of other libraries, each written as its users write it, with the analytic Jacobian, the only one they have. A receiver moving at nearly constant velocity measures its range to fixed anchors; a column such as "2D, 4" is a case in the plane with 4 anchors.
+
+Each pair is checked before it is timed, and most agree to 1e-9 in `double` and 1e-4 in `float`. A pair marked \* does not agree, and a test shows the difference to be the other library's: either EmrysFilter's estimate stays with the `double` estimate, on which every implementation agrees, or the other library's filter fails a check that involves no EmrysFilter code. A marked ratio compares steps that do not compute the same estimate; [the marked pairs](#the-marked-pairs) gives how far apart they are and why. TinyEKF and OpenCV run in `float` unless told otherwise, so their marked rows are what their users get by default.
+
+| EKF | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
+|---|---|---|---|---|---|---|
+| mherb/kalman, `double`, instructions | 0.52 | 0.11 | 0.13 | 0.24 | 0.18 | 0.15 |
+| mherb/kalman, `double`, time | 1.02 | 0.18 | 0.15 | 0.35 | 0.21 | 0.18 |
+| mherb/kalman, `float` \*, instructions | 0.62 | 0.09 | 0.12 | 0.20 | 0.13 | 0.11 |
+| mherb/kalman, `float` \*, time | 0.77 | 0.13 | 0.14 | 0.37 | 0.17 | 0.14 |
+| TinyEKF, `double`, instructions | 0.40 | 0.66 | 0.33 | 0.43 | 0.46 | 0.38 |
+| TinyEKF, `double`, time | 0.78 | 0.85 | 0.38 | 0.54 | 0.50 | 0.36 |
+| TinyEKF, `float` \*, instructions | 0.43 | 0.53 | 0.30 | 0.32 | 0.35 | 0.26 |
+| TinyEKF, `float` \*, time | 0.60 | 0.58 | 0.35 | 0.58 | 0.46 | 0.30 |
+| FrancoisCarouge/Kalman, `double`, instructions | 0.11 | 0.11 | 0.15 | 0.19 | 0.16 | 0.19 |
+| FrancoisCarouge/Kalman, `double`, time | 0.27 | 0.17 | 0.15 | 0.27 | 0.17 | 0.19 |
+| FrancoisCarouge/Kalman, `float`, instructions | 0.12 | 0.08 | 0.13 | 0.15 | 0.11 | 0.13 |
+| FrancoisCarouge/Kalman, `float`, time | 0.18 | 0.11 | 0.13 | 0.25 | 0.14 | 0.13 |
+
+| Against mherb/kalman | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
+|---|---|---|---|---|---|---|
+| Square-root EKF, `double`, instructions | 0.11 | 0.14 | 0.27 | 0.18 | 0.26 | 0.53 |
+| Square-root EKF, `double`, time | 0.34 | 0.36 | 0.43 | 0.40 | 0.48 | 0.57 |
+| Square-root EKF, `float`, instructions | 0.07 | 0.08 | 0.15 | 0.12 | 0.17 | 0.31 |
+| Square-root EKF, `float`, time | 0.30 | 0.27 | 0.35 | 0.36 | 0.52 | 0.57 |
+| UKF, `double` \*, instructions | 0.86 | 0.32 | 0.31 | 0.50 | 0.44 | 0.40 |
+| UKF, `double` \*, time | 0.71 | 0.40 | 0.39 | 0.68 | 0.55 | 0.49 |
+| UKF, `float` \*, instructions | 0.91 | 0.26 | 0.27 | 0.41 | 0.37 | 0.30 |
+| UKF, `float` \*, time | 0.88 | 0.34 | 0.35 | 0.75 | 0.42 | 0.37 |
+| Square-root UKF, `double` \*, instructions | 0.48 | 0.45 | 0.54 | 0.61 | 0.59 | 0.94 |
+| Square-root UKF, `double` \*, time | 0.48 | 0.46 | 0.54 | 0.74 | 0.69 | 0.84 |
+| Square-root UKF, `float` \*, instructions | 0.41 | 0.37 | 0.39 | 0.51 | 0.51 | 0.57 |
+| Square-root UKF, `float` \*, time | 0.48 | 0.42 | 0.44 | 0.63 | 0.58 | 0.59 |
+
+| EKF, time per step | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
+|---|---|---|---|---|---|---|
+| EmrysFilter, `double` | 73 ns | 141 ns | 393 ns | 170 ns | 350 ns | 1,082 ns |
+| mherb/kalman, `double` | 72 ns | 788 ns | 2,598 ns | 494 ns | 1,685 ns | 5,938 ns |
+| TinyEKF, `double` | 94 ns | 163 ns | 971 ns | 312 ns | 684 ns | 2,937 ns |
+| FrancoisCarouge/Kalman, `double` | 279 ns | 841 ns | 2,517 ns | 623 ns | 2,002 ns | 5,730 ns |
+| EmrysFilter, `float` | 51 ns | 98 ns | 332 ns | 188 ns | 287 ns | 770 ns |
+| mherb/kalman, `float` \* | 67 ns | 768 ns | 2,345 ns | 506 ns | 1,699 ns | 5,483 ns |
+| TinyEKF, `float` \* | 86 ns | 160 ns | 908 ns | 308 ns | 600 ns | 2,480 ns |
+| FrancoisCarouge/Kalman, `float` | 282 ns | 855 ns | 2,402 ns | 711 ns | 2,063 ns | 5,566 ns |
+
+EmrysFilter's times are those of its runs against mherb/kalman; they differ by up to 8% between runners, so times from different runners compare only to about that.
+
+- **Against TinyEKF** EmrysFilter's EKF is faster at every size: 0.36 to 0.85 of TinyEKF's time in `double`, 0.30 to 0.60 in `float`.
+- **Against mherb/kalman** EmrysFilter's EKF is level at 2D with 4 anchors in `double` (73 ns against 72 ns) and faster everywhere else, at 0.13 to 0.77. EmrysFilter's square-root EKF, square-root UKF, and UKF are faster at every size.
+- **Against FrancoisCarouge/Kalman** EmrysFilter's EKF takes 0.11 to 0.27 of FrancoisCarouge/Kalman's time at every size.
+- **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 4% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables.
+
+## Against hand-written Eigen
+
+Each problem is also solved in plain Eigen, by the same algorithm as the library's. The EKFs have two hand-written references, which differ only in how they factorize the innovation covariance and solve for the gain:
 
 - *Hand code* does both as the library does, with a Cholesky factorization without square roots written out a column at a time. Its ratio is the library's overhead.
 - *Hand code with Eigen's LLT* writes `Eigen::LLT<Matrix>{S}.solve(Pxy.transpose()).transpose()`, as a user of Eigen would. Its ratio is what the library gives that user.
 
-[design/benchmarks.md](design/benchmarks.md) says which claim each benchmark backs and why the reference is hand-written code.
-
-## Summary
+The hand code is the fastest implementation of the algorithm that we know how to write, and it is kept so. When the library measures faster than the hand code, the hand code is at fault, and it is rewritten before the numbers are published. So with Clang the library costs more than the hand code in every case, and the ratio is the price of using the library in place of a filter written by hand as well as it can be. The fastest hand code may differ from one compiler to another, and it is not tuned for each: with MSVC in `float` the library is the faster of the two in some cases, and [With MSVC](#with-msvc) gives the cause.
 
 | Problem | Instructions per step | Time per step, Windows | Time per step, Linux | Time per step, Linux, against hand code with Eigen's LLT |
 |---|---|---|---|---|
@@ -22,35 +101,11 @@ The EKFs have two hand-written references, which differ only in how they factori
 | Particle filter, 2D | 1.06–1.10 | 1.30–1.41 | 1.02–1.08 | |
 | Particle filter, 3D | 1.04–1.10 | 1.28–1.41 | 1.07–1.15 | |
 
-The library costs more than the hand code in every case. Against hand code with Eigen's LLT, the ranging EKF takes 0.35 to 0.80 of the time. The attitude EKF takes more time than that hand code, 1.08 and 1.15 times, because its two 3×3 factorizations per step are a small part of the step.
+Against hand code with Eigen's LLT, the library's ranging EKF takes 0.35 to 0.80 of the time. The library's attitude EKF takes more time than that hand code, 1.08 and 1.15 times, because its two 3×3 factorizations per step are a small part of the step.
 
 A range covers every case of its row: `double` and `float`, analytic and automatic Jacobians, and for the particle filter its likelihoods and every particle count. Neither side allocates on the heap during a step. The Windows column is Clang's; MSVC's is under [With MSVC](#with-msvc).
 
-## Method
-
-- **The same algorithm on both sides.** The hand code uses fixed-size matrices, Eigen's lazy products, the library's update form $P - K P_{xy}^T$, the library's factorization and substitution, written out, and the library's order of operations, so what is measured is the library's overhead. The hand code with Eigen's LLT differs from it in the factorization, the solve, and its products, which are `noalias()` ones.
-- **Agreement before timing.** The two sides must agree in state and covariance to 1e-9 in `double` (1e-4 relative in `float`) over hundreds of steps, both must pass a NEES consistency test over 50 runs, and neither may allocate during a step. These are tests in every CI build: `agreement.cpp` and `allocation.cpp` under each problem in [benchmarks/](../benchmarks/).
-- **A fixed step.** Both sides compute what depends only on the step, such as the process noise, once at construction.
-- **Instructions.** Callgrind counts the instructions of the filter steps alone (`--toggle-collect='*runSteps*'`), in a Release build with Clang 21 and `-march=x86-64-v3` on Linux. The counts are deterministic.
-- **Time.** The median time per step over 2000 batches, the two sides' batches interleaved, the process pinned to one performance core. A ratio is of the medians, and the median of three runs of the runner (one for the particle filter).
-
-## Running them yourself
-
-```sh
-cmake --workflow --preset clang-bench   # or gcc-bench, msvc-bench
-```
-
-This builds the runners in Release and runs them; each prints its table. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. To count instructions, on Linux:
-
-```sh
-valgrind --tool=callgrind --toggle-collect='*runSteps*' \
-    build/clang-bench/benchmarks/emrys_filter_ranging_benchmark --count
-callgrind_annotate --inclusive=yes callgrind.out.<pid>
-```
-
-The Cortex-M programs are a project of their own, [benchmarks/cortex_m/](../benchmarks/cortex_m/), built with the Arm GNU toolchain; the comment at the top of its `CMakeLists.txt` gives the commands, under QEMU and on the boards.
-
-## Ranging EKF
+### Ranging EKF
 
 A receiver moving at nearly constant velocity measures its range to fixed anchors. The state is position and velocity, 4 numbers in 2D and 6 in 3D, and each step is one propagation and one update by every range.
 
@@ -96,7 +151,7 @@ At 2D with 4 anchors in `double` with analytic Jacobians, the hand code takes 39
 
 At 3D with 6 anchors a step on Linux takes about as long in `float` as in `double` (the library 178 against 168 ns, the hand code 124 against 121 ns), though it takes fewer instructions.
 
-## Attitude EKF
+### Attitude EKF
 
 A unit quaternion attitude and a gyroscope bias, propagated by a 100 Hz gyroscope and updated by gravity and a magnetic field. The hand code is the multiplicative EKF of Markley (2003) with a 6×6 error covariance and a covariance reset.
 
@@ -112,7 +167,7 @@ A unit quaternion attitude and a gyroscope bias, propagated by a 100 Hz gyroscop
 
 EmrysFilter's time is that of its run against each reference. On Windows the hand code takes 227 and 284 ns and the library 355 and 491 ns.
 
-## Particle filter
+### Particle filter
 
 The bootstrap particle filter on the ranging problem, with systematic resampling when the effective sample size falls below half. The two sides, seeded alike, hold the same particles with the same weights to 1e-9 over 200 steps at every particle count up to a million; with the measurement's own likelihood they are bitwise equal. It factorizes no innovation covariance, so it has one reference. Instructions are counted at 1000 particles.
 
@@ -132,37 +187,9 @@ On Linux most of each side's step is libstdc++'s `std::normal_distribution`, who
 
 The batched likelihood takes a batch of particles in one call, at most 65536 unless its model says otherwise with `batched(n)`. On Windows with Clang it takes 1.40 to 1.41 times the hand code's time at every count from a thousand particles to a million, in 2D and in 3D, against 1.34 to 1.37 for the noise's likelihood at each particle; with MSVC 1.42 to 1.46, against 1.38 to 1.54. Before `82425bd` the batch was one call over every particle, whose input and output outgrew the cache: at a million particles it took 1.47 and 1.55 times with Clang.
 
-## With MSVC
+## On Cortex-M
 
-Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agrees as it does with Clang, but for `float` at 2D with 8 anchors. There MSVC 19.50 at `/O2` miscompiles the benchmark's own measurement function, on both sides: it computes one of each four of the eight ranges and copies it over the other three ([#27](https://github.com/emrys-math/emrys-filter/issues/27)), and the estimate is lost from the first step; the same code at `/Od`, and MSVC 19.52 at `/O2`, compute them correctly. So the pairs against mherb/kalman and FrancoisCarouge/Kalman are not timed there. Times on Windows, at high priority on one core:
-
-| Time per step, MSVC | Against hand code | Against hand code with Eigen's LLT |
-|---|---|---|
-| Ranging EKF, 2D, 4 anchors | 1.34–1.90 | 0.94–1.04 |
-| Ranging EKF, 2D, 8 anchors | 1.26–1.62 | 0.54–0.67 |
-| Ranging EKF, 3D, 6 anchors, `double` | 1.43–1.56 | 0.79–0.85 |
-| Ranging EKF, 12 or more anchors, `double`, and 2D with 16 in `float` | 1.15–1.25 | 0.45–0.81 |
-| Ranging EKF, 3D, 6, 12, and 24 anchors, `float` | 0.21–0.66 | 0.48–0.88 |
-| Attitude EKF, analytic and autodiff | 1.61, 1.25 | 1.20, 1.15 |
-| Particle filter, 2D and 3D | 1.35–1.54 | |
-
-The ratios below 1, in `float` at 3D, are MSVC's code for the hand code, not the library's. With 6, 12, and 24 anchors the hand code's step takes 443, 1,461, and 5,534 ns, against 173, 448, and 1,631 ns in `double`, while the library's takes 259, 419, and 1,178 ns. At 12 and 24 anchors MSVC compiles the hand code's lazy products in `float`, and at 24 its written-out factorization and substitution, to code several times slower than the library's for the same operations.
-
-MSVC's steps are longer than Clang's on the same machine: the library's at 2D with 4 anchors takes 132 ns against 83, in `double` with analytic Jacobians. Built by MSVC at `68d4cfd`, before `19019da`, `c679b0a`, and `ab1b0b9`, which the Clang numbers above include, the EKF took 1.24 times mherb/kalman's time at 2D with 4 anchors in `double` and 1.60 in `float`, and the UKF 1.38 and 1.27 times; at every other size, and against TinyEKF (0.26 to 0.90) and FrancoisCarouge/Kalman (0.14 to 0.39), it took less.
-
-## Footprint on Cortex-M
-
-The ranging EKF at 3D with 6 anchors in `float` with the analytic Jacobian, built for the Cortex-M4F and the Cortex-M7 in MinSizeRel with no heap, exceptions, or RTTI. A filter's footprint is its program's code less that of the simulator that drives it, which every program shares. Each program runs under QEMU and ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `footprint` target).
-
-| `.text` less the simulator's | Cortex-M4F | Cortex-M7 |
-|---|---:|---:|
-| EmrysFilter | 13,784 B | 13,696 B |
-| Hand code | 7,400 B | 7,200 B |
-| TinyEKF | 2,256 B | 2,040 B |
-
-The library's EKF takes 1.86 to 1.90 times the hand-written Eigen EKF's code and 6.1 to 6.7 times TinyEKF's, whose every product is a loop over arrays. None adds `.data`; the library adds 4 bytes of `.bss`. The largest stack frame is the one that holds the filter: 7,424 bytes for the library on the M4F, 5,152 for the hand code, and 6,712 for TinyEKF, against the simulator's 4,376. Their cycles per step are in the next section.
-
-## Cycles per step on Cortex-M
+### Cycles per step
 
 The ranging EKF at 2D with 4 anchors and at 3D with 6, in `float` with the analytic Jacobian, each implementation stepped over the same 200 simulated steps on a NUCLEO-F446RE (Cortex-M4F at 180 MHz, 5 flash wait states, the flash's ART cache and prefetch on) and a NUCLEO-F767ZI (Cortex-M7 at 216 MHz, 7 flash wait states, the core's L1 caches on, data and stack in DTCM). A step is a propagation and an update, timed by the core's cycle counter. Each implementation is a program of its own, so that the code GCC makes of one, and where it puts it, does not depend on the others. Each cell is the median cycles of a step, and in parentheses its ratio to the hand code's median. The least step of a run is within 1% of its median, and the most within 4% on the M4F and up to 1.6 times the median on the M7, in Release. Every estimate ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `cycles` target).
 
@@ -188,11 +215,23 @@ In Release (`-O3`):
 | 3D, 6 anchors | EmrysFilter | 14,110 (1.44) | 7,934 (1.35) |
 | 3D, 6 anchors | TinyEKF | 25,132 (2.56) | 14,610 (2.48) |
 
-The optimization level decides the ranking. At `-Os` GCC inlines little of Eigen, and the hand code's step takes 4.6 to 9.9 times its cycles at `-O3`, the library's 4.9 to 9.1 times, and TinyEKF's, whose every product is a loop over arrays, 1.4 to 3.9 times; so at `-Os` TinyEKF is the fastest of the three, and at `-O3` the slowest. In Release the library's step takes 1.35 to 1.91 times the hand code's, within the range of its ratios on x86-64 in the summary but for the M4F at 2D with 4 anchors, 1.91 against at most 1.86. At 3D with 6 anchors in Release, a step takes 78 µs on the M4F and 37 µs on the M7; in MinSizeRel, 387 µs and 211 µs.
+The optimization level decides the ranking. At `-Os` GCC inlines little of Eigen, and the hand code's step takes 4.6 to 9.9 times its cycles at `-O3`, EmrysFilter's 4.9 to 9.1 times, and TinyEKF's, whose every product is a loop over arrays, 1.4 to 3.9 times; so at `-Os` TinyEKF is the fastest of the three, and at `-O3` the slowest. In Release EmrysFilter's step takes 1.35 to 1.91 times the hand code's, within the range of its ratios on x86-64 under [Against hand-written Eigen](#against-hand-written-eigen) but for the M4F at 2D with 4 anchors, 1.91 against at most 1.86. At 3D with 6 anchors in Release, EmrysFilter's step takes 78 µs on the M4F and 37 µs on the M7; in MinSizeRel, 387 µs and 211 µs.
+
+### Footprint
+
+The ranging EKF at 3D with 6 anchors in `float` with the analytic Jacobian, built for the Cortex-M4F and the Cortex-M7 in MinSizeRel with no heap, exceptions, or RTTI. A filter's footprint is its program's code less that of the simulator that drives it, which every program shares. Each program runs under QEMU and ends within 2 m of the true position ([benchmarks/cortex_m/](../benchmarks/cortex_m/), the `footprint` target).
+
+| `.text` less the simulator's | Cortex-M4F | Cortex-M7 |
+|---|---:|---:|
+| EmrysFilter | 13,784 B | 13,696 B |
+| Hand code | 7,400 B | 7,200 B |
+| TinyEKF | 2,256 B | 2,040 B |
+
+EmrysFilter's EKF takes 1.86 to 1.90 times the hand-written Eigen EKF's code and 6.1 to 6.7 times TinyEKF's, whose every product is a loop over arrays. None adds `.data`; EmrysFilter adds 4 bytes of `.bss`. The largest stack frame is the one that holds the filter: 7,424 bytes for EmrysFilter on the M4F, 5,152 for the hand code, and 6,712 for TinyEKF, against the simulator's 4,376. Their cycles per step are in the section above.
 
 ## Compile time
 
-The wall seconds to compile each benchmark as a program uses it, and in parentheses the ratio to the hand-written program, each translation unit compiled alone on an idle machine.
+The wall seconds to compile each benchmark as a program uses it, and in parentheses the ratio to the hand-written program, each translation unit compiled alone on an idle machine. They were measured on 2026-11-01, before most of 0.2.0's changes, and have not been measured again.
 
 | Unit | Clang Release | Clang Debug | GCC Release | MSVC Release |
 |---|---:|---:|---:|---:|
@@ -207,69 +246,27 @@ The wall seconds to compile each benchmark as a program uses it, and in parenthe
 
 Peak memory is 1.5 to 2 times the hand-written program's, at most 2 GB (the attitude EKF, Clang Debug).
 
-## Against other libraries
+## With MSVC
 
-The same ranging problem run by the Kalman filters of four other libraries, each written as its users write it, with the analytic Jacobian, the only one they have. Here a ratio is EmrysFilter's cost divided by the other library's: below 1, EmrysFilter costs less.
+Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agrees as it does with Clang, but for `float` at 2D with 8 anchors. There MSVC 19.50 at `/O2` miscompiles the benchmark's own measurement function, on both sides: it computes one of each four of the eight ranges and copies it over the other three ([#27](https://github.com/emrys-math/emrys-filter/issues/27)), and the estimate is lost from the first step; the same code at `/Od`, and MSVC 19.52 at `/O2`, compute them correctly. So the pairs against mherb/kalman and FrancoisCarouge/Kalman are not timed there. Times on Windows, at high priority on one core:
 
-Each pair is checked before it is timed, and most agree to 1e-9 in `double` and 1e-4 in `float`. A pair marked \* does not agree, and a test shows the difference to be the other library's: either EmrysFilter's estimate stays with the `double` estimate, on which every implementation agrees, or the other library's filter fails a check that involves no EmrysFilter code. A marked ratio compares steps that do not compute the same estimate; [the marked pairs](#the-marked-pairs) gives how far apart they are and why. TinyEKF and OpenCV run in `float` unless told otherwise, so their marked rows are what their users get by default.
+| Time per step, MSVC | Against hand code | Against hand code with Eigen's LLT |
+|---|---|---|
+| Ranging EKF, 2D, 4 anchors | 1.34–1.90 | 0.94–1.04 |
+| Ranging EKF, 2D, 8 anchors | 1.26–1.62 | 0.54–0.67 |
+| Ranging EKF, 3D, 6 anchors, `double` | 1.43–1.56 | 0.79–0.85 |
+| Ranging EKF, 12 or more anchors, `double`, and 2D with 16 in `float` | 1.15–1.25 | 0.45–0.81 |
+| Ranging EKF, 3D, 6, 12, and 24 anchors, `float` | 0.21–0.66 | 0.48–0.88 |
+| Attitude EKF, analytic and autodiff | 1.61, 1.25 | 1.20, 1.15 |
+| Particle filter, 2D and 3D | 1.35–1.54 | |
 
-| EKF | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
-|---|---|---|---|---|---|---|
-| mherb/kalman, `double`, instructions | 0.52 | 0.11 | 0.13 | 0.24 | 0.18 | 0.15 |
-| mherb/kalman, `double`, time | 1.02 | 0.18 | 0.15 | 0.35 | 0.21 | 0.18 |
-| mherb/kalman, `float` \*, instructions | 0.62 | 0.09 | 0.12 | 0.20 | 0.13 | 0.11 |
-| mherb/kalman, `float` \*, time | 0.77 | 0.13 | 0.14 | 0.37 | 0.17 | 0.14 |
-| TinyEKF, `double`, instructions | 0.40 | 0.66 | 0.33 | 0.43 | 0.46 | 0.38 |
-| TinyEKF, `double`, time | 0.78 | 0.85 | 0.38 | 0.54 | 0.50 | 0.36 |
-| TinyEKF, `float` \*, instructions | 0.43 | 0.53 | 0.30 | 0.32 | 0.35 | 0.26 |
-| TinyEKF, `float` \*, time | 0.60 | 0.58 | 0.35 | 0.58 | 0.46 | 0.30 |
-| FrancoisCarouge/Kalman, `double`, instructions | 0.11 | 0.11 | 0.15 | 0.19 | 0.16 | 0.19 |
-| FrancoisCarouge/Kalman, `double`, time | 0.27 | 0.17 | 0.15 | 0.27 | 0.17 | 0.19 |
-| FrancoisCarouge/Kalman, `float`, instructions | 0.12 | 0.08 | 0.13 | 0.15 | 0.11 | 0.13 |
-| FrancoisCarouge/Kalman, `float`, time | 0.18 | 0.11 | 0.13 | 0.25 | 0.14 | 0.13 |
-| OpenCV, `double`, instructions | 0.02 | 0.03 | 0.04 | 0.04 | 0.05 | 0.04 |
-| OpenCV, `double`, time | 0.03 | 0.04 | 0.04 | 0.04 | 0.04 | 0.04 |
-| OpenCV, `float` \*, instructions | 0.02 | 0.02 | 0.03 | 0.03 | 0.03 | 0.02 |
-| OpenCV, `float` \*, time | 0.02 | 0.02 | 0.03 | 0.04 | 0.03 | 0.02 |
+The ratios below 1, in `float` at 3D, are MSVC's code for the hand code, not the library's. With 6, 12, and 24 anchors the hand code's step takes 443, 1,461, and 5,534 ns, against 173, 448, and 1,631 ns in `double`, while the library's takes 259, 419, and 1,178 ns. At 12 and 24 anchors MSVC compiles the hand code's lazy products in `float`, and at 24 its written-out factorization and substitution, to code several times slower than the library's for the same operations.
 
-| Against mherb/kalman | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
-|---|---|---|---|---|---|---|
-| Square-root EKF, `double`, instructions | 0.11 | 0.14 | 0.27 | 0.18 | 0.26 | 0.53 |
-| Square-root EKF, `double`, time | 0.34 | 0.36 | 0.43 | 0.40 | 0.48 | 0.57 |
-| Square-root EKF, `float`, instructions | 0.07 | 0.08 | 0.15 | 0.12 | 0.17 | 0.31 |
-| Square-root EKF, `float`, time | 0.30 | 0.27 | 0.35 | 0.36 | 0.52 | 0.57 |
-| UKF, `double` \*, instructions | 0.86 | 0.32 | 0.31 | 0.50 | 0.44 | 0.40 |
-| UKF, `double` \*, time | 0.71 | 0.40 | 0.39 | 0.68 | 0.55 | 0.49 |
-| UKF, `float` \*, instructions | 0.91 | 0.26 | 0.27 | 0.41 | 0.37 | 0.30 |
-| UKF, `float` \*, time | 0.88 | 0.34 | 0.35 | 0.75 | 0.42 | 0.37 |
-| Square-root UKF, `double` \*, instructions | 0.48 | 0.45 | 0.54 | 0.61 | 0.59 | 0.94 |
-| Square-root UKF, `double` \*, time | 0.48 | 0.46 | 0.54 | 0.74 | 0.69 | 0.84 |
-| Square-root UKF, `float` \*, instructions | 0.41 | 0.37 | 0.39 | 0.51 | 0.51 | 0.57 |
-| Square-root UKF, `float` \*, time | 0.48 | 0.42 | 0.44 | 0.63 | 0.58 | 0.59 |
+MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 4 anchors takes 132 ns against 83, in `double` with analytic Jacobians. Built by MSVC at `68d4cfd`, before `19019da`, `c679b0a`, and `ab1b0b9`, which the Clang numbers above include, EmrysFilter's EKF took 1.24 times mherb/kalman's time at 2D with 4 anchors in `double` and 1.60 in `float`, and EmrysFilter's UKF 1.38 and 1.27 times; at every other size, and against TinyEKF (0.26 to 0.90) and FrancoisCarouge/Kalman (0.14 to 0.39), EmrysFilter took less.
 
-| EKF, time per step | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
-|---|---|---|---|---|---|---|
-| EmrysFilter, `double` | 73 ns | 141 ns | 393 ns | 170 ns | 350 ns | 1,082 ns |
-| mherb/kalman, `double` | 72 ns | 788 ns | 2,598 ns | 494 ns | 1,685 ns | 5,938 ns |
-| TinyEKF, `double` | 94 ns | 163 ns | 971 ns | 312 ns | 684 ns | 2,937 ns |
-| FrancoisCarouge/Kalman, `double` | 279 ns | 841 ns | 2,517 ns | 623 ns | 2,002 ns | 5,730 ns |
-| OpenCV, `double` | 2,397 ns | 3,789 ns | 9,117 ns | 3,748 ns | 8,900 ns | 30,428 ns |
-| EmrysFilter, `float` | 51 ns | 98 ns | 332 ns | 188 ns | 287 ns | 770 ns |
-| mherb/kalman, `float` \* | 67 ns | 768 ns | 2,345 ns | 506 ns | 1,699 ns | 5,483 ns |
-| TinyEKF, `float` \* | 86 ns | 160 ns | 908 ns | 308 ns | 600 ns | 2,480 ns |
-| FrancoisCarouge/Kalman, `float` | 282 ns | 855 ns | 2,402 ns | 711 ns | 2,063 ns | 5,566 ns |
-| OpenCV, `float` \* | 2,459 ns | 3,887 ns | 10,730 ns | 3,994 ns | 9,252 ns | 34,580 ns |
+## The marked pairs
 
-EmrysFilter's times are those of its runs against mherb/kalman; they differ by up to 8% between runners, so times from different runners compare only to about that.
-
-- **Against TinyEKF** the EKF is faster at every size: 0.36 to 0.85 of TinyEKF's time in `double`, 0.30 to 0.60 in `float`.
-- **Against mherb/kalman** the EKF is level at 2D with 4 anchors in `double` (73 ns against 72 ns) and faster everywhere else, at 0.13 to 0.77. The square-root EKF and the square-root UKF are faster at every size, and so is the UKF.
-- **Against FrancoisCarouge/Kalman** the EKF takes 0.11 to 0.27 of the time at every size.
-- **Against OpenCV** the EKF takes 2 to 4% of the time at every size.
-
-### The marked pairs
-
-The largest distance over the timed run, relative to the size of the mean and of the covariance of the estimate it is measured from, as mean / covariance, over the six sizes.
+A pair of [Against other libraries](#against-other-libraries) marked \* does not agree in its estimate. The largest distance over the timed run, relative to the size of the mean and of the covariance of the estimate it is measured from, as mean / covariance, over the six sizes.
 
 | Marked pair | Measured from | EmrysFilter | The other library |
 |---|---|---|---|
@@ -298,6 +295,22 @@ The largest distance over the timed run, relative to the size of the mean and of
 - The price of each option (update form, Gaussian form, sigma points) relative to the plain EKF.
 - The U-D EKF against KFCore's, on x86-64 and on the boards, and the accuracy of each form in `float` as the measurement grows more precise than the prior (`emrys_filter_kfcore_benchmark`, and the `emrysfilter_ud` and `kfcore` programs of `benchmarks/cortex_m`).
 
+## Running them yourself
+
+```sh
+cmake --workflow --preset clang-bench   # or gcc-bench, msvc-bench
+```
+
+This builds the runners in Release and runs them; each prints its table. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. To count instructions, on Linux:
+
+```sh
+valgrind --tool=callgrind --toggle-collect='*runSteps*' \
+    build/clang-bench/benchmarks/emrys_filter_ranging_benchmark --count
+callgrind_annotate --inclusive=yes callgrind.out.<pid>
+```
+
+The Cortex-M programs are a project of their own, [benchmarks/cortex_m/](../benchmarks/cortex_m/), built with the Arm GNU toolchain; the comment at the top of its `CMakeLists.txt` gives the commands, under QEMU and on the boards.
+
 ## Machines
 
 - **Instructions:** Clang 21.1.8 with `-march=x86-64-v3`, Callgrind under Ubuntu 26.04 in WSL2.
@@ -307,4 +320,4 @@ The largest distance over the timed run, relative to the size of the mean and of
 - **Cycles on Cortex-M:** a NUCLEO-F446RE and a NUCLEO-F767ZI with ST-LINK firmware V2J49M36, the Arm GNU toolchain 15.3.Rel2 (GCC 15.3.1) under Windows 11, and OpenOCD 0.12.0.
 - **Compile time:** an Intel Raptor Lake processor under Windows 11, with Clang 21.1.0, GCC 14.2.0 (w64devkit), and MSVC 19.50.
 
-Every number but the compile times was measured at `ab1b0b9` on 2026-11-27, but those not measured again. The particle filter's instructions and the MSVC comparisons with the other libraries are of `68d4cfd` (2026-11-26), before `19019da`, `c679b0a`, and `ab1b0b9`. The particle filter's times on Linux are of `2829773`, whose particle steps are the same on both sides, but for the 3D rows at a million particles, which `9fa89d5` made comparable. Its times and ratios on Windows, with Clang and with MSVC, are of `82425bd` (2026-11-28), one run each. The compile times are of 2026-11-01. The footprint and the cycles on Cortex-M are of `821797ca` (2026-12-04).
+Every number was measured at `ab1b0b9` on 2026-11-27, except those that the rest of this paragraph dates. The particle filter's instructions and the MSVC comparisons with the other libraries are of `68d4cfd` (2026-11-26), before `19019da`, `c679b0a`, and `ab1b0b9`. The particle filter's times on Linux are of `2829773`, whose particle steps are the same on both sides, but for the 3D rows at a million particles, which `9fa89d5` made comparable. Its times and ratios on Windows, with Clang and with MSVC, are of `82425bd` (2026-11-28), one run each. The compile times are of 2026-11-01. The footprint and the cycles on Cortex-M are of `821797ca` (2026-12-04).
