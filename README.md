@@ -116,10 +116,12 @@ A C++23 compiler and Eigen 5.0. Eigen 5 is required, not the 3.4 that Linux dist
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG        v0.2.0)
+  GIT_TAG        dev)
 FetchContent_MakeAvailable(EmrysFilter)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
+
+Until 1.0, this README, the examples, and [the reference](https://emrys-math.github.io/emrys-filter/) describe the branch `dev`, which the code above fetches. A build that must not change fetches a commit of `dev` by its hash in place of `dev`. A release is fetched by its tag, such as `v0.2.0`, and the README at that tag describes it.
 
 One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. [docs/benchmarks.md](docs/benchmarks.md) gives the compile time of a program the size of the examples. To start a project, copy [examples/consumer/](examples/consumer/). [docs/install.md](docs/install.md) covers an installed copy, `find_package`, older compilers, and microcontrollers.
 
@@ -149,7 +151,7 @@ Each of these runs a recursive filter over a model that its user writes, so it i
 
 ## Status, contributing, and citing
 
-The library is at 0.2.0. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
+The releases are on the [releases page](https://github.com/emrys-math/emrys-filter/releases), and `dev` is ahead of the latest. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
 
 To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 

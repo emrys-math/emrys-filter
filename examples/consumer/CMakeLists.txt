@@ -13,10 +13,12 @@ endif()
 # An EmrysFilter 0.2 installed where find_package looks, or under CMAKE_PREFIX_PATH, comes first;
 # without one, the library is fetched. To build against a local checkout instead, configure with
 # -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER -DFETCHCONTENT_SOURCE_DIR_EMRYSFILTER=<checkout>.
+# Until 1.0, main.cpp is written for the branch dev, which is fetched; for a build that must not
+# change, put a commit of dev in place of dev, or a release's tag with that release's main.cpp.
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG v0.2.0
+  GIT_TAG dev
   GIT_SHALLOW TRUE
   FIND_PACKAGE_ARGS 0.2 CONFIG
 )

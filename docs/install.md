@@ -24,10 +24,12 @@ configuring with `-DCMAKE_PREFIX_PATH=<prefix>` unless the prefix is one CMake s
 include(FetchContent)
 FetchContent_Declare(EmrysFilter
   GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
-  GIT_TAG v0.2.0
+  GIT_TAG dev
   FIND_PACKAGE_ARGS 0.2 CONFIG)
 FetchContent_MakeAvailable(EmrysFilter)
 ```
+
+Until 1.0, these pages and the examples describe the branch `dev`, which the code above fetches. A build that must not change fetches a commit of `dev` by its hash in place of `dev`. A release is fetched by its tag, such as `v0.2.0`, and its own pages, at that tag, describe it. An installed copy is found first, so install from a checkout of the same commit the pages describe.
 
 Include `<EmrysFilter/EmrysFilter.h>` for everything, or one layer's header, such as `<EmrysFilter/Filters.h>`. The layers, in the order they build on each other, are `Core` (what the rest builds on), `Spaces` (where values live), `Distributions` (probability over a space), `Models` (how states move and are observed), `Filters` (the recursions), and `Smoothers` (estimates of past states from later data). Each is a directory of `include/EmrysFilter/`, and [the reference's file list](https://emrys-math.github.io/emrys-filter/files.html) gives each header with what it holds. Everything is in the namespace `Emrys`. Without a CMake project, one file compiles against the headers alone, as the examples do:
 
