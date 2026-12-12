@@ -23,30 +23,8 @@ namespace Emrys
  * What a step of time may be (decisions.md [time-steps]). A filter's propagate(dt), the free propagate(), a
  * FixedStepModel, and a ContinuousTimeMarkovChain take their step as any TimeStep and convert it
  * once, at that boundary, to their own \c Scalar; everything below, a process model's blocks
- * included, takes a \c Scalar, so a \c float filter does its time arithmetic in \c float:
- *
- * \code
- * using namespace std::chrono_literals;
- * filter.propagate(0.01);    // in the unit of the model's parameters
- * filter.propagate(10ms);    // 0.01 seconds, bitwise: 10 / 1000 in the filter's scalar
- * \endcode
- *
- *  - A floating-point number is taken as it is, converted to the scalar with \c Scalar(dt). The
- *    scalar itself, such as an autodiff or multiprecision type, passes through unchanged.
- *  - A \c std::chrono::duration converts to seconds as its count times its period, computed in the
- *    scalar: \c Scalar(count) divided by the period's denominator, or times its numerator. An
- *    integer clock is a duration with its own period, such as
- *    <tt>std::chrono::duration<std::int64_t, std::ratio<1, 90000>></tt>, and converts the same way.
- *  - An integer is not a time step: it would read as a time where a count of steps was meant.
- *    A fixed-step model advances by a count as <tt>propagate(Steps{n})</tt>.
- *  - Another type becomes one by specializing TimeTraits, in a unit it chooses.
- *
- * The library does no arithmetic that needs a unit of time: a block combines the step with its own
- * continuous-time parameters, such as a spectral density, a time constant, or a chain's rates, so
- * the step must be in the unit those are in, whatever it is. A duration is the one case where the
- * library converts, and it converts to seconds, the unit \c std::chrono states every period in: a
- * model stepped by durations has its parameters per second. Passing a duration to a model whose
- * parameters are per hour gives wrong results the library cannot see.
+ * included, takes a \c Scalar, so a \c float filter does its time arithmetic in \c float. "Time" in
+ * docs/process-models.md says what each kind of step converts to and which unit it must be in.
  */
 
 /** \ingroup Time

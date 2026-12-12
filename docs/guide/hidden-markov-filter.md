@@ -1,6 +1,6 @@
 # Hidden Markov filter
 
-Review notes on the hidden Markov model filter: the row of the Filters module page's table with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the propagation observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
+Review notes on the hidden Markov model filter: the row of the table in [filter-structure.md](../filter-structure.md) with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the propagation observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
 
 Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/smoothing.cpp`, `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`.
 
@@ -24,7 +24,7 @@ These are recorded in decisions.md and taken as given here.
 
 ## 1. Differences from the Kalman filter
 
-The Filters module page and `KalmanFilter.h` describe the shape every filter shares. The hidden Markov filter differs in each row:
+[filter-structure.md](../filter-structure.md) and `KalmanFilter.h` describe the shape every filter shares. The hidden Markov filter differs in each row:
 
 | | `KalmanFilter` | `HiddenMarkovFilter` |
 |---|---|---|

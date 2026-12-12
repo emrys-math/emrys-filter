@@ -22,7 +22,7 @@ auto fix(Eigen::Vector2d const & z)
 }
 ```
 
-Other documents cover what this one uses. `ParticleSet` itself (storage, weights, `moments()`, the kernel bandwidth, `resample()`'s bookkeeping) is in `Distributions/ParticleSet.h`. Process and measurement models, their `reads()`, `writes()`, and inputs, are the Models module page's [model-arguments], time steps as a model sees them `Core/Time.h`'s [time-steps], fixed-step models `FixedStepModel`'s [fixed-step-models], and `logLikelihoods()` `Models/Likelihood.h`'s [likelihood-measurements]. The filter's spelling, `[[nodiscard]]`, and what "rejected" means across filters are on the Filters module page and in [update-outcomes]. The execution policies, allocators, time types, and printing are `Core/Execution.h`'s, `Allocation.h`'s, `Time.h`'s, and `Print.h`'s. The particle smoother, `ParticleHistory`, is [smoothing.md](smoothing.md) §8. The `Resample`, `Roughen`, and `WhenEss` function objects belong to `Distributions/Upkeep.h`. This document covers the statistics behind them and how the particle filter uses them.
+Other documents cover what this one uses. `ParticleSet` itself (storage, weights, `moments()`, the kernel bandwidth, `resample()`'s bookkeeping) is in `Distributions/ParticleSet.h`. Process and measurement models, their `reads()`, `writes()`, and inputs, are [process-models.md](../process-models.md) and [measurement-models.md](../measurement-models.md) with [model-arguments], time steps as a model sees them `Core/Time.h`'s [time-steps], fixed-step models `FixedStepModel`'s [fixed-step-models], and `logLikelihoods()` `Models/Likelihood.h`'s [likelihood-measurements]. The filter's spelling, `[[nodiscard]]`, and what "rejected" means across filters are in [filter-structure.md](../filter-structure.md) and [update-outcomes]. The execution policies, allocators, time types, and printing are `Core/Execution.h`'s, `Allocation.h`'s, `Time.h`'s, and `Print.h`'s. The particle smoother, `ParticleHistory`, is [smoothing.md](smoothing.md) §8. The `Resample`, `Roughen`, and `WhenEss` function objects belong to `Distributions/Upkeep.h`. This document covers the statistics behind them and how the particle filter uses them.
 
 ## Decisions so far
 
@@ -398,7 +398,7 @@ Nothing tests a particle filter with a non-`double` scalar, a propagation with a
 
 ## 11. Execution policies
 
-Both steps take a policy first ([execution-policies]; `Core/Execution.h` covers the policies and the loop primitives), and upkeep takes it in its factories (the Upkeep module page):
+Both steps take a policy first ([execution-policies]; `Core/Execution.h` covers the policies and the loop primitives), and upkeep takes it in its factories ([upkeep.md](../upkeep.md)):
 
 ```cpp
 filter.propagate(std::execution::par, 1.0, rng);

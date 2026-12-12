@@ -14,6 +14,10 @@ what each of those relies on and none of them reports:
   as any other, and Doxygen drops one without a warning.
 - No two headings get the same id in the reference, where a heading's id is the page's name and
   then GitHub's id.
+- Each file of docs/ that a header's comment names by its path, as docs/upkeep.md, exists, and a
+  section's title in quotes before the path of a user's page, as "Time" in docs/process-models.md,
+  is a heading of that page: tools/doxygen_header_filter.py makes those the reference's links
+  from a module to its pages.
 
 Exit status 1 and one line per violation when there is one.
 
@@ -23,6 +27,7 @@ import collections
 import re
 import sys
 
+import doxygen_header_filter as header
 import doxygen_markdown_filter as markdown
 
 # Pages Doxygen writes itself, and ids the reference's own pages have (docs/reference/).
@@ -112,9 +117,22 @@ def main():
                 violations.append(f'{name(root)}: {page.name} is under {len(placed[page])} chapters: '
                                   + ', '.join(placed[page]))
 
+    titles = header.sections(pages)
+    named = 0
+    for path in sorted((markdown.ROOT / 'include').rglob('*.h')):
+        text = path.read_bytes().decode('utf-8')
+        for match, page, title in header.mentions(text):
+            named += 1
+            place = f'{name(path)}:{text.count(chr(10), 0, match.start()) + 1}'
+            if not page.is_file():
+                violations.append(f'{place}: docs/{page.name} does not exist')
+            elif title is not None and page in titles and title not in titles[page]:
+                violations.append(f'{place}: "{title}" is no heading of docs/{page.name}')
+
     for violation in violations:
         print(violation)
-    print(f'{len(texts)} pages, {count} relative links, {len(violations)} violations')
+    print(f'{len(texts)} pages, {count} relative links, {named} pages named in headers, '
+          f'{len(violations)} violations')
     return 1 if violations else 0
 
 

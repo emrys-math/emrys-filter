@@ -29,35 +29,8 @@ namespace Emrys
  * inlier/outlier state, or the cells of a grid. It is a family separate from \ref Spaces "Spaces": its
  * values have no differences or means, only probabilities, which stay in a real \c Scalar.
  *
- * The leaf types are Finite, a number of unnamed values, and Named, whose values are tag
- * types. DiscreteProduct combines axes, so a value of a product has one value in each, as a
- * Composite has one block of coordinates for each of its blocks. Axes are named by tag
- * types derived from a discrete space, as subspaces are:
- *
- * \code
- * struct Cruise {};
- * struct Turn {};
- * struct Maneuver : Named<Cruise, Turn> {};
- * struct Inlier {};
- * struct Outlier {};
- * struct Sensor : Named<Inlier, Outlier> {};
- * using Mode = DiscreteProduct<Maneuver, Sensor>;   // 4 values
- * \endcode
- *
- * A value is stored as its flat index in <tt>[0, cardinality())</tt>. In a DiscreteProduct, the last
- * axis varies fastest, as in a C array, so the value of \c Mode with \c Maneuver at \a m
- * and \c Sensor at \a s is <tt>2 * m + s</tt>. A nested DiscreteProduct flattens the same way, so
- * grouping axes doesn't change the flat index. valueOf() gives the flat index of named
- * values, and DiscreteProduct::value() and DiscreteProduct::coordinates() convert between a flat index and one
- * index per axis.
- *
- * An axis is addressed by tag path, as a subspace is (\c Maneuver, or
- * <tt>TagPath<Outer, Maneuver></tt> when it appears more than once); a named value by its tag,
- * or by a TagPath ending in it (<tt>TagPath<Sensor, Outlier></tt>) when several axes
- * share it.
- *
- * Categorical is the distribution over a discrete space, and MarkovChain moves one forward in
- * time.
+ * docs/discrete-spaces.md shows how to declare one, how a value is stored, and how an axis and a named
+ * value are addressed.
  */
 
 /** \ingroup Discrete

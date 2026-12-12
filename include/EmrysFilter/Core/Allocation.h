@@ -23,22 +23,10 @@ namespace Emrys
  * Storage sized by a space never touches the heap when the space is fixed or bounded (see
  * \ref Spaces), and an unbounded space allocates through Eigen's ordinary heap path. Storage
  * sized by a run-time count of elements, such as a mixture's components or a particle set's
- * particles, belongs on the heap under the caller's control:
- *  - every type with a run-time count takes an \c Allocator template parameter after its
- *    scalar, DefaultAllocator unless given, with \c allocator_type, \c get_allocator(), and an
- *    allocator-extended overload of every constructor. A <tt>std::pmr::polymorphic_allocator<></tt>
- *    is such an allocator, so memory resources need nothing more;
- *  - a type made from an existing one (a copy, a view's copy(), a filter's state, the result of
- *    a merge or a resample) takes the source's allocator. A copy constructor keeps the source's
- *    capacity too, and its scratch's, rather than taking what
- *    \c std::allocator_traits::select_on_container_copy_construction() gives, which for a
- *    <tt>std::pmr::polymorphic_allocator</tt> is the default resource. A copy therefore lives on
- *    its source's resource and must not outlive it; the allocator-extended copy constructor puts
- *    it elsewhere. Copy assignment keeps the destination's allocator;
- *  - a type given a Capacity reserves it once, and growing past it is a precondition
- *    violation;
- *  - scratch sized by a count comes from the same allocator and is reused across calls, so a
- *    filter's steps allocate nothing once it has run one.
+ * particles, belongs on the heap under the caller's control.
+ *
+ * docs/allocation.md gives the conventions: the allocator parameter, the allocator a copy takes, capacities,
+ * and scratch.
  */
 
 /** \ingroup Allocation

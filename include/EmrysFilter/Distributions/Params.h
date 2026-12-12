@@ -6,8 +6,8 @@
  * Gaussian evaluates its density, so Params<Gaussian<Space>> is GaussianParams<Space> and
  * Density<GaussianParams<Space>> is Gaussian<Space>; a type whose values are always valid, such
  * as Uniform, is both. Filters, mixtures, and hybrids are named by the density and store its
- * Params. Why a distribution has two types is on the page of the Distributions group, under
- * \ref ParamsAndDensities "Parameters and densities". Read Moments.h next.
+ * Params. Why a distribution has two types is "Parameters and densities" in docs/distributions.md.
+ * Read Moments.h next.
  */
 
 namespace Emrys

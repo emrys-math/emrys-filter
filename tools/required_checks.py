@@ -75,7 +75,7 @@ CHECKS = [
           r'^docs/reference/bibliography\.md$|^tools/check_bibliography\.py$'),
     Check('user pages', 'land', 'python tools/check_user_pages.py',
           r'^docs/|^examples/|^cmake/EmrysFilterUserPages\.cmake$'
-          r'|^tools/(check_user_pages|doxygen_markdown_filter)\.py$'),
+          r'|^include/|^tools/(check_user_pages|doxygen_markdown_filter|doxygen_header_filter)\.py$'),
     Check('compile-error claims', 'land', 'python tools/check_compile_errors.py',
           HEADERS + r'|^tests/(\w+/)?compile_errors\.|^tools/check_compile_errors\.py$'),
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
@@ -88,7 +88,7 @@ CHECKS = [
     Check('msvc compile errors', 'pr',
           'cmake --workflow --preset msvc-compile-errors (from an x64 developer environment)', COMPILE_ERRORS),
     Check('doxygen', 'pr', 'cmake --build build/docs --target docs (configured with EMRYS_FILTER_BUILD_DOCS)',
-          HEADERS + r'|^docs/|^README\.md$|^tools/doxygen_markdown_filter\.py$|^cmake/EmrysFilterUserPages\.cmake$'),
+          HEADERS + r'|^docs/|^README\.md$|^tools/doxygen_(markdown|header)_filter\.py$|^cmake/EmrysFilterUserPages\.cmake$'),
     Check('policies', 'pr', 'python tools/check_policies.py build/docs/docs/xml (after the docs target)',
           HEADERS + r'|^tests/policies\.cpp$|^tools/check_policies\.py$'),
     # A Release build defines NDEBUG, so a name only an assertion reads is unused there: the runners

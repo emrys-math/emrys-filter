@@ -35,3 +35,23 @@ auto carried = Eigen::VectorXd(filter.state().size());
 filter.state().lineage().carry(running, carried);
 running = carried;
 ```
+
+## The least error any filter could reach
+
+`PosteriorCramerRaoBound` gives, along the truths that `simulate()` draws, the least mean squared error that any filter could reach (`CramerRao.h`). It runs no filter: each step reads the models' Jacobians at the true states, given as a column per Monte Carlo run, and takes its expectations as the means over the columns. Here `motion` is a process model and `range` a measurement model with additive Gaussian noise:
+
+```cpp
+auto rng = std::mt19937_64{42};
+// A column per run.
+auto truths = Emrys::drawSamples(initial.toDensity().value(), 1000, rng);
+// J = P0^-1.
+auto bound = Emrys::PosteriorCramerRaoBound<State>::create(initial).value();
+for (int k = 0; k < steps; ++k) {
+  for (Eigen::Index i = 0; i < truths.cols(); ++i)
+    truths.col(i) = Emrys::simulate<State>(truths.col(i), motion, dt, rng);
+  bound.propagate(motion, truths, dt).value();
+  bound.update(truths, range).value();
+}
+// No filter's mean squared error is below it.
+auto const floor = bound.covariance().value();
+```

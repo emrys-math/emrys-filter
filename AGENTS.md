@@ -43,4 +43,4 @@ cmake -S . -B build/docs -DEMRYS_FILTER_BUILD_DOCS=ON -DEMRYS_FILTER_BUILD_TESTS
 cmake --build build/docs --target docs   # build/docs/docs/html, warnings in build/docs/docs/warnings.txt
 ```
 
-The module pages are the place to start reading an area.
+The user's pages, which the reference holds as a tree of chapters, are the place to start reading an area, and each module page names the pages of its area and lists what its headers hold.
