@@ -57,6 +57,7 @@ A filter owns a process model and a state, propagates the state through time, an
 | Task | Page |
 |---|---|
 | Run a filter: its state, its measurements, its results, and its failures | [filters.md](filters.md) |
+| Run a Kalman filter in its square-root or information form, start one without a prior, and convert a state between the forms | [kalman-forms.md](kalman-forms.md) |
 | See what the filters share, and what each does with a part of its state that a measurement rules out | [filter-structure.md](filter-structure.md) |
 | Resample, roughen, prune, or repair a filter's state between steps | [upkeep.md](upkeep.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
