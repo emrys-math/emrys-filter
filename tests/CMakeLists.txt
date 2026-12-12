@@ -90,6 +90,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/component.cpp
     Distributions/gaussian_forms.cpp
     Distributions/info_gaussian.cpp
+    Distributions/splitting.cpp
     Distributions/ud_gaussian.cpp
   )
 endif()
@@ -138,6 +139,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/spread.cpp
     Models/second_differences.cpp
     Models/hessians.cpp
+    Models/nonlinear_split.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp
     Models/covariance_updates.cpp

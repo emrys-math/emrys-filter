@@ -1,8 +1,8 @@
 """Checks that each policy namespace holds only its kind (decisions.md [policy-factories]).
 
 Emrys::methods holds transform methods, updates covariance update forms, reductions reduction
-policies, resamplers resamplers, upkeep upkeep operations, execution execution policies, and
-jacobians the marks of a batched function's Jacobians, and
+policies, resamplers resamplers, splits univariate splits, upkeep upkeep operations, execution
+execution policies, and jacobians the marks of a batched function's Jacobians, and
 each kind has a concept. C++ can't enumerate a namespace, so this reads the Doxygen XML of a build
 of the headers (docs/CMakeLists.txt writes it) for every class, alias, function, and variable each
 namespace holds, and checks that tests/policies.cpp has a static_assert of the kind's concept
@@ -24,6 +24,7 @@ CONCEPTS = {
     'updates': ['CovarianceUpdate'],
     'reductions': ['ReductionPolicy', 'MixtureReductionPolicy'],
     'resamplers': ['Resampler'],
+    'splits': ['UnivariateSplit'],
     'upkeep': ['UpkeepOperation'],
     'execution': ['ExecutionPolicy'],
 }

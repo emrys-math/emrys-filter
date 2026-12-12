@@ -25,6 +25,7 @@
 #include <EmrysFilter/Models/Emission.h>
 #include <EmrysFilter/Models/Hessians.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
+#include <EmrysFilter/Models/NonlinearSplit.h>
 #include <EmrysFilter/Models/Transform.h>
 
 #include <gtest/gtest.h>
@@ -522,6 +523,37 @@ TEST(Allocation, HessiansAllocateNothing)
         total += Emrys::hessians(range, position).hessians().sum();
         total += Emrys::hessians(Emrys::finiteDifferences(), range, position).hessians().sum();
         total += Emrys::hessians(written, position, velocity).hessians().sum();
+        total += Emrys::hessians(Emrys::sigmaPointDifferences(), range, position).hessians().sum();
+    });
+    EXPECT_TRUE(std::isfinite(total));
+}
+
+// A split by nonlinearity ([splitting-hooks]) allocates nothing on a bounded space where the mixture has room for the
+// children: the Hessians at the sigma points, the eigendecomposition, the counts, and the children computed as they
+// are read.
+TEST(Allocation, SplittingByNonlinearityAllocatesNothing)
+{
+    using Plane = Linear<2>;
+    auto const range = Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(x.squaredNorm())};
+        },
+        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{1.0})
+    );
+    auto const prior = GaussianParams<Plane>{Eigen::Vector2d{5.0, 0.0}, Eigen::Vector2d{1.0, 10.0}.asDiagonal()};
+    auto const split = Emrys::upkeep::splitByNonlinearity(range, 0.25, 32);
+    auto mixture = Emrys::GaussianMixtureParams<Plane>{Emrys::Capacity{32}};
+    double total = 0.0;
+    expectStepsAllocateNothing([&](int /*k*/) {
+        auto const choice = Emrys::chooseSplit(prior, range, 0.25, 32).value();
+        for (auto const & [logWeight, child] : Emrys::splitAlongRoot(prior, choice.root, choice.counts))
+        {
+            total += logWeight + child.mean().sum();
+        }
+        mixture.clear();
+        mixture.add(0.0, prior);
+        EXPECT_TRUE(split(mixture).value());
+        total += double(mixture.size());
     });
     EXPECT_TRUE(std::isfinite(total));
 }

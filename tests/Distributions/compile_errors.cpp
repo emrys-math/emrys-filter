@@ -1066,4 +1066,16 @@ rootsAlongRow()
 }
 #endif
 
+
+#if defined(SPLIT_ALONG_ROOT_NOT_UNIVARIATE)  // static_assert: Splitting.h: a univariate split gives split.logWeight(m,
+                                              // k)
+[[maybe_unused]] void
+splitAlongRootNotUnivariate()
+{
+    auto const parent = Emrys::GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const children =
+        Emrys::splitAlongRoot(parent, Eigen::Matrix2d::Identity(), Emrys::SplitCounts<Emrys::Linear<2>>{2, 1}, 3);
+}
+#endif
+
 }  // namespace

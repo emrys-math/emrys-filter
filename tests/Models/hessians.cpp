@@ -1,8 +1,10 @@
 // hessians() of Models/Hessians.h and writesHessians() of Models/PointOutput.h ([splitting-hooks]): on a quadratic the
 // Hessians are its matrices exactly, by automatic differentiation and from a function that writes them, and to
-// rounding by finite differences; over two inputs read by tag the joint Hessian is laid out in the order the inputs
-// are given, with a sure input held fixed; range and bearing match their closed forms by every source; and the
-// second-order mean correction 1/2 tr(H_k P) makes the mean of a quadratic the unscented transform's, which is exact.
+// rounding by finite differences and by the differences at the sigma points; over two inputs read by tag the joint
+// Hessian is laid out in the order the inputs are given, with a sure input held fixed; range and bearing match their
+// closed forms by every source; the sigma-point differences find the direction of an exponential's curvature (Table 1
+// of Raitoharju et al. 2015); and the second-order mean correction 1/2 tr(H_k P) makes the mean of a quadratic the
+// unscented transform's, which is exact.
 // The refusals are cases in compile_errors.cpp.
 
 #include <EmrysFilter/Models/Hessians.h>
@@ -12,8 +14,11 @@
 #include <gtest/gtest.h>
 
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace methods = Emrys::methods;
 
@@ -130,6 +135,44 @@ TEST(Hessians, FiniteDifferencesOfAQuadraticAgreeToRounding)
     expectQuadratic(Emrys::hessians(Emrys::finiteDifferences(1e-3), plain, x), x.mean(), 1e-6);
 }
 
+TEST(Hessians, SigmaPointDifferencesOfAQuadraticAreExact)
+{
+    // The second differences along the root's columns and their sums are exact for a quadratic whatever the step
+    // (Raitoharju et al. 2015, eq. 47), so only rounding separates them from the closed form.
+    auto const x = makeInput();
+    expectQuadratic(Emrys::hessians(Emrys::sigmaPointDifferences(), quadratic, x), x.mean(), 1e-9);
+    expectQuadratic(Emrys::hessians(Emrys::sigmaPointDifferences(0.3), quadratic, x), x.mean(), 1e-9);
+    expectQuadratic(Emrys::hessians(Emrys::sigmaPointDifferences(3.0), quadratic, x), x.mean(), 1e-9);
+}
+
+TEST(Hessians, SigmaPointDifferencesFindTheDirectionOfAnExponential)
+{
+    // Raitoharju et al. (2015), Table 1: y = exp(a^T x) under an identity covariance is curved along a alone, and
+    // the principal eigenvector of L^T H L from the differences at the unscented points of alpha = 0.5, kappa = 0,
+    // gamma = 0.5 sqrt(2), points within a degree of it on average over directions around the half circle, as the
+    // paper's 0.8 degrees is an average; the worst is between the axes and their diagonals.
+    auto const exponential = [](Eigen::Vector2d const & a) {
+        return [a]<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::exp(a.cast<T>().dot(x))};
+        };
+    };
+    double const gamma = 0.5 * std::sqrt(2.0);
+    double total = 0;
+    int const directions = 36;
+    for (int k = 0; k < directions; ++k)
+    {
+        double const angle = (k + 0.5) * std::numbers::pi / directions;
+        Eigen::Vector2d const a{std::cos(angle), std::sin(angle)};
+        auto const x = GaussianParams<Linear<2>>{Eigen::Vector2d{0.3, -0.2}, Eigen::Matrix2d::Identity()};
+        auto const expansion = Emrys::hessians(Emrys::sigmaPointDifferences(gamma), exponential(a), x);
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> const eigen{Eigen::Matrix2d{expansion.hessian(0)}};
+        Eigen::Vector2d const direction = eigen.eigenvectors().col(1);
+        double const degrees = std::acos(std::min(1.0, std::abs(direction.dot(a)))) * 180 / std::numbers::pi;
+        total += degrees;
+    }
+    EXPECT_LT(total / directions, 1.0);
+}
+
 namespace
 {
 
@@ -201,6 +244,11 @@ TEST(Hessians, JointInputIsInTheOrderGiven)
 
     auto const differenced = Emrys::hessians(Emrys::finiteDifferences(), product, reads, offset, position, sure);
     EXPECT_LT((differenced.hessian(0) - expected).norm(), 1e-6);
+
+    // The product is bilinear, so the differences at the joint input's sigma points are exact.
+    auto const sigma = Emrys::hessians(Emrys::sigmaPointDifferences(), product, reads, offset, position, sure);
+    EXPECT_LT((sigma.hessian(0) - expected).norm(), 1e-9);
+    EXPECT_LT((sigma.jacobian() - expectedJacobian).norm(), 1e-9);
 }
 
 TEST(Hessians, RangeAndBearingMatchTheirClosedForms)

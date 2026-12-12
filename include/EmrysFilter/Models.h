@@ -22,7 +22,9 @@
  * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
  * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound];
  * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian and UdSteps.h those of the
- * U-D form [gaussian-forms]; and Batched.h marks a function that takes every point at once [batched-functions].
+ * U-D form [gaussian-forms]; Batched.h marks a function that takes every point at once [batched-functions]; and
+ * Hessians.h gives a function's Hessians at its inputs' means, which NonlinearSplit.h reads to split a mixture's
+ * components before a measurement's update by how far the measurement is from affine over each [splitting-hooks].
  *
  * A process model moves the whole state forward in time; a measurement model relates part
  * of the state to an observation. They are separate kinds of object: a filter owns its
@@ -177,6 +179,7 @@
 #include <EmrysFilter/Models/MeasurementReads.h>
 #include <EmrysFilter/Models/MeasurementUpdate.h>
 #include <EmrysFilter/Models/Methods.h>
+#include <EmrysFilter/Models/NonlinearSplit.h>
 #include <EmrysFilter/Models/Placement.h>
 #include <EmrysFilter/Models/PointOutput.h>
 #include <EmrysFilter/Models/NamedArguments.h>

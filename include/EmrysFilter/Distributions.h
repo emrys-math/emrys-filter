@@ -91,7 +91,8 @@
  * and Product. CategoricalParams and Categorical are the distribution over a discrete space [discrete-spaces], and
  * ContinuousTimeMarkovChain.h moves one over an interval [emissions]. The containers of weighted
  * elements share the statistics in Statistics.h and, where the elements are Gaussians, the
- * Component concept (Component.h, [component-first]): GaussianMixture (Mixture.h), with uniformComponents()
+ * Component concept (Component.h, [component-first]): GaussianMixture (Mixture.h), with splitAlongRoot()
+ * dividing a component along a root of its covariance (Splitting.h, [splitting-hooks]), and uniformComponents()
  * giving, one at a time, the components that approximate a Uniform, or the Uniform factors of a
  * Product, to fill one (UniformMixture.h, [uniform-mixtures]),
  * HybridGaussian (Hybrid.h, [imm]), and
@@ -171,6 +172,7 @@
 #include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
+#include <EmrysFilter/Distributions/Splitting.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
 #include <EmrysFilter/Distributions/Statistics.h>
