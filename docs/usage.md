@@ -26,6 +26,7 @@ A space names the parts of a state or a measurement and says how two of its valu
 | Task | Page |
 |---|---|
 | Declare a state space, and compute on its values and differences | [spaces.md](spaces.md) |
+| Estimate an attitude, and write a space of your own whose steps are not additions | [manifolds.md](manifolds.md) |
 | Size a space at run time, bound its storage, and read a block of a vector or matrix by path | [space-sizes.md](space-sizes.md) |
 | Declare a discrete space, of modes or of the values of a hidden Markov model | [discrete-spaces.md](discrete-spaces.md) |
 
