@@ -6,29 +6,33 @@ A sigma-point method is a rule, a set of weighted points, spread along axes, the
 
 A sigma-point method is a set of weighted points in the coordinates of a root of the covariance, and `methods::cubature()`, `sphericalSimplex()`, and `gaussHermite()` make the library's. Any type that meets `Emrys::PointSet` (`Models/Methods.h`) is one too, and so a method that `observe()`, a filter's propagation, or `Emrys::methods::factored()` takes: two static members, the number of points over $n$ coordinates, a constant expression so that a fixed-size input's points are sized at compile time, and the points and weights themselves, filled into matrices the transform has sized. This one is the symmetric set with a center weight, which `methods::unscented<1, 0, kappa>()` reproduces:
 
+<!-- snippet: tests/pages/extending.cpp symmetric-set symmetric-set-use -->
 ```cpp
 template <double CenterWeight>
 struct SymmetricSet {
-  static constexpr Eigen::Index pointCount(Eigen::Index n) { return 2 * n + 1; }
-
-  // points is n by pointCount(n), weights has pointCount(n) entries, both
-  // in the transform's scalar; returns the index of the point the output
-  // mean is taken about, as a tangent-space mean.
-  template <typename Points, typename Weights>
-  static Eigen::Index unitPoints(Eigen::Index n, Points & points,
-                                 Weights & weights) {
-    using Scalar = typename Points::Scalar;
-    Scalar const center = Scalar(CenterWeight);
-    Scalar const radius = Eigen::numext::sqrt(Scalar(n) / (Scalar(1) - center));
-    points.setZero();
-    for (Eigen::Index i = 0; i < n; ++i) {
-      points(i, 1 + i) = radius;
-      points(i, 1 + n + i) = -radius;
+    static constexpr Eigen::Index pointCount(Eigen::Index n) {
+        return 2 * n + 1;
     }
-    weights(0) = center;
-    weights.tail(2 * n).setConstant((Scalar(1) - center) / Scalar(2 * n));
-    return 0;
-  }
+
+    // points is n by pointCount(n), weights has pointCount(n) entries, both
+    // in the transform's scalar; returns the index of the point the output
+    // mean is taken about, as a tangent-space mean.
+    template <typename Points, typename Weights>
+    static Eigen::Index
+    unitPoints(Eigen::Index n, Points & points, Weights & weights) {
+        using Scalar = typename Points::Scalar;
+        Scalar const center = Scalar(CenterWeight);
+        Scalar const radius =
+            Eigen::numext::sqrt(Scalar(n) / (Scalar(1) - center));
+        points.setZero();
+        for (Eigen::Index i = 0; i < n; ++i) {
+            points(i, 1 + i) = radius;
+            points(i, 1 + n + i) = -radius;
+        }
+        weights(0) = center;
+        weights.tail(2 * n).setConstant((Scalar(1) - center) / Scalar(2 * n));
+        return 0;
+    }
 };
 
 auto const updated =
@@ -41,13 +45,14 @@ The weights must sum to one and give the points mean zero and identity covarianc
 
 `methods::unscented<Alpha, Beta, Kappa>()` uses the same parameters whatever the number $L$ of coordinates its points spread over. That number is the joint uncertain input of each transform: the blocks a measurement model reads and its noise, or the state and the process noise, or the coordinates a `methods::factored()` does not factor out. So a $\kappa$ written for the state's size is wrong for most of them. `Emrys::methods::fourthMomentUnscented()` uses $\kappa = 3 - L$, which puts the points at $\sqrt 3$ standard deviations and matches a Gaussian's fourth moment along each axis, with a negative center weight above three coordinates. A rule of your own is any type that meets `Emrys::UnscentedRule` (`Models/Methods.h`): one static member that gives $\alpha$, $\beta$, and $\kappa$ over $n$ coordinates, computed in the transform's scalar so that a `float` filter computes no `double`. This one keeps the center weight nonnegative:
 
+<!-- snippet: tests/pages/extending.cpp clamped-fourth-moment clamped-fourth-moment-use -->
 ```cpp
 struct ClampedFourthMoment {
-  template <typename Scalar>
-  static constexpr Emrys::UnscentedParams<Scalar> params(Eigen::Index n) {
-    // alpha, beta, kappa
-    return {Scalar(1), Scalar(0), n < 3 ? Scalar(3 - n) : Scalar(0)};
-  }
+    template <typename Scalar>
+    static constexpr Emrys::UnscentedParams<Scalar> params(Eigen::Index n) {
+        // alpha, beta, kappa
+        return {Scalar(1), Scalar(0), n < 3 ? Scalar(3 - n) : Scalar(0)};
+    }
 };
 
 auto const updated =
@@ -62,33 +67,36 @@ A sigma-point rule puts its points along the columns of a root $S$ of the covari
 
 Axes of your own are any type that meets `Emrys::Axes` (`Distributions/Roots.h`): `canFail`, and `root(cov)`, reading only the lower triangle. This one is the reversed Cholesky root, upper triangular so that the last coordinate's column varies alone, which the library has as `roots::triangular<Eigen::Upper>()`; written out, it shows the members:
 
+<!-- snippet: tests/pages/extending.cpp reversed-cholesky reversed-cholesky-use -->
 ```cpp
 struct ReversedCholesky {
-  // Cholesky fails off the positive definite cone.
-  static constexpr bool canFail = true;
+    // Cholesky fails off the positive definite cone.
+    static constexpr bool canFail = true;
 
-  // U with U U^T = P, upper triangular: J L J for the Cholesky factor L of
-  // J P J, J the reversal.
-  template <typename Derived>
-  std::expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError>
-  root(Eigen::MatrixBase<Derived> const & cov) const {
-    using Matrix = Emrys::roots::RootMatrix<Derived>;
-    Matrix const full = cov.template selfadjointView<Eigen::Lower>();
-    auto const llt = Eigen::LLT<Matrix>{Matrix{full.reverse()}};
-    if (llt.info() != Eigen::Success) {
-      return std::unexpected{Emrys::GaussianError::NotPositiveDefinite};
+    // U with U U^T = P, upper triangular: J L J for the Cholesky factor L of
+    // J P J, J the reversal.
+    template <typename Derived>
+    std::expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError> root(
+        Eigen::MatrixBase<Derived> const & cov) const {
+        using Matrix = Emrys::roots::RootMatrix<Derived>;
+        Matrix const full = cov.template selfadjointView<Eigen::Lower>();
+        auto const llt = Eigen::LLT<Matrix>{Matrix{full.reverse()}};
+        if (llt.info() != Eigen::Success) {
+            return std::unexpected{Emrys::GaussianError::NotPositiveDefinite};
+        }
+        Matrix const lower = llt.matrixL();
+        return Matrix{lower.reverse()};
     }
-    Matrix const lower = llt.matrixL();
-    return Matrix{lower.reverse()};
-  }
 };
 
 // a std::expected
 auto const upper = Emrys::roots::squareRoot(ReversedCholesky{}, cov);
-auto const axes =
-    Emrys::roots::withFallbacks(ReversedCholesky{}, Emrys::roots::pivoted());
+auto const axes = Emrys::roots::withFallbacks(
+    ReversedCholesky{},
+    Emrys::roots::pivoted());
 // cannot fail
-auto const method = Emrys::methods::spread(Emrys::methods::cubature(), axes);
+auto const method =
+    Emrys::methods::spread(Emrys::methods::cubature(), axes);
 auto const updated = filter.update(Emrys::observe(method, range, z));
 ```
 

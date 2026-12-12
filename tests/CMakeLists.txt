@@ -180,6 +180,22 @@ if(EMRYS_FILTER_TEST_SHARD_models)
   )
 endif()
 
+# The code that the user's pages show (docs/usage.md lists the pages): each C++ block of a page is a
+# region of one of these files, which tools/page_snippets.py copies into the page, so that what a
+# page shows compiles with every compiler and runs. tests/pages/.clang-format formats them for a page.
+if(EMRYS_FILTER_TEST_SHARD_programs)
+  emrys_filter_unit_tests(emrys_filter_page_tests
+    pages/spaces.cpp
+    pages/distributions.cpp
+    pages/process_models.cpp
+    pages/measurement_models.cpp
+    pages/filters.cpp
+    pages/upkeep.cpp
+    pages/checking.cpp
+    pages/extending.cpp
+  )
+endif()
+
 # The allocation tests forbid Eigen's heap at run time, which needs EIGEN_RUNTIME_NO_MALLOC in
 # every translation unit of the target, and replace the global operator new, so they have their own.
 if(EMRYS_FILTER_TEST_SHARD_distributions)

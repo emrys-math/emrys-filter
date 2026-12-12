@@ -1,0 +1,16 @@
+# The code that the user's pages show, which tools/page_snippets.py copies into them: the project's
+# style at the 80 columns of a page's code (docs/design/style.md, Documentation), laid out as the
+# README writes its code so that a block takes fewer lines: a brace on the line that opens its block,
+# a return type on the line of its function's name, a short member function on one line, and
+# arguments that don't fit on one line indented once, with the closing parenthesis after the last.
+# The empty lines between definitions are the author's, so that a list of tags stays a list.
+# The comments that open and close a region, and the one that hides a line, are not reflowed.
+BasedOnStyle: InheritParentConfig
+ColumnLimit: 80
+BreakBeforeBraces: Attach
+BreakAfterReturnType: Automatic
+AllowShortFunctionsOnASingleLine: Inline
+AlignAfterOpenBracket: AlwaysBreak
+EmptyLineAfterAccessModifier: Never
+SeparateDefinitionBlocks: Leave
+CommentPragmas: '^ (snippet:|end snippet:|hide$)'

@@ -6,6 +6,7 @@ A distribution is stored as its parameters and evaluated through its density. Th
 
 A distribution whose values can fail to define it, such as a Gaussian whose covariance is not positive definite, has two types: its parameters, which hold the values and change step by step, and its density, which evaluates it. The split exists so that the expensive work is done once and the cheap work many times. Evaluating a Gaussian's density needs a Cholesky factorization of its covariance, whose cost is cubic in the dimension, while each evaluation after that is a triangular solve, whose cost is quadratic. A filter changes a covariance once in a step but may evaluate it many times in that step: a particle filter's update evaluates one measurement noise at the residual of every particle, and a Gaussian mixture evaluates each of its components at every value. So `GaussianParams` holds the mean and covariance and caches their factorization; `toDensity()` factorizes only if the covariance has changed since the last factorization, and returns a `Gaussian`, which borrows that factorization and copies nothing:
 
+<!-- snippet: tests/pages/distributions.cpp params-and-density -->
 ```cpp
 auto const cov = Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}};
 auto noise =
@@ -13,11 +14,11 @@ auto noise =
 // Factorizes, or fails with a GaussianError.
 auto const density = noise.toDensity();
 if (!density) {
-  return;
+    return;
 }
 for (Eigen::Index j = 0; j < residuals.cols(); ++j) {
-  // A triangular solve each.
-  logLikelihoods(j) = density->logDensity(residuals.col(j));
+    // A triangular solve each.
+    logLikelihoods(j) = density->logDensity(residuals.col(j));
 }
 // The density must not be read again; the next toDensity() factorizes.
 noise.setCovariance(widened);
@@ -27,11 +28,12 @@ The split also puts the check of the values in one place. Parameters that fail t
 
 Two cases the check can't see, since the stamp it reads is gone. Hold a density by value: the `std::expected` that `toDensity()` returns is a temporary, and a reference into it dangles at the end of the statement. And a density of a component inside a container, a mixture's or a hybrid's, must not be read after the container grows, which may move the component it borrows; only AddressSanitizer catches either.
 
+<!-- snippet: tests/pages/distributions.cpp held-by-value -->
 ```cpp
 // A Gaussian, held by value.
 auto const density = noise.toDensity().value();
-// Dangles at the semicolon.
-auto const & dangling = noise.toDensity().value();
+// A reference into the temporary would dangle at the semicolon:
+// auto const & dangling = noise.toDensity().value();
 auto const first = mixture[0].component.toDensity().value();
 // May move the components; first must not be read again.
 mixture.add(0.0, moments);

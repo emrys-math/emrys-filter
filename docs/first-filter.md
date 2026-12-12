@@ -2,10 +2,12 @@
 
 A Kalman filter on a plain vector needs no names: a model given without `reads()` and `writes()` reads and writes the whole state, and a linear one is given by its matrix. The textbook filter of a position and velocity in the plane is
 
+<!-- snippet: tests/pages/filters.cpp first-filter -->
 ```cpp
 using State = Emrys::Linear<4>;  // x, y, and their rates
 auto const motion = Emrys::fixedStep(
-    Emrys::processModel(Emrys::affine(F), Emrys::additiveNoise(Q)), dt);
+    Emrys::processModel(Emrys::affine(F), Emrys::additiveNoise(Q)),
+    dt);
 auto const fix =
     Emrys::measurementModel(Emrys::affine(H), Emrys::additiveNoise(R));
 auto const prior = Emrys::GaussianParams<State>{mean, cov};

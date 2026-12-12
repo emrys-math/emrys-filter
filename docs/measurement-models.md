@@ -8,6 +8,7 @@ A measurement model takes one of three forms, from the convenient to the general
 
 A measurement model predicts one kind of measurement from what it reads, and `Emrys::observe(method, model, z, inputs...)` makes the measurement a filter updates on. A linear measurement, $z = H x + v$ with $x$ the blocks read, is given by its matrix, and its update is the Kalman filter's exact one under every method, so `observe(model, z)` names none:
 
+<!-- snippet: tests/pages/measurement_models.cpp linear -->
 ```cpp
 auto const gps = Emrys::measurementModel(
     Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
@@ -17,11 +18,13 @@ auto const updated = filter.update(Emrys::observe(gps, z));
 
 $H$ is given by its columns, a matrix per block that the measurement reads, placed with `on<Block>()`. The blocks are vectors or angles; a quaternion has no linear measurement. On a repeated block the matrix is placed with `onEach<Block>()`, which reads each repetition into a repetition of the measurement, so the measurement grows and shrinks with the block:
 
+<!-- snippet: tests/pages/measurement_models.cpp linear-repeated -->
 ```cpp
-// each landmark's position relative to the vehicle's, z_i = l_i - p
+// Each landmark's position relative to the vehicle's, z_i = l_i - p.
 auto const relative = Emrys::measurementModel(
-    Emrys::affine(Emrys::onEach<Landmarks>(Eigen::Matrix2d::Identity()),
-                   Emrys::on<Position>(-Eigen::Matrix2d::Identity())),
+    Emrys::affine(
+        Emrys::onEach<Landmarks>(Eigen::Matrix2d::Identity()),
+        Emrys::on<Position>(-Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(Emrys::onEach<>(offsetNoise)));
 ```
 
@@ -33,6 +36,7 @@ A constant term, $z = H x + c + v$, is an `offset()` beside the matrices, as in 
 
 Any other measurement is a function of the blocks it reads, as a process model is. It takes `h(inSpace, outSpace, x)`, `h(inSpace, x)`, or `h(x)`, whichever it needs, told apart by the count of its arguments, and a process model's function the same with `dt` after:
 
+<!-- snippet: tests/pages/measurement_models.cpp function -->
 ```cpp
 auto const range = Emrys::measurementModel(
     []<typename T>(auto const & inSpace, auto const & x) {
@@ -50,15 +54,21 @@ The method, made by its factory in `Emrys::methods` (`linearized()`, `unscented(
 
 A measurement model is a value that holds its function and its noise, so a measurement whose geometry changes, such as one taken from a moving platform or between two moving receivers, is made by a new model at each time, its function capturing that time's positions:
 
+<!-- snippet: tests/pages/measurement_models.cpp tdoa tdoa-update -->
 ```cpp
 auto tdoa(Eigen::Vector3d const & a1, Eigen::Vector3d const & a2) {
-  auto const difference = [a1, a2](auto const & inSpace, auto const & x) {
-    /* ... */
-  };
-  return Emrys::measurementModel(difference,
-                                 Emrys::reads(Emrys::path<Position>),
-                                 Emrys::additiveNoise(noise));
+    // The difference of the ranges to two receivers, which the function
+    // captures.
+    auto const difference = [a1, a2](auto const & inSpace, auto const & x) {
+        auto const position = Emrys::block<Position>(inSpace, x);
+        return (position - a1).norm() - (position - a2).norm();
+    };
+    return Emrys::measurementModel(
+        difference,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(noise));
 }
+
 auto const updated = filter.update(
     Emrys::observe(Emrys::methods::unscented(), tdoa(a1, a2), z));
 ```
@@ -67,19 +77,33 @@ auto const updated = filter.update(
 
 A model reads part of a repeated block by selecting its repetitions in `reads()`. `path<Landmarks>[k]` is landmark `k`, read as one `Landmark`, so a sigma-point method spreads its points over the vehicle and that landmark alone, however many landmarks the state holds. A sequence, `path<Landmarks>[Eigen::seqN(first, n)]`, or a list, `path<Landmarks>[seen]`, is read as a `Landmarks` with that count, in the order given, so `block<Landmarks>(inSpace, x, i)` is the `i`th landmark read, and a function written for every landmark works on some of them. The model holds the selection, so it is made for each sighting, as `tdoa()` is:
 
+<!-- snippet: tests/pages/measurement_models.cpp sighting sighting-update -->
 ```cpp
 auto sighting(Eigen::Index k) {
-  auto const rangeBearing = []<typename T>(auto const & inSpace,
-                                           auto const & x) {
-    /* ... reads block<Landmark>(inSpace, x) */
-  };
-  return Emrys::measurementModel(
-      rangeBearing,
-      Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>,
-                   Emrys::path<Landmarks>[k]),
-      Emrys::outputSpace(RangeBearing{}),
-      Emrys::additiveNoise(noise));
+    auto const rangeBearing =
+        []<typename T>(auto const & inSpace, auto const & x) {
+            using Emrys::block;
+            // The one landmark that reads() selects.
+            Emrys::DifferenceVector<Position, T> const offset =
+                block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
+            auto const direction = Emrys::ValueVector<Heading, T>{
+                Eigen::numext::atan2(offset(1), offset(0))};
+            Emrys::DifferenceVector<Heading, T> const bearing =
+                Emrys::minus<Heading>(direction, block<Heading>(inSpace, x));
+            return Emrys::ValueVector<RangeBearing, T>{
+                T(offset.norm()),
+                bearing(0)};
+        };
+    return Emrys::measurementModel(
+        rangeBearing,
+        Emrys::reads(
+            Emrys::path<Position>,
+            Emrys::path<Heading>,
+            Emrys::path<Landmarks>[k]),
+        Emrys::outputSpace(RangeBearing{}),
+        Emrys::additiveNoise(noise));
 }
+
 auto const updated = filter.update(
     Emrys::observe(Emrys::methods::unscented(), sighting(k), z));
 ```
@@ -90,6 +114,7 @@ auto const updated = filter.update(
 
 A model built once covers a measurement that follows the state's counts: `outputSpace(CountFrom<Landmarks, RangeBearings>{})` sizes it, a matrix's `affine()` repeats with a block, and noise placed with `onEach<>()` is placed for each count. What it can't say, it says when built per measurement, sized and with noise computed from that measurement's own data. A round-trip range from a pivot with the time differences at the receivers that heard the dwell has noise correlated through the pivot's timing error, with each error's variance set by its signal-to-noise ratio, so its covariance is $D \Sigma D^T$ for the independent errors $\Sigma$ and the differencing $D$, and its size is the number of receivers that heard it:
 
+<!-- snippet: tests/pages/measurement_models.cpp per-measurement -->
 ```cpp
 auto const ranging = Emrys::measurementModel(
     dwellFunction(dwell),  // reads the receivers that heard it
@@ -98,7 +123,8 @@ auto const ranging = Emrys::measurementModel(
     Emrys::outputSpace(Reading{RoundTrip{}, Tdoas{Tdoa{}, n}}),
     Emrys::additiveNoise(
         Eigen::MatrixXd{d * sigma.asDiagonal() * d.transpose()}));
-filter.update(Emrys::observe(Emrys::methods::linearized(), ranging, dwell.z));
+auto const updated = filter.update(
+    Emrys::observe(Emrys::methods::linearized(), ranging, dwell.z));
 ```
 
 A linear measurement with a fixed and a repeated part whose noise is correlated is a matrix built the same way, for the blocks it reads and that measurement's count.

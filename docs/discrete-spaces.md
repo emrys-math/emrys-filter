@@ -4,6 +4,7 @@ A discrete space is a finite set of values, such as a maneuver regime, a sensor'
 
 The leaf types are `Finite`, a number of unnamed values, and `Named`, whose values are tag types. `DiscreteProduct` combines axes, so a value of a product has one value in each, as a `Composite` has one block of coordinates for each of its blocks. Axes are named by tag types derived from a discrete space, as subspaces are:
 
+<!-- snippet: tests/pages/spaces.cpp discrete-axes -->
 ```cpp
 struct Cruise {};
 struct Turn {};

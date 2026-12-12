@@ -8,12 +8,13 @@ A mean and covariance describe a posterior only when it is close to one Gaussian
 
 A mixture of IMMs, `MixtureParams<HybridGaussian<State, Mode>>`, has the same two estimates as a mixture: the `moments()` of `state().toDensity()`, over every component and mode, and the most probable component, `state()[state().mostProbable()].component`, whose density's `collapsed()` is its one Gaussian over the modes. The weights of a mixture's components and of a hybrid's modes are logs, not normalized: `Emrys::logSumExp()` of an Eigen array of them, or `logTotalWeight()` of the mixture or of `modes()`, is the log of their total. The bracket takes the mixture of IMMs directly, over the continuous state, with each mode's Gaussian weighted by its component's weight and its mode's:
 
+<!-- snippet: tests/pages/checking.cpp collapse-bounds -->
 ```cpp
 auto const density = filter.state().toDensity();
 if (density) {
-  auto const bounds = Emrys::kullbackLeiblerCollapseBounds(*density);
-  bool const nearGaussian = bounds.upper < 0.1;
-  bool const farFromGaussian = bounds.lower > 0.1;
+    auto const bounds = Emrys::kullbackLeiblerCollapseBounds(*density);
+    bool const nearGaussian = bounds.upper < 0.1;
+    bool const farFromGaussian = bounds.lower > 0.1;
 }
 ```
 

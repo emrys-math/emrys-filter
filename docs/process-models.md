@@ -8,6 +8,7 @@ A process model writes some blocks of the state from the blocks it reads, and `E
 
 The built-in models take their tags as template arguments and the scalar of their parameters last, `double` by default:
 
+<!-- snippet: tests/pages/process_models.cpp built-in-tags built-in -->
 ```cpp
 struct Position : Emrys::Linear<2> {};
 struct Velocity : Emrys::Linear<2> {};
@@ -17,8 +18,9 @@ using State = Emrys::Composite<Position, Velocity, Acceleration, Bias>;
 
 auto const model = Emrys::blockwise(
     Emrys::ConstantAcceleration<Position, Velocity, Acceleration>{0.1},
-    Emrys::OrnsteinUhlenbeck<Bias>{Emrys::TimeConstant{60.0},
-                                   Emrys::StationaryVariance{0.25}});
+    Emrys::OrnsteinUhlenbeck<Bias>{
+        Emrys::TimeConstant{60.0},
+        Emrys::StationaryVariance{0.25}});
 auto const propagated =
     Emrys::propagate(Emrys::methods::linearized(), state, model, dt);
 ```
@@ -29,15 +31,19 @@ Whether every coordinate is written exactly once is checked at compile time wher
 
 A process model is a function of what it reads, with named arguments that say what it reads and writes:
 
+<!-- snippet: tests/pages/process_models.cpp unicycle -->
 ```cpp
 auto const unicycle = Emrys::processModel(
     // inSpace and outSpace are the spaces that reads() and writes() define;
     // x is a vector in inSpace, read by block; the result is a vector in
-    // outSpace, built from zeros<T>(outSpace) and filled by block. T is the
-    // scalar of x, which the call supplies, so that Linearized can
+    // outSpace, built from zeros<T>(outSpace) and filled by block. T is
+    // the scalar of x, which the call supplies, so that Linearized can
     // differentiate the function.
-    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x,
-                   double dt) {
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x,
+        double dt) {
         using Emrys::block;
         T const heading = block<Heading>(inSpace, x)(0);
         T const distance = dt * block<Speed>(inSpace, x)(0);
@@ -47,14 +53,18 @@ auto const unicycle = Emrys::processModel(
         Emrys::DifferenceVector<Heading, T> const turn =
             dt * block<TurnRate>(inSpace, x);
         auto y = Emrys::zeros<T>(outSpace);
-        block<Position>(outSpace, y) =
-            Emrys::plus<Position>(block<Position>(inSpace, x), displacement);
+        block<Position>(outSpace, y) = Emrys::plus<Position>(
+            block<Position>(inSpace, x),
+            displacement);
         block<Heading>(outSpace, y) =
             Emrys::plus<Heading>(block<Heading>(inSpace, x), turn);
         return y;
     },
-    Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>,
-                 Emrys::path<Speed>, Emrys::path<TurnRate>),
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Heading>,
+        Emrys::path<Speed>,
+        Emrys::path<TurnRate>),
     Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>),
     // or additiveNoise(), or neither
     Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
@@ -72,35 +82,47 @@ A model reads its blocks by name wherever they sit in the state, so one model se
 
 An input of a propagation is a block the model names in `reads()` that the state lacks, such as a gyroscope's reading `struct Gyro : Linear<3> {}`. The arguments to `propagate()` after the step give each by its tag: a known control as `Emrys::sure<Gyro>(value)`, or an uncertain input, such as an inertial reading with its noise, as a Gaussian over its tag, `GaussianParams<Gyro>{...}`, whose uncertainty is carried through the dynamics. The function reads either with `block<Gyro>(inSpace, x)`. Here a velocity is driven by a measured specific force and known gravity, where a built-in model would have modeled the acceleration:
 
+<!-- snippet: tests/pages/process_models.cpp input-tags inputs -->
 ```cpp
 struct SpecificForce : Emrys::Linear<2> {};
 struct Gravity : Emrys::Linear<2> {};
+
 auto const driven = Emrys::processModel(
-    []<typename T>(auto const & inSpace, auto const & outSpace,
-                   auto const & x, double dt) {
-      using Emrys::block;
-      auto y = Emrys::zeros<T>(outSpace);
-      auto const a =
-          block<SpecificForce>(inSpace, x) + block<Gravity>(inSpace, x);
-      block<Position>(outSpace, y) = block<Position>(inSpace, x) +
-                                     dt * block<Velocity>(inSpace, x) +
-                                     (dt * dt / 2) * a;
-      block<Velocity>(outSpace, y) = block<Velocity>(inSpace, x) + dt * a;
-      return y;
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x,
+        double dt) {
+        using Emrys::block;
+        Emrys::DifferenceVector<Velocity, T> const a =
+            block<SpecificForce>(inSpace, x) + block<Gravity>(inSpace, x);
+        auto y = Emrys::zeros<T>(outSpace);
+        block<Position>(outSpace, y) = block<Position>(inSpace, x)
+                                     + dt * block<Velocity>(inSpace, x)
+                                     + (dt * dt / 2) * a;
+        block<Velocity>(outSpace, y) = block<Velocity>(inSpace, x) + dt * a;
+        return y;
     },
-    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>,
-                 Emrys::path<SpecificForce>, Emrys::path<Gravity>),
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Velocity>,
+        Emrys::path<SpecificForce>,
+        Emrys::path<Gravity>),
     Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>));
 auto const propagated = Emrys::propagate(
-    Emrys::methods::unscented(), state,
-    Emrys::blockwise(driven, Emrys::RandomWalk<Bias>{1e-8}), dt,
-    accelerometer, Emrys::sure<Gravity>(g));
+    Emrys::methods::unscented(),
+    state,
+    Emrys::blockwise(driven, Emrys::RandomWalk<Bias>{1e-8}),
+    dt,
+    accelerometer,
+    Emrys::sure<Gravity>(g));
 ```
 
 ## Time
 
 `propagate()` takes a step in any time type: a scalar in the models' unit, usually seconds, or a `std::chrono::duration`. A filter's `propagate(dt)`, the free `propagate()`, a `FixedStepModel`, and a `ContinuousTimeMarkovChain` take their step as any `TimeStep` and convert it once, at that boundary, to their own `Scalar`; everything below, a process model's blocks included, takes a `Scalar`, so a `float` filter does its time arithmetic in `float`:
 
+<!-- snippet: tests/pages/process_models.cpp time-steps -->
 ```cpp
 using namespace std::chrono_literals;
 filter.propagate(0.01);  // in the unit of the model's parameters

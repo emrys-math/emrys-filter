@@ -6,9 +6,10 @@ A filter's state is a vector in a space whose shape the library knows: which coo
 
 A state is a `Composite` of blocks, each a type derived from a coordinate type so that models can name it:
 
+<!-- snippet: tests/pages/spaces.cpp declaring-a-space -->
 ```cpp
 struct Position : Emrys::Linear<2> {};
-struct Heading : Emrys::RadiansPi<1> {};   // periodic, in [-pi, pi)
+struct Heading : Emrys::RadiansPi<1> {};  // periodic, in [-pi, pi)
 struct Attitude : Emrys::UnitQuaternion {};
 using State = Emrys::Composite<Position, Heading>;
 ```

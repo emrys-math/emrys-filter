@@ -30,13 +30,15 @@ A Kalman filter takes upkeep too: when rounding leaves its covariance not positi
 
 Every filter holds one upkeep, given last to its constructor and `None` unless given, and runs it on its state when the caller calls `maintain()`:
 
+<!-- snippet: tests/pages/upkeep.cpp held-upkeep -->
 ```cpp
 auto filter = Emrys::ParticleFilter{
-    model, initial,
+    model,
+    initial,
     Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(rng))};
-(void)filter.update(fix);
+auto const updated = filter.update(fix);
 // The same as filter.upkeep()(filter.state()).
-(void)filter.maintain();
+auto const maintained = filter.maintain();
 ```
 
 `Emrys::upkeep::sequence(...)` makes several actions one value, run in order every time, so that a filter's whole upkeep is one value.
@@ -69,34 +71,40 @@ Actions do the work unconditionally, and each the library names leaves the state
 
 Triggers decide whether to run the actions they hold, in order, on the same state. They are `When`, which runs its actions when a predicate of the state holds, and `WhenEss` and `WhenSize`, the two the library names, each testing what it is named for with a comparator given first, a standard one such as `std::less` or the caller's own. A trigger stops at the first error and returns it, and the actions that ran before it keep their effect, so a caller who needs all or nothing copies the state before the call. A trigger runs a caller's action too: any function object of the state that returns `std::expected<bool, WeightError>`.
 
+<!-- snippet: tests/pages/upkeep.cpp upkeep-objects -->
 ```cpp
 namespace upkeep = Emrys::upkeep;
 
 // Particles: resample, then roughen, when the effective sample size is
 // below half the number of particles.
 auto const resample = upkeep::whenEss(
-    std::less{}, 0.5, upkeep::resample(rng), upkeep::roughen(rng));
-(void)resample(particleFilter.state());
+    std::less{},
+    0.5,
+    upkeep::resample(rng),
+    upkeep::roughen(rng));
+auto const resampled = resample(particleFilter.state());
 // The same, with its loops under an execution policy.
 auto const inParallel = upkeep::whenEss(
-    std::execution::par, std::less{}, 0.5,
+    std::execution::par,
+    std::less{},
+    0.5,
     upkeep::resample(std::execution::par, rng),
     upkeep::roughen(std::execution::par, rng));
-(void)inParallel(particleFilter.state());
+auto const resampledAgain = inParallel(particleFilter.state());
 // Grid cells.
 auto const thin =
     upkeep::whenSize(std::greater{}, 4096, upkeep::pruneTail(1e-6));
-(void)thin(pointMassFilter.state());
+auto const thinned = thin(pointMassFilter.state());
 // Mixture components.
-auto const prune = upkeep::pruneBelow(1e-6);
-(void)prune(mixtureFilter.state());
+auto const prune = upkeep::pruneBelow(1e-5);
+auto const pruned = prune(mixtureFilter.state());
 // Mixture components, or particles, held to a number.
 auto const bound =
     upkeep::whenSize(std::greater{}, 64, upkeep::pruneToSize(32));
-(void)bound(mixtureFilter.state());
+auto const bounded = bound(mixtureFilter.state());
 // A Gaussian, as a Kalman filter's.
 auto const repair = upkeep::repairCovariance();
-(void)repair(kalmanFilter.state());
+auto const repaired = repair(kalmanFilter.state());
 ```
 
 ## Execution policies and allocation

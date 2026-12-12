@@ -15,14 +15,17 @@ Most of the filters share one structure, a discrete variable and a Gaussian stat
 | Rao-Blackwellized particle | a sampled block | sampling |
 | Hidden Markov model | the whole state, Markov through $\Pi$ or a generator | enumeration, nothing Gaussian |
 
-Memoryless mixture noise is the IMM's case where every row of $\Pi$ is the same, and a persistent outlier process (bursts, a stuck sensor) is an IMM on the measurement side. A noise by mode (`ModeNoise`) names the mode axis whose values its components are:
+Memoryless mixture noise is the IMM's case where every row of $\Pi$ is the same, and a persistent outlier process (bursts, a stuck sensor) is an IMM on the measurement side. A noise by mode (`ModeNoise`) names the mode axis whose values its components are, and gives each a weight for the filters whose mode space has no such axis:
 
+<!-- snippet: tests/pages/filters.cpp noise-by-mode -->
 ```cpp
-auto const noise = Emrys::additiveNoise(Emrys::byMode<Sensor>(
-    Emrys::when<Inlier>(inlier), Emrys::when<Outlier>(outlier)));
+auto const noise = Emrys::additiveNoise(
+    Emrys::byMode<Sensor>(
+        Emrys::when<Inlier>(inlier).weight(0.9),
+        Emrys::when<Outlier>(outlier).weight(0.1)));
 ```
 
-An IMM whose mode space has that axis updates by it, and a filter with no mode space reads it as memoryless mixture noise. The two readings agree exactly where they should: an IMM whose chain on the sensor axis has identical rows, the alternatives' weights, is the first-order generalized pseudo-Bayesian estimator of [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001), §11.6, and that is a `KalmanFilter` whose noise is the mixture, collapsed after each update, since mixing through identical rows starts every mode from the one collapsed Gaussian. The test `ImmFilter.NoiseByModeIsMemorylessWhereNoModeSpaceHasItsAxis` checks that the two give the same state.
+An IMM whose mode space has that axis updates by it, and a filter with no mode space reads it as memoryless mixture noise of those weights. The two readings agree exactly where they should: an IMM whose chain on the sensor axis has identical rows, the alternatives' weights, is the first-order generalized pseudo-Bayesian estimator of [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001), §11.6, and that is a `KalmanFilter` whose noise is the mixture, collapsed after each update, since mixing through identical rows starts every mode from the one collapsed Gaussian. The test `ImmFilter.NoiseByModeIsMemorylessWhereNoModeSpaceHasItsAxis` checks that the two give the same state.
 
 ## The component comes first
 

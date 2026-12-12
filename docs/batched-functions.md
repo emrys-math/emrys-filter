@@ -1,17 +1,21 @@
 # Functions that take every point at once
 
-A function that costs more per call than per point, such as one that looks up a table, holds a lock, or calls into another runtime or a device, can take every point at once: `batched()`, given to its model, says it takes the points as the columns of a matrix `X` and writes their values into the output `Y` the library provides, `h(inSpace, outSpace, X, Y)`, or for a process model `f(inSpace, outSpace, X, dt, Y)`, with `values(Y)` a column per point (`Batched.h`).
+A function that costs more per call than per point, such as one that looks up a table, holds a lock, or calls into another runtime or a device, can take every point at once: `batched()`, given to its model, says it takes the points as the columns of a matrix `X` and writes their values into the output `Y` the library provides, `h(inSpace, outSpace, X, Y)`, or for a process model `f(inSpace, outSpace, X, dt, Y)`, with `values(Y)` a column per point (`Batched.h`). It returns nothing the library could size the output by, so its model names the output, with `writes()` or `outputSpace()`.
 
+<!-- snippet: tests/pages/measurement_models.cpp batched -->
 ```cpp
-// The terrain's height below the aircraft, looked up for every particle in
-// one pass.
+// The terrain's height below the aircraft, looked up for every point in
+// one call.
 auto const elevation = Emrys::measurementModel(
-    [&terrain](auto const & inSpace, auto const &, auto const & X, auto & Y) {
-      auto const position = Emrys::block<Position>(inSpace, X);
-      for (Eigen::Index j = 0; j < X.cols(); ++j)
-        Emrys::values(Y)(0, j) = terrain.height(position.col(j));
+    [&](auto const & inSpace, auto const &, auto const & X, auto & Y) {
+        auto const position = Emrys::block<Position>(inSpace, X);
+        for (Eigen::Index j = 0; j < X.cols(); ++j) {
+            Emrys::values(Y)(0, j) = terrain.height(position.col(j));
+        }
     },
-    Emrys::batched(), Emrys::reads(Emrys::path<Position>),
+    Emrys::batched(),
+    Emrys::reads(Emrys::path<Position>),
+    Emrys::outputSpace(Elevation{}),
     Emrys::additiveNoise(elevationNoise));
 ```
 
