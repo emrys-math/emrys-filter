@@ -20,7 +20,7 @@ Headers reviewed: `Spaces/Group.h`, `Checks/Group.h`, `Spaces/ExtendedPose.h`, t
 members of `Spaces/UnitQuaternion.h`, the carries in `Spaces/Reset.h` and `Models/Condition.h`,
 `roots::leftSide()` in `Distributions/Roots.h`, `Models/GroupModels.h`, `Models/Insertion.h`, and
 what changed for a pose's parts in `Models/ResolvedReads.h`, `Models/MeasurementReads.h`,
-`Models/ProcessModel.h`, `Models/Policies.h`, `Spaces/Indexing.h`, and `Distributions/Gaussian.h`.
+`Models/ProcessModel.h`, `Models/NamedArguments.h`, `Spaces/Indexing.h`, and `Distributions/Gaussian.h`.
 Tests: `tests/Spaces/group.cpp` and `tests/Models/carries.cpp`, `group_parts.cpp`,
 `group_run_time.cpp`, and `group_models.cpp`. Example: `examples/invariant_ekf.cpp`. Roadmap: step
 17zf.
@@ -75,7 +75,7 @@ change, when the questions below are closed.
   step** (§7).
 - **A sigma-point method gets the left side** (§8).
 - **Noise in a frame other than the body's is an uncertain input** that the dynamics read
-  [prediction-inputs], not a new kind of noise (§6).
+  [propagation-inputs], not a new kind of noise (§6).
 - **A published result is not confirmed again before building.** That the invariant filter does
   better than a conventional one from a large initial error, and that contact points and landmarks
   belong inside the group, are the literature's. The example shows the first; no test depends on
@@ -570,7 +570,7 @@ using Separate = Composite<Attitude, Velocity, Position, Foot, Bias>;
 
 // The attitude turned by a known rate. The model writes its Jacobian over the attitude's own differences.
 auto const turning = Emrys::processModel(
-    Emrys::writesJacobians([](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
+    [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
         Eigen::Quaterniond const step = UnitQuaternion::exp((dt * rate).eval());
         Eigen::Quaterniond const q{UnitQuaternion::map(block<Attitude>(in, x))};
         auto y = Emrys::zeros<double>(out);
@@ -580,7 +580,8 @@ auto const turning = Emrys::processModel(
         {
             Emrys::jacobian(output) = step.toRotationMatrix().transpose();
         }
-    }),
+    },
+    Emrys::writesJacobians(),
     Emrys::reads(path<Attitude>),
     Emrys::writes(path<Attitude>),
     Emrys::continuousNoise(0.01 * Eigen::Matrix3d::Identity())
@@ -594,8 +595,8 @@ auto const motion = Emrys::blockwise(
 );
 
 // The prior covariance is the identity but for the foot's rows, which are diag(1, 2, 3).
-auto const onPose = Emrys::predict(methods::linearized(), GaussianParams<State>{mean, covariance}, motion, dt);
-auto const onSeparate = Emrys::predict(methods::linearized(), GaussianParams<Separate>{mean, covariance}, motion, dt);
+auto const onPose = Emrys::propagate(methods::linearized(), GaussianParams<State>{mean, covariance}, motion, dt);
+auto const onSeparate = Emrys::propagate(methods::linearized(), GaussianParams<Separate>{mean, covariance}, motion, dt);
 apart(onPose.mean(), onSeparate.mean());   // 0.0e+00: the same values
 
 // The foot did not move in the world, and its rows are right-side steps, which turned.
@@ -624,14 +625,14 @@ walk on a foot has the Jacobian $\hat{R}'^T \hat{R}$ in the foot's rows, not the
   through, once however many parts are read. Differences and sigma points are then the pose's. A
   Jacobian or a matrix the model gives over the part has its columns turned by $\hat{R}$.
 - **Such a model's Jacobian over the state's rows depends on the rotation** even where the function
-  is affine. So `affineIn()` does not factor a part out, and `FixedStepModel` does not cache the
+  is affine. So `affine()` does not factor a part out, and `FixedStepModel` does not cache the
   transition of a model that touches a part.
 
 A measurement that reads the position alone, as an affine map and as a function:
 
 ```cpp
 auto const fix = Emrys::measurementModel(
-    Emrys::affineIn(Emrys::on<Emrys::TagPath<Body, Position>>(Eigen::Matrix3d::Identity())),
+    Emrys::affine(Emrys::on<Emrys::TagPath<Body, Position>>(Eigen::Matrix3d::Identity())),
     Emrys::additiveNoise(Eigen::Matrix3d{0.04 * Eigen::Matrix3d::Identity()})
 );
 auto const byMatrix = Emrys::update(onPose, Emrys::observe(fix, z));
@@ -654,8 +655,8 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 >
 > *Since the rebase onto 0.2.0's `dev` (2026-11-27).* `dev` removed a measurement given its matrix
 > and its reads, `measurementModel(H, reads(path<...>), noise)`, for an affine map,
-> `measurementModel(affineIn(on<Name>(H)), noise)` (#13). The port spells the fix on a part as
-> `affineIn(on<TagPath<Body, Position>>(H))`, and it equals the whole-state model as the matrix
+> `measurementModel(affine(on<Name>(H)), noise)` (#13). The port spells the fix on a part as
+> `affine(on<TagPath<Body, Position>>(H))`, and it equals the whole-state model as the matrix
 > did, its columns turned by $\hat{R}$. A function that returns its Jacobian is now one that
 > writes it, marked `writesJacobians()` (Q8's note). Not yet tested on a part: a batched function,
 > and a composition of measurement parts that write their Jacobians.
@@ -692,8 +693,8 @@ auto const drift = Emrys::processModel(
     Emrys::writes(path<Attitude>, path<Position>),
     Emrys::continuousNoise(Emrys::on<Position>(alongWorldX))
 );
-auto const separate = Emrys::predict(methods::linearized(), GaussianParams<Separate>{facingY, sure}, drift, 1.0);
-auto const pose = Emrys::predict(methods::linearized(), GaussianParams<Pose>{facingY, sure}, drift, 1.0);
+auto const separate = Emrys::propagate(methods::linearized(), GaussianParams<Separate>{facingY, sure}, drift, 1.0);
+auto const pose = Emrys::propagate(methods::linearized(), GaussianParams<Pose>{facingY, sure}, drift, 1.0);
 // Composite, world-frame variances of the position: 1.00 0.00 0.00
 // Pose, world-frame variances of the position:      0.00 1.00 0.00
 ```
@@ -754,7 +755,7 @@ for (double const scale : {1.0, -2.0})   // two prior means far apart
 {
     auto const prior = GaussianParams<State>{meanAt(scale), covariance};
     auto const predicted =
-        Emrys::predict(methods::linearized(), prior, motion, dt, GaussianParams<Twist>{twist, twistNoise});
+        Emrys::propagate(methods::linearized(), prior, motion, dt, GaussianParams<Twist>{twist, twistNoise});
     Eigen::Matrix<double, 9, 3> const cross = full(predicted).topRightCorner<9, 3>();
     apart(cross, f * covariance.topRightCorner<9, 3>());   // 0.0e+00 at both: one F at every estimate
 }
@@ -784,7 +785,7 @@ method named in `observe()` is taken instead, as the last two lines show.
 
 Two more mechanisms were planned. A user's group-affine model writes its Jacobian, marked
 `writesJacobians()`, over its blocks' own differences (§6); that works, and the inertial
-mechanization, which is EmrysNavigation's [lie-groups], is such a model. `affineIn()` extended to a
+mechanization, which is EmrysNavigation's [lie-groups], is such a model. `affine()` extended to a
 group block, to mean that $f(x \boxplus \delta) \boxminus f(x) = F \delta$ with $F$ independent of
 $x$, is not built: [affine-coordinates] still treats every block that is not linear as nonlinear.
 Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size, so with it
@@ -796,7 +797,7 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 >
 > *Proposed.* The built-in models and `writesJacobians()`, with `DefaultCarry` and `DefaultMethod`.
 > The requirement is only partly met. The example's mechanization (§10) is written as a function
-> and differentiated at every step; the family's right Jacobian is a quadrature (§3); `affineIn()`
+> and differentiated at every step; the family's right Jacobian is a quadrature (§3); `affine()`
 > on a group block is not built; and there is no benchmark of the invariant filter's step against
 > a hand-written one, which "does not differentiate at each step" needs, being a claim about cost
 > ([benchmarks.md](../design/benchmarks.md)). The spelling of $b$,
@@ -807,8 +808,8 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > `withJacobian(y, J)`, now internal, by one marked `writesJacobians()` that writes `value(y)` and,
 > when asked, `jacobian(y)` [returned-jacobians]. The port changes only the spelling: such a
 > function writes its Jacobian over its blocks' own differences, as one that returned it did, and
-> the library turns it as §6 says. `dev` also gave constant items to `affineIn()`
-> (`affineIn(on<Name>(H))`), the spelling a group block's $F$ would take if `affineIn()` were
+> the library turns it as §6 says. `dev` also gave constant items to `affine()`
+> (`affine(on<Name>(H))`), the spelling a group block's $F$ would take if `affine()` were
 > extended to it; nothing of that is built.
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
@@ -870,9 +871,9 @@ auto const rightSide = Emrys::update(prior, Emrys::observe(methods::cubature(), 
 
 // A motion that is not group-affine, so that the side shows.
 // bend, as in tests/Models/carries.cpp, has additiveNoise(), the Q of one step, which only fixedStep() predicts.
-auto const onBody = Emrys::predict(prior, Emrys::fixedStep(bend, dt, methods::cubature()));
+auto const onBody = Emrys::propagate(prior, Emrys::fixedStep(bend, dt, methods::cubature()));
 auto const onWorld =
-    Emrys::predict(prior, Emrys::fixedStep(bend, dt, methods::spread(methods::cubature(), Emrys::roots::leftSide())));
+    Emrys::propagate(prior, Emrys::fixedStep(bend, dt, methods::spread(methods::cubature(), Emrys::roots::leftSide())));
 apart(full(onBody), full(onWorld));   // 9.5e-02
 ```
 
@@ -895,7 +896,7 @@ sigma-point method without iterating
 ```
 
 The left side is also refused, at compile time, from a square-root form's factor and in a
-transform that factors out `affineIn()` coordinates.
+transform that factors out `affine()` coordinates.
 
 > **Q9.** How does a sigma-point method get the left side? That it does is decided. Undecided:
 > whether the policy of the update is the side and not only the carry; how a prediction chooses,
@@ -973,7 +974,7 @@ auto const motion = Emrys::blockwise(
     Emrys::onEach<Emrys::TagPath<Body, Feet>>(Emrys::RandomWalk<Foot>{0.05}),
     Emrys::RandomWalk<Bias>{0.001}
 );
-auto const predicted = Emrys::predict(methods::linearized(), state, motion, 0.4);
+auto const predicted = Emrys::propagate(methods::linearized(), state, motion, 0.4);
 // the second foot after the prediction: 1.5624 -1.7046 -0.0647
 
 // The feet seen from the body through the legs, y_i = R^T (f_i - p): reads(path<Attitude>, path<Position>,
@@ -1022,7 +1023,7 @@ auto const motion = Emrys::blockwise(mechanization(gyroDensity, accelDensity), E
 auto group = Emrys::KalmanFilter{motion, groupPrior};
 auto blocks = Emrys::KalmanFilter{motion, blockPrior};
 
-group.predict(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
+group.propagate(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
 auto const sight = Emrys::observedInBody<Body>(
     landmark,
     std::tuple{Emrys::on<Position>(1.0)},
@@ -1130,16 +1131,16 @@ nor the negative compile tests, the sanitizers, or libc++.
 
 - A closed form for the family's right Jacobian (§3).
 - The carries in the square-root and information forms (§5), the left side from a square-root
-  form's factor and with `affineIn()` factoring (§8), and both under an iterated sigma-point
+  form's factor and with `affine()` factoring (§8), and both under an iterated sigma-point
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
-- `affineIn()` on a group block, and the benchmark of the invariant filter's step (§7).
+- `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
 - `insert()` by a model on the other forms and on a filter (§9).
 - The messages and comments that still say "composition" for what `blockwise()` makes.
 - The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
   carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates] and
-  [fixed-step-models] change if `affineIn()` is extended.
+  [fixed-step-models] change if `affine()` is extended.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.

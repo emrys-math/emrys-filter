@@ -63,7 +63,8 @@ template <typename Reads, typename R, typename Method>
 sidedMethod(R const & resolved, Method const & method)
 {
     using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
-    if constexpr (std::is_same_v<Carry, carries::Adjoint> && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>)
+    if constexpr (std::is_same_v<Carry, carries::Adjoint>
+                  && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>)
     {
         return onLeftSide(method);
     }

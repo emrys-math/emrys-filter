@@ -16,7 +16,7 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
-#include <EmrysFilter/Models/Policies.h>
+#include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Spaces/ExtendedPose.h>
 #include <EmrysFilter/Spaces/Group.h>

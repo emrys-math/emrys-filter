@@ -148,9 +148,9 @@ main()
             Eigen::Vector3d const worldAcceleration{std::cos(0.4 * t), std::sin(0.6 * t), 0.3 * std::cos(0.9 * t)};
             Emrys::ValueVector<Accel> const accel = attitude.conjugate() * (worldAcceleration - gravity);
             truth =
-                Emrys::simulate<GroupState>(truth, motion, rng, dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
-            group.predict(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
-            blocks.predict(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
+                Emrys::simulate<GroupState>(truth, motion, dt, rng, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
+            group.propagate(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
+            blocks.propagate(dt, Emrys::sure<Gyro>(gyro), Emrys::sure<Accel>(accel));
 
             if (k % sightEvery == 0)
             {

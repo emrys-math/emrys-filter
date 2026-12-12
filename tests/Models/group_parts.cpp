@@ -123,7 +123,7 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
         Emrys::additiveNoise(fixNoise())
     );
     auto const byMatrix = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Emrys::TagPath<Body, Position>>(Eigen::Matrix3d::Identity())),
+        Emrys::affine(Emrys::on<Emrys::TagPath<Body, Position>>(Eigen::Matrix3d::Identity())),
         Emrys::additiveNoise(fixNoise())
     );
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
@@ -155,7 +155,7 @@ auto
 turning()
 {
     return Emrys::processModel(
-        Emrys::writesJacobians([](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
+        [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
             Eigen::Quaterniond const step = UnitQuaternion::exp((dt * rate).eval());
             Eigen::Quaterniond const q{UnitQuaternion::map(block<Attitude>(in, x))};
             auto y = Emrys::zeros<double>(out);
@@ -165,7 +165,8 @@ turning()
             {
                 Emrys::jacobian(output) = step.toRotationMatrix().transpose();
             }
-        }),
+        },
+        Emrys::writesJacobians(),
         Emrys::reads(path<Attitude>),
         Emrys::writes(path<Attitude>),
         Emrys::continuousNoise(0.01 * Eigen::Matrix3d::Identity())
@@ -204,8 +205,8 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     );
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     double const dt = 0.4;
-    auto const expected = Emrys::predict(methods::linearized(), prior, wholeStateMotion(), dt);
-    auto const predicted = Emrys::predict(methods::linearized(), prior, sideBySide, dt);
+    auto const expected = Emrys::propagate(methods::linearized(), prior, wholeStateMotion(), dt);
+    auto const predicted = Emrys::propagate(methods::linearized(), prior, sideBySide, dt);
     // The velocity's noise drives the position within the step, which the whole-state model's discretization
     // of a diagonal density leaves out: compare the means and the covariance apart from that block.
     EXPECT_LT(Emrys::minus<State>(predicted.mean(), expected.mean()).norm(), 1e-12);
@@ -273,7 +274,7 @@ TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
         Emrys::additiveNoise(Emrys::on<Body>(bodyNoise), Emrys::on<Bias>(biasNoise))
     );
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const predicted = Emrys::predict(prior, Emrys::fixedStep(hold, 1.0, methods::linearized()));
+    auto const predicted = Emrys::propagate(prior, Emrys::fixedStep(hold, 1.0, methods::linearized()));
     StateMatrix expected = priorCovariance();
     expected.topLeftCorner<12, 12>() += bodyNoise;
     expected.bottomRightCorner<3, 3>() += biasNoise;
@@ -289,7 +290,7 @@ TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
         Emrys::writes(path<Body>, path<Bias>),
         Emrys::additiveNoise(Emrys::on<Emrys::TagPath<Body, Foot>>(footNoise))
     );
-    StateMatrix const withFoot = Emrys::predict(prior, Emrys::fixedStep(holdFoot, 1.0, methods::linearized()))
+    StateMatrix const withFoot = Emrys::propagate(prior, Emrys::fixedStep(holdFoot, 1.0, methods::linearized()))
                                      .covarianceLower()
                                      .selfadjointView<Eigen::Lower>();
     StateMatrix expectedFoot = priorCovariance();

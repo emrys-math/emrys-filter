@@ -188,7 +188,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     );
     double const dt = 0.4;
     Eigen::MatrixXd const before = state.covarianceLower().selfadjointView<Eigen::Lower>();
-    auto const predicted = Emrys::predict(methods::linearized(), state, motion, dt);
+    auto const predicted = Emrys::propagate(methods::linearized(), state, motion, dt);
     Eigen::MatrixXd const after = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
     // Each foot stays where it was in the world, so its rows turn from those at the old attitude to those at the new.
     Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();

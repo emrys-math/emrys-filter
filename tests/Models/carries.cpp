@@ -237,8 +237,9 @@ TEST(Carries, TwistPredictionHasTheAdjointAsItsJacobian)
     for (auto const & method : {0, 1})
     {
         auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
-        auto const predicted = method == 0 ? Emrys::predict(prior, Emrys::fixedStep(motion, dt, methods::linearized()))
-                                           : Emrys::predict(prior, Emrys::fixedStep(motion, dt, methods::unscented()));
+        auto const predicted = method == 0
+                                 ? Emrys::propagate(prior, Emrys::fixedStep(motion, dt, methods::linearized()))
+                                 : Emrys::propagate(prior, Emrys::fixedStep(motion, dt, methods::unscented()));
         Matrix6 const cov = Matrix6{predicted.covarianceLower().selfadjointView<Eigen::Lower>()};
         // Exactly linear in the differences, so the sigma points give the linearized result.
         EXPECT_LT((cov - (f * priorCovariance() * f.transpose() + noise)).norm(), method == 0 ? 1e-12 : 1e-9);
@@ -330,8 +331,8 @@ TEST(Carries, PredictionSpreadsOnTheLeftSideByItsMethod)
         Emrys::additiveNoise(Matrix6{0.01 * Matrix6::Identity()})
     );
     auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
-    auto const body = Emrys::predict(prior, Emrys::fixedStep(motion, 0.5, methods::cubature()));
-    auto const world = Emrys::predict(
+    auto const body = Emrys::propagate(prior, Emrys::fixedStep(motion, 0.5, methods::cubature()));
+    auto const world = Emrys::propagate(
         prior,
         Emrys::fixedStep(motion, 0.5, methods::spread(methods::cubature(), Emrys::roots::leftSide()))
     );

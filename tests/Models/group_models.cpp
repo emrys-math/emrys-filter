@@ -102,7 +102,7 @@ TEST(GroupModels, BodyVelocityHasTheSameJacobianAtEveryEstimate)
     {
         auto const prior = GaussianParams<State>{priorMean(scale), priorCovariance()};
         auto const predicted =
-            Emrys::predict(methods::linearized(), prior, motion, dt, GaussianParams<Twist>{twist, twistNoise});
+            Emrys::propagate(methods::linearized(), prior, motion, dt, GaussianParams<Twist>{twist, twistNoise});
         StateMatrix expected = priorCovariance();
         expected.topLeftCorner<9, 9>() = f * priorCovariance().topLeftCorner<9, 9>() * f.transpose();
         expected.topRightCorner<9, 3>() = f * priorCovariance().topRightCorner<9, 3>();
@@ -185,7 +185,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
         Emrys::additiveNoise(noise())
     );
     auto const velocityByMatrix = Emrys::measurementModel(
-        Emrys::affineIn(Emrys::on<Velocity>(Eigen::Matrix3d::Identity())),
+        Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix3d::Identity())),
         Emrys::additiveNoise(noise())
     );
     auto const bySpeed = Emrys::update(prior, Emrys::observe(speed, z));
