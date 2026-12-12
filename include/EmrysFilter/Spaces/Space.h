@@ -831,7 +831,7 @@ minus(S const & space, Eigen::MatrixBase<ADerived> const & a, Eigen::MatrixBase<
  *
  * A model need not use it: on a Linear space it is <tt>x - d</tt>, and the filter normalizes the
  * values a model returns, so bare arithmetic is a choice for plainness that is right wherever the
- * space's plus() is addition (docs/usage.md, Conventions).
+ * space's plus() is addition (docs/spaces.md).
  */
 template <Space S, typename XDerived, typename DDerived>
 [[nodiscard]] auto

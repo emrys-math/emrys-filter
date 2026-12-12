@@ -4,7 +4,7 @@
 // FadingMemory wraps a KalmanRecursion and inflates each propagated covariance by alpha squared, a fading-memory
 // filter that forgets old measurements, which the library doesn't ship. It meets the Recursion concept by its
 // interface alone, with nothing of the library's specialized, so it runs inside a KalmanFilter and on each component
-// of a MixtureFilter [filters-and-recursions], [user-extension-points]. usage.md, "Writing a recursion", shows it.
+// of a MixtureFilter [filters-and-recursions], [user-extension-points]. docs/recursions.md shows it.
 // FadingModes does the same to each mode of a hybrid over an ImmRecursion, for tests/Filters/imm_filter.cpp, and runs
 // inside an ImmFilter. Guarded wraps either with a check of the caller's on each propagated state, so that its
 // propagate() returns a std::expected where the inner recursion's returns nothing, the other result Recursion allows,

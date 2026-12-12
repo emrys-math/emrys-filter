@@ -28,7 +28,7 @@ namespace Emrys
  * from a recursion passed to the constructor, <tt>MixtureFilter{recursion, mixture}</tt>. So a
  * recursion of the user's own, a method the library doesn't take
  * (decisions.md [user-extension-points]), runs over one state or over each component of a mixture
- * with nothing of the library's changed; usage.md, "Writing a recursion", shows one that wraps a
+ * with nothing of the library's changed; docs/recursions.md shows one that wraps a
  * KalmanRecursion.
  *
  * The concept checks what it can without a measurement: the type members \c Scalar, a RealScalar;

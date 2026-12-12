@@ -1,6 +1,6 @@
 # How EmrysFilter's calls are written
 
-An estimator in EmrysFilter is built from calls inside calls, such as `measurementModel(h, reads(...), additiveNoise(on<Range>(R)))`. Each piece of such an expression follows one of a few patterns, and each pattern has one purpose. This page names the patterns, says what each is for, and says how to tell which one a call is. [usage.md](usage.md) shows how to build an estimator from them.
+An estimator in EmrysFilter is built from calls inside calls, such as `measurementModel(h, reads(...), additiveNoise(on<Range>(R)))`. Each piece of such an expression follows one of a few patterns, and each pattern has one purpose. This page names the patterns, says what each is for, and says how to tell which one a call is. [usage.md](usage.md) lists the pages that show how to build an estimator from them.
 
 ## One measurement, taken apart
 
@@ -69,7 +69,7 @@ The types below are built with braces and no template arguments, which they dedu
 | Type | Arguments | What they are |
 |---|---|---|
 | `KalmanFilter`, `SqrtKalmanFilter`, `InfoFilter`, `SqrtInfoFilter`, `UdKalmanFilter` | `{model, prior, [method], [upkeep]}` | The prior is a `GaussianParams`, `SqrtGaussianParams`, `InfoGaussianParams`, `SqrtInfoGaussianParams`, or `UdGaussianParams`, in the order of the filters |
-| `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote (usage.md, Writing a recursion), which holds the model and the method |
+| `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote ([recursions.md](recursions.md)), which holds the model and the method |
 | `GaussianMixtureFilter` | `{model, mixture, [method], [upkeep]}` | A `GaussianMixtureParams` |
 | `MixtureFilter` | `{model, mixture, [method], [upkeep]}`, `{chain, motion, mixture, [method], [upkeep]}`, `{recursion, mixture, [upkeep]}` | A `MixtureParams`; given a chain and a motion, a mixture of `HybridGaussian` components |
 | `ImmFilter` | `{chain, motion, prior, [method], [upkeep]}`, `{model, prior, [method], [upkeep]}`, `{recursion, prior, [upkeep]}` | A `HybridParams`; the model a `SwitchingModel` |

@@ -4,7 +4,7 @@
 // mean with weight W0 and the 2n points at sqrt(n / (1 - W0)) along the root's columns, each of weight
 // (1 - W0) / (2n), which is Unscented<1, 0, kappa> with kappa = n W0 / (1 - W0). It meets PointSet by its two static
 // members alone, with nothing of the library's specialized, so it is a TransformMethod a sensor or a filter takes
-// [sigma-point-sets], [user-extension-points]. usage.md, "Writing a sigma-point set", shows it.
+// [sigma-point-sets], [user-extension-points]. docs/sigma-points.md shows it.
 
 #include <Eigen/Core>
 
