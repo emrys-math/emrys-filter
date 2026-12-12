@@ -72,7 +72,7 @@ A filter started from a grid soon holds many components whose weight the measure
 auto const prune = Emrys::upkeep::pruneBelow(1e-6);
 ```
 
-[upkeep.md](upkeep.md) lists the pruning actions and the triggers that run one only when it is needed, and says how a filter can hold its upkeep. Pruning cannot be undone, so gate the measurements before it, or give the sensor a noise with an outlier component, as below: one outlier while the posterior is still spread can move the weight off the truth.
+[upkeep.md](upkeep.md) lists the pruning actions and the triggers that run one only when it is needed, and says how a filter can hold its upkeep. Pruning cannot be undone, so gate the measurements before it, or give the sensor a noise with an outlier component, as below: one outlier while the posterior is still spread can move the weight off the truth. Before an update by a precise nonlinear measurement, `upkeep::splitByNonlinearity()` splits the components the measurement is too nonlinear for, as [upkeep.md](upkeep.md) says.
 
 ## Reading the state
 

@@ -8,9 +8,9 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 
 | Call | Named arguments | Marks | Policies | Refuses |
 |---|---|---|---|---|
-| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()` | | | `outputSpace()`, `logLikelihood()`, `sample()` |
-| `measurementModel()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `logLikelihood()`, `sample()`, `batched()`, `writesJacobians()` | | | `continuousNoise()` |
-| `transform()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `batched()`, `writesJacobians()` | `withCross()`, `linearizedAbout()`, `sure()` | `methods::` | |
+| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()` | | | `outputSpace()`, `logLikelihood()`, `sample()`, `writesHessians()` |
+| `measurementModel()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `logLikelihood()`, `sample()`, `batched()`, `writesJacobians()`, `writesHessians()` | | | `continuousNoise()` |
+| `transform()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `batched()`, `writesJacobians()` | `withCross()`, `withSecondDifferences()`, `linearizedAbout()`, `sure()` | `methods::` | |
 | `logLikelihood()` | `batched()` | | | |
 | `reads()` | | `on()` | | |
 | `affine()` | `offset()` | `on()`, `onEach()`, `shared()` | | |
@@ -57,6 +57,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `reads()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `sample()` | `measurementModel()` | `processModel()` |
 | `writes()` | `processModel()`, `measurementModel()`, `transform()` | |
+| `writesHessians()` | `measurementModel()` | `processModel()` |
 | `writesJacobians()` | `processModel()`, `measurementModel()`, `transform()` | |
 
 <!-- end lookup -->
@@ -78,6 +79,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `sure()` | `transform()`, `observe()`, `propagate()` |
 | `when()` | `byMode()` |
 | `withCross()` | `transform()` |
+| `withSecondDifferences()` | `transform()` |
 
 <!-- end lookup -->
 
