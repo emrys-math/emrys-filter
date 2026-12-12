@@ -192,6 +192,7 @@ if(EMRYS_FILTER_TEST_SHARD_programs)
     pages/measurement_models.cpp
     pages/filters.cpp
     pages/kalman_forms.cpp
+    pages/mixture_filters.cpp
     pages/multiple_models.cpp
     pages/smoothers.cpp
     pages/upkeep.cpp
