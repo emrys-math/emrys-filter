@@ -1,7 +1,8 @@
 // One implementation of the ranging EKF on a Cortex-M, for the footprint table of claim 6
 // [embedded-builds]: the case of 3D with 6 anchors in float with the analytic Jacobian, stepped
 // over a simulated run, by the implementation FOOTPRINT_FILTER names: 1 EmrysFilter, 2 the
-// hand-written Eigen EKF of the benchmarks, 3 TinyEKF. 0 runs the simulator alone, which every
+// hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form 4 EmrysFilter and 5
+// KFCore. 0 runs the simulator alone, which every
 // program shares, so that a filter's footprint is its program's less that one's. A program passes
 // when its estimate ends within 2 m of the true position, which each filter's does.
 
@@ -16,8 +17,12 @@
 #    include "../ranging/eigen_ranging.h"
 #elif FOOTPRINT_FILTER == 3
 #    include "../ranging/tinyekf_ranging.h"
+#elif FOOTPRINT_FILTER == 4
+#    include "../ranging/emrys_ranging_kinds.h"
+#elif FOOTPRINT_FILTER == 5
+#    include "../ranging/kfcore_ranging.h"
 #elif FOOTPRINT_FILTER != 0
-#    error "FOOTPRINT_FILTER is 0, the simulator alone, or 1 to 3, a filter"
+#    error "FOOTPRINT_FILTER is 0, the simulator alone, or 1 to 5, a filter"
 #endif
 
 namespace
@@ -36,6 +41,12 @@ constexpr char const * Name = "hand code";
 #elif FOOTPRINT_FILTER == 3
 using Filter = Ranging::TinyEkfRanging<Dimension, AnchorCount, float>;
 constexpr char const * Name = "TinyEKF";
+#elif FOOTPRINT_FILTER == 4
+using Filter = Ranging::EmrysRangingKind<Dimension, AnchorCount, Ranging::FilterKind::UdEkf, float>;
+constexpr char const * Name = "EmrysFilter U-D";
+#elif FOOTPRINT_FILTER == 5
+using Filter = Ranging::KfCoreRanging<Dimension, AnchorCount>;
+constexpr char const * Name = "KFCore";
 #else
 constexpr char const * Name = "simulator";
 #endif

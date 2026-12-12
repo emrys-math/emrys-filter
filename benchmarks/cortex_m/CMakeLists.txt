@@ -1,8 +1,8 @@
 # The Cortex-M build [embedded-builds]: the ranging benchmark's float tests for the Cortex-M4F and
 # the Cortex-M7, with no heap, no exceptions, and no RTTI, run under QEMU or on a board, the code
 # size and stack use of one ranging EKF by each implementation, EmrysFilter, the hand-written Eigen
-# EKF, and TinyEKF, beside the simulator they share, and on a board the cycles of a step of each
-# (claim 6). A project of its own, built with the Arm GNU toolchain (arm-none-eabi.cmake):
+# EKF, and TinyEKF, and of the ranging EKF in U-D form by EmrysFilter and KFCore, beside the
+# simulator they share, and on a board the cycles of a step of each (claim 6). A project of its own, built with the Arm GNU toolchain (arm-none-eabi.cmake):
 #
 #   cmake -S benchmarks/cortex_m -B build/cortex-m -G Ninja
 #   cmake --build build/cortex-m
@@ -83,6 +83,31 @@ FetchContent_Declare(tinyekf
 )
 FetchContent_MakeAvailable(tinyekf)
 
+# KFCore, the U-D filter a user on a microcontroller would otherwise pick, fetched at the commit the
+# desktop benchmarks fetch. Its U-D filter and the two files it calls are compiled as C into the
+# KFCore programs, without warnings, since they are not this project's code. KALMAN_MAX_STATE_SIZE
+# sizes its scratch arrays, which are on the stack; six is the largest state of the ranging cases.
+FetchContent_Declare(kfcore
+  URL https://github.com/jnz/KFCore/archive/e57d02843fc994893f38ad851175cbe4af99fa1f.tar.gz
+  URL_HASH SHA256=8c01bc55705d505e335cacd4190cdb98b4e846f355e25417659454bf29bef10c
+)
+FetchContent_MakeAvailable(kfcore)
+set(EMRYS_KFCORE_SOURCES
+  ${kfcore_SOURCE_DIR}/c/kalman_udu.c
+  ${kfcore_SOURCE_DIR}/c/linalg.c
+  ${kfcore_SOURCE_DIR}/c/miniblas.c
+)
+set_source_files_properties(${EMRYS_KFCORE_SOURCES} PROPERTIES
+  COMPILE_OPTIONS -w
+  COMPILE_DEFINITIONS KALMAN_MAX_STATE_SIZE=6
+)
+
+# The KFCore sources and header for the program target.
+function(emrys_cortex_m_kfcore target)
+  target_sources(${target} PRIVATE ${EMRYS_KFCORE_SOURCES})
+  target_include_directories(${target} SYSTEM PRIVATE ${kfcore_SOURCE_DIR}/c)
+endfunction()
+
 enable_testing()
 
 # The program target for the core core from the sources that follow, with no heap, exceptions, or
@@ -104,8 +129,8 @@ function(emrys_cortex_m_program target core test)
   # users the same.
   target_compile_definitions(${target} PRIVATE EIGEN_ALLOCA=__builtin_alloca)
   target_compile_options(${target} PRIVATE
-    ${flags} -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fstack-usage
-    -Wall -Wextra -Wpedantic -Werror -Wno-psabi
+    ${flags} $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti> -ffunction-sections -fdata-sections
+    -fstack-usage -Wall -Wextra -Wpedantic -Werror -Wno-psabi
   )
   # No startup files: startup.cpp is the startup, and its _sbrk fails any program that allocates.
   # The target's memory map includes sections.ld, found in this directory by -L.
@@ -145,20 +170,22 @@ function(emrys_cortex_m_program target core test)
 endfunction()
 
 # The footprint programs, by the value of FOOTPRINT_FILTER that footprint.cpp reads.
-set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf)
+set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf emrysfilter_ud kfcore)
 
 set(footprint_arguments)
 set(footprint_targets)
 set(cycles_targets)
 foreach(core IN LISTS EMRYS_CORES)
   emrys_cortex_m_program(ranging_${core} ${core} cortex_m.ranging.${core} ranging.cpp startup.cpp)
-  foreach(index RANGE 3)
+  foreach(index RANGE 5)
     list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
     set(target footprint_${name}_${core})
     emrys_cortex_m_program(${target} ${core} cortex_m.footprint.${name}.${core} footprint.cpp startup.cpp)
     target_compile_definitions(${target} PRIVATE FOOTPRINT_FILTER=${index})
     if(name STREQUAL "tinyekf")
       target_include_directories(${target} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+    elseif(name STREQUAL "kfcore")
+      emrys_cortex_m_kfcore(${target})
     endif()
     list(APPEND footprint_arguments
       ${core} ${name} $<TARGET_FILE:${target}> ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir)
@@ -167,13 +194,15 @@ foreach(core IN LISTS EMRYS_CORES)
   # The cycles of a step, on a board only, since QEMU does not model the cycle counter: a program
   # per filter, by the value of CYCLES_FILTER that cycles.cpp reads, numbered as the footprint's.
   if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo")
-    foreach(index RANGE 1 3)
+    foreach(index RANGE 1 5)
       list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
       set(target cycles_${name}_${core})
       emrys_cortex_m_program(${target} ${core} cortex_m.cycles.${name}.${core} cycles.cpp startup.cpp)
       target_compile_definitions(${target} PRIVATE CYCLES_FILTER=${index})
       if(name STREQUAL "tinyekf")
         target_include_directories(${target} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+      elseif(name STREQUAL "kfcore")
+        emrys_cortex_m_kfcore(${target})
       endif()
       list(APPEND cycles_targets ${target})
     endforeach()

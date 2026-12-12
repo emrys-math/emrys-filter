@@ -179,8 +179,10 @@ if(EMRYS_FILTER_BUILD_TESTS)
   set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
   add_link_options("$<$<CXX_COMPILER_ID:MSVC>:/PDBPAGESIZE:8192>")
   if(NOT EMRYS_FILTER_TEST_FULL_DEBUG_INFO)
+    # C++ only: the flags follow the C++ compiler, and a fetched C library, such as KFCore, may be
+    # compiled by another, as cc is GCC under the clang preset on Linux.
     add_compile_options(
-      "$<$<CONFIG:Debug>:$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Og;-gline-tables-only>$<$<CXX_COMPILER_ID:GNU>:-Og;-g1>>"
+      "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Og;-gline-tables-only>$<$<CXX_COMPILER_ID:GNU>:-Og;-g1>>"
     )
   endif()
 

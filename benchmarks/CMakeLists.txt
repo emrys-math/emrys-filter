@@ -44,6 +44,33 @@ if(EMRYS_FILTER_BENCHMARK_TINYEKF)
   target_include_directories(emrys_filter_tinyekf SYSTEM INTERFACE "${tinyekf_SOURCE_DIR}/src")
 endif()
 
+# KFCore, a C Kalman filter library for microcontrollers, whose U-D filter is another
+# implementation of the ranging EKF in U-D form (claims 6 and 9, issue #35). It is fetched at its
+# last commit, for the benchmarks alone, like mherb/kalman; the repository has no CMakeLists.txt,
+# so its U-D filter and the two files it calls are built here as C, without the library's warnings,
+# and its header comes in as a system include. KALMAN_MAX_STATE_SIZE sizes its scratch arrays,
+# which are on the stack; six is the largest state of the ranging cases.
+option(EMRYS_FILTER_BENCHMARK_KFCORE "Build the ranging benchmark against KFCore, which is fetched" ON)
+if(EMRYS_FILTER_BENCHMARK_KFCORE)
+  enable_language(C)
+  FetchContent_Declare(kfcore
+    URL https://github.com/jnz/KFCore/archive/e57d02843fc994893f38ad851175cbe4af99fa1f.tar.gz
+    URL_HASH SHA256=8c01bc55705d505e335cacd4190cdb98b4e846f355e25417659454bf29bef10c
+  )
+  FetchContent_MakeAvailable(kfcore)
+  add_library(emrys_filter_kfcore STATIC
+    "${kfcore_SOURCE_DIR}/c/kalman_udu.c"
+    "${kfcore_SOURCE_DIR}/c/linalg.c"
+    "${kfcore_SOURCE_DIR}/c/miniblas.c"
+  )
+  set_target_properties(emrys_filter_kfcore PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_compile_definitions(emrys_filter_kfcore PRIVATE KALMAN_MAX_STATE_SIZE=6)
+  target_include_directories(emrys_filter_kfcore SYSTEM INTERFACE "${kfcore_SOURCE_DIR}/c")
+  if(NOT MSVC)
+    target_link_libraries(emrys_filter_kfcore PRIVATE m)
+  endif()
+endif()
+
 # FrancoisCarouge/Kalman, a C++ Kalman filter library over a linear algebra backend its user
 # supplies, another implementation of the ranging EKF (claim 9). It is fetched at the commit it was
 # first benchmarked at, for the benchmarks alone, like mherb/kalman; its last release, 0.5.3, has no
@@ -111,6 +138,13 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs)
     )
     target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_tinyekf)
   endif()
+  if(EMRYS_FILTER_BENCHMARK_KFCORE)
+    target_sources(emrys_filter_benchmark_tests PRIVATE
+      ranging/kfcore_agreement.cpp
+      ranging/kfcore_allocation.cpp
+    )
+    target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_kfcore)
+  endif()
   if(EMRYS_FILTER_BENCHMARK_CAROUGE)
     target_sources(emrys_filter_benchmark_tests PRIVATE
       ranging/carouge_agreement.cpp
@@ -171,6 +205,13 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     target_compile_options(emrys_filter_tinyekf_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
     list(APPEND benchmark_commands COMMAND emrys_filter_tinyekf_benchmark)
   endif()
+  # The ranging U-D EKF against KFCore's, and the accuracy of each form in float.
+  if(EMRYS_FILTER_BENCHMARK_KFCORE)
+    add_executable(emrys_filter_kfcore_benchmark ranging/kfcore_benchmark.cpp)
+    target_link_libraries(emrys_filter_kfcore_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_kfcore)
+    target_compile_options(emrys_filter_kfcore_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
+    list(APPEND benchmark_commands COMMAND emrys_filter_kfcore_benchmark)
+  endif()
   # The ranging EKF against FrancoisCarouge/Kalman's, whose filter is in a translation unit of its
   # own (ranging/carouge_ranging.h says why).
   if(EMRYS_FILTER_BENCHMARK_CAROUGE)
@@ -190,7 +231,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   add_custom_target(benchmark
     ${benchmark_commands}
     USES_TERMINAL
-    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, FrancoisCarouge/Kalman, and OpenCV"
+    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, KFCore, FrancoisCarouge/Kalman, and OpenCV"
   )
 endif()
 

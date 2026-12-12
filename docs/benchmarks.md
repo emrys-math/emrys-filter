@@ -296,6 +296,7 @@ The largest distance over the timed run, relative to the size of the mean and of
 
 - The particle filter's scaling with threads under `std::execution::par`.
 - The price of each option (update form, Gaussian form, sigma points) relative to the plain EKF.
+- The U-D EKF against KFCore's, on x86-64 and on the boards, and the accuracy of each form in `float` as the measurement grows more precise than the prior (`emrys_filter_kfcore_benchmark`, and the `emrysfilter_ud` and `kfcore` programs of `benchmarks/cortex_m`).
 
 ## Machines
 

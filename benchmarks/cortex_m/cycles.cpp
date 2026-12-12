@@ -1,7 +1,8 @@
 // Cycles per step of the ranging EKF on a Cortex-M board, for claim 6 [embedded-builds]: the cases
 // of 2D with 4 anchors and 3D with 6 in float with the analytic Jacobian, each stepped over the same
 // simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
-// does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF. Each
+// does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form
+// 4 EmrysFilter and 5 KFCore. Each
 // implementation is a program of its own, so that the code GCC makes of one, and where it puts it,
 // does not depend on the others; cycles.py merges their rows. A step is a propagation and an update,
 // timed by the core's cycle counter (cycle_counter.h). The simulation runs first, in double, so none
@@ -21,8 +22,12 @@
 #    include "../ranging/eigen_ranging.h"
 #elif CYCLES_FILTER == 3
 #    include "../ranging/tinyekf_ranging.h"
+#elif CYCLES_FILTER == 4
+#    include "../ranging/emrys_ranging_kinds.h"
+#elif CYCLES_FILTER == 5
+#    include "../ranging/kfcore_ranging.h"
 #else
-#    error "CYCLES_FILTER is 1 to 3, a filter"
+#    error "CYCLES_FILTER is 1 to 5, a filter"
 #endif
 
 #include <algorithm>
@@ -42,10 +47,18 @@ constexpr char const * Name = "EmrysFilter";
 template <int D, int A>
 using Filter = Ranging::EigenRanging<D, A, Jacobian::Analytic, float>;
 constexpr char const * Name = "hand code";
-#else
+#elif CYCLES_FILTER == 3
 template <int D, int A>
 using Filter = Ranging::TinyEkfRanging<D, A, float>;
 constexpr char const * Name = "TinyEKF";
+#elif CYCLES_FILTER == 4
+template <int D, int A>
+using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>;
+constexpr char const * Name = "EmrysFilter U-D";
+#else
+template <int D, int A>
+using Filter = Ranging::KfCoreRanging<D, A>;
+constexpr char const * Name = "KFCore";
 #endif
 
 constexpr int Steps = 200;

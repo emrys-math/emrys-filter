@@ -2,7 +2,9 @@
 
 // The ranging problem solved with EmrysFilter by each of the four filters mherb/kalman has, so
 // that mherb_ranging.h has a counterpart for each: the extended and the unscented Kalman filter,
-// each over a covariance (KalmanFilter) or a square root of it (SqrtKalmanFilter). The propagation
+// each over a covariance (KalmanFilter) or a square root of it (SqrtKalmanFilter); and by the
+// extended filter over the factors U and D of the covariance (UdKalmanFilter), the counterpart of
+// kfcore_ranging.h. The propagation
 // is the fixed-step constant-velocity model of emrys_ranging.h in every kind, which is exact for
 // this linear model as sigma points through it are. The extended kinds update by the ranges'
 // analytic Jacobian over the position, as emrys_ranging.h does. The unscented kinds update by
@@ -19,8 +21,10 @@
 #include <type_traits>
 
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
+#include <EmrysFilter/Filters/UdKalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 
@@ -45,22 +49,15 @@ public:
         , m_filter{makeFilter(scenario)}
     {}
 
-    /// Moves the estimate forward by the scenario's time step. The square-root filter's propagation
-    /// fails only for sigma points with a negative center weight, which a linearized propagation
-    /// has none of, so a failure stops the program.
+    /// Moves the estimate forward by the scenario's time step. The square-root and U-D filters'
+    /// propagation fails only for sigma points with a negative center weight, which a linearized
+    /// propagation has none of, so a failure stops the program.
     void
     propagate()
     {
-        if constexpr (isSqrt(Kind))
+        if (!tryPropagate())
         {
-            if (!m_filter.propagate())
-            {
-                std::abort();
-            }
-        }
-        else
-        {
-            m_filter.propagate();
+            std::abort();
         }
     }
 
@@ -68,6 +65,33 @@ public:
     /// update fails.
     void
     update(Ranges const & z)
+    {
+        if (!tryUpdate(z))
+        {
+            std::abort();
+        }
+    }
+
+    /// propagate(), which returns whether the propagation was made, for a run that reports a
+    /// failure rather than stopping at it.
+    [[nodiscard]] bool
+    tryPropagate()
+    {
+        if constexpr (KeepsFactors)
+        {
+            return m_filter.propagate().has_value();
+        }
+        else
+        {
+            m_filter.propagate();
+            return true;
+        }
+    }
+
+    /// update(), which returns whether the update was made: an update fails, with the estimate
+    /// unchanged, when the innovation covariance has no factorization.
+    [[nodiscard]] bool
+    tryUpdate(Ranges const & z)
     {
         if constexpr (isUnscented(Kind))
         {
@@ -78,10 +102,7 @@ public:
                 return r;
             };
             auto const model = Emrys::measurementModel(ranges, Emrys::additiveNoise(std::cref(m_rangeNoise)));
-            if (!m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)))
-            {
-                std::abort();
-            }
+            return m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)).has_value();
         }
         else
         {
@@ -105,10 +126,7 @@ public:
                 Emrys::reads(Emrys::path<Position<Dimension>>),
                 Emrys::additiveNoise(std::cref(m_rangeNoise))
             );
-            if (!m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)))
-            {
-                std::abort();
-            }
+            return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
         }
     }
 
@@ -120,11 +138,11 @@ public:
     }
 
     /// The current covariance, whose lower triangle the library guarantees; formed from the root in
-    /// the square-root kinds.
+    /// the square-root kinds and from the factors in the U-D kind.
     [[nodiscard]] StateMatrix
     covarianceLower() const
     {
-        if constexpr (isSqrt(Kind))
+        if constexpr (KeepsFactors)
         {
             return m_filter.state().covariance().value();
         }
@@ -136,19 +154,25 @@ public:
 
 private:
 
+    /// Whether the filter keeps a root or factors of the covariance, and its steps return a result.
+    static constexpr bool KeepsFactors = isSqrt(Kind) || isUd(Kind);
+
     using RangeMatrix = Eigen::Matrix<Scalar, AnchorCount, AnchorCount>;
     using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
-    // The square-root form reads the factor of the noise, and the covariance form nothing.
+    // The square-root and U-D forms read the factor of the noise, and the covariance form nothing.
     using StepModel = Emrys::FixedStepModel<
         State,
         Model,
         Emrys::methods::Linearized,
         Scalar,
-        isSqrt(Kind) ? Emrys::StepCaches::NoiseRoot : Emrys::StepCaches::None>;
+        KeepsFactors ? Emrys::StepCaches::NoiseRoot : Emrys::StepCaches::None>;
     using Filter = std::conditional_t<
         isSqrt(Kind),
         Emrys::SqrtKalmanFilter<State, StepModel, Emrys::methods::Linearized, Scalar>,
-        Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>>;
+        std::conditional_t<
+            isUd(Kind),
+            Emrys::UdKalmanFilter<State, StepModel, Emrys::methods::Linearized, Scalar>,
+            Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>>>;
 
     /// The filter at the scenario's initial estimate, in the form \a Kind keeps.
     [[nodiscard]] static Filter
@@ -164,6 +188,11 @@ private:
         {
             // The initial covariance is diagonal and positive, so its root exists.
             return Filter{std::move(step), Emrys::toSqrt(initial).value()};
+        }
+        else if constexpr (isUd(Kind))
+        {
+            // The initial covariance is diagonal and positive, so its factors exist.
+            return Filter{std::move(step), Emrys::toUd(initial).value()};
         }
         else
         {

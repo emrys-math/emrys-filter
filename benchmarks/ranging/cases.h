@@ -102,6 +102,12 @@ using TinyEkfAgreementCases = ::testing::Types<KindCase<2, 4, FilterKind::Ekf>, 
 using TinyEkfDisagreementCases =
     ::testing::Types<KindCase<2, 4, FilterKind::Ekf, float>, KindCase<3, 6, FilterKind::Ekf, float>>;
 
+/// The cases of the benchmark against KFCore, whose U-D filter runs in float alone: the planar and
+/// spatial cases. Its EKF agrees with EmrysFilter's U-D EKF, so no case is marked
+/// (kfcore_agreement.cpp).
+using KfCoreCases =
+    ::testing::Types<KindCase<2, 4, FilterKind::UdEkf, float>, KindCase<3, 6, FilterKind::UdEkf, float>>;
+
 /// The cases of the benchmark against OpenCV, which has only the linear filter, run as an EKF: the
 /// planar and spatial cases, and the planar case with 8 anchors, from which OpenCV's steps allocate
 /// in double, each in double and in float.

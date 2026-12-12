@@ -35,14 +35,16 @@ enum class Factorization
     EigenLlt
 };
 
-/// Which Kalman filter an implementation runs, for the pairs against mherb/kalman, which has these
-/// four: the extended and the unscented, each in the covariance form or the square-root form.
+/// Which Kalman filter an implementation runs: for the pairs against mherb/kalman, which has the
+/// first four, the extended and the unscented, each in the covariance form or the square-root form;
+/// and for the pair against KFCore, the extended filter in U-D form.
 enum class FilterKind
 {
     Ekf,
     Ukf,
     SqrtEkf,
-    SqrtUkf
+    SqrtUkf,
+    UdEkf
 };
 
 /// Whether \a kind keeps a square root of the covariance rather than the covariance.
@@ -50,6 +52,13 @@ enum class FilterKind
 isSqrt(FilterKind kind)
 {
     return kind == FilterKind::SqrtEkf || kind == FilterKind::SqrtUkf;
+}
+
+/// Whether \a kind keeps the factors U and D of the covariance rather than the covariance.
+[[nodiscard]] constexpr bool
+isUd(FilterKind kind)
+{
+    return kind == FilterKind::UdEkf;
 }
 
 /// Whether \a kind linearizes by sigma points rather than by a Jacobian.

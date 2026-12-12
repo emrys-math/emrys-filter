@@ -37,6 +37,8 @@ nameOf(FilterKind kind)
             return "sqrt EKF";
         case FilterKind::SqrtUkf:
             return "sqrt UKF";
+        case FilterKind::UdEkf:
+            return "U-D EKF";
     }
     return "";
 }
