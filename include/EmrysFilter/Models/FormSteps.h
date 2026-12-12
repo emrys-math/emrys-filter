@@ -1982,10 +1982,12 @@ applyRootDeviations(
  *
  * A model that gives its Jacobian with no uncertain inputs, under Linearized, is propagated by
  * propagateRoot() with it [returned-jacobians]. Any other Linearized step is differentiated at the means and its
- * Jacobian's blocks times the inputs' roots are stacked with the noise root. A sigma-point method (Unscented, Cubature,
- * SphericalSimplex, GaussHermite) spreads its points from the factor itself (Transform::root()) and triangularizes
- * their weighted deviations with the noise root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"); a negative
- * center weight, which only an Unscented with \f$ \alpha < 1 \f$ and a small
+ * Jacobian's blocks times the inputs' roots are stacked with the noise root. SecondOrder stacks \f$ J L \f$ for the
+ * joint root \f$ L \f$, a factor of its \f$ \Omega \f$ (secondOrderRoot()), and the noise root, and triangularizes
+ * them, so no covariance is formed. A sigma-point method (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads
+ * its points from the factor itself (Transform::root()) and triangularizes their weighted deviations with the noise
+ * root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"); a negative center weight, which only an Unscented with
+ * \f$ \alpha < 1 \f$ and a small
  * \f$ \beta \f$ gives, has its term subtracted from the formed covariance, which is then
  * factorized and may fail. Any other method propagates through
  * the covariance and factorizes the result, as does any step given a linearizedAbout() reference
@@ -2084,6 +2086,28 @@ propagateRootWithNoise(
                     });
                     stacked.rightCols(n) = noiseRoot;
                     state.setMean(typename Form::VectorType{linearized.mean});
+                    state.setRoot(lowerTriangularRoot(stacked));
+                    return {};
+                }
+                else if constexpr (isSecondOrderMethod<Method>)
+                {
+                    // The quadratic terms' covariance by its factor, stacked beside J L and the noise's root, so
+                    // that no covariance is formed (decisions.md [second-order-methods]).
+                    auto const problem = Problem{f, space, input, inputs...};
+                    auto const moments = secondOrderRoot(method, problem, problem.root());
+                    using Stacked = MatrixOf<
+                        Scalar,
+                        N,
+                        sizeSum<Problem::InputDifferenceSize, pairCount<Problem::InputDifferenceSize>, N>,
+                        NMax,
+                        sizeSum<Problem::InputDifferenceMaxSize, pairCount<Problem::InputDifferenceMaxSize>, NMax>>;
+                    Eigen::Index const width = moments.explained.cols();
+                    Eigen::Index const pairs = moments.unexplained.cols();
+                    Stacked stacked(n, width + pairs + n);
+                    stacked.leftCols(width) = moments.explained;
+                    stacked.middleCols(width, pairs) = moments.unexplained;
+                    stacked.rightCols(n) = noiseRoot;
+                    state.setMean(typename Form::VectorType{moments.mean});
                     state.setRoot(lowerTriangularRoot(stacked));
                     return {};
                 }

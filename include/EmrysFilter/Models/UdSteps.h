@@ -665,6 +665,36 @@ propagateUdWithNoise(
                     state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
                     return {};
                 }
+                else if constexpr (isSecondOrderMethod<Method>)
+                {
+                    // J L for the upper root L and the factor of the quadratic terms' covariance, each column of
+                    // weight one, beside the noise's weighted columns (decisions.md [second-order-methods]).
+                    using Input = RootInput<Space, Scalar, Eigen::Upper>;
+                    using Problem =
+                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
+                    auto const input = Input{space, state.mean(), *state.covarianceRoot()};
+                    auto const problem = Problem{f, space, input, inputs...};
+                    auto const moments = secondOrderRoot(method, problem, problem.root());
+                    auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
+                    constexpr int Width =
+                        sizeSum<Problem::InputDifferenceSize, pairCount<Problem::InputDifferenceSize>>;
+                    constexpr int MaxWidth =
+                        sizeSum<Problem::InputDifferenceMaxSize, pairCount<Problem::InputDifferenceMaxSize>>;
+                    using Stacked = MatrixOf<Scalar, N, sizeSum<Width, N>, NMax, sizeSum<MaxWidth, NMax>>;
+                    using StackedWeights = MatrixOf<Scalar, sizeSum<Width, N>, 1, sizeSum<MaxWidth, NMax>, 1>;
+                    Eigen::Index const explained = moments.explained.cols();
+                    Eigen::Index const pairs = moments.unexplained.cols();
+                    Stacked stacked(n, explained + pairs + n);
+                    stacked.leftCols(explained) = moments.explained;
+                    stacked.middleCols(explained, pairs) = moments.unexplained;
+                    stacked.rightCols(n) = columns.columns;
+                    StackedWeights weights(explained + pairs + n);
+                    weights.head(explained + pairs).setOnes();
+                    weights.tail(n) = columns.weights;
+                    state.setMean(typename Form::VectorType{moments.mean});
+                    state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+                    return {};
+                }
                 else if constexpr (isSigmaPointMethod<Method>)
                 {
                     using Input = RootInput<Space, Scalar, Eigen::Upper>;

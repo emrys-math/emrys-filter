@@ -22,6 +22,9 @@ D. Arthur and S. Vassilvitskii. k-means++: the advantages of careful seeding. In
 \anchor Arulampalam2002
 M. S. Arulampalam, S. Maskell, N. Gordon, and T. Clapp. A tutorial on particle filters for online nonlinear/non-%Gaussian Bayesian tracking. *IEEE Transactions on Signal Processing*, 50(2):174–188, 2002. [doi:10.1109/78.978374](https://doi.org/10.1109/78.978374). Free: [PDF, course copy](https://www.csd.uoc.gr/~hy475/resources/particleFilterTutorial.pdf).
 
+\anchor Athans1968
+M. Athans, R. Wishner, and A. Bertolini. Suboptimal state estimation for continuous-time nonlinear systems from discrete noisy measurements. *IEEE Transactions on Automatic Control*, 13(5):504–514, 1968. [doi:10.1109/tac.1968.1098986](https://doi.org/10.1109/tac.1968.1098986). The second-order extended Kalman filter, methods::SecondOrder. **Not read.** As given in \ref Sarkka2013 "Särkkä (2013)", §5.2, Algorithm 5.6, from the quadratic approximation of Algorithm 5.3. No free copy found.
+
 \anchor Athans1977
 M. Athans, D. Castañon, K.-P. Dunn, C. S. Greene, W. H. Lee, N. R. Sandell, Jr., and A. S. Willsky. The stochastic control of the F-8C aircraft using a multiple model adaptive control (MMAC) method—Part I: Equilibrium flight. *IEEE Transactions on Automatic Control*, 22(5):768–780, 1977. [doi:10.1109/tac.1977.1101599](https://doi.org/10.1109/tac.1977.1101599). Free: [PDF, scan](https://willsky.lids.mit.edu/publ_pdfs/19_pub_IEEE.pdf).
 

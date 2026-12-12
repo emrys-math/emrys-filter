@@ -1829,7 +1829,8 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
         {
             static_assert(
                 !Hessians,
-                "writesHessians() is for a function at a point, which hessians() asks at the means; a batched "
+                "writesHessians() is for a function at a point, which hessians() and methods::secondOrder() ask at "
+                "the means; a batched "
                 "function writes its Jacobians, given writesJacobians()"
             );
             using Mark =

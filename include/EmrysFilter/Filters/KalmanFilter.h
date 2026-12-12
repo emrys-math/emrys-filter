@@ -704,8 +704,8 @@ using RecursionForType = typename RecursionFor<Component_, Model, Method, Alloca
  * \brief A Kalman filter: a %Gaussian state and the KalmanRecursion that propagates it through a
  * process model and conditions it on measurements.
  *
- * Propagation uses \a Method (Linearized or a sigma-point method; Linearized is exact for the
- * built-in models). Each update uses its measurement's own method, and its branches are
+ * Propagation uses \a Method (Linearized, SecondOrder, or a sigma-point method; Linearized is
+ * exact for the built-in models). Each update uses its measurement's own method, and its branches are
  * reduced to one %Gaussian by a policy, Collapse by default. With %Gaussian measurement noise
  * there is one branch and the policy has nothing to do; with mixture noise, such as an
  * inlier and an outlier component, the filter is outlier-robust.

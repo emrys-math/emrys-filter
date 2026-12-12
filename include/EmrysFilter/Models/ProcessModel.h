@@ -942,11 +942,6 @@ processModel(F && function, NamedArguments &&... namedArguments)
 {
     if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
-        static_assert(
-            !(std::is_same_v<std::remove_cvref_t<NamedArguments>, WritesHessians> || ...),
-            "a process model's function writes its Jacobians, given writesJacobians(); hessians() reads a measurement "
-            "model or a function, whose writesHessians() it asks"
-        );
         // batched() and writesJacobians() wrap the function before affine() rewrites it.
         return internal::withFunctionCall(
             [](auto && made, auto &&... others) {
@@ -3757,6 +3752,60 @@ public:
         return scattered(state, vectorReturned(callValueForm(model().function(), m_in, m_out, x, dt)));
     }
 
+    /// whether the function is given writesHessians(), so that propagateHessians() asks for them
+    static constexpr bool WritesHessians = writesPointHessians<Function>;
+
+    /** \returns the state \a state moved forward by \a dt at the uncertain inputs \a inputs, with the
+     * function, given writesHessians(), asked for its Hessians: a WithHessians whose value is propagate()'s,
+     * whose Jacobian is over the joint differences of the whole state and then each input's, and whose
+     * Hessians are one per difference coordinate of the state, the function's in the rows it writes and zero
+     * in the rows it leaves, which the step copies (decisions.md [second-order-methods])
+     */
+    template <typename State, typename TimeScalar, typename... Inputs>
+    [[nodiscard]] auto
+    propagateHessians(State const & state, TimeScalar dt, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        static_assert(sizeof...(Inputs) == InputCount, "the step takes one vector per uncertain input");
+        EMRYS_FILTER_ASSERT(state.size() == m_stateSize && "the state does not fit the space");
+        using T = ScalarOf<State>;
+        auto const x =
+            this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...});
+        auto joint = this->template jointHessians<true>(model().function().withHessians(m_in, m_out, x, dt));
+        constexpr int S = valueDimensionAtCompileTime<DifferenceSpace<Space>>;
+        constexpr int SMax = maxValueDimensionAtCompileTime<DifferenceSpace<Space>>;
+        constexpr int N = Base::template JointDifferenceSize<true, false>;
+        constexpr int NMax = Base::template JointDifferenceSize<true, true>;
+        using Jacobian = MatrixOf<T, S, N, SMax, NMax>;
+        using Hessians = MatrixOf<T, sizeProduct<S, N>, N, sizeProduct<SMax, NMax>, NMax>;
+        Eigen::Index const n = joint.jacobian.cols();
+        Eigen::Index const s = m_stateDifferenceSize;
+        // A row the step leaves is the state's own: the identity in the state's columns, and no curvature.
+        Jacobian jacobian = Jacobian::Zero(s, n);
+        jacobian.leftCols(s).setIdentity();
+        Hessians hessians = Hessians::Zero(s * n, n);
+        auto const copyRows = [&](Eigen::Index out, Eigen::Index row, Eigen::Index count) {
+            jacobian.middleRows(row, count) = joint.jacobian.middleRows(out, count);
+            hessians.middleRows(row * n, count * n) = joint.hessians.middleRows(out * n, count * n);
+        };
+        if constexpr (Runs)
+        {
+            for (std::size_t k = 0; k < WriteCount; ++k)
+            {
+                copyRows(m_outDifferenceRows[k].start, m_writeDifferenceRows[k].start, m_writeDifferenceRows[k].size);
+            }
+        }
+        else
+        {
+            for (Eigen::Index r = 0; r < m_writeDifferenceIndices.size(); ++r)
+            {
+                copyRows(r, m_writeDifferenceIndices(r), 1);
+            }
+        }
+        auto y = scattered(state, joint.value);
+        return WithHessians<decltype(y), Jacobian, Hessians>{std::move(y), std::move(jacobian), std::move(hessians)};
+    }
+
     /// whether the function is batched, given batched() (decisions.md [batched-functions])
     static constexpr bool BatchedFunction = takesBatches<Function>;
 
@@ -4446,6 +4495,32 @@ public:
     template <bool Shared = true>
     [[nodiscard]] Factored<Shared>
     factored() const
+    {
+        return {m_resolved, m_dt};
+    }
+
+    /// whether the model's function is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = R::WritesHessians;
+
+    /** The step for one call that asks the model's function for its Hessians, ResolvedProcess::propagateHessians(). */
+    struct HessiansPart
+    {
+        R const & resolved;  ///< the resolved model
+        TimeScalar dt;       ///< the time step
+
+        /** \returns the state \a x moved forward, with the Jacobian and Hessians over the joint input */
+        template <typename X, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(X const & x, Inputs const &... inputs) const
+        {
+            return resolved.propagateHessians(x, dt, inputs...);
+        }
+    };
+
+    /** \returns the step that asks the model's function for its Hessians, for methods::secondOrder() */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+        requires WritesHessians
     {
         return {m_resolved, m_dt};
     }
@@ -5577,8 +5652,8 @@ struct NoCache
 
 /** \ingroup Models
  * \returns \a prior moved forward by \a dt through \a model, computed by \a method
- * (Linearized or a sigma-point method; Linearized is exact for the built-in models), with the
- * process noise added: \f$ P' = F P F^T + \sum_i G_i \Sigma_i G_i^T + Q \f$ in the linear case,
+ * (Linearized, SecondOrder, or a sigma-point method; Linearized is exact for the built-in models),
+ * with the process noise added: \f$ P' = F P F^T + \sum_i G_i \Sigma_i G_i^T + Q \f$ in the linear case,
  * with \f$ G_i \f$ the Jacobian in uncertain input \f$ i \f$.
  *
  * \a args are the call's inputs, in any order, each matched to an item of the model's reads() that

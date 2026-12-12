@@ -1192,6 +1192,23 @@ public:
         }
     }
 
+    /// whether \a f writes its Hessians, given writesHessians(), and gives the function object that asks
+    /// for them, \c hessiansPart(), as a model's transform and a resolved model's function do
+    static constexpr bool WritesHessians = requires { requires std::remove_cvref_t<F>::WritesHessians; };
+
+    /** \returns what \a f writes at the joint uncertain input \a x, with scalar type \a T, when asked for
+     * its Hessians: a WithHessians, its value with its Jacobian and Hessians in the joint differences
+     * (decisions.md [splitting-hooks])
+     */
+    template <typename T>
+    [[nodiscard]] auto
+    writtenHessians(InputVector<T> const & x) const
+        requires WritesHessians
+    {
+        auto const part = m_f.hessiansPart();
+        return call<T>(part, x);
+    }
+
     /** \returns \a g called with the same arguments as \a f, at the joint uncertain input \a x */
     template <typename T, typename G>
     [[nodiscard]] decltype(auto)
@@ -1227,13 +1244,14 @@ public:
     }
 
     /** \returns the distribution of the output from \a result, what the method computed over the
-     * joint input: a LinearizationAt for a linear method, or a RootResult. With no input marked by
-     * withCross(), a %Gaussian in the output space, with covariance \f$ J \Sigma J^T \f$ or
-     * \f$ \Psi^T \Psi + \Omega \f$. With one marked, an OutputWithCross in the form the method
-     * computes, its parts split by input (decisions.md [linearization-forms]): the marked input's \f$ H \f$ and
-     * \f$ P H^T \f$, or its block of \f$ S \f$ and rows of \f$ \Psi \f$; \f$ H P H^T \f$ from them;
-     * and \f$ N \f$, the sum over every other input \f$ k \f$ of \f$ J_k C_k J_k^T \f$ or
-     * \f$ \Psi_k^T \Psi_k \f$.
+     * joint input: a LinearizationAt for a linear method, a SecondOrderAt, or a RootResult. With no input
+     * marked by withCross(), a %Gaussian in the output space, with covariance \f$ J \Sigma J^T \f$,
+     * \f$ J \Sigma J^T + \Omega \f$, or \f$ \Psi^T \Psi + \Omega \f$. With one marked, an OutputWithCross in
+     * the form the method computes, its parts split by input (decisions.md [linearization-forms]): the marked
+     * input's \f$ H \f$ and \f$ P H^T \f$, or its block of \f$ S \f$ and rows of \f$ \Psi \f$; \f$ H P H^T \f$
+     * from them; \f$ N \f$, the sum over every other input \f$ k \f$ of \f$ J_k C_k J_k^T \f$ or
+     * \f$ \Psi_k^T \Psi_k \f$; and \f$ \Omega \f$, the SecondOrderAt's or the RootResult's. \f$ \Omega \f$ of a
+     * SecondOrderAt holds the Hessians' mixed terms between inputs too, so it is not split by input.
      */
     template <typename MethodResult>
     [[nodiscard]] auto
@@ -1242,6 +1260,9 @@ public:
         constexpr bool Root = std::is_base_of_v<RootResult, MethodResult>;
         // The factored transform's result, with the mixed block (decisions.md [splitting-hooks]).
         constexpr bool Mixed = requires(MethodResult const & r) { r.mixed; };
+        // A Jacobian form with what no input explains, methods::secondOrder()'s (decisions.md
+        // [second-order-methods]); a linear method's has none.
+        constexpr bool Unexplained = !Root && requires(MethodResult const & r) { r.unexplained; };
         Index const m = outputDifferenceSize();
         if constexpr (ArgInfo::crossPosition == ArgInfo::count)
         {
@@ -1255,7 +1276,12 @@ public:
                 else
                 {
                     CrossMatrix const cross = multiply(covarianceLower(), result.jacobian.transpose());
-                    return OutputMatrix{multiply(result.jacobian, cross)};
+                    OutputMatrix parts = multiply(result.jacobian, cross);
+                    if constexpr (Unexplained)
+                    {
+                        parts += result.unexplained;
+                    }
+                    return parts;
                 }
             }();
             internal::symmetrize(cov);
@@ -1303,7 +1329,7 @@ public:
             static_assert(
                 Root || !KeepsSecondDifferences,
                 "withSecondDifferences() needs a sigma-point rule, whose points the second differences come from: "
-                "linearized() evaluates the function at the mean alone"
+                "linearized() and secondOrder() expand the function at the mean"
             );
             if constexpr (Root)
             {
@@ -1369,7 +1395,16 @@ public:
                     std::move(cross),
                     std::move(explained),
                     std::move(inputs),
-                    OutputMatrix::Zero(m, m)
+                    [&] {
+                        if constexpr (Unexplained)
+                        {
+                            return OutputMatrix{result.unexplained};
+                        }
+                        else
+                        {
+                            return OutputMatrix{OutputMatrix::Zero(m, m)};
+                        }
+                    }()
                 };
             }
         }

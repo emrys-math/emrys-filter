@@ -285,6 +285,42 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             return internal::linearizeMeasurement(resolved, method, f, read, condition);
         }
     }
+    else if constexpr (isSecondOrderMethod<Method>)
+    {
+        // The second-order method's H is the Jacobian, so its cross-covariance with the whole state is P_xS H^T as
+        // Linearized's is, and its innovation covariance adds Omega (decisions.md [second-order-methods]): the
+        // moments over the blocks read with their own covariance, unmoved.
+        using ReadMatrix = internal::MatrixOf<
+            Scalar,
+            Reads::DifferenceSize,
+            Reads::DifferenceSize,
+            Reads::DifferenceMaxSize,
+            Reads::DifferenceMaxSize>;
+        using ReadVector = typename MovedInput<std::remove_cvref_t<decltype(read)>>::VectorType;
+        using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+        ReadMatrix const readCov = internal::lowerSymmetricBlock(
+            covarianceLowerOf(prior),
+            reads.differenceIndices(),
+            reads.differenceIndices()
+        );
+        ReadVector const readMean = read.mean();
+        auto const condition = [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
+            return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+        };
+        return linearizeReadsAt<Space, Scalar>(
+            resolved,
+            method,
+            reads,
+            read,
+            f,
+            stateRead,
+            readMean,
+            false,
+            ReadDifference{},
+            readCov,
+            condition
+        );
+    }
     else
     {
         // Lift the cross-covariance from the blocks read to the full state: P_xS P_SS^-1 Sigma_Sy, which
@@ -1731,6 +1767,67 @@ public:
     valueAt(X const & x, Pinned const & p, Inputs const &... inputs) const
     {
         return m_resolved.evaluateValueAtState(stateOf(x, p), inputs...);
+    }
+
+    /// whether the model's function is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = ResolvedType::WritesHessians;
+
+    /** \returns operator()() of a function given writesHessians(), asked for its Hessians: a WithHessians
+     * whose Jacobian and Hessians are in the joint differences of the rest \a x and then each of \a inputs,
+     * the given block \a p being held fixed (decisions.md [second-order-methods])
+     */
+    template <typename X, typename Pinned, typename... Inputs>
+    [[nodiscard]] auto
+    hessiansAt(X const & x, Pinned const & p, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        auto written = m_resolved.evaluateHessiansAtState(stateOf(x, p), inputs...);
+        using Written = std::remove_cvref_t<decltype(written.jacobian)>;
+        constexpr int Whole = Written::ColsAtCompileTime;
+        constexpr int Cols = Whole == Eigen::Dynamic || PinnedD == Eigen::Dynamic ? Eigen::Dynamic : Whole - PinnedD;
+        constexpr int MaxCols = Cols == Eigen::Dynamic ? Written::MaxColsAtCompileTime : Cols;
+        Eigen::Index const rest = m_differenceSize - m_differenceRows.size;
+        Eigen::Index const inputColumns = written.jacobian.cols() - m_differenceSize;
+        auto keep = IndexVector<Cols, MaxCols>{};
+        keep.resize(rest + inputColumns);
+        if constexpr (OneRun)
+        {
+            for (Eigen::Index j = 0; j < rest; ++j)
+            {
+                keep(j) = j < m_differenceRows.start ? j : j + m_differenceRows.size;
+            }
+        }
+        else
+        {
+            keep.head(rest) = m_listed.restDifferences;
+        }
+        for (Eigen::Index j = 0; j < inputColumns; ++j)
+        {
+            keep(rest + j) = m_differenceSize + j;
+        }
+        return keptColumns<Cols, MaxCols>(std::move(written), keep);
+    }
+
+    /** The function that asks the model's function for its Hessians, hessiansAt(). */
+    struct HessiansPart
+    {
+        PinnedMeasurement const & pinned;  ///< the measurement
+
+        /** \returns hessiansAt() of \a x, \a p, and \a inputs */
+        template <typename X, typename Pinned, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(X const & x, Pinned const & p, Inputs const &... inputs) const
+        {
+            return pinned.hessiansAt(x, p, inputs...);
+        }
+    };
+
+    /** \returns the function that asks the model's function for its Hessians, for methods::secondOrder() */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+        requires WritesHessians
+    {
+        return {*this};
     }
 
     /// whether values() gives the function for the value alone, which a transform evaluates

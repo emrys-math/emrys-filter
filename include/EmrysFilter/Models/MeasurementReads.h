@@ -349,6 +349,41 @@ public:
         return split<false>(call(this->template gather<T>(joint, std::tuple<Inputs const &...>{inputs...})));
     }
 
+    /// whether the model's function is given writesHessians(), so that evaluateHessians() asks for them
+    static constexpr bool WritesHessians = writesPointHessians<Function>;
+
+    /** \returns the function, given writesHessians(), at the blocks read, given as \a joint, and at the
+     * uncertain inputs \a inputs, as evaluate() takes them, asked for its Hessians: a WithHessians whose
+     * Jacobian and Hessians are in the joint differences of the blocks read and then each input's
+     * (jointHessians(), decisions.md [second-order-methods])
+     */
+    template <typename Joint, typename... Inputs>
+    [[nodiscard]] auto
+    evaluateHessians(Joint const & joint, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        static_assert(sizeof...(Inputs) == InputCount, "the function takes one vector per uncertain input");
+        using T = typename Joint::Scalar;
+        auto const x = this->template gather<T>(joint, std::tuple<Inputs const &...>{inputs...});
+        return this->template jointHessians<false>(m_measurement.model().function().withHessians(m_in, m_out, x));
+    }
+
+    /** \returns evaluateHessians() at the whole state \a state, a vector in the state space, as
+     * evaluateAtState() takes it: its Jacobian and Hessians in the whole state's differences, zero outside the
+     * blocks read, and then each input's
+     */
+    template <typename State, typename... Inputs>
+    [[nodiscard]] auto
+    evaluateHessiansAtState(State const & state, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        static_assert(sizeof...(Inputs) == InputCount, "the function takes one vector per uncertain input");
+        using T = typename State::Scalar;
+        auto const x =
+            this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...});
+        return this->template jointHessians<true>(m_measurement.model().function().withHessians(m_in, m_out, x));
+    }
+
     /** \returns evaluate() of the value alone: a function given writesJacobians() asked for no
      * Jacobian, and any other's Jacobian dropped
      */
@@ -1016,6 +1051,31 @@ public:
     template <bool Shared = true>
     [[nodiscard]] Part<true, Shared>
     factored() const
+    {
+        return {m_resolved};
+    }
+
+    /// whether the model's function is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = R::WritesHessians;
+
+    /** The function that asks the model's function for its Hessians, ResolvedMeasurement::evaluateHessians(). */
+    struct HessiansPart
+    {
+        R const & resolved;  ///< the resolved model
+
+        /** \returns evaluateHessians() at the blocks read \a joint and the uncertain inputs \a inputs */
+        template <typename Joint, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(Joint const & joint, Inputs const &... inputs) const
+        {
+            return resolved.evaluateHessians(joint, inputs...);
+        }
+    };
+
+    /** \returns the function that asks the model's function for its Hessians, for methods::secondOrder() */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+        requires WritesHessians
     {
         return {m_resolved};
     }

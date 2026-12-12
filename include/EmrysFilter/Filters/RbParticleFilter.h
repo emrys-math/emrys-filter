@@ -145,6 +145,59 @@ public:
         return {*this};
     }
 
+    /// whether the step's model is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = EvaluatesValues && requires(Step const & step) {
+        requires std::remove_cvref_t<decltype(step.resolved())>::WritesHessians;
+    };
+
+    /** \returns operator()() of a step whose model is given writesHessians(), asked for its Hessians: a
+     * WithHessians whose Jacobian and Hessians are in the joint differences of the rest \a rest and then each
+     * of \a inputs, the particle being held fixed (decisions.md [second-order-methods])
+     */
+    template <typename Rest, typename... Inputs>
+    [[nodiscard]] auto
+    hessiansAt(Rest const & rest, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        auto written =
+            m_step.resolved().propagateHessians(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+        using Written = std::remove_cvref_t<decltype(written.jacobian)>;
+        constexpr int MaxCols = Written::MaxColsAtCompileTime;
+        auto const & restColumns = m_split.restDifferenceIndices();
+        Eigen::Index const state = written.jacobian.rows();
+        Eigen::Index const inputColumns = written.jacobian.cols() - state;
+        auto keep = IndexVector<Eigen::Dynamic, MaxCols>{};
+        keep.resize(restColumns.size() + inputColumns);
+        keep.head(restColumns.size()) = restColumns;
+        for (Eigen::Index j = 0; j < inputColumns; ++j)
+        {
+            keep(restColumns.size() + j) = state + j;
+        }
+        return keptColumns<Eigen::Dynamic, MaxCols>(std::move(written), keep);
+    }
+
+    /** The step that asks the model's function for its Hessians, hessiansAt(). */
+    struct HessiansPart
+    {
+        PinnedStep const & pinned;  ///< the step
+
+        /** \returns hessiansAt() of \a rest and \a inputs */
+        template <typename Rest, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(Rest const & rest, Inputs const &... inputs) const
+        {
+            return pinned.hessiansAt(rest, inputs...);
+        }
+    };
+
+    /** \returns the step that asks the model's function for its Hessians, for methods::secondOrder() */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+        requires WritesHessians
+    {
+        return {*this};
+    }
+
     /** Writes into \a y the whole states assembled from the columns of \a rests and the particle,
      * moved forward at the columns of each of \a inputs, by one call of the step's batch
      */
@@ -429,7 +482,7 @@ private:
  *                      SwitchingModel gives each particle a hybrid
  * \tparam Covariance_  SharedCovariance or PerPointCovariance; PerPointCovariance under a
  *                      SwitchingModel
- * \tparam Method_      the propagation method: Linearized or Unscented; a FixedStepModel's
+ * \tparam Method_      the propagation method: Linearized, SecondOrder, or a sigma-point method; a FixedStepModel's
  *                      own; under a SwitchingModel, that of each mode whose model carries
  *                      none of its own (see withMethod()), and ModelsMethod with fixed-step models
  * \tparam Scalar_      scalar type, \c double by default
@@ -745,6 +798,10 @@ public:
      * With SharedCovariance, the measurement's noise must be one %Gaussian; with
      * PerPointCovariance, each particle's branches are collapsed, as update(measurement, policy)
      * does with Collapse. If no particle can explain the observation, the state is unchanged.
+     *
+     * Under methods::secondOrder(), \f$ p(z \mid i) \f$ is the density of the second-order moments, an
+     * approximate evidence that weights the particles, a composition no source analyzes (decisions.md
+     * [published-compositions], [second-order-methods]).
      *
      * A measurement whose model supplies its own logLikelihood(g), with or without a function,
      * instead multiplies each particle's weight by that likelihood at the particle and leaves every
@@ -1426,7 +1483,9 @@ private:
                         // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
                         // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
                         using R = std::remove_cvref_t<decltype(resolved)>;
-                        if constexpr (R::BatchedFunction)
+                        // One whose function writes its Hessians hands them on through it too (decisions.md
+                        // [second-order-methods]).
+                        if constexpr (R::BatchedFunction || R::WritesHessians)
                         {
                             return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(step)>>{resolved, step};
                         }
@@ -1464,7 +1523,9 @@ private:
                         // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
                         // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
                         using R = std::remove_cvref_t<decltype(resolved)>;
-                        if constexpr (R::BatchedFunction)
+                        // One whose function writes its Hessians hands them on through it too (decisions.md
+                        // [second-order-methods]).
+                        if constexpr (R::BatchedFunction || R::WritesHessians)
                         {
                             return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(model.timeStep())>>{
                                 resolved,
@@ -2151,7 +2212,9 @@ private:
                             // call alone, as before staging, so that its path is unchanged (decisions.md
                             // [batched-functions]).
                             using R = std::remove_cvref_t<decltype(resolved)>;
-                            if constexpr (R::BatchedFunction)
+                            // One whose function writes its Hessians hands them on through it too (decisions.md
+                            // [second-order-methods]).
+                            if constexpr (R::BatchedFunction || R::WritesHessians)
                             {
                                 return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(interval)>>{
                                     resolved,
@@ -2191,7 +2254,9 @@ private:
                             // call alone, as before staging, so that its path is unchanged (decisions.md
                             // [batched-functions]).
                             using R = std::remove_cvref_t<decltype(resolved)>;
-                            if constexpr (R::BatchedFunction)
+                            // One whose function writes its Hessians hands them on through it too (decisions.md
+                            // [second-order-methods]).
+                            if constexpr (R::BatchedFunction || R::WritesHessians)
                             {
                                 return internal::ProcessStepValues<R, std::remove_cvref_t<decltype(model.timeStep())>>{
                                     resolved,

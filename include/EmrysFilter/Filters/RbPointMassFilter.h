@@ -606,6 +606,10 @@ public:
      * PerPointCovariance, each cell's branches are collapsed, as update(measurement, policy) does
      * with Collapse. If every cell has likelihood zero, the state is unchanged.
      *
+     * Under methods::secondOrder(), \f$ p(z \mid c) \f$ is the density of the second-order moments, an
+     * approximate evidence that weights the cells, a composition no source analyzes (decisions.md
+     * [published-compositions], [second-order-methods]).
+     *
      * A measurement whose model supplies its own logLikelihood(g), with or without a function,
      * instead multiplies each cell's probability by that likelihood at the cell's center and leaves every
      * cell's %Gaussian as it was (decisions.md [likelihood-measurements]). Every block it reads must

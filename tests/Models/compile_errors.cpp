@@ -279,6 +279,10 @@ everyCaseSharesThis()
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::Iterated<int>);
 #endif
 
+#if defined(ITERATED_SECOND_ORDER)  // static_assert: Methods.h: SecondOrder has no published iterated form
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::Iterated<Emrys::methods::SecondOrder<>>);
+#endif
+
 #if defined(AFFINE_NOT_DIFFERENTIABLE)  // static_assert: Transform.h: a function that a sigma-point method factors
 [[maybe_unused]] void
 affineNotDifferentiable()
@@ -1765,14 +1769,25 @@ secondDifferencesByFactoredCubature()
 }
 #endif
 
-#if defined(SECOND_DIFFERENCES_LINEARIZED)  // static_assert: TransformArgs.h: linearized() evaluates the function at
-                                            // the mean alone
+#if defined(SECOND_DIFFERENCES_LINEARIZED)  // static_assert: TransformArgs.h: linearized() and secondOrder() expand
+                                            // the function at the mean
 [[maybe_unused]] void
 secondDifferencesLinearized()
 {
     auto const x = makeNoise();
     [[maybe_unused]] auto const y =
         Emrys::transform(methods::linearized(), readPosition, Emrys::withSecondDifferences(x));
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_SECOND_ORDER)  // static_assert: TransformArgs.h: linearized() and secondOrder() expand
+                                              // the function at the mean
+[[maybe_unused]] void
+secondDifferencesSecondOrder()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::secondOrder(), readPosition, Emrys::withSecondDifferences(x));
 }
 #endif
 
@@ -1811,6 +1826,20 @@ mixedWithoutAffine()
     },
     makeNoise()
 );
+#endif
+
+#if defined(SECOND_ORDER_NOT_GENERIC)  // static_assert: Transform.h: methods::secondOrder() differentiates f twice
+[[maybe_unused]] auto const moved = Emrys::transform(
+    Emrys::methods::secondOrder(),
+    [](Eigen::Vector2d const & x) {
+        return x;
+    },
+    makeNoise()
+);
+#endif
+
+#if defined(SECOND_ORDER_SOURCE)  // static_assert: Methods.h: a second-order method's source of Hessians is
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::methods::SecondOrder<int>);
 #endif
 
 #if defined(HESSIANS_MARKED)  // static_assert: Hessians.h: hessians() takes its inputs unmarked
@@ -1869,14 +1898,6 @@ hessianWithoutMark()
     Emrys::writesHessians(),
     Emrys::reads(Emrys::path<Position>),
     Emrys::additiveNoise(makeNoise())
-);
-#endif
-
-#if defined(WRITES_HESSIANS_PROCESS)  // static_assert: ProcessModel.h: a process model's function writes its Jacobians
-[[maybe_unused]] auto const model = Emrys::processModel(
-    [](auto const &, auto const &, auto const &, auto, auto &) {},
-    Emrys::writesHessians(),
-    Emrys::additiveNoise(Eigen::Matrix4d::Identity())
 );
 #endif
 
@@ -2014,6 +2035,15 @@ auto const reference = makeNoise();
 [[maybe_unused]] auto const updated = Emrys::update(
     makeInitial(),
     makeFix(Emrys::methods::cubature()),
+    Emrys::linearizedAbout(Eigen::Vector4d{Eigen::Vector4d::Zero()})
+);
+#endif
+
+#if defined(LINEARIZED_ABOUT_POINT_FOR_SECOND_ORDER)  // static_assert: Transform.h: a second-order method takes its
+                                                      // moments over one
+[[maybe_unused]] auto const updatedSecondOrder = Emrys::update(
+    makeInitial(),
+    makeFix(Emrys::methods::secondOrder()),
     Emrys::linearizedAbout(Eigen::Vector4d{Eigen::Vector4d::Zero()})
 );
 #endif

@@ -534,7 +534,10 @@ public:
      * matrix, which carries Linearized without being told (decisions.md [linear-sensors]), it is
      * the optimal importance function: the weight is \f$ p(z \mid x) \f$, whatever the draw. The
      * proposal is over the draws rather than the state, so a singular \f$ Q \f$ needs no special
-     * case: a direction the noise does not reach is a zero column of \f$ F \f$.
+     * case: a direction the noise does not reach is a zero column of \f$ F \f$. Under
+     * methods::secondOrder() the proposal is the second-order moments' %Gaussian, which no source
+     * proposes; the weight still corrects for it (decisions.md [published-compositions],
+     * [second-order-methods]).
      *
      * A measurement observed without a method, <tt>observe(model, z)</tt>, draws from the process
      * model alone, and the step is propagate() followed by update(), with the same draws.
@@ -776,8 +779,9 @@ private:
 
     /** \returns the linearization of the measurement \a sensor, resolved against the state's space,
      * about \a center by its method, as a Kalman update takes it: by the Jacobian at \a center for
-     * Linearized, and otherwise by sigma points spread about \a center by \a factor, a factor of
-     * the process noise, at the blocks the measurement reads
+     * Linearized, and otherwise over the spread of \a factor, a factor of the process noise, about
+     * \a center at the blocks the measurement reads: by sigma points, or by SecondOrder's expansion with
+     * its \f$ \Omega \f$ added to \f$ S_0 \f$
      */
     template <typename Sensor, typename Factor>
     [[nodiscard]] auto
@@ -838,9 +842,11 @@ private:
         {
             using Method = std::remove_cvref_t<decltype(sensor.method())>;
             static_assert(
-                internal::isLinearMethod<Method> || internal::isSigmaPointMethod<Method>,
-                "a particle filter's step() proposes by a measurement's method that linearizes once, Linearized or a "
-                "sigma-point method; observe the measurement without a method to draw from the process model alone"
+                internal::isLinearMethod<Method> || internal::isSecondOrderMethod<Method>
+                    || internal::isSigmaPointMethod<Method>,
+                "a particle filter's step() proposes by a measurement's method that linearizes once, Linearized, "
+                "SecondOrder, or a sigma-point method; observe the measurement without a method to draw from the "
+                "process model alone"
             );
             static_assert(
                 !Sensor::HasAdditiveNoise || !Sensor::MixtureNoise,

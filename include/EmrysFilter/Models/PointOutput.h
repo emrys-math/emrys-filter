@@ -49,8 +49,8 @@ struct PointOutputAccess;
  * Jacobian is zero is written as zero.
  *
  * Given writesHessians() as well, the function writes <tt>hessian(y, k)</tt> whole for each output
- * difference coordinate \c k when <tt>wantsHessians(y)</tt> says hessians() asks for them, which
- * no other call does (decisions.md [splitting-hooks]).
+ * difference coordinate \c k when <tt>wantsHessians(y)</tt> says hessians() or methods::secondOrder()
+ * asks for them, which no other call does (decisions.md [splitting-hooks], [second-order-methods]).
  *
  * \tparam In         the function's input space, a Composite of reads()' names, or the state's space
  * \tparam Out        its output space
@@ -333,9 +333,9 @@ jacobian(PointOutput<In, Out, Scalar, Hessians> & y)
 }
 
 /** \ingroup Models
- * \returns whether hessians() asks the function, given writesHessians(), for its Hessians on this
- * call, which it then writes into \a y with hessian(); false for a function given writesJacobians()
- * alone, which no call asks
+ * \returns whether hessians() or methods::secondOrder() asks the function, given writesHessians(), for its
+ * Hessians on this call, which it then writes into \a y with hessian(); false for a function given
+ * writesJacobians() alone, which no call asks
  */
 template <typename In, typename Out, typename Scalar, bool Hessians>
 [[nodiscard]] bool
@@ -445,11 +445,12 @@ public:
     }
 
     /** \returns the function's value at \a x with its Jacobian over the whole input and its
-     * Hessians, as hessians() asks a function given writesHessians() for them
+     * Hessians, as hessians() and methods::secondOrder() ask a function given writesHessians() for them;
+     * \a rest is a process model's step
      */
-    template <typename In, typename Out, typename X>
+    template <typename In, typename Out, typename X, typename... Rest>
     [[nodiscard]] auto
-    withHessians(In const & inSpace, Out const & outSpace, X const & x) const
+    withHessians(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
         requires Hessians
     {
         checkOutput<Out>();
@@ -458,7 +459,7 @@ public:
             WithHessians<typename Output::ValueType, typename Output::JacobianType, typename Output::HessiansType>{};
         typename Output::Result written;
         auto output = Output{inSpace, outSpace, written, result.hessians};
-        callForm(m_function, inSpace, outSpace, x, output);
+        callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
         result.value = std::move(written.value);
         result.jacobian = std::move(written.jacobian);
         return result;
@@ -547,9 +548,9 @@ struct WritesJacobians
 {};
 
 /** \ingroup Models
- * \brief The named argument that a model's function writes its own Jacobians and, when hessians()
- * asks, its Hessians, made by writesHessians() (decisions.md [splitting-hooks]). It takes the place of
- * writesJacobians(), which a model is not given beside it.
+ * \brief The named argument that a model's function writes its own Jacobians and, when hessians() or
+ * methods::secondOrder() asks, its Hessians, made by writesHessians() (decisions.md [splitting-hooks]). It
+ * takes the place of writesJacobians(), which a model is not given beside it.
  */
 struct WritesHessians
 {};
@@ -581,13 +582,13 @@ writesJacobians()
 
 /** \ingroup NamedArguments
  * \returns the named argument that the function of the model or transform it is given to writes its
- * own Jacobians, as writesJacobians() says, and its Hessians when hessians() asks
- * (decisions.md [splitting-hooks]): when <tt>wantsHessians(y)</tt>, it writes <tt>hessian(y, k)</tt>
- * for each output difference coordinate \c k, the second derivatives of that coordinate of
- * \f$ f(x \boxplus \delta) \boxminus f(x) \f$ in the input's differences \f$ \delta \f$, so that it
- * is never differentiated twice. A model's function so marked takes no batched() and no constant
- * terms in affine(), and a process model's takes writesJacobians() instead, since hessians() reads
- * a measurement model or a function.
+ * own Jacobians, as writesJacobians() says, and its Hessians when hessians() or methods::secondOrder()
+ * asks (decisions.md [splitting-hooks], [second-order-methods]): when <tt>wantsHessians(y)</tt>, it writes
+ * <tt>hessian(y, k)</tt> for each output difference coordinate \c k, the second derivatives of that
+ * coordinate of \f$ f(x \boxplus \delta) \boxminus f(x) \f$ in the input's differences \f$ \delta \f$, so
+ * that it is never differentiated twice. A process model's function writes them for the blocks it writes,
+ * after its step, <tt>f(inSpace, outSpace, x, dt, y)</tt>. A model's function so marked takes no batched()
+ * and no constant terms in affine().
  *
  * \code
  * auto const h = measurementModel(

@@ -3,11 +3,12 @@
 /** \file
  * The transform methods, as policies made by their factories (decisions.md [policy-factories],
  * [method-per-measurement], [affine-coordinates], [returned-jacobians], [iterated-update],
- * [sigma-point-sets], [user-extension-points]): methods::linearized(), unscented(),
- * fourthMomentUnscented(), cubature(), sphericalSimplex(), gaussHermite(), spread(), and
- * iterated(); the UnscentedRule and PointSet concepts a rule or a point set of the user's own meets; the
- * TransformMethod concept observe() requires of its method; and the WithJacobian of a function that knows
- * its Jacobian. What each method computes is in Transform.h. Read TransformArgs.h next.
+ * [sigma-point-sets], [user-extension-points], [second-order-methods]): methods::linearized(), secondOrder(),
+ * unscented(), fourthMomentUnscented(), cubature(), sphericalSimplex(), gaussHermite(), spread(), and
+ * iterated(); the sources of Hessians by differences, finiteDifferences() and sigmaPointDifferences(); the
+ * UnscentedRule and PointSet concepts a rule or a point set of the user's own meets; the TransformMethod
+ * concept observe() requires of its method; and the WithJacobian of a function that knows its Jacobian. What each
+ * method computes is in Transform.h. Read TransformArgs.h next.
  */
 
 #include <array>
@@ -18,6 +19,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <Eigen/Eigenvalues>
 
@@ -317,8 +319,93 @@ struct AxisPoints
 };
 
 /** \ingroup Transforms
+ * \brief The source of hessians() and of methods::secondOrder() that takes central finite
+ * differences of the function's values, made by finiteDifferences() (decisions.md [splitting-hooks]).
+ */
+struct FiniteDifferences
+{
+    /// the step along each joint input difference coordinate in its standard deviations; 0 for
+    /// \f$ \epsilon^{1/4} \f$ of the scalar's machine epsilon
+    double relativeStep = 0;
+};
+
+/** \ingroup Transforms
+ * \returns the source of hessians() and of methods::secondOrder() that takes central finite
+ * differences of the function's values, with the step along each joint input difference coordinate
+ * \a relativeStep times its standard deviation, or, where \a relativeStep is 0,
+ * \f$ \epsilon^{1/4} \f$ times it, with \f$ \epsilon \f$ the scalar's machine epsilon (decisions.md
+ * [splitting-hooks]). The second difference's truncation error grows as the square of the step and
+ * its rounding error as \f$ \epsilon \f$ over that square, so their sum is least for a step near
+ * \f$ \epsilon^{1/4} \f$ of the coordinate's scale, here its standard deviation, which each uncertain
+ * input must have positive along every coordinate. It costs \f$ 2 L^2 + 1 \f$ calls over \f$ L \f$
+ * joint difference coordinates, and is used only when named, never in place of a function that
+ * cannot be differentiated.
+ */
+[[nodiscard]] constexpr FiniteDifferences
+finiteDifferences(double relativeStep = 0)
+{
+    return {relativeStep};
+}
+
+/** \ingroup Transforms
+ * \brief The source of hessians() and of methods::secondOrder() that differences the function's
+ * values along the columns of a root of the inputs' covariance, made by sigmaPointDifferences()
+ * (decisions.md [splitting-hooks]).
+ */
+struct SigmaPointDifferences
+{
+    /// \f$ \gamma \f$, the step along each column of the root, in the root's units
+    double scale = 1;
+};
+
+/** \ingroup Transforms
+ * \returns the source of hessians() and of methods::secondOrder() that differences the function's
+ * values at the sigma points of the inputs' %Gaussian, \f$ x_{\pm i} = \mu \boxplus \pm \gamma l_i \f$
+ * and \f$ x_{\pm ij} = \mu \boxplus \pm \gamma (l_i + l_j) \f$, with \f$ l_i \f$ the columns of the
+ * Cholesky factor \f$ L \f$ of the joint covariance and \f$ \gamma \f$ \a scale (\ref Raitoharju2012
+ * "Raitoharju and Ali-Löytty (2012)"; \ref Raitoharju2015 "Raitoharju, Ali-Löytty, and Piché (2015)",
+ * eq. 47). The second differences
+ * \f[ Q_{ii} = h(x_{+i}) + h(x_{-i}) - 2 h(\mu), \quad
+ *     Q_{ij} = \tfrac12 [h(x_{+ij}) + h(x_{-ij}) - 2 h(\mu) - Q_{ii} - Q_{jj}] \f]
+ * give \f$ L^T H L = Q / \gamma^2 \f$, and the first differences \f$ J L \f$; hessians() returns
+ * \f$ H \f$ and \f$ J \f$ in the joint differences, as its other sources do. Both are exact for a
+ * quadratic function whatever the step. For any other, they are the curvature and slope of the
+ * quadratic through the points, which take in the function over \f$ \gamma \f$ standard deviations,
+ * where a Hessian at the mean sees only the mean: a function that is piecewise linear has none,
+ * and differences across its kinks do. The step of the unscented transform, \f$ \alpha \sqrt{n + \kappa} \f$,
+ * puts the points on its own; one standard deviation is the default.
+ *
+ * It costs \f$ n^2 + n + 1 \f$ calls over \f$ n \f$ joint difference coordinates, needs no derivative
+ * of the function, and needs the joint covariance positive definite.
+ */
+[[nodiscard]] constexpr SigmaPointDifferences
+sigmaPointDifferences(double scale = 1)
+{
+    return {scale};
+}
+
+namespace internal
+{
+
+/** Whether \a T is the FiniteDifferences source. */
+template <typename T>
+inline constexpr bool isFiniteDifferences = std::is_same_v<std::remove_cvref_t<T>, FiniteDifferences>;
+
+/** Whether \a T is the SigmaPointDifferences source. */
+template <typename T>
+inline constexpr bool isSigmaPointDifferences = std::is_same_v<std::remove_cvref_t<T>, SigmaPointDifferences>;
+
+/** Whether \a T is a source of hessians() that differences the function's values, which hessians()
+ * and methods::secondOrder() take before the function: FiniteDifferences or SigmaPointDifferences.
+ */
+template <typename T>
+inline constexpr bool isDifferenceSource = isFiniteDifferences<T> || isSigmaPointDifferences<T>;
+
+}  // namespace internal
+
+/** \ingroup Transforms
  * \brief The transform methods and the sigma-point rules, each made by its factory (decisions.md
- * [policy-factories], [method-per-measurement]): linearized(), unscented(), cubature(),
+ * [policy-factories], [method-per-measurement]): linearized(), secondOrder(), unscented(), cubature(),
  * sphericalSimplex(), gaussHermite(), and iterated(). The types beside them name a
  * method where a type is needed, as a filter's template argument.
  */
@@ -347,6 +434,75 @@ struct Linearized
 linearized()
 {
     return {};
+}
+
+/** \ingroup Transforms
+ * Second-order method: the second-order expansion of \a f at the input means, with the moments of
+ * its quadratic terms under the inputs' %Gaussian,
+ * \f[ \bar y = f(\mu) \boxplus \tfrac12 \textstyle\sum_k e_k \operatorname{tr}(H_k \Sigma), \quad
+ *     \Sigma_{yy} = J \Sigma J^T + \Omega, \quad
+ *     \Omega = \tfrac12 \textstyle\sum_{k, l} e_k e_l^T \operatorname{tr}(H_k \Sigma H_l \Sigma), \quad
+ *     \Sigma_{xy} = \Sigma J^T, \f]
+ * with \f$ J \f$ the Jacobian and \f$ H_k \f$ the Hessian of output difference coordinate \f$ k \f$, both
+ * in the joint differences of the uncertain inputs, and \f$ \Sigma \f$ their joint covariance. Exact for a
+ * quadratic \a f, mean and covariance both, where Linearized's mean is wrong by the first sum and its
+ * covariance short by \f$ \Omega \f$. The cross-covariance is Linearized's: a %Gaussian's third central
+ * moments are zero, so the quadratic terms are uncorrelated with the input. \f$ \Omega \f$ is the part of
+ * the output covariance that no input explains (OutputWithCross::unexplainedCovariance()), a sum of
+ * squares and so positive semidefinite.
+ *
+ * The quadratic approximation of a transform, Algorithm 5.3 of \ref Sarkka2013 "Särkkä (2013)",
+ * §5.1, equations (5.21) to (5.23), which as a filter's prediction and update is the second-order
+ * extended Kalman filter of \ref Athans1968 "Athans, Wishner, and Bertolini (1968)", as given in
+ * \ref Sarkka2013 "Särkkä (2013)", §5.2, Algorithm 5.6, equations (5.44) to (5.47), for additive noise. Over
+ * an input that is not additive, such as noise passed to \a f, it is Algorithm 5.3 over the joint input,
+ * whose Hessians then hold the mixed terms of the state and the noise; Särkkä names that case and leaves
+ * it out. Only this, the %Gaussian form, is offered: the truncated second-order filter drops the fourth
+ * moments that make \f$ \Omega \f$ a sum of squares, and its covariance can be indefinite.
+ *
+ * The Hessians come from \a Source as hessians() takes them (decisions.md [splitting-hooks]): by
+ * default from \a f itself where its model is given writesHessians(), and otherwise by automatic
+ * differentiation forward over forward, for which \a f must be generic in its scalar; and from
+ * differences of \a f's values only when named, <tt>secondOrder(finiteDifferences())</tt> or
+ * <tt>secondOrder(sigmaPointDifferences())</tt>. The method needs the inputs' covariance, so it is not
+ * a linearization at a point: the information forms take it through their covariance, as they take a
+ * sigma-point method, and an Iterated method refuses it.
+ *
+ * \tparam Source  std::monostate for the Hessians \a f writes or automatic differentiation, or a
+ *                 difference source, FiniteDifferences or SigmaPointDifferences
+ */
+template <typename Source = std::monostate>
+struct SecondOrder
+{
+    static_assert(
+        std::same_as<Source, std::monostate> || internal::isDifferenceSource<Source>,
+        "a second-order method's source of Hessians is finiteDifferences() or sigmaPointDifferences(), or none for "
+        "the Hessians the function writes or automatic differentiation"
+    );
+
+    Source source{};  ///< where the Hessians come from
+};
+
+/** \ingroup Transforms
+ * \returns the SecondOrder method, whose Hessians are those the function writes, given
+ * writesHessians(), or else by automatic differentiation
+ */
+[[nodiscard]] constexpr SecondOrder<>
+secondOrder()
+{
+    return {};
+}
+
+/** \ingroup Transforms
+ * \returns the SecondOrder method with its Hessians from differences of the function's values, \a source
+ * being finiteDifferences() or sigmaPointDifferences()
+ */
+template <typename Source>
+    requires internal::isDifferenceSource<Source>
+[[nodiscard]] constexpr SecondOrder<Source>
+secondOrder(Source source)
+{
+    return {source};
 }
 
 /** \ingroup Transforms
@@ -976,6 +1132,18 @@ inline constexpr bool isLinearMethod<methods::Linearized> = true;
 
 /// \endcond
 
+/** Whether \a T is a SecondOrder method, which expands the function to second order at the means and so
+ * needs the inputs' covariance, where a linear method needs only their means.
+ */
+template <typename T>
+inline constexpr bool isSecondOrderMethod = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Source>
+inline constexpr bool isSecondOrderMethod<methods::SecondOrder<Source>>{true};
+
+/// \endcond
+
 }  // namespace internal
 
 /** \ingroup Transforms
@@ -1067,8 +1235,8 @@ struct Iterated
     static_assert(
         internal::isLinearMethod<Method> || internal::isSigmaPointMethod<Method>,
         "Iterated relinearizes Linearized or a sigma-point method (an UnscentedRule such as Unscented, or a PointSet "
-        "such as Cubature, SphericalSimplex, GaussHermite, or the user's own) (decisions.md [iterated-update], "
-        "[sigma-point-sets])"
+        "such as Cubature, SphericalSimplex, GaussHermite, or the user's own), and no other; SecondOrder has no "
+        "published iterated form (decisions.md [iterated-update], [sigma-point-sets], [second-order-methods])"
     );
 
     Method method{};                  ///< the method relinearized at each iterate
@@ -1111,9 +1279,9 @@ inline constexpr bool isIterated<methods::Iterated<Method, Scalar>>{true};
 }  // namespace internal
 
 /** \ingroup Transforms
- * \brief A method observe() can take: Linearized, an UnscentedRule (Unscented,
+ * \brief A method observe() can take: Linearized, SecondOrder, an UnscentedRule (Unscented,
  * FourthMomentUnscented, or one of the user's own), a PointSet (Cubature, SphericalSimplex,
- * GaussHermite, or one of the user's own), or an Iterated one of them.
+ * GaussHermite, or one of the user's own), or an Iterated Linearized or sigma-point method.
  *
  * observe() requires it of its method, so a measurement made with something else, such as the
  * method's template unspecialized or an unrelated type, fails where it is made rather than deep
@@ -1121,7 +1289,7 @@ inline constexpr bool isIterated<methods::Iterated<Method, Scalar>>{true};
  */
 template <typename M>
 concept TransformMethod =
-    internal::isLinearMethod<std::remove_cvref_t<M>> || internal::isSigmaPointMethod<std::remove_cvref_t<M>>
-    || internal::isIterated<std::remove_cvref_t<M>>;
+    internal::isLinearMethod<std::remove_cvref_t<M>> || internal::isSecondOrderMethod<std::remove_cvref_t<M>>
+    || internal::isSigmaPointMethod<std::remove_cvref_t<M>> || internal::isIterated<std::remove_cvref_t<M>>;
 
 }  // namespace Emrys

@@ -56,6 +56,8 @@ UNREACHABLE = {
         'the filters call updateGivenLikelihood() only for a model with its own likelihood',
     ('ProcessModel.h', 'the step takes one vector per uncertain input, or none to read each at its mean'):
         'the library calls propagate() and gatherColumn() with the inputs of the process model it resolved, or none',
+    ('ProcessModel.h', 'the step takes one vector per uncertain input'):
+        'the library calls propagateHessians() with the inputs of the process model it resolved',
     ('ImmFilter.h', 'GivenComponent(GivenComponent const &)'):
         'GivenComponent is an internal type that the filter builds in place and passes by reference',
     ('TransformArgs.h', 'a function with more than one uncertain input must return a tuple of Jacobian blocks'):

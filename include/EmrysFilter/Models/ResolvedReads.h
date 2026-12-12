@@ -1107,6 +1107,127 @@ public:
         return result;
     }
 
+    /// the difference dimension of the uncertain input \a P, or a bound on it with \a Max: a function, since
+    /// MSVC expands no pack through a lambda in a template argument
+    template <std::size_t P, bool Max>
+    [[nodiscard]] static constexpr int
+    inputDifferenceSize()
+    {
+        using Input =
+            std::remove_cvref_t<decltype(inputOf(std::declval<Argument<argumentOf(inputItems(P))> const &>()))>;
+        return Max ? Input::MaxDifferenceDimensionAtCompileTime : Input::DifferenceDimensionAtCompileTime;
+    }
+
+    /** The difference dimension of a transform's joint input, or a bound on it with \a Max: the whole state's
+     * when \a WholeState, and otherwise the blocks read, followed by each uncertain input's; Eigen::Dynamic
+     * where one is.
+     */
+    template <bool WholeState, bool Max>
+    static constexpr int JointDifferenceSize = [] {
+        constexpr int state = WholeState ? (Max ? maxValueDimensionAtCompileTime<DifferenceSpace<Space>>
+                                                : valueDimensionAtCompileTime<DifferenceSpace<Space>>)
+                                         : (Max ? Reads::DifferenceMaxSize : Reads::DifferenceSize);
+        return [&]<std::size_t... P>(std::index_sequence<P...>) {
+            return sizeSum<state, inputDifferenceSize<P, Max>()...>;
+        }(std::make_index_sequence<InputCount>{});
+    }();
+
+    /** \returns \a written, what a function given writesHessians() wrote over its whole input, a WithHessians,
+     * with its Jacobian and Hessians carried to a transform's joint input, as affineCoordinates() lays it out:
+     * the whole state's differences when \a WholeState, and otherwise the joint of the blocks read, followed
+     * by each uncertain input's in the order of inputs(). An item's rows and columns go to its own, and those
+     * of an item that is neither a block of the state nor an uncertain input are dropped (decisions.md
+     * [splitting-hooks], [second-order-methods]).
+     */
+    template <bool WholeState, typename Written>
+    [[nodiscard]] auto
+    jointHessians(Written && written) const
+    {
+        using WrittenJacobian = std::remove_cvref_t<decltype(written.jacobian)>;
+        using Scalar = typename WrittenJacobian::Scalar;
+        constexpr int Rows = WrittenJacobian::RowsAtCompileTime;
+        constexpr int MaxRows = WrittenJacobian::MaxRowsAtCompileTime;
+        constexpr int N = JointDifferenceSize<WholeState, false>;
+        constexpr int NMax = JointDifferenceSize<WholeState, true>;
+        using Jacobian = MatrixOf<Scalar, Rows, N, MaxRows, NMax>;
+        using Hessians = MatrixOf<Scalar, sizeProduct<Rows, N>, N, sizeProduct<MaxRows, NMax>, NMax>;
+        std::array<Eigen::Index, InputCount + 1> inputStarts{};
+        inputStarts[0] = WholeState ? m_stateDifferenceSize : m_reads.differenceIndices().size();
+        std::apply(
+            [&](auto const &... input) {
+                std::size_t p = 0;
+                ((inputStarts[p + 1] = inputStarts[p] + inputOf(input).differenceDimension(), ++p), ...);
+            },
+            inputs()
+        );
+        Eigen::Index const n = inputStarts[InputCount];
+        Eigen::Index const m = written.jacobian.rows();
+        Eigen::Index const whole = written.jacobian.cols();
+        EMRYS_FILTER_ASSERT(
+            whole == differenceDimension(m_in) && written.hessians.rows() == m * whole
+            && written.hessians.cols() == whole
+            && "a function given writesHessians() writes a Jacobian and a Hessian per output difference coordinate "
+               "over its whole input"
+        );
+        // Each coordinate of the function's input differences to its joint coordinate, or -1 for one of an item
+        // in neither part. A block read is mapped coordinate by coordinate, since in the whole state a list of
+        // repetitions is not one run (readsOneRun).
+        using JointOf = IndexVector<
+            valueDimensionAtCompileTime<DifferenceSpace<In>>,
+            maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
+        JointOf jointOf = JointOf::Constant(whole, Eigen::Index{-1});
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (
+                [&] {
+                    BlockRows const & rows = m_differenceRows[I];
+                    if constexpr (inState(I))
+                    {
+                        Eigen::Index const first = m_reads.jointDifferenceStart(stateIndexOf(I));
+                        for (Eigen::Index r = 0; r < rows.size; ++r)
+                        {
+                            jointOf(rows.start + r) = WholeState ? m_reads.differenceIndices()(first + r) : first + r;
+                        }
+                    }
+                    else if constexpr (argumentIsUncertain(I))
+                    {
+                        for (Eigen::Index r = 0; r < rows.size; ++r)
+                        {
+                            jointOf(rows.start + r) = inputStarts[inputIndexOf(I)] + r;
+                        }
+                    }
+                }(),
+                ...
+            );
+        }(std::make_index_sequence<ItemCount>{});
+        // A block read twice adds its two parts, as the chain rule does.
+        Jacobian jacobian = Jacobian::Zero(m, n);
+        Hessians hessians = Hessians::Zero(m * n, n);
+        for (Eigen::Index a = 0; a < whole; ++a)
+        {
+            if (jointOf(a) < 0)
+            {
+                continue;
+            }
+            jacobian.col(jointOf(a)) += written.jacobian.col(a);
+            for (Eigen::Index b = 0; b < whole; ++b)
+            {
+                if (jointOf(b) < 0)
+                {
+                    continue;
+                }
+                for (Eigen::Index k = 0; k < m; ++k)
+                {
+                    hessians(k * n + jointOf(a), jointOf(b)) += written.hessians(k * whole + a, b);
+                }
+            }
+        }
+        return WithHessians<std::remove_cvref_t<decltype(written.value)>, Jacobian, Hessians>{
+            std::forward<Written>(written).value,
+            std::move(jacobian),
+            std::move(hessians)
+        };
+    }
+
     /** \returns for each coordinate affineCoordinates() gives, 1 where it is of an item whose
      * Jacobian is the same at every point of a call, one the model shares (sharedBlocks()) or a
      * constant item's, and 0 otherwise; all 0, or empty, where none is

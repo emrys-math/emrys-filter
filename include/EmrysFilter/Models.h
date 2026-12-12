@@ -67,6 +67,7 @@
 #include <EmrysFilter/Models/Consistency.h>
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
+#include <EmrysFilter/Models/Expansion.h>
 #include <EmrysFilter/Models/FormSteps.h>
 #include <EmrysFilter/Models/Hessians.h>
 #include <EmrysFilter/Models/IteratedUpdate.h>

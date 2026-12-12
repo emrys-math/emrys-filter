@@ -111,6 +111,7 @@ static_assert(TransformMethod<methods::Cubature>);
 static_assert(TransformMethod<methods::SphericalSimplex<>>);
 static_assert(TransformMethod<methods::GaussHermite<>>);
 static_assert(TransformMethod<methods::Iterated<>>);
+static_assert(TransformMethod<methods::SecondOrder<>>);
 static_assert(TransformMethod<methods::Spread<methods::Cubature, Emrys::roots::Principal>>);
 static_assert(TransformMethod<decltype(methods::linearized())>);
 static_assert(TransformMethod<decltype(methods::unscented<0.5>())>);
@@ -119,6 +120,7 @@ static_assert(TransformMethod<decltype(methods::cubature())>);
 static_assert(TransformMethod<decltype(methods::sphericalSimplex<0.5>())>);
 static_assert(TransformMethod<decltype(methods::gaussHermite<3>())>);
 static_assert(TransformMethod<decltype(methods::iterated(methods::cubature()))>);
+static_assert(TransformMethod<decltype(methods::secondOrder())>);
 static_assert(TransformMethod<decltype(methods::spread(methods::cubature(), Emrys::roots::principal()))>);
 
 // updates: each a CovarianceUpdate.

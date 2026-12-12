@@ -8,7 +8,8 @@
  * linearizedAbout() for a step linearized about a point or a distribution the caller gives. The internal
  * namespace holds each method's computation of the output's moments and linearization. It includes what
  * it builds on: Linearization.h (what a transform returns), Condition.h (the Kalman update of a marked
- * input), Methods.h (the methods as policies), and TransformArgs.h (the arguments and the joint input).
+ * input), Methods.h (the methods as policies), TransformArgs.h (the arguments and the joint input), and
+ * Expansion.h (the second-order expansion methods::secondOrder() takes its moments from).
  * Read ProcessModel.h and Measurement.h next.
  */
 
@@ -40,6 +41,7 @@
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Condition.h>
+#include <EmrysFilter/Models/Expansion.h>
 #include <EmrysFilter/Models/Linearization.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
@@ -103,28 +105,6 @@ inline constexpr bool returnsJacobian = isWithJacobian<
     std::remove_cvref_t<decltype(std::declval<Problem const &>().template returned<typename Problem::Scalar>(
         std::declval<typename Problem::template InputVector<typename Problem::Scalar> const &>()
     ))>>;
-
-/** The dual number Linearized differentiates the function of \a Problem with: one derivative per
- * joint input difference coordinate, bounded as the input is, so that a bounded input's
- * derivatives stay off the heap.
- */
-template <typename Problem>
-using DualOf = Eigen::AutoDiffScalar<Eigen::Matrix<
-    typename Problem::Scalar,
-    Problem::InputDifferenceSize,
-    1,
-    Eigen::ColMajor,
-    Problem::InputDifferenceMaxSize,
-    1>>;
-
-/** Whether the function of \a Problem, given dual numbers, returns them, as Linearized needs to
- * differentiate it: false for an \a f that takes a plain vector, which converts its argument, or
- * that builds its result from one.
- */
-template <typename Problem, typename Dual = DualOf<Problem>>
-inline constexpr bool returnsDuals = requires {
-    requires std::same_as<typename std::remove_cvref_t<typename Problem::template Returned<Dual>>::Scalar, Dual>;
-};
 
 template <typename Problem, typename Returned>
 [[nodiscard]] LinearizationAt<Problem>
@@ -273,6 +253,167 @@ template <typename Method, typename Problem>
 transformResult(Method const & method, Problem const & problem)
 {
     return linearizeAt(method, problem);
+}
+
+/** What SecondOrder makes of a function, the Jacobian form with what a linear method leaves out
+ * (decisions.md [second-order-methods]): the output mean moved by the quadratic terms' mean,
+ * \f$ \tfrac12 \operatorname{tr}(H_k \Sigma) \f$ along each output difference coordinate \f$ k \f$, the Jacobian, and
+ * \f$ \Omega \f$, the quadratic terms' covariance, which no input explains.
+ */
+template <typename Problem>
+struct SecondOrderAt : LinearizationAt<Problem>
+{
+    typename Problem::OutputMatrix unexplained;  ///< \f$ \Omega \f$, symmetric
+};
+
+/** \returns the SecondOrderAt of \a problem from \a expansion, its function's SecondOrderExpansion at the
+ * means: with \f$ B_k = H_k \Sigma \f$ for the joint covariance \f$ \Sigma \f$, the mean
+ * \f$ f(\mu) \boxplus \tfrac12 [\operatorname{tr} B_k]_k \f$ and \f$ \Omega_{kl} = \tfrac12 \operatorname{tr}(B_k B_l)
+ * \f$, the sum of the products of \f$ B_k \f$ with the transpose of \f$ B_l \f$, element by element, so that a singular
+ * \f$ \Sigma \f$, as a sure coordinate gives, needs no factor (\ref Sarkka2013 "Särkkä (2013)", Algorithm 5.3).
+ */
+template <typename Problem, typename Expansion>
+[[nodiscard]] SecondOrderAt<Problem>
+secondOrderMoments(Problem const & problem, Expansion const & expansion)
+{
+    using Scalar = typename Problem::Scalar;
+    using InputMatrix = typename Problem::InputMatrix;
+    using OutputMatrix = typename Problem::OutputMatrix;
+    using Shift = typename Problem::template OutputDifferenceVector<Scalar>;
+    using Products = typename Expansion::HessiansMatrix;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    Eigen::Index const m = problem.outputDifferenceSize();
+    InputMatrix const covariance = problem.covarianceLower();
+    // B_k = H_k Sigma, a square block per output difference coordinate, stacked as the Hessians are.
+    Products products(m * n, n);
+    Shift shift(m);
+    for (Eigen::Index k = 0; k < m; ++k)
+    {
+        products.middleRows(k * n, n).noalias() = multiply(expansion.hessian(k), covariance);
+        shift(k) = products.middleRows(k * n, n).trace() / Scalar(2);
+    }
+    OutputMatrix unexplained(m, m);
+    for (Eigen::Index k = 0; k < m; ++k)
+    {
+        for (Eigen::Index l = 0; l <= k; ++l)
+        {
+            Scalar const product =
+                products.middleRows(k * n, n).cwiseProduct(products.middleRows(l * n, n).transpose()).sum() / Scalar(2);
+            unexplained(k, l) = product;
+            unexplained(l, k) = product;
+        }
+    }
+    auto result = SecondOrderAt<Problem>{
+        {typename Problem::template OutputVector<Scalar>{Emrys::plus(problem.outputSpace(), expansion.value(), shift)},
+         typename Problem::JacobianMatrix{expansion.jacobian()}},
+        std::move(unexplained)
+    };
+    normalizeLinearization(problem, result);
+    return result;
+}
+
+/** The SecondOrder method's result (decisions.md [second-order-methods]): its function's expansion at the
+ * means from the method's source (expandAt()), and the moments of the quadratic terms under the inputs'
+ * %Gaussian (secondOrderMoments()), which Transform::assemble() takes in the Jacobian form with
+ * \f$ \Omega \f$ unexplained.
+ */
+template <typename Source, typename Problem>
+[[nodiscard]] SecondOrderAt<Problem>
+transformResult(methods::SecondOrder<Source> const & method, Problem const & problem)
+{
+    static_assert(
+        expandsBy<Source, Problem>,
+        "methods::secondOrder() differentiates f twice automatically, so f must take its uncertain inputs as const "
+        "auto& and build its result with their scalar, []<typename T>(auto const & x); or write its Hessians, given "
+        "writesHessians(); or be differenced, secondOrder(sigmaPointDifferences()) or secondOrder(finiteDifferences())"
+    );
+    if constexpr (expandsBy<Source, Problem>)
+    {
+        return secondOrderMoments(problem, expandAt(method.source, problem));
+    }
+    else
+    {
+        return {};
+    }
+}
+
+/** The number of unordered pairs \f$ i \le j \f$ of \a n coordinates, \f$ n (n + 1) / 2 \f$, or Eigen::Dynamic. */
+template <int N>
+inline constexpr int pairCount = N == Eigen::Dynamic ? Eigen::Dynamic : N * (N + 1) / 2;
+
+/** SecondOrder's moments in the root form (decisions.md [second-order-methods]), which a square-root or U-D
+ * form stacks with its noise's root and triangularizes: the mean of SecondOrderAt, \f$ J L \f$ for a root
+ * \f$ L \f$ of the joint covariance, and a factor \f$ M \f$ of \f$ \Omega = M M^T \f$ with a column per pair
+ * \f$ i \le j \f$ of \f$ L \f$'s columns, so that the output covariance \f$ J L L^T J^T + M M^T \f$ is never
+ * formed. With \f$ A_k = L^T H_k L \f$, \f$ \Omega_{kl} = \tfrac12 \operatorname{tr}(A_k A_l) =
+ * \tfrac12 \sum_{i, j} A_k(i, j) A_l(i, j) \f$, so row \f$ k \f$ of \f$ M \f$ is \f$ A_k(i, i) / \sqrt 2 \f$
+ * in the column of pair \f$ (i, i) \f$ and \f$ A_k(i, j) \f$ in that of \f$ (i, j) \f$, \f$ i < j \f$.
+ */
+template <typename Problem>
+struct SecondOrderRootAt
+{
+    typename Problem::template OutputVector<typename Problem::Scalar> mean;  ///< the output mean, normalized
+
+    /// \f$ J L \f$: a row per output difference coordinate, a column per column of \f$ L \f$
+    typename Problem::template OutputDeviations<> explained;
+
+    /// \f$ M \f$, with \f$ \Omega = M M^T \f$
+    typename Problem::
+        template OutputDeviations<pairCount<Problem::InputDifferenceSize>, pairCount<Problem::InputDifferenceMaxSize>>
+            unexplained;
+};
+
+/** \returns the SecondOrderRootAt of \a problem by \a method, from a root \a root of its joint covariance:
+ * the method's expansion of the function at the means (expandAt()) and its moments in that root.
+ */
+template <typename Source, typename Problem, typename Root>
+[[nodiscard]] SecondOrderRootAt<Problem>
+secondOrderRoot(methods::SecondOrder<Source> const & method, Problem const & problem, Root const & root)
+{
+    static_assert(
+        expandsBy<Source, Problem>,
+        "methods::secondOrder() differentiates f twice automatically, so f must take its uncertain inputs as const "
+        "auto& and build its result with their scalar, []<typename T>(auto const & x); or write its Hessians, given "
+        "writesHessians(); or be differenced, secondOrder(sigmaPointDifferences()) or secondOrder(finiteDifferences())"
+    );
+    using Scalar = typename Problem::Scalar;
+    using Result = SecondOrderRootAt<Problem>;
+    using InputMatrix = typename Problem::InputMatrix;
+    using Shift = typename Problem::template OutputDifferenceVector<Scalar>;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    Eigen::Index const m = problem.outputDifferenceSize();
+    EMRYS_FILTER_ASSERT(root.rows() == n && root.cols() == n && "a root of the joint covariance is square over it");
+    if constexpr (expandsBy<Source, Problem>)
+    {
+        auto const expansion = expandAt(method.source, problem);
+        auto result = Result{};
+        result.explained.noalias() = multiply(expansion.jacobian(), root);
+        result.unexplained.resize(m, n * (n + 1) / 2);
+        Shift shift(m);
+        Scalar const halfRoot = Scalar(1) / std::sqrt(Scalar(2));
+        for (Eigen::Index k = 0; k < m; ++k)
+        {
+            InputMatrix const halfway = multiply(expansion.hessian(k), root);
+            InputMatrix const a = multiply(root.transpose(), halfway);
+            shift(k) = a.trace() / Scalar(2);
+            Eigen::Index column = 0;
+            for (Eigen::Index j = 0; j < n; ++j)
+            {
+                result.unexplained(k, column++) = halfRoot * a(j, j);
+                for (Eigen::Index i = j + 1; i < n; ++i)
+                {
+                    result.unexplained(k, column++) = (a(i, j) + a(j, i)) / Scalar(2);
+                }
+            }
+        }
+        result.mean = Emrys::plus(problem.outputSpace(), expansion.value(), shift);
+        normalizeValues(problem.outputSpace(), result.mean);
+        return result;
+    }
+    else
+    {
+        return {};
+    }
 }
 
 /** An Iterated method in a transform, refused at compile time: a transform has no posterior to
@@ -2043,8 +2184,8 @@ checkReference()
     }
     static_assert(
         isLinearMethod<Method> || About::IsDistribution,
-        "a sigma-point method linearizes over a distribution, so give linearizedAbout() one, such as another "
-        "filter's state, rather than a point"
+        "a sigma-point method linearizes over a distribution, and a second-order method takes its moments over one, "
+        "so give linearizedAbout() one, such as another filter's state, rather than a point"
     );
     return true;
 }
@@ -3047,8 +3188,11 @@ public:
         }
     }
 
-    /** The function hessians() calls at the inputs' means where the model's function is given
-     * writesHessians(): hessiansAt().
+    /// whether the model's function is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = writesPointHessians<Function>;
+
+    /** The function hessians() and methods::secondOrder() call at the inputs' means where the model's
+     * function is given writesHessians(): hessiansAt().
      */
     struct HessiansPart
     {

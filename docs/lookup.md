@@ -8,7 +8,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 
 | Call | Named arguments | Marks | Policies | Refuses |
 |---|---|---|---|---|
-| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()` | | | `outputSpace()`, `logLikelihood()`, `sample()`, `writesHessians()` |
+| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()`, `writesHessians()` | | | `outputSpace()`, `logLikelihood()`, `sample()` |
 | `measurementModel()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `logLikelihood()`, `sample()`, `batched()`, `writesJacobians()`, `writesHessians()` | | | `continuousNoise()` |
 | `transform()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `batched()`, `writesJacobians()` | `withCross()`, `withSecondDifferences()`, `linearizedAbout()`, `sure()` | `methods::` | |
 | `logLikelihood()` | `batched()` | | | |
@@ -57,7 +57,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `reads()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `sample()` | `measurementModel()` | `processModel()` |
 | `writes()` | `processModel()`, `measurementModel()`, `transform()` | |
-| `writesHessians()` | `measurementModel()` | `processModel()` |
+| `writesHessians()` | `processModel()`, `measurementModel()` | |
 | `writesJacobians()` | `processModel()`, `measurementModel()`, `transform()` | |
 
 <!-- end lookup -->

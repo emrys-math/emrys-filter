@@ -299,7 +299,7 @@ solveWithRoot(Eigen::MatrixBase<Root> const & root, Eigen::MatrixBase<Whitened> 
  * the marked input explains (explainedCovariance()), the part the other uncertain inputs explain
  * (inputsCovariance()), such as noise passed to the function, and the part neither explains
  * (unexplainedCovariance()), the function's curvature over the input's spread as the method sees it,
- * which is zero for the Jacobian form. Uncertain inputs are independent, so the joint root is
+ * which is zero under Linearized. Uncertain inputs are independent, so the joint root is
  * block-diagonal and the root form's \f$ \Psi \f$ splits by input: \f$ H P H^T = \Psi^T \Psi \f$
  * over the marked input's rows, and \f$ N \f$ the same sum over the other inputs' rows.
  *
@@ -435,7 +435,8 @@ public:
 
     /** \returns \f$ \Omega \f$, the part of the output covariance that no input explains: the
      * function's curvature over the inputs' spread as the method sees it, from the residuals of the
-     * fit at the points, and zero for the Jacobian form. With a negative sigma-point weight it can
+     * fit at the points, the moments of the quadratic terms under methods::secondOrder() (decisions.md
+     * [second-order-methods]), and zero under Linearized. With a negative sigma-point weight it can
      * be indefinite.
      */
     [[nodiscard]] OutputMatrix const &
