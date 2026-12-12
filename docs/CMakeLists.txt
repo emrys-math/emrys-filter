@@ -113,3 +113,13 @@ doxygen_add_docs(docs
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   COMMENT "Generating the reference documentation with Doxygen"
 )
+
+# The same pages as the Markdown they are written in, beside the HTML Doxygen wrote from them, with
+# the example programs and llms.txt, the index of them an agent asks a site for: what an agent
+# reads that has the published reference and neither the repository nor the installed skill.
+add_custom_command(TARGET docs POST_BUILD
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/publish_markdown.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/html"
+  COMMENT "Copying the user's pages as Markdown, and writing llms.txt"
+  VERBATIM
+)
