@@ -542,7 +542,23 @@ public:
      * modes whose models carry none of their own propagate by, with scratch for every mode from
      * \a allocator. Fixed-step models carry their own method, so there is none to give.
      */
-    explicit ImmRecursion(Model_ model, MethodFor<Model_, Method_> method = {}, Allocator_ const & allocator = {})
+    explicit ImmRecursion(
+        Model_ const & model,
+        MethodFor<Model_, Method_> method = {},
+        Allocator_ const & allocator = {}
+    )
+        : m_model{model}
+        , m_method{internal::propagationMethod(m_model, std::move(method))}
+        , m_propagated(ComponentAllocator(allocator))
+        , m_posterior(ComponentAllocator(allocator))
+    {
+        reserveScratch();
+    }
+
+    /** As ImmRecursion(model, method, allocator), with \a model moved into the recursion once
+     * (decisions.md [moved-models]).
+     */
+    explicit ImmRecursion(Model_ && model, MethodFor<Model_, Method_> method = {}, Allocator_ const & allocator = {})
         : m_model{std::move(model)}
         , m_method{internal::propagationMethod(m_model, std::move(method))}
         , m_propagated(ComponentAllocator(allocator))
@@ -1603,12 +1619,8 @@ public:
         std::type_identity_t<Upkeep_> upkeep = {}
     )
         requires std::constructible_from<Recursion_, Model_, MethodFor<Model_, Method_>, Allocator_ const &>
-        : UpkeepBase{std::move(upkeep)}
-        , m_state{std::move(state)}
-        , m_recursion{std::move(model), std::move(method), m_state.get_allocator()}
-    {
-        checkState(m_state);
-    }
+        : ImmFilter{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+    {}
 
     /** A filter with switching model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
@@ -1616,7 +1628,7 @@ public:
     ImmFilter(Model_ model, StateType state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
              && std::constructible_from<Recursion_, Model_, MethodFor<Model_, Method_>, Allocator_ const &>
-        : ImmFilter{std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : ImmFilter{std::in_place, std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
     {}
 
     /** As the constructor that takes a switching model, with the SwitchingModel of the chain \a chain on
@@ -1877,6 +1889,25 @@ public:
         auto result = typename Update::value_type{get_allocator()};
         result.modes.reserve(std::size_t(m_state.size()));
         return result;
+    }
+
+protected:
+
+    /** The constructor the public ones and the AMM's forward to: each argument by rvalue reference, so that the
+     * model moves once, from the public constructor's parameter into the recursion (decisions.md [moved-models]).
+     */
+    ImmFilter(
+        std::in_place_t,
+        Model_ && model,
+        StateType && state,
+        MethodFor<Model_, Method_> && method,
+        Upkeep_ && upkeep
+    )
+        : UpkeepBase{std::move(upkeep)}
+        , m_state{std::move(state)}
+        , m_recursion{std::move(model), std::move(method), m_state.get_allocator()}
+    {
+        checkState(m_state);
     }
 
 private:

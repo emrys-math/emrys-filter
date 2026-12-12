@@ -84,7 +84,7 @@ public:
         MethodFor<Model_, Method_> method = {},
         std::type_identity_t<Upkeep_> upkeep = {}
     )
-        : Base{std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+        : Base{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
     {}
 
     /** A filter with process model \a model, initial state \a state, the default propagation method,
@@ -92,7 +92,7 @@ public:
      */
     SqrtKalmanFilter(Model_ model, SqrtGaussianParams<Space_, Scalar_> state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : Base{std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : Base{std::in_place, std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
     {}
 };
 

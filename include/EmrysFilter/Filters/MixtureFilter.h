@@ -306,20 +306,21 @@ public:
         MethodFor<Model_, Method_> method = {},
         std::type_identity_t<Upkeep_> upkeep = {}
     )
-        : UpkeepBase{std::move(upkeep)}
-        , m_state{std::move(state)}
-        , m_recursion{makeRecursion(std::move(model), std::move(method), m_state)}
-        , m_posterior{m_state.space(), m_state.get_allocator()}
-    {
-        checkState();
-    }
+        : MixtureFilter{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+    {}
 
     /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     MixtureFilter(Model_ model, StateType state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : MixtureFilter{std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : MixtureFilter{
+              std::in_place,
+              std::move(model),
+              std::move(state),
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
     {}
 
     /** As the constructor that takes a switching model, with the SwitchingModel of the chain \a chain on
@@ -811,6 +812,27 @@ public:
         return result;
     }
 
+protected:
+
+    /** The constructor the public ones and GaussianMixtureFilter's forward to: each argument by rvalue reference,
+     * so that the model moves once, from the public constructor's parameter into the recursion (decisions.md
+     * [moved-models]).
+     */
+    MixtureFilter(
+        std::in_place_t,
+        Model_ && model,
+        StateType && state,
+        MethodFor<Model_, Method_> && method,
+        Upkeep_ && upkeep
+    )
+        : UpkeepBase{std::move(upkeep)}
+        , m_state{std::move(state)}
+        , m_recursion{makeRecursion(std::move(model), std::move(method), m_state)}
+        , m_posterior{m_state.space(), m_state.get_allocator()}
+    {
+        checkState();
+    }
+
 private:
 
     /** Checks the initial state and gives the posterior scratch its room: the body of every
@@ -843,10 +865,11 @@ private:
     }
 
     /** \returns the recursion for \a model and \a method: with the components' allocator when it
-     * keeps scratch sized by their elements, as the IMM's does
+     * keeps scratch sized by their elements, as the IMM's does. It takes them by rvalue reference, so that the
+     * model moves once, into the recursion (decisions.md [moved-models]).
      */
     static RecursionType
-    makeRecursion(Model_ model, MethodFor<Model_, Method_> method, StateType const & state)
+    makeRecursion(Model_ && model, MethodFor<Model_, Method_> && method, StateType const & state)
     {
         if constexpr (std::is_constructible_v<
                           RecursionType,
@@ -1653,6 +1676,29 @@ public:
         )
     GaussianMixtureFilter(Args &&... args)
         : Base(std::forward<Args>(args)...)
+    {}
+
+    /** MixtureFilter's constructor from a model, without forwarding: the model moves once, from \a model into
+     * the recursion, where a forwarded model would move into MixtureFilter's parameter first (decisions.md
+     * [moved-models]). Its parameters deduce nothing, so the deduction guides below still deduce the class.
+     */
+    GaussianMixtureFilter(
+        std::type_identity_t<Model_> model,
+        typename Base::StateType state,
+        MethodFor<Model_, Method_> method = {},
+        std::type_identity_t<Upkeep_> upkeep = {}
+    )
+        : Base{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+    {}
+
+    /** As GaussianMixtureFilter(model, state, method, upkeep), with the default propagation method. */
+    GaussianMixtureFilter(
+        std::type_identity_t<Model_> model,
+        typename Base::StateType state,
+        std::type_identity_t<Upkeep_> upkeep
+    )
+        requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
+        : Base{std::in_place, std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
     {}
 };
 

@@ -453,8 +453,13 @@ public:
     /** Whether one model serves every mode: a motion that is not a ByMode. */
     static constexpr bool Shared = !internal::isByModePart<Motion_>;
 
-    /** The chain \a chain on the modes, and the motion \a motion, one process model or a ByMode of them. */
-    SwitchingModel(ChainType chain, Motion_ motion)
+    /** The chain \a chain on the modes, and the motion \a motion, copied, one process model or a ByMode of them. */
+    SwitchingModel(ChainType chain, Motion_ const & motion)
+        : SwitchingModel{std::move(chain), Motion_(motion)}
+    {}
+
+    /** As SwitchingModel(chain, motion), with \a motion moved in once (decisions.md [moved-models]). */
+    SwitchingModel(ChainType chain, Motion_ && motion)
         : m_chain{std::move(chain)}
         , m_motion{std::move(motion)}
     {
@@ -471,7 +476,13 @@ public:
     /** The continuous-time chain \a chain taken over the step of the fixed-step models of \a motion,
      * \f$ \Pi = e^{Q \Delta t} \f$, and \a motion, as the other constructor takes them.
      */
-    SwitchingModel(ContinuousTimeMarkovChain<ModeSpace_, Scalar_> const & chain, Motion_ motion)
+    SwitchingModel(ContinuousTimeMarkovChain<ModeSpace_, Scalar_> const & chain, Motion_ const & motion)
+        requires FixedSteps
+        : SwitchingModel{chain.transition(firstStep(motion)), Motion_(motion)}
+    {}
+
+    /** As SwitchingModel(chain, motion) with a continuous-time chain, with \a motion moved in once. */
+    SwitchingModel(ContinuousTimeMarkovChain<ModeSpace_, Scalar_> const & chain, Motion_ && motion)
         requires FixedSteps
         : SwitchingModel{chain.transition(firstStep(motion)), std::move(motion)}
     {}

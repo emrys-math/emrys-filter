@@ -151,10 +151,18 @@ public:
     template <Measurement M>
     using ResultType = typename UpdateType<M>::value_type;
 
-    /** The recursion with process model \a model and propagation method \a method; a fixed-step
+    /** The recursion with process model \a model, copied, and propagation method \a method; a fixed-step
      * model carries its own, so there is none to give.
      */
-    explicit KalmanRecursion(Model_ model, MethodFor<Model_, Method_> method = {})
+    explicit KalmanRecursion(Model_ const & model, MethodFor<Model_, Method_> method = {})
+        : m_model{model}
+        , m_method{internal::propagationMethod(m_model, std::move(method))}
+    {}
+
+    /** As KalmanRecursion(model, method), with \a model moved into the recursion once
+     * (decisions.md [moved-models]).
+     */
+    explicit KalmanRecursion(Model_ && model, MethodFor<Model_, Method_> method = {})
         : m_model{std::move(model)}
         , m_method{internal::propagationMethod(m_model, std::move(method))}
     {}
@@ -813,19 +821,21 @@ public:
         MethodFor<Model_, Method_> method = {},
         std::type_identity_t<Upkeep_> upkeep = {}
     )
-        : UpkeepBase{std::move(upkeep)}
-        , m_recursion{std::move(model), std::move(method)}
-        , m_state{std::move(state)}
-    {
-        internal::assertPartitions(m_recursion.model(), m_state.space());
-    }
+        : KalmanFilter{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+    {}
 
     /** A filter with process model \a model, initial state \a state, the default propagation method,
      * and upkeep \a upkeep, which maintain() runs.
      */
     KalmanFilter(Model_ model, Params<Component_> state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : KalmanFilter{std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : KalmanFilter{
+              std::in_place,
+              std::move(model),
+              std::move(state),
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
     {}
 
     /** A filter that runs \a recursion, the library's or one of the user's own (see Recursion), on
@@ -1083,6 +1093,26 @@ public:
             reductions::collapse()
         ));
         return typename Update::value_type{};
+    }
+
+protected:
+
+    /** The constructor the public ones and the square-root and information filters forward to: each argument by
+     * rvalue reference, so that the model moves once, from the public constructor's parameter into the recursion
+     * (decisions.md [moved-models]).
+     */
+    KalmanFilter(
+        std::in_place_t,
+        Model_ && model,
+        Params<Component_> && state,
+        MethodFor<Model_, Method_> && method,
+        Upkeep_ && upkeep
+    )
+        : UpkeepBase{std::move(upkeep)}
+        , m_recursion{std::move(model), std::move(method)}
+        , m_state{std::move(state)}
+    {
+        internal::assertPartitions(m_recursion.model(), m_state.space());
     }
 
 private:

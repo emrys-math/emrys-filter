@@ -18,6 +18,7 @@ Read the index, then the decisions your change touches.
 | **Core and cross-cutting** | |
 | [allocation](#allocation) | Allocation happens only where it's needed, once, and the caller controls it |
 | [forwarded-matrices](#forwarded-matrices) | A function that stores a matrix argument forwards it; one that reads it takes `MatrixBase const &` |
+| [moved-models](#moved-models) | A filter's constructor moves the model once, from its parameter into where the filter keeps it |
 | [embedded-builds](#embedded-builds) | The library builds warning-free, without exceptions, and for Cortex-M |
 | [value-preconditions](#value-preconditions) | No floating-point value reaches undefined behavior or a loop that does not end, whether or not an assertion checks it |
 | [fallible-steps](#fallible-steps) | A step returns a `std::expected` exactly when it can fail on valid inputs, and generic code tells the two apart at compile time |
@@ -170,6 +171,20 @@ Read the index, then the decisions your change touches.
 **Why.** Copying a dynamic-size mean and covariance that the caller has just built is an allocation and a copy that a move avoids; for fixed sizes and expressions, forwarding costs nothing. Taking the argument by value would need an overload per combination of plain and expression arguments. The concept, rather than an unconstrained `T &&`, keeps a forwarding constructor from capturing a copy of its own class.
 
 **Where.** `Core/Forwarding.h`; style.md, Functions.
+
+### moved-models
+
+*A filter's constructor moves the model once, from its parameter into where the filter keeps it.*
+
+**Rule.** A filter's public constructors take the process model, the state, the method, and the upkeep by value. Each forwards them, by rvalue reference, to one constructor that takes `std::in_place_t` first and initializes the members: protected where a derived filter forwards to it too, private otherwise. Whatever lies between that constructor and the member the model lands in takes it by rvalue reference: a recursion's constructor, which has a `const &` overload beside it for a caller's own copy, and a helper that builds the recursion or a switching model. So a model given as a temporary moves once, and one given from a chain and a motion moves twice, the motion into the switching model and that into the recursion; neither is copied.
+
+**Why.** A model of fixed-size Eigen matrices moves by copying them, so each by-value step between the constructor and the member is a copy of the model per construction, whose cost grows with the model. Whether the compiler removes such a copy depends on the code around it: in the `gaussian_mixture` example a 272-byte copy appeared when an unrelated change made the filter larger (#84).
+
+**Rejected.** Forwarding references in the public constructors, which the deduction guides would have to deduce through and which would take any type that converts. Leaving the elision to the optimizer, which removes a copy or not with the size of the code around it.
+
+**Evidence.** `tests/Filters/model_moves.cpp` counts the copies and moves of a model through every filter's constructors.
+
+**Where.** The `std::in_place_t` constructors of `KalmanFilter`, `MixtureFilter`, `ImmFilter`, `RbParticleFilter`, and `RbPointMassFilter`; the constructors of `KalmanRecursion`, `ImmRecursion`, `PointSteps`, and `SwitchingModel`; `AmmFilter::switchingOf()`.
 
 ### embedded-builds
 

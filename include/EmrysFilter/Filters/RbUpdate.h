@@ -667,9 +667,16 @@ public:
     /** No model, for a grid that covers the whole state. */
     PointSteps() = default;
 
-    /** \a model and \a method; the allocator is the IMM's, which keeps scratch. */
+    /** \a model, copied, and \a method; the allocator is the IMM's, which keeps scratch. */
     template <typename Allocator>
-    PointSteps(Model_ model, MethodFor<Model_, Method_> method, Allocator const &)
+    PointSteps(Model_ const & model, MethodFor<Model_, Method_> method, Allocator const &)
+        : m_model{model}
+        , m_method{propagationMethod(m_model, std::move(method))}
+    {}
+
+    /** As PointSteps(model, method, allocator), with \a model moved in once (decisions.md [moved-models]). */
+    template <typename Allocator>
+    PointSteps(Model_ && model, MethodFor<Model_, Method_> method, Allocator const &)
         : m_model{std::move(model)}
         , m_method{propagationMethod(m_model, std::move(method))}
     {}

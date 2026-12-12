@@ -290,7 +290,7 @@ public:
         Covariance_ = {},
         MethodFor<Model_, Method_> method = {}
     )
-        : RbPointMassFilter{std::move(model), std::move(grid), conditional, Covariance_{}, std::move(method), Upkeep_{}}
+        : RbPointMassFilter{std::in_place, std::move(model), std::move(grid), conditional, std::move(method), Upkeep_{}}
     {}
 
     /** As RbPointMassFilter(model, grid, conditional, covariance, method), with upkeep \a upkeep, which
@@ -304,14 +304,15 @@ public:
         MethodFor<Model_, Method_> method,
         std::type_identity_t<Upkeep_> upkeep
     )
-        : UpkeepBase{std::move(upkeep)}
-        , m_steps{std::move(model), std::move(method), grid.get_allocator()}
-        , m_state{std::move(grid), conditional}
-        , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
-    {
-        assertModelPartitions(m_state);
-        reserve();
-    }
+        : RbPointMassFilter{
+              std::in_place,
+              std::move(model),
+              std::move(grid),
+              conditional,
+              std::move(method),
+              std::move(upkeep)
+          }
+    {}
 
     /** As RbPointMassFilter(model, grid, conditional), with upkeep \a upkeep, which maintain() runs. */
     RbPointMassFilter(
@@ -322,10 +323,10 @@ public:
     )
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
         : RbPointMassFilter{
+              std::in_place,
               std::move(model),
               std::move(grid),
               conditional,
-              Covariance_{},
               MethodFor<Model_, Method_>{},
               std::move(upkeep)
           }
@@ -338,15 +339,15 @@ public:
         std::type_identity_t<Model_> model,
         Grid_ grid,
         ConditionalType const & conditional,
-        Covariance_ covariance,
+        Covariance_,
         std::type_identity_t<Upkeep_> upkeep
     )
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
         : RbPointMassFilter{
+              std::in_place,
               std::move(model),
               std::move(grid),
               conditional,
-              covariance,
               MethodFor<Model_, Method_>{},
               std::move(upkeep)
           }
@@ -831,6 +832,27 @@ public:
     }
 
 private:
+
+    /** The constructor the public ones that take a model forward to: each argument by rvalue reference, so that
+     * the model and the grid move once, from the public constructor's parameters into the filter (decisions.md
+     * [moved-models]).
+     */
+    RbPointMassFilter(
+        std::in_place_t,
+        Model_ && model,
+        Grid_ && grid,
+        ConditionalType const & conditional,
+        MethodFor<Model_, Method_> && method,
+        Upkeep_ && upkeep
+    )
+        : UpkeepBase{std::move(upkeep)}
+        , m_steps{std::move(model), std::move(method), grid.get_allocator()}
+        , m_state{std::move(grid), conditional}
+        , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
+    {
+        assertModelPartitions(m_state);
+        reserve();
+    }
 
     /** Asserts that the process model's writes, or every mode's under a switching model, partition
      * the rest of \a state's space: the check of the constructor that takes a model, and of

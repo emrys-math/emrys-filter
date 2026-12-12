@@ -509,31 +509,21 @@ public:
         MethodFor<Model_, Method_> method = {},
         std::type_identity_t<Upkeep_> upkeep = {}
     )
-        : UpkeepBase{std::move(upkeep)}
-        , m_steps{std::move(model), std::move(method), state.get_allocator()}
-        , m_state{std::move(state)}
-        , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
-        , m_normals(ScalarAllocator(m_state.get_allocator()))
-        , m_moved(ScalarAllocator(m_state.get_allocator()))
-        , m_batch(ScalarAllocator(m_state.get_allocator()))
-        , m_ratios(ScalarAllocator(m_state.get_allocator()))
-        , m_lookAheads(ScalarAllocator(m_state.get_allocator()))
-        , m_held(ScalarAllocator(m_state.get_allocator()))
-        , m_spare(ScalarAllocator(m_state.get_allocator()))
-        , m_record(ScalarAllocator(m_state.get_allocator()))
-        , m_candidates{m_state.m_conditionals, m_state.get_allocator()}
-        , m_candidateResult{m_state.get_allocator()}
-    {
-        assertModelPartitions(m_state);
-        reserveScratch();
-    }
+        : RbParticleFilter{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
+    {}
 
     /** A filter with process model \a model over the whole state, initial state \a state, the
      * default propagation method, and upkeep \a upkeep, which maintain() runs.
      */
     RbParticleFilter(std::type_identity_t<Model_> model, StateType state, std::type_identity_t<Upkeep_> upkeep)
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : RbParticleFilter{std::move(model), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : RbParticleFilter{
+              std::in_place,
+              std::move(model),
+              std::move(state),
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
     {}
 
     /** As the constructor that takes a switching model, with the SwitchingModel of the chain \a chain on
@@ -1363,6 +1353,35 @@ public:
     }
 
 private:
+
+    /** The constructor the public ones forward to: each argument by rvalue reference, so that the model moves
+     * once, from the public constructor's parameter into the steps (decisions.md [moved-models]).
+     */
+    RbParticleFilter(
+        std::in_place_t,
+        Model_ && model,
+        StateType && state,
+        MethodFor<Model_, Method_> && method,
+        Upkeep_ && upkeep
+    )
+        : UpkeepBase{std::move(upkeep)}
+        , m_steps{std::move(model), std::move(method), state.get_allocator()}
+        , m_state{std::move(state)}
+        , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
+        , m_normals(ScalarAllocator(m_state.get_allocator()))
+        , m_moved(ScalarAllocator(m_state.get_allocator()))
+        , m_batch(ScalarAllocator(m_state.get_allocator()))
+        , m_ratios(ScalarAllocator(m_state.get_allocator()))
+        , m_lookAheads(ScalarAllocator(m_state.get_allocator()))
+        , m_held(ScalarAllocator(m_state.get_allocator()))
+        , m_spare(ScalarAllocator(m_state.get_allocator()))
+        , m_record(ScalarAllocator(m_state.get_allocator()))
+        , m_candidates{m_state.m_conditionals, m_state.get_allocator()}
+        , m_candidateResult{m_state.get_allocator()}
+    {
+        assertModelPartitions(m_state);
+        reserveScratch();
+    }
 
     using ScalarAllocator = internal::ReBound<Allocator_, Scalar_>;  ///< allocates the draw scratch
 

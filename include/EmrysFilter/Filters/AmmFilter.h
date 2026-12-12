@@ -127,13 +127,8 @@ public:
         )
         // The braces sequence the arguments, so the chain copies the modes before the state moves.
         : Base{
-              // The motion's fixed-step models are bound to the state's space as the model converts.
-              Model_(
-                  SwitchingModel<typename Model_::ModeSpaceType, typename Model_::Scalar, Motion>{
-                      typename Model_::ChainType{state.modeSpace()},
-                      std::move(motion)
-                  }
-              ),
+              std::in_place,
+              switchingOf(std::move(motion), state),
               std::move(state),
               std::move(method),
               std::move(upkeep)
@@ -149,8 +144,32 @@ public:
                 SwitchingModel<typename Model_::ModeSpaceType, typename Model_::Scalar, Motion>>
         )
     AmmFilter(Motion motion, typename Base::StateType state, std::type_identity_t<Upkeep_> upkeep)
-        : AmmFilter{std::move(motion), std::move(state), MethodFor<Model_, Method_>{}, std::move(upkeep)}
+        : Base{
+              std::in_place,
+              switchingOf(std::move(motion), state),
+              std::move(state),
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
     {}
+
+private:
+
+    /** \returns the switching model of \a motion under the chain that is the identity on the modes of
+     * \a state, the motion moved into it once (decisions.md [moved-models]). The motion's fixed-step models are
+     * bound to the state's space as the model converts.
+     */
+    template <typename Motion>
+    [[nodiscard]] static Model_
+    switchingOf(Motion && motion, typename Base::StateType const & state)
+    {
+        return Model_(
+            SwitchingModel<typename Model_::ModeSpaceType, typename Model_::Scalar, Motion>{
+                typename Model_::ChainType{state.modeSpace()},
+                std::move(motion)
+            }
+        );
+    }
 };
 
 /// \cond DEDUCTION_GUIDES
