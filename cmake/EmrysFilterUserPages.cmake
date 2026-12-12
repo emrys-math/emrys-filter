@@ -25,6 +25,7 @@ set(EMRYS_FILTER_USER_PAGES
   upkeep.md
   linearizing-about.md
   considering.md
+  smoothers.md
   checking.md
   trust.md
   execution.md

@@ -4,7 +4,7 @@ EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalma
 
 ## The pages
 
-Read the first chapter in order the first time; after that, each page stands alone. A chapter that follows a layer of the headers names that layer's module in the reference, which lists every type and function of the layer. Smoothers have no page yet: read the [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) module.
+Read the first chapter in order the first time; after that, each page stands alone. A chapter that follows a layer of the headers names that layer's module in the reference, which lists every type and function of the layer.
 
 ### Getting started
 
@@ -60,6 +60,14 @@ A filter owns a process model and a state, propagates the state through time, an
 | Resample, roughen, prune, or repair a filter's state between steps | [upkeep.md](upkeep.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
 | Update without estimating a block, the Schmidt-Kalman update | [considering.md](considering.md) |
+
+### Smoothers
+
+A smoother estimates a past state from the measurements after it as well, over a record of the filter's steps that the caller keeps. The module is [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html).
+
+| Task | Page |
+|---|---|
+| Smooth a run, a window behind the newest step, or one past state, for each filter that has a smoother | [smoothers.md](smoothers.md) |
 
 ### Checking an estimator
 

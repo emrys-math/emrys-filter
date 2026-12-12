@@ -190,6 +190,7 @@ if(EMRYS_FILTER_TEST_SHARD_programs)
     pages/process_models.cpp
     pages/measurement_models.cpp
     pages/filters.cpp
+    pages/smoothers.cpp
     pages/upkeep.cpp
     pages/checking.cpp
     pages/extending.cpp

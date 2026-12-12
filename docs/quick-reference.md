@@ -253,7 +253,7 @@ bool const consistent =
 
 ## Smoothers
 
-A smoother revises past estimates by the measurements that came after them. The [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) module of the reference lists them.
+A smoother revises past estimates by the measurements that came after them. [smoothers.md](smoothers.md) has each filter's, and the [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) module of the reference lists them.
 
 <!-- snippet: tests/pages/quick_reference.cpp smoothers -->
 ```cpp
