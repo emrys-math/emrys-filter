@@ -23,6 +23,7 @@ set(EMRYS_FILTER_USER_PAGES
   batched-functions.md
   filters.md
   kalman-forms.md
+  multiple-models.md
   filter-structure.md
   upkeep.md
   linearizing-about.md
