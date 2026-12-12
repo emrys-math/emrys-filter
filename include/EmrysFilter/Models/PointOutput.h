@@ -474,7 +474,8 @@ private:
         static_assert(
             Space<Out>,
             "a function given writesJacobians() writes into an output whose space the model names before the call: "
-            "give it outputSpace(), writes(), or additive noise over the output"
+            "give it outputSpace(), writes(), or additive noise that is a distribution over the output, since a "
+            "covariance alone names no space"
         );
     }
 
