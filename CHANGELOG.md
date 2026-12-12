@@ -6,6 +6,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Added
 
+- [docs/multiple-models.md](docs/multiple-models.md), a page on models that switch: the chain over the modes, a model for each mode, the steps and the state of an `ImmFilter`, simulating a switching system, a mode space of more than one axis with a noise by mode, and `AmmFilter` for one unknown model, with code that is compiled and run with the tests.
 - [docs/kalman-forms.md](docs/kalman-forms.md), a page on running the Kalman filter in its square-root, information, and square-root information forms, starting one without a prior, and converting a state between the forms, with code that is compiled and run with the tests.
 - [docs/manifolds.md](docs/manifolds.md), a page on states that are not vectors: an attitude as a unit quaternion, from its values and models to a running filter and its error, what a Gaussian on such a space is, and a space of your own with its own `plus()` and `minus()`, each with code that is compiled and run with the tests.
 - [docs/smoothers.md](docs/smoothers.md), the first page on smoothing: the history of each filter that has a smoother, fixed-interval, fixed-lag, and fixed-point smoothing, smoothing by iteration and by two filters, and the most probable sequence of a hidden Markov model, each with code that is compiled and run with the tests.
