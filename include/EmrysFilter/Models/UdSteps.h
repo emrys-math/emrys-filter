@@ -179,7 +179,8 @@ private:
  * [gaussian-forms]), one scalar at a time. The noise \f$ S_0 = U_R D_R U_R^T \f$ is factorized by udFactorize(),
  * and the measurement \f$ r = H \delta + v \f$ multiplied by \f$ U_R^{-1} \f$, which leaves its components with the
  * independent variances \f$ D_R \f$ (\ref Ramos2022 "Ramos et al. (2022)", Appendix III.D); a diagonal noise is its
- * own factors, so neither is done for one. Each row
+ * own factors, so neither is done for one, and a noise diagonal by type (decisions.md [diagonal-noise]) leaves
+ * \f$ H \f$ and \f$ r \f$ to be read where they are, uncopied. Each row
  * \f$ h_i \f$ of \f$ U_R^{-1} H \f$ is then folded into the factors by biermanUpdate()
  * (\ref Bierman1977 "Bierman (1977)", as given in \ref Thornton1976 "Thornton (1976)", Section 2.5), which gives
  * the variance \f$ \alpha_i \f$ of the scalar's innovation and the gain \f$ \bar K_i / \alpha_i \f$, and the step
@@ -215,17 +216,23 @@ private:
  *          NumericError of udFactorize() if \f$ S_0 \f$ has no factorization: a noise must be positive
  *          semidefinite, and a singular one must have its zero pivots exact, as a noiseless scalar has
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery, std::size_t K = 0>
+template <
+    typename Space,
+    typename Scalar,
+    typename MeasurementSpace,
+    typename Noise,
+    typename Accept = AcceptEvery,
+    std::size_t K = 0>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoUd(
     UdGaussianParams<Space, Scalar> & state,
-    MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     Accept const & accept = {},
     ConsideredRows<K> const & considered = {}
 )
 {
     using Form = UdGaussianParams<Space, Scalar>;
-    using Linearization = MeasurementLinearization<Space, MeasurementSpace, Scalar>;
+    using Linearization = MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise>;
     using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
     using Jacobian = typename Linearization::JacobianMatrix;
     using Difference = typename Form::DifferenceVectorType;
@@ -241,24 +248,44 @@ foldIntoUd(
     Eigen::Index const n = state.differenceDimension();
     Eigen::Index const m = linearization.residual.size();
 
-    Jacobian rows = linearization.jacobian;
-    typename Linearization::InnovationVector residual = linearization.residual;
-    typename Linearization::InnovationVector noiseVariances = linearization.noise.diagonal();
-    if (internal::hasZeroStrictLower(linearization.noise))
-    {
-        // A diagonal noise, as independent readings have, is its own factors, U_R = I, which leaves H and r as they
-        // are: the factorization and the solves are skipped for the same result, and the variances checked as
-        // udFactorize() checks its pivots.
+    // The rows and the residual folded in: U_R^{-1} H and U_R^{-1} r, copies to solve in, or H and r themselves where
+    // the noise is diagonal by type, U_R = I [diagonal-noise].
+    constexpr bool DiagonalNoise = DiagonalExpression<Noise>;
+    using InnovationVector = typename Linearization::InnovationVector;
+    using Rows = std::conditional_t<DiagonalNoise, Jacobian const &, Jacobian>;
+    using Residual = std::conditional_t<DiagonalNoise, InnovationVector const &, InnovationVector>;
+    Rows rows = linearization.jacobian;
+    Residual residual = linearization.residual;
+    InnovationVector noiseVariances = linearization.noise.diagonal();
+    // A diagonal noise's variances, checked as udFactorize() checks its pivots: the error, or nothing.
+    auto const varianceError = [&]() -> std::optional<GaussianError> {
         for (Eigen::Index j = m - 1; j >= 0; --j)
         {
             if (!isFinite(noiseVariances(j)))
             {
-                return std::unexpected{GaussianError::NonFinite};
+                return GaussianError::NonFinite;
             }
             if (noiseVariances(j) < Scalar(0))
             {
-                return std::unexpected{GaussianError::NotPositiveDefinite};
+                return GaussianError::NotPositiveDefinite;
             }
+        }
+        return std::nullopt;
+    };
+    if constexpr (DiagonalNoise)
+    {
+        if (auto const error = varianceError())
+        {
+            return std::unexpected{*error};
+        }
+    }
+    else if (internal::hasZeroStrictLower(linearization.noise))
+    {
+        // A dense noise that is diagonal, as independent readings have, is its own factors, U_R = I, which leaves H
+        // and r as they are: the factorization and the solves are skipped for the same result.
+        if (auto const error = varianceError())
+        {
+            return std::unexpected{*error};
         }
     }
     else

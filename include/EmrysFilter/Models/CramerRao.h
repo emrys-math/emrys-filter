@@ -377,8 +377,8 @@ public:
                     resolved,
                     methods::linearized()
                 );
-                using NoiseMatrix = typename std::remove_cvref_t<decltype(linearization)>::NoiseMatrix;
-                auto const cholesky = CholeskyFactorization<NoiseMatrix>{linearization.noise};
+                using InnovationMatrix = typename std::remove_cvref_t<decltype(linearization)>::InnovationMatrix;
+                auto const cholesky = internal::covarianceFactorization<InnovationMatrix>(linearization.noise);
                 if (!cholesky.isPositiveDefinite())
                 {
                     partial.valid = false;

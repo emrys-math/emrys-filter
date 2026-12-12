@@ -12,6 +12,7 @@
 #include <EmrysFilter/Filters/SqrtInfoFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Filters/UdKalmanFilter.h>
+#include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Likelihood.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
@@ -34,6 +35,7 @@ using Emrys::continuousNoise;
 using Emrys::InfoFilter;
 using Emrys::KalmanFilter;
 using Emrys::on;
+using Emrys::PosteriorCramerRaoBound;
 using Emrys::processModel;
 using Emrys::SqrtInfoFilter;
 using Emrys::SqrtKalmanFilter;
@@ -319,4 +321,49 @@ TEST(DiagonalNoise, AProcessModelsDiagonalNoiseMatchesTheDenseNoise)
     Matrix4 expected = Matrix4::Zero();
     expected.bottomRightCorner<2, 2>() = Eigen::Matrix2d{(2.0 * densities).asDiagonal()};
     EXPECT_EQ(q, expected);
+}
+
+// A state away from the origin, where the range and bearing are differentiable.
+Vector4 const awayFromTheOrigin{3.0, 1.5, 1.0, 0.5};
+
+// The linearization of a measurement whose noise is diagonal by type and that has no uncertain inputs holds
+// S_0 = R as that diagonal, so the forms read it without a copy of H or r; the same measurement given the dense
+// noise holds a dense S_0. Both hold the same entries.
+TEST(DiagonalNoise, ALinearizationHoldsTheDiagonalNoise)
+{
+    auto const linearize = [](auto const & model) {
+        // The resolved measurement refers to the observed one, which must outlive it.
+        auto const observed = observe(Emrys::methods::linearized(), model, fixAt(1));
+        auto const resolved = Emrys::internal::resolveMeasurement(observed, State{});
+        return Emrys::internal::linearizeMeasurementAtPoint<double>(
+            State{},
+            awayFromTheOrigin,
+            resolved,
+            Emrys::methods::linearized()
+        );
+    };
+    auto const diagonal = linearize(diagonalRangeBearing);
+    auto const dense = linearize(denseRangeBearing);
+    using DiagonalNoise = std::remove_cvref_t<decltype(diagonal)>::NoiseMatrix;
+    using DenseNoise = std::remove_cvref_t<decltype(dense)>::NoiseMatrix;
+    static_assert(Emrys::DiagonalExpression<DiagonalNoise>);
+    static_assert(!Emrys::DiagonalExpression<DenseNoise>);
+    EXPECT_EQ(Eigen::Matrix2d{diagonal.noise}, dense.noise);
+    EXPECT_EQ(diagonal.jacobian, dense.jacobian);
+    EXPECT_EQ(diagonal.predicted, dense.predicted);
+}
+
+// The posterior Cramer-Rao bound whitens the Jacobian by a diagonal noise's standard deviations, the information the
+// dense noise's Cholesky factor gives.
+TEST(DiagonalNoise, TheCramerRaoBoundMatchesTheDenseNoise)
+{
+    Matrix4 const prior = makeInitial().covarianceLower();
+    auto diagonal = PosteriorCramerRaoBound<State>{State{}, Matrix4{prior.inverse()}};
+    auto dense = PosteriorCramerRaoBound<State>{State{}, Matrix4{prior.inverse()}};
+    Eigen::Vector4d const truth = awayFromTheOrigin;
+    ASSERT_TRUE(diagonal.update(truth, diagonalRangeBearing).has_value());
+    ASSERT_TRUE(dense.update(truth, denseRangeBearing).has_value());
+    ASSERT_TRUE(diagonal.update(truth, diagonalFix).has_value());
+    ASSERT_TRUE(dense.update(truth, denseFix).has_value());
+    EXPECT_TRUE(diagonal.info().isApprox(dense.info(), 1e-13));
 }

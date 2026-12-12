@@ -504,4 +504,121 @@ private:
     bool m_positiveDefinite = false;  ///< whether a positive definite matrix was factorized
 };
 
+namespace internal
+{
+
+/** The factorization of a diagonal matrix, as CholeskyFactorization gives one of a dense matrix and
+ * with the members the forms read of it: its factor is the diagonal of square roots, so a solve
+ * divides each row by a variance and a whitening by a standard deviation, with no substitution
+ * (decisions.md [diagonal-noise]). A matrix is positive definite here when every entry is greater
+ * than zero, so one with a NaN is not.
+ *
+ * \tparam Vector  the vector of the diagonal's entries
+ */
+template <typename Vector>
+class DiagonalFactorization
+{
+public:
+
+    using Scalar = typename Vector::Scalar;  ///< the scalar
+
+    /** Factorizes \a matrix, a diagonal. */
+    template <typename Derived>
+    explicit DiagonalFactorization(Eigen::DiagonalBase<Derived> const & matrix)
+        : m_variances{matrix.diagonal()}
+        , m_positiveDefinite{(m_variances.array() > Scalar(0)).all()}
+    {}
+
+    /** \returns whether every entry of the diagonal is greater than zero */
+    [[nodiscard]] bool
+    isPositiveDefinite() const
+    {
+        return m_positiveDefinite;
+    }
+
+    /** \returns the size of the matrix factorized */
+    [[nodiscard]] Eigen::Index
+    rows() const
+    {
+        return m_variances.size();
+    }
+
+    /** \returns \f$ \log |A| \f$, the sum of the logarithms of the entries */
+    [[nodiscard]] Scalar
+    logDeterminant() const
+    {
+        EMRYS_FILTER_ASSERT(m_positiveDefinite && "the matrix was not positive definite");
+        return m_variances.array().log().sum();
+    }
+
+    /** \returns \f$ x^T A^{-1} x \f$ for the vector \a x, the sum of its squares over the entries */
+    template <typename Derived>
+    [[nodiscard]] Scalar
+    inverseQuadraticForm(Eigen::MatrixBase<Derived> const & x) const
+    {
+        EMRYS_FILTER_ASSERT(m_positiveDefinite && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(x.cols() == 1 && x.rows() == rows());
+        return (x.array().square() / m_variances.array()).sum();
+    }
+
+    /** Overwrites \a matrix, \f$ B \f$, with \f$ A^{-1} B \f$: each row divided by its entry. */
+    template <typename Derived>
+    void
+    solveInPlace(Eigen::MatrixBase<Derived> & matrix) const
+    {
+        EMRYS_FILTER_ASSERT(m_positiveDefinite && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(matrix.rows() == rows());
+        matrix.derived() = m_variances.cwiseInverse().asDiagonal() * matrix.derived();
+    }
+
+    /** \returns \f$ A^{-1} B \f$ for the right-hand side \a rhs, \f$ B \f$ */
+    template <typename Rhs>
+    [[nodiscard]] typename Rhs::PlainObject
+    solve(Eigen::MatrixBase<Rhs> const & rhs) const
+    {
+        typename Rhs::PlainObject result = rhs;
+        solveInPlace(result);
+        return result;
+    }
+
+    /** Overwrites \a matrix, \f$ B \f$, with \f$ A^{-1/2} B \f$: each row divided by the square
+     * root of its entry, so that \f$ (A^{-1/2} B)^T (A^{-1/2} B) = B^T A^{-1} B \f$.
+     */
+    template <typename Derived>
+    void
+    whitenInPlace(Eigen::MatrixBase<Derived> & matrix) const
+    {
+        EMRYS_FILTER_ASSERT(m_positiveDefinite && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(matrix.rows() == rows());
+        matrix.derived() = m_variances.cwiseSqrt().cwiseInverse().asDiagonal() * matrix.derived();
+    }
+
+private:
+
+    Vector m_variances;       ///< the diagonal's entries
+    bool m_positiveDefinite;  ///< whether every entry is greater than zero
+};
+
+/** \returns the factorization of \a matrix, a dense covariance, as a CholeskyFactorization of
+ * \a Matrix
+ */
+template <typename Matrix, typename Derived>
+[[nodiscard]] CholeskyFactorization<Matrix>
+covarianceFactorization(Eigen::MatrixBase<Derived> const & matrix)
+{
+    return CholeskyFactorization<Matrix>{matrix};
+}
+
+/** \returns the factorization of \a matrix, a diagonal covariance, as a DiagonalFactorization, with
+ * no factorization to do (decisions.md [diagonal-noise])
+ */
+template <typename Matrix, typename Derived>
+[[nodiscard]] DiagonalFactorization<typename Derived::PlainObject::DiagonalVectorType>
+covarianceFactorization(Eigen::DiagonalBase<Derived> const & matrix)
+{
+    return DiagonalFactorization<typename Derived::PlainObject::DiagonalVectorType>{matrix};
+}
+
+}  // namespace internal
+
 }  // namespace Emrys

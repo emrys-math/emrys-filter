@@ -33,6 +33,8 @@ UNREACHABLE = {
         'it checks two constants of the library',
     ('FormSteps.h', 'a linearization at a point is for a method that linearizes once at the means'):
         'every caller passes Linearized or checks isLinearMethod first',
+    ('FormSteps.h', 'Omega is zero by type only beside a diagonal noise'):
+        'the one caller that passes ZeroOmega checks hasDiagonalNoise first',
     ('Linearization.h', 'a repaired innovation covariance replaces the one given'):
         'every caller passes an innovation covariance it owns and may change',
     ('TransformArgs.h', 'withCross() marks at most one input'):

@@ -152,12 +152,19 @@ private:
  * everything in the innovation's covariance that \f$ H P H^T \f$ does not explain: the
  * measurement's additive noise, its input noise carried through the function, and the
  * linearization error a sigma-point method sees. The innovation's covariance is then
- * \f$ H P H^T + S_0 \f$.
+ * \f$ H P H^T + S_0 \f$. \f$ S_0 \f$ is an `Eigen::DiagonalMatrix` where the additive noise is diagonal and
+ * nothing else adds to it, as by a linear method with no uncertain input of the call, and dense otherwise
+ * (decisions.md [diagonal-noise]).
  *
  * \tparam Space            the state's space
  * \tparam MeasurementSpace  the measurement space
+ * \tparam Noise            \f$ S_0 \f$'s type, dense by default
  */
-template <typename Space, typename MeasurementSpace, typename Scalar>
+template <
+    typename Space,
+    typename MeasurementSpace,
+    typename Scalar,
+    typename Noise = typename StatisticalLinearization<Space, MeasurementSpace, Scalar>::ErrorMatrix>
 struct MeasurementLinearization
 {
     using SpaceType = Space;                        ///< the state's space
@@ -169,7 +176,9 @@ struct MeasurementLinearization
     /** \f$ H \f$: measurement differences by state differences */
     using JacobianMatrix = typename Linearization::JacobianMatrix;
 
-    using NoiseMatrix = typename Linearization::ErrorMatrix;  ///< \f$ S_0 \f$, over the measurement's differences
+    using NoiseMatrix = Noise;  ///< \f$ S_0 \f$, over the measurement's differences, dense or diagonal
+    /// \f$ H P H^T + S_0 \f$ and the like, dense whatever \f$ S_0 \f$ is
+    using InnovationMatrix = typename Linearization::ErrorMatrix;
     using MeasurementVector = typename GaussianParams<MeasurementSpace, Scalar>::VectorType;  ///< a measurement
     using InnovationVector =
         typename GaussianParams<MeasurementSpace, Scalar>::DifferenceVectorType;  ///< the residual's type
@@ -195,12 +204,35 @@ observeLinearization(R const & resolved, Linearization & linearization)
     }
 }
 
+/** What a linear method gives assembleLinearization() for \f$ \Omega \f$ where the measurement has no uncertain
+ * input of the call, so that \f$ \Omega \f$ is zero by type and \f$ S_0 \f$ is the additive noise alone
+ * (decisions.md [diagonal-noise]).
+ */
+struct ZeroOmega
+{};
+
+/** Whether the measurement \a R, resolved against a state's space, has additive noise of one component whose
+ * covariance is diagonal (decisions.md [diagonal-noise]).
+ */
+template <typename R>
+inline constexpr bool hasDiagonalNoise = [] {
+    if constexpr (R::HasAdditiveNoise && !R::MixtureNoise)
+    {
+        return DiagonalExpression<typename R::NoiseType::Distribution>;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
 /** \returns the MeasurementLinearization of \a resolved, a measurement resolved against the
  * state's space \a space, over the blocks \a reads it reads, from the predicted measurement
  * \a predicted in \a measurementSpace, the Jacobian \a readJacobian in the blocks read, and the
  * unexplained covariance \a omega before additive noise: the Jacobian placed at the blocks'
  * difference coordinates, the predicted measurement moved by the additive noise's mean and the
- * observation's residual from it, and \f$ S_0 \f$ with the noise's covariance added.
+ * observation's residual from it, and \f$ S_0 \f$ with the noise's covariance added. Given ZeroOmega for
+ * \a omega and a diagonal noise, \f$ S_0 \f$ is that diagonal (decisions.md [diagonal-noise]).
  */
 template <
     typename Scalar,
@@ -211,7 +243,7 @@ template <
     typename Predicted,
     typename ReadJacobian,
     typename Omega>
-[[nodiscard]] MeasurementLinearization<Space, MeasurementSpace, Scalar>
+[[nodiscard]] auto
 assembleLinearization(
     Space const & space,
     Reads const & reads,
@@ -222,7 +254,20 @@ assembleLinearization(
     Omega const & omega
 )
 {
-    using Result = MeasurementLinearization<Space, MeasurementSpace, Scalar>;
+    constexpr bool Diagonal = std::is_same_v<Omega, ZeroOmega>;
+    static_assert(!Diagonal || hasDiagonalNoise<R>, "Omega is zero by type only beside a diagonal noise");
+    using Dense = MeasurementLinearization<Space, MeasurementSpace, Scalar>;
+    using Result = std::conditional_t<
+        Diagonal,
+        MeasurementLinearization<
+            Space,
+            MeasurementSpace,
+            Scalar,
+            Eigen::DiagonalMatrix<
+                Scalar,
+                Dense::NoiseMatrix::RowsAtCompileTime,
+                Dense::NoiseMatrix::MaxRowsAtCompileTime>>,
+        Dense>;
     using MeasurementVector = typename Result::MeasurementVector;
     using InnovationVector = typename Result::InnovationVector;
     using NoiseMatrix = typename Result::NoiseMatrix;
@@ -236,10 +281,17 @@ assembleLinearization(
         NoiseMatrix{}
     };
     result.jacobian(Eigen::placeholders::all, reads.differenceIndices()) = readJacobian;
-    if constexpr (!R::HasAdditiveNoise)
+    if constexpr (Diagonal)
+    {
+        auto const & noise = resolved.noise().distribution();
+        result.predicted = predicted;
+        result.noise = NoiseMatrix{noise.diagonal().template cast<Scalar>()};
+    }
+    else if constexpr (!R::HasAdditiveNoise)
     {
         result.predicted = predicted;
         result.noise = omega;
+        internal::symmetrize(result.noise);
     }
     else
     {
@@ -252,8 +304,8 @@ assembleLinearization(
         result.predicted = plusNoiseMean(measurementSpace, predicted, noise);
         result.noise = omega;
         addNoiseCovariance(result.noise, noise);
+        internal::symmetrize(result.noise);
     }
-    internal::symmetrize(result.noise);
     observeLinearization<Scalar>(resolved, result);
     return result;
 }
@@ -290,16 +342,31 @@ linearizeMeasurementAtPoint(
         Eigen::Index const k = reads.differenceIndices().size();
         auto const readJacobian =
             linearized.jacobian.template middleCols<Reads::DifferenceSize>(problem.differenceOffset(0), k);
-        Omega const omega = inputsCovariance<Omega>(resolved, problem, linearized.jacobian);
-        return assembleLinearization<Scalar>(
-            space,
-            reads,
-            resolved,
-            problem.outputSpace(),
-            linearized.mean,
-            readJacobian,
-            omega
-        );
+        if constexpr (R::InputCount == 0 && hasDiagonalNoise<R>)
+        {
+            return assembleLinearization<Scalar>(
+                space,
+                reads,
+                resolved,
+                problem.outputSpace(),
+                linearized.mean,
+                readJacobian,
+                ZeroOmega{}
+            );
+        }
+        else
+        {
+            Omega const omega = inputsCovariance<Omega>(resolved, problem, linearized.jacobian);
+            return assembleLinearization<Scalar>(
+                space,
+                reads,
+                resolved,
+                problem.outputSpace(),
+                linearized.mean,
+                readJacobian,
+                omega
+            );
+        }
     });
 }
 
@@ -688,13 +755,13 @@ public:
             Linearization::JacobianMatrix::RowsAtCompileTime,
             Linearization::JacobianMatrix::MaxColsAtCompileTime,
             Linearization::JacobianMatrix::MaxRowsAtCompileTime>;
-        using NoiseMatrix = typename Linearization::NoiseMatrix;
+        using InnovationMatrix = typename Linearization::InnovationMatrix;
         using ReadDifference = typename Moments<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
         auto const & reads = m_resolved.reads();
         Gain crossed(delta.size(), linearization.residual.size());
-        NoiseMatrix innovationCov = linearization.noise;
+        InnovationMatrix innovationCov = linearization.noise;
         addSpread(*m_spread, linearization.jacobian, crossed, innovationCov);
-        auto const cholesky = CholeskyFactorization<NoiseMatrix>{innovationCov};
+        auto const cholesky = CholeskyFactorization<InnovationMatrix>{innovationCov};
         if (!cholesky.isPositiveDefinite())
         {
             return GaussianError::NotPositiveDefinite;
@@ -1047,6 +1114,17 @@ lowerNoiseRoot(NoiseMatrix const & noise)
     return NoiseMatrix{lowerTriangularRoot(roots::Pivoted{}.root(noise))};
 }
 
+/** \returns the root of the diagonal measurement noise \a noise, \f$ S_0 \f$: the diagonal of its standard
+ * deviations, with a zero where a variance is zero, as the dense noise's pivoted root has, and with no
+ * factorization (decisions.md [diagonal-noise])
+ */
+template <typename Scalar, int Size, int MaxSize>
+[[nodiscard]] Eigen::DiagonalMatrix<Scalar, Size, MaxSize>
+lowerNoiseRoot(Eigen::DiagonalMatrix<Scalar, Size, MaxSize> const & noise)
+{
+    return Eigen::DiagonalMatrix<Scalar, Size, MaxSize>{noise.diagonal().cwiseMax(Scalar(0)).cwiseSqrt()};
+}
+
 /** The reflections of the array form of the Kalman update (see foldIntoSqrt()): given the noise
  * columns \a lower, whose top rows are a lower-triangular root \f$ S_0^{1/2} \f$ and whose other
  * rows are zero, and the state columns \a columns, \f$ H R \f$ above \f$ R \f$ for a root
@@ -1147,11 +1225,17 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
  *          on its diagonal, which makes the innovation covariance singular (decisions.md
  *          [innovation-cholesky])
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery, std::size_t K = 0>
+template <
+    typename Space,
+    typename Scalar,
+    typename MeasurementSpace,
+    typename Noise,
+    typename Accept = AcceptEvery,
+    std::size_t K = 0>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoSqrt(
     SqrtGaussianParams<Space, Scalar> & state,
-    MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     Accept const & accept = {},
     ConsideredRows<K> const & considered = {}
 )
@@ -1439,19 +1523,19 @@ updateInPlace(
  * \returns the update with its one branch, not accepted, with \a state unchanged, if \a accept
  *          refused it; or GaussianError::NotPositiveDefinite if \f$ S_0 \f$ does not factorize
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery>
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, typename Accept = AcceptEvery>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoInfo(
     InfoGaussianParams<Space, Scalar> & state,
-    MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     std::optional<typename InfoGaussianParams<Space, Scalar>::MatrixType> const & covarianceRoot,
     Accept const & accept = {}
 )
 {
     using InnovationMatrix = typename GaussianParams<MeasurementSpace, Scalar>::MatrixType;
-    using Lin = MeasurementLinearization<Space, MeasurementSpace, Scalar>;
+    using Lin = MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise>;
     Eigen::Index const m = linearization.residual.size();
-    auto const cholesky = CholeskyFactorization<InnovationMatrix>{linearization.noise};
+    auto const cholesky = covarianceFactorization<InnovationMatrix>(linearization.noise);
     if (!cholesky.isPositiveDefinite())
     {
         return std::unexpected{GaussianError::NotPositiveDefinite};
@@ -1634,11 +1718,11 @@ updateInPlace(
  * \returns the update with its one branch, not accepted, with \a state unchanged, if \a accept
  *          refused it; or GaussianError::NotPositiveDefinite if \f$ S_0 \f$ does not factorize
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery>
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, typename Accept = AcceptEvery>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoSqrtInfo(
     SqrtInfoGaussianParams<Space, Scalar> & state,
-    MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     std::optional<typename SqrtInfoGaussianParams<Space, Scalar>::MatrixType> const & covarianceRoot,
     Accept const & accept = {}
 )
@@ -1654,7 +1738,7 @@ foldIntoSqrtInfo(
     Eigen::Index const n = state.differenceDimension();
     Eigen::Index const m = linearization.residual.size();
 
-    auto const cholesky = CholeskyFactorization<InnovationMatrix>{linearization.noise};
+    auto const cholesky = covarianceFactorization<InnovationMatrix>(linearization.noise);
     if (!cholesky.isPositiveDefinite())
     {
         return std::unexpected{GaussianError::NotPositiveDefinite};
@@ -1662,7 +1746,7 @@ foldIntoSqrtInfo(
     Stacked stacked(n + m, n + 1);
     stacked.topLeftCorner(n, n) = state.infoRoot();
     stacked.col(n).head(n) = state.whitenedOffset();
-    typename MeasurementLinearization<Space, MeasurementSpace, Scalar>::JacobianMatrix whitened =
+    typename MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise>::JacobianMatrix whitened =
         linearization.jacobian;
     cholesky.whitenInPlace(whitened);
     stacked.bottomLeftCorner(m, n) = whitened;
@@ -1679,7 +1763,7 @@ foldIntoSqrtInfo(
     {
         Scalar const posteriorLogDet = Scalar(2) * stacked.diagonal().head(n).array().abs().log().sum();
         logDeterminant = cholesky.logDeterminant() + posteriorLogDet - priorLogDet;
-        typename MeasurementLinearization<Space, MeasurementSpace, Scalar>::JacobianMatrix const scaled =
+        typename MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise>::JacobianMatrix const scaled =
             multiply(linearization.jacobian, *covarianceRoot);
         innovationCov = linearization.noise;
         innovationCov.noalias() += multiply(scaled, scaled.transpose());
