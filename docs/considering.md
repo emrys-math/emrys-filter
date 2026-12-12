@@ -2,13 +2,14 @@
 
 Some uncertain parameters of a model are better left unestimated: a bias or a scale factor known only from its calibration, or one that the measurements observe so weakly that estimating it lets it absorb errors it doesn't cause. Leaving it out of the state makes the filter overconfident, since nothing then carries its uncertainty. A measurement can *consider* such a block instead, the Schmidt-Kalman update of Schmidt (1966): the block stays in the state, the update leaves its mean and its variance as they were, and the rest of the state, and its covariance with the block, are updated as they would be if the block were estimated. The block's effect on the estimate stays in that covariance.
 
+<!-- snippet: tests/pages/filters.cpp consider-tags consider -->
 ```cpp
 struct Bias : Emrys::Linear<1> {};
 using State = Emrys::Composite<Heading, Bias>;
 
 auto const fix =
     Emrys::observe(method, compass, z, Emrys::consider(Emrys::path<Bias>));
-// the bias's mean and variance are the prior's
+// The bias's mean and variance are the prior's.
 auto const updated = filter.update(fix);
 ```
 

@@ -10,25 +10,27 @@ A filter owns its process model and its state, and has two operations: `propagat
 
 `update()` takes any measurement (`MeasurementModel`): each measurement carries its own model, noise, and transform method, so one filter can take a position fix by an affine update and a range-bearing measurement by an unscented one. Different sensors are different measurement types; a stream that mixes them dispatches with `std::visit` over the user's own variant.
 
+<!-- snippet: tests/pages/filters.cpp update-policies -->
 ```cpp
 auto filter = Emrys::KalmanFilter{
-    Emrys::ConstantVelocity<Position, Velocity>{0.1}, initial};
+    Emrys::ConstantVelocity<Position, Velocity>{0.1},
+    initial};
 filter.propagate(dt);
 // Gaussian noise: one branch.
 auto const updated = filter.update(fix);
-// Mixture noise, collapsed.
+// Mixture noise: a branch per component, collapsed into one Gaussian.
 auto const robust = filter.update(robustFix);
 // Mixture noise, the most probable branch kept.
-auto const selected =
-    filter.update(robustFix, Emrys::reductions::select());
+auto const selected = filter.update(robustFix, Emrys::reductions::select());
 // Rejected when its NIS is improbable.
 auto const gated = filter.update(fix, Emrys::reductions::gate(0.997));
 if (!gated) {
-  // The innovation covariance was not positive definite.
-  return;
+    // The innovation covariance was not positive definite.
+    return 1;
 }
 if (!gated->accepted) {
-  // The gate rejected the measurement, and the state is the prior.
+    // The gate rejected the measurement, and the state is the prior.
+    return 2;
 }
 ```
 

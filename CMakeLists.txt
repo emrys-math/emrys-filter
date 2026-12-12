@@ -145,8 +145,8 @@ set(EMRYS_FILTER_WARNINGS
 # builds and registers one part: `models`, the tests of tests/Models/; `distributions`, the tests
 # of tests/Core/, tests/Spaces/, and tests/Distributions/, those at the top of tests/, and the
 # allocation and assertion programs; `filters`, the tests of tests/Filters/ and tests/Smoothers/;
-# or `programs`, the benchmarks' tests, the examples, and the skills' install. Empty, the default,
-# builds every part. The negative compile tests are in no part, since their workflows build them.
+# or `programs`, the benchmarks' tests, the examples, the code of the user's pages (tests/pages/), and
+# the skills' install. Empty, the default, builds every part. The negative compile tests are in no part, since their workflows build them.
 set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING "The part of the tests to build: models, distributions, filters, programs, or empty for all")
 set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" models distributions filters programs)
 if(NOT EMRYS_FILTER_TEST_SHARD MATCHES "^(|models|distributions|filters|programs)$")

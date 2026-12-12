@@ -2,19 +2,23 @@
 
 `transform()` pushes independent uncertain inputs through a function $y = f(x) \boxplus v$ and returns the distribution of $y$ as a Gaussian. A process model maps a state to a later state; a measurement model maps a state to a measurement in its measurement space, whose `minus()` forms the residual of an observation. The function and its named arguments are a measurement model's: *f* takes `f(x)`, `f(inSpace, x)`, or `f(inSpace, outSpace, x)`, and the named arguments, each a call before the inputs, are `reads()`, `writes()` or `outputSpace()`, `affine()`, and `additiveNoise()`, one Gaussian $v$. A measurement model is a transform with its inputs left unbound, and `transform(method, model, inputs...)` takes one in place of the function and its named arguments.
 
+<!-- snippet: tests/pages/measurement_models.cpp transform -->
 ```cpp
-auto const rangeBearing = []<typename T>(auto const & state) {
-  return Eigen::Matrix<T, 2, 1>{
-      Eigen::numext::sqrt(state.template head<2>().squaredNorm()),
-      Eigen::numext::atan2(state(1), state(0))};
+auto const rangeBearing = []<typename T>(auto const & x) {
+    return Eigen::Matrix<T, 2, 1>{
+        Eigen::numext::sqrt(x.template head<2>().squaredNorm()),
+        Eigen::numext::atan2(x(1), x(0))};
 };
 auto const predicted = Emrys::transform(
-    Emrys::methods::linearized(), rangeBearing,
-    Emrys::outputSpace(RangeBearing{}), Emrys::withCross(state));
+    Emrys::methods::linearized(),
+    rangeBearing,
+    Emrys::outputSpace(RangeBearing{}),
+    Emrys::additiveNoise(noise),
+    Emrys::withCross(state));
 auto const updated = Emrys::condition(state, predicted, z);
-// updated->posterior; updated->logLikelihood() and updated->innovation.nis()
-// when wanted, or updated.error() when the predicted measurement's
-// covariance is not positive definite
+// updated->posterior; updated->logLikelihood() and
+// updated->innovation.nis() when wanted, or updated.error() when the
+// predicted measurement's covariance is not positive definite
 ```
 
 ## The inputs

@@ -4,6 +4,7 @@ An estimator in EmrysFilter is built from calls inside calls, such as `measureme
 
 ## One measurement, taken apart
 
+<!-- snippet: tests/pages/filters.cpp one-measurement-tags one-measurement -->
 ```cpp
 struct Position : Emrys::Linear<2> {};
 struct Range : Emrys::Linear<1> {};
@@ -18,10 +19,11 @@ auto const range = Emrys::measurementModel(
     Emrys::writes(Emrys::path<Range>),
     Emrys::additiveNoise(Emrys::on<Range>(rangeNoise)));
 
-auto const updated = filter.update(
-    Emrys::observe(Emrys::methods::unscented(), range, z));
-if (!updated)
+auto const updated =
+    filter.update(Emrys::observe(Emrys::methods::unscented(), range, z));
+if (!updated) {
     return 1;  // the innovation covariance was not positive definite
+}
 ```
 
 | Piece | Pattern | What it does here |
@@ -53,10 +55,12 @@ A type you name is built with braces on its name. Anything else is built by a fu
 
 Hold what a function in `Emrys` returns in `auto const`. A static function is always of a type you name, so its result's type can be written. A condition you can check with one comparison per value, such as a positive variance or a probability between zero and one, is not reported by the build: the constructor asserts it, in a Debug build, and you make sure of it before the call. A condition that takes the library's own computation to check is reported, and a checked build is tested before its value is used:
 
+<!-- snippet: tests/pages/spaces.cpp checked-factory -->
 ```cpp
 auto const made = Emrys::ContinuousTimeMarkovChain<Maneuver>::create(rates);
-if (!made)
+if (!made) {
     return 1;  // made.error() says what is wrong with the rates
+}
 auto const & chain = *made;
 ```
 

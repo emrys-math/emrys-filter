@@ -64,7 +64,9 @@ def unwrap(text):
             quotes = prefix.count('>')
             item = ITEM.match(body)
             if depth is None and HTML.match(body):
-                html = True
+                # A comment that closes on its line is the whole block, as the line that names a code
+                # block's source is (tools/page_snippets.py); any other block runs to an empty line.
+                html = not (body.startswith('<!--') and '-->' in body)
             elif (depth is None or quotes > depth or item and len(prefix) < column or INTERRUPTS.match(body)
                   or out[-1].endswith(('  ', '\\'))):
                 # A paragraph or a list item starts here, or a forced line break ends the line above.

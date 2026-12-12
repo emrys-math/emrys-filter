@@ -29,7 +29,7 @@ BASES = {'land': 'next', 'pr': 'origin/dev'}
 
 COMPILED = r'^(include|tests|examples|benchmarks|skills|cmake)/|(^|/)CMakeLists\.txt$|^CMakePresets\.json$'
 HEADERS = r'^include/'
-SOURCES = r'\.(h|cpp)$'
+SOURCES = r'\.(h|cpp)$|(^|/)\.clang-format$'
 
 
 @dataclasses.dataclass
@@ -76,6 +76,9 @@ CHECKS = [
     Check('user pages', 'land', 'python tools/check_user_pages.py',
           r'^docs/|^examples/|^cmake/EmrysFilterUserPages\.cmake$'
           r'|^include/|^tools/(check_user_pages|doxygen_markdown_filter|doxygen_header_filter)\.py$'),
+    Check('page code', 'land', 'python tools/page_snippets.py --check',
+          r'^docs/|^tests/pages/|^cmake/EmrysFilterUserPages\.cmake$'
+          r'|^tools/(page_snippets|doxygen_markdown_filter)\.py$'),
     Check('compile-error claims', 'land', 'python tools/check_compile_errors.py',
           HEADERS + r'|^tests/(\w+/)?compile_errors\.|^tools/check_compile_errors\.py$'),
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
@@ -138,6 +141,7 @@ CI_INPUTS = {
     'decisions': ['layers'],
     'bibliography': ['layers'],
     'user pages': ['layers'],
+    'page code': ['layers'],
     'compile-error claims': ['layers'],
     'clang': ['clang'],
     'clang compile errors': ['clang'],

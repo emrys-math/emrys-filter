@@ -2,6 +2,7 @@
 
 An estimator is checked in simulation, where the truth is known. `Emrys::simulate` draws the next true state from the process model, and a measurement of it from a sensor, from the same models the filter assumes:
 
+<!-- snippet: tests/pages/checking.cpp simulate -->
 ```cpp
 truth = Emrys::simulate<State>(truth, motion, dt, rng);
 auto const z = Emrys::simulate<State>(truth, gps, rng);
@@ -17,29 +18,41 @@ Three statistics then test the filter's covariances against its errors:
 
 A mixture's update has no NIS of its own: `MixtureFilterUpdate::components[i]` is prior component $i$'s update, with its branches' `nis()` and its `logLikelihood()`, and no published test over them ships. In a mixture of IMMs, component $i$'s update is an IMM's, one per mode: `components[i].modes[m].branches.front().nis()` is its NIS given mode $m$, read when `components[i].modes[m].accepted`. A statistic you keep per component, such as its running NIS, must follow the components through the merges and prunes between steps, and the state's lineage carries it. `startLineage()` marks the components as the parents; each row of the lineage then says what share of a component came from each parent, and `lineage().carry(parents, children)` gives each component the share-weighted mean of its parents' values, so a surviving component keeps its sum and a merge blends two. A filter that records for a smoother marks the parents itself, in `propagateJoint()`, so leave the call out there and carry once per cycle:
 
+<!-- snippet: tests/pages/checking.cpp lineage -->
 ```cpp
 // one sum per component
 Eigen::VectorXd running = Eigen::VectorXd::Zero(filter.state().size());
-...
-// the components about to be updated are the parents
-filter.state().startLineage();
-auto const updated = filter.update(Emrys::observe(gps, z));
-if (!updated) { /* an innovation covariance was not positive definite */ }
-for (Eigen::Index i = 0; i < running.size(); ++i) {
-  auto const & component = updated->components[i];
-  if (component.accepted) running(i) += component.branches.front().nis();
+for (auto const & z : fixes) {
+    filter.propagate(dt);
+    // the components about to be updated are the parents
+    filter.state().startLineage();
+    auto const updated = filter.update(Emrys::observe(gps, z));
+    if (!updated) {
+        break;  // an innovation covariance was not positive definite
+    }
+    for (Eigen::Index i = 0; i < running.size(); ++i) {
+        auto const & component = updated->components[std::size_t(i)];
+        if (component.accepted) {
+            running(i) += component.branches.front().nis();
+        }
+    }
+    // prune or merge the components through filter.state(): here, the
+    // first two are merged once
+    if (filter.state().size() > 2) {
+        filter.state().merge(0, 1);
+    }
+    auto carried = Eigen::VectorXd(filter.state().size());
+    // a dropped component's sum goes; a merge blends two
+    filter.state().lineage().carry(running, carried);
+    running = carried;
 }
-// prune or merge the components through filter.state()
-auto carried = Eigen::VectorXd(filter.state().size());
-// a dropped component's sum goes; a merge blends two
-filter.state().lineage().carry(running, carried);
-running = carried;
 ```
 
 ## The least error any filter could reach
 
-`PosteriorCramerRaoBound` gives, along the truths that `simulate()` draws, the least mean squared error that any filter could reach (`CramerRao.h`). It runs no filter: each step reads the models' Jacobians at the true states, given as a column per Monte Carlo run, and takes its expectations as the means over the columns. Here `motion` is a process model and `range` a measurement model with additive Gaussian noise:
+`PosteriorCramerRaoBound` gives, along the truths that `simulate()` draws, the least mean squared error that any filter could reach (`CramerRao.h`). It runs no filter: each step reads the models' Jacobians at the true states, given as a column per Monte Carlo run, and takes its expectations as the means over the columns. Here `motion` is a process model and `range` a measurement model with additive Gaussian noise. `propagate()` takes the truths at the start of its step, so it is called before they are advanced:
 
+<!-- snippet: tests/pages/checking.cpp cramer-rao -->
 ```cpp
 auto rng = std::mt19937_64{42};
 // A column per run.
@@ -47,10 +60,17 @@ auto truths = Emrys::drawSamples(initial.toDensity().value(), 1000, rng);
 // J = P0^-1.
 auto bound = Emrys::PosteriorCramerRaoBound<State>::create(initial).value();
 for (int k = 0; k < steps; ++k) {
-  for (Eigen::Index i = 0; i < truths.cols(); ++i)
-    truths.col(i) = Emrys::simulate<State>(truths.col(i), motion, dt, rng);
-  bound.propagate(motion, truths, dt).value();
-  bound.update(truths, range).value();
+    // The propagation reads the truths at the start of the step.
+    if (!bound.propagate(motion, truths, dt)) {
+        break;  // the information matrix was not positive definite
+    }
+    for (Eigen::Index i = 0; i < truths.cols(); ++i) {
+        truths.col(i) =
+            Emrys::simulate<State>(truths.col(i), motion, dt, rng);
+    }
+    if (!bound.update(truths, range)) {
+        break;
+    }
 }
 // No filter's mean squared error is below it.
 auto const floor = bound.covariance().value();

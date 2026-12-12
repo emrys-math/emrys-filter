@@ -2,12 +2,14 @@
 
 An operation whose work grows with a run-time count of elements (a particle set's particles, a grid's cells, a mixture's components, a Monte Carlo estimate's draws) has an overload that takes an execution policy as its first argument, as the standard algorithms do, and the overload without one runs `Emrys::execution::sequential`:
 
+<!-- snippet: tests/pages/upkeep.cpp execution-include execution-policies -->
 ```cpp
 #include <execution>
 
 filter.propagate(std::execution::par, dt, rng);
-(void)filter.update(std::execution::par, fix);
-(void)Emrys::upkeep::resample(std::execution::par, rng)(filter.state());
+auto const updated = filter.update(std::execution::par, fix);
+auto const resampled =
+    Emrys::upkeep::resample(std::execution::par, rng)(filter.state());
 auto const moments = filter.state().moments(std::execution::par);
 ```
 
@@ -21,20 +23,20 @@ Any policy of the standard library, such as `std::execution::par` or `std::execu
 
 A policy of your own, such as a handle to an engine's thread pool where the standard library's parallel algorithms are absent or unwanted, is any type with a const `forEachIndex(count, f)` that calls `f(i)` exactly once for each `i` in `[0, count)`, in any order and possibly at once, and returns when every call has. Every loop in the library is built on that one operation. It runs the same chunked loops as a standard policy, so the rest of this page holds for it as for `par`, except where the scratch comes from. A policy may also have a const `get_allocator()`, from which the library takes the scratch of its reductions, scans, and compactions, re-bound to each element type, instead of from the heap; it allocates on the calling thread, before or after a loop and never inside one, so that allocator need not be safe to call from several threads. The library calls nothing else on the policy:
 
+<!-- snippet: tests/pages/upkeep.cpp pool-policy pool-policy-use -->
 ```cpp
 struct PoolPolicy {
-  ThreadPool * pool;
-  std::pmr::memory_resource * scratch;
+    ThreadPool * pool;
+    std::pmr::memory_resource * scratch;
 
-  template <typename F>
-  void forEachIndex(Eigen::Index count, F const & f) const {
-    // Returns when every f(i) has.
-    pool->parallelFor(0, count, f);
-  }
+    template <typename F>
+    void forEachIndex(Eigen::Index count, F const & f) const {
+        pool->parallelFor(0, count, f);  // returns when every f(i) has
+    }
 
-  [[nodiscard]] std::pmr::polymorphic_allocator<> get_allocator() const {
-    return scratch;
-  }
+    [[nodiscard]] std::pmr::polymorphic_allocator<> get_allocator() const {
+        return scratch;
+    }
 };
 
 filter.propagate(PoolPolicy{&pool, &arena}, dt, rng);

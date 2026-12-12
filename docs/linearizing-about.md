@@ -2,13 +2,14 @@
 
 A step normally linearizes its model at its own state. `Emrys::linearizedAbout(reference)` makes it linearize about another estimate instead, then applies that linearization to its own state. This is what a shadow filter does: it runs beside a tracker and is linearized about the tracker's estimate, as in the linearized Kalman filter of Gelb (1974) about a nominal trajectory. The reference is a point (a vector, which is copied) or a distribution (such as another filter's state, which is referred to, not copied). A propagation and an update take it anywhere among their arguments; `transform()`, whose inputs are several, takes `linearizedAbout(reference, input)`, a mark on the one input it is for:
 
+<!-- snippet: tests/pages/filters.cpp shadow-filter -->
 ```cpp
 auto tracker = Emrys::KalmanFilter{motion, prior};
 auto shadow = Emrys::KalmanFilter{motion, prior};
 
-// a copy, for the reference to refer to
+// A copy, for the reference to refer to.
 Emrys::GaussianParams<State> const filtered = tracker.state();
-// a named argument, before or after the inputs, if there are any
+// A named argument, before or after the inputs, if there are any.
 shadow.propagate(dt, Emrys::linearizedAbout(filtered));
 tracker.propagate(dt);
 
@@ -17,8 +18,9 @@ auto const fromShadow =
     shadow.update(measurement, Emrys::linearizedAbout(propagated));
 auto const fromTracker = tracker.update(measurement);
 if (!fromShadow || !fromTracker) {
-  // an innovation covariance was not positive definite, and that filter's
-  // state is unchanged
+    // An innovation covariance was not positive definite, and that
+    // filter's state is unchanged.
+    return;
 }
 ```
 
