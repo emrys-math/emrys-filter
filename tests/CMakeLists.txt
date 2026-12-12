@@ -186,6 +186,7 @@ endif()
 if(EMRYS_FILTER_TEST_SHARD_programs)
   emrys_filter_unit_tests(emrys_filter_page_tests
     pages/spaces.cpp
+    pages/manifolds.cpp
     pages/distributions.cpp
     pages/process_models.cpp
     pages/measurement_models.cpp

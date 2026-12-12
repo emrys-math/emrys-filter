@@ -6,6 +6,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Added
 
+- [docs/manifolds.md](docs/manifolds.md), a page on states that are not vectors: an attitude as a unit quaternion, from its values and models to a running filter and its error, what a Gaussian on such a space is, and a space of your own with its own `plus()` and `minus()`, each with code that is compiled and run with the tests.
 - [docs/smoothers.md](docs/smoothers.md), the first page on smoothing: the history of each filter that has a smoother, fixed-interval, fixed-lag, and fixed-point smoothing, smoothing by iteration and by two filters, and the most probable sequence of a hidden Markov model, each with code that is compiled and run with the tests.
 - [docs/lookup.md](docs/lookup.md) lists what each call takes, as named arguments, marks, and policies, and for each of those the calls it may be given to. `python tools/lookup_tables.py --check` checks every pair against the code: a call that takes a piece is compiled with it in the tests, and one that refuses it is a negative compile test. The reference lists the named arguments, the marks, and the combinators of models each in a group of its own under Models.
 - [docs/quick-reference.md](docs/quick-reference.md), the spellings used most, by layer, as code that is compiled and run with the tests: declaring a space, building and reading a distribution, writing a model, stepping each kind of filter, checking an estimator, and smoothing.

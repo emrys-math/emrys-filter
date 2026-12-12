@@ -12,6 +12,7 @@ set(EMRYS_FILTER_USER_PAGES
   quick-reference.md
   lookup.md
   spaces.md
+  manifolds.md
   space-sizes.md
   discrete-spaces.md
   distributions.md
