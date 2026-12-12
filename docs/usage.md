@@ -17,6 +17,7 @@ Install the library, run one filter, and learn the two things every later page a
 | Choose a filter | [choosing.md](choosing.md) |
 | Read a call: which pieces are policies, named arguments, marks, and combinators, and when a type is built with braces | [patterns.md](patterns.md) |
 | Look up how a call is spelled, in code that is compiled, by layer | [quick-reference.md](quick-reference.md) |
+| Look up what a call takes, and which calls a named argument, a mark, or a policy may be given to | [lookup.md](lookup.md) |
 
 ### Spaces
 

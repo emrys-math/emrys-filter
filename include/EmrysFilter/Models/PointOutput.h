@@ -553,7 +553,7 @@ struct WritesJacobians
 struct WritesHessians
 {};
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the named argument that the function of the model or transform it is given to writes its
  * own Jacobians (decisions.md [returned-jacobians]): the function takes its output \c y last, after a
  * process model's step, <tt>h(inSpace, outSpace, x, y)</tt> or <tt>f(inSpace, outSpace, x, dt, y)</tt> and
@@ -578,7 +578,7 @@ writesJacobians()
     return {};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the named argument that the function of the model or transform it is given to writes its
  * own Jacobians, as writesJacobians() says, and its Hessians when hessians() asks
  * (decisions.md [splitting-hooks]): when <tt>wantsHessians(y)</tt>, it writes <tt>hessian(y, k)</tt>

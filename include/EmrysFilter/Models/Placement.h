@@ -1966,7 +1966,7 @@ placeEach(Selection const & where, ModelArgument && model, Renames const &...)
 
 }  // namespace internal
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the process model \a model placed on the block of the state that \a Path (a tag or a
  * TagPath) names (decisions.md [model-placement]): every path it reads that starts in that block,
  * and every path it writes, is prefixed by \a Path, and its function is untouched. An item that
@@ -1992,7 +1992,7 @@ on(Model && model, Renames const &... renames)
     );
 }
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the process model \a model placed on one repetition of a repeated block of the state,
  * the one that \a where selects, <tt>path<Fleet>[k]</tt>, or on a block inside it,
  * <tt>path<Fleet, Body>[k]</tt> (decisions.md [model-placement], [placed-repetitions]): as
@@ -2019,7 +2019,7 @@ on(SelectedPath<Path, Selection> const & where, Model && model, Renames const &.
     return internal::placeProcess<Path>(where.selection, std::forward<Model>(model), renames...);
 }
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the measurement model \a model placed on the block of the state that \a Path (a tag or
  * a TagPath) names (decisions.md [model-placement]): every path into the state it reads is prefixed
  * by \a Path, and any other item keeps its path and selection, read from the state where the state
@@ -2038,7 +2038,7 @@ on(Model && model, Renames const &... renames)
     );
 }
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the measurement model \a model placed on one repetition of a repeated block of the
  * state, the one that \a where selects, <tt>path<Landmarks>[k]</tt>, or on a block inside it
  * (decisions.md [model-placement], [placed-repetitions]): as on<Path>(model) places it, each path
@@ -2058,7 +2058,7 @@ on(SelectedPath<Path, Selection> const & where, Model && model, Renames const &.
     return internal::placeMeasurement<Path>(where.selection, std::forward<Model>(model), renames...);
 }
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the process model \a model placed on every repetition of the repeated block of the
  * state that \a Path (a tag or a TagPath) names, as many as the state has (decisions.md
  * [model-placement]): each repetition moves by the model on its own blocks, with its own noise. An
@@ -2083,7 +2083,7 @@ onEach(Model && model, Renames const &... renames)
     );
 }
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the process model \a model placed on each repetition that \a where selects of a repeated
  * block of the state, a sequence or a list, <tt>path<Fleet>[moving]</tt> (decisions.md
  * [model-placement], [placed-repetitions]): as onEach<Path>(model) places it on every repetition,
@@ -2200,7 +2200,7 @@ composeMeasurements(Given &&... models)
 
 }  // namespace internal
 
-/** \ingroup Models
+/** \ingroup Combinators
  * \returns the measurement model of \a models side by side (decisions.md [model-placement]): its
  * reads are the union of theirs, gathered once, with the selection of repetitions of the first model
  * that reads each name, which every model reading that name must hold, its output the blocks they
