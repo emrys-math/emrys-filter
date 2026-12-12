@@ -140,7 +140,7 @@ set(EMRYS_FILTER_WARNINGS
 )
 
 # --- Test shards ------------------------------------------------------------
-# CI splits the MSVC and clang-sanitize test builds across runners, since one runner compiles two
+# CI splits the MSVC, clang-sanitize, and Apple Clang test builds across runners, since one runner compiles two
 # or three test translation units at once and took over an hour over them all. EMRYS_FILTER_TEST_SHARD
 # builds and registers one part: `models`, the tests of tests/Models/; `distributions`, the tests
 # of tests/Core/, tests/Spaces/, and tests/Distributions/, those at the top of tests/, and the

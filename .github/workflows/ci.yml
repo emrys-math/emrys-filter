@@ -282,13 +282,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Apple Clang and libc++ on an Arm Mac, the compiler and library a macOS or iOS user builds with.
+  # Apple Clang and libc++ on an Arm Mac, the compiler and library a macOS or iOS user builds with,
+  # in a job per shard of the tests, as MSVC's: one runner took over two hours over them all.
   macos:
-    name: apple-clang (macOS)
+    name: ${{ matrix.job }} (macOS)
     needs: plan
     if: fromJSON(needs.plan.outputs.run).macos
     runs-on: macos-26
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [apple-clang-models, apple-clang-distributions, apple-clang-filters, apple-clang-programs]
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     steps:
@@ -300,8 +305,13 @@ jobs:
       - name: Show compiler
         run: clang++ --version
 
+      # The workflow's own configure keeps the cached shard.
       - name: Build and test
-        run: cmake --workflow --preset apple-clang
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          cmake --preset apple-clang "-DEMRYS_FILTER_TEST_SHARD=${JOB#apple-clang-}"
+          cmake --workflow --preset apple-clang
 
   # The Cortex-M build [embedded-builds]: the ranging tests in float for the Cortex-M4F and M7, run
   # under QEMU, and the code size and stack use, which go to the run's summary; then the same
