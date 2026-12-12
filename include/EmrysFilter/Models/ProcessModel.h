@@ -871,6 +871,11 @@ processModel(F && function, NamedArguments &&... namedArguments)
 {
     if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
+        static_assert(
+            !(std::is_same_v<std::remove_cvref_t<NamedArguments>, WritesHessians> || ...),
+            "a process model's function writes its Jacobians, given writesJacobians(); hessians() reads a measurement "
+            "model or a function, whose writesHessians() it asks"
+        );
         // batched() and writesJacobians() wrap the function before affine() rewrites it.
         return internal::withFunctionCall(
             [](auto && made, auto &&... others) {

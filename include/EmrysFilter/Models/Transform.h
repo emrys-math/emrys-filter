@@ -23,6 +23,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
@@ -652,13 +653,30 @@ sigmaResultFrom(
     SigmaOutputs<Problem> const & outputs
 )
 {
+    using Scalar = typename Problem::Scalar;
     auto moments = sigmaMoments(problem, weights, outputs.center, outputs.plus, outputs.minus);
-    return {
-        std::move(moments.mean),
-        typename Problem::InputMatrix(std::forward<Root>(root)),
-        typename Problem::CrossMatrix{std::move(moments.whitened)},
-        std::move(moments.unexplained)
-    };
+    if constexpr (Problem::KeepsSecondDifferences)
+    {
+        // The deviations are about the mean, which the second differences don't depend on.
+        typename Problem::JacobianMatrix second = Scalar(0.5) * (moments.plus + moments.minus);
+        second.colwise() -= moments.center;
+        return {
+            std::move(moments.mean),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
+            typename Problem::CrossMatrix{std::move(moments.whitened)},
+            std::move(moments.unexplained),
+            std::move(second)
+        };
+    }
+    else
+    {
+        return {
+            std::move(moments.mean),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
+            typename Problem::CrossMatrix{std::move(moments.whitened)},
+            std::move(moments.unexplained)
+        };
+    }
 }
 
 /** \returns transformRoot()'s result by an UnscentedRule with \a weights from \a outputs, the function's
@@ -952,21 +970,54 @@ evaluatePoints(Problem const & problem, Unit const & unit, Spread const & spread
     return outputs;
 }
 
-/** \returns a point set's result from its points \a unit, the root \a root that spread them, and
- * \a outputs, the function's values there: pointMoments() in the root form, \f$ S \f$, \f$ \Psi \f$,
- * and \f$ \Omega \f$
+/** \returns the point set \a Points's result from its points \a unit, the root \a root that spread them,
+ * and \a outputs, the function's values there: pointMoments() in the root form, \f$ S \f$, \f$ \Psi \f$,
+ * and \f$ \Omega \f$, and the second differences along each column of the root when an input is marked
  */
-template <typename Problem, typename Unit, typename Root, typename Outputs>
+template <typename Points, typename Problem, typename Unit, typename Root, typename Outputs>
 [[nodiscard]] typename Problem::RootResult
 pointResultFrom(Problem const & problem, Unit const & unit, Root && root, Outputs const & outputs)
 {
+    using Scalar = typename Problem::Scalar;
     auto moments = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, root);
-    return {
-        std::move(moments.mean),
-        typename Problem::InputMatrix(std::forward<Root>(root)),
-        typename Problem::CrossMatrix{std::move(moments.whitened)},
-        std::move(moments.unexplained)
-    };
+    if constexpr (Problem::KeepsSecondDifferences)
+    {
+        static_assert(
+            AxisPairedPointSet<Points>,
+            "withSecondDifferences() needs a rule with a center and a symmetric pair of points on each axis: "
+            "unscented(), gaussHermite() of an odd order, or a point set that declares axisPairs(n, j); "
+            "cubature() has no center and sphericalSimplex() no pairs"
+        );
+        Eigen::Index const n = problem.inputDifferenceSize();
+        auto second = typename Problem::JacobianMatrix{};
+        second.resize(problem.outputDifferenceSize(), n);
+        // Guarded, so that a refused rule's error is the message above alone.
+        if constexpr (AxisPairedPointSet<Points>)
+        {
+            for (Eigen::Index j = 0; j < n; ++j)
+            {
+                AxisPoints const pair = Points::axisPairs(n, j);
+                second.col(j) = Scalar(0.5) * (moments.deviations.col(pair.plus) + moments.deviations.col(pair.minus))
+                              - moments.deviations.col(pair.center);
+            }
+        }
+        return {
+            std::move(moments.mean),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
+            typename Problem::CrossMatrix{std::move(moments.whitened)},
+            std::move(moments.unexplained),
+            std::move(second)
+        };
+    }
+    else
+    {
+        return {
+            std::move(moments.mean),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
+            typename Problem::CrossMatrix{std::move(moments.whitened)},
+            std::move(moments.unexplained)
+        };
+    }
 }
 
 /** \returns transformRoot()'s \a Result by a point set from its \a unit points, the root \a inputRoot that spread
@@ -1048,7 +1099,7 @@ transformResult(Points const & set, Problem const & problem, A const & axes = {}
     auto spread = Spread{};
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(root, unit.points);
-    return pointResultFrom(problem, unit, std::move(root), evaluatePoints(problem, unit, spread));
+    return pointResultFrom<Points>(problem, unit, std::move(root), evaluatePoints(problem, unit, spread));
 }
 
 /** \returns the number of points a point set spreads over \a problem's joint input */
@@ -1104,7 +1155,7 @@ finishPoints(Points const & set, Problem const & problem, Root const & root, Giv
         problem.inputDifferenceSize()
     );
     typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount> const outputs = given;
-    return pointResultFrom(problem, unit, root, outputs);
+    return pointResultFrom<Points>(problem, unit, root, outputs);
 }
 
 /** A rule spread by axes of its own: its rule's point count. */
@@ -1405,6 +1456,23 @@ withFactoredPoints(
     using AffineRest = MatrixOf<Scalar, AffineSize, RestSize, AffineMaxSize, RestMaxSize>;
     using AffineCross = MatrixOf<Scalar, AffineSize, OutputSize, AffineMaxSize, OutputMaxSize>;
     using AffineJacobian = MatrixOf<Scalar, OutputSize, AffineSize, OutputMaxSize, AffineMaxSize>;
+    // The second differences along the columns of x_n's root, when an input is marked for them, and
+    // otherwise nothing (decisions.md [splitting-hooks]).
+    using RestSecond = std::conditional_t<
+        Problem::KeepsSecondDifferences,
+        MatrixOf<Scalar, OutputSize, RestSize, OutputMaxSize, RestMaxSize>,
+        std::monostate>;
+    // The mixed block along the same columns, a row per column of x_n's root in a block per output
+    // coordinate and a column per affine coordinate, likewise only when kept.
+    using RestMixed = std::conditional_t<
+        Problem::KeepsSecondDifferences,
+        MatrixOf<
+            Scalar,
+            sizeProduct<OutputSize, RestSize>,
+            AffineSize,
+            sizeProduct<OutputMaxSize, RestMaxSize>,
+            AffineMaxSize>,
+        std::monostate>;
 
     auto const & affine = method.affine;
     Index const total = problem.inputDifferenceSize();
@@ -1518,13 +1586,33 @@ withFactoredPoints(
         AffineCross whitened = multiply(conditionalRoot.transpose(), meanJacobian.transpose());
         return std::pair{std::move(whitened), std::move(omega)};
     };
+    // Row j of each output coordinate's block of the mixed block: half the difference of the Jacobians
+    // kept at the points plus and minus, zero in a shared column, which is the same at every point and
+    // was read at the first alone (decisions.md [splitting-hooks]).
+    auto const mixedRow = [&](RestMixed & mixed, auto const & jacobians, Index j, Index plus, Index minus) {
+        if constexpr (Problem::KeepsSecondDifferences)
+        {
+            for (Index k = 0; k < m; ++k)
+            {
+                for (Index a = 0; a < l; ++a)
+                {
+                    mixed(k * n + j, a) = anyShared && shared(a) != 0
+                                            ? Scalar(0)
+                                            : Scalar(0.5) * (jacobians(k, plus * l + a) - jacobians(k, minus * l + a));
+                }
+            }
+        }
+    };
 
-    // The result from the output mean, the rows of x_n in Psi and the points' Omega, and x_a's parts.
+    // The result from the output mean, the rows of x_n in Psi and the points' Omega, x_a's parts, and,
+    // when an input is marked, the second differences and the mixed block along the columns of x_n's root.
     auto const assemble = [&](OutputVector mean,
                               [[maybe_unused]] RestCross const & restWhitened,
                               OutputMatrix const & pointOmega,
                               AffineCross const & affineWhitened,
-                              OutputMatrix const & affineOmega) -> typename Problem::RootResult {
+                              OutputMatrix const & affineOmega,
+                              [[maybe_unused]] RestSecond const & restSecond,
+                              [[maybe_unused]] RestMixed const & restMixed) {
         // The joint root, with x_n = mu_n + R_n xi_n and x_a = mu_a + G R_n xi_n + L_c xi_a: block-diagonal
         // by input, since G and L_c are, and Psi's rows at x_n from the points and at x_a from L_c.
         typename Problem::InputMatrix root = Problem::InputMatrix::Zero(total, total);
@@ -1555,7 +1643,39 @@ withFactoredPoints(
         }
         OutputMatrix unexplained = pointOmega + affineOmega;
         internal::symmetrize(unexplained);
-        return {std::move(mean), std::move(root), std::move(whitened), std::move(unexplained)};
+        if constexpr (Problem::KeepsSecondDifferences)
+        {
+            // Along an affine coordinate's column the points do not move, and the function is affine there
+            // by its declaration, so its second difference is zero (decisions.md [splitting-hooks]).
+            // The mixed block is likewise zero in the rows of a column along an affine coordinate.
+            using Result = typename Problem::template FactoredRootResult<AffineSize, AffineMaxSize>;
+            typename Problem::JacobianMatrix second = Problem::JacobianMatrix::Zero(m, total);
+            auto mixed = decltype(Result::mixed)::Zero(m * total, l).eval();
+            if constexpr (RestSize != 0)
+            {
+                for (Index j = 0; j < n; ++j)
+                {
+                    second.col(rest(j)) = restSecond.col(j);
+                    for (Index k = 0; k < m; ++k)
+                    {
+                        mixed.row(k * total + rest(j)) = restMixed.row(k * n + j);
+                    }
+                }
+            }
+            return Result{
+                {std::move(mean), std::move(root), std::move(whitened), std::move(unexplained), std::move(second)},
+                std::move(mixed)
+            };
+        }
+        else
+        {
+            return typename Problem::RootResult{
+                std::move(mean),
+                std::move(root),
+                std::move(whitened),
+                std::move(unexplained)
+            };
+        }
     };
 
     // With every coordinate affine there is nothing to spread: the center alone, by any rule. \a use is
@@ -1634,12 +1754,26 @@ withFactoredPoints(
             }
             auto sigma = sigmaMoments(problem, weights, center, plus, minus);
             auto [whitened, omega] = affineParts(jacobians, pointWeights);
+            auto second = RestSecond{};
+            auto mixed = RestMixed{};
+            if constexpr (Problem::KeepsSecondDifferences)
+            {
+                second = Scalar(0.5) * (sigma.plus + sigma.minus);
+                second.colwise() -= sigma.center;
+                mixed.resize(m * n, l);
+                for (Index j = 0; j < n; ++j)
+                {
+                    mixedRow(mixed, jacobians, j, 1 + 2 * j, 2 + 2 * j);
+                }
+            }
             return assemble(
                 std::move(sigma.mean),
                 RestCross{std::move(sigma.whitened)},
                 sigma.unexplained,
                 whitened,
-                omega
+                omega,
+                second,
+                mixed
             );
         };
         return use(mu, 2 * n + 1, shiftAt, finish, std::type_identity<Outputs>{}, std::type_identity<Jacobians>{});
@@ -1673,12 +1807,39 @@ withFactoredPoints(
         auto const finish = [&](Outputs const & outputs, Jacobians const & jacobians) {
             auto points = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, restRoot);
             auto [whitened, omega] = affineParts(jacobians, unit.weights);
+            auto second = RestSecond{};
+            auto mixed = RestMixed{};
+            if constexpr (Problem::KeepsSecondDifferences)
+            {
+                using Rule = RuleOf<Points>;
+                static_assert(
+                    AxisPairedPointSet<Rule>,
+                    "withSecondDifferences() needs a rule with a center and a symmetric pair of points on each "
+                    "axis: unscented(), gaussHermite() of an odd order, or a point set that declares "
+                    "axisPairs(n, j); cubature() has no center and sphericalSimplex() no pairs"
+                );
+                second.resize(m, n);
+                mixed.resize(m * n, l);
+                if constexpr (AxisPairedPointSet<Rule>)
+                {
+                    for (Index j = 0; j < n; ++j)
+                    {
+                        AxisPoints const pair = Rule::axisPairs(n, j);
+                        second.col(j) =
+                            Scalar(0.5) * (points.deviations.col(pair.plus) + points.deviations.col(pair.minus))
+                            - points.deviations.col(pair.center);
+                        mixedRow(mixed, jacobians, j, pair.plus, pair.minus);
+                    }
+                }
+            }
             return assemble(
                 std::move(points.mean),
                 RestCross{std::move(points.whitened)},
                 points.unexplained,
                 whitened,
-                omega
+                omega,
+                second,
+                mixed
             );
         };
         return use(mu, count, shiftAt, finish, std::type_identity<Outputs>{}, std::type_identity<Jacobians>{});
@@ -1689,7 +1850,7 @@ withFactoredPoints(
  * the Jacobians in the affine coordinates (evaluateWithAffineJacobians()), and their moments.
  */
 template <typename Problem, int AffineSize, int AffineMaxSize, typename Points>
-[[nodiscard]] typename Problem::RootResult
+[[nodiscard]] auto
 transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Problem const & problem)
 {
     return withFactoredPoints(
@@ -1756,7 +1917,7 @@ preparePoints(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Prob
  * so that the result is, bitwise, the one it gives.
  */
 template <int AffineSize, int AffineMaxSize, typename Points, typename Problem, typename Root, typename Given>
-[[nodiscard]] typename Problem::RootResult
+[[nodiscard]] auto
 finishPoints(
     FactoredAt<AffineSize, AffineMaxSize, Points> const & method,
     Problem const & problem,
@@ -2124,6 +2285,38 @@ void
 withCross(Input const && input) = delete;
 
 /** \ingroup Transforms
+ * Marks the uncertain \a input as withCross() does, and also keeps the second differences of the
+ * output along the axes of its root, which transform() returns in an OutputWithSecondDifferences
+ * (decisions.md [splitting-hooks]). They come from the points the method evaluates anyway, so the
+ * method must have a center and a symmetric pair of points on each axis: methods::unscented(), a
+ * user's UnscentedRule, methods::gaussHermite() of an odd order, or a user's AxisPairedPointSet,
+ * each of them spread by axes of its own or not. methods::cubature(), methods::sphericalSimplex(), and
+ * methods::linearized() are refused at compile time.
+ *
+ * \code
+ * // The nonlinearity of a range-bearing sensor along a direction d across the state's spread.
+ * auto const method = Emrys::methods::spread(Emrys::methods::unscented(),
+ *                                            Emrys::roots::along(d, Emrys::roots::pivoted()));
+ * auto const predicted = Emrys::transform(method, rangeBearing, withSecondDifferences(state));
+ * auto const alongD = predicted.secondDifferences().col(0);
+ * \endcode
+ */
+template <UncertainInput Input>
+[[nodiscard]] CrossMarked<Input, true>
+withSecondDifferences(Input const & input)
+{
+    return {input};
+}
+
+/** \ingroup Transforms
+ * withSecondDifferences() of a temporary is deleted, as withCross() of one is: the mark would
+ * dangle.
+ */
+template <UncertainInput Input>
+void
+withSecondDifferences(Input const && input) = delete;
+
+/** \ingroup Transforms
  * withCross() of an input that linearizedAbout(reference, input) marks: the same as
  * linearizedAbout(reference, withCross(input)), since two marks on one input are taken in either order
  * (decisions.md [argument-wrappers]).
@@ -2209,6 +2402,11 @@ linearizedAbout(Reference const & reference, Input const & input)
     static_assert(
         UncertainInput<Input> || internal::isCrossMarked<Input>,
         "linearizedAbout(reference, input) marks an uncertain input of transform(), or one marked by withCross()"
+    );
+    static_assert(
+        !internal::ArgTraits<Input>::keepsSecondDifferences,
+        "linearizedAbout() takes no input marked by withSecondDifferences(): the second differences are taken "
+        "across the input's own spread, which a reference replaces"
     );
     using About = decltype(linearizedAbout(reference));
     using Held = std::conditional_t<UncertainInput<Input>, Input const &, Input>;
@@ -2926,6 +3124,93 @@ public:
         }
     }
 
+    /** The function hessians() calls at the inputs' means where the model's function is given
+     * writesHessians(): hessiansAt().
+     */
+    struct HessiansPart
+    {
+        ModelTransform const & transform;  ///< the transform
+
+        /** \returns hessiansAt() of \a args */
+        template <typename... A>
+        [[nodiscard]] auto
+        operator()(A const &... args) const
+        {
+            return transform.hessiansAt(args...);
+        }
+    };
+
+    /** \returns the function that asks the model's function for its Hessians (HessiansPart) */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+    {
+        return {*this};
+    }
+
+    /** \returns the model's function, given writesHessians(), at the inputs \a args as the positional
+     * transform gives them, with its Jacobian and Hessians over its own input carried to the joint
+     * uncertain input: an item's columns go to its input's, and a sure input's are dropped
+     * (decisions.md [splitting-hooks]). A WithHessians.
+     */
+    template <typename... A>
+    [[nodiscard]] auto
+    hessiansAt(A const &... args) const
+    {
+        static_assert(writesPointHessians<Function>);
+        auto const x = gathered(args...);
+        auto written = m_model.function().withHessians(m_in, m_out, x);
+        using Info = TransformArgs<Inputs...>;
+        using Written = decltype(written.jacobian);
+        using Scalar = typename Written::Scalar;
+        constexpr int Rows = Written::RowsAtCompileTime;
+        constexpr int MaxRows = Written::MaxRowsAtCompileTime;
+        using Jacobian = MatrixOf<Scalar, Rows, Info::differenceSize, MaxRows, Info::differenceMaxSize>;
+        using Hessians = MatrixOf<
+            Scalar,
+            sizeProduct<Rows, Info::differenceSize>,
+            Info::differenceSize,
+            sizeProduct<MaxRows, Info::differenceMaxSize>,
+            Info::differenceMaxSize>;
+        std::array<Eigen::Index, InputCount + 1> const starts = jointStarts();
+        Eigen::Index const n = starts[InputCount];
+        Eigen::Index const m = written.jacobian.rows();
+        Eigen::Index const whole = written.jacobian.cols();
+        EMRYS_FILTER_ASSERT(
+            written.hessians.rows() == m * whole && written.hessians.cols() == whole
+            && "the Hessians have a square block per output difference coordinate"
+        );
+        Jacobian jacobian = Jacobian::Zero(m, n);
+        Hessians hessians = Hessians::Zero(m * n, n);
+        auto const forUncertainItems = [&](auto const & fn) {
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                (
+                    [&] {
+                        if constexpr (uncertain(inputOfItem<I>()))
+                        {
+                            fn(m_differenceRows[I], starts[inputOfItem<I>()]);
+                        }
+                    }(),
+                    ...
+                );
+            }(std::make_index_sequence<ItemCount>{});
+        };
+        forUncertainItems([&](BlockRows const & a, Eigen::Index at) {
+            jacobian.middleCols(at, a.size) += written.jacobian.middleCols(a.start, a.size);
+            forUncertainItems([&](BlockRows const & b, Eigen::Index bt) {
+                for (Eigen::Index k = 0; k < m; ++k)
+                {
+                    hessians.block(k * n + at, bt, a.size, b.size) +=
+                        written.hessians.block(k * whole + a.start, b.start, a.size, b.size);
+                }
+            });
+        });
+        return WithHessians<std::remove_cvref_t<decltype(written.value)>, Jacobian, Hessians>{
+            std::move(written.value),
+            std::move(jacobian),
+            std::move(hessians)
+        };
+    }
+
     /// whether the positional transform evaluates a batch of points in one call, evaluateBatch():
     /// the model's function is batched (decisions.md [batched-functions])
     static constexpr bool EvaluatesBatches = takesBatches<Function>;
@@ -3087,6 +3372,28 @@ public:
         }(std::make_index_sequence<ItemCount>{});
     }
 
+    /** \returns where each input's difference coordinates start in the joint uncertain input, and
+     * last its size: a sure input takes none, so it starts where the next does
+     */
+    [[nodiscard]] std::array<Eigen::Index, InputCount + 1>
+    jointStarts() const
+    {
+        std::array<Eigen::Index, InputCount + 1> starts{};
+        [&]<std::size_t... J>(std::index_sequence<J...>) {
+            (
+                [&] {
+                    starts[J + 1] = starts[J];
+                    if constexpr (uncertain(J))
+                    {
+                        starts[J + 1] += argInput(std::get<J>(m_inputs)).differenceDimension();
+                    }
+                }(),
+                ...
+            );
+        }(std::make_index_sequence<InputCount>{});
+        return starts;
+    }
+
     /** \returns the coordinates of the joint uncertain input that the method factors out, in the
      * order of reads(): each factored item's input's difference coordinates (decisions.md
      * [affine-coordinates])
@@ -3094,11 +3401,7 @@ public:
     [[nodiscard]] IndexVector<affineSize(), affineMaxSize()>
     affineCoordinates() const
     {
-        std::array<Eigen::Index, InputCount + 1> starts{};
-        [&]<std::size_t... J>(std::index_sequence<J...>) {
-            ((starts[J + 1] = starts[J] + (uncertain(J) ? argInput(std::get<J>(m_inputs)).differenceDimension() : 0)),
-             ...);
-        }(std::make_index_sequence<InputCount>{});
+        std::array<Eigen::Index, InputCount + 1> const starts = jointStarts();
         Eigen::Index count = 0;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             ((count += itemFactored<I>() ? m_differenceRows[I].size : 0), ...);
@@ -3430,6 +3733,42 @@ plusNoise(OutputWithCross<InputSpace, Space, Form, Scalar> const & result, Noise
             Matrix{result.unexplainedCovariance()}
         };
     }
+}
+
+/** \returns the OutputWithSecondDifferences \a result with the noise \a noise added as to its root
+ * form, and its second differences kept: an additive noise moves every point's output alike, so it
+ * leaves them unchanged
+ */
+template <typename InputSpace, typename Space, typename Scalar, typename Noise>
+[[nodiscard]] OutputWithSecondDifferences<InputSpace, Space, Scalar>
+plusNoise(OutputWithSecondDifferences<InputSpace, Space, Scalar> const & result, Noise const & noise)
+{
+    using Base = OutputWithCross<InputSpace, Space, RootForm, Scalar>;
+    return {
+        plusNoise(static_cast<Base const &>(result), noise),
+        typename OutputWithSecondDifferences<InputSpace, Space, Scalar>::SecondDifferencesMatrix{
+            result.secondDifferences()
+        }
+    };
+}
+
+/** \returns the OutputWithMixedSecondDifferences \a result with the noise \a noise added as to its root
+ * form, its second differences and mixed block kept: an additive noise moves every point's output alike
+ * and adds nothing to a Jacobian
+ */
+template <typename InputSpace, typename Space, typename Scalar, int AffineSize, int AffineMaxSize, typename Noise>
+[[nodiscard]] OutputWithMixedSecondDifferences<InputSpace, Space, Scalar, AffineSize, AffineMaxSize>
+plusNoise(
+    OutputWithMixedSecondDifferences<InputSpace, Space, Scalar, AffineSize, AffineMaxSize> const & result,
+    Noise const & noise
+)
+{
+    using Result = OutputWithMixedSecondDifferences<InputSpace, Space, Scalar, AffineSize, AffineMaxSize>;
+    using Base = OutputWithSecondDifferences<InputSpace, Space, Scalar>;
+    return Result{
+        plusNoise(static_cast<Base const &>(result), noise),
+        typename Result::MixedMatrix{result.mixedSecondDifferences()}
+    };
 }
 
 /** \returns whether the inputs of the ModelTransform \a G match the items of its reads() one to one,

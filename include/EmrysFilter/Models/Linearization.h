@@ -508,6 +508,158 @@ private:
     CrossMatrix m_cross;         ///< \f$ \Sigma_{xy} \f$ or \f$ \Psi \f$
 };
 
+/** \ingroup Transforms
+ * The result of transform() with an input marked by withSecondDifferences(): an OutputWithCross in
+ * the root form, which condition() takes as it is, with the second differences of the output along
+ * the columns of the root \f$ S \f$ (decisions.md [splitting-hooks]).
+ *
+ * Column \f$ j \f$ is \f$ \tfrac12 (e_{+j} + e_{-j}) - e_0 \f$, from the output deviations
+ * \f$ e \f$ about the mean at the center and at the pair of points \f$ \mu \boxplus \pm c \, S_j \f$
+ * the method evaluated anyway, so it costs no further evaluation. For a function quadratic over the
+ * spread it is \f$ \tfrac{c^2}{2} S_j^T \nabla^2 f_k \, S_j \f$ in row \f$ k \f$, the curvature along
+ * \f$ S_j \f$ that the best affine fit misses; with roots::along() the first column of \f$ S \f$ is
+ * the given direction. The scale \f$ c \f$ is the method's: \f$ \sqrt{n + \lambda} \f$ for
+ * Unscented's points, and the outermost node for GaussHermite's. Along a coordinate a model declares
+ * affine (decisions.md [affine-coordinates]) the points do not move and the column is zero.
+ *
+ * \tparam InputSpace   space of the marked input
+ * \tparam OutputSpace  space of the output
+ */
+template <typename InputSpace, typename OutputSpace, typename Scalar = double>
+class OutputWithSecondDifferences : public OutputWithCross<InputSpace, OutputSpace, RootForm, Scalar>
+{
+    /** The root form this extends. */
+    using Base = OutputWithCross<InputSpace, OutputSpace, RootForm, Scalar>;
+
+public:
+
+    /** The second differences' type: output differences by input differences, as a Jacobian's. */
+    using SecondDifferencesMatrix = typename Base::JacobianMatrix;
+
+    /** The root form \a withCross, and \a secondDifferences, a column per column of its root. */
+    template <MatrixExpression Second>
+    OutputWithSecondDifferences(Base withCross, Second && secondDifferences)
+        : Base{std::move(withCross)}
+        , m_secondDifferences{std::forward<Second>(secondDifferences)}
+    {
+        EMRYS_FILTER_ASSERT(
+            m_secondDifferences.rows() == this->output().differenceDimension()
+            && m_secondDifferences.cols() == this->root().cols()
+            && "the second differences must have a row per output coordinate and a column per column of the root"
+        );
+    }
+
+    /** \returns the second differences, \f$ \tfrac12 (e_{+j} + e_{-j}) - e_0 \f$ in column \f$ j \f$ */
+    [[nodiscard]] SecondDifferencesMatrix const &
+    secondDifferences() const
+    {
+        return m_secondDifferences;
+    }
+
+    /** Refused at compile time: the mixed block is the differenced Jacobians in a model's affine
+     * coordinates, which only the factored transform evaluates (see OutputWithMixedSecondDifferences).
+     */
+    template <typename Unused = void>
+    void
+    mixedSecondDifferences(Eigen::Index /*k*/ = 0) const
+    {
+        static_assert(
+            !std::is_same_v<Unused, Unused>,
+            "mixedSecondDifferences() is kept by a transform whose model declares affine(), whose points carry its "
+            "Jacobian in those coordinates; without affine() there is no mixed block"
+        );
+    }
+
+private:
+
+    SecondDifferencesMatrix m_secondDifferences;  ///< a column per column of the root
+};
+
+/** \ingroup Transforms
+ * The result of transform() with an input marked by withSecondDifferences() where the model declares
+ * affine() and a sigma-point method factors those coordinates out (decisions.md [affine-coordinates],
+ * [splitting-hooks]): an OutputWithSecondDifferences with the mixed block too, from the Jacobians in the
+ * affine coordinates that the factored transform evaluates at each point anyway.
+ *
+ * Block \f$ k \f$ of mixedSecondDifferences(), for output difference coordinate \f$ k \f$, has a row
+ * per column \f$ S_j \f$ of the marked input's root and a column per affine coordinate \f$ a \f$ of the
+ * joint input, in the order of reads(): \f$ \tfrac12 (h_{+j} - h_{-j}) \f$, with \f$ h \f$ the row of
+ * the Jacobian in the affine coordinates at the pair of points \f$ \mu \boxplus \pm c \, S_j \f$. For a
+ * function affine in \f$ x_a \f$ and at most quadratic over the spread, it is
+ * \f$ c \, S_j^T \partial^2 f_k / \partial x \, \partial x_a \f$ exactly, the term of the Hessian that
+ * couples the spread to the affine coordinates, which the second differences, zero along \f$ x_a \f$,
+ * leave out. A row for a column along an affine coordinate is zero, since the points do not move along
+ * it, and so is a column of an affine item whose Jacobian the model shares, which is the same at every
+ * point.
+ *
+ * \tparam InputSpace     space of the marked input
+ * \tparam OutputSpace    space of the output
+ * \tparam AffineSize     the number of affine coordinates, or Eigen::Dynamic
+ * \tparam AffineMaxSize  a bound on it, or Eigen::Dynamic
+ */
+template <
+    typename InputSpace,
+    typename OutputSpace,
+    typename Scalar = double,
+    int AffineSize = Eigen::Dynamic,
+    int AffineMaxSize = Eigen::Dynamic>
+class OutputWithMixedSecondDifferences : public OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>
+{
+    /** What this extends. */
+    using Base = OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>;
+
+    /// \a A times \a B, or Eigen::Dynamic if either is
+    template <int A, int B>
+    static constexpr int Product = A == Eigen::Dynamic || B == Eigen::Dynamic ? Eigen::Dynamic : A * B;
+
+    static constexpr int Rows = valueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>;  ///< output differences
+    static constexpr int MaxRows = maxValueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>;    ///< a bound
+    static constexpr int Columns = valueDimensionAtCompileTime<DifferenceSpace<InputSpace>>;        ///< root columns
+    static constexpr int MaxColumns = maxValueDimensionAtCompileTime<DifferenceSpace<InputSpace>>;  ///< a bound
+
+public:
+
+    /** The mixed block: a block of rows per output difference coordinate, stacked, each with a row per
+     * column of the root and a column per affine coordinate.
+     */
+    using MixedMatrix =
+        internal::MatrixOf<Scalar, Product<Rows, Columns>, AffineSize, Product<MaxRows, MaxColumns>, AffineMaxSize>;
+
+    /** \a second, with the mixed block \a mixed. */
+    template <MatrixExpression Mixed>
+    OutputWithMixedSecondDifferences(Base second, Mixed && mixed)
+        : Base{std::move(second)}
+        , m_mixed{std::forward<Mixed>(mixed)}
+    {
+        EMRYS_FILTER_ASSERT(
+            m_mixed.rows() == this->output().differenceDimension() * this->root().cols()
+            && "the mixed block has a row per output coordinate and column of the root"
+        );
+    }
+
+    /** \returns the mixed block, its blocks for the output difference coordinates stacked in order */
+    [[nodiscard]] MixedMatrix const &
+    mixedSecondDifferences() const
+    {
+        return m_mixed;
+    }
+
+    /** \returns block \a k of the mixed block: \f$ \tfrac12 (h_{+j} - h_{-j}) \f$ of output difference
+     * coordinate \a k in row \f$ j \f$
+     */
+    [[nodiscard]] auto
+    mixedSecondDifferences(Eigen::Index k) const
+    {
+        Eigen::Index const n = this->root().cols();
+        EMRYS_FILTER_ASSERT(k >= 0 && k < this->output().differenceDimension() && "k is an output coordinate");
+        return m_mixed.middleRows(k * n, n);
+    }
+
+private:
+
+    MixedMatrix m_mixed;  ///< a block of rows per output coordinate
+};
+
 namespace internal
 {
 

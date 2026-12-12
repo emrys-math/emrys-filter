@@ -51,6 +51,18 @@ struct WithJacobian
     Jacobian jacobian;  ///< its Jacobian, one matrix or a tuple of blocks
 };
 
+/** What a function given writesHessians() gives hessians() (decisions.md [splitting-hooks]): its
+ * value, its Jacobian over its whole input, and its Hessians over that input's differences, a square
+ * block of rows per output difference coordinate, stacked.
+ */
+template <typename Value, typename Jacobian, typename Hessians>
+struct WithHessians
+{
+    Value value;        ///< the function's value
+    Jacobian jacobian;  ///< its Jacobian
+    Hessians hessians;  ///< its Hessians, stacked
+};
+
 /** The unqualified \a T as a function stores it beside its Jacobian: a matrix expression
  * evaluated to a plain matrix, a tuple of them a tuple of plain matrices.
  */
@@ -289,6 +301,19 @@ struct UnscentedParams
     Scalar alpha;  ///< the spread of the points about the mean
     Scalar beta;   ///< the center point's extra covariance weight
     Scalar kappa;  ///< the secondary scaling
+};
+
+/** \ingroup Transforms
+ * \brief The points of a sigma-point rule on one axis, as the rule's optional
+ * <tt>axisPairs(n, j)</tt> gives them, by their index among its unit points: the center, at the mean,
+ * and a pair at \f$ \pm c \, e_j \f$ for some \f$ c > 0 \f$, whose outputs give the second difference
+ * along that axis (decisions.md [splitting-hooks]).
+ */
+struct AxisPoints
+{
+    Eigen::Index center;  ///< the point at the mean
+    Eigen::Index plus;    ///< the point at \f$ +c \, e_j \f$
+    Eigen::Index minus;   ///< the point at \f$ -c \, e_j \f$
 };
 
 /** \ingroup Transforms
@@ -623,6 +648,32 @@ struct GaussHermite
         static_cast<void>(internal::maxCoeffAndIndex(weights, reference));
         return reference;
     }
+
+    /** \returns the center of the grid over \a n coordinates and the outermost pair of points on axis
+     * \a j, the center's coordinates but \a j's, which takes the least and the greatest node: the
+     * layout second differences read (decisions.md [splitting-hooks]). Only an odd \a Order has a
+     * center, and one point per coordinate has no pair, so the rule declares it only for an odd
+     * \a Order of 3 or more.
+     */
+    [[nodiscard]] static constexpr AxisPoints
+    axisPairs(Eigen::Index n, Eigen::Index j)
+        requires(Order % 2 == 1 && Order >= 3)
+    {
+        constexpr Eigen::Index middle = (Order - 1) / 2;
+        Eigen::Index center = 0;
+        Eigen::Index place = 1;
+        Eigen::Index axisPlace = 1;
+        for (Eigen::Index i = 0; i < n; ++i)
+        {
+            if (i == j)
+            {
+                axisPlace = place;
+            }
+            center += middle * place;
+            place *= Order;
+        }
+        return {center, center + middle * axisPlace, center - middle * axisPlace};
+    }
 };
 
 /** \ingroup Transforms
@@ -692,6 +743,24 @@ template <typename T>
 concept PointSet = requires(Eigen::Index n, Eigen::MatrixXd & points, Eigen::VectorXd & weights) {
     { T::pointCount(n) } -> std::convertible_to<Eigen::Index>;
     { T::unitPoints(n, points, weights) } -> std::same_as<Eigen::Index>;
+};
+
+/** \ingroup Transforms
+ * \brief A PointSet that declares a center and a symmetric pair of points on each axis, whose
+ * outputs give the second differences a transform keeps for an input marked by
+ * withSecondDifferences() (decisions.md [splitting-hooks]).
+ *
+ * - <tt>static constexpr AxisPoints axisPairs(Eigen::Index n, Eigen::Index j)</tt>: over \f$ n > 0 \f$
+ *   coordinates, the indices among the set's unit points of the point at the mean and of a pair at
+ *   \f$ \pm c \, e_j \f$ on axis \f$ j \f$, with \f$ c > 0 \f$ and every other coordinate zero.
+ *
+ * GaussHermite of an odd order declares it. An UnscentedRule needs no declaration: Unscented's
+ * points are the center and such a pair on each axis. Cubature has no center and SphericalSimplex
+ * no pairs, so neither declares it.
+ */
+template <typename T>
+concept AxisPairedPointSet = PointSet<T> && requires(Eigen::Index n, Eigen::Index j) {
+    { T::axisPairs(n, j) } -> std::same_as<AxisPoints>;
 };
 
 namespace methods

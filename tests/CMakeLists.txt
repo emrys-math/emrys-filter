@@ -136,6 +136,8 @@ endif()
 if(EMRYS_FILTER_TEST_SHARD_models)
   emrys_filter_unit_tests(emrys_filter_model_tests
     Models/spread.cpp
+    Models/second_differences.cpp
+    Models/hessians.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp
     Models/covariance_updates.cpp

@@ -1646,6 +1646,10 @@ template <>
 inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesJacobians>{
     NamedArgumentKind::writesJacobians
 };
+
+// writesHessians() is writesJacobians() with the Hessians too, so it takes its place.
+template <>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesHessians>{NamedArgumentKind::writesJacobians};
 /// \endcond
 
 /** Whether \a T is a named argument a model takes. */
@@ -1705,7 +1709,7 @@ struct NamedArgumentSet
         (NamedArgument<NamedArguments> && ...),
         "a model takes its function and then its named arguments, in any order: reads(), writes(), affine(), "
         "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), and "
-        "writesJacobians()"
+        "writesJacobians() or writesHessians()"
     );
 
     /** The kinds given, in order. */
@@ -1796,16 +1800,23 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
         }(),
         ...
     );
+    constexpr bool Hessians =
+        std::is_same_v<typename Set::template Type<NamedArgumentKind::writesJacobians>, WritesHessians>;
     auto made = [&] {
         if constexpr (Set::template has<NamedArgumentKind::batched>)
         {
+            static_assert(
+                !Hessians,
+                "writesHessians() is for a function at a point, which hessians() asks at the means; a batched "
+                "function writes its Jacobians, given writesJacobians()"
+            );
             using Mark =
                 std::conditional_t<Set::template has<NamedArgumentKind::writesJacobians>, PerColumn, NoJacobians>;
             return batchedFunction<Mark>(std::forward<F>(function), batched);
         }
         else
         {
-            return WritesJacobiansFunction<std::remove_cvref_t<F>>{std::forward<F>(function)};
+            return WritesJacobiansFunction<std::remove_cvref_t<F>, Hessians>{std::forward<F>(function)};
         }
     }();
     auto others = std::tuple_cat([&] {

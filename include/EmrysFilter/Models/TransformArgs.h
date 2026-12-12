@@ -189,10 +189,14 @@ inputRoot(A const & axes, Input const & input)
 }  // namespace internal
 
 /** \ingroup Transforms
- * An uncertain input marked by withCross(). Valid until the end of the full expression, so it is
- * passed to transform() as it is made, never kept.
+ * An uncertain input marked by withCross(), or by withSecondDifferences(), which also keeps the
+ * second differences of the output along the axes of its root (decisions.md [splitting-hooks]).
+ * Valid until the end of the full expression, so it is passed to transform() as it is made, never
+ * kept.
+ *
+ * \tparam KeepsSecondDifferences  whether withSecondDifferences() made the mark
  */
-template <typename Input>
+template <typename Input, bool KeepsSecondDifferences = false>
 struct CrossMarked
 {
     Input const & input;  ///< the marked input
@@ -277,8 +281,8 @@ template <typename T>
 inline constexpr bool isCrossMarked = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename Input>
-inline constexpr bool isCrossMarked<CrossMarked<Input>>{true};
+template <typename Input, bool KeepsSecondDifferences>
+inline constexpr bool isCrossMarked<CrossMarked<Input, KeepsSecondDifferences>>{true};
 
 /// \endcond
 
@@ -469,12 +473,13 @@ struct ArgTraits
     /** The input's scalar type, or void for a known argument. */
     using Scalar = void;
 
-    static constexpr bool isUncertain = false;   ///< whether the argument is a distribution
-    static constexpr bool hasCross = false;      ///< whether withCross() marks it
-    static constexpr int size = 0;               ///< the input's value dimension, or 0 if known
-    static constexpr int maxSize = 0;            ///< a bound on it
-    static constexpr int differenceSize = 0;     ///< the input's difference dimension, or 0 if known
-    static constexpr int differenceMaxSize = 0;  ///< a bound on it
+    static constexpr bool isUncertain = false;             ///< whether the argument is a distribution
+    static constexpr bool hasCross = false;                ///< whether withCross() marks it
+    static constexpr bool keepsSecondDifferences = false;  ///< whether withSecondDifferences() marks it
+    static constexpr int size = 0;                         ///< the input's value dimension, or 0 if known
+    static constexpr int maxSize = 0;                      ///< a bound on it
+    static constexpr int differenceSize = 0;               ///< the input's difference dimension, or 0 if known
+    static constexpr int differenceMaxSize = 0;            ///< a bound on it
 };
 
 /** An uncertain input: its dimensions come from the distribution. */
@@ -487,19 +492,23 @@ struct ArgTraits<Arg>
     /** Its scalar type. */
     using Scalar = typename Arg::Scalar;
 
-    static constexpr bool isUncertain = true;                                           ///< a distribution
-    static constexpr bool hasCross = false;                                             ///< not marked by withCross()
-    static constexpr int size = Arg::ValueDimensionAtCompileTime;                       ///< its value dimension
-    static constexpr int maxSize = Arg::MaxValueDimensionAtCompileTime;                 ///< a bound on it
+    static constexpr bool isUncertain = true;                            ///< a distribution
+    static constexpr bool hasCross = false;                              ///< not marked by withCross()
+    static constexpr bool keepsSecondDifferences = false;                ///< not marked by withSecondDifferences()
+    static constexpr int size = Arg::ValueDimensionAtCompileTime;        ///< its value dimension
+    static constexpr int maxSize = Arg::MaxValueDimensionAtCompileTime;  ///< a bound on it
     static constexpr int differenceSize = Arg::DifferenceDimensionAtCompileTime;        ///< its difference dimension
     static constexpr int differenceMaxSize = Arg::MaxDifferenceDimensionAtCompileTime;  ///< a bound on it
 };
 
-/** An input marked by withCross(): the input's traits, with the mark. */
-template <typename In>
-struct ArgTraits<CrossMarked<In>> : ArgTraits<In>
+/** An input marked by withCross() or withSecondDifferences(): the input's traits, with the mark. */
+template <typename In, bool KeepsSecondDifferences>
+struct ArgTraits<CrossMarked<In, KeepsSecondDifferences>> : ArgTraits<In>
 {
     static constexpr bool hasCross = true;  ///< marked by withCross()
+
+    /// whether withSecondDifferences() made the mark
+    static constexpr bool keepsSecondDifferences = KeepsSecondDifferences;
 };
 
 /** Number of arguments marked by withCross(). */
@@ -584,6 +593,9 @@ struct TransformArgs
         }
         return result;
     }()};
+
+    /** Whether an argument is marked by withSecondDifferences(). */
+    static constexpr bool keepsSecondDifferences = (ArgTraits<Args>::keepsSecondDifferences || ...);
 
     /** Argument position of the input marked by withCross(), or \c count if none is. */
     static constexpr std::size_t crossPosition = [] {
@@ -711,18 +723,61 @@ public:
     template <int Points = InputDifferenceSize, int MaxPoints = InputDifferenceMaxSize>
     using OutputDeviations = MatrixOf<Scalar, OutputDifferenceSize, Points, OutputDifferenceMaxSize, MaxPoints>;
 
+    /** Whether an input is marked by withSecondDifferences(), so that a sigma-point method keeps the
+     * second differences of its outputs (decisions.md [splitting-hooks]).
+     */
+    static constexpr bool KeepsSecondDifferences = ArgInfo::keepsSecondDifferences;
+
     /** What a sigma-point method computes over the joint input, the root form (decisions.md [linearization-forms]):
      * the output mean, the block-diagonal root \f$ S \f$ of the joint covariance that spread the
      * points, the whitened cross-covariance \f$ \Psi \f$ with a row per column of \f$ S \f$, and
      * \f$ \Omega \f$, the covariance of the fit's residuals at the points. The output covariance is
-     * \f$ \Psi^T \Psi + \Omega \f$, and the cross-covariance \f$ S \Psi \f$.
+     * \f$ \Psi^T \Psi + \Omega \f$, and the cross-covariance \f$ S \Psi \f$. With \a Second, the
+     * second differences too, which only an input marked by withSecondDifferences() asks for, so that
+     * no other transform holds them.
      */
-    struct RootResult
+    template <bool Second, typename = void>
+    struct RootResultOf
     {
         OutputVector<Scalar> mean;  ///< the output mean, normalized in the output space
         InputMatrix root;           ///< \f$ S \f$, block-diagonal by input
         CrossMatrix whitened;       ///< \f$ \Psi \f$: rows in joint input order, by difference coordinate
         OutputMatrix unexplained;   ///< \f$ \Omega \f$, symmetric
+    };
+
+    /** The root form with the second differences along each column of \f$ S \f$ (see RootResultOf). */
+    template <typename Unused>
+    struct RootResultOf<true, Unused>
+    {
+        OutputVector<Scalar> mean;  ///< the output mean, normalized in the output space
+        InputMatrix root;           ///< \f$ S \f$, block-diagonal by input
+        CrossMatrix whitened;       ///< \f$ \Psi \f$: rows in joint input order, by difference coordinate
+        OutputMatrix unexplained;   ///< \f$ \Omega \f$, symmetric
+
+        /// \f$ \tfrac12 (e_{+j} + e_{-j}) - e_0 \f$, a column per column \f$ j \f$ of \f$ S \f$
+        JacobianMatrix secondDifferences;
+    };
+
+    /** What a sigma-point method computes over the joint input (see RootResultOf). */
+    using RootResult = RootResultOf<KeepsSecondDifferences>;
+
+    /** What the factored transform computes when an input is marked by withSecondDifferences(): the
+     * root form with the second differences, and the mixed block, \f$ \tfrac12 (h_{+j} - h_{-j}) \f$ of
+     * the Jacobians \f$ h \f$ in the \a AffineSize affine coordinates at the pair of points along each
+     * column \f$ j \f$ of \f$ S \f$, a block of rows per output difference coordinate, each with a row
+     * per column of \f$ S \f$ (decisions.md [splitting-hooks]).
+     */
+    template <int AffineSize, int AffineMaxSize>
+    struct FactoredRootResult : RootResultOf<true>
+    {
+        /// the mixed block, stacked by output difference coordinate
+        MatrixOf<
+            Scalar,
+            sizeProduct<OutputDifferenceSize, InputDifferenceSize>,
+            AffineSize,
+            sizeProduct<OutputDifferenceMaxSize, InputDifferenceMaxSize>,
+            AffineMaxSize>
+            mixed;
     };
 
     /** Lays out the joint input of \a args for \a f into \a outputSpace, which is resized to
@@ -1184,7 +1239,9 @@ public:
     [[nodiscard]] auto
     assemble(MethodResult const & result) const
     {
-        constexpr bool Root = std::is_same_v<MethodResult, RootResult>;
+        constexpr bool Root = std::is_base_of_v<RootResult, MethodResult>;
+        // The factored transform's result, with the mixed block (decisions.md [splitting-hooks]).
+        constexpr bool Mixed = requires(MethodResult const & r) { r.mixed; };
         Index const m = outputDifferenceSize();
         if constexpr (ArgInfo::crossPosition == ArgInfo::count)
         {
@@ -1243,12 +1300,17 @@ public:
                 }
             });
             symmetric(inputs);
+            static_assert(
+                Root || !KeepsSecondDifferences,
+                "withSecondDifferences() needs a sigma-point rule, whose points the second differences come from: "
+                "linearized() evaluates the function at the mean alone"
+            );
             if constexpr (Root)
             {
                 typename WithCrossResult::CrossMatrix whitened = result.whitened.middleRows(offset, rows);
                 OutputMatrix explained = multiply(whitened.transpose(), whitened);
                 symmetric(explained);
-                return WithCrossResult{
+                auto withCross = WithCrossResult{
                     m_outputSpace,
                     result.mean,
                     typename WithCrossResult::RootMatrix{result.root.block(offset, offset, rows, rows)},
@@ -1257,6 +1319,41 @@ public:
                     std::move(inputs),
                     result.unexplained
                 };
+                if constexpr (KeepsSecondDifferences)
+                {
+                    using Result = OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>;
+                    auto second = Result{
+                        std::move(withCross),
+                        typename Result::SecondDifferencesMatrix{result.secondDifferences.middleCols(offset, rows)}
+                    };
+                    if constexpr (Mixed)
+                    {
+                        using Block = decltype(result.mixed);
+                        using WithMixed = OutputWithMixedSecondDifferences<
+                            InputSpace,
+                            OutputSpace,
+                            Scalar,
+                            Block::ColsAtCompileTime,
+                            Block::MaxColsAtCompileTime>;
+                        // The marked input's rows of each output coordinate's block.
+                        auto mixed = typename WithMixed::MixedMatrix{};
+                        mixed.resize(m * rows, result.mixed.cols());
+                        for (Index k = 0; k < m; ++k)
+                        {
+                            mixed.middleRows(k * rows, rows) =
+                                result.mixed.middleRows(k * m_inputDifferenceSize + offset, rows);
+                        }
+                        return WithMixed{std::move(second), std::move(mixed)};
+                    }
+                    else
+                    {
+                        return second;
+                    }
+                }
+                else
+                {
+                    return withCross;
+                }
             }
             else
             {

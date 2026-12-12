@@ -168,6 +168,7 @@
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
 #include <EmrysFilter/Models/FormSteps.h>
+#include <EmrysFilter/Models/Hessians.h>
 #include <EmrysFilter/Models/IteratedUpdate.h>
 #include <EmrysFilter/Models/Likelihood.h>
 #include <EmrysFilter/Models/Linearization.h>

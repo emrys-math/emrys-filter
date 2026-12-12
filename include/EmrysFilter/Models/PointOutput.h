@@ -48,11 +48,16 @@ struct PointOutputAccess;
  * the function when every block is wanted, since it then writes every column, so a block whose
  * Jacobian is zero is written as zero.
  *
- * \tparam In       the function's input space, a Composite of reads()' names, or the state's space
- * \tparam Out      its output space
- * \tparam Scalar_  the scalar of the value
+ * Given writesHessians() as well, the function writes <tt>hessian(y, k)</tt> whole for each output
+ * difference coordinate \c k when <tt>wantsHessians(y)</tt> says hessians() asks for them, which
+ * no other call does (decisions.md [splitting-hooks]).
+ *
+ * \tparam In         the function's input space, a Composite of reads()' names, or the state's space
+ * \tparam Out        its output space
+ * \tparam Scalar_    the scalar of the value
+ * \tparam Hessians_  whether the function is given writesHessians()
  */
-template <typename In, typename Out, typename Scalar_>
+template <typename In, typename Out, typename Scalar_, bool Hessians_ = false>
 class PointOutput
 {
 public:
@@ -82,6 +87,22 @@ public:
      */
     using Result = internal::WithJacobian<ValueType, JacobianType>;
 
+    /// the number of the input's difference coordinates, or Eigen::Dynamic
+    static constexpr int InputDifferenceSize = valueDimensionAtCompileTime<DifferenceSpace<In>>;
+
+    /// a bound on InputDifferenceSize, or Eigen::Dynamic
+    static constexpr int InputDifferenceMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<In>>;
+
+    /** The Hessians over the input's differences, a square block of rows per output difference
+     * coordinate, stacked in its order.
+     */
+    using HessiansType = internal::MatrixOf<
+        Scalar_,
+        internal::sizeProduct<valueDimensionAtCompileTime<DifferenceSpace<Out>>, InputDifferenceSize>,
+        InputDifferenceSize,
+        internal::sizeProduct<maxValueDimensionAtCompileTime<DifferenceSpace<Out>>, InputDifferenceMaxSize>,
+        InputDifferenceMaxSize>;
+
     /** The output of a function from \a inSpace to \a outSpace, written into \a result, with the Jacobian of
      * block \a k wanted where \a wanted says: the value sized to the output, and the Jacobian, where
      * a block is wanted, sized to the output's differences and the input's, and zero only when some
@@ -92,22 +113,24 @@ public:
         , m_in{inSpace}
         , m_wanted{wanted}
     {
-        bool any = false;
-        bool every = true;
-        for (bool const w : wanted)
-        {
-            any = any || w;
-            every = every && w;
-        }
-        result.value.resize(valueDimension(outSpace));
-        if (any && every)
-        {
-            result.jacobian.resize(differenceDimension(outSpace), differenceDimension(inSpace));
-        }
-        else if (any)
-        {
-            result.jacobian.setZero(differenceDimension(outSpace), differenceDimension(inSpace));
-        }
+        size(outSpace, wanted, result);
+    }
+
+    /** The output of a function given writesHessians() from \a inSpace to \a outSpace, written into
+     * \a result with every block's Jacobian wanted, and its Hessians into \a hessians, which is sized
+     * to a square block per output difference coordinate. \a inSpace, \a result, and \a hessians
+     * outlive this.
+     */
+    PointOutput(In const & inSpace, Out const & outSpace, Result & result, HessiansType & hessians)
+        requires Hessians_
+        : m_result{result}
+        , m_in{inSpace}
+        , m_wanted{every(true)}
+        , m_hessians{&hessians}
+    {
+        size(outSpace, m_wanted, result);
+        Eigen::Index const n = differenceDimension(inSpace);
+        hessians.resize(differenceDimension(outSpace) * n, n);
     }
 
     /** \returns the flags that want every block's Jacobian, or none */
@@ -123,9 +146,36 @@ private:
 
     friend struct internal::PointOutputAccess;
 
+    /** Sizes the value in \a result to \a outSpace and, where \a wanted wants a block, the Jacobian,
+     * zeroed only when it does not want every block
+     */
+    void
+    size(Out const & outSpace, Wanted const & wanted, Result & result) const
+    {
+        bool any = false;
+        bool every = true;
+        for (bool const w : wanted)
+        {
+            any = any || w;
+            every = every && w;
+        }
+        result.value.resize(valueDimension(outSpace));
+        if (any && every)
+        {
+            result.jacobian.resize(differenceDimension(outSpace), differenceDimension(m_in));
+        }
+        else if (any)
+        {
+            result.jacobian.setZero(differenceDimension(outSpace), differenceDimension(m_in));
+        }
+    }
+
     Result & m_result;  ///< the value, and the Jacobian, sized only when a block is wanted
     In const & m_in;    ///< the function's input space
     Wanted m_wanted;    ///< whether each block's Jacobian is wanted
+
+    /// the Hessians, where hessians() asks for them, and otherwise null
+    HessiansType * m_hessians = nullptr;
 };
 
 namespace internal
@@ -180,6 +230,14 @@ struct PointOutputAccess
     {
         return y.m_in;
     }
+
+    /** \returns the Hessians of \a y, or null where hessians() does not ask for them */
+    template <typename Y>
+    [[nodiscard]] static auto *
+    hessians(Y const & y)
+    {
+        return y.m_hessians;
+    }
 };
 
 /** Whether \a T is a PointOutput. */
@@ -187,8 +245,8 @@ template <typename T>
 inline constexpr bool isPointOutput = false;
 
 /** A PointOutput is one. */
-template <typename In, typename Out, typename Scalar>
-inline constexpr bool isPointOutput<PointOutput<In, Out, Scalar>> = true;
+template <typename In, typename Out, typename Scalar, bool Hessians>
+inline constexpr bool isPointOutput<PointOutput<In, Out, Scalar, Hessians>> = true;
 
 /** The output space a function names, where \a F names one, for the mark that wraps it. */
 template <typename F>
@@ -209,9 +267,9 @@ struct MarkedOutputSpace<F>
  * \returns the value of \a y, the output of a function given writesJacobians(), for the function
  * to write whole
  */
-template <typename In, typename Out, typename Scalar>
-[[nodiscard]] typename PointOutput<In, Out, Scalar>::ValueType &
-value(PointOutput<In, Out, Scalar> & y)
+template <typename In, typename Out, typename Scalar, bool Hessians>
+[[nodiscard]] typename PointOutput<In, Out, Scalar, Hessians>::ValueType &
+value(PointOutput<In, Out, Scalar, Hessians> & y)
 {
     return internal::PointOutputAccess::value(y);
 }
@@ -220,9 +278,9 @@ value(PointOutput<In, Out, Scalar> & y)
  * \returns whether the method uses the Jacobian of the block named \a Name of the function's input
  * on this call, which the function then writes into \a y
  */
-template <typename Name, typename In, typename Out, typename Scalar>
+template <typename Name, typename In, typename Out, typename Scalar, bool Hessians>
 [[nodiscard]] bool
-wantsJacobian(PointOutput<In, Out, Scalar> const & y)
+wantsJacobian(PointOutput<In, Out, Scalar, Hessians> const & y)
 {
     static_assert(
         internal::blockPosition<Name, internal::InputBlocks<In>> < std::tuple_size_v<internal::InputBlocks<In>>,
@@ -236,9 +294,9 @@ wantsJacobian(PointOutput<In, Out, Scalar> const & y)
  * so that a function that computes its Jacobian whole writes it then with jacobian(y): the method
  * reads the columns of the blocks it wants alone
  */
-template <typename In, typename Out, typename Scalar>
+template <typename In, typename Out, typename Scalar, bool Hessians>
 [[nodiscard]] bool
-wantsJacobians(PointOutput<In, Out, Scalar> const & y)
+wantsJacobians(PointOutput<In, Out, Scalar, Hessians> const & y)
 {
     return internal::PointOutputAccess::wantedAny(y);
 }
@@ -249,9 +307,9 @@ wantsJacobians(PointOutput<In, Out, Scalar> const & y)
  * the block's. Without \a Name, the Jacobian over the whole input, when wantsJacobians(y), some
  * block wanted.
  */
-template <typename Name = void, typename In, typename Out, typename Scalar>
+template <typename Name = void, typename In, typename Out, typename Scalar, bool Hessians>
 [[nodiscard]] auto
-jacobian(PointOutput<In, Out, Scalar> & y)
+jacobian(PointOutput<In, Out, Scalar, Hessians> & y)
 {
     auto & whole = internal::PointOutputAccess::jacobian(y);
     if constexpr (std::is_void_v<Name>)
@@ -274,6 +332,39 @@ jacobian(PointOutput<In, Out, Scalar> & y)
     }
 }
 
+/** \ingroup Models
+ * \returns whether hessians() asks the function, given writesHessians(), for its Hessians on this
+ * call, which it then writes into \a y with hessian(); false for a function given writesJacobians()
+ * alone, which no call asks
+ */
+template <typename In, typename Out, typename Scalar, bool Hessians>
+[[nodiscard]] bool
+wantsHessians(PointOutput<In, Out, Scalar, Hessians> const & y)
+{
+    return internal::PointOutputAccess::hessians(y) != nullptr;
+}
+
+/** \ingroup Models
+ * \returns the Hessian in \a y of output difference coordinate \a k, writable, when wantsHessians(y):
+ * square, a row and a column per difference coordinate of the function's whole input, in the order
+ * of reads(), and symmetric, as the function writes it whole (decisions.md [splitting-hooks])
+ */
+template <typename In, typename Out, typename Scalar, bool Hessians>
+[[nodiscard]] auto
+hessian(PointOutput<In, Out, Scalar, Hessians> & y, Eigen::Index k)
+{
+    static_assert(
+        Hessians,
+        "hessian(y, k) writes a Hessian into the output of a function given writesHessians(); writesJacobians() "
+        "writes the Jacobians alone"
+    );
+    auto * hessians = internal::PointOutputAccess::hessians(y);
+    EMRYS_FILTER_ASSERT(hessians != nullptr && "write the Hessians only when wantsHessians() says");
+    Eigen::Index const n = hessians->cols();
+    EMRYS_FILTER_ASSERT(k >= 0 && k * n < hessians->rows() && "k is an output difference coordinate");
+    return hessians->middleRows(k * n, n);
+}
+
 namespace internal
 {
 
@@ -284,7 +375,7 @@ namespace internal
  *
  * \tparam F  the function
  */
-template <typename F>
+template <typename F, bool Hessians = false>
 class WritesJacobiansFunction : public MarkedOutputSpace<F>
 {
     static_assert(!takesBatches<F>);
@@ -293,6 +384,9 @@ public:
 
     /// a function marked to write its Jacobians
     static constexpr bool WritesPointJacobians = true;
+
+    /// a function marked to write its Hessians too, writesHessians()
+    static constexpr bool WritesPointHessians = Hessians;
 
     /** \a function marked, moved in or copied once (decisions.md [moved-models]). */
     template <typename G>
@@ -330,7 +424,7 @@ public:
     withWanted(Wanted const & wanted, In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
     {
         checkOutput<Out>();
-        using Output = PointOutput<In, Out, typename X::Scalar>;
+        using Output = PointOutput<In, Out, typename X::Scalar, Hessians>;
         typename Output::Result result;
         auto output = Output{inSpace, outSpace, wanted, result};
         callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
@@ -343,11 +437,31 @@ public:
     valueAt(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
     {
         checkOutput<Out>();
-        using Output = PointOutput<In, Out, typename X::Scalar>;
+        using Output = PointOutput<In, Out, typename X::Scalar, Hessians>;
         typename Output::Result result;
         auto output = Output{inSpace, outSpace, Output::every(false), result};
         callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
         return std::move(result.value);
+    }
+
+    /** \returns the function's value at \a x with its Jacobian over the whole input and its
+     * Hessians, as hessians() asks a function given writesHessians() for them
+     */
+    template <typename In, typename Out, typename X>
+    [[nodiscard]] auto
+    withHessians(In const & inSpace, Out const & outSpace, X const & x) const
+        requires Hessians
+    {
+        checkOutput<Out>();
+        using Output = PointOutput<In, Out, typename X::Scalar, true>;
+        auto result =
+            WithHessians<typename Output::ValueType, typename Output::JacobianType, typename Output::HessiansType>{};
+        typename Output::Result written;
+        auto output = Output{inSpace, outSpace, written, result.hessians};
+        callForm(m_function, inSpace, outSpace, x, output);
+        result.value = std::move(written.value);
+        result.jacobian = std::move(written.jacobian);
+        return result;
     }
 
 private:
@@ -366,6 +480,10 @@ private:
 
     F m_function;  ///< the function marked
 };
+
+/** Whether \a F is a function given writesHessians(). */
+template <typename F>
+inline constexpr bool writesPointHessians = requires { requires std::remove_cvref_t<F>::WritesPointHessians; };
 
 /** \returns \a f called at \a x with the Jacobian of the blocks \a wanted says: a function marked
  * writesJacobians() asked for those alone, and any other called as callForm() calls it
@@ -428,6 +546,14 @@ struct WritesJacobians
 {};
 
 /** \ingroup Models
+ * \brief The named argument that a model's function writes its own Jacobians and, when hessians()
+ * asks, its Hessians, made by writesHessians() (decisions.md [splitting-hooks]). It takes the place of
+ * writesJacobians(), which a model is not given beside it.
+ */
+struct WritesHessians
+{};
+
+/** \ingroup Models
  * \returns the named argument that the function of the model or transform it is given to writes its
  * own Jacobians (decisions.md [returned-jacobians]): the function takes its output \c y last, after a
  * process model's step, <tt>h(inSpace, outSpace, x, y)</tt> or <tt>f(inSpace, outSpace, x, dt, y)</tt> and
@@ -448,6 +574,32 @@ struct WritesJacobians
  */
 [[nodiscard]] constexpr WritesJacobians
 writesJacobians()
+{
+    return {};
+}
+
+/** \ingroup Models
+ * \returns the named argument that the function of the model or transform it is given to writes its
+ * own Jacobians, as writesJacobians() says, and its Hessians when hessians() asks
+ * (decisions.md [splitting-hooks]): when <tt>wantsHessians(y)</tt>, it writes <tt>hessian(y, k)</tt>
+ * for each output difference coordinate \c k, the second derivatives of that coordinate of
+ * \f$ f(x \boxplus \delta) \boxminus f(x) \f$ in the input's differences \f$ \delta \f$, so that it
+ * is never differentiated twice. A model's function so marked takes no batched() and no constant
+ * terms in affine(), and a process model's takes writesJacobians() instead, since hessians() reads
+ * a measurement model or a function.
+ *
+ * \code
+ * auto const h = measurementModel(
+ *     [](auto const &, auto const &, auto const & x, auto & y) {
+ *       value(y) = Eigen::Matrix<double, 1, 1>{x.squaredNorm()};
+ *       if (wantsJacobians(y)) { jacobian(y) = 2 * x.transpose(); }
+ *       if (wantsHessians(y)) { hessian(y, 0) = 2 * Eigen::Matrix2d::Identity(); }
+ *     },
+ *     writesHessians(), outputSpace(Linear<1>{}));
+ * \endcode
+ */
+[[nodiscard]] constexpr WritesHessians
+writesHessians()
 {
     return {};
 }

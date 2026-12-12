@@ -1,9 +1,9 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h): each case below is a misuse that must fail to compile with the static_assert it names, checked by
-// tests/compile_errors.cmake. Without a case the file compiles, which checks what the cases share. The evidence for
-// [coverage]'s negative compile tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and
-// the refusals of [consider-states].
+// NamedArguments.h, Hessians.h, PointOutput.h): each case below is a misuse that must fail to compile with the
+// static_assert it names, checked by tests/compile_errors.cmake. Without a case the file compiles, which checks what
+// the cases share. The evidence for [coverage]'s negative compile tests, and for the method parameters of
+// [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -1707,6 +1707,188 @@ modelMissesABlock()
 
 #if defined(WITH_CROSS_OF_TEMPORARY)  // deleted: Transform.h: withCross(Input const && input)
 [[maybe_unused]] auto const mark = Emrys::withCross(makeNoise());
+#endif
+
+// Second differences (decisions.md [splitting-hooks]).
+
+#if defined(SECOND_DIFFERENCES_OF_TEMPORARY)  // deleted: Transform.h: withSecondDifferences(Input const && input)
+[[maybe_unused]] auto const mark = Emrys::withSecondDifferences(makeNoise());
+#endif
+
+#if defined(SECOND_DIFFERENCES_CUBATURE)  // static_assert: Transform.h: withSecondDifferences() needs a rule with a
+                                          // center
+[[maybe_unused]] void
+secondDifferencesByCubature()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::cubature(), readPosition, Emrys::withSecondDifferences(x));
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_SIMPLEX)  // static_assert: Transform.h: cubature() has no center and
+                                         // sphericalSimplex() no pairs
+[[maybe_unused]] void
+secondDifferencesBySimplex()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::sphericalSimplex(), readPosition, Emrys::withSecondDifferences(x));
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_EVEN_GAUSS_HERMITE)  // static_assert: Transform.h: gaussHermite() of an odd order
+[[maybe_unused]] void
+secondDifferencesByEvenGaussHermite()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::gaussHermite<4>(), readPosition, Emrys::withSecondDifferences(x));
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_FACTORED_CUBATURE)  // static_assert: Transform.h: or a point set that declares
+                                                   // axisPairs(n, j)
+[[maybe_unused]] void
+secondDifferencesByFactoredCubature()
+{
+    auto const position = Emrys::GaussianParams<Position>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    auto const offset = makeOffset();
+    // Affine in the offset, so the points spread over the position alone, by the factored transform.
+    auto const model = Emrys::measurementModel(
+        sum,
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
+        Emrys::affine(Emrys::path<Offset>)
+    );
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::cubature(), model, Emrys::withSecondDifferences(position), offset);
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_LINEARIZED)  // static_assert: TransformArgs.h: linearized() evaluates the function at
+                                            // the mean alone
+[[maybe_unused]] void
+secondDifferencesLinearized()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const y =
+        Emrys::transform(methods::linearized(), readPosition, Emrys::withSecondDifferences(x));
+}
+#endif
+
+#if defined(SECOND_DIFFERENCES_ABOUT)  // static_assert: Transform.h: linearizedAbout() takes no input marked by
+                                       // withSecondDifferences()
+[[maybe_unused]] void
+secondDifferencesAbout()
+{
+    auto const x = makeNoise();
+    auto const reference = makeNoise();
+    [[maybe_unused]] auto const y = Emrys::transform(
+        methods::unscented(),
+        readPosition,
+        Emrys::linearizedAbout(reference, Emrys::withSecondDifferences(x))
+    );
+}
+#endif
+
+#if defined(MIXED_SECOND_DIFFERENCES_UNFACTORED)  // static_assert: Linearization.h: mixedSecondDifferences() is kept
+                                                  // by a transform whose model declares affine()
+[[maybe_unused]] void
+mixedWithoutAffine()
+{
+    auto const x = makeNoise();
+    auto const y = Emrys::transform(methods::unscented(), readPosition, Emrys::withSecondDifferences(x));
+    y.mixedSecondDifferences();
+}
+#endif
+
+// The Hessians of hessians() and writesHessians() ([splitting-hooks]).
+
+#if defined(HESSIANS_NOT_GENERIC)  // static_assert: Hessians.h: hessians() differentiates f twice automatically
+[[maybe_unused]] auto const expansion = Emrys::hessians(
+    [](Eigen::Vector2d const & x) {
+        return x;
+    },
+    makeNoise()
+);
+#endif
+
+#if defined(HESSIANS_MARKED)  // static_assert: Hessians.h: hessians() takes its inputs unmarked
+[[maybe_unused]] void
+hessiansOfMarked()
+{
+    auto const x = makeNoise();
+    [[maybe_unused]] auto const expansion = Emrys::hessians(readPosition, Emrys::withCross(x));
+}
+#endif
+
+#if defined(HESSIANS_LIKELIHOOD_MODEL)  // static_assert: Hessians.h: no function for hessians() to differentiate
+[[maybe_unused]] auto const expansion = Emrys::hessians(makeLikelihoodModel(), makePosition());
+#endif
+
+#if defined(HESSIANS_ARGUMENT_AFTER_INPUT)  // static_assert: Hessians.h: hessians() takes its named arguments before
+[[maybe_unused]] auto const expansion = Emrys::hessians(readPosition, makeNoise(), Emrys::outputSpace(Position{}));
+#endif
+
+#if defined(HESSIANS_PROCESS_MODEL)  // static_assert: Hessians.h: hessians() expands a measurement model or a function
+[[maybe_unused]] auto const expansion = Emrys::hessians(makeModel(), makeInitial());
+#endif
+
+#if defined(HESSIANS_MODEL_WITH_ARGUMENTS)  // static_assert: Hessians.h: hessians() of a model takes the model's own
+[[maybe_unused]] auto const expansion = Emrys::hessians(makeFixModel(), Emrys::outputSpace(Position{}), makePosition());
+#endif
+
+#if defined(HESSIAN_WITHOUT_WRITES_HESSIANS)  // static_assert: PointOutput.h: hessian(y, k) writes a Hessian into the
+                                              // output of a function given writesHessians()
+[[maybe_unused]] void
+hessianWithoutMark()
+{
+    auto const model = Emrys::measurementModel(
+        [](auto const &, auto const &, auto const & x, auto & y) {
+            Emrys::value(y) = x;
+            if (Emrys::wantsJacobians(y))
+            {
+                Emrys::jacobian(y).setIdentity();
+            }
+            if (Emrys::wantsHessians(y))
+            {
+                Emrys::hessian(y, 0).setZero();
+            }
+        },
+        Emrys::writesJacobians(),
+        Emrys::outputSpace(Emrys::Linear<2>{})
+    );
+    [[maybe_unused]] auto const y = Emrys::transform(methods::linearized(), model, makeNoise());
+}
+#endif
+
+#if defined(WRITES_HESSIANS_BATCHED)  // static_assert: NamedArguments.h: writesHessians() is for a function at a point
+[[maybe_unused]] auto const model = Emrys::measurementModel(
+    [](auto const &, auto const &, auto const &, auto &) {},
+    Emrys::batched(),
+    Emrys::writesHessians(),
+    Emrys::reads(Emrys::path<Position>),
+    Emrys::additiveNoise(makeNoise())
+);
+#endif
+
+#if defined(WRITES_HESSIANS_PROCESS)  // static_assert: ProcessModel.h: a process model's function writes its Jacobians
+[[maybe_unused]] auto const model = Emrys::processModel(
+    [](auto const &, auto const &, auto const &, auto, auto &) {},
+    Emrys::writesHessians(),
+    Emrys::additiveNoise(Eigen::Matrix4d::Identity())
+);
+#endif
+
+#if defined(WRITES_HESSIANS_AFFINE_CONSTANT)  // static_assert: MeasurementModel.h: constant terms in affine() would
+                                              // add to
+[[maybe_unused]] auto const model = Emrys::measurementModel(
+    [](auto const &, auto const &, auto const &, auto &) {},
+    Emrys::writesHessians(),
+    Emrys::reads(Emrys::path<Position>),
+    Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+    Emrys::additiveNoise(makeNoise())
+);
 #endif
 
 // Steps linearized about a reference.
