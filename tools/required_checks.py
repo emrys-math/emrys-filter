@@ -73,6 +73,9 @@ CHECKS = [
     Check('decisions', 'land', 'python tools/check_decisions.py', r'.'),
     Check('bibliography', 'land', 'python tools/check_bibliography.py',
           r'^docs/reference/bibliography\.md$|^tools/check_bibliography\.py$'),
+    Check('user pages', 'land', 'python tools/check_user_pages.py',
+          r'^docs/|^examples/|^cmake/EmrysFilterUserPages\.cmake$'
+          r'|^tools/(check_user_pages|doxygen_markdown_filter)\.py$'),
     Check('compile-error claims', 'land', 'python tools/check_compile_errors.py',
           HEADERS + r'|^tests/(\w+/)?compile_errors\.|^tools/check_compile_errors\.py$'),
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
@@ -134,6 +137,7 @@ CI_INPUTS = {
     'layers': ['layers'],
     'decisions': ['layers'],
     'bibliography': ['layers'],
+    'user pages': ['layers'],
     'compile-error claims': ['layers'],
     'clang': ['clang'],
     'clang compile errors': ['clang'],

@@ -545,6 +545,9 @@ jobs:
       - name: Check that every bibliography entry gives its DOI and a free copy, or says it has none
         run: python3 tools/check_bibliography.py
 
+      - name: Check the links of the user's pages and that each is under one chapter of their map
+        run: python3 tools/check_user_pages.py
+
       - name: Check that every claimed compile error has a negative compile test
         run: python3 tools/check_compile_errors.py
 

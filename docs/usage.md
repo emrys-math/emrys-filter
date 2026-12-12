@@ -1,43 +1,66 @@
 # Using EmrysFilter
 
-EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalman filters in their extended, unscented, iterated, square-root, and information forms, Gaussian mixture and interacting multiple model filters, particle and Rao-Blackwellized filters, hidden Markov model filters, and smoothers for each. These pages are for someone, or someone's coding agent, building an estimator with it. Each covers one task, and this one lists them, shows a whole filter, and says what is not built yet. The programs in [`examples/`](../examples/) are the worked cases, and each is built and run with the tests, so their code compiles against this version of the library.
+EmrysFilter is a header-only C++23 library of state estimators on Eigen 5: Kalman filters in their extended, unscented, iterated, square-root, and information forms, Gaussian mixture and interacting multiple model filters, particle and Rao-Blackwellized filters, hidden Markov model filters, and smoothers for each. These pages are for someone, or someone's coding agent, building an estimator with it. Each covers one task, and this one is their map: it lists them by chapter and says what is not built yet. The programs in [`examples/`](../examples/) are the worked cases, and each is built and run with the tests, so their code compiles against this version of the library.
 
 ## The pages
 
-Read them in this order the first time; after that, each stands alone.
+Read the first chapter in order the first time; after that, each page stands alone. A chapter that follows a layer of the headers names that layer's module in the reference, which lists every type and function of the layer. Distributions and smoothers have no page yet: read the [Distributions](https://emrys-math.github.io/emrys-filter/group___distributions.html) and [Smoothers](https://emrys-math.github.io/emrys-filter/group___smoothers.html) modules.
+
+### Getting started
+
+Install the library, run one filter, and learn the two things every later page assumes: which filter fits a problem, and how a call is put together.
 
 | Task | Page |
 |---|---|
 | Install the library, build against it, and install the skills for a coding agent | [install.md](install.md) |
+| Write a first filter, a Kalman filter on a plain vector | [first-filter.md](first-filter.md) |
 | Choose a filter | [choosing.md](choosing.md) |
 | Read a call: which pieces are policies, named arguments, marks, and combinators, and when a type is built with braces | [patterns.md](patterns.md) |
+
+### Spaces
+
+A space names the parts of a state or a measurement and says how two of its values subtract. Every distribution, model, and filter is declared over one. The module is [Spaces](https://emrys-math.github.io/emrys-filter/group___spaces.html).
+
+| Task | Page |
+|---|---|
 | Declare a state space, and compute on its values and differences | [spaces.md](spaces.md) |
+
+### Models
+
+A process model says how the state moves over a time step, and a measurement model what a sensor reads of it, each with its noise. The module is [Models](https://emrys-math.github.io/emrys-filter/group___models.html).
+
+| Task | Page |
+|---|---|
 | Use, write, and compose process models, and give a propagation its inputs | [process-models.md](process-models.md) |
 | Write measurement models and make measurements | [measurement-models.md](measurement-models.md) |
+
+### Filters
+
+A filter owns a process model and a state, propagates the state through time, and updates it with measurements. The module is [Filters](https://emrys-math.github.io/emrys-filter/group___filters.html).
+
+| Task | Page |
+|---|---|
 | Run a filter: its state, its results, its failures, and its upkeep | [filters.md](filters.md) |
-| Check an estimator in simulation | [checking.md](checking.md) |
-| Decide whether an estimate describes a posterior that may be far from one Gaussian | [trust.md](trust.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
 | Update without estimating a block, the Schmidt-Kalman update | [considering.md](considering.md) |
+
+### Checking an estimator
+
+Whether a filter's covariance describes its errors is a property of the filter together with its models, and it is measured in simulation.
+
+| Task | Page |
+|---|---|
+| Check an estimator in simulation | [checking.md](checking.md) |
+| Decide whether an estimate describes a posterior that may be far from one Gaussian | [trust.md](trust.md) |
+
+### Extending the library
+
+Where no recursion, reduction policy, or sigma-point rule of the library fits, write one: each is a type that meets a concept.
+
+| Task | Page |
+|---|---|
 | Write a recursion or a reduction policy of your own | [recursions.md](recursions.md) |
 | Write a sigma-point set, an unscented rule, or axes of your own | [sigma-points.md](sigma-points.md) |
-
-## A first filter
-
-A Kalman filter on a plain vector needs no names: a model given without `reads()` and `writes()` reads and writes the whole state, and a linear one is given by its matrix. The textbook filter of a position and velocity in the plane is
-
-```cpp
-using State = Emrys::Linear<4>;  // x, y, and their rates
-auto const motion =
-    Emrys::fixedStep(Emrys::processModel(Emrys::affine(F), Emrys::additiveNoise(Q)), dt);
-auto const fix = Emrys::measurementModel(Emrys::affine(H), Emrys::additiveNoise(R));
-auto const prior = Emrys::GaussianParams<State>{mean, cov};
-auto filter = Emrys::KalmanFilter{motion, prior};
-filter.propagate();
-auto const updated = filter.update(Emrys::observe(fix, z));
-```
-
-with `F` 4 by 4 and `H` 2 by 4, as [linear_kalman.cpp](../examples/linear_kalman.cpp) runs it. That program is [constant_velocity.cpp](../examples/constant_velocity.cpp) with its matrices written out: the same filter, which prints the same results, and only the syntax differs. The space is named once, by the prior, and the filter binds the step to it. A model given its matrix is updated exactly by every method, so its measurement needs none. A nonlinear whole-state model is a function of the whole state, `f(x, dt)` for a process model and `h(x)` for a measurement model, with its noise over the whole state: `processModel(f, continuousNoise(Qc))`, or `additiveNoise(Q)` under `fixedStep()`, and `measurementModel(h, additiveNoise(R))`. Such a model takes no inputs of the call and is neither placed nor composed. Once a state has parts that models read apart, name them, as [spaces.md](spaces.md) says.
 
 ## Known issues
 

@@ -81,16 +81,15 @@ set(DOXYGEN_FULL_SIDEBAR NO)
 set(DOXYGEN_HTML_COLORSTYLE LIGHT)
 set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpage.md")
 
-# The user's pages, which docs/usage.md lists, are pages of the reference too. They are written in
-# the Markdown GitHub renders (docs/design/style.md, Documentation), so a heading takes the id
-# GitHub gives it, which lets a page link to a section of another, and
-# tools/doxygen_markdown_filter.py turns GitHub's math and the links that leave the reference into
-# what Doxygen reads.
+# The user's pages, which docs/usage.md lists by chapter, are pages of the reference too. They are
+# written in the Markdown GitHub renders (docs/design/style.md, Documentation), and
+# tools/doxygen_markdown_filter.py turns what Doxygen would read otherwise into what it reads:
+# GitHub's math, the ids of pages and headings, the links that leave the reference, and the map's
+# chapters, which become pages with the pages they list under them.
 include("${PROJECT_SOURCE_DIR}/cmake/EmrysFilterUserPages.cmake")
 list(TRANSFORM EMRYS_FILTER_USER_PAGES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE EMRYS_FILTER_USER_PAGE_FILES)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(DOXYGEN_MARKDOWN_ID_STYLE GITHUB)
 # Doxygen runs the filter through the shell, with the file's name after it. On Windows the shell is
 # cmd, which takes the first and last quotation marks off a command that begins with one, so there
 # the command begins with `call`.
