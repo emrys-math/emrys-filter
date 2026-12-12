@@ -55,12 +55,13 @@ namespace internal
 template <typename C>
 inline constexpr bool isOtherGaussianForm = GaussianForm<C> && !isGaussian<C>;
 
-/** A %Gaussian over \a Space_ given by its mean and a lower-triangular root of its covariance, as
- * an UncertainInput whose root() the sigma-point methods take as it is (Transform::root()): the
- * blocks a measurement reads from a square-root form, or from an information form through its
- * covarianceRoot() (decisions.md [gaussian-forms]). Its covariance is formed only on request.
+/** A %Gaussian over \a Space_ given by its mean and a root of its covariance triangular in \a Triangle, as
+ * an UncertainInput whose root() its own axes, the Triangular axes of \a Triangle, take as it is
+ * (Transform::root()): the blocks a measurement reads from a form, in the triangle of the form's roots, lower
+ * from a square-root form and upper from the U-D form or an information form through its covarianceRoot()
+ * (decisions.md [gaussian-forms], [sigma-point-axes]). Its covariance is formed only on request.
  */
-template <Space Space_, RealScalar Scalar_>
+template <Space Space_, RealScalar Scalar_, Eigen::UpLoType Triangle = Eigen::Lower>
 class RootInput
 {
 public:
@@ -70,6 +71,9 @@ public:
     using MomentsType = Moments<Space_, Scalar_>;         ///< supplies the vector and matrix types
     using VectorType = typename MomentsType::VectorType;  ///< a value
     using MatrixType = typename MomentsType::MatrixType;  ///< a matrix over differences
+
+    /// the axes a sigma-point method that names none spreads it from, which take its root as it is
+    using Axes = roots::WithFallbacks<roots::Triangular<Triangle>, roots::Pivoted>;
 
     /// the length of a value, or Eigen::Dynamic
     static constexpr int ValueDimensionAtCompileTime = MomentsType::ValueDimensionAtCompileTime;
@@ -83,8 +87,8 @@ public:
     /// a bound on the length of a difference, or Eigen::Dynamic
     static constexpr int MaxDifferenceDimensionAtCompileTime = MomentsType::MaxDifferenceDimensionAtCompileTime;
 
-    /** The %Gaussian in \a space with mean \a mean and the lower-triangular root \a root of its
-     * covariance.
+    /** The %Gaussian in \a space with mean \a mean and the root \a root of its covariance, triangular in
+     * \a Triangle.
      */
     RootInput(Space_ space, VectorType mean, MatrixType root)
         : m_space{std::move(space)}
@@ -106,7 +110,7 @@ public:
         return m_mean;
     }
 
-    /** \returns the lower-triangular root \f$ S \f$ of the covariance */
+    /** \returns the root \f$ S \f$ of the covariance, triangular in \a Triangle */
     [[nodiscard]] MatrixType const &
     root() const
     {
@@ -117,7 +121,7 @@ public:
     [[nodiscard]] MatrixType
     covarianceLower() const
     {
-        MatrixType result = multiply(asTriangular<Eigen::Lower>(m_root), m_root.transpose());
+        MatrixType result = multiply(asTriangular<Triangle>(m_root), m_root.transpose());
         return result;
     }
 
@@ -139,7 +143,7 @@ private:
 
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;  ///< the space
     VectorType m_mean;                              ///< the mean
-    MatrixType m_root;                              ///< the lower-triangular root
+    MatrixType m_root;                              ///< the root, triangular in \a Triangle
 };
 
 /** What every form folds in from a measurement (decisions.md [gaussian-forms]): the residual of the
@@ -333,6 +337,30 @@ struct TriangularRoot
     Root const & root;  ///< \f$ L \f$
 };
 
+/** The triangle of the prior's spread \a Spread, which a sigma-point method's points at an Iterated update's
+ * iterates are spread in, the form's own axes (decisions.md [sigma-point-axes]): a TriangularRoot's, and lower
+ * for a covariance, the covariance form's.
+ */
+template <typename Spread>
+inline constexpr Eigen::UpLoType spreadTriangle = Eigen::Lower;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Root, unsigned int Mode>
+inline constexpr Eigen::UpLoType spreadTriangle<TriangularRoot<Root, Mode>>{static_cast<Eigen::UpLoType>(Mode)};
+
+/// \endcond
+
+/** \returns the root of the covariance \a cov, of which only the lower triangle is read, triangular in
+ * \a Triangle: by the Triangular axes of \a Triangle, or, where \a cov is not positive definite, the
+ * triangularization of its pivoted root, so that it never fails.
+ */
+template <Eigen::UpLoType Triangle, typename Derived>
+[[nodiscard]] SquareMatrixOf<Derived>
+triangularRootOfCovariance(Eigen::MatrixBase<Derived> const & cov)
+{
+    return triangularRootOf<Triangle>(roots::WithFallbacks<roots::Triangular<Triangle>, roots::Pivoted>{}.root(cov));
+}
+
 /** \returns iterationScale() of the covariance \a cov */
 template <typename Cov>
 [[nodiscard]] auto
@@ -467,7 +495,7 @@ toBaseChart(
  * \a space, which a form folds in as it folds one at its mean (decisions.md
  * [linearization-reference]): by a linear method at the reference's point
  * (linearizeMeasurementAtPoint()), or by a sigma-point method over the reference's distribution,
- * its points spread from the lower-triangular factor of its covariance at the blocks read
+ * its points spread from the triangular root of its covariance at the blocks read, in the triangle of its own axes
  * (linearizeMeasurementAtRoot()), then carried to \a base's chart (toBaseChart()).
  */
 template <typename Scalar, typename Space, typename R, typename Reference>
@@ -497,12 +525,15 @@ linearizeMeasurementAbout(
         }
         else if constexpr (About::IsDistribution)
         {
-            using Input = RootInput<typename Reads::JointSpace, Scalar>;
+            // In the triangle of the reference's own axes (decisions.md [sigma-point-axes]).
+            constexpr Eigen::UpLoType Triangle =
+                axesTriangle<InputAxes<std::remove_cvref_t<typename About::ReferenceType>>>;
+            using Input = RootInput<typename Reads::JointSpace, Scalar, Triangle>;
             auto const cov = readBlockCovariance(about.reference.covarianceLower(), reads.differenceIndices());
             auto const input = Input{
                 reads.space(),
                 typename Input::VectorType{point(reads.indices())},
-                lowerTriangularRoot(defaultRoot(cov))
+                triangularRootOfCovariance<Triangle>(cov)
             };
             return linearizeMeasurementAtRoot<Scalar>(space, reads, input, resolved);
         }
@@ -519,10 +550,10 @@ linearizeMeasurementAbout(
 /** One Iterated update's iteration of a measurement resolved against \a Space, linearized at each iterate
  * \f$ \mu \boxplus \delta_i \f$ and stepping from the prior's spread, \a Spread, its covariance or a TriangularRoot
  * of it (iterateMeasurementLinearization(), decisions.md [iterated-update]): the step \f$ \delta \f$, the
- * lower-triangular root of the posterior covariance of the blocks read that a sigma-point method spreads its points
- * by at the iterate, the iterations taken, and whether a step within the tolerance stopped them. A staged update
- * keeps these in its scratch between rounds (iterateRootsForUpdate()). Valid while the space, the mean, the
- * spread, and the measurement are.
+ * root of the posterior covariance of the blocks read, in the spread's triangle (spreadTriangle), that a sigma-point
+ * method spreads its points by at the iterate, the iterations taken, and whether a step within the tolerance stopped
+ * them. A staged update keeps these in its scratch between rounds (iterateRootsForUpdate()). Valid while the space, the
+ * mean, the spread, and the measurement are.
  */
 template <typename Scalar, typename Space, typename Spread, typename R>
 class RootIteration
@@ -538,6 +569,9 @@ public:
 
     /// whether the inner method spreads points, and so keeps a root to spread them by
     static constexpr bool Spreads = !isLinearMethod<Inner>;
+
+    /// the triangle of that root, the form's (spreadTriangle)
+    static constexpr Eigen::UpLoType SpreadTriangle = spreadTriangle<Spread>;
 
     /// whether the measurement considers blocks, which the iterates keep at the prior (decisions.md [consider-states])
     static constexpr bool Considers = R::ConsiderType::Count > 0;
@@ -565,14 +599,14 @@ public:
         , m_considered{consideredRows(resolved, space)}
         , delta{Difference::Zero(differenceDimension(space))}
     {
-        // A sigma-point method spreads its points by a lower-triangular root of the posterior covariance
-        // of the blocks read at the iterate, in the iterate's chart, the prior's at first [sigma-point-sets]. A
-        // linear method reads no covariance, so it keeps none.
+        // A sigma-point method spreads its points by a root of the posterior covariance of the blocks read at
+        // the iterate, in the form's triangle and the iterate's chart, the prior's at first [sigma-point-sets],
+        // [sigma-point-axes]. A linear method reads no covariance, so it keeps none.
         if constexpr (Spreads)
         {
             EMRYS_FILTER_ASSERT(spread && "a sigma-point method needs the prior's covariance to spread its points");
             m_priorReadCov = readBlockCovariance(*spread, resolved.reads().differenceIndices());
-            spreadRoot = lowerTriangularRoot(defaultRoot(m_priorReadCov));
+            spreadRoot = triangularRootOfCovariance<SpreadTriangle>(m_priorReadCov);
         }
         if (spread)
         {
@@ -590,11 +624,11 @@ public:
     /** \returns the blocks read at the iterate, spread by spreadRoot, where a sigma-point method spreads its
      * points
      */
-    [[nodiscard]] RootInput<typename Reads::JointSpace, Scalar>
+    [[nodiscard]] RootInput<typename Reads::JointSpace, Scalar, SpreadTriangle>
     rootInput() const
     {
         auto const & reads = m_resolved.reads();
-        return RootInput<typename Reads::JointSpace, Scalar>{
+        return RootInput<typename Reads::JointSpace, Scalar, SpreadTriangle>{
             reads.space(),
             iteration == 0 ? m_readMean
                            : ReadVector{Emrys::plus(reads.space(), m_readMean, delta(reads.differenceIndices()))},
@@ -697,7 +731,7 @@ public:
                 auto const reset = resetJacobian(reads.space(), m_readMean, nextReadStep);
                 posterior = multiply(multiply(reset, posterior), reset.transpose()).eval();
             }
-            spreadRoot = lowerTriangularRoot(defaultRoot(posterior));
+            spreadRoot = triangularRootOfCovariance<SpreadTriangle>(posterior);
         }
         converged = withinScale(next, delta, m_scale);
         delta = next;
@@ -1230,7 +1264,8 @@ foldIntoSqrt(
 
 /** The blocks \a reads of the square-root form \a state as a RootInput: the mean's entries and
  * the lower-triangular factor of the factor's rows at the blocks, by triangularization, so that
- * the sigma points of an update spread from the state's own factor (decisions.md [gaussian-forms]).
+ * the sigma points of an update spread from the state's own factor (decisions.md [gaussian-forms],
+ * [sigma-point-axes]).
  */
 template <typename Reads, typename Space, typename Scalar>
 [[nodiscard]] RootInput<typename Reads::JointSpace, Scalar>
@@ -1247,17 +1282,19 @@ readRoot(Reads const & reads, SqrtGaussianParams<Space, Scalar> const & state)
     return Result{reads.space(), typename Result::VectorType{state.mean()(reads.indices())}, lowerTriangularRoot(rows)};
 }
 
-/** The blocks \a reads of an information form as a RootInput, from its reference \a point and the
- * upper-triangular \a covarianceRoot \f$ R^{-1} \f$ with \f$ R^{-1} R^{-T} = \Sigma \f$ (its
- * covarianceRoot()): the lower-triangular factor of the root's rows at the blocks, by
- * triangularization, so that no covariance is formed (decisions.md [gaussian-forms]).
+/** The blocks \a reads of a state as a RootInput in \a Triangle, from the \a point the measurement is
+ * linearized at and \a covarianceRoot, any \f$ C \f$ with \f$ C C^T = \Sigma \f$: the root of the blocks'
+ * marginal triangular in \a Triangle, by triangularization of \f$ C \f$'s rows there, so that no covariance
+ * is formed (decisions.md [gaussian-forms]). The U-D form and the information forms give their upper
+ * covarianceRoot() and read in the upper triangle, the triangle of their axes (decisions.md
+ * [sigma-point-axes]), and a particle filter gives a factor of its process noise and reads in the lower.
  */
-template <typename Reads, typename Point, typename Root>
-[[nodiscard]] RootInput<typename Reads::JointSpace, typename Root::Scalar>
+template <Eigen::UpLoType Triangle = Eigen::Lower, typename Reads, typename Point, typename Root>
+[[nodiscard]] RootInput<typename Reads::JointSpace, typename Root::Scalar, Triangle>
 readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot)
 {
     using Scalar = typename Root::Scalar;
-    using Result = RootInput<typename Reads::JointSpace, Scalar>;
+    using Result = RootInput<typename Reads::JointSpace, Scalar, Triangle>;
     using Rows = MatrixOf<
         Scalar,
         Reads::DifferenceSize,
@@ -1265,7 +1302,7 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
         Reads::DifferenceMaxSize,
         Root::MaxColsAtCompileTime>;
     Rows const rows = covarianceRoot(reads.differenceIndices(), Eigen::placeholders::all);
-    return Result{reads.space(), typename Result::VectorType{point(reads.indices())}, lowerTriangularRoot(rows)};
+    return Result{reads.space(), typename Result::VectorType{point(reads.indices())}, triangularRootIn<Triangle>(rows)};
 }
 
 /** \a state, a square-root form, conditioned in place on \a measurement, whose noise has one
@@ -1529,17 +1566,18 @@ updateInPlace(
     }
     else if constexpr (isIterated<Method>)
     {
-        // The iteration reads the covariance itself; the fold reads only its root.
-        auto covariance = std::optional<typename Form::MatrixType>{};
+        // The iteration steps by the upper root R^-1, whose triangle a sigma-point method's iterates are spread in
+        // (decisions.md [sigma-point-axes]); the fold reads only the root too.
+        auto spread = std::optional<TriangularRoot<typename Form::MatrixType, Eigen::Upper>>{};
         if (root)
         {
-            covariance = multiply(*root, root->transpose());
+            spread.emplace(*root);
         }
         else if constexpr (!isLinearMethod<std::remove_cvref_t<decltype(measurement.method().method)>>)
         {
             return Result{std::unexpected{GaussianError::Singular}};
         }
-        auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.reference(), covariance, resolved);
+        auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.reference(), spread, resolved);
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
@@ -1563,7 +1601,12 @@ updateInPlace(
         }
         auto const & reads = resolved.reads();
         return withValue(
-            linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.reference(), *root), resolved),
+            linearizeMeasurementAtRoot<Scalar>(
+                space,
+                reads,
+                readRootOf<Eigen::Upper>(reads, state.reference(), *root),
+                resolved
+            ),
             [&](auto const & linearization) {
                 return foldIntoInfo(state, linearization, root, accept);
             }
@@ -1760,7 +1803,12 @@ updateInPlace(
         }
         auto const & reads = resolved.reads();
         return withValue(
-            linearizeMeasurementAtRoot<Scalar>(space, reads, readRootOf(reads, state.reference(), *root), resolved),
+            linearizeMeasurementAtRoot<Scalar>(
+                space,
+                reads,
+                readRootOf<Eigen::Upper>(reads, state.reference(), *root),
+                resolved
+            ),
             [&](auto const & linearization) {
                 return foldIntoSqrtInfo(state, linearization, root, accept);
             }
@@ -2050,9 +2098,32 @@ propagateInPlace(
     }
 }
 
+/** \returns the prior an information form propagates through its moments \a gaussian (toGaussian()) by
+ * \a Method: where \a Method is a sigma-point method that names no axes, a RootInput of the upper-triangular root
+ * of \a gaussian's covariance, \f$ R^{-1} \f$, so that it spreads from the form's own axes (decisions.md
+ * [sigma-point-axes]); and otherwise \a gaussian itself.
+ */
+template <typename Method, typename Space, typename Scalar>
+[[nodiscard]] decltype(auto)
+infoPropagationPrior(GaussianParams<Space, Scalar> const & gaussian)
+{
+    if constexpr (isSigmaPointMethod<Method> && !isSpread<Method>)
+    {
+        return RootInput<Space, Scalar, Eigen::Upper>{
+            gaussian.space(),
+            gaussian.mean(),
+            triangularRootOfCovariance<Eigen::Upper>(gaussian.covarianceLower())
+        };
+    }
+    else
+    {
+        return (gaussian);
+    }
+}
+
 /** propagate() of the information form \a state into itself, through its moments (decisions.md
  * [gaussian-forms]): the covariance form's propagate() of toGaussian(), converted back, with the reference at
- * the propagated mean.
+ * the propagated mean, and a sigma-point method's points spread from the form's own axes (infoPropagationPrior()).
  *
  * \returns nothing, or GaussianError::Singular while \a state has no information in some
  *          direction, since the moments are then undefined
@@ -2072,7 +2143,7 @@ propagateInPlace(
     {
         return std::unexpected{gaussian.error()};
     }
-    auto info = toInfo(Emrys::propagate(method, *gaussian, model, dt, inputs...));
+    auto info = toInfo(Emrys::propagate(method, infoPropagationPrior<Method>(*gaussian), model, dt, inputs...));
     if (!info)
     {
         return std::unexpected{info.error()};
@@ -2105,7 +2176,7 @@ propagateInPlace(
     {
         return std::unexpected{gaussian.error()};
     }
-    auto info = toInfo(Emrys::propagate(*gaussian, model, inputs...));
+    auto info = toInfo(Emrys::propagate(infoPropagationPrior<Method_>(*gaussian), model, inputs...));
     if (!info)
     {
         return std::unexpected{info.error()};
@@ -2298,7 +2369,8 @@ propagateRootInfoWithNoise(
         {
             return std::unexpected{gaussian.error()};
         }
-        auto result = toSqrtInfo(propagateWithNoise(method, *gaussian, resolved, dt, noise, about));
+        auto result =
+            toSqrtInfo(propagateWithNoise(method, infoPropagationPrior<Method>(*gaussian), resolved, dt, noise, about));
         if (!result)
         {
             return std::unexpected{result.error()};

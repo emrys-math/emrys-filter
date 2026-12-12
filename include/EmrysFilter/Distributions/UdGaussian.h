@@ -112,6 +112,10 @@ public:
     /// the triangle of covarianceRoot() and precisionRoot(), \f$ U D^{1/2} \f$ and \f$ D^{-1/2} U^{-1} \f$
     static constexpr Eigen::UpLoType RootTriangle = Eigen::Upper;
 
+    /// the axes a sigma-point method that names none spreads it by: the triangle of its roots, falling
+    /// back to the pivoted root (decisions.md [sigma-point-axes])
+    using Axes = roots::WithFallbacks<roots::Triangular<RootTriangle>, roots::Pivoted>;
+
     /** Constructs a UdGaussianParams in a default space, with a zero mean and a zero covariance. */
     UdGaussianParams()
         : UdGaussianParams{Space_{}}

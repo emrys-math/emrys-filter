@@ -331,7 +331,7 @@ struct Reads : internal::ReadSelections<std::index_sequence_for<Items...>, Items
     }
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the reads() named argument of \a items: each a path value, <tt>path<Tags...></tt> or a tag's
  * value, read under its last tag, a selected path, <tt>path<Landmarks>[k]</tt>, read under the tag
  * of the repetitions' space, or <tt>on<Name>(path)</tt> of either, read under \a Name. Two items
@@ -511,7 +511,7 @@ wholeBlocksDistinct()
 
 }  // namespace internal
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the writes() named argument of \a items, the blocks of the state that a process model's function
  * fills, or the blocks of its measurement space for a measurement model: each a path value,
  * <tt>path<Tags...></tt> or a tag's value, written under its last tag. For a process model an item
@@ -577,7 +577,7 @@ struct Affine
     static constexpr std::size_t Count = sizeof...(Names);  ///< the number of names
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the affine() named argument of \a names, each the one tag an item of reads() is read under, as
  * a path value of one tag
  */
@@ -830,7 +830,7 @@ template <typename Name>
 struct SharedItem
 {};
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns the item of affine() that says the function is affine in the input named by \a path, a
  * path value of one tag, with a Jacobian that is the same at every point of one call:
  * <tt>affine(path<Velocity>, shared(path<Scale>))</tt>
@@ -931,7 +931,7 @@ struct AffineMatrix
     Matrix matrix;  ///< the matrix
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the affine() of the matrix \a matrix over the whole state, for a model without a
  * function: <tt>processModel(affine(F), additiveNoise(Q))</tt> or
  * <tt>measurementModel(affine(H), additiveNoise(R))</tt>
@@ -943,7 +943,7 @@ affine(Matrix const & matrix)
     return {matrix};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the offset() of affine(): the constant term \f$ c \f$ by block of the output, each part
  * <tt>on<Block>(c)</tt> a vector over the block's differences
  */
@@ -963,7 +963,7 @@ offset(Parts const &... parts)
     return {{parts...}};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the offset() of affine() for the whole output: the vector \a c over its differences
  */
 template <MatrixExpression C>
@@ -973,7 +973,7 @@ offset(C const & c)
     return {{WholeOffset<typename C::PlainObject>{c}}};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the affine() named argument of \a items with constant items among them (decisions.md
  * [affine-coordinates]): each path value <tt>path<Name></tt> an input whose coefficient the function
  * gives at each point, each <tt>on<Name>(H)</tt> an input the function does not read, whose columns
@@ -1287,7 +1287,7 @@ modeNoiseMixture(ByMode<P, Alternatives...> const & noise)
 
 }  // namespace internal
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the additive noise by mode axis of \a noise, one %Gaussian per value of the axis (see
  * ModeNoise): <tt>additiveNoise(byMode<Sensor>(when<Inlier>(inlier).weight(0.9),
  * when<Outlier>(outlier).weight(0.1)))</tt> [by-mode]
@@ -1300,7 +1300,7 @@ additiveNoise(ByMode<P, Alternatives...> const & noise)
     return ModeNoise<P, NoiseMixture, ByMode<P, Alternatives...>::Weighted>{internal::modeNoiseMixture(noise)};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the additiveNoise() named argument of \a parts (see AdditiveNoise): one covariance, zero-mean
  * noise, or one distribution, either held by copy, or for <tt>std::cref(noise)</tt> by reference to
  * one that must outlive the model, or parts placed by tag path with on<Path>() and onEach<Path>()
@@ -1369,7 +1369,7 @@ private:
     std::tuple<Parts...> m_parts;  ///< the parts
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the continuousNoise() named argument of \a parts (see ContinuousNoise): spectral densities placed
  * by tag path, <tt>continuousNoise(on<Velocity>(q))</tt>, or one for the whole output
  */
@@ -1421,7 +1421,7 @@ struct LogLikelihood
     G function;  ///< \f$ \log p(z \mid x) \f$ as <tt>g(inSpace, x, z)</tt>
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the logLikelihood() named argument of \a function, <tt>g(inSpace, x, z)</tt> (see LogLikelihood):
  * what a particle or grid filter weights by when the model's noise is not additive, or is not
  * %Gaussian
@@ -1434,7 +1434,7 @@ logLikelihood(G && function)
     return {std::forward<G>(function)};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the logLikelihood() named argument of \a function given batched(), which takes every point at
  * once, <tt>g(inSpace, X, z, Y)</tt>, and writes one log-likelihood per column of \c X into \c Y
  * (decisions.md [batched-functions])
@@ -1463,7 +1463,7 @@ struct Sample
     G function;  ///< a draw of \f$ z \sim p(z \mid x) \f$ as <tt>g(inSpace, x, rng)</tt>
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the sample() named argument of \a function, <tt>g(inSpace, x, rng)</tt> (see Sample): what simulate()
  * draws an observation by for a model known by its likelihood alone, whose logLikelihood() it must
  * agree with
@@ -1517,7 +1517,7 @@ struct OutputSpace
     }
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the outputSpace() named argument of \a x (see OutputSpace): the output space instance, or a
  * function of the state's space instance that computes it, such as CountFrom
  */
@@ -1646,6 +1646,10 @@ template <>
 inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesJacobians>{
     NamedArgumentKind::writesJacobians
 };
+
+// writesHessians() is writesJacobians() with the Hessians too, so it takes its place.
+template <>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesHessians>{NamedArgumentKind::writesJacobians};
 /// \endcond
 
 /** Whether \a T is a named argument a model takes. */
@@ -1705,7 +1709,7 @@ struct NamedArgumentSet
         (NamedArgument<NamedArguments> && ...),
         "a model takes its function and then its named arguments, in any order: reads(), writes(), affine(), "
         "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), and "
-        "writesJacobians()"
+        "writesJacobians() or writesHessians()"
     );
 
     /** The kinds given, in order. */
@@ -1796,16 +1800,23 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
         }(),
         ...
     );
+    constexpr bool Hessians =
+        std::is_same_v<typename Set::template Type<NamedArgumentKind::writesJacobians>, WritesHessians>;
     auto made = [&] {
         if constexpr (Set::template has<NamedArgumentKind::batched>)
         {
+            static_assert(
+                !Hessians,
+                "writesHessians() is for a function at a point, which hessians() asks at the means; a batched "
+                "function writes its Jacobians, given writesJacobians()"
+            );
             using Mark =
                 std::conditional_t<Set::template has<NamedArgumentKind::writesJacobians>, PerColumn, NoJacobians>;
             return batchedFunction<Mark>(std::forward<F>(function), batched);
         }
         else
         {
-            return WritesJacobiansFunction<std::remove_cvref_t<F>>{std::forward<F>(function)};
+            return WritesJacobiansFunction<std::remove_cvref_t<F>, Hessians>{std::forward<F>(function)};
         }
     }();
     auto others = std::tuple_cat([&] {
@@ -2069,7 +2080,7 @@ struct Sure
     Vector value;                            ///< the value, a point of the space
 };
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns \a value, a vector, as the sure input in the fixed-size tagged space \a S:
  * <tt>sure<Gravity>(g)</tt>. Its size is checked against the space, at compile time where the
  * vector's is fixed.
@@ -2090,7 +2101,7 @@ sure(V && value)
     return Sure<S, Plain>{S{}, Plain{std::forward<V>(value)}};
 }
 
-/** \ingroup Models
+/** \ingroup Marks
  * \returns \a value as the sure input in \a space, a tagged space instance, for a resizable space,
  * whose size is checked against the instance
  */
@@ -2135,7 +2146,7 @@ struct Consider
     static constexpr std::size_t Count = sizeof...(Paths);  ///< the number of blocks considered
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the blocks named by \a paths, each a path value such as <tt>path<GyroBias></tt>, as the
  * argument of observe() that considers them rather than estimating them:
  * <tt>observe(methods::linearized(), model, z, consider(path<GyroBias>))</tt> (decisions.md
@@ -2181,7 +2192,7 @@ struct ConsiderItems : internal::ReadSelections<std::index_sequence_for<Items...
     }
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the blocks named by \a items, each a path value or a selected path such as
  * <tt>path<Landmarks>[k]</tt>, as the argument of observe() that considers them: one repetition,
  * or each of a sequence or a list (decisions.md [consider-states], [placed-selected-values]). The

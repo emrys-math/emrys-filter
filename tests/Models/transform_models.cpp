@@ -2,10 +2,11 @@
 // (internal::callBatchedWithJacobians()), over the forms a model's function takes that the other tests give it one
 // at a time: a batched model under a sigma-point method that factors out an affine input and under Linearized, a
 // batched model of the whole state, a batched model with an input that is surely known and one that is uncertain, a
-// returned Jacobian of a function that reads a state and a surely known input, and a linear measurement model of
-// dynamic rows; and the automatic differentiation of a batched model that gives no Jacobians, where its output space
-// has a difference of its own or a coordinate does not depend on the input differentiated. Expected values come from
-// the same models written per point, which the other tests check.
+// returned Jacobian of a function that reads a state and a surely known input, a model affine in one input that
+// reads a surely known one, and a linear measurement model of dynamic rows; and the automatic differentiation of a
+// batched model that gives no Jacobians, where its output space has a difference of its own or a coordinate does not
+// depend on the input differentiated. Expected values come from the same models written per point, which the other
+// tests check.
 
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -218,6 +219,44 @@ TEST(TransformModels, ABatchedModelWithASurelyKnownInputTransformsAsThePerPointM
     check(methods::linearized());
     check(methods::unscented());
     check(methods::cubature());
+}
+
+// A model affine in an input that reads a surely known one, given first, is factored as the same model with the known
+// value written into its function: the known input takes no coordinates of the joint input.
+TEST(TransformModels, AFactoredModelWithASurelyKnownInputTransformsAsTheModelWithTheValueBuiltIn)
+{
+    auto const position = makePosition();
+    auto const scale = makeScale();
+    Eigen::Vector2d const shift{-1.0, 0.5};
+    auto const factored = measurementModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            y(0) = (T(1) + block<Scale>(inSpace, x)(0))
+                 * Eigen::numext::sqrt(T((block<Position>(inSpace, x) + block<Offset>(inSpace, x)).squaredNorm()));
+            return y;
+        },
+        reads(path<Offset>, path<Position>, path<Scale>),
+        writes(path<Range>),
+        affine(path<Scale>),
+        additiveNoise(rangeNoise())
+    );
+    auto const builtIn = measurementModel(
+        [shift]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Eigen::Matrix<T, 2, 1> const moved = block<Position>(inSpace, x) + shift.cast<T>();
+            y(0) = (T(1) + block<Scale>(inSpace, x)(0)) * Eigen::numext::sqrt(T(moved.squaredNorm()));
+            return y;
+        },
+        reads(path<Position>, path<Scale>),
+        writes(path<Range>),
+        affine(path<Scale>),
+        additiveNoise(rangeNoise())
+    );
+    auto const offset = sure<Offset>(shift);
+    expectSame(
+        Emrys::transform(methods::unscented(), factored, offset, position, scale),
+        Emrys::transform(methods::unscented(), builtIn, position, scale)
+    );
 }
 
 // A batched model of the whole state, which reads and writes the state's one space, transforms as the per-point

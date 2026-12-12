@@ -1,0 +1,61 @@
+# Installing EmrysFilter
+
+This page says how to get the library into a project, how to build against it on a desktop and on a microcontroller, and how to install the skills for a coding agent.
+
+## Getting it
+
+The library needs a C++23 compiler and Eigen 5.0, which its CMake project fetches when no installed Eigen 5.0 is found. CI tests GCC 14, Clang 21, Apple Clang 21, and the MSVC of Visual Studio 2026; GCC 13 builds the examples but is not tested. `std::expected` sets the floor, and a compiler without it, Clang 18 on libstdc++ among them, stops at the first `std::expected` in `Core/Weights.h` rather than with a message naming the floor. Use MSVC 19.52 or later, as [Known issues](usage.md#known-issues) says. Install it from a checkout with
+
+```sh
+cmake -S <checkout> -B <build directory> -DEMRYS_FILTER_BUILD_TESTS=OFF
+cmake --install <build directory> --prefix <prefix>
+```
+
+which installs the headers and the CMake package, and, when it fetched Eigen, Eigen's headers and package beside them. Then find it, and link the target `EmrysFilter::EmrysFilter`:
+
+```cmake
+find_package(EmrysFilter 0.2 CONFIG REQUIRED)
+target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
+```
+
+configuring with `-DCMAKE_PREFIX_PATH=<prefix>` unless the prefix is one CMake searches. Or skip the install and fetch it, which finds an installed one first:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(EmrysFilter
+  GIT_REPOSITORY https://github.com/emrys-math/emrys-filter.git
+  GIT_TAG v0.2.0
+  FIND_PACKAGE_ARGS 0.2 CONFIG)
+FetchContent_MakeAvailable(EmrysFilter)
+```
+
+Include `<EmrysFilter/EmrysFilter.h>` for everything, or one layer's header, such as `<EmrysFilter/Filters.h>`. The layers, in the order they build on each other, are `Core` (what the rest builds on), `Spaces` (where values live), `Distributions` (probability over a space), `Models` (how states move and are observed), `Filters` (the recursions), and `Smoothers` (estimates of past states from later data). Each is a directory of `include/EmrysFilter/`, and [the reference's file list](https://emrys-math.github.io/emrys-filter/files.html) gives each header with what it holds. Everything is in the namespace `Emrys`. Without a CMake project, one file compiles against the headers alone, as the examples do:
+
+```sh
+clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> \
+  -o estimator estimator.cpp
+```
+
+[The benchmark results](https://github.com/emrys-math/emrys-filter/blob/dev/docs/benchmarks.md) give the compile time of `EmrysFilter.h` alone and of programs the size of the examples. The library's own tests are far heavier, since each instantiates many filters; a user's program is not.
+
+To start a new project, copy the directory `examples/consumer/` from the repository. Its `CMakeLists.txt` finds or fetches the library, builds `main.cpp` in Debug with GCC's and Clang's template errors cut to their ends, and adds the target that installs the skills below.
+
+On a microcontroller, the library builds with `-fno-exceptions -fno-rtti`, and a filter over fixed-size spaces never touches the heap. One setting is Eigen's: Eigen puts its small scratch buffers on the stack with `alloca` only on platforms it recognizes, and on the heap elsewhere. newlib, the C library of the Arm GNU toolchain, declares `alloca` only outside strict ISO mode, so with `-std=c++23` define `EIGEN_ALLOCA=__builtin_alloca`. Otherwise a solve over a block whose size is known only at run time allocates. A temporary that could be larger than `EIGEN_STACK_ALLOCATION_LIMIT` bytes goes on the heap, as Eigen's own do, such as the factored sigma-point transform's Jacobians over a large bounded block; define the limit larger to keep such a temporary on the stack. The repository's `benchmarks/cortex_m/` builds the ranging filter this way for the Cortex-M4F and M7. Its startup code fails any program that allocates, and it runs the filter under QEMU or on a Nucleo board.
+
+Compile the code that steps a filter with `-O2` or `-O3`, not `-Os`, even where the rest of a firmware image is built for size. The library, like Eigen beneath it, is written for a compiler that inlines its small functions, and at `-Os` GCC inlines few of them: on the Cortex-M4F and M7 a step at `-Os` takes several times the cycles it takes at `-O3`, in exchange for less code. [The benchmark results](https://github.com/emrys-math/emrys-filter/blob/dev/docs/benchmarks.md) give both. In CMake, the option can be set on the source files that step the filter alone, so the rest of the image stays small:
+
+```cmake
+set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS -O2)
+```
+
+## Skills for a coding agent
+
+The directory `skills/` holds skills for a coding agent, in the open [Agent Skills](https://agentskills.io) format. `emrys-filter-build-estimator` takes an agent through building an estimator and checking it in simulation. Install them from your `CMakeLists.txt`, so that they match the version you build against:
+
+```cmake
+emrys_filter_add_skills_target(DESTINATION .claude/skills)
+```
+
+and run `cmake --build <build directory> --target emrys_filter_skills`, which no other build runs. The destination is your agent's skills directory, relative to the calling directory: Claude Code reads `.claude/skills/`, Codex and Gemini CLI read `.agents/skills/`, and Copilot and Cursor read both, so install into one of them. The function comes with the library, whether found or fetched. Without a CMake project, run `cmake -DDESTINATION=<directory> -P <EmrysFilter>/tools/install_skills.cmake`, where `<EmrysFilter>` is a checkout or an install's `share/EmrysFilter`. Each skill is a directory named `emrys-filter-<name>`, with its own copies of this page, choosing.md, patterns.md, and the examples, and the install replaces those directories each time and leaves the rest alone.
+
+An agent with neither the repository nor a skill reads these pages from the published reference: [llms.txt](https://emrys-math.github.io/emrys-filter/llms.txt) lists every page and example program, each as a plain file beside the HTML, so this page is `install.md` there. That copy follows the branch the reference is built from, not the version you build against.

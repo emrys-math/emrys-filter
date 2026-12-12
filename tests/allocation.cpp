@@ -3,11 +3,11 @@
 // filter included ([emissions]), an update that reads one repetition of a bounded repeated block
 // ([selected-reads]), and the smoothers' histories ([smoothing]) take no more than a node per step, the covariance
 // reset on a unit quaternion allocates nothing ([covariance-reset]), and neither do the closed-form
-// divergences [divergences], single draws with their log-densities, or the Monte Carlo divergences under
-// Sequential. The mixture filters are in allocation_mixtures.cpp and the particle filters in
-// allocation_particles.cpp. These files are their own test target, built with
-// EIGEN_RUNTIME_NO_MALLOC so that every translation unit sees the same Eigen, and this one
-// replaces the global operator new to count what the standard containers ask of the heap.
+// divergences [divergences], single draws with their log-densities, the Monte Carlo divergences under
+// Sequential, a transform marked for its second differences, or hessians() ([splitting-hooks]). The mixture filters
+// are in allocation_mixtures.cpp and the particle filters in allocation_particles.cpp. These files are their own test
+// target, built with EIGEN_RUNTIME_NO_MALLOC so that every translation unit sees the same Eigen, and this one replaces
+// the global operator new to count what the standard containers ask of the heap.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -23,6 +23,10 @@
 #include <EmrysFilter/Smoothers/GaussianHistory.h>
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
+#include <EmrysFilter/Models/Hessians.h>
+#include <EmrysFilter/Models/MeasurementModel.h>
+#include <EmrysFilter/Models/NonlinearSplit.h>
+#include <EmrysFilter/Models/Transform.h>
 
 #include <gtest/gtest.h>
 
@@ -430,6 +434,126 @@ TEST(Allocation, RootsOfABoundedCovarianceAllocateNothing)
         total += Emrys::internal::rootFromFactor(roots::along(direction, roots::pivoted()), factor).sum();
         total +=
             roots::squareRootWithReport(roots::cholesky(roots::ridge(), roots::pivoted()), semidefinite).root.sum();
+    });
+    EXPECT_TRUE(std::isfinite(total));
+}
+
+// A transform of the bounded state marked by withSecondDifferences() ([splitting-hooks]) allocates nothing under
+// Unscented's points, an odd Gauss-Hermite grid's, and a rule spread along a direction, nor through the factored
+// transform of a model that declares a block affine.
+TEST(Allocation, SecondDifferencesAllocateNothing)
+{
+    namespace roots = Emrys::roots;
+    GaussianParams<State> const state = makeInitial();
+    auto const position = state.marginal<Position>();
+    auto const velocity = state.marginal<Velocity>();
+    auto const range = []<typename T>(auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(T(x.squaredNorm() + 1.0)), x(0) * x(1)};
+    };
+    // Affine in the velocity given the position: the position's range times the velocity's sum.
+    auto const scaled = []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+        auto y = Emrys::zeros<T>(outSpace);
+        auto const p = Emrys::block<Position>(inSpace, x);
+        y(0) = Eigen::numext::sqrt(T(p.squaredNorm() + 1.0)) * Emrys::block<Velocity>(inSpace, x).sum();
+        return y;
+    };
+    auto const model = Emrys::measurementModel(
+        scaled,
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::outputSpace(Linear<1>{}),
+        Emrys::affine(Emrys::path<Velocity>)
+    );
+    Eigen::Vector2d const d{1.0, -1.0};
+    double total = 0.0;
+    expectStepsAllocateNothing([&](int /*k*/) {
+        total += Emrys::transform(methods::unscented(), range, Emrys::withSecondDifferences(position))
+                     .secondDifferences()
+                     .sum();
+        total += Emrys::transform(methods::gaussHermite<3>(), range, Emrys::withSecondDifferences(position))
+                     .secondDifferences()
+                     .sum();
+        total += Emrys::transform(
+                     methods::spread(methods::unscented(), roots::along(d, roots::pivoted())),
+                     range,
+                     Emrys::withSecondDifferences(position)
+        )
+                     .secondDifferences()
+                     .sum();
+        auto const factored =
+            Emrys::transform(methods::unscented(), model, Emrys::withSecondDifferences(position), velocity);
+        total += factored.secondDifferences().sum() + factored.mixedSecondDifferences().sum();
+    });
+    EXPECT_TRUE(std::isfinite(total));
+}
+
+// hessians() ([splitting-hooks]) allocates nothing over bounded inputs, by automatic differentiation forward over
+// forward, by finite differences, and from a function that writes its Hessians over two inputs read by tag.
+TEST(Allocation, HessiansAllocateNothing)
+{
+    GaussianParams<State> const state = makeInitial();
+    auto const position = state.marginal<Position>();
+    auto const velocity = state.marginal<Velocity>();
+    auto const range = []<typename T>(auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(T(x.squaredNorm() + 1.0)), x(0) * x(1)};
+    };
+    auto const written = Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            auto const p = Emrys::block<Position>(inSpace, x);
+            auto const v = Emrys::block<Velocity>(inSpace, x);
+            Emrys::value(y)(0) = p.dot(v);
+            if (Emrys::wantsJacobians(y))
+            {
+                Emrys::jacobian(y) << v.transpose(), p.transpose();
+            }
+            if (Emrys::wantsHessians(y))
+            {
+                auto h = Emrys::hessian(y, 0);
+                h.setZero();
+                h.template topRightCorner<2, 2>().setIdentity();
+                h.template bottomLeftCorner<2, 2>().setIdentity();
+            }
+        },
+        Emrys::writesHessians(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::outputSpace(Linear<1>{})
+    );
+    double total = 0.0;
+    expectStepsAllocateNothing([&](int /*k*/) {
+        total += Emrys::hessians(range, state).hessians().sum();
+        total += Emrys::hessians(range, position).hessians().sum();
+        total += Emrys::hessians(Emrys::finiteDifferences(), range, position).hessians().sum();
+        total += Emrys::hessians(written, position, velocity).hessians().sum();
+        total += Emrys::hessians(Emrys::sigmaPointDifferences(), range, position).hessians().sum();
+    });
+    EXPECT_TRUE(std::isfinite(total));
+}
+
+// A split by nonlinearity ([splitting-hooks]) allocates nothing on a bounded space where the mixture has room for the
+// children: the Hessians at the sigma points, the eigendecomposition, the counts, and the children computed as they
+// are read.
+TEST(Allocation, SplittingByNonlinearityAllocatesNothing)
+{
+    using Plane = Linear<2>;
+    auto const range = Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(x.squaredNorm())};
+        },
+        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{1.0})
+    );
+    auto const prior = GaussianParams<Plane>{Eigen::Vector2d{5.0, 0.0}, Eigen::Vector2d{1.0, 10.0}.asDiagonal()};
+    auto const split = Emrys::upkeep::splitByNonlinearity(range, 0.25, 32);
+    auto mixture = Emrys::GaussianMixtureParams<Plane>{Emrys::Capacity{32}};
+    double total = 0.0;
+    expectStepsAllocateNothing([&](int /*k*/) {
+        auto const choice = Emrys::chooseSplit(prior, range, 0.25, 32).value();
+        for (auto const & [logWeight, child] : Emrys::splitAlongRoot(prior, choice.root, choice.counts))
+        {
+            total += logWeight + child.mean().sum();
+        }
+        mixture.clear();
+        mixture.add(0.0, prior);
+        EXPECT_TRUE(split(mixture).value());
+        total += double(mixture.size());
     });
     EXPECT_TRUE(std::isfinite(total));
 }

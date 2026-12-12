@@ -51,6 +51,18 @@ struct WithJacobian
     Jacobian jacobian;  ///< its Jacobian, one matrix or a tuple of blocks
 };
 
+/** What a function given writesHessians() gives hessians() (decisions.md [splitting-hooks]): its
+ * value, its Jacobian over its whole input, and its Hessians over that input's differences, a square
+ * block of rows per output difference coordinate, stacked.
+ */
+template <typename Value, typename Jacobian, typename Hessians>
+struct WithHessians
+{
+    Value value;        ///< the function's value
+    Jacobian jacobian;  ///< its Jacobian
+    Hessians hessians;  ///< its Hessians, stacked
+};
+
 /** The unqualified \a T as a function stores it beside its Jacobian: a matrix expression
  * evaluated to a plain matrix, a tuple of them a tuple of plain matrices.
  */
@@ -289,6 +301,19 @@ struct UnscentedParams
     Scalar alpha;  ///< the spread of the points about the mean
     Scalar beta;   ///< the center point's extra covariance weight
     Scalar kappa;  ///< the secondary scaling
+};
+
+/** \ingroup Transforms
+ * \brief The points of a sigma-point rule on one axis, as the rule's optional
+ * <tt>axisPairs(n, j)</tt> gives them, by their index among its unit points: the center, at the mean,
+ * and a pair at \f$ \pm c \, e_j \f$ for some \f$ c > 0 \f$, whose outputs give the second difference
+ * along that axis (decisions.md [splitting-hooks]).
+ */
+struct AxisPoints
+{
+    Eigen::Index center;  ///< the point at the mean
+    Eigen::Index plus;    ///< the point at \f$ +c \, e_j \f$
+    Eigen::Index minus;   ///< the point at \f$ -c \, e_j \f$
 };
 
 /** \ingroup Transforms
@@ -623,6 +648,32 @@ struct GaussHermite
         static_cast<void>(internal::maxCoeffAndIndex(weights, reference));
         return reference;
     }
+
+    /** \returns the center of the grid over \a n coordinates and the outermost pair of points on axis
+     * \a j, the center's coordinates but \a j's, which takes the least and the greatest node: the
+     * layout second differences read (decisions.md [splitting-hooks]). Only an odd \a Order has a
+     * center, and one point per coordinate has no pair, so the rule declares it only for an odd
+     * \a Order of 3 or more.
+     */
+    [[nodiscard]] static constexpr AxisPoints
+    axisPairs(Eigen::Index n, Eigen::Index j)
+        requires(Order % 2 == 1 && Order >= 3)
+    {
+        constexpr Eigen::Index middle = (Order - 1) / 2;
+        Eigen::Index center = 0;
+        Eigen::Index place = 1;
+        Eigen::Index axisPlace = 1;
+        for (Eigen::Index i = 0; i < n; ++i)
+        {
+            if (i == j)
+            {
+                axisPlace = place;
+            }
+            center += middle * place;
+            place *= Order;
+        }
+        return {center, center + middle * axisPlace, center - middle * axisPlace};
+    }
 };
 
 /** \ingroup Transforms
@@ -646,8 +697,8 @@ gaussHermite()
  * the static member below, with nothing of the library's specialized, and is then a
  * TransformMethod: a measurement's method and a filter's propagation method, which spreads its
  * points over the coordinates a model's affine() does not name (decisions.md
- * [user-extension-points], [affine-coordinates]). usage.md, "Choosing the unscented parameters by the
- * dimension", writes one.
+ * [user-extension-points], [affine-coordinates]). docs/sigma-points.md
+ * writes one.
  *
  * - <tt>template \<typename Scalar\> static constexpr UnscentedParams\<Scalar\> params(Eigen::Index n)</tt>:
  *   the parameters over \f$ n > 0 \f$ coordinates, computed in \a Scalar, so that a \c float filter
@@ -672,8 +723,8 @@ concept UnscentedRule = requires(Eigen::Index n) {
  * Cubature, SphericalSimplex, and GaussHermite are the library's (decisions.md [sigma-point-sets]).
  * One of the user's own is any type with the two static members below, with nothing of the library's
  * specialized, and is then a TransformMethod: a measurement's method and a filter's propagation
- * method (decisions.md [user-extension-points]). usage.md, "Writing a
- * sigma-point set", writes one.
+ * method (decisions.md [user-extension-points]). docs/sigma-points.md
+ * writes one.
  *
  * - <tt>static constexpr Eigen::Index pointCount(Eigen::Index n)</tt>: the number of points over
  *   \f$ n > 0 \f$ coordinates, a constant expression, so that the points of a fixed-size input are
@@ -694,17 +745,35 @@ concept PointSet = requires(Eigen::Index n, Eigen::MatrixXd & points, Eigen::Vec
     { T::unitPoints(n, points, weights) } -> std::same_as<Eigen::Index>;
 };
 
+/** \ingroup Transforms
+ * \brief A PointSet that declares a center and a symmetric pair of points on each axis, whose
+ * outputs give the second differences a transform keeps for an input marked by
+ * withSecondDifferences() (decisions.md [splitting-hooks]).
+ *
+ * - <tt>static constexpr AxisPoints axisPairs(Eigen::Index n, Eigen::Index j)</tt>: over \f$ n > 0 \f$
+ *   coordinates, the indices among the set's unit points of the point at the mean and of a pair at
+ *   \f$ \pm c \, e_j \f$ on axis \f$ j \f$, with \f$ c > 0 \f$ and every other coordinate zero.
+ *
+ * GaussHermite of an odd order declares it. An UnscentedRule needs no declaration: Unscented's
+ * points are the center and such a pair on each axis. Cubature has no center and SphericalSimplex
+ * no pairs, so neither declares it.
+ */
+template <typename T>
+concept AxisPairedPointSet = PointSet<T> && requires(Eigen::Index n, Eigen::Index j) {
+    { T::axisPairs(n, j) } -> std::same_as<AxisPoints>;
+};
+
 namespace methods
 {
 
 /** \ingroup Transforms
  * A sigma-point rule spread by axes of its own (decisions.md [sigma-point-axes]): \a Rule's unit points and
  * weights, an UnscentedRule or a PointSet, carried into the input by the root \a A takes (Axes), in
- * place of the default, roots::cholesky(roots::pivoted()). The axes apply to the input marked by
- * withCross(), or to the first uncertain input when none is marked; the other inputs take the
- * default, and an input that holds a root of its own, as a square-root form's blocks do, gives it to
- * the axes as a factor. Wherever a rule is a method, a spread rule is: a measurement's method, a filter's
- * propagation method, and the method an Iterated relinearizes.
+ * place of the input's own, the axes its form states (roots::cholesky(roots::pivoted()) in the covariance
+ * and square-root forms). The axes apply to the input marked by withCross(), or to the first uncertain
+ * input when none is marked; the other inputs take their own, and an input that holds a root of its own,
+ * as a form's blocks do, gives it to the axes as a factor. Wherever a rule is a method, a spread rule is: a
+ * measurement's method, a filter's propagation method, and the method an Iterated relinearizes.
  *
  * A transform returns no \c std::expected, so axes that can fail are refused there at compile time,
  * with a message naming roots::pivoted() to append and roots::squareRoot() for a caller who wants the
@@ -795,8 +864,21 @@ ruleOf(Method const & method)
     }
 }
 
+/** The axes of a sigma-point method that names none: each input's own (decisions.md [sigma-point-axes]),
+ * the axes its form states, or roots::DefaultAxes for an input that states none. Not Axes itself: a
+ * transform takes each input's in its place (Transform::root()). Its axes never fail.
+ */
+struct OwnAxes
+{
+    static constexpr bool canFail = false;  ///< no input's own axes fail
+};
+
+/** Whether \a A is OwnAxes. */
+template <typename A>
+inline constexpr bool isOwnAxes = std::same_as<A, OwnAxes>;
+
 /** \returns the axes the sigma-point method \a method spreads by: its own if it has them, and
- * roots::DefaultAxes otherwise.
+ * OwnAxes, each input's, otherwise.
  */
 template <typename Method>
 [[nodiscard]] constexpr decltype(auto)
@@ -808,7 +890,7 @@ axesOf(Method const & method)
     }
     else
     {
-        return roots::DefaultAxes{};
+        return OwnAxes{};
     }
 }
 

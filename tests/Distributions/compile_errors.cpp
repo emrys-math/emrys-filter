@@ -1050,11 +1050,31 @@ rootsRidgeNegative()
 }
 #endif
 
+#if defined(ROOTS_TRIANGULAR_NOT_A_TRIANGLE)  // static_assert: Roots.h: a triangle is Eigen::Lower or Eigen::Upper
+[[maybe_unused]] void
+rootsTriangularNotATriangle()
+{
+    [[maybe_unused]] auto const axes = Emrys::roots::Triangular<Eigen::StrictlyLower>{};
+}
+#endif
+
 #if defined(ROOTS_ALONG_ROW)  // static_assert: Roots.h: along() takes a direction as a column vector
 [[maybe_unused]] void
 rootsAlongRow()
 {
     [[maybe_unused]] auto const axes = Emrys::roots::along(Eigen::RowVector2d{1.0, 0.0});
+}
+#endif
+
+
+#if defined(SPLIT_ALONG_ROOT_NOT_UNIVARIATE)  // static_assert: Splitting.h: a univariate split gives split.logWeight(m,
+                                              // k)
+[[maybe_unused]] void
+splitAlongRootNotUnivariate()
+{
+    auto const parent = Emrys::GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const children =
+        Emrys::splitAlongRoot(parent, Eigen::Matrix2d::Identity(), Emrys::SplitCounts<Emrys::Linear<2>>{2, 1}, 3);
 }
 #endif
 

@@ -46,56 +46,10 @@ namespace Emrys
  * \ingroup Distributions
  *
  * How far apart two distributions are. Each function takes the two distributions in the order
- * the quantity is written, \f$ D(p \parallel q) \f$ as <tt>f(p, q)</tt>:
+ * the quantity is written, \f$ D(p \parallel q) \f$ as <tt>f(p, q)</tt>.
  *
- * | Function | Quantity | Range | Symmetric |
- * |---|---|---|---|
- * | kullbackLeibler() | \f$ \mathrm{KL}(p \parallel q) = E_p[\log p - \log q] \f$ | \f$ [0, \infty] \f$ | no |
- * | bhattacharyya() | \f$ D_B = -\log \int \sqrt{p q} \f$ | \f$ [0, \infty] \f$ | yes |
- * | hellinger() | \f$ H = \sqrt{1 - e^{-D_B}} \f$, a metric | \f$ [0, 1] \f$ | yes |
- * | jensenShannon() | \f$ \tfrac12 [\mathrm{KL}(p \| m) + \mathrm{KL}(q \| m)] \f$ | \f$ [0, \log 2] \f$ | yes |
- * | wasserstein() | \f$ W_2 \f$, the cost of moving \f$ p \f$ onto \f$ q \f$, a metric | \f$ [0, \infty) \f$ | yes |
- *
- * In jensenShannon(), \f$ m = \tfrac12 (p + q) \f$, the equal mixture of the two. Distances are
- * returned as distances, not squared. Logarithms are natural, so the divergences are in nats.
- *
- * kullbackLeiblerCollapseBounds() takes one distribution, a %Gaussian mixture, a HybridGaussian, or
- * a mixture of them, and brackets its kullbackLeibler() divergence from its moment-matched
- * %Gaussian in closed form: how much a report of its mean and covariance leaves out.
- *
- * Closed forms exist between two %Gaussian densities of one space (all but Jensen-Shannon, whose
- * mixture has no closed-form entropy) and between two Categorical distributions (all but
- * Wasserstein). The %Gaussian densities are what toDensity() returns in any of the five forms,
- * Gaussian, SqrtGaussian, UdGaussian, InfoGaussian, and SqrtInfoGaussian, in any pair, so a square-root
- * filter's state is compared with a covariance-form reference as it is. They take densities
- * because they read a triangular root of each covariance, the cached Cholesky factor, the stored
- * root, or the inverse of the precision's root, and the log-determinants; a GaussianMarginal is
- * parameters, so copy() it first. Each
- * result is clamped at zero, so rounding never gives a negative divergence; a distribution
- * against itself gives exactly zero, except that wasserstein() gives about \f$ 10^{-8} \f$, the
- * square root of a rounding residue in \f$ W_2^2 \f$. Between categoricals the Bhattacharyya
- * coefficient is summed in log space, so one that underflows gives \f$ +\infty \f$.
- *
- * Any other pair is estimated by passing a MonteCarlo method first, as transform() takes its
- * method. A call without one for a pair that has no closed form fails to compile, with one error,
- * a message that names the estimator. A ParticleSet has no density, so it is compared through its
- * toDensity(), and the result is that kernel density's.
- *
- * On a manifold, the closed forms compare covariances that live in tangent spaces at
- * different means, without transporting one to the other: the approximation that the
- * tangent-space mean of a mixture makes. It is accurate while the means are close, as two
- * headings on either side of the seam are.
- *
- * The divergences are unchanged by any invertible map applied to both distributions, so a
- * weighting of the coordinates means nothing to them. Wasserstein, which measures in the
- * space's units, takes one: see GroundMetric and expectedSquaredError().
- *
- * The quantities are \ref Kullback1951 "Kullback and Leibler (1951)",
- * \ref Bhattacharyya1943 "Bhattacharyya (1943)", the
- * [Hellinger distance](https://en.wikipedia.org/wiki/Hellinger_distance), the Jensen-Shannon
- * divergence of \ref Lin1991 "Lin (1991)", and the
- * [Wasserstein metric](https://en.wikipedia.org/wiki/Wasserstein_metric); each function's comment
- * gives the closed form it uses and where that comes from.
+ * docs/divergences.md lists the functions with the quantity and range of each, and says which pairs have closed
+ * forms, how any other pair is estimated, and what the closed forms assume on a manifold.
  */
 
 /** \ingroup Divergences

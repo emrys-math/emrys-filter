@@ -1,11 +1,11 @@
 // The information filter (decisions.md [filters-and-recursions], [gaussian-forms]): InfoFilter deduces
 // its type and runs the Kalman recursion's steps on an InfoGaussianParams; on an affine model and on a range-bearing
-// measurement it equals KalmanFilter under Linearized, Unscented, and the sigma-point sets (Cubature,
-// SphericalSimplex, GaussHermite), with a fixed-step model too, in state, log-likelihood, and NIS; several measurements
-// add their information in any order; from no information it takes Linearized updates at its reference and refuses a
-// propagation and a sigma-point update until every direction is determined; and on a state with a unit quaternion its
-// reference moves by the reset Jacobian, so that it equals the Kalman filter's reset. Headers under test:
-// Filters/InfoFilter.h, Models/FormSteps.h.
+// measurement it equals KalmanFilter, spread from the form's axes ([sigma-point-axes]), under Linearized, Unscented,
+// and the sigma-point sets (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state,
+// log-likelihood, and NIS; several measurements add their information in any order; from no information it takes
+// Linearized updates at its reference and refuses a propagation and a sigma-point update until every direction is
+// determined; and on a state with a unit quaternion its reference moves by the reset Jacobian, so that it equals the
+// Kalman filter's reset. Headers under test: Filters/InfoFilter.h, Models/FormSteps.h.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
@@ -91,14 +91,15 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
 }
 
 // Alternating a fix with a range-bearing measurement, whose innovation has a periodic bearing,
-// every method equals its Kalman counterpart to rounding: the statistical linearization the
-// information update takes is the one the Kalman gain is made of, and both forms spread their sigma
-// points from the Cholesky factor of the same covariance, the default axes ([sigma-point-axes]),
-// the covariance form by factorizing it and the information form by triangularizing its factor.
+// every method equals the Kalman filter spread from the information form's axes to rounding: the statistical
+// linearization the information update takes is the one the Kalman gain is made of, and both spread their sigma points
+// from the upper-triangular root of the same covariance, R^-1, the information form's own axes ([sigma-point-axes]),
+// the covariance form by naming them and the information form from the root it holds.
 TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
 {
     double const tolerance = 1e-9;
-    auto kalman = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
+    auto const spread = spreadAsIn<InfoGaussianParams<State>>(TypeParam{});
+    auto kalman = KalmanFilter{makeModel(), makeInitial(), spread};
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
     for (int k = 1; k <= 6; ++k)
     {
@@ -106,14 +107,14 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
         ASSERT_TRUE(info.propagate(timeStep));
         if (k % 2 == 0)
         {
-            auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
+            auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), spread));
             auto const actual = info.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
             ASSERT_TRUE(expected && actual);
             EXPECT_NEAR(actual->logLikelihood(), expected->logLikelihood(), tolerance);
         }
         else
         {
-            ASSERT_TRUE(kalman.update(makeFix(fixAt(k), TypeParam{})));
+            ASSERT_TRUE(kalman.update(makeFix(fixAt(k), spread)));
             ASSERT_TRUE(info.update(makeFix(fixAt(k), TypeParam{})));
         }
         expectSameState(info.state(), kalman.state(), tolerance);

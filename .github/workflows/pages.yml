@@ -1,5 +1,6 @@
 # The published reference: the Doxygen build without the internal namespace and private members
-# (EMRYS_FILTER_DOCS_INTERNALS=OFF, docs/CMakeLists.txt), deployed to GitHub Pages. Like CI, it runs
+# (EMRYS_FILTER_DOCS_INTERNALS=OFF, docs/CMakeLists.txt), deployed to GitHub Pages, with the user's
+# pages as Markdown and llms.txt beside the HTML (tools/publish_markdown.py). Like CI, it runs
 # only when dispatched by hand (gh workflow run Pages --ref dev); Pages deploys from the default
 # branch.
 

@@ -33,13 +33,15 @@ namespace Emrys
 
 /** \ingroup Transforms
  * An argument of transform() that is uncertain: something with a mean, a space, and either a
- * covariance, whose lower triangle \c covarianceLower() gives, or a lower-triangular root
- * \f$ S \f$ of it, \f$ S S^T = \Sigma \f$, which \c root() gives, or a form of the %Gaussian other than
+ * covariance, whose lower triangle \c covarianceLower() gives, or a root \f$ S \f$ of it,
+ * \f$ S S^T = \Sigma \f$, which \c root() gives, or a form of the %Gaussian other than
  * the information forms (GaussianForm), whose covarianceRoot() never fails. A GaussianParams, a Gaussian,
  * and a GaussianMarginal give the covariance; a SqrtGaussianParams and a SqrtGaussian give the
- * root, and a UdGaussianParams and a UdGaussian the upper-triangular root \f$ U D^{1/2} \f$; the
+ * lower-triangular root, and a UdGaussianParams and a UdGaussian the upper-triangular root \f$ U D^{1/2} \f$; the
  * sigma-point methods' axes take a root from either as a factor (Transform::root()), and the covariance
- * is formed only where a method needs it. The information forms are not inputs,
+ * is formed only where a method needs it. A sigma-point method that names no axes spreads an input from
+ * the axes its <tt>Axes</tt> states, as a form does, which take its own root as it is, or from
+ * roots::DefaultAxes where it states none (decisions.md [sigma-point-axes]). The information forms are not inputs,
  * since their mean fails where the precision is singular: convert one with toSqrt() or
  * toGaussian(), which report that failure.
  */
@@ -62,9 +64,58 @@ namespace internal
 template <typename Input>
 inline constexpr bool givesInputRoot = !requires(Input const & input) { input.covarianceLower(); };
 
+/** The axes the UncertainInput \a Input is spread from by a sigma-point method that names none (decisions.md
+ * [sigma-point-axes]): its own <tt>Axes</tt>, as a form states them, or its parameters' (a density's
+ * <tt>ParamsType</tt>), and roots::DefaultAxes where it states none.
+ */
+template <typename Input>
+struct InputAxesOf
+{
+    using type = roots::DefaultAxes;  ///< roots::DefaultAxes
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Input>
+    requires(
+        requires { typename Input::ParamsType::Axes; } && !requires { typename Input::Axes; }
+    )
+struct InputAxesOf<Input>
+{
+    using type = typename Input::ParamsType::Axes;
+};
+
+template <typename Input>
+    requires requires { typename Input::Axes; }
+struct InputAxesOf<Input>
+{
+    using type = typename Input::Axes;
+};
+
+/// \endcond
+
+/** The axes of \a Input (InputAxesOf). */
+template <typename Input>
+using InputAxes = typename InputAxesOf<Input>::type;
+
+/** The triangle of the axes \a A, where they are roots::Triangular, alone or first in a list: what a step that
+ * keeps a root of a block of an input in a triangle keeps it in. Lower for any other axes.
+ */
+template <typename A>
+inline constexpr Eigen::UpLoType axesTriangle = Eigen::Lower;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <Eigen::UpLoType Triangle>
+inline constexpr Eigen::UpLoType axesTriangle<roots::Triangular<Triangle>>{Triangle};
+
+template <Eigen::UpLoType Triangle, typename... Fallbacks>
+inline constexpr Eigen::UpLoType axesTriangle<roots::WithFallbacks<roots::Triangular<Triangle>, Fallbacks...>>{
+    Triangle
+};
+
+/// \endcond
+
 /** \returns a root \f$ S \f$ of the covariance of \a input, \f$ S S^T = \Sigma \f$, where it gives one
- * (givesInputRoot): its \c root(), lower triangular, or a form's covarianceRoot(), in the triangle the form
- * states (rootTriangle)
+ * (givesInputRoot): its \c root(), or a form's covarianceRoot(), in the triangle the form states (rootTriangle)
  */
 template <typename Input>
     requires givesInputRoot<Input>
@@ -169,12 +220,12 @@ using CrossMatrixOf = MatrixOf<
     maxValueDimensionAtCompileTime<DifferenceSpace<InputSpace>>,
     maxValueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>>;
 
-/** Whether the square \a root is lower triangular with a positive diagonal, as a Cholesky factor
- * is, so that a solve with it is a triangular one.
+/** Whether the square \a root is triangular in \a Triangle with a positive diagonal, as a form's
+ * Triangular axes give it, so that a solve with it is a triangular one.
  */
-template <typename Derived>
+template <Eigen::UpLoType Triangle, typename Derived>
 [[nodiscard]] bool
-isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
+isInvertibleTriangular(Eigen::MatrixBase<Derived> const & root)
 {
     using Scalar = typename Derived::Scalar;
     for (Eigen::Index j = 0; j < root.cols(); ++j)
@@ -183,7 +234,10 @@ isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
         {
             return false;
         }
-        for (Eigen::Index i = 0; i < j; ++i)
+        // The other triangle: above the diagonal for a lower root, below it for an upper one.
+        Eigen::Index const begin = Triangle == Eigen::Lower ? 0 : j + 1;
+        Eigen::Index const end = Triangle == Eigen::Lower ? j : root.rows();
+        for (Eigen::Index i = begin; i < end; ++i)
         {
             if (root(i, j) != Scalar(0))
             {
@@ -197,7 +251,8 @@ isInvertibleLowerTriangular(Eigen::MatrixBase<Derived> const & root)
 /** \returns a solution \f$ X \f$ of \f$ S^T X = \Psi \f$ for the root \a root, \f$ S \f$, and
  * \a whitened, \f$ \Psi \f$, \f$ S^{-T} \Psi = P^{-1} \Sigma_{xy} \f$ where \f$ S \f$ is invertible, so
  * that \f$ X^T = \Psi^T S^{-1} \f$ is the Jacobian of the root form (decisions.md [linearization-forms]): by a
- * triangular solve when \f$ S \f$ is a Cholesky factor, and otherwise by a pivoted LDLT of
+ * triangular solve when \f$ S \f$ is triangular with a positive diagonal, as a form's own axes give it, in
+ * either triangle, and otherwise by a pivoted LDLT of
  * \f$ P = S S^T \f$ applied to \f$ \Sigma_{xy} = S \Psi \f$, which allocates nothing on a bounded size.
  * Where a semidefinite input's root has a zero column, whose row of \f$ \Psi \f$ is zero, the LDLT
  * drops the directions \f$ P \f$ does not span, and any solution serves: they differ only in
@@ -214,9 +269,13 @@ solveWithRoot(Eigen::MatrixBase<Root> const & root, Eigen::MatrixBase<Whitened> 
     // MSVC can't form an empty solve.
     if constexpr (Root::RowsAtCompileTime != 0)
     {
-        if (isInvertibleLowerTriangular(root))
+        if (isInvertibleTriangular<Eigen::Lower>(root))
         {
             solveInPlace(root.template triangularView<Eigen::Lower>().transpose(), result);
+        }
+        else if (isInvertibleTriangular<Eigen::Upper>(root))
+        {
+            solveInPlace(root.template triangularView<Eigen::Upper>().transpose(), result);
         }
         else
         {
@@ -447,6 +506,158 @@ private:
     OutputType m_output;         ///< the output, its covariance the sum of the three
     FactorMatrix m_factor;       ///< \f$ H \f$ or \f$ S \f$
     CrossMatrix m_cross;         ///< \f$ \Sigma_{xy} \f$ or \f$ \Psi \f$
+};
+
+/** \ingroup Transforms
+ * The result of transform() with an input marked by withSecondDifferences(): an OutputWithCross in
+ * the root form, which condition() takes as it is, with the second differences of the output along
+ * the columns of the root \f$ S \f$ (decisions.md [splitting-hooks]).
+ *
+ * Column \f$ j \f$ is \f$ \tfrac12 (e_{+j} + e_{-j}) - e_0 \f$, from the output deviations
+ * \f$ e \f$ about the mean at the center and at the pair of points \f$ \mu \boxplus \pm c \, S_j \f$
+ * the method evaluated anyway, so it costs no further evaluation. For a function quadratic over the
+ * spread it is \f$ \tfrac{c^2}{2} S_j^T \nabla^2 f_k \, S_j \f$ in row \f$ k \f$, the curvature along
+ * \f$ S_j \f$ that the best affine fit misses; with roots::along() the first column of \f$ S \f$ is
+ * the given direction. The scale \f$ c \f$ is the method's: \f$ \sqrt{n + \lambda} \f$ for
+ * Unscented's points, and the outermost node for GaussHermite's. Along a coordinate a model declares
+ * affine (decisions.md [affine-coordinates]) the points do not move and the column is zero.
+ *
+ * \tparam InputSpace   space of the marked input
+ * \tparam OutputSpace  space of the output
+ */
+template <typename InputSpace, typename OutputSpace, typename Scalar = double>
+class OutputWithSecondDifferences : public OutputWithCross<InputSpace, OutputSpace, RootForm, Scalar>
+{
+    /** The root form this extends. */
+    using Base = OutputWithCross<InputSpace, OutputSpace, RootForm, Scalar>;
+
+public:
+
+    /** The second differences' type: output differences by input differences, as a Jacobian's. */
+    using SecondDifferencesMatrix = typename Base::JacobianMatrix;
+
+    /** The root form \a withCross, and \a secondDifferences, a column per column of its root. */
+    template <MatrixExpression Second>
+    OutputWithSecondDifferences(Base withCross, Second && secondDifferences)
+        : Base{std::move(withCross)}
+        , m_secondDifferences{std::forward<Second>(secondDifferences)}
+    {
+        EMRYS_FILTER_ASSERT(
+            m_secondDifferences.rows() == this->output().differenceDimension()
+            && m_secondDifferences.cols() == this->root().cols()
+            && "the second differences must have a row per output coordinate and a column per column of the root"
+        );
+    }
+
+    /** \returns the second differences, \f$ \tfrac12 (e_{+j} + e_{-j}) - e_0 \f$ in column \f$ j \f$ */
+    [[nodiscard]] SecondDifferencesMatrix const &
+    secondDifferences() const
+    {
+        return m_secondDifferences;
+    }
+
+    /** Refused at compile time: the mixed block is the differenced Jacobians in a model's affine
+     * coordinates, which only the factored transform evaluates (see OutputWithMixedSecondDifferences).
+     */
+    template <typename Unused = void>
+    void
+    mixedSecondDifferences(Eigen::Index /*k*/ = 0) const
+    {
+        static_assert(
+            !std::is_same_v<Unused, Unused>,
+            "mixedSecondDifferences() is kept by a transform whose model declares affine(), whose points carry its "
+            "Jacobian in those coordinates; without affine() there is no mixed block"
+        );
+    }
+
+private:
+
+    SecondDifferencesMatrix m_secondDifferences;  ///< a column per column of the root
+};
+
+/** \ingroup Transforms
+ * The result of transform() with an input marked by withSecondDifferences() where the model declares
+ * affine() and a sigma-point method factors those coordinates out (decisions.md [affine-coordinates],
+ * [splitting-hooks]): an OutputWithSecondDifferences with the mixed block too, from the Jacobians in the
+ * affine coordinates that the factored transform evaluates at each point anyway.
+ *
+ * Block \f$ k \f$ of mixedSecondDifferences(), for output difference coordinate \f$ k \f$, has a row
+ * per column \f$ S_j \f$ of the marked input's root and a column per affine coordinate \f$ a \f$ of the
+ * joint input, in the order of reads(): \f$ \tfrac12 (h_{+j} - h_{-j}) \f$, with \f$ h \f$ the row of
+ * the Jacobian in the affine coordinates at the pair of points \f$ \mu \boxplus \pm c \, S_j \f$. For a
+ * function affine in \f$ x_a \f$ and at most quadratic over the spread, it is
+ * \f$ c \, S_j^T \partial^2 f_k / \partial x \, \partial x_a \f$ exactly, the term of the Hessian that
+ * couples the spread to the affine coordinates, which the second differences, zero along \f$ x_a \f$,
+ * leave out. A row for a column along an affine coordinate is zero, since the points do not move along
+ * it, and so is a column of an affine item whose Jacobian the model shares, which is the same at every
+ * point.
+ *
+ * \tparam InputSpace     space of the marked input
+ * \tparam OutputSpace    space of the output
+ * \tparam AffineSize     the number of affine coordinates, or Eigen::Dynamic
+ * \tparam AffineMaxSize  a bound on it, or Eigen::Dynamic
+ */
+template <
+    typename InputSpace,
+    typename OutputSpace,
+    typename Scalar = double,
+    int AffineSize = Eigen::Dynamic,
+    int AffineMaxSize = Eigen::Dynamic>
+class OutputWithMixedSecondDifferences : public OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>
+{
+    /** What this extends. */
+    using Base = OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>;
+
+    /// \a A times \a B, or Eigen::Dynamic if either is
+    template <int A, int B>
+    static constexpr int Product = A == Eigen::Dynamic || B == Eigen::Dynamic ? Eigen::Dynamic : A * B;
+
+    static constexpr int Rows = valueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>;  ///< output differences
+    static constexpr int MaxRows = maxValueDimensionAtCompileTime<DifferenceSpace<OutputSpace>>;    ///< a bound
+    static constexpr int Columns = valueDimensionAtCompileTime<DifferenceSpace<InputSpace>>;        ///< root columns
+    static constexpr int MaxColumns = maxValueDimensionAtCompileTime<DifferenceSpace<InputSpace>>;  ///< a bound
+
+public:
+
+    /** The mixed block: a block of rows per output difference coordinate, stacked, each with a row per
+     * column of the root and a column per affine coordinate.
+     */
+    using MixedMatrix =
+        internal::MatrixOf<Scalar, Product<Rows, Columns>, AffineSize, Product<MaxRows, MaxColumns>, AffineMaxSize>;
+
+    /** \a second, with the mixed block \a mixed. */
+    template <MatrixExpression Mixed>
+    OutputWithMixedSecondDifferences(Base second, Mixed && mixed)
+        : Base{std::move(second)}
+        , m_mixed{std::forward<Mixed>(mixed)}
+    {
+        EMRYS_FILTER_ASSERT(
+            m_mixed.rows() == this->output().differenceDimension() * this->root().cols()
+            && "the mixed block has a row per output coordinate and column of the root"
+        );
+    }
+
+    /** \returns the mixed block, its blocks for the output difference coordinates stacked in order */
+    [[nodiscard]] MixedMatrix const &
+    mixedSecondDifferences() const
+    {
+        return m_mixed;
+    }
+
+    /** \returns block \a k of the mixed block: \f$ \tfrac12 (h_{+j} - h_{-j}) \f$ of output difference
+     * coordinate \a k in row \f$ j \f$
+     */
+    [[nodiscard]] auto
+    mixedSecondDifferences(Eigen::Index k) const
+    {
+        Eigen::Index const n = this->root().cols();
+        EMRYS_FILTER_ASSERT(k >= 0 && k < this->output().differenceDimension() && "k is an output coordinate");
+        return m_mixed.middleRows(k * n, n);
+    }
+
+private:
+
+    MixedMatrix m_mixed;  ///< a block of rows per output coordinate
 };
 
 namespace internal

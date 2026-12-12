@@ -49,7 +49,7 @@ struct Batched
     Eigen::Index size = internal::defaultBatchSize;  ///< the most points of a call, at least one
 };
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns the named argument that the function of the model, log-likelihood, or transform it is
  * given to takes every point at once, at most 65536 in one call: a measurement model's
  * <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>, or a
@@ -75,7 +75,7 @@ batched()
     return {};
 }
 
-/** \ingroup Models
+/** \ingroup NamedArguments
  * \returns batched() with at most \a size points in one call: a run-time value, to be tuned to the
  * function, larger where a call has a fixed cost such as a lock or a device's dispatch and smaller
  * where a point's input and output are large

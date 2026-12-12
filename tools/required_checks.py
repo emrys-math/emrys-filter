@@ -29,7 +29,7 @@ BASES = {'land': 'next', 'pr': 'origin/dev'}
 
 COMPILED = r'^(include|tests|examples|benchmarks|skills|cmake)/|(^|/)CMakeLists\.txt$|^CMakePresets\.json$'
 HEADERS = r'^include/'
-SOURCES = r'\.(h|cpp)$'
+SOURCES = r'\.(h|cpp)$|(^|/)\.clang-format$'
 
 
 @dataclasses.dataclass
@@ -73,6 +73,14 @@ CHECKS = [
     Check('decisions', 'land', 'python tools/check_decisions.py', r'.'),
     Check('bibliography', 'land', 'python tools/check_bibliography.py',
           r'^docs/reference/bibliography\.md$|^tools/check_bibliography\.py$'),
+    Check('user pages', 'land', 'python tools/check_user_pages.py',
+          r'^docs/|^examples/|^cmake/EmrysFilterUserPages\.cmake$'
+          r'|^include/|^tools/(check_user_pages|doxygen_markdown_filter|doxygen_header_filter)\.py$'),
+    Check('page code', 'land', 'python tools/page_snippets.py --check',
+          r'^docs/|^tests/pages/|^cmake/EmrysFilterUserPages\.cmake$'
+          r'|^tools/(page_snippets|doxygen_markdown_filter)\.py$'),
+    Check('lookup', 'land', 'python tools/lookup_tables.py --check',
+          r'^docs/lookup\.md$|^(tests|examples|benchmarks)/|^tools/lookup_tables\.py$'),
     Check('compile-error claims', 'land', 'python tools/check_compile_errors.py',
           HEADERS + r'|^tests/(\w+/)?compile_errors\.|^tools/check_compile_errors\.py$'),
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
@@ -85,9 +93,12 @@ CHECKS = [
     Check('msvc compile errors', 'pr',
           'cmake --workflow --preset msvc-compile-errors (from an x64 developer environment)', COMPILE_ERRORS),
     Check('doxygen', 'pr', 'cmake --build build/docs --target docs (configured with EMRYS_FILTER_BUILD_DOCS)',
-          HEADERS + r'|^docs/|^README\.md$'),
+          HEADERS + r'|^docs/|^README\.md$|^tools/(doxygen_(markdown|header)_filter|link_page_names|publish_markdown)\.py$'
+          r'|^cmake/EmrysFilterUserPages\.cmake$'),
     Check('policies', 'pr', 'python tools/check_policies.py build/docs/docs/xml (after the docs target)',
           HEADERS + r'|^tests/policies\.cpp$|^tools/check_policies\.py$'),
+    Check('lookup groups', 'pr', 'python tools/lookup_tables.py --check build/docs/docs/xml (after the docs target)',
+          HEADERS + r'|^docs/lookup\.md$|^tools/lookup_tables\.py$'),
     # A Release build defines NDEBUG, so a name only an assertion reads is unused there: the runners
     # and the compile-cost units, which include each public header alone, build with warnings as errors.
     Check('release', 'pr', 'cmake --workflow --preset clang-release, and gcc-release (in WSL)',
@@ -134,6 +145,9 @@ CI_INPUTS = {
     'layers': ['layers'],
     'decisions': ['layers'],
     'bibliography': ['layers'],
+    'user pages': ['layers'],
+    'page code': ['layers'],
+    'lookup': ['layers'],
     'compile-error claims': ['layers'],
     'clang': ['clang'],
     'clang compile errors': ['clang'],
@@ -143,6 +157,7 @@ CI_INPUTS = {
     'gcc compile errors': ['gcc'],
     'doxygen': ['docs'],
     'policies': ['docs'],
+    'lookup groups': ['docs'],
     'release': ['release'],
     'clang-sanitize': ['clang_sanitize'],
     'coverage': ['coverage'],

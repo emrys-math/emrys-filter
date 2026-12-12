@@ -125,6 +125,53 @@ lowerTriangularRoot(Eigen::MatrixBase<Derived> const & a)
     return factor;
 }
 
+/** \returns the upper-triangular \f$ U \f$, square with \a a's rows, with
+ * \f$ U U^T = A A^T \f$ for the wide (or square) \a a: lowerTriangularRoot() of \f$ J A \f$, for the
+ * exchange matrix \f$ J \f$ that reverses the rows, with its rows and columns reversed, since
+ * \f$ J L J \f$ is upper triangular and \f$ (J L J)(J L J)^T = J (J A A^T J) J = A A^T \f$. With fewer
+ * columns than rows the leading columns of \f$ U \f$ are zero.
+ */
+template <typename Derived>
+[[nodiscard]] Eigen::Matrix<
+    typename Derived::Scalar,
+    Derived::RowsAtCompileTime,
+    Derived::RowsAtCompileTime,
+    Eigen::ColMajor,
+    Derived::MaxRowsAtCompileTime,
+    Derived::MaxRowsAtCompileTime>
+upperTriangularRoot(Eigen::MatrixBase<Derived> const & a)
+{
+    using Plain = Eigen::Matrix<
+        typename Derived::Scalar,
+        Derived::RowsAtCompileTime,
+        Derived::ColsAtCompileTime,
+        Eigen::ColMajor,
+        Derived::MaxRowsAtCompileTime,
+        Derived::MaxColsAtCompileTime>;
+    Plain const reversed = a.colwise().reverse();
+    auto factor = lowerTriangularRoot(reversed);
+    factor.reverseInPlace();
+    return factor;
+}
+
+/** \returns the triangular root of \f$ A A^T \f$ for the wide (or square) \a a in \a Triangle,
+ * `Eigen::Lower` (lowerTriangularRoot()) or `Eigen::Upper` (upperTriangularRoot()).
+ */
+template <Eigen::UpLoType Triangle, typename Derived>
+[[nodiscard]] auto
+triangularRootIn(Eigen::MatrixBase<Derived> const & a)
+{
+    static_assert(Triangle == Eigen::Lower || Triangle == Eigen::Upper);
+    if constexpr (Triangle == Eigen::Lower)
+    {
+        return lowerTriangularRoot(a);
+    }
+    else
+    {
+        return upperTriangularRoot(a);
+    }
+}
+
 }  // namespace internal
 
 }  // namespace Emrys

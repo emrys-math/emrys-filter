@@ -38,7 +38,7 @@ It comes from three places:
 - `KalmanFilter::propagateJoint(dt, inputs...)` (or `propagateJoint(inputs...)` over a fixed-step model), which moves the filter's state exactly as `propagate()` does and returns the joint;
 - the IMM, mixture, and hidden Markov filters' own `propagateJoint()`, which return their own joint types (§6, §7, §9).
 
-The cross-covariance comes from `transform()` with the state marked `withCross()` (the Transforms module page), so it exists for every method, including those with no Jacobian. For an affine step it is $P_{k \mid k} F^T$; the §3 example checks that it is exactly that (`cross = P F^T: 0.0e+00`), and the test `PropagateJointHoldsThePriorThePropagationAndTheirCross` checks it under Linearized and Unscented to 1e-12, and `PropagateJointWithAFixedStepModelAndAFilter` through a fixed-step model's cached transition.
+The cross-covariance comes from `transform()` with the state marked `withCross()` ([transforms.md](../transforms.md)), so it exists for every method, including those with no Jacobian. For an affine step it is $P_{k \mid k} F^T$; the §3 example checks that it is exactly that (`cross = P F^T: 0.0e+00`), and the test `PropagateJointHoldsThePriorThePropagationAndTheirCross` checks it under Linearized and Unscented to 1e-12, and `PropagateJointWithAFixedStepModelAndAFilter` through a fixed-step model's cached transition.
 
 ## 2. The backward step: `smoothStep()`
 

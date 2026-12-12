@@ -2,8 +2,8 @@
 // rule; along(d) puts the first pair of points on the line through the mean along d; the axes leave a linear
 // function's moments alone and move a nonlinear one's; the axes of the user's own in tests/user_axes.h spread a
 // transform's points; and a spread rule is a method wherever a rule is, in an update and as the method an Iterated
-// relinearizes. That every form now spreads the same points is in sqrt_filters.cpp, info_filter.cpp, and
-// iterated_forms.cpp, whose Kalman tolerances are rounding.
+// relinearizes. That each form spreads from its own axes when a rule names none is in sqrt_filters.cpp,
+// info_filter.cpp, ud_filter_methods.cpp, and iterated_forms.cpp, whose Kalman tolerances are rounding.
 
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Transform.h>
@@ -195,10 +195,9 @@ TEST(Spread, AnUpdateByCholeskyAxesOnAPositiveDefinitePriorIsTheRules)
         Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::cubature()), Emrys::linearizedAbout(prior))
     );
     // The square-root and information forms take the spread too, and equal the Kalman filter under it.
-    expectFormsEqualKalman(makeModel(), makeInitial(), [&](int k) {
-        return makeRangeBearing(rangeBearingAt(k), spread);
-    });
-    expectFormsEqualKalman(makeModel(), makeInitial(), [&](int k) {
-        return makeRangeBearing(rangeBearingAt(k), methods::iterated(spread));
-    });
+    auto const byMethod = [](int k, auto const & by) {
+        return makeRangeBearing(rangeBearingAt(k), by);
+    };
+    expectFormsEqualKalman(makeModel(), makeInitial(), spread, byMethod);
+    expectFormsEqualKalman(makeModel(), makeInitial(), methods::iterated(spread), byMethod);
 }

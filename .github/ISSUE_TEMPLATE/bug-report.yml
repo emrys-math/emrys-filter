@@ -9,7 +9,7 @@ body:
         A bug report is most useful with a program short enough to paste, the exact compiler
         and Eigen version, and the commit or tag of the library. A wrong estimate needs the
         number you expected and why; `simulate()` and the NIS and NEES monitors in
-        `docs/usage.md`, "Checking an estimator", give one. A precondition failure
+        `docs/checking.md` give one. A precondition failure
         (`EMRYS_FILTER_ASSERT`) that names a wrong input is not a bug unless the input is right.
         A memory error, or a call that never returns, caused by the values passed in is a
         vulnerability: report it privately, as `SECURITY.md` says, and not here.

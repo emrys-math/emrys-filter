@@ -418,6 +418,9 @@ jobs:
       - name: Check that each policy namespace holds only its kind
         run: python3 tools/check_policies.py build/docs/docs/xml
 
+      - name: Check that the lookup page lists each named argument and mark of the reference's groups
+        run: python3 tools/lookup_tables.py --check build/docs/docs/xml
+
       # Every entity is documented and WARN_AS_ERROR = FAIL_ON_WARNINGS (docs/CMakeLists.txt), so
       # an undocumented one fails the step above; this lists what it found.
       - name: Show warnings
@@ -544,6 +547,15 @@ jobs:
 
       - name: Check that every bibliography entry gives its DOI and a free copy, or says it has none
         run: python3 tools/check_bibliography.py
+
+      - name: Check the links of the user's pages and that each is under one chapter of their map
+        run: python3 tools/check_user_pages.py
+
+      - name: Check that each code block of the user's pages is copied from its compiled file
+        run: python3 tools/page_snippets.py --check
+
+      - name: Check that each pair of the lookup page is compiled, or refused by a negative compile test
+        run: python3 tools/lookup_tables.py --check
 
       - name: Check that every claimed compile error has a negative compile test
         run: python3 tools/check_compile_errors.py

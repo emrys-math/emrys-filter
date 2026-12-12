@@ -14,7 +14,10 @@ find_package(Doxygen REQUIRED)
 set(DOXYGEN_PROJECT_NAME "${PROJECT_NAME}")
 set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION}")
 set(DOXYGEN_PROJECT_BRIEF "${PROJECT_DESCRIPTION}")
-set(DOXYGEN_STRIP_FROM_PATH "${PROJECT_SOURCE_DIR}/include")
+# A header is named from include/, as it is included, and a page of docs/ from the repository's
+# root, which also names the page's HTML file, so that file's name does not hold the path of the
+# machine that built it.
+set(DOXYGEN_STRIP_FROM_PATH "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}")
 set(DOXYGEN_STRIP_FROM_INC_PATH "${PROJECT_SOURCE_DIR}/include")
 set(DOXYGEN_FILE_PATTERNS *.h *.md)
 set(DOXYGEN_RECURSIVE YES)
@@ -78,9 +81,55 @@ set(DOXYGEN_FULL_SIDEBAR NO)
 set(DOXYGEN_HTML_COLORSTYLE LIGHT)
 set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpage.md")
 
+# The user's pages, which docs/usage.md lists by chapter, are pages of the reference too. They are
+# written in the Markdown GitHub renders (docs/design/style.md, Documentation), and
+# tools/doxygen_markdown_filter.py turns what Doxygen would read otherwise into what it reads:
+# GitHub's math, the ids of pages and headings, the links that leave the reference, and the map's
+# chapters, which become pages with the pages they list under them. A header names a page by its
+# path, which tools/doxygen_header_filter.py turns into a reference to the page.
+include("${PROJECT_SOURCE_DIR}/cmake/EmrysFilterUserPages.cmake")
+list(TRANSFORM EMRYS_FILTER_USER_PAGES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
+  OUTPUT_VARIABLE EMRYS_FILTER_USER_PAGE_FILES)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Doxygen runs the filter through the shell, with the file's name after it, once or more for every
+# file, so Python starts without its site packages, which the filters don't import. On Windows the
+# shell is cmd, which takes the first and last quotation marks off a command that begins with one,
+# so there the command begins with `call`.
+set(DOXYGEN_FILTER_PATTERNS)
+foreach(filter IN ITEMS md=doxygen_markdown_filter h=doxygen_header_filter)
+  string(REGEX MATCH "^[^=]+" extension "${filter}")
+  string(REGEX REPLACE "^[^=]+=" "" script "${filter}")
+  set(command "\\\"${Python3_EXECUTABLE}\\\" -S -E \\\"${PROJECT_SOURCE_DIR}/tools/${script}.py\\\"")
+  if(CMAKE_HOST_WIN32)
+    string(PREPEND command "call ")
+  endif()
+  list(APPEND DOXYGEN_FILTER_PATTERNS "*.${extension}=${command}")
+endforeach()
+
 doxygen_add_docs(docs
   "${PROJECT_SOURCE_DIR}/include/EmrysFilter"
   "${CMAKE_CURRENT_SOURCE_DIR}/reference"
+  ${EMRYS_FILTER_USER_PAGE_FILES}
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   COMMENT "Generating the reference documentation with Doxygen"
+)
+
+# A page names the library's types and functions without `Emrys::`, and Doxygen links a name in a
+# Markdown page only when it is qualified, so tools/link_page_names.py links them in the HTML, from
+# the XML's index of the same run.
+add_custom_command(TARGET docs POST_BUILD
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/link_page_names.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/html" "${CMAKE_CURRENT_BINARY_DIR}/xml"
+  COMMENT "Linking the names in the user's pages to the reference"
+  VERBATIM
+)
+
+# The same pages as the Markdown they are written in, beside the HTML Doxygen wrote from them, with
+# the example programs and llms.txt, the index of them an agent asks a site for: what an agent
+# reads that has the published reference and neither the repository nor the installed skill.
+add_custom_command(TARGET docs POST_BUILD
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/publish_markdown.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/html"
+  COMMENT "Copying the user's pages as Markdown, and writing llms.txt"
+  VERBATIM
 )

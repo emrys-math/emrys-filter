@@ -187,6 +187,8 @@ struct Faulty
     static constexpr bool IsSqrtForm = false;
     static constexpr Eigen::UpLoType RootTriangle = Eigen::Lower;
 
+    using Axes = Emrys::roots::DefaultAxes;
+
     bool meanFails = false;
     bool matricesFail = false;
     SpaceType m_space{};

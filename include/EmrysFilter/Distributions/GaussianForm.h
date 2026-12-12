@@ -42,7 +42,10 @@ namespace Emrys
  * covariance and square-root forms and upper triangular in the U-D form and the information forms, the triangle
  * each gets without a second factorization, and each form states its triangle as
  * <tt>static constexpr Eigen::UpLoType RootTriangle</tt> (rootTriangle), which no code infers from the other
- * constants. mean() returns the mean, a
+ * constants. Each also states the axes a sigma-point method that names none spreads it from, as
+ * <tt>Axes</tt> (decisions.md [sigma-point-axes]): the library's forms the Triangular axes of their
+ * RootTriangle, falling back to roots::Pivoted, stated rather than derived from the triangle, since a form
+ * whose root is in no triangle would state others. mean() returns the mean, a
  * reference or, in a marginal, an expression, or a \c std::expected of it in the information forms, where
  * it is a solve that fails while the precision is singular.
  */
@@ -55,6 +58,7 @@ concept GaussianForm = requires(G const & g) {
     { G::IsInfoForm } -> std::convertible_to<bool>;
     { G::IsSqrtForm } -> std::convertible_to<bool>;
     requires std::same_as<std::remove_cv_t<decltype(G::RootTriangle)>, Eigen::UpLoType>;
+    requires Axes<typename G::Axes>;
     { g.space() } -> std::same_as<typename G::SpaceType const &>;
     { g.valueDimension() } -> std::same_as<Eigen::Index>;
     { g.differenceDimension() } -> std::same_as<Eigen::Index>;

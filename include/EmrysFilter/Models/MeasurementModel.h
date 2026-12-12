@@ -1057,6 +1057,11 @@ measurementModel(F && function, NamedArguments &&... namedArguments)
     }
     else if constexpr (internal::hasAffineConstants<NamedArguments...>)
     {
+        static_assert(
+            !internal::writesPointHessians<F>,
+            "a function given writesHessians() writes the Hessians of its whole input, which constant terms in "
+            "affine() would add to; read the constant block as an input of the function instead"
+        );
         // Constant items of affine() become inputs read and factored as any affine one, and the
         // function adds their term (Models/AffineConstants.h).
         return internal::withAffineConstants(

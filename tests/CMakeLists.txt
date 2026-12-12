@@ -90,6 +90,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/component.cpp
     Distributions/gaussian_forms.cpp
     Distributions/info_gaussian.cpp
+    Distributions/splitting.cpp
     Distributions/ud_gaussian.cpp
   )
 endif()
@@ -136,6 +137,9 @@ endif()
 if(EMRYS_FILTER_TEST_SHARD_models)
   emrys_filter_unit_tests(emrys_filter_model_tests
     Models/spread.cpp
+    Models/second_differences.cpp
+    Models/hessians.cpp
+    Models/nonlinear_split.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp
     Models/covariance_updates.cpp
@@ -173,6 +177,31 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/cramer_rao.cpp
     Models/simulation.cpp
     Models/emission.cpp
+  )
+endif()
+
+# The code that the user's pages show (docs/usage.md lists the pages): each C++ block of a page is a
+# region of one of these files, which tools/page_snippets.py copies into the page, so that what a
+# page shows compiles with every compiler and runs. tests/pages/.clang-format formats them for a page.
+if(EMRYS_FILTER_TEST_SHARD_programs)
+  emrys_filter_unit_tests(emrys_filter_page_tests
+    pages/spaces.cpp
+    pages/manifolds.cpp
+    pages/distributions.cpp
+    pages/process_models.cpp
+    pages/measurement_models.cpp
+    pages/filters.cpp
+    pages/kalman_forms.cpp
+    pages/mixture_filters.cpp
+    pages/multiple_models.cpp
+    pages/particle_filters.cpp
+    pages/grid_filters.cpp
+    pages/smoothers.cpp
+    pages/upkeep.cpp
+    pages/checking.cpp
+    pages/extending.cpp
+    pages/quick_reference.cpp
+    pages/lookup.cpp
   )
 endif()
 

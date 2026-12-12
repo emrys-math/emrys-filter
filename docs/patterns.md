@@ -1,9 +1,10 @@
 # How EmrysFilter's calls are written
 
-An estimator in EmrysFilter is built from calls inside calls, such as `measurementModel(h, reads(...), additiveNoise(on<Range>(R)))`. Each piece of such an expression follows one of a few patterns, and each pattern has one purpose. This page names the patterns, says what each is for, and says how to tell which one a call is. [usage.md](usage.md) shows how to build an estimator from them.
+An estimator in EmrysFilter is built from calls inside calls, such as `measurementModel(h, reads(...), additiveNoise(on<Range>(R)))`. Each piece of such an expression follows one of a few patterns, and each pattern has one purpose. This page names the patterns, says what each is for, and says how to tell which one a call is. [usage.md](usage.md) lists the pages that show how to build an estimator from them.
 
 ## One measurement, taken apart
 
+<!-- snippet: tests/pages/filters.cpp one-measurement-tags one-measurement -->
 ```cpp
 struct Position : Emrys::Linear<2> {};
 struct Range : Emrys::Linear<1> {};
@@ -18,10 +19,11 @@ auto const range = Emrys::measurementModel(
     Emrys::writes(Emrys::path<Range>),
     Emrys::additiveNoise(Emrys::on<Range>(rangeNoise)));
 
-auto const updated = filter.update(
-    Emrys::observe(Emrys::methods::unscented(), range, z));
-if (!updated)
+auto const updated =
+    filter.update(Emrys::observe(Emrys::methods::unscented(), range, z));
+if (!updated) {
     return 1;  // the innovation covariance was not positive definite
+}
 ```
 
 | Piece | Pattern | What it does here |
@@ -53,10 +55,12 @@ A type you name is built with braces on its name. Anything else is built by a fu
 
 Hold what a function in `Emrys` returns in `auto const`. A static function is always of a type you name, so its result's type can be written. A condition you can check with one comparison per value, such as a positive variance or a probability between zero and one, is not reported by the build: the constructor asserts it, in a Debug build, and you make sure of it before the call. A condition that takes the library's own computation to check is reported, and a checked build is tested before its value is used:
 
+<!-- snippet: tests/pages/spaces.cpp checked-factory -->
 ```cpp
 auto const made = Emrys::ContinuousTimeMarkovChain<Maneuver>::create(rates);
-if (!made)
+if (!made) {
     return 1;  // made.error() says what is wrong with the rates
+}
 auto const & chain = *made;
 ```
 
@@ -69,7 +73,7 @@ The types below are built with braces and no template arguments, which they dedu
 | Type | Arguments | What they are |
 |---|---|---|
 | `KalmanFilter`, `SqrtKalmanFilter`, `InfoFilter`, `SqrtInfoFilter`, `UdKalmanFilter` | `{model, prior, [method], [upkeep]}` | The prior is a `GaussianParams`, `SqrtGaussianParams`, `InfoGaussianParams`, `SqrtInfoGaussianParams`, or `UdGaussianParams`, in the order of the filters |
-| `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote (usage.md, Writing a recursion), which holds the model and the method |
+| `KalmanFilter` | `{recursion, prior, [upkeep]}` | A recursion you wrote ([recursions.md](recursions.md)), which holds the model and the method |
 | `GaussianMixtureFilter` | `{model, mixture, [method], [upkeep]}` | A `GaussianMixtureParams` |
 | `MixtureFilter` | `{model, mixture, [method], [upkeep]}`, `{chain, motion, mixture, [method], [upkeep]}`, `{recursion, mixture, [upkeep]}` | A `MixtureParams`; given a chain and a motion, a mixture of `HybridGaussian` components |
 | `ImmFilter` | `{chain, motion, prior, [method], [upkeep]}`, `{model, prior, [method], [upkeep]}`, `{recursion, prior, [upkeep]}` | A `HybridParams`; the model a `SwitchingModel` |
@@ -106,15 +110,7 @@ A policy chooses how an algorithm runs, and holds none of your problem's data. E
 
 A named argument says which parameter of a call a value fills. `additiveNoise(R)` tells `measurementModel()` that `R` is the noise; without the wrapper the call could not tell what `R` is. A call takes its named arguments in any order, after its positional ones, and each at most once. `batched()` takes the most points the function is given in one call, `batched(4096)`, or none for the library's default.
 
-| Call | Named arguments it takes |
-|---|---|
-| `processModel(f, ...)` | `reads()` and `writes()`, both or neither; `affine()`, with `reads()`; `continuousNoise()` or `additiveNoise()`; `batched()`; `writesJacobians()` |
-| `measurementModel(h, ...)` | `reads()`; `writes()`; `outputSpace()`; `affine()`, with `reads()`; `additiveNoise()`; `logLikelihood()`; `sample()`; `batched()`; `writesJacobians()` |
-| `transform(method, f, ...)` | `reads()`; `writes()` or `outputSpace()`; `affine()`; `additiveNoise()`; `batched()`; `writesJacobians()` |
-| `logLikelihood(g, ...)` | `batched()` |
-| `affine(...)` | `offset()` |
-| `observe(...)` | `consider()`; `linearizedAbout(reference)` |
-| `propagate(...)` | `linearizedAbout(reference)` |
+[lookup.md](lookup.md) lists the named arguments each call takes and the calls each may be given to, in both directions, and is checked against the code. Some go together. A process model gives `reads()` and `writes()` both or neither, and `continuousNoise()` or `additiveNoise()`, not both. `affine()` names items of `reads()`, or holds one matrix over the whole state. `transform()` takes `writes()` or `outputSpace()`. And `linearizedAbout(reference)` is given to a step, `propagate()` or `update()`, or to one measurement, in `observe()`.
 
 A named argument states a fact of your problem, which is what separates it from a policy: `additiveNoise(R)` holds your covariance, and `methods::unscented()` holds nothing of yours. A call that is given an argument it does not take fails to compile with a message that says why.
 

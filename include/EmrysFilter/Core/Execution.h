@@ -37,77 +37,12 @@ namespace Emrys
  * #include <execution>
  * filter.propagate(std::execution::par, dt, rng);
  * filter.update(std::execution::par, fix);
- * upkeep(std::execution::par, filter.state(), rng);
+ * upkeep::resample(std::execution::par, rng)(filter.state());
  * auto const moments = filter.state().moments(std::execution::par);
  * \endcode
  *
- *  - execution::sequential, the constant of type execution::Sequential, runs plain loops on the
- *    calling thread. It is what every operation did before it took a policy, bitwise, and it
- *    brings in nothing from \c \<execution\>.
- *  - Any policy of the standard library, such as \c std::execution::par or
- *    \c std::execution::par_unseq, runs the loops through \c std::for_each with that policy. The
- *    caller includes \c \<execution\>; with GCC's library, a parallel run also links TBB, without
- *    which the standard library runs the loop on one thread.
- *  - A policy of the user's own, such as a handle to an engine's thread pool where the standard
- *    library's parallel algorithms are absent or unwanted, is any type with a const
- *    <tt>forEachIndex(count, f)</tt> that calls \a f(i) exactly once for each \c i in
- *    <tt>[0, count)</tt>, in any order and possibly at once, and returns when every call has.
- *    Every loop in the library is built on that one operation. It runs the same chunked loops as
- *    a standard policy, so the rest of this list holds for it as for \c par, except where the
- *    scratch comes from. A policy may also have a const <tt>get_allocator()</tt>, from which the
- *    library takes the scratch of its reductions, scans, and compactions, re-bound to each
- *    element type, instead of from the heap; it allocates on the calling thread, before or after
- *    a loop and never inside one, so that allocator need not be safe to call from several
- *    threads. The library calls nothing else on the policy:
- * \code
- * struct PoolPolicy
- * {
- *     ThreadPool * pool;
- *     std::pmr::memory_resource * scratch;
- *
- *     template <typename F>
- *     void
- *     forEachIndex(Eigen::Index count, F const & f) const
- *     {
- *         pool->parallelFor(0, count, f);  // returns when every f(i) has
- *     }
- *
- *     [[nodiscard]] std::pmr::polymorphic_allocator<>
- *     get_allocator() const
- *     {
- *         return scratch;
- *     }
- * };
- *
- * filter.propagate(PoolPolicy{&pool, &arena}, dt, rng);
- * \endcode
- *  - A for-each, which writes one element per index, gives the same result under every policy.
- *    A reduction or a scan, such as a log-sum-exp, a weighted mean, or a cumulative sum, splits
- *    the elements into fixed chunks of internal::chunkSize, runs the chunks under the policy, and
- *    combines their results in order. Its result is the same at any thread count and from run
- *    to run, and differs from Sequential's only by rounding. Below a chunk it is Sequential's.
- *  - The draws from a std::uniform_random_bit_generator stay sequential: they are drawn before a
- *    parallel loop, into scratch, so the loop body is a pure function of its index.
- *  - What a parallel loop calls, such as a model's propagate(), a measurement model's function, or
- *    a ParticleSet::forEach() callback, runs concurrently for different elements, so it must not
- *    write shared state. Under \c par_unseq and \c unseq it must not allocate or synchronize
- *    either, which rules out a space of dynamic size.
- *  - The state's own allocator, unlike a policy's, may be called inside a loop: a result's slot
- *    that grows while its element updates, as a mixture filter's component update does into a
- *    result from emptyUpdate(), asks it for memory from that element's thread. Under a policy
- *    other than Sequential that allocator must be safe to call from several threads, as
- *    \c std::pmr::synchronized_pool_resource is and \c std::pmr::monotonic_buffer_resource is not.
- *  - The standard library's parallel algorithms allocate, and so do the chunks' results, so a
- *    filter's steps allocate nothing (\ref Allocation) only under Sequential. Under a standard
- *    policy that memory comes from the heap, not from the state's allocator, which the standard
- *    algorithms give no way to pass. Under a user's policy the library's scratch is the only
- *    memory a step asks for beyond Sequential's, so a policy with get_allocator() keeps a
- *    filter's steps off the heap.
- *  - \c std::execution::seq is a standard policy like the others, not Sequential: it runs on the
- *    calling thread but takes the chunked path, so it gives the parallel policies' results
- *    bitwise, allocates as they do, and, as the standard says of \c sequenced_policy, calls the
- *    elements in no specified order. It reproduces a parallel run on one thread; Sequential is
- *    the plain loops.
+ * docs/execution.md gives the three kinds of policy, a policy of the user's own among them, what a policy
+ * changes in the results, what a parallel loop may call, and what a step allocates under one.
  */
 
 /** \ingroup Execution

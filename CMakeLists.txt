@@ -81,8 +81,8 @@ include(cmake/EmrysFilterSkills.cmake)
 
 # --- Install ----------------------------------------------------------------
 # The headers, and under share/EmrysFilter the CMake package and what the skills install from:
-# the script, the skills, usage.md, choosing.md, and patterns.md, the bibliography, the examples, and the version
-# in a file.
+# the script, the skills, the user's pages that cmake/EmrysFilterUserPages.cmake lists, the bibliography, the
+# examples, and the version in a file.
 if(EMRYS_FILTER_INSTALL)
   include(CMakePackageConfigHelpers)
   set(EMRYS_FILTER_DATA_DIR ${CMAKE_INSTALL_DATADIR}/EmrysFilter)
@@ -106,6 +106,7 @@ if(EMRYS_FILTER_INSTALL)
     ${CMAKE_CURRENT_BINARY_DIR}/EmrysFilterConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/EmrysFilterConfigVersion.cmake
     cmake/EmrysFilterSkills.cmake
+    cmake/EmrysFilterUserPages.cmake
     DESTINATION ${EMRYS_FILTER_PACKAGE_DIR}
   )
 
@@ -116,7 +117,9 @@ if(EMRYS_FILTER_INSTALL)
     PATTERN CMakeLists.txt EXCLUDE
     PATTERN test_install.cmake EXCLUDE
   )
-  install(FILES docs/usage.md docs/choosing.md docs/patterns.md DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs)
+  include(cmake/EmrysFilterUserPages.cmake)
+  list(TRANSFORM EMRYS_FILTER_USER_PAGES PREPEND docs/ OUTPUT_VARIABLE EMRYS_FILTER_USER_PAGE_FILES)
+  install(FILES ${EMRYS_FILTER_USER_PAGE_FILES} DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs)
   install(FILES docs/reference/bibliography.md DESTINATION ${EMRYS_FILTER_DATA_DIR}/docs/reference)
   file(GLOB EMRYS_FILTER_EXAMPLE_SOURCES examples/*.cpp)
   install(FILES ${EMRYS_FILTER_EXAMPLE_SOURCES} DESTINATION ${EMRYS_FILTER_DATA_DIR}/examples)
@@ -142,8 +145,8 @@ set(EMRYS_FILTER_WARNINGS
 # builds and registers one part: `models`, the tests of tests/Models/; `distributions`, the tests
 # of tests/Core/, tests/Spaces/, and tests/Distributions/, those at the top of tests/, and the
 # allocation and assertion programs; `filters`, the tests of tests/Filters/ and tests/Smoothers/;
-# or `programs`, the benchmarks' tests, the examples, and the skills' install. Empty, the default,
-# builds every part. The negative compile tests are in no part, since their workflows build them.
+# or `programs`, the benchmarks' tests, the examples, the code of the user's pages (tests/pages/), and
+# the skills' install. Empty, the default, builds every part. The negative compile tests are in no part, since their workflows build them.
 set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING "The part of the tests to build: models, distributions, filters, programs, or empty for all")
 set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" models distributions filters programs)
 if(NOT EMRYS_FILTER_TEST_SHARD MATCHES "^(|models|distributions|filters|programs)$")
