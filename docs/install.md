@@ -4,7 +4,7 @@ This page says how to get the library into a project, how to build against it on
 
 ## Getting it
 
-The library needs a C++23 compiler and Eigen 5.0, which its CMake project fetches when no installed Eigen 5.0 is found. CI tests GCC 14, Clang 21, Apple Clang 21, and the MSVC of Visual Studio 2026; GCC 13 builds the examples but is not tested. `std::expected` sets the floor, and a compiler without it, Clang 18 on libstdc++ among them, stops at the first `std::expected` in `Core/Weights.h` rather than with a message naming the floor. Use MSVC 19.52 or later, as [Known issues](usage.md#known-issues) says. Install it from a checkout with
+The library needs a C++23 compiler and Eigen 5.0, which its CMake project fetches when no installed Eigen 5.0 is found. CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs; GCC 13 builds the examples but is not tested. `std::expected` sets the floor, and a compiler without it, Clang 18 on libstdc++ among them, stops at the first `std::expected` in `Core/Weights.h` rather than with a message naming the floor. Use MSVC 19.52 or later, as [Known issues](usage.md#known-issues) says. Install it from a checkout with
 
 ```sh
 cmake -S <checkout> -B <build directory> -DEMRYS_FILTER_BUILD_TESTS=OFF

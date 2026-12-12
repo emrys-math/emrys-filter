@@ -12,7 +12,26 @@ find_package(Doxygen REQUIRED)
 # The comments use their first sentence as the brief and describe parameters in prose, so the
 # brief is automatic and a missing \param is not a warning.
 set(DOXYGEN_PROJECT_NAME "${PROJECT_NAME}")
-set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION}")
+# The version is the checkout's `git describe --tags`: v0.2.0 at that release's tag, and
+# v0.2.0-<commits since>-g<hash> on dev after it, so a reference built from dev does not carry the
+# number of the release before it. A checkout without the tags, such as a shallow clone, or no git
+# at all, as in a release's archive, gives the project's version. It is read when the build is
+# configured, so a build directory reconfigured after a commit shows the new one.
+set(emrysFilterDocsVersion "${PROJECT_VERSION}")
+find_package(Git QUIET)
+if(Git_FOUND)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" describe --tags --match "v[0-9]*"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    OUTPUT_VARIABLE emrysFilterDescribe
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE emrysFilterDescribeResult
+    ERROR_QUIET)
+  if(emrysFilterDescribeResult EQUAL 0 AND NOT emrysFilterDescribe STREQUAL "")
+    set(emrysFilterDocsVersion "${emrysFilterDescribe}")
+  endif()
+endif()
+set(DOXYGEN_PROJECT_NUMBER "${emrysFilterDocsVersion}")
 set(DOXYGEN_PROJECT_BRIEF "${PROJECT_DESCRIPTION}")
 # A header is named from include/, as it is included, and a page of docs/ from the repository's
 # root, which also names the page's HTML file, so that file's name does not hold the path of the

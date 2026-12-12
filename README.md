@@ -110,7 +110,7 @@ Each is the published algorithm, and its header cites the paper ([the bibliograp
 
 ## Install
 
-A C++23 compiler and Eigen 5.0. Eigen 5 is required, not the 3.4 that Linux distributions still ship; if CMake finds no Eigen 5, the build fetches it. CI tests GCC 14, Clang 21, Apple Clang 21, and the MSVC of Visual Studio 2026.
+A C++23 compiler and Eigen 5.0. Eigen 5 is required, not the 3.4 that Linux distributions still ship; if CMake finds no Eigen 5, the build fetches it. CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [ci.yml](.github/workflows/ci.yml) installs, and [docs/install.md](docs/install.md) says which older compilers build it.
 
 ```cmake
 include(FetchContent)
