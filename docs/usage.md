@@ -16,6 +16,7 @@ Install the library, run one filter, and learn the two things every later page a
 | Write a first filter, a Kalman filter on a plain vector | [first-filter.md](first-filter.md) |
 | Choose a filter | [choosing.md](choosing.md) |
 | Read a call: which pieces are policies, named arguments, marks, and combinators, and when a type is built with braces | [patterns.md](patterns.md) |
+| Look up how a call is spelled, in code that is compiled, by layer | [quick-reference.md](quick-reference.md) |
 
 ### Spaces
 

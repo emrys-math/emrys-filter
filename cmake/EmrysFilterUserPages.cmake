@@ -9,6 +9,7 @@ set(EMRYS_FILTER_USER_PAGES
   first-filter.md
   choosing.md
   patterns.md
+  quick-reference.md
   spaces.md
   space-sizes.md
   discrete-spaces.md
