@@ -2414,13 +2414,33 @@ considerNestedBlocks()
 }
 #endif
 
-#if defined(SQUARE_ROOT_CONSIDER)  // static_assert: FormSteps.h: a consider() update is the covariance form's
+#if defined(INFORMATION_CONSIDER)  // static_assert: FormSteps.h: a consider() update is the covariance and
 [[maybe_unused]] void
-squareRootConsider()
+informationConsider()
 {
-    auto filter = Emrys::SqrtKalmanFilter{
+    auto filter = Emrys::InfoFilter{
         makeModel(),
-        Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+        Emrys::toInfo(Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()})
+            .value()
+    };
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::consider(Emrys::path<Velocity>)
+    );
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(SQUARE_ROOT_INFORMATION_CONSIDER)  // static_assert: FormSteps.h: a consider() update is the covariance
+[[maybe_unused]] void
+squareRootInformationConsider()
+{
+    auto filter = Emrys::SqrtInfoFilter{
+        makeModel(),
+        Emrys::toSqrtInfo(Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()})
+            .value()
     };
     auto const fix = Emrys::observe(
         Emrys::methods::linearized(),

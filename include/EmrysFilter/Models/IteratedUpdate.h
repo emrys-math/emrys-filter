@@ -680,28 +680,7 @@ iterateFrom(
         if constexpr (Considers)
         {
             // The considered blocks the model reads keep their covariance with each other.
-            auto const & rows = reads.differenceIndices();
-            auto const isConsidered = [&](Eigen::Index row) {
-                for (BlockRows const block : considered)
-                {
-                    if (row >= block.start && row < block.start + block.size)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            for (Eigen::Index i = 0; i < rows.size(); ++i)
-            {
-                for (Eigen::Index j = 0; j <= i; ++j)
-                {
-                    if (isConsidered(rows(i)) && isConsidered(rows(j)))
-                    {
-                        spreadCov(i, j) = priorReadCov(i, j);
-                        spreadCov(j, i) = priorReadCov(i, j);
-                    }
-                }
-            }
+            keepConsideredReadCovariance(spreadCov, priorReadCov, reads.differenceIndices(), considered);
         }
         if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
         {

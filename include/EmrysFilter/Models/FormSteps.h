@@ -539,6 +539,9 @@ public:
     /// whether the inner method spreads points, and so keeps a root to spread them by
     static constexpr bool Spreads = !isLinearMethod<Inner>;
 
+    /// whether the measurement considers blocks, which the iterates keep at the prior (decisions.md [consider-states])
+    static constexpr bool Considers = R::ConsiderType::Count > 0;
+
     /// a matrix over the blocks read
     using ReadMatrix = MatrixOf<
         Scalar,
@@ -559,6 +562,7 @@ public:
         , m_spread{spread}
         , m_resolved{resolved}
         , m_readMean{mean(resolved.reads().indices())}
+        , m_considered{consideredRows(resolved, space)}
         , delta{Difference::Zero(differenceDimension(space))}
     {
         // A sigma-point method spreads its points by a lower-triangular root of the posterior covariance
@@ -633,9 +637,11 @@ public:
 
     /** Steps from \a linearization, the one at the iterate (atIterate()): \f$ \delta_{i+1} = P H^T (H P H^T +
      * S_0)^{-1} r \f$ from the prior's spread, and a sigma-point method's spreadRoot, the posterior's at the blocks
-     * read carried to the next iterate's chart. \returns GaussianError::NotPositiveDefinite where
-     * \f$ H P H^T + S_0 \f$ is not positive definite, which ends the iteration, leaving it as it was (decisions.md
-     * [innovation-cholesky]), and nothing otherwise.
+     * read carried to the next iterate's chart. The blocks the measurement considers are not stepped, and keep their
+     * prior covariance with each other in spreadRoot (decisions.md [consider-states]).
+     *
+     * \returns GaussianError::NotPositiveDefinite where \f$ H P H^T + S_0 \f$ is not positive definite, which ends
+     *          the iteration, leaving it as it was (decisions.md [innovation-cholesky]), and nothing otherwise.
      */
     template <typename Linearization>
     [[nodiscard]] std::optional<GaussianError>
@@ -661,6 +667,11 @@ public:
         auto next = Difference{};
         next.resize(delta.size());
         next.noalias() = multiply(crossed, cholesky.solve(linearization.residual));
+        if constexpr (Considers)
+        {
+            // The considered blocks stay at the prior mean at every iterate [consider-states].
+            zeroConsideredRows(next, m_considered);
+        }
         if constexpr (Spreads)
         {
             // The posterior covariance of the blocks read, P_SS - C_S S^-1 C_S^T with C_S the rows of
@@ -675,6 +686,11 @@ public:
             ReadMatrix posterior = m_priorReadCov;
             posterior.noalias() -=
                 multiply(transposedSolve<ReadCross>(cholesky, readCross.transpose()), readCross.transpose());
+            if constexpr (Considers)
+            {
+                // The considered blocks the model reads keep their covariance with each other.
+                keepConsideredReadCovariance(posterior, m_priorReadCov, reads.differenceIndices(), m_considered);
+            }
             if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
             {
                 ReadDifference const nextReadStep = next(reads.differenceIndices());
@@ -739,7 +755,9 @@ private:
     std::optional<Spread> const & m_spread;  ///< the prior's spread
     R const & m_resolved;                    ///< the measurement
     ReadVector m_readMean;                   ///< the prior mean of the blocks read
-    SpreadMatrix m_priorReadCov{};           ///< their prior covariance, where the points are spread
+    /// the rows of the blocks the measurement considers, which no iterate steps
+    decltype(consideredRows(std::declval<R const &>(), std::declval<Space const &>())) m_considered;
+    SpreadMatrix m_priorReadCov{};  ///< their prior covariance, where the points are spread
     /// the largest step that stops the iteration, per coordinate, where there is a spread
     decltype(spreadScale(std::declval<Spread const &>(), Scalar{})) m_scale{};
 
@@ -1075,6 +1093,16 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
  * triangularized. At 3D with 24 anchors this took the square-root EKF's step from 1.08 times
  * mherb/kalman's to 0.62 [benchmarks].
  *
+ * With blocks \a considered, the consider update [consider-states]: the gain \f$ \tilde K \f$ is
+ * \f$ K \f$ with its rows there zeroed, so the mean moves by \f$ \tilde K r \f$, and since
+ * \f$ \tilde K \f$ is not optimal, the posterior is the Joseph form's,
+ * \f$ (I - \tilde K H) P (I - \tilde K H)^T + \tilde K S_0 \tilde K^T \f$, whose root is
+ * \f$ [\,(I - \tilde K H) S \;\; \tilde K S_0^{1/2}\,] \f$ triangularized, positive semidefinite by
+ * construction as updates::Joseph is in the covariance form. Its rows at the considered blocks are
+ * \f$ S \f$'s and zero, so the considered blocks keep \f$ P_{cc} \f$ to rounding; every other
+ * entry is the full update's. The innovation, and so the NIS and log-likelihood, are the
+ * linearization's whether blocks are considered or not.
+ *
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1084,12 +1112,13 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
  *          on its diagonal, which makes the innovation covariance singular (decisions.md
  *          [innovation-cholesky])
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery>
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Accept = AcceptEvery, std::size_t K = 0>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoSqrt(
     SqrtGaussianParams<Space, Scalar> & state,
     MeasurementLinearization<Space, MeasurementSpace, Scalar> const & linearization,
-    Accept const & accept = {}
+    Accept const & accept = {},
+    ConsideredRows<K> const & considered = {}
 )
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
@@ -1101,6 +1130,11 @@ foldIntoSqrt(
     using StateColumns = MatrixOf<Scalar, sizeSum<M, N>, N, sizeSum<MMax, NMax>, NMax>;
     using NoiseColumns = MatrixOf<Scalar, sizeSum<M, N>, M, sizeSum<MMax, NMax>, MMax>;
     using GainFactor = MatrixOf<Scalar, N, M, NMax, MMax>;
+    constexpr bool Considers = K > 0;
+    // What the consider update's Joseph form reads of W before the reflections change it: H S and
+    // S_0^{1/2}. Nothing for the full update.
+    using SpreadJacobian = std::conditional_t<Considers, MatrixOf<Scalar, M, N, MMax, NMax>, std::monostate>;
+    using NoiseRoot = std::conditional_t<Considers, typename InnovationGaussian::MatrixType, std::monostate>;
     auto const & space = state.space();
     Eigen::Index const n = state.differenceDimension();
     Eigen::Index const m = linearization.residual.size();
@@ -1115,13 +1149,25 @@ foldIntoSqrt(
     NoiseColumns lower(m + n, m);
     lower.topRows(m) = lowerNoiseRoot(linearization.noise);
     lower.bottomRows(n).setZero();
+    auto spreadJacobian = SpreadJacobian{};
+    auto noiseRoot = NoiseRoot{};
+    if constexpr (Considers)
+    {
+        spreadJacobian = columns.topRows(m);
+        noiseRoot = lower.topRows(m);
+    }
     reflectNoiseColumns(columns, lower);
     auto const innovationFactor = blockOf<M, M>(lower, 0, 0, m, m);
     if ((innovationFactor.diagonal().array() == Scalar(0)).any())
     {
         return std::unexpected{GaussianError::NotPositiveDefinite};
     }
-    GainFactor const gainFactor = lower.bottomRows(n);
+    GainFactor gainFactor = lower.bottomRows(n);
+    if constexpr (Considers)
+    {
+        // K L_yy's rows at the considered blocks zeroed, so the step leaves them [consider-states].
+        zeroConsideredRows(gainFactor, considered);
+    }
 
     typename InnovationGaussian::DifferenceVectorType whitened = linearization.residual;
     internal::solveInPlace(innovationFactor.template triangularView<Eigen::Lower>(), whitened);
@@ -1146,7 +1192,26 @@ foldIntoSqrt(
     // What the reflections left of the state columns, below the rows they zeroed, is a root of the
     // posterior covariance; carried to the new mean's tangent space, if the space has a reset, and
     // triangularized once.
-    typename Form::MatrixType posterior = blockOf<N, N>(columns, m, 0, n, n);
+    typename Form::MatrixType posterior = [&] {
+        if constexpr (Considers)
+        {
+            // The Joseph form's root [(I - K~ H) S, K~ S_0^(1/2)], with K~ = (K L_yy) L_yy^-1 solved
+            // from the right, as its transpose: L_yy^T K~^T = (K L_yy)^T.
+            using GainTranspose = MatrixOf<Scalar, M, N, MMax, NMax>;
+            GainTranspose gainT = gainFactor.transpose();
+            internal::solveInPlace(innovationFactor.transpose().template triangularView<Eigen::Upper>(), gainT);
+            using JosephRoot = MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
+            JosephRoot joseph(n, n + m);
+            joseph.leftCols(n) = factor;
+            joseph.leftCols(n).noalias() -= multiply(gainT.transpose(), spreadJacobian);
+            joseph.rightCols(m).noalias() = multiply(gainT.transpose(), noiseRoot);
+            return typename Form::MatrixType{lowerTriangularRoot(joseph)};
+        }
+        else
+        {
+            return typename Form::MatrixType{blockOf<N, N>(columns, m, 0, n, n)};
+        }
+    }();
     if constexpr (!hasIdentityReset<Space>)
     {
         auto const g = resetJacobian(space, start, step);
@@ -1210,7 +1275,9 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
  * about it instead, in the mean's chart (linearizeMeasurementAbout(), [linearization-reference]). Given a
  * GivenEvaluation or a GivenPoints, a staged update's evaluation of the function at the mean or at the
  * points (evaluateRootsForUpdate(), decisions.md [batched-functions]), the update takes it in place of
- * calling the function, and is the same, bitwise.
+ * calling the function, and is the same, bitwise. A measurement that considers blocks is folded by
+ * the Joseph form with the gain's rows there zeroed, and an Iterated method's iterates keep them at
+ * the prior (foldIntoSqrt(), RootIteration, decisions.md [consider-states]).
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1238,23 +1305,20 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(
-        !hasConsider<M>,
-        "a consider() update is the covariance form's: the square-root and information forms keep no block's "
-        "covariance as it was (decisions.md [consider-states]); filter in a Gaussian"
-    );
-    static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
     using Method = typename M::MethodType;
     auto const & space = state.space();
     auto const resolved = resolveMeasurement(measurement, space);
+    // The blocks considered, which the fold keeps as the prior has them [consider-states].
+    auto const considered = consideredRows(resolved, space);
     if constexpr (isLinearizedAbout<Reference>)
     {
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt(state, linearization, accept);
+                return foldIntoSqrt(state, linearization, accept, considered);
             }
         );
     }
@@ -1264,7 +1328,8 @@ updateInPlace(
         return foldIntoSqrt(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved, Given{resolved, reference}),
-            accept
+            accept,
+            considered
         );
     }
     else if constexpr (isGivenPoints<Reference>)
@@ -1273,7 +1338,8 @@ updateInPlace(
         return foldIntoSqrt(
             state,
             linearizeMeasurementGiven<Scalar>(space, reads, readRoot(reads, state), resolved, reference),
-            accept
+            accept,
+            considered
         );
     }
     else if constexpr (isIterated<Method>)
@@ -1292,16 +1358,21 @@ updateInPlace(
                 return iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
             }
         }();
-        using Result = decltype(foldIntoSqrt(state, iterated->linearization, accept));
+        using Result = decltype(foldIntoSqrt(state, iterated->linearization, accept, considered));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoSqrt(state, iterated->linearization, accept), *iterated);
+        return withIterations(foldIntoSqrt(state, iterated->linearization, accept, considered), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoSqrt(state, linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved), accept);
+        return foldIntoSqrt(
+            state,
+            linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
+            accept,
+            considered
+        );
     }
     else
     {
@@ -1309,7 +1380,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAtRoot<Scalar>(space, reads, readRoot(reads, state), resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt(state, linearization, accept);
+                return foldIntoSqrt(state, linearization, accept, considered);
             }
         );
     }
@@ -1416,8 +1487,9 @@ updateInPlace(
     );
     static_assert(
         !hasConsider<M>,
-        "a consider() update is the covariance form's: the square-root and information forms keep no block's "
-        "covariance as it was (decisions.md [consider-states]); filter in a Gaussian"
+        "a consider() update is the covariance and square-root forms': an information form adds H^T R^-1 H and "
+        "forms no gain whose rows it could zero (decisions.md [consider-states]); filter in a Gaussian or a "
+        "SqrtGaussian"
     );
     static_assert(
         M::HasMethod,
@@ -1617,8 +1689,9 @@ updateInPlace(
     );
     static_assert(
         !hasConsider<M>,
-        "a consider() update is the covariance form's: the square-root and information forms keep no block's "
-        "covariance as it was (decisions.md [consider-states]); filter in a Gaussian"
+        "a consider() update is the covariance and square-root forms': an information form adds H^T R^-1 H and "
+        "forms no gain whose rows it could zero (decisions.md [consider-states]); filter in a Gaussian or a "
+        "SqrtGaussian"
     );
     static_assert(
         M::HasMethod,

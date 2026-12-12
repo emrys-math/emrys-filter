@@ -399,6 +399,45 @@ keepConsideredCovariance(Matrix & cov, Matrix const & prior, ConsideredRows<K> c
     }
 }
 
+/** Writes into \a cov, a covariance of the state's difference rows \a rows, the entries of \a prior,
+ * its prior over the same rows, where both rows lie in blocks \a considered, so that the covariance
+ * of the considered blocks read stays the prior's (decisions.md [consider-states]).
+ */
+template <typename Matrix, typename Rows, std::size_t K>
+void
+keepConsideredReadCovariance(
+    Matrix & cov,
+    Matrix const & prior,
+    Rows const & rows,
+    ConsideredRows<K> const & considered
+)
+{
+    auto const isConsidered = [&](Eigen::Index row) {
+        for (BlockRows const block : considered)
+        {
+            if (row >= block.start && row < block.start + block.size)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (Eigen::Index i = 0; i < rows.size(); ++i)
+    {
+        if (!isConsidered(rows(i)))
+        {
+            continue;
+        }
+        for (Eigen::Index j = 0; j < rows.size(); ++j)
+        {
+            if (isConsidered(rows(j)))
+            {
+                cov(i, j) = prior(i, j);
+            }
+        }
+    }
+}
+
 /** A Kalman update's posterior, and the statistics of its innovation when they were asked for. */
 template <typename Space, typename Scalar>
 struct KalmanConditioned
