@@ -125,7 +125,7 @@ function(emrys_cortex_m_program target core test)
   target_link_libraries(${target} PRIVATE EmrysFilter::EmrysFilter)
   # Eigen puts small scratch buffers on the stack with alloca where it knows the platform has it,
   # and otherwise on the heap; newlib declares alloca only outside strict ISO mode, so without this
-  # a solve on a block whose size is known only at run time allocates. usage.md tells embedded
+  # a solve on a block whose size is known only at run time allocates. docs/install.md tells embedded
   # users the same.
   target_compile_definitions(${target} PRIVATE EIGEN_ALLOCA=__builtin_alloca)
   target_compile_options(${target} PRIVATE

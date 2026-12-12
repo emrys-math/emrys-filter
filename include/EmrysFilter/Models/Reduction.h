@@ -634,7 +634,7 @@ gate(NisThreshold<Scalar> threshold, Inner inner = {})
  * A filter whose output holds one component, a KalmanRecursion's and those that reduce per mode
  * or per point, requires this of its policy; a policy that adds twice fails an assertion, and
  * Keep, which requires an output that holds several, fails the constraint. A MixtureFilter's
- * output holds several (see MixtureReductionPolicy). usage.md, "Writing a reduction policy",
+ * output holds several (see MixtureReductionPolicy). docs/recursions.md
  * shows one of the user's own (decisions.md [user-extension-points]).
  */
 template <typename P, typename Update, typename State>

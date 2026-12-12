@@ -5,7 +5,7 @@
 // the root while the center weight stays nonnegative, and so FourthMomentUnscented up to three coordinates and the
 // cubature rule's Unscented<1, 0, 0> from three on. It meets UnscentedRule by its static member alone, with nothing of
 // the library's specialized, so it is a TransformMethod a sensor or a filter takes [sigma-point-sets],
-// [user-extension-points]. usage.md, "Choosing the unscented parameters by the dimension", shows it.
+// [user-extension-points]. docs/sigma-points.md shows it.
 
 #include <EmrysFilter/Models/Transform.h>
 

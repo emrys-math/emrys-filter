@@ -96,7 +96,7 @@ The layers a user works with, each built on the ones before it:
 
 ## The estimators
 
-Each is the published algorithm, and its header cites the paper ([the bibliography](docs/reference/bibliography.md)). [docs/usage.md](docs/usage.md#which-filter) says which to use for a problem, and [docs/choosing.md](docs/choosing.md) gives the reasoning.
+Each is the published algorithm, and its header cites the paper ([the bibliography](docs/reference/bibliography.md)). [docs/choosing.md](docs/choosing.md) says which to use for a problem, and why.
 
 - **The Kalman family**, in `KalmanFilter`, with a method chosen for each model: the Kalman filter; the extended Kalman filter; the unscented Kalman filter, with the spherical simplex and fourth-moment point sets as well; the cubature Kalman filter; the Gauss-Hermite filter; the iterated extended Kalman filter and the iterated posterior linearization filter; and the Schmidt-Kalman consider update. A state may be on a manifold, such as an attitude, with the multiplicative EKF's reset.
 - **The forms of the Gaussian**, each the same filter: the covariance form, the square-root form (`SqrtKalmanFilter`, which with the unscented method is the square-root UKF), the information filter (`InfoFilter`), and the square-root information filter (`SqrtInfoFilter`).
@@ -121,7 +121,7 @@ FetchContent_MakeAvailable(EmrysFilter)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
 
-One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. [docs/benchmarks.md](docs/benchmarks.md) gives the compile time of a program the size of the examples. To start a project, copy [examples/consumer/](examples/consumer/). [docs/usage.md](docs/usage.md#getting-it) covers an installed copy, `find_package`, older compilers, and microcontrollers.
+One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. [docs/benchmarks.md](docs/benchmarks.md) gives the compile time of a program the size of the examples. To start a project, copy [examples/consumer/](examples/consumer/). [docs/install.md](docs/install.md) covers an installed copy, `find_package`, older compilers, and microcontrollers.
 
 ## Documentation
 

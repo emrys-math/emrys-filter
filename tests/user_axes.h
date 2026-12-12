@@ -6,7 +6,7 @@
 // Cholesky factorization of P with its coordinates in reverse order gives, so that the last coordinate's column varies
 // alone; and an eigenvalue floor, which raises every eigenvalue of a covariance to a floor before the root is retried.
 // Each meets its concept by its members alone, with nothing of the library's specialized, and neither takes a sink,
-// so each reports roots::NoReport [user-extension-points]. usage.md, "Writing axes", shows the first.
+// so each reports roots::NoReport [user-extension-points]. docs/sigma-points.md shows the first.
 
 #include <EmrysFilter/Distributions/Roots.h>
 

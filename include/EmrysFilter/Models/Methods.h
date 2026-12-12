@@ -697,8 +697,8 @@ gaussHermite()
  * the static member below, with nothing of the library's specialized, and is then a
  * TransformMethod: a measurement's method and a filter's propagation method, which spreads its
  * points over the coordinates a model's affine() does not name (decisions.md
- * [user-extension-points], [affine-coordinates]). usage.md, "Choosing the unscented parameters by the
- * dimension", writes one.
+ * [user-extension-points], [affine-coordinates]). docs/sigma-points.md
+ * writes one.
  *
  * - <tt>template \<typename Scalar\> static constexpr UnscentedParams\<Scalar\> params(Eigen::Index n)</tt>:
  *   the parameters over \f$ n > 0 \f$ coordinates, computed in \a Scalar, so that a \c float filter
@@ -723,8 +723,8 @@ concept UnscentedRule = requires(Eigen::Index n) {
  * Cubature, SphericalSimplex, and GaussHermite are the library's (decisions.md [sigma-point-sets]).
  * One of the user's own is any type with the two static members below, with nothing of the library's
  * specialized, and is then a TransformMethod: a measurement's method and a filter's propagation
- * method (decisions.md [user-extension-points]). usage.md, "Writing a
- * sigma-point set", writes one.
+ * method (decisions.md [user-extension-points]). docs/sigma-points.md
+ * writes one.
  *
  * - <tt>static constexpr Eigen::Index pointCount(Eigen::Index n)</tt>: the number of points over
  *   \f$ n > 0 \f$ coordinates, a constant expression, so that the points of a fixed-size input are

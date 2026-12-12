@@ -27,7 +27,7 @@ vcpkg_cmake_install()
 
 # The package installs to share/EmrysFilter/cmake, where find_package(EmrysFilter) looks without
 # help, so vcpkg_cmake_config_fixup would only move it. share/EmrysFilter also holds the skills,
-# usage.md, and the examples [cmake-package].
+# the user's pages, and the examples [cmake-package].
 
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug")
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")

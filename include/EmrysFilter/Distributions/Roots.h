@@ -283,8 +283,8 @@ inline constexpr bool isFallbackList = false;
  *
  * roots::triangular(), roots::cholesky(), roots::pivoted(), roots::principal(), roots::symmetric(),
  * and roots::along() are the library's, and a list of fallbacks after axes that can fail is axes too. Axes of the
- * user's own are any type with the members below (decisions.md [user-extension-points]); usage.md,
- * "Writing axes", writes one.
+ * user's own are any type with the members below (decisions.md [user-extension-points]); docs/sigma-points.md
+ * writes one.
  *
  * - <tt>static constexpr bool canFail</tt>: whether a root can fail to be taken, as a Cholesky
  *   factorization fails on a matrix that is not positive definite.

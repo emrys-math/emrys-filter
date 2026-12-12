@@ -4,9 +4,9 @@
 #
 # DESTINATION is one directory, or several separated by |, relative to the working directory. Each
 # skill in skills/ becomes a directory of its own name, emrys-filter-<name>, holding its SKILL.md
-# with the library's version filled in, references/usage.md, references/choosing.md,
-# references/patterns.md, and references/bibliography.md, and examples/ with the example programs, so that it reads nothing
-# outside its directory. The script owns the directories named emrys-filter-* in each destination:
+# with the library's version filled in, references/ with the user's pages that
+# cmake/EmrysFilterUserPages.cmake lists and bibliography.md, and examples/ with the example programs, so that it
+# reads nothing outside its directory. The script owns the directories named emrys-filter-* in each destination:
 # it removes them and writes them again, and leaves everything else there alone. emrys_filter_add_skills_target(), in
 # cmake/EmrysFilterSkills.cmake, runs this script as a target. It runs from a checkout or from an
 # install's share/EmrysFilter, which holds the same paths.
@@ -30,14 +30,9 @@ if(NOT version)
   message(FATAL_ERROR "install_skills.cmake: no version in ${root}")
 endif()
 
-# usage.md and choosing.md link the examples as ../examples/, which from references/ is the
-# skill's examples/, and the bibliography as reference/bibliography.md, which is beside them in the
-# copy.
-file(READ "${root}/docs/usage.md" usage)
-string(REPLACE "reference/bibliography.md" "bibliography.md" usage "${usage}")
-file(READ "${root}/docs/choosing.md" choosing)
-string(REPLACE "reference/bibliography.md" "bibliography.md" choosing "${choosing}")
-file(READ "${root}/docs/patterns.md" patterns)
+# The pages link the examples as ../examples/, which from references/ is the skill's examples/, and
+# the bibliography as reference/bibliography.md, which is beside them in the copy.
+include("${root}/cmake/EmrysFilterUserPages.cmake")
 file(GLOB examples "${root}/examples/*.cpp")
 file(GLOB skills LIST_DIRECTORIES true "${root}/skills/emrys-filter-*")
 
@@ -71,9 +66,11 @@ foreach(destination IN LISTS destinations)
 
     string(REPLACE "@EMRYS_FILTER_VERSION@" "${version}" text "${text}")
     file(WRITE "${target}/SKILL.md" "${text}")
-    file(WRITE "${target}/references/usage.md" "${usage}")
-    file(WRITE "${target}/references/choosing.md" "${choosing}")
-    file(WRITE "${target}/references/patterns.md" "${patterns}")
+    foreach(userPage IN LISTS EMRYS_FILTER_USER_PAGES)
+      file(READ "${root}/docs/${userPage}" pageText)
+      string(REPLACE "reference/bibliography.md" "bibliography.md" pageText "${pageText}")
+      file(WRITE "${target}/references/${userPage}" "${pageText}")
+    endforeach()
     file(COPY "${root}/docs/reference/bibliography.md" DESTINATION "${target}/references")
     file(COPY ${examples} DESTINATION "${target}/examples")
 

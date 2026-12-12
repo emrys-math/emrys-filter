@@ -114,7 +114,7 @@ struct MixtureLineageAccess;
  * The smoother is one reader. carry() is for another: a value kept per component outside the
  * filter, such as each hypothesis's running NIS, which the rows take from the parents to the
  * components through the updates, merges, and prunes between two marks
- * (usage.md, "Checking an estimator").
+ * (docs/checking.md).
  *
  * The rows come from \a Allocator_, one shared buffer of parentCount() log-shares per component.
  *
