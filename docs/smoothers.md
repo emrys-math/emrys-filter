@@ -40,7 +40,7 @@ Each filter that has a smoother has a history of its own, with the same `push()`
 | `ParticleFilter` | `ParticleHistory` | A `ParticleSet` | Ancestor tracing, Kitagawa (1996), or backward simulation, Godsill, Doucet, and West (2004) |
 | `HiddenMarkovFilter` | `CategoricalHistory` | A `CategoricalParams` | The forward-backward algorithm, and the Viterbi algorithm for the most probable sequence |
 
-Only the covariance form of the Kalman filter records its steps: `SqrtKalmanFilter`, `InfoFilter`, and `SqrtInfoFilter` have no `propagateJoint()`, and [choosing.md](choosing.md) says how to convert a state between the forms. The Rao-Blackwellized filters and `PointMassFilter` have no smoother.
+Only the covariance form of the Kalman filter records its steps: `SqrtKalmanFilter`, `UdKalmanFilter`, `InfoFilter`, and `SqrtInfoFilter` have no `propagateJoint()`, and [choosing.md](choosing.md) says how to convert a state between the forms. The Rao-Blackwellized filters and `PointMassFilter` have no smoother.
 
 ## A window behind the newest step
 

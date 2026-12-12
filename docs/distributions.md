@@ -53,6 +53,7 @@ Each row is one distribution, with the type that holds its parameters and the ty
 |---|---|---|---|
 | A Gaussian, as its mean and covariance | `GaussianParams` | `Gaussian` | This page |
 | A Gaussian, as its mean and a root of its covariance | `SqrtGaussianParams` | `SqrtGaussian` | [kalman-forms.md](kalman-forms.md) |
+| A Gaussian, as its mean and the factors $U$ and $D$ of its covariance | `UdGaussianParams` | `UdGaussian` | [kalman-forms.md](kalman-forms.md) |
 | A Gaussian, as its precision and information vector | `InfoGaussianParams` | `InfoGaussian` | [kalman-forms.md](kalman-forms.md) |
 | A Gaussian, as a root of its precision | `SqrtInfoGaussianParams` | `SqrtInfoGaussian` | [kalman-forms.md](kalman-forms.md) |
 | A weighted sum of components of one type | `MixtureParams`, and of Gaussians `GaussianMixtureParams` | `Mixture`, `GaussianMixture` | [mixture-filters.md](mixture-filters.md) |

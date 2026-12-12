@@ -1,15 +1,16 @@
 # The Kalman filter's forms
 
-A Kalman filter's state is a Gaussian, and a Gaussian can be held in four forms: its covariance, a root of its covariance, its precision, or a root of its precision. The filter is the same in each, with the same models, methods, and measurements, and its type follows the form of the prior it is given. This page says how to run each form and how to move a state between them; [choosing.md](choosing.md) says which form a problem needs, under "Can the arithmetic be trusted?".
+A Kalman filter's state is a Gaussian, and a Gaussian can be held in five forms: its covariance, a root of its covariance, the factors $U$ and $D$ of its covariance, its precision, or a root of its precision. The filter is the same in each, with the same models, methods, and measurements, and its type follows the form of the prior it is given. This page says how to run each form and how to move a state between them; [choosing.md](choosing.md) says which form a problem needs, under "Can the arithmetic be trusted?".
 
 | Filter | State | It holds | Made from a `GaussianParams` by |
 |---|---|---|---|
 | `KalmanFilter` | `GaussianParams` | The mean and the covariance $P$ | |
 | `SqrtKalmanFilter` | `SqrtGaussianParams` | The mean and a lower triangular root $S$, with $P = S S^T$ | `toSqrt()` |
+| `UdKalmanFilter` | `UdGaussianParams` | The mean and the factors of $P = U D U^T$, $U$ unit upper triangular and $D$ diagonal | `toUd()` |
 | `InfoFilter` | `InfoGaussianParams` | A reference, the precision $\Lambda = P^{-1}$, and the information vector, about the reference | `toInfo()` |
 | `SqrtInfoFilter` | `SqrtInfoGaussianParams` | A reference, an upper triangular root $R$, with $\Lambda = R^T R$, and the whitened offset | `toSqrtInfo()` |
 
-Each conversion takes any of the four forms and returns a `std::expected`, since a form may not exist: a covariance that is not positive definite has no root, and a precision that is singular has no covariance. `toGaussian()` converts back.
+Each conversion takes any of the five forms and returns a `std::expected`, since a form may not exist: a covariance that is not positive definite has no root, and a precision that is singular has no covariance. `toGaussian()` converts back.
 
 ## The square-root form
 
@@ -36,6 +37,10 @@ auto const covariance = filter.state().covariance();
 ```
 
 Every step of a filter over a form returns a `std::expected`, the propagation included, where the covariance form's `propagate()` returns nothing: a form can be unable to take a step, as an information form with no information cannot propagate through its moments. The update's result is the covariance form's ([filters.md](filters.md)).
+
+## The U-D form
+
+`UdKalmanFilter` runs as the square-root form above, from `*Emrys::toUd(prior)` in place of `*Emrys::toSqrt(prior)`: each step returns a `std::expected`, and the state's `unitUpper()` and `diagonal()` are $U$ and the diagonal of $D$, with `mean()` and `covariance()` as in every form. Its update folds a measurement in one scalar at a time, after making the measurement's noise diagonal by its own factors, and neither step subtracts covariances or takes a square root. [choosing.md](choosing.md) compares its rounding with the square-root form's.
 
 ## The information form
 
@@ -96,6 +101,6 @@ While some direction is undetermined, the state's `mean()` and `covariance()` fa
 ## What each form takes
 
 - **Methods and models.** Every form takes every method and model. In the information forms a sigma-point step needs the moments, so it waits for a determined state.
-- **Measurements.** The root and information forms take measurement noise of one component. The information forms take only the default reduction policy, and the square-root form also takes a gate ([filters.md](filters.md)). [considering.md](considering.md) says which forms take `consider()`.
+- **Measurements.** The root, U-D, and information forms take measurement noise of one component. The information forms take only the default reduction policy, and the square-root and U-D forms also take a gate ([filters.md](filters.md)). [considering.md](considering.md) says which forms take `consider()`.
 - **Smoothers.** Only the covariance form records its steps for a smoother ([smoothers.md](smoothers.md)).
-- **Mixtures.** A `GaussianMixtureFilter` or an `ImmFilter` runs over square-root components as it does over covariance ones. The information forms cannot be components, which is a compile error that names `toGaussian()` and `toSqrt()`.
+- **Mixtures.** A `GaussianMixtureFilter` or an `ImmFilter` runs over square-root or U-D components as it does over covariance ones. The information forms cannot be components, which is a compile error that names `toGaussian()` and `toSqrt()`.
