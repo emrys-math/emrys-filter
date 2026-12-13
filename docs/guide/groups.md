@@ -1132,6 +1132,15 @@ the scratch program's: the pose's `vectorCount()` counts the position too.
 > *Proposed.* The free function above. It acts on a `GaussianParams`; the other forms and a
 > filter's own member are not written, so a `KalmanFilter` in contact-aided use has no way yet to
 > gain a foot.
+>
+> *Decided 2026-12-13, not built.* Every Gaussian form inserts by a model; this step writes it for
+> `GaussianParams`, which a filter's `state()` reaches, and #109 the other forms. On a pose it inserts
+> a vector that shares a node's rotation, whose model returns it in the parent frame and whose rows
+> are turned into the local frame with their cross-covariance against the rotation, or a child,
+> whose model returns its pose in its parent's frame and whose rows the method takes by
+> $oxminus$. Inserting by a model is the one way to put parts together that forms their
+> cross-covariance, so the documentation of `join()` and `independent()` points to it for parts
+> that are not independent.
 
 ## 10. The example
 
@@ -1269,7 +1278,7 @@ nor the negative compile tests, the sanitizers, or libc++.
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
 - `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
-- `insert()` by a model on the other forms and on a filter (§9).
+- `insert()` by a model of a pose's child (§9, Q3); the other forms are #109.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
 - The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
@@ -1281,7 +1290,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1, Q2, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
+Each is open but Q1, Q2, Q3, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1289,8 +1298,8 @@ question is raised.
 2. *Decided 2026-12-13, not built:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; what an `on<>()` factor of a part is stays open. (§3, §4)
-3. Inserting a vector as a function of the state: a free function on `GaussianParams` alone, or
-   also the other forms and a filter's member? (§9)
+3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`
+   (#109 has the others), of a pose's vectors and of its children. (§9)
 4. Where does the carry apply, beside a measurement's update in the covariance form? (§5)
 5. Names: `ExtendedPose` (§3); `carries::reset()`, `none()`, and `adjoint()`, or names that say
    the side (§5); `observedInWorld()` and `observedInBody()` in place of a general action (§7).
