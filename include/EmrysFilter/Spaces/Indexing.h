@@ -22,7 +22,7 @@
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Solve.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -330,7 +330,7 @@ tagConditional(Space const & space, Condition condition)
     Eigen::Index const d = differenceDimension(space);
     static_assert(
         posePartOf<Space, GivenPath> == PosePart::none,
-        "a conditional given a part of an ExtendedPose is not defined yet (docs/guide/groups.md, open question 2): "
+        "a conditional given a part of a PoseGroup is not defined yet (docs/guide/groups.md, open question 2): "
         "the "
         "part's rows are steps on the pose's right side, so its value alone gives no residual in them. Condition on "
         "the pose whole, or update by a measurement of the part"
@@ -370,8 +370,8 @@ marginalOverPath(Space const & space, Make make)
         using Rotation = std::tuple_element_t<0, CompositeBlocks<Pose>>;
         using Part = PathTag<Path>;
         auto const & part = pathBlock<Path>(space);
-        auto const sub = ExtendedPose<Rotation, Part>{pose.rotation(), part};
-        using Sub = ExtendedPose<Rotation, Part>;
+        auto const sub = PoseGroup<Rotation, Part>{pose.rotation(), part};
+        using Sub = PoseGroup<Rotation, Part>;
         BlockRows const partRows = blockRows<Path>(space);
         BlockRows const partDifferences = differenceBlockRows<Path>(space);
         Eigen::Index const poseStart = [&] {

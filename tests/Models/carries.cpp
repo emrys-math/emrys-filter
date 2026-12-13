@@ -10,7 +10,7 @@
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
@@ -19,9 +19,9 @@
 #include <Eigen/Geometry>
 
 using Emrys::Composite;
-using Emrys::ExtendedPose;
 using Emrys::GaussianParams;
 using Emrys::Linear;
+using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
 namespace carries = Emrys::carries;
@@ -39,7 +39,7 @@ struct Position : Linear<3>
 struct Bias : Linear<3>
 {};
 
-struct Pose : ExtendedPose<Attitude, Position>
+struct Pose : PoseGroup<Attitude, Position>
 {};
 
 struct Sightings : Linear<6>

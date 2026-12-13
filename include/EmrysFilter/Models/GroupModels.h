@@ -2,8 +2,8 @@
 
 /** \file
  * Models on a Lie group whose Jacobians are formed, not differentiated (docs/guide/groups.md, "Jacobians that do
- * not depend on the estimate" and open question 8; a prototype): bodyVelocity(), the motion of a group by a velocity
- * in its body frame, and observedInParent() and observedInLocal(), the two measurements of an ExtendedPose that the
+ * not depend on the estimate" and open question 8; a prototype): localVelocity(), the motion of a group by a velocity
+ * in its local frame, and observedInParent() and observedInLocal(), the two measurements of a PoseGroup that the
  * invariant extended Kalman filters are built on. Each returns its Jacobian in closed form [returned-jacobians], and
  * each measurement names the carry that suits it, so that a measurement by one of them needs neither a method nor a
  * carry: <tt>observe(sight, z)</tt>.
@@ -18,7 +18,7 @@
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Models/ProcessModel.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -30,9 +30,9 @@ namespace Emrys
 namespace internal
 {
 
-/** The step of bodyVelocity(): the group block \a Group moved by the velocity \a Velocity over the step. */
+/** The step of localVelocity(): the group block \a Group moved by the velocity \a Velocity over the step. */
 template <typename Group, typename Velocity>
-struct BodyVelocityStep
+struct LocalVelocityStep
 {
     /** \returns \f$ X \cdot \mathrm{Exp}(u \, \Delta t) \f$ with its Jacobian over the differences of \a in:
      * \f$ \mathrm{Ad}_{\mathrm{Exp}(-u \Delta t)} \f$ in the group's columns and \f$ \Delta t \, J_r(u \Delta t) \f$
@@ -91,10 +91,7 @@ struct PoseAction
         using T = ScalarOf<X>;
         auto const & pose = pathBlock<PosePath>(in);
         using Pose = std::remove_cvref_t<decltype(pose)>;
-        static_assert(
-            IsExtendedPose<Pose>,
-            "observedInParent() and observedInLocal() take the path of an ExtendedPose"
-        );
+        static_assert(IsPoseGroup<Pose>, "observedInParent() and observedInLocal() take the path of a PoseGroup");
         constexpr int N = Pose::VectorDimension;
         constexpr int Rd = Pose::RotationDifferenceDimension;
         using Vector = Eigen::Matrix<T, N, 1>;
@@ -167,7 +164,7 @@ private:
 
 /** \ingroup Models
  * \returns the process model that moves the Lie group block at the tag path \a Group by the velocity it reads under
- * the tag \a Velocity, a block of the group's differences given in its body frame, over each step:
+ * the tag \a Velocity, a block of the group's differences given in its local frame, over each step:
  * \f[ X' = X \cdot \mathrm{Exp}(u \, \Delta t). \f]
  * A UnitQuaternion turned by a gyroscope's rate is one, and a pose moved by a twist. The velocity is an input of
  * the call, <tt>sure<Twist>(u)</tt> or a %Gaussian over it, or a block of the state. \a policies are the model's
@@ -179,10 +176,10 @@ private:
  */
 template <typename Group, typename Velocity, typename... Policies>
 [[nodiscard]] auto
-bodyVelocity(Policies &&... policies)
+localVelocity(Policies &&... policies)
 {
     return processModel(
-        internal::BodyVelocityStep<Group, Velocity>{},
+        internal::LocalVelocityStep<Group, Velocity>{},
         reads(path<Group>, path<Velocity>),
         writes(path<Group>),
         std::forward<Policies>(policies)...
@@ -190,7 +187,7 @@ bodyVelocity(Policies &&... policies)
 }
 
 /** \ingroup Models
- * \returns the measurement model of a point fixed in the local frame of the ExtendedPose at the tag path \a Pose,
+ * \returns the measurement model of a point fixed in the local frame of the PoseGroup at the tag path \a Pose,
  * observed in its parent frame: \f$ y = X \cdot b = R \, b_0 + \sum_i c_i v_i \f$, where \a point is \f$ b_0 \f$, a
  * vector in the local frame, and each of \a weights names one of the pose's vectors and its weight \f$ c_i \f$,
  * <tt>on<Position>(1.0)</tt>. A position fix through an antenna's lever arm is
@@ -215,7 +212,7 @@ observedInParent(Point const & point, std::tuple<Weights...> weights, Policies &
 
 /** \ingroup Models
  * \returns the measurement model of a point fixed in the parent frame, observed in the local frame of the
- * ExtendedPose at the tag path \a Pose: \f$ y = X^{-1} \cdot b = R^T (b_0 - \sum_i c_i v_i) \f$, where \a point is
+ * PoseGroup at the tag path \a Pose: \f$ y = X^{-1} \cdot b = R^T (b_0 - \sum_i c_i v_i) \f$, where \a point is
  * \f$ b_0 \f$, a vector in the parent frame, and each of \a weights names one of the pose's vectors and its weight \f$
  * c_i \f$. A landmark seen from the body is <tt>observedInLocal<Body>(landmark, std::tuple{on<Position>(1.0)},
  * additiveNoise(R))</tt>, and a magnetometer or a gravity direction names no vector.

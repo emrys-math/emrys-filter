@@ -1,13 +1,13 @@
 // Lie groups as spaces (docs/guide/groups.md, a prototype): which spaces satisfy LieGroup; the group members of
 // Linear, Periodic, UnitQuaternion, Composite, and Repeated through the free functions of Spaces/Group.h; and
-// ExtendedPose, the family of a rotation and the vectors it turns, of fixed size, of run-time size, and in the plane
+// PoseGroup, the family of a rotation and the vectors it turns, of fixed size, of run-time size, and in the plane
 // under a heading in degrees. checks::checkGroup() checks each group's members against each other; expected values for
 // the poses come from Eigen's 4 by 4 homogeneous matrices and its matrix exponential, an implementation independent of
 // the space's.
 
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -27,11 +27,11 @@ using Emrys::Composite;
 using Emrys::Degrees360;
 using Emrys::DifferenceMatrix;
 using Emrys::DifferenceVector;
-using Emrys::ExtendedPose;
 using Emrys::hasIdentityAdjoint;
 using Emrys::hasIdentityReset;
 using Emrys::LieGroup;
 using Emrys::Linear;
+using Emrys::PoseGroup;
 using Emrys::RadiansPi;
 using Emrys::Repeated;
 using Emrys::Rotation;
@@ -72,18 +72,18 @@ struct Compass : Degrees360<>
 struct Place : Linear<2>
 {};
 
-struct Pose : ExtendedPose<Attitude, Position>
+struct Pose : PoseGroup<Attitude, Position>
 {};
 
-struct Navigation : ExtendedPose<Attitude, Velocity, Position>
+struct Navigation : PoseGroup<Attitude, Velocity, Position>
 {};
 
-struct Body : ExtendedPose<Attitude, Velocity, Position, Feet>
+struct Body : PoseGroup<Attitude, Velocity, Position, Feet>
 {
-    using ExtendedPose::ExtendedPose;
+    using PoseGroup::PoseGroup;
 };
 
-struct PlanarPose : ExtendedPose<Compass, Place>
+struct PlanarPose : PoseGroup<Compass, Place>
 {};
 
 // A space with a plus() of its own that is not a group: a unit direction would be one.
@@ -293,7 +293,7 @@ TEST(Group, RunTimeSizedGroup)
     EXPECT_EQ(Emrys::diffIdx<Feet>(space, 1).first(), 12);
 
     // Each foot is turned as the position is: the pose of the attitude and one foot agrees with the whole.
-    struct FootPose : ExtendedPose<Attitude, Foot>
+    struct FootPose : PoseGroup<Attitude, Foot>
     {};
 
     Eigen::Matrix<double, 7, 1> footA;

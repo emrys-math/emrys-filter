@@ -2,7 +2,7 @@
 
 /** \file
  * The family of groups of a rotation and the vectors it turns (docs/guide/groups.md; a prototype, not yet a
- * decision): ExtendedPose, which is \f$ SE(3) \f$ with one vector, \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with
+ * decision): PoseGroup, which is \f$ SE(3) \f$ with one vector, \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with
  * a Repeated block among them, whose count is known at run time; and the Rotation concept, which says what a space
  * provides to head one. UnitQuaternion heads the groups of space, and a Periodic heading those of the plane,
  * \f$ SE_k(2) \f$. Read Reset.h next.
@@ -131,7 +131,7 @@ actionJacobianInto(R const & rotation, Eigen::MatrixBase<V> const & v, Eigen::Ma
     }
 }
 
-/** The nodes of the 12-point Gauss-Legendre rule on [0, 1], by which ExtendedPose integrates its right Jacobian. */
+/** The nodes of the 12-point Gauss-Legendre rule on [0, 1], by which PoseGroup integrates its right Jacobian. */
 inline constexpr std::array<double, 12> unitGaussLegendreNodes{
     0.0092196828766404,
     0.04794137181476255,
@@ -166,7 +166,7 @@ inline constexpr std::array<double, 12> unitGaussLegendreWeights{
 }  // namespace internal
 
 /** \ingroup Spaces
- * \brief A group that can head an ExtendedPose: a rotation, which turns vectors.
+ * \brief A group that can head a PoseGroup: a rotation, which turns vectors.
  *
  * UnitQuaternion is one, turning vectors of three coordinates, and so is a Periodic space of one coordinate, a
  * heading in any unit, turning vectors of the plane. A rotation written from scratch is a fixed-size LieGroup with
@@ -196,7 +196,7 @@ concept Rotation =
  * struct Position : Linear<3> {};
  * struct Foot : Linear<3> {};
  * struct Feet : Repeated<Foot> { using Repeated::Repeated; };
- * struct Body : ExtendedPose<Attitude, Velocity, Position, Feet> { using ExtendedPose::ExtendedPose; };
+ * struct Body : PoseGroup<Attitude, Velocity, Position, Feet> { using PoseGroup::PoseGroup; };
  * \endcode
  * It holds the values of <tt>Composite<Attitude, Velocity, Position, Feet></tt>, in that order, and names them by
  * the same paths. It differs in its product, a rigid motion after another,
@@ -214,7 +214,7 @@ concept Rotation =
  * (a closed form is still to write).
  */
 template <Rotation R, Space... Vectors>
-class ExtendedPose : public Composite<R, Vectors...>
+class PoseGroup : public Composite<R, Vectors...>
 {
     /** The Composite that holds the blocks. */
     using Base = Composite<R, Vectors...>;
@@ -237,7 +237,7 @@ public:
 
     using Base::Base;
 
-    ExtendedPose() = default;
+    PoseGroup() = default;
 
     static constexpr int VectorDimension = N;               ///< the size of each vector
     static constexpr int RotationValueDimension = Rv;       ///< the rotation's values, which come first
@@ -507,7 +507,7 @@ public:
 
     /** Equal when every stored parameter and size is. */
     friend bool
-    operator==(ExtendedPose const &, ExtendedPose const &) = default;
+    operator==(PoseGroup const &, PoseGroup const &) = default;
 };
 
 namespace internal
@@ -515,23 +515,23 @@ namespace internal
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename R, typename... Vectors>
-inline constexpr bool IsUntagged<ExtendedPose<R, Vectors...>>{true};
+inline constexpr bool IsUntagged<PoseGroup<R, Vectors...>>{true};
 /// \endcond
 
-/** Declared, never defined: matched by a pointer to an ExtendedPose or a tag derived from one. */
+/** Declared, never defined: matched by a pointer to a PoseGroup or a tag derived from one. */
 template <typename R, typename... Vectors>
 std::tuple<R, Vectors...> *
-extendedPoseBlocks(ExtendedPose<R, Vectors...> const *);
+extendedPoseBlocks(PoseGroup<R, Vectors...> const *);
 
-/** An ExtendedPose, or a tag derived from one. */
+/** A PoseGroup, or a tag derived from one. */
 template <typename T>
-concept IsExtendedPose = requires(T const * t) { extendedPoseBlocks(t); };
+concept IsPoseGroup = requires(T const * t) { extendedPoseBlocks(t); };
 
 template <typename S>
 consteval bool
 containsPose();
 
-/** Whether any of the blocks in the tuple type \a Blocks contains an ExtendedPose. */
+/** Whether any of the blocks in the tuple type \a Blocks contains a PoseGroup. */
 template <typename Blocks>
 struct AnyContainsPose;
 
@@ -542,12 +542,12 @@ struct AnyContainsPose<std::tuple<Blocks...>> : std::bool_constant<(containsPose
 
 /// \endcond
 
-/** \returns whether the space \a S is an ExtendedPose or has one among its blocks, at any depth */
+/** \returns whether the space \a S is a PoseGroup or has one among its blocks, at any depth */
 template <typename S>
 consteval bool
 containsPose()
 {
-    if constexpr (IsExtendedPose<S>)
+    if constexpr (IsPoseGroup<S>)
     {
         return true;
     }
@@ -565,7 +565,7 @@ containsPose()
     }
 }
 
-/** Calls \a f(pose, valueOffset, differenceOffset) for each ExtendedPose of \a space, in order, with the offsets
+/** Calls \a f(pose, valueOffset, differenceOffset) for each PoseGroup of \a space, in order, with the offsets
  * of its first value and difference coordinates: \a space itself, each one among the blocks of a Composite, and
  * each repetition's of a Repeated block.
  */
@@ -573,7 +573,7 @@ template <typename S, typename F>
 void
 forEachPose(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen::Index differenceOffset = 0)
 {
-    if constexpr (IsExtendedPose<S>)
+    if constexpr (IsPoseGroup<S>)
     {
         f(space, valueOffset, differenceOffset);
     }
@@ -689,7 +689,7 @@ locatePose()
         {
             return PoseLocation<void, PosePart::none>{};
         }
-        else if constexpr (IsExtendedPose<S>)
+        else if constexpr (IsPoseGroup<S>)
         {
             return PoseLocation<typename PathOfChain<Chain>::type, i == 0 ? PosePart::rotation : PosePart::vectors>{};
         }
@@ -699,10 +699,10 @@ locatePose()
             if constexpr (IsUntagged<Block>)
             {
                 static_assert(
-                    !IsExtendedPose<Block>,
-                    "a model that reads or writes a part of an ExtendedPose finds the pose by its tag: derive one, "
+                    !IsPoseGroup<Block>,
+                    "a model that reads or writes a part of a PoseGroup finds the pose by its tag: derive one, "
                     "such "
-                    "as struct Body : ExtendedPose<Attitude, Position> {}"
+                    "as struct Body : PoseGroup<Attitude, Position> {}"
                 );
                 return locatePose<Chain, Block, Tag, Rest...>();
             }

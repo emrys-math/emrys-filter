@@ -910,7 +910,7 @@ private:
     }
 
     /** Turns the columns of \a stateBlock that are block \a K's of the state read, when the block is among the
-     * vectors of an ExtendedPose, from the block's own differences to its rows in the pose, by the pose's rotation
+     * vectors of a PoseGroup, from the block's own differences to its rows in the pose, by the pose's rotation
      * at \a point; nothing for any other block. A member function, since GCC 14 does not find the class's members
      * from a lambda that a pack expansion repeats.
      */
@@ -940,7 +940,7 @@ private:
      * input split into a block for the blocks read and a block per uncertain input, as the transform
      * takes them: the blocks read in their joint difference coordinates, or when \a Whole over the
      * whole state's differences, zero outside them. The columns of a block that is among the vectors of an
-     * ExtendedPose, which the function returned over the block's own differences, are turned to the block's rows
+     * PoseGroup, which the function returned over the block's own differences, are turned to the block's rows
      * in the pose by the pose's rotation at \a point, the joint vector the function was called at, or when
      * \a Whole the state (docs/guide/groups.md).
      */

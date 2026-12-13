@@ -1,13 +1,13 @@
 // The models on a Lie group whose Jacobians are formed in closed form (docs/guide/groups.md, open question 8; a
-// prototype; Models/GroupModels.h): bodyVelocity(), observedInParent(), and observedInLocal(). Each is checked against
+// prototype; Models/GroupModels.h): localVelocity(), observedInParent(), and observedInLocal(). Each is checked against
 // the same model written as a plain function and differentiated automatically, and each measurement's carry against
-// the one named by hand. The error Jacobian of bodyVelocity() is the same at every estimate.
+// the one named by hand. The error Jacobian of localVelocity() is the same at every estimate.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/GroupModels.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
@@ -17,10 +17,10 @@
 
 using Emrys::block;
 using Emrys::Composite;
-using Emrys::ExtendedPose;
 using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::path;
+using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
 namespace carries = Emrys::carries;
@@ -47,7 +47,7 @@ struct Twist : Linear<9>
 struct Fix : Linear<3>
 {};
 
-struct Body : ExtendedPose<Attitude, Velocity, Position>
+struct Body : PoseGroup<Attitude, Velocity, Position>
 {};
 
 using State = Composite<Body, Bias>;
@@ -89,12 +89,12 @@ noise()
     return Eigen::Vector3d{0.04, 0.09, 0.02}.asDiagonal();
 }
 
-TEST(GroupModels, BodyVelocityHasTheSameJacobianAtEveryEstimate)
+TEST(GroupModels, LocalVelocityHasTheSameJacobianAtEveryEstimate)
 {
     Eigen::Matrix<double, 9, 1> twist;
     twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
     Eigen::Matrix<double, 9, 9> const twistNoise = 0.01 * Eigen::Matrix<double, 9, 9>::Identity();
-    auto const motion = Emrys::blockwise(Emrys::bodyVelocity<Body, Twist>(), Emrys::RandomWalk<Bias>{0.001});
+    auto const motion = Emrys::blockwise(Emrys::localVelocity<Body, Twist>(), Emrys::RandomWalk<Bias>{0.001});
     double const dt = 0.5;
     Eigen::Matrix<double, 9, 9> const f = Emrys::adjoint<Body>(Emrys::exp<Body>((-dt * twist).eval()));
     Eigen::Matrix<double, 9, 9> const g = dt * Emrys::rightJacobian<Body>((dt * twist).eval());

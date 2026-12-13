@@ -18,7 +18,7 @@
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/MeasurementReads.h>
 #include <EmrysFilter/Models/Transform.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Subspace.h>
 
 namespace Emrys
@@ -31,7 +31,7 @@ namespace Emrys
  * The model's output is one or more whole elements of the block, in the block's own space, and \a inputs are the
  * inputs of the call that the model reads, as observe() takes them.
  *
- * Where the block is among the vectors of an ExtendedPose, the model computes the new vector in the world frame, as
+ * Where the block is among the vectors of a PoseGroup, the model computes the new vector in the world frame, as
  * it would a measurement, and the new rows of the covariance are turned to steps on the pose's right side by the
  * rotation at the state's mean, as every vector's rows of that pose are.
  *

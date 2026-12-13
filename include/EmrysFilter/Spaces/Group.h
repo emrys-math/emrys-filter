@@ -5,7 +5,7 @@
  * Space, and the free functions that reach a group's members, as plus() and minus() reach a space's: compose(),
  * inverse(), identity(), exp(), log(), adjoint(), rightJacobian(), and leftJacobian(). Linear and Periodic are groups
  * under addition, and a Composite or Repeated of groups is one block by block, each without a member of its own. Read
- * ExtendedPose.h next, for the family of groups of a rotation and the vectors it turns.
+ * PoseGroup.h next, for the family of groups of a rotation and the vectors it turns.
  */
 
 #include <concepts>
@@ -130,7 +130,7 @@ isAbelianGroup()
  * In a group the product determines the space's operations,
  * \f[ x \boxplus \delta = x \cdot \mathrm{Exp}(\delta), \qquad a \boxminus b = \mathrm{Log}(b^{-1} \cdot a), \f]
  * with the increment on the right, so that a difference is a step on the right side (for a pose from body to world
- * coordinates, in the body frame). Linear and Periodic are groups under addition; UnitQuaternion and ExtendedPose have
+ * coordinates, in the body frame). Linear and Periodic are groups under addition; UnitQuaternion and PoseGroup have
  * their own products; a Composite or Repeated of groups is one block by block. A space with a plus() of its own that is
  * not a group, such as a unit direction, stays a Space.
  *
@@ -383,7 +383,7 @@ rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::Matrix
 
 /** \ingroup Spaces
  * \returns the product \f$ a \cdot b \f$ of two values of the group \a space: \a b applied after \a a, in \a a's
- * frame. In Linear it is <tt>a + b</tt>; in UnitQuaternion the quaternion product; in an ExtendedPose the composition
+ * frame. In Linear it is <tt>a + b</tt>; in UnitQuaternion the quaternion product; in a PoseGroup the composition
  * of the two rigid motions. A fixed-size group is named instead: <tt>compose<Pose>(a, b)</tt>.
  */
 template <LieGroup S, typename A, typename B>

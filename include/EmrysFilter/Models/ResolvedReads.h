@@ -20,7 +20,7 @@
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Spaces/Composite.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -133,7 +133,7 @@ writeItemRows(
 }
 
 /** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the smaller
- * pose of the rotation and the vectors read, at the paths \a VectorPaths, of the ExtendedPose at the path \a Taken
+ * pose of the rotation and the vectors read, at the paths \a VectorPaths, of the PoseGroup at the path \a Taken
  * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since its rows are steps on
  * the pose's right side, so the read takes the rotation with it. It takes no other vector: dropping them is a
  * homomorphism of the group, so the smaller pose is exact (docs/guide/groups.md, §4 and Q1).
@@ -228,7 +228,7 @@ struct ReadUnitOfItem<Space, Item, std::tuple<Items...>>
 template <typename Space, typename Item, typename Items>
 using ReadUnitOf = typename ReadUnitOfItem<Space, Item, Items>::type;
 
-/** The ExtendedPose at the path \a UnitPath in \a Space, as \c type: the space itself for WholeSpace. */
+/** The PoseGroup at the path \a UnitPath in \a Space, as \c type: the space itself for WholeSpace. */
 template <typename Space, typename UnitPath>
 struct PoseAtPath
 {
@@ -244,7 +244,7 @@ struct PoseAtPath<Space, WholeSpace>
 
 /// \endcond
 
-/** The smaller pose of the rotation of the ExtendedPose \a Pose and the vectors at the paths \a VectorPaths, as
+/** The smaller pose of the rotation of the PoseGroup \a Pose and the vectors at the paths \a VectorPaths, as
  * \c type.
  */
 template <typename Pose, typename VectorPaths>
@@ -254,12 +254,12 @@ struct SmallerPoseOf;
 template <typename Pose, typename... VectorPaths>
 struct SmallerPoseOf<Pose, std::tuple<VectorPaths...>>
 {
-    using type = ExtendedPose<std::tuple_element_t<0, CompositeBlocks<Pose>>, PathTag<VectorPaths>...>;
+    using type = PoseGroup<std::tuple_element_t<0, CompositeBlocks<Pose>>, PathTag<VectorPaths>...>;
 };
 
 /// \endcond
 
-/** \returns which part of an ExtendedPose the block that the item \a Item reads in \a Space is, if any */
+/** \returns which part of a PoseGroup the block that the item \a Item reads in \a Space is, if any */
 template <typename Space, typename Item>
 [[nodiscard]] consteval PosePart
 itemPosePart()
@@ -339,7 +339,7 @@ struct JointSpaceOfUnits<Space, std::tuple<First, Second, Rest...>>
 /// \endcond
 
 /** The blocks that the items \a Items read, resolved in \a Space: their rows in the state, in values
- * and in differences, and the joint space they form, in the order given. The vectors of an ExtendedPose that
+ * and in differences, and the joint space they form, in the order given. The vectors of a PoseGroup that
  * are read bring the smaller pose of its rotation and those vectors into the joint space, once, and are found
  * within it (ReadUnit).
  */
@@ -426,11 +426,11 @@ public:
      */
     using JointSpace = typename JointSpaceOfUnits<Space, Units>::type;
 
-    /** Which part of an ExtendedPose block \a K is, if any. */
+    /** Which part of a PoseGroup block \a K is, if any. */
     template <std::size_t K>
     static constexpr PosePart Part = itemPosePart<Space, Item<K>>();
 
-    /** \returns which part of an ExtendedPose block \a k is, if any */
+    /** \returns which part of a PoseGroup block \a k is, if any */
     [[nodiscard]] static consteval PosePart
     part(std::size_t k)
     {
@@ -551,7 +551,7 @@ public:
     }
 
     /** \returns \a f(pose), with \a pose the smaller pose in the joint space that block \a K, a vector of an
-     * ExtendedPose, is read in
+     * PoseGroup, is read in
      */
     template <std::size_t K, typename F>
     decltype(auto)
@@ -1431,7 +1431,7 @@ public:
         }(std::make_index_sequence<InputCount>{});
     }
 
-    /** \returns which part of an ExtendedPose item \a I of the state is, if any: from the item's own path and not
+    /** \returns which part of a PoseGroup item \a I of the state is, if any: from the item's own path and not
      * from Reads, since GCC 14 does not take StatePaths, an alias of a lambda's return type, inside a function that
      * a member declaration of this class evaluates
      */
@@ -1451,7 +1451,7 @@ public:
 
     /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
      * linear space, and a block of the state or an uncertain input, since a sure input has no spread. A part of
-     * an ExtendedPose is not factored out: its rows are steps on the pose's right side, in which a function
+     * a PoseGroup is not factored out: its rows are steps on the pose's right side, in which a function
      * affine in the part is affine only given the rotation (docs/guide/groups.md).
      */
     template <std::size_t I>
@@ -1905,7 +1905,7 @@ protected:
     }
 
     /** \returns the space of the block item \a I reads: the state's block, or the argument's space. A part of
-     * an ExtendedPose has no block of its own in the joint space, which holds the pose, so its space is the state's
+     * a PoseGroup has no block of its own in the joint space, which holds the pose, so its space is the state's
      * block.
      */
     template <std::size_t I>

@@ -1,4 +1,4 @@
-// Models that read or write a part of an ExtendedPose (docs/guide/groups.md, open question 1; a prototype): a
+// Models that read or write a part of a PoseGroup (docs/guide/groups.md, open question 1; a prototype): a
 // measurement that reads the position alone, as a function and as a matrix; and process models side by side that
 // each write some parts of one pose, one of them returning its Jacobian. A part's rows of the covariance are steps
 // on the pose's right side, so a model that names a part sees the part's own values and differences, and the
@@ -8,7 +8,7 @@
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
@@ -18,10 +18,10 @@
 
 using Emrys::block;
 using Emrys::Composite;
-using Emrys::ExtendedPose;
 using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::path;
+using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
 namespace methods = Emrys::methods;
@@ -47,7 +47,7 @@ struct Bias : Linear<3>
 struct Fix : Linear<3>
 {};
 
-struct Body : ExtendedPose<Attitude, Velocity, Position, Foot>
+struct Body : PoseGroup<Attitude, Velocity, Position, Foot>
 {};
 
 using State = Composite<Body, Bias>;
@@ -157,14 +157,14 @@ template <typename... Paths>
 using ReadsOf = Emrys::internal::
     ReadBlocks<State, std::tuple<Emrys::internal::ReadItem<Paths, Emrys::internal::PathTag<Paths>>...>>;
 
-static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Position>>::JointSpace, ExtendedPose<Attitude, Position>>);
+static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Position>>::JointSpace, PoseGroup<Attitude, Position>>);
 static_assert(std::is_same_v<
               ReadsOf<Emrys::TagPath<Foot>, Emrys::TagPath<Bias>, Emrys::TagPath<Position>>::JointSpace,
-              Composite<ExtendedPose<Attitude, Foot, Position>, Bias>>);
+              Composite<PoseGroup<Attitude, Foot, Position>, Bias>>);
 static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Body, Attitude>>::JointSpace, Attitude>);
 static_assert(std::is_same_v<
               ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Body, Attitude>>::JointSpace,
-              ExtendedPose<Attitude, Position>>);
+              PoseGroup<Attitude, Position>>);
 
 // A measurement of the foot from the position, corrected by the bias, reads two vectors of the pose out of their
 // order in it, with a block between them that is not a part of the pose. The smaller pose's rows are not one run of
@@ -280,7 +280,7 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     auto const marginal = prior.marginal<Emrys::TagPath<Body, Position>>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, ExtendedPose<Attitude, Position>>);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Position>>);
     Eigen::Matrix<double, 7, 1> const mean = marginal.mean();
     EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
     EXPECT_EQ(mean.tail<3>(), prior.mean().segment<3>(7));

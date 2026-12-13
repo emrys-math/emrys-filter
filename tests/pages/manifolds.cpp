@@ -29,7 +29,7 @@ struct Velocity : Emrys::Linear<3> {};
 struct Position : Emrys::Linear<3> {};
 
 // snippet: pose-state
-struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position> {};
+struct Body : Emrys::PoseGroup<Attitude, Velocity, Position> {};
 using State = Emrys::Composite<Body, Bias>;
 // end snippet: pose-state
 

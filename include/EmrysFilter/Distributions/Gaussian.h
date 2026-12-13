@@ -1622,7 +1622,7 @@ namespace internal
 {
 
 /** Shared implementation of marginal<Path>(): the marginal over idx() and diffIdx() of
- * \a Path, whose space is the named subspace. Of a vector of an ExtendedPose, the marginal over the rotation's
+ * \a Path, whose space is the named subspace. Of a vector of a PoseGroup, the marginal over the rotation's
  * coordinates and the vector's, whose space is the pose of the two (marginalOverPath()).
  */
 template <template <typename, typename, typename> typename Marginal, typename Path, typename Source>

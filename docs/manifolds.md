@@ -160,7 +160,7 @@ An attitude and the vectors that turn with it, such as a velocity and a position
 
 <!-- snippet: tests/pages/manifolds.cpp pose-state -->
 ```cpp
-struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position> {};
+struct Body : Emrys::PoseGroup<Attitude, Velocity, Position> {};
 using State = Emrys::Composite<Body, Bias>;
 ```
 

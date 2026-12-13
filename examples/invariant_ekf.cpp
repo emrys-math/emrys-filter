@@ -1,6 +1,6 @@
 // A body's attitude, velocity, and position estimated from an inertial unit and landmarks seen from the body,
 // started with its heading known only to 0.6 rad, by two extended Kalman filters that differ only in the state's space.
-// In the first the three are one Lie group, an ExtendedPose, whose differences are steps on the right side: the
+// In the first the three are one Lie group, a PoseGroup, whose differences are steps on the right side: the
 // invariant extended Kalman filter. In the second they are three blocks of a Composite: the conventional filter.
 // The process model and the prior are the same objects for both, since a model names blocks by tag and each space
 // has them. The program simulates the body and the readings, runs both filters, and reports each one's errors and
@@ -37,7 +37,7 @@ struct Bias : Emrys::DifferenceSpace<Gyro>
 
 // The attitude, velocity, and position as one group, SE_2(3): a rotation and two vectors that turn with it. It
 // holds the same ten values as Composite<Attitude, Velocity, Position> and names them by the same tags.
-struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position>
+struct Body : Emrys::PoseGroup<Attitude, Velocity, Position>
 {};
 
 using GroupState = Emrys::Composite<Body, Bias>;

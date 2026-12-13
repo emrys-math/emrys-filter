@@ -142,7 +142,7 @@ filtering for robot state estimation. *The International Journal of Robotics Res
 39(4):402–430, 2020. The invariant filter of a legged robot, whose state keeps the position of
 each foot in contact inside the group, so that the group's size changes as feet touch down and
 lift. Free: [arXiv](https://arxiv.org/abs/1904.09251). **Not read.** The library takes no
-algorithm from it: it is the use that ExtendedPose's run-time size is designed for
+algorithm from it: it is the use that PoseGroup's run-time size is designed for
 (docs/guide/groups.md, §9).
 
 \anchor Hashimzade2024

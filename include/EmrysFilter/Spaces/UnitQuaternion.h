@@ -4,7 +4,7 @@
  * The unit quaternion space (decisions.md [unit-quaternion]): UnitQuaternion, an attitude stored in
  * <tt>Eigen::Quaternion</tt>'s own coefficient order with body-frame rotation vectors as its
  * differences, its exponential exp() and logarithm log(), the closed-form reset Jacobian of [covariance-reset], the
- * members that make it a LieGroup (Group.h) and a rotation that can head an ExtendedPose (ExtendedPose.h), and map(),
+ * members that make it a LieGroup (Group.h) and a rotation that can head a PoseGroup (PoseGroup.h), and map(),
  * which views an attitude block, such as block<Attitude>(space, x) of a state (TagPath.h), as an
  * <tt>Eigen::Quaternion</tt> without copying it.
  *
@@ -219,10 +219,10 @@ struct UnitQuaternion
         writable(out) = rightJacobian(d.template cast<T>());
     }
 
-    /// the size of the vectors this rotation turns, for a rotation that heads an ExtendedPose
+    /// the size of the vectors this rotation turns, for a rotation that heads a PoseGroup
     static constexpr int ActionDimension = 3;
 
-    /** Writes the rotation matrix of \a q through \a out, 3 by 3: what a rotation that heads an ExtendedPose turns
+    /** Writes the rotation matrix of \a q through \a out, 3 by 3: what a rotation that heads a PoseGroup turns
      * its vectors by.
      */
     template <typename Q, typename Out>
@@ -234,7 +234,7 @@ struct UnitQuaternion
     }
 
     /** Writes \f$ V(d) = \int_0^1 R(\mathrm{Exp}(s d)) \, ds \f$ through \a out, 3 by 3: the left Jacobian of SO(3),
-     * \f$ J_r(-d) \f$, by which an ExtendedPose's exp() turns a vector's step.
+     * \f$ J_r(-d) \f$, by which a PoseGroup's exp() turns a vector's step.
      */
     template <typename D, typename Out>
     void

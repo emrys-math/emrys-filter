@@ -1,4 +1,4 @@
-// An ExtendedPose whose size is known at run time (docs/guide/groups.md, section 9 and open
+// A PoseGroup whose size is known at run time (docs/guide/groups.md, section 9 and open
 // question 3; a prototype): a body with a Repeated block of feet among its vectors. A foot is inserted as a function
 // of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...) (Models/Insertion.h),
 // a model placed on each foot predicts beside the body's, a measurement reads the feet, and a foot is erased.
@@ -9,7 +9,7 @@
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Placement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
-#include <EmrysFilter/Spaces/ExtendedPose.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
@@ -19,10 +19,10 @@
 
 using Emrys::block;
 using Emrys::Composite;
-using Emrys::ExtendedPose;
 using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::path;
+using Emrys::PoseGroup;
 using Emrys::Repeated;
 using Emrys::UnitQuaternion;
 
@@ -51,9 +51,9 @@ struct Bias : Linear<3>
 struct Leg : Linear<3>
 {};
 
-struct Body : ExtendedPose<Attitude, Position, Feet>
+struct Body : PoseGroup<Attitude, Position, Feet>
 {
-    using ExtendedPose::ExtendedPose;
+    using PoseGroup::PoseGroup;
 };
 
 struct State : Composite<Body, Bias>
