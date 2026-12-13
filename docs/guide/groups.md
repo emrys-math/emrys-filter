@@ -53,7 +53,8 @@ change, when the questions below are closed.
   $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, so every difference is a step on the right side (§2).
   [lie-groups] says each pose space has "the side its increment is applied on".
 - **The sides are named right and left**, for where $\mathrm{Exp}(\delta)$ sits in the product
-  (§2), in every name and wherever the text means a side: `roots::leftSide()`, "right-side rows".
+  (§2), wherever the text means a side: "right-side rows". *Amended 2026-12-13 by Q9:* the API's
+  names say the frame instead, local or parent, as `roots::parent()` and `carries::parent()` do.
   Body and world fit only a pose from body to world coordinates, and say only what a side means
   for one, or what a sensor measures (decided 2026-11-19, recorded 2026-11-27).
 - **The side belongs to the update, as a policy** (§5). [covariance-reset] has the reset alone.
@@ -80,6 +81,9 @@ change, when the questions below are closed.
   `observedInLocal()`** (§3, §5, §7, Q5; decided 2026-12-13, not built).
 - **Every `Periodic` space of one coordinate heads a pose**, one period being one turn (§3, Q6;
   decided 2026-12-13).
+- **Every pair of root and carry compiles; a default always has a source, and a table in the
+  documentation says which pairs have one** (§8, Q9; decided 2026-12-13, not built). With it
+  [published-compositions] gained a part used outside an assumption its source states.
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -1067,6 +1071,31 @@ transform that factors out `affine()` coordinates.
 > - *Which pairs compile:* the body root with the adjoint carry can no longer be written in an
 >   update. The world root with the reset or with no carry still compiles, in an update by naming
 >   the axes and in any prediction. No paper describes either.
+>
+> *Decided 2026-12-13, not built.* Every API name says a frame, local or parent, and the text keeps
+> right and left for the algebra: `roots::local()` and `roots::parent()`, beside Q5's carries. This
+> amends "the sides are named right and left" above. Then:
+>
+> - *The update's policy* is the frame, of the spread as well as of the carry.
+> - *A prediction* chooses by its method, `methods::spread(rule, roots::parent())`.
+> - *The axes* are built by the library through `rootAt()`, which stays internal until a user
+>   needs it.
+> - *A model that reads some parts* reads the smaller pose (Q1), a group whose own adjoint serves.
+> - *Which pairs compile:* every pair, by [published-compositions] as amended with this question:
+>   a part used outside an assumption its source states is a new method, which the library may
+>   let a user assemble but does not ship, name, or default to. A default is always a pair with a
+>   source; a pair without one compiles only when the user names both the root and the carry, and
+>   the documentation of `roots::` and `carries::` gives this table:
+>
+> | Carry | Linearized | Spread at `roots::local()` | Spread at `roots::parent()` |
+> | --- | --- | --- | --- |
+> | `carries::local()` | the left-invariant EKF ([Barrau and Bonnabel (2017)](../reference/bibliography.md#barrau2017)) | UKF-M, spread in the local frame ([Brossard et al. (2020)](../reference/bibliography.md#brossard2020)) | no source |
+> | `carries::parent()` | the right-invariant EKF ([Barrau and Bonnabel (2017)](../reference/bibliography.md#barrau2017)) | no source | UKF-M, spread in the parent frame ([Brossard et al. (2020)](../reference/bibliography.md#brossard2020)) |
+> | `carries::reset()` | the library before this step [covariance-reset] | the library before this step [covariance-reset] | no source |
+>
+> Each published pair keeps one frame's error from the spread through the carry; a pair without a
+> source is correct step by step, and loses what its sources show for the matched pairs. Where the
+> library's sigma-point filter departs from UKF-M (above) its documentation says so as well.
 
 ## 9. A pose of run-time size
 
@@ -1301,7 +1330,10 @@ nor the negative compile tests, the sanitizers, or libc++.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
 - `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
 - `insert()` by a model of a pose's child (§9, Q3); the other forms are #109.
-- The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag.
+- The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
+  and `roots::local()` and `parent()` (Q9).
+- The table of Q9 in the documentation of `roots::` and `carries::`, and the defaults that keep
+  every unnamed pair a published one.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
 - The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
@@ -1313,7 +1345,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Open are Q4, Q8, Q9, and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
+Open are Q4, Q8, and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1333,8 +1365,9 @@ question is raised.
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
 8. How does a model say that its Jacobian does not depend on the estimate, how is $b$ spelled, and
    what backs the claim about cost? (§7)
-9. How does a sigma-point method get the left side: the update's policy, a prediction's method,
-   who builds the axes, and which pairs of root and carry compile? (§8)
+9. *Decided 2026-12-13, not built:* `roots::local()` and `parent()`; the update's policy is the
+   frame; every pair of root and carry compiles, a default always has a source, and a table says
+   which do. (§8)
 10. *Decided 2026-12-13, not built:* `asComposite()` and `asPose<>()` convert between a pose and
     the `Composite` of its blocks, to first order, both ways. (§4)
 11. *Decided 2026-12-13, not built:* a matrix of noise is placed plain on a `Composite` and as
