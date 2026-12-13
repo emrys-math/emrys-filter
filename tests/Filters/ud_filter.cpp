@@ -3,7 +3,8 @@
 // in double and, as the example of Thornton (1976), in float, it stays positive definite where the covariance form
 // does not, beside SqrtKalmanFilter. It equals KalmanFilter on a measurement with more outputs than the state has
 // differences, with correlated noise and with a noiseless reading. A gate rejects before the state is written, and
-// an update whose innovation has no variance or whose noise has no factorization fails with the state unchanged.
+// an update whose innovation has no variance or whose noise has no factorization fails with the state unchanged, as
+// does one whose later scalar has no variance after its first has folded into the factors.
 // A process noise of deficient rank propagates as the Kalman filter's does. Its agreement with KalmanFilter under
 // each method is in ud_filter_methods.cpp, and on an attitude in ud_filter_attitude.cpp. Headers under test:
 // Filters/UdKalmanFilter.h and Models/UdSteps.h.
@@ -327,6 +328,34 @@ TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
     EXPECT_EQ(filter.update(makeFix(z, methods::linearized(), correlated)).error(), GaussianError::NotPositiveDefinite);
     EXPECT_EQ(
         filter.update(makeFix(z, methods::iterated(methods::linearized()), indefinite)).error(),
+        GaussianError::NotPositiveDefinite
+    );
+    EXPECT_TRUE(filter.state().mean() == before.mean());
+    EXPECT_TRUE(filter.state().unitUpper() == before.unitUpper());
+    EXPECT_TRUE(filter.state().diagonal() == before.diagonal());
+}
+
+// Two noiseless readings of the same coordinate: the first scalar folds into the factors, which the update changes
+// where the state holds them, and the second then has no variance. The update fails with NotPositiveDefinite, and
+// the factors and the mean are the ones before, bit for bit.
+TEST(UdFilter, AnUpdateThatFailsAfterItsFirstScalarLeavesTheState)
+{
+    using Readings = Linear<2>;
+    auto const twice = measurementModel(
+        []<typename T>(auto const &, auto const &, auto const & x) {
+            Eigen::Matrix<T, 2, 1> y{x(0), x(0)};
+            return y;
+        },
+        outputSpace(Readings{}),
+        additiveNoise(GaussianParams<Readings>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Zero()})
+    );
+    auto filter = UdKalmanFilter{makeModel(), toUd(makeInitial()).value()};
+    ASSERT_TRUE(filter.propagate(timeStep));
+    ASSERT_GT(filter.state().covariance().value()(0, 0), 0.0);
+    auto const before = filter.state();
+
+    EXPECT_EQ(
+        filter.update(observe(methods::linearized(), twice, Eigen::Vector2d{0.5, 0.5})).error(),
         GaussianError::NotPositiveDefinite
     );
     EXPECT_TRUE(filter.state().mean() == before.mean());

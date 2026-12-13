@@ -40,6 +40,8 @@ namespace internal
 template <typename Source, typename Selection, typename SubSpace>
 class UdComponentMarginal;
 
+struct UdAccess;
+
 }  // namespace internal
 
 /** \ingroup Distributions
@@ -412,6 +414,8 @@ private:
     template <typename>
     friend class internal::ValuesCheck;
 
+    friend struct internal::UdAccess;
+
     /** \returns nothing if the factors are finite with a positive \f$ D \f$, otherwise the GaussianError that says
      *           which
      */
@@ -533,6 +537,23 @@ private:
 
 namespace internal
 {
+
+/** Write access to a U-D form's factors where they are, for an update that folds scalars into them in place
+ * (decisions.md [borrowed-intermediates]), as GaussianAccess gives a covariance form's moments.
+ */
+struct UdAccess
+{
+    /** \returns \a params' factors to change in place. The stamp is left as it is: the caller either puts the
+     * factors back as they were, or records the change by a mutator, such as UdGaussianParams::setMean(), before
+     * any view reads them, and keeps \f$ U \f$ unit upper triangular and \f$ D \f$ with no negative entry.
+     */
+    template <typename Space, typename Scalar>
+    [[nodiscard]] static typename UdGaussianParams<Space, Scalar>::UdType &
+    factors(UdGaussianParams<Space, Scalar> & params)
+    {
+        return params.m_ud;
+    }
+};
 
 /** The marginal of one UdGaussianParams component of a mixture or a hybrid, over the coordinates the container's
  * marginal resolved once (an internal::SharedSelection, \a Selection), which form \a SubSpace: parameters, as

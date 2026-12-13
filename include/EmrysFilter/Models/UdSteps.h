@@ -215,8 +215,9 @@ private:
  * log-determinant of the innovation's covariance \f$ \sum_i \log \alpha_i \f$, \f$ U_R \f$ having determinant one.
  * The covariance reported with them, \f$ (H U) D (H U)^T + S_0 \f$, is formed for the report alone, and only its
  * lower triangle, the part an Innovation reads; its upper triangle holds \f$ S_0 \f$'s. The factors
- * are updated in a copy, so that \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is
- * written (decisions.md [update-outcomes]).
+ * are updated where \a state holds them, from one copy of the prior's that is put back if a scalar fails or
+ * \a accept, an acceptor (see AcceptEvery), refuses the update on its NIS, so \a state is changed only by an
+ * accepted update (decisions.md [update-outcomes]).
  *
  * With blocks \a considered, the consider update [consider-states]. Zeroing each scalar's gain at the considered
  * rows would not give it: the scalars after the first would see the prior's \f$ P_{cc} \f$ where the full update's
@@ -321,7 +322,10 @@ foldIntoUd(
         noiseVariances = noise->diagonal;
     }
 
-    typename Form::UdType factors = state.ud();
+    // The prior's factors, which the report and the consider update read and a failure or refusal puts back; the
+    // scalars are folded into the state's own.
+    typename Form::UdType const prior = state.ud();
+    auto & factors = UdAccess::factors(state);
     Difference step = Difference::Zero(n);
     Difference gain(n);
     Difference coefficients(n);
@@ -338,10 +342,12 @@ foldIntoUd(
         Scalar const variance = biermanUpdate(factors, coefficients, noiseVariances(i), gain);
         if (!isFinite(variance))
         {
+            factors = prior;
             return std::unexpected{GaussianError::NonFinite};
         }
         if (!(variance > Scalar(0)))
         {
+            factors = prior;
             return std::unexpected{GaussianError::NotPositiveDefinite};
         }
         statistics.nis += innovation * innovation / variance;
@@ -366,12 +372,12 @@ foldIntoUd(
         using Stacked = MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
         using StackedWeights = MatrixOf<Scalar, sizeSum<N, M>, 1, sizeSum<NMax, MMax>, 1>;
         Stacked stacked(n, n + m);
-        stacked.leftCols(n) = state.unitUpper();
+        stacked.leftCols(n) = prior.unitUpper;
         stacked.leftCols(n).noalias() -=
-            multiply(wholeGain, multiply(rows, asTriangular<Eigen::Upper>(state.unitUpper())));
+            multiply(wholeGain, multiply(rows, asTriangular<Eigen::Upper>(prior.unitUpper)));
         stacked.rightCols(m) = wholeGain;
         StackedWeights weights(n + m);
-        weights.head(n) = state.diagonal();
+        weights.head(n) = prior.diagonal;
         weights.tail(m) = noiseVariances;
         factors = modifiedWeightedGramSchmidt(stacked, weights);
     }
@@ -381,8 +387,8 @@ foldIntoUd(
     // (H U)^T.
     using Projected = typename Eigen::Transpose<Jacobian>::PlainObject;
     Projected const projected =
-        multiply(linearization.jacobian, asTriangular<Eigen::Upper>(state.unitUpper())).transpose();
-    Projected const scaled = state.diagonal().asDiagonal() * projected;
+        multiply(linearization.jacobian, asTriangular<Eigen::Upper>(prior.unitUpper)).transpose();
+    Projected const scaled = prior.diagonal.asDiagonal() * projected;
     typename InnovationGaussian::MatrixType innovationCov = linearization.noise;
     for (Eigen::Index j = 0; j < m; ++j)
     {
@@ -395,6 +401,7 @@ foldIntoUd(
     {
         if (!accept(statistics.nis, m))
         {
+            factors = prior;
             return oneBranch(
                 Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics},
                 false
@@ -402,16 +409,15 @@ foldIntoUd(
         }
     }
 
+    // setMean() records the change of the factors too, as UdAccess asks.
     typename Form::VectorType const start = state.mean();
     if constexpr (!hasIdentityReset<Space>)
     {
         auto const g = resetJacobian(space, start, step);
         typename Form::MatrixType carried = multiply(g, asTriangular<Eigen::Upper>(factors.unitUpper));
-        typename Form::UdType reset = modifiedWeightedGramSchmidt(carried, factors.diagonal);
-        factors = std::move(reset);
+        state.setUd(modifiedWeightedGramSchmidt(carried, factors.diagonal));
     }
     state.setMean(Emrys::plus(space, start, step));
-    state.setUd(std::move(factors));
     return oneBranch(
         Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
     );
