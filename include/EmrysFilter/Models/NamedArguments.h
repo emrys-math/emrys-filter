@@ -25,6 +25,7 @@
 #include <EmrysFilter/Distributions/Product.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
+#include <EmrysFilter/Models/Increments.h>
 #include <EmrysFilter/Models/PointOutput.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -1567,8 +1568,10 @@ struct ReturnsIncrement
  * vector. The model reads each block it writes, by the same path under the same name, since the increment
  * moves the value read. A Jacobian the function writes, given writesJacobians() beside it, is the
  * increment's, which the library carries through plus(); given writesHessians(), the function writes only
- * blocks whose values and differences are plain (isLinear). The function takes no batched(), and its affine()
- * is for such blocks alone.
+ * blocks whose values and differences are plain (isLinear). Given batched(), the function writes into
+ * <tt>values(y)</tt> each point's increment, a column per point in the differences of the output space, and
+ * with writesJacobians() the increments' Jacobians. Its affine() is for linear blocks alone, and so then is a
+ * Jacobian that affine() names shared().
  *
  * \code
  * auto const attitude = processModel(
@@ -1843,21 +1846,83 @@ struct NamedArgumentSet
     }
 };
 
-/** Whether \a Named is batched() or writesJacobians(), which say how a model's function is called. */
+/** Whether \a T is a ReturnsIncrement, returnsIncrement(). */
+template <typename T>
+inline constexpr bool isReturnsIncrement = std::is_same_v<std::remove_cvref_t<T>, ReturnsIncrement>;
+
+/** Whether the reads() \a R reads, under the name \a Name, the path \a Path with the selection \a Selection:
+ * what a model given returnsIncrement() does for each block it writes.
+ */
+template <typename R, typename Name, typename Path, typename Selection>
+inline constexpr bool readsAsWritten = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Items, typename Name, typename Path, typename Selection>
+inline constexpr bool readsAsWritten<Reads<Items...>, Name, Path, Selection> =
+    ((std::is_same_v<typename Items::NameType, Name> && std::is_same_v<typename Items::PathType, Path>
+      && std::is_same_v<typename Items::SelectionType, Selection>)
+     || ...);
+
+/// \endcond
+
+/** Whether the writes() \a W names only blocks that the reads() \a R reads by the same path under the same name,
+ * with the same selection of repetitions: Writes, whose blocks are whole and named by their last tag, or
+ * WritesItems.
+ */
+template <typename R, typename W>
+inline constexpr bool readsEachWritten = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename R, typename... Paths>
+inline constexpr bool readsEachWritten<R, Writes<Paths...>> =
+    (readsAsWritten<R, PathTag<Paths>, Paths, NoSelection> && ...);
+
+template <typename R, typename... Items>
+inline constexpr bool readsEachWritten<R, WritesItems<Items...>> =
+    (readsAsWritten<R, typename Items::NameType, typename Items::PathType, typename Items::SelectionType> && ...);
+
+/// \endcond
+
+/** Whether \a Named is batched(), writesJacobians(), or returnsIncrement(), which say how a model's function is
+ * called.
+ */
 template <typename Named>
 inline constexpr bool isFunctionCall =
     namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::batched
-    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::writesJacobians;
+    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::writesJacobians
+    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::returnsIncrement;
 
-/** \returns \a make called with \a function as batched() and writesJacobians() among \a namedArguments say
- * it is called, a BatchedFunction or a WritesJacobiansFunction, and the other named arguments: how a model
- * given its function takes them (decisions.md [argument-wrappers], [batched-functions])
+/** \returns \a make called with \a function as batched(), writesJacobians(), and returnsIncrement() among
+ * \a namedArguments say it is called, and the other named arguments: how a model given its function takes them
+ * (decisions.md [argument-wrappers], [batched-functions], [increment-models]). The facts combine here alone, in
+ * one object: a BatchedFunction, which also carries writesJacobians() and returnsIncrement(); for a function at
+ * one point that returns an increment, an IncrementFunction, or beside writesJacobians() or writesHessians() an
+ * IncrementJacobiansFunction; and otherwise a WritesJacobiansFunction. Checks that a model given
+ * returnsIncrement() reads each block it writes, as its increment moves the value read, and takes affine() only
+ * on linear blocks.
  */
 template <typename Make, typename F, typename... NamedArguments>
 [[nodiscard]] auto
 withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArguments)
 {
     using Set = NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+    constexpr bool Increment = Set::template has<NamedArgumentKind::returnsIncrement>;
+    if constexpr (Increment && Set::template has<NamedArgumentKind::writes>)
+    {
+        static_assert(
+            readsEachWritten<
+                typename Set::template Type<NamedArgumentKind::reads>,
+                typename Set::template Type<NamedArgumentKind::writes>>,
+            "a model given returnsIncrement() reads each block it writes, by the same path under the same name, "
+            "since its increment moves the value read: name it in reads() as in writes()"
+        );
+        static_assert(
+            !Set::template has<NamedArgumentKind::affine>
+                || isLinear<typename Set::template Type<NamedArgumentKind::writes>::OutputSpace>,
+            "affine() of a model given returnsIncrement() is for blocks whose values and differences are plain "
+            "vectors (isLinear), where x + d is affine wherever d is; on another block plus() is not affine"
+        );
+    }
     auto batched = Batched{};
     (
         [&] {
@@ -1881,7 +1946,15 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
             );
             using Mark =
                 std::conditional_t<Set::template has<NamedArgumentKind::writesJacobians>, PerColumn, NoJacobians>;
-            return batchedFunction<Mark>(std::forward<F>(function), batched);
+            return batchedFunction<Mark, Increment>(std::forward<F>(function), batched);
+        }
+        else if constexpr (Increment && Set::template has<NamedArgumentKind::writesJacobians>)
+        {
+            return IncrementJacobiansFunction<std::remove_cvref_t<F>, Hessians>{std::forward<F>(function)};
+        }
+        else if constexpr (Increment)
+        {
+            return IncrementFunction<std::remove_cvref_t<F>>{std::forward<F>(function)};
         }
         else
         {

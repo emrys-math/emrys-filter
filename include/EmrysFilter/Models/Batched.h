@@ -3,9 +3,9 @@
 /** \file
  * Batched functions (decisions.md [batched-functions]): batched(), the named argument of a model that its
  * function takes every point at once, as the columns of a matrix, and writes one output, with the most
- * points it is given in one call; internal::BatchedFunction, the function so called; and BatchedOutput,
- * the output the library provides, sized once for the batch and for the blocks whose Jacobians it
- * uses. Read NamedArguments.h next.
+ * points it is given in one call; internal::BatchedFunction, the function so called, which also carries
+ * writesJacobians() and returnsIncrement(); and BatchedOutput, the output the library provides, sized once for
+ * the batch and for the blocks whose Jacobians it uses. Read NamedArguments.h next.
  */
 
 #include <algorithm>
@@ -21,6 +21,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Models/IncrementBlocks.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -117,10 +118,13 @@ inline constexpr bool isBatchedMark<PerColumn>{true};
  * [batched-functions]): it receives the points as the columns of a matrix \c X and writes into
  * one output \c Y, a BatchedOutput the library provides, last.
  *
- * \tparam F     the function
- * \tparam Mark  the Jacobians it writes: NoJacobians or PerColumn
+ * \tparam F          the function
+ * \tparam Mark       the Jacobians it writes: NoJacobians or PerColumn
+ * \tparam Increment  whether it is given returnsIncrement(), so that it writes each point's increment of the
+ *                    blocks the model writes in place of their values, which batchBody() moves by plus()
+ *                    (decisions.md [increment-models])
  */
-template <typename F, typename Mark = NoJacobians>
+template <typename F, typename Mark = NoJacobians, bool Increment = false>
 struct BatchedFunction
 {
     static_assert(isBatchedMark<Mark>);
@@ -132,6 +136,9 @@ struct BatchedFunction
 
     /// whether the function writes Jacobians
     static constexpr bool GivesJacobians = !std::is_same_v<Mark, NoJacobians>;
+
+    /// whether the function writes the increment of the blocks the model writes, returnsIncrement()
+    static constexpr bool ReturnsIncrement = Increment;
 
     F function;  ///< the function
 
@@ -154,8 +161,8 @@ template <typename T>
 inline constexpr bool isBatched = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename F, typename Mark>
-inline constexpr bool isBatched<BatchedFunction<F, Mark>>{true};
+template <typename F, typename Mark, bool Increment>
+inline constexpr bool isBatched<BatchedFunction<F, Mark, Increment>>{true};
 
 /// \endcond
 
@@ -177,8 +184,8 @@ struct BatchMarkOf
 };
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename F, typename Mark>
-struct BatchMarkOf<BatchedFunction<F, Mark>>
+template <typename F, typename Mark, bool Increment>
+struct BatchMarkOf<BatchedFunction<F, Mark, Increment>>
 {
     using type = Mark;  ///< the mark batched() was given
 };
@@ -211,20 +218,31 @@ struct BatchMarkOrNoneOf<F, true>
 template <typename F>
 using BatchMarkOrNone = typename BatchMarkOrNoneOf<F>::type;
 
-/** \returns what is called with a batch of the function \a f that takes batches: a Batched's
- * function, or \a f itself
+template <typename F>
+struct IncrementBatchBody;
+
+/** \returns what is called with a batch of the function \a f that takes batches: a Batched's function, or one
+ * given returnsIncrement() held in an IncrementBatchBody, which moves each point's increment by plus(), or \a f
+ * itself
  */
 template <typename F>
-[[nodiscard]] auto const &
+[[nodiscard]] decltype(auto)
 batchBody(F const & f)
 {
     if constexpr (isBatched<F>)
     {
-        return f.function;
+        if constexpr (F::ReturnsIncrement)
+        {
+            return IncrementBatchBody<typename F::FunctionType>{f.function};
+        }
+        else
+        {
+            return (f.function);
+        }
     }
     else
     {
-        return f;
+        return (f);
     }
 }
 
@@ -280,32 +298,15 @@ smallestBatchSizeOf(std::tuple<Models...> const & models)
 }
 
 /** \returns \a function to be called with every point at once, at most \a batched's size in one
- * call, writing the Jacobians \a Mark says: what a model given batched() calls
+ * call, writing the Jacobians \a Mark says, and where \a Increment says each point's increment: what a model
+ * given batched() calls
  */
-template <typename Mark = NoJacobians, typename F>
-[[nodiscard]] BatchedFunction<std::remove_cvref_t<F>, Mark>
+template <typename Mark = NoJacobians, bool Increment = false, typename F>
+[[nodiscard]] BatchedFunction<std::remove_cvref_t<F>, Mark, Increment>
 batchedFunction(F && function, Batched batched)
 {
     return {std::forward<F>(function), batched.size};
 }
-
-/** The position of \a Name among the blocks of the tuple type \a Blocks, or its size if it is not one. */
-template <typename Name, typename Blocks>
-inline constexpr std::size_t blockPosition = 0;
-
-/// \cond INTERNAL_SPECIALIZATIONS
-template <typename Name, typename... Blocks>
-inline constexpr std::size_t blockPosition<Name, std::tuple<Blocks...>> = [] {
-    constexpr std::array<bool, sizeof...(Blocks) + 1> same{std::is_same_v<Name, Blocks>..., true};
-    std::size_t k = 0;
-    while (!same[k])
-    {
-        ++k;
-    }
-    return k;
-}();
-
-/// \endcond
 
 /** The blocks of a batched function's input space \a In, as a tuple type in \c type: the space
  * itself as one block, as a whole-state model's input is, or a Composite's blocks (InputBlocks). A
@@ -481,6 +482,55 @@ public:
     renamed(In2 const & inSpace);
 
 private:
+
+    /** \returns this output for a function given returnsIncrement(), which writes each point's increment in the
+     * place of its values: over the differences of the output space, \a rows of them, in the first of the values'
+     * storage, with the same Jacobians (decisions.md [increment-models])
+     */
+    [[nodiscard]] BatchedOutput<In, DifferenceSpace<Out>, Scalar_, Mark>
+    differences(Eigen::Index rows)
+    {
+        using Increments = BatchedOutput<In, DifferenceSpace<Out>, Scalar_, Mark>;
+        auto wanted = std::array<bool, BlockCount>{};
+        for (std::size_t k = 0; k < BlockCount; ++k)
+        {
+            wanted[k] = m_offsets[k] >= 0;
+        }
+        return Increments{
+            typename Increments::ValuesType{m_values.data(), rows, m_values.cols()},
+            typename Increments::JacobiansType{m_jacobians.data(), m_jacobians.rows(), m_jacobians.cols()},
+            typename Increments::JacobiansType{m_shared.data(), m_shared.rows(), m_shared.cols()},
+            m_in,
+            wanted,
+            m_sharedFlags
+        };
+    }
+
+    /** \returns the Jacobians of column \a j, writable: the wanted blocks' columns side by side */
+    [[nodiscard]] auto
+    columnJacobians(Eigen::Index j)
+    {
+        return m_jacobians.middleCols(j * m_wantedColumns, m_wantedColumns);
+    }
+
+    /** \returns the Jacobians written once, the same at every column, writable: the wanted blocks' columns side by
+     * side, where they are shared
+     */
+    [[nodiscard]] auto &
+    sharedJacobians()
+    {
+        return m_shared;
+    }
+
+    /** \returns the column at which the block \a Name of the input starts among the wanted blocks' columns, or -1
+     * where it is not wanted
+     */
+    template <typename Name>
+    [[nodiscard]] Eigen::Index
+    wantedOffset() const
+    {
+        return m_offsets[internal::blockPosition<Name, Blocks>];
+    }
 
     /** \returns the values, a column per point, for the function to write */
     [[nodiscard]] ValuesType &
@@ -701,6 +751,40 @@ struct BatchedOutputAccess
         return y.wantsJacobians();
     }
 
+    /** \returns \a y over the differences of its output space, \a rows of them, for a function given
+     * returnsIncrement() (BatchedOutput::differences())
+     */
+    template <typename Y>
+    [[nodiscard]] static auto
+    differences(Y & y, Eigen::Index rows)
+    {
+        return y.differences(rows);
+    }
+
+    /** \returns the Jacobians of column \a j of \a y, the wanted blocks' columns side by side */
+    template <typename Y>
+    [[nodiscard]] static auto
+    columnJacobians(Y & y, Eigen::Index j)
+    {
+        return y.columnJacobians(j);
+    }
+
+    /** \returns the Jacobians of \a y written once, the wanted blocks' columns side by side */
+    template <typename Y>
+    [[nodiscard]] static auto &
+    sharedJacobians(Y & y)
+    {
+        return y.sharedJacobians();
+    }
+
+    /** \returns where the block \a Name starts among the wanted blocks' columns of \a y, or -1 */
+    template <typename Name, typename Y>
+    [[nodiscard]] static Eigen::Index
+    wantedOffset(Y const & y)
+    {
+        return y.template wantedOffset<Name>();
+    }
+
     /** \returns whether \a y holds the Jacobian of the block \a Name once, the same at every column */
     template <typename Name, typename Y>
     [[nodiscard]] static bool
@@ -803,10 +887,203 @@ jacobian(BatchedOutput<In, Out, Scalar_, Mark> & y)
     return internal::BatchedOutputAccess::jacobian<Name>(y);
 }
 
-template <typename F, typename Mark>
+namespace internal
+{
+
+/** The output that a batched function given returnsIncrement() writes in place of the BatchedOutput \a Y, as
+ * \c type: the same output over the differences of its output space (BatchedOutputAccess::differences()); none
+ * for another \a Y.
+ */
+template <typename Y>
+struct IncrementOutputOf
+{};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename In, typename Out, typename Scalar, typename Mark>
+struct IncrementOutputOf<BatchedOutput<In, Out, Scalar, Mark>>
+{
+    using type = BatchedOutput<In, DifferenceSpace<Out>, Scalar, Mark>;         ///< over the differences
+    static constexpr bool GivesJacobians = !std::is_same_v<Mark, NoJacobians>;  ///< whether it holds Jacobians
+};
+
+/// \endcond
+
+/** The types \a Args but the last, as a tuple type \c Front, and the last, \c Back. */
+template <typename... Args>
+struct SplitLast;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Last>
+struct SplitLast<Last>
+{
+    using Front = std::tuple<>;  ///< none
+    using Back = Last;           ///< the last
+};
+
+template <typename First, typename... Args>
+struct SplitLast<First, Args...>
+{
+    /** all but the last */
+    using Front =
+        decltype(std::tuple_cat(std::declval<std::tuple<First>>(), std::declval<typename SplitLast<Args...>::Front>()));
+    using Back = typename SplitLast<Args...>::Back;  ///< the last
+};
+
+/// \endcond
+
+/** The form (functionForm) in which the batched function \a F given returnsIncrement() takes the input space
+ * \a In, the output space \a Out, the inputs \a X, the arguments \a Front, and the output over the differences
+ * in place of \a Output, the BatchedOutput it is given, as \c value; 0 where it takes none of them.
+ */
+template <typename F, typename In, typename Out, typename X, typename Front, typename Output>
+struct IncrementBatchForm
+{
+    static constexpr int value = 0;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename F, typename In, typename Out, typename X, typename... Front, typename Output>
+    requires requires { typename IncrementOutputOf<std::remove_cvref_t<Output>>::type; }
+struct IncrementBatchForm<F, In, Out, X, std::tuple<Front...>, Output>
+{
+    /** the form */
+    static constexpr int value =
+        functionForm<F, In, Out, X, Front..., typename IncrementOutputOf<std::remove_cvref_t<Output>>::type &>;
+};
+
+/// \endcond
+
+/** Moves each column of the values of \a y, which hold the increments of the blocks written in their first rows,
+ * a column of the differences of the output space \a outSpace per point, by plus() from the blocks' values in
+ * the same column of \a x, the inputs in the input space \a inSpace; and where \a y holds Jacobians, carries the
+ * increment's through plus() (chainIncrement()). The columns go from the last to the first, so that a column's
+ * values, which hold more rows than its increment, cover only increments already moved; each is copied out
+ * before its column is written. A Jacobian written once for every column, of a block that affine() names
+ * shared(), takes no \f$ A \f$ or \f$ B \f$, which change from column to column: a model given returnsIncrement()
+ * takes affine() only on linear blocks (withFunctionCall()), whose plus() is addition. Over one column a shared
+ * block's Jacobian is that column's, in the same storage, as BatchedOutput::jacobian() takes it.
+ */
+template <typename In, typename Out, typename X, typename Y>
+void
+moveByIncrements(In const & inSpace, Out const & outSpace, X const & x, Y & y)
+{
+    using T = typename Y::Scalar;
+    constexpr bool Jacobians = IncrementOutputOf<Y>::GivesJacobians;
+    auto & values = BatchedOutputAccess::values(y);
+    Eigen::Index const k = differenceDimension(outSpace);
+    // Whether a block marked shared is written once apart from the columns' Jacobians.
+    bool const apart = values.cols() != 1;
+    if constexpr (Jacobians)
+    {
+        forEachWrittenBlock(
+            inSpace,
+            outSpace,
+            [&](auto const * name, BlockRows const &, BlockRows const & rows, BlockRows const & columns) {
+                using Name = std::remove_cvref_t<decltype(*name)>;
+                Eigen::Index const at = BatchedOutputAccess::wantedOffset<Name>(y);
+                if (at >= 0 && apart && BatchedOutputAccess::sharedBlock<Name>(y))
+                {
+                    EMRYS_FILTER_ASSERT(
+                        isLinear<Out>
+                        && "a Jacobian written once for every column is of a model whose blocks are linear"
+                    );
+                    BatchedOutputAccess::sharedJacobians(y)
+                        .block(rows.start, at, rows.size, columns.size)
+                        .diagonal()
+                        .array() += T(1);
+                }
+            }
+        );
+    }
+    auto increment = DifferenceVector<Out, T>{};
+    increment.resize(k);
+    for (Eigen::Index j = values.cols() - 1; j >= 0; --j)
+    {
+        increment = Eigen::Map<DifferenceVector<Out, T> const>(values.data() + j * k, k);
+        auto const current = writtenValues(inSpace, outSpace, x.col(j));
+        ValueVector<Out, T> const moved = Emrys::plus(outSpace, current, increment);
+        if constexpr (Jacobians)
+        {
+            auto jacobians = BatchedOutputAccess::columnJacobians(y, j);
+            if (jacobians.cols() != 0)
+            {
+                chainIncrement(
+                    inSpace,
+                    outSpace,
+                    current,
+                    increment,
+                    moved,
+                    jacobians,
+                    [&](auto const * name, BlockRows const &) -> Eigen::Index {
+                        using Name = std::remove_cvref_t<decltype(*name)>;
+                        return apart && BatchedOutputAccess::sharedBlock<Name>(y)
+                                 ? -1
+                                 : BatchedOutputAccess::wantedOffset<Name>(y);
+                    }
+                );
+            }
+        }
+        values.col(j) = moved;
+    }
+}
+
+/** A batched function given returnsIncrement() (decisions.md [increment-models], [batched-functions]), as
+ * batchBody() gives it to be called: the function \a F, given the output over the differences of the output
+ * space in place of the BatchedOutput the library provides, writes there each point's increment of the blocks
+ * the model writes, and where it writes Jacobians, the increment's; this then moves each column by plus()
+ * (moveByIncrements()). The increments are written in the first rows of the values' own storage, so the batch
+ * takes no other: a space has no more difference coordinates than value coordinates. Its call takes no explicit
+ * template argument (\c NoScalar is empty), as IncrementFunction's.
+ *
+ * \tparam F  the function
+ */
+template <typename F>
+struct IncrementBatchBody
+{
+    F const & function;  ///< the function
+
+    /** Calls the function over the inputs \a x, a column per point in the input space \a inSpace, with \a rest,
+     * a process model's step and the BatchedOutput last, and moves each column of the output's values by the
+     * increment written there.
+     */
+    template <typename... NoScalar, typename In, typename Out, typename X, typename... Rest>
+        requires(
+            sizeof...(NoScalar) == 0 && MatrixExpression<X> && sizeof...(Rest) != 0
+            && IncrementBatchForm<
+                   F,
+                   In,
+                   Out,
+                   X,
+                   typename SplitLast<Rest...>::Front,
+                   typename SplitLast<Rest...>::Back>::value
+                   != 0
+        )
+    void
+    operator()(In const & inSpace, Out const & outSpace, X const & x, Rest &&... rest) const
+    {
+        auto const arguments = std::forward_as_tuple(rest...);
+        constexpr std::size_t N = sizeof...(Rest);
+        auto & y = std::get<N - 1>(arguments);
+        Eigen::Index const k = differenceDimension(outSpace);
+        EMRYS_FILTER_ASSERT(
+            k <= valueDimension(outSpace)
+            && "a batched function given returnsIncrement() writes its increments in the place of its values, whose "
+               "space has no more difference coordinates than value coordinates"
+        );
+        auto increments = BatchedOutputAccess::differences(y, k);
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            callForm(function, inSpace, outSpace, x, std::get<I>(arguments)..., increments);
+        }(std::make_index_sequence<N - 1>{});
+        moveByIncrements(inSpace, outSpace, x, y);
+    }
+};
+
+}  // namespace internal
+
+template <typename F, typename Mark, bool Increment>
 template <typename In, typename Out, MatrixExpression X, typename... Rest>
 auto
-internal::BatchedFunction<F, Mark>::operator()(
+internal::BatchedFunction<F, Mark, Increment>::operator()(
     In const & inSpace,
     Out const & outSpace,
     X const & x,
@@ -858,7 +1135,7 @@ internal::BatchedFunction<F, Mark>::operator()(
         wanted,
         shared
     };
-    internal::callForm(function, inSpace, outSpace, x, rest..., y);
+    internal::callForm(internal::batchBody(*this), inSpace, outSpace, x, rest..., y);
     if constexpr (GivesJacobians)
     {
         return internal::withJacobian(std::move(value), std::move(jacobian));

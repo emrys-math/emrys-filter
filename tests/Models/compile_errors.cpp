@@ -1,9 +1,9 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h): each case below is a misuse that must fail to compile
-// with the static_assert it names, checked by tests/compile_errors.cmake. Without a case the file compiles, which
-// checks what the cases share. The evidence for [coverage]'s negative compile tests, and for the method parameters of
-// [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
+// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h): each case below is a misuse that must
+// fail to compile with the static_assert it names, checked by tests/compile_errors.cmake. Without a case the file
+// compiles, which checks what the cases share. The evidence for [coverage]'s negative compile tests, and for the method
+// parameters of [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -2899,7 +2899,7 @@ splitMixtureNoise()
 [[maybe_unused]] auto const splitCountsMatrix = Emrys::splitCounts(Eigen::Matrix2d::Identity(), 1.0, 4);
 #endif
 
-#if defined(INCREMENT_WRITES_UNREAD)  // static_assert: Increments.h: reads each block it writes
+#if defined(INCREMENT_WRITES_UNREAD)  // static_assert: NamedArguments.h: reads each block it writes
 [[maybe_unused]] auto const incrementWritesUnread = Emrys::processModel(
     []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
         Emrys::DifferenceVector<Position, T> const moved = T(dt) * Emrys::block<Velocity>(inSpace, x);
@@ -2911,19 +2911,8 @@ splitMixtureNoise()
 );
 #endif
 
-#if defined(INCREMENT_BATCHED)  // static_assert: Increments.h: takes no batched()
-[[maybe_unused]] auto const incrementBatched = Emrys::processModel(
-    [](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
-        Emrys::values(y) = dt * Emrys::block<Velocity>(inSpace, x);
-    },
-    Emrys::returnsIncrement(),
-    Emrys::batched(),
-    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
-    Emrys::writes(Emrys::path<Position>)
-);
-#endif
-
-#if defined(INCREMENT_AFFINE_NONLINEAR)  // static_assert: Increments.h: affine() of a model given returnsIncrement()
+#if defined(INCREMENT_AFFINE_NONLINEAR)  // static_assert: NamedArguments.h: affine() of a model given
+                                         // returnsIncrement()
 [[maybe_unused]] auto const incrementAffineNonlinear = Emrys::processModel(
     []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
         Emrys::DifferenceVector<Heading, T> const turn = T(dt) * Emrys::block<Speed>(inSpace, x);
@@ -2936,7 +2925,7 @@ splitMixtureNoise()
 );
 #endif
 
-#if defined(INCREMENT_WRONG_SIZE)  // static_assert: Increments.h: returns a vector in the differences
+#if defined(INCREMENT_WRONG_SIZE)  // static_assert: IncrementBlocks.h: returns a vector in the differences
 [[maybe_unused]] void
 incrementWrongSize()
 {

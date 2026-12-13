@@ -943,21 +943,10 @@ template <typename F, typename... NamedArguments>
 [[nodiscard]] auto
 processModel(F && function, NamedArguments &&... namedArguments)
 {
-    if constexpr ((internal::isReturnsIncrement<NamedArguments> || ...))
+    if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
-        // returnsIncrement() wraps the function, with writesJacobians() beside it, before anything else does
-        // (Models/Increments.h).
-        return internal::withIncrement(
-            [](auto && made, auto &&... others) {
-                return processModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
-            },
-            std::forward<F>(function),
-            std::forward<NamedArguments>(namedArguments)...
-        );
-    }
-    else if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
-    {
-        // batched() and writesJacobians() wrap the function before affine() rewrites it.
+        // batched(), writesJacobians(), and returnsIncrement() say how the function is called, which
+        // withFunctionCall() holds in one object before affine() rewrites it.
         return internal::withFunctionCall(
             [](auto && made, auto &&... others) {
                 return processModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);

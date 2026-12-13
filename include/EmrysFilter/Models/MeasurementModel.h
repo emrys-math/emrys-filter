@@ -751,11 +751,6 @@ checkMeasurementNamedArguments()
         "continuousNoise() is a process model's; a measurement model's noise is additiveNoise()"
     );
     static_assert(
-        !Set::template has<NamedArgumentKind::returnsIncrement>,
-        "returnsIncrement() is a process model's, whose increment moves the blocks of the state it writes; a "
-        "measurement model's function returns the measurement"
-    );
-    static_assert(
         !Set::template has<NamedArgumentKind::affine> || Set::template has<NamedArgumentKind::reads>,
         "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
@@ -1038,9 +1033,16 @@ template <typename F, typename... NamedArguments>
 [[nodiscard]] auto
 measurementModel(F && function, NamedArguments &&... namedArguments)
 {
+    // Checked before withFunctionCall(), which takes returnsIncrement() out of the named arguments.
+    static_assert(
+        !(internal::isReturnsIncrement<NamedArguments> || ...),
+        "returnsIncrement() is a process model's, whose increment moves the blocks of the state it writes; a "
+        "measurement model's function returns the measurement"
+    );
     if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
-        // batched() and writesJacobians() wrap the function before affine() rewrites it.
+        // batched() and writesJacobians() say how the function is called, which withFunctionCall() holds in one
+        // object before affine() rewrites it.
         return internal::withFunctionCall(
             [](auto && made, auto &&... others) {
                 return measurementModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
