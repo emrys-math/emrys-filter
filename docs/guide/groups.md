@@ -73,6 +73,9 @@ change, when the questions below are closed.
   `independent()` or `join()`** (§4, Q2; decided 2026-12-13, not built).
 - **`asComposite()` and `asPose<>()` convert between a pose and the `Composite` of its blocks**,
   to first order (§4, Q10; decided 2026-12-13, not built).
+- **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
+  every name and wherever the text means one; noise placed as a matrix names `localFrame()` on a
+  pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -824,6 +827,19 @@ On the pose the drift is along the body's first axis, which points along the wor
 > means the same on both spaces and noise in the pose's rows is placed on the pose or needs a
 > spelling of its own; or refuse a matrix that is not a multiple of the identity there unless the
 > placement names its frame.
+>
+> *Decided 2026-12-13, not built.* The third, with the frames named in general terms: a pose's
+> **local** frame is its own, where its right-side rows are, and its **parent** frame is the one it
+> is expressed in, where its vectors are written; a root's parent is whatever the root is expressed
+> in. Body and world name them for one application only, and `reference()` already means the
+> information forms' linearization point. A scalar density is placed on either space as it is. A
+> matrix on a `Composite` is placed plain, in the vector's coordinates; on a pose it is placed as
+> `on<Position>(localFrame(Q))`, in the pose's rows. Every other placement is a compile error: a
+> plain matrix on a pose, whose message names `localFrame()` and, for noise in the parent frame, an
+> uncertain input that the dynamics read; and `localFrame()` on a `Composite`, where a vector has no
+> frame but its coordinates. A model whose noise is a matrix therefore serves only one of the two
+> spaces, which is what that matrix means. There is no `parentFrame()`: on a pose it would be the
+> uncertain input, and it would compile nowhere.
 
 ## 7. Jacobians that do not depend on the estimate
 
@@ -1244,7 +1260,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 
 - A closed form for the family's right Jacobian (§3).
 - What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, the conditional
-  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), and the compile error for a marginal of vectors without it (§3, §4). The
+  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), `localFrame()` and its compile errors (Q11), and the compile error for a marginal of vectors without it (§3, §4). The
   two papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
@@ -1265,7 +1281,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1, Q2, Q7, and Q10. The prototype implements the answer marked *Proposed* where the
+Each is open but Q1, Q2, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1289,6 +1305,7 @@ question is raised.
    who builds the axes, and which pairs of root and carry compile? (§8)
 10. *Decided 2026-12-13, not built:* `asComposite()` and `asPose<>()` convert between a pose and
     the `Composite` of its blocks, to first order, both ways. (§4)
-11. A matrix of noise placed on a vector of a pose is in the pose's right-side rows, and on the same
-    block of a `Composite` in the vector's own coordinates: refuse it, turn it, or leave it? (§6)
+11. *Decided 2026-12-13, not built:* a matrix of noise is placed plain on a `Composite` and as
+    `localFrame(Q)` on a pose, a scalar on either, and nothing else compiles; a pose's frames are
+    named local and parent. (§6)
 12. What is the carry under `Iterated`? (§5)
