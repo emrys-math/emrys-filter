@@ -32,6 +32,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / 'docs'
+# The reference's main page (USE_MDFILE_AS_MAINPAGE in docs/CMakeLists.txt), filtered as a user's
+# page is, but for its title, which Doxygen labels itself.
+README = ROOT / 'README.md'
 REPOSITORY = 'https://github.com/emrys-math/emrys-filter'
 # The branch the published reference is built from (.github/workflows/pages.yml).
 BRANCH = 'dev'
@@ -169,10 +172,11 @@ def filtered(text, path, pages):
             parts = CODE_SPAN.split(line)
             parts[0::2] = [prose(part, path, pages) for part in parts[0::2]]
             line = ''.join(parts)
-            if index in anchors:
+            if index in anchors and not (path == README and anchors[index][0] == 1):
                 level, anchor = anchors[index]
                 ending = '\r' if line.endswith('\r') else ''
-                label = path.stem if level == 1 else f'{path.stem}-{anchor}'
+                stem = path.stem.lower()
+                label = stem if level == 1 else f'{stem}-{anchor}'
                 line = f'{line.rstrip()} {{#{label}}}{ending}'
         lines.append(line)
     if path == pages[0]:
@@ -186,7 +190,7 @@ def main():
     path = pathlib.Path(sys.argv[1]).resolve()
     text = path.read_bytes().decode('utf-8')
     pages = page_list()
-    if path in pages:
+    if path in pages or path == README:
         text = filtered(text, path, pages)
     sys.stdout.buffer.write(text.encode('utf-8'))
 

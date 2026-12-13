@@ -13,8 +13,9 @@ has only the published reference would read HTML that Doxygen wrote from them, s
   of the map, docs/usage.md, each with its title and the task the map gives it, and the examples,
   each with the first sentence of its leading comment. Nothing in it is written here but the
   sentences that say what the files are.
-- The home page's meta description, the first sentence of README.md, which a search engine shows
-  under the page's title.
+- The home page's title, and its meta description, the first sentence of README.md, which a
+  search engine shows under the title. The DESCRIPTION of project() is checked to be the same
+  sentence, since the reference shows it under the project's name.
 
 A link between two of the copied files stays relative. A link to another file or directory of the
 repository becomes a link to it on GitHub, as in the reference (tools/doxygen_markdown_filter.py).
@@ -30,6 +31,9 @@ import doxygen_markdown_filter as markdown
 
 ROW = re.compile(r'\|\s*(.+?)\s*\|\s*\[[^\]]*\]\(([^)#\s]+)\)\s*\|\s*$')
 SENTENCE_END = re.compile(r'\.(?=\s|$)')
+TITLE = re.compile(r'<title>[^<]*</title>')
+# The home page's title, the heading of its search result and the name of its browser tab.
+HOME_TITLE = 'EmrysFilter: Kalman, particle, and grid filters in C++23'
 
 
 def read(path):
@@ -80,18 +84,33 @@ def readme_sentence():
     return None
 
 
+def project_description():
+    """The DESCRIPTION of project() in the top-level CMakeLists.txt, the reference's subtitle."""
+    match = re.search(r'\bDESCRIPTION\s+"([^"]*)"', read(markdown.ROOT / 'CMakeLists.txt'))
+    return match.group(1) if match else None
+
+
+def escaped(text):
+    return text.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;').replace('>', '&gt;')
+
+
 def describe_home(out, sentence, violations):
-    """Writes the sentence into the home page's head as its meta description, which a search engine
-    shows under the page's title in its results; Doxygen has no setting for one."""
+    """Gives the home page, the README, its title and its meta description, the text a search engine
+    shows for it, and checks that the subtitle is the same sentence. Doxygen titles the page with the
+    project's name and the README's heading, which are both "EmrysFilter", and has no setting for a
+    description."""
+    if project_description() != sentence:
+        violations.append(f'CMakeLists.txt: the DESCRIPTION of project() is not the first sentence of README.md, '
+                          f'"{sentence}"')
     home = out / 'index.html'
     text = read(home)
-    content = sentence.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;').replace('>', '&gt;')
     if 'name="description"' in text:
         violations.append('index.html: already has a meta description')
-    elif '</head>' not in text:
-        violations.append('index.html: no </head> to put the meta description before')
+    elif '</head>' not in text or not TITLE.search(text):
+        violations.append('index.html: no <title> and </head> to write the title and meta description into')
     else:
-        write(home, text.replace('</head>', f'<meta name="description" content="{content}"/>\n</head>', 1))
+        text = TITLE.sub(f'<title>{escaped(HOME_TITLE)}</title>', text, count=1)
+        write(home, text.replace('</head>', f'<meta name="description" content="{escaped(sentence)}"/>\n</head>', 1))
 
 
 def title(text):

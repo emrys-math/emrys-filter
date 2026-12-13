@@ -127,7 +127,7 @@ One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checko
 
 ## Documentation
 
-- **Using it:** [docs/usage.md](docs/usage.md), the programs in [examples/](examples/), [docs/choosing.md](docs/choosing.md) for the choice of filter, [docs/patterns.md](docs/patterns.md) for the forms its calls take, and [the reference](https://emrys-math.github.io/emrys-filter/), the public API of every header, whose [file list](https://emrys-math.github.io/emrys-filter/files.html) says what each header holds.
+- **Using it:** [docs/usage.md](docs/usage.md), the programs in [examples/](examples/), [docs/choosing.md](docs/choosing.md) for the choice of filter, [docs/patterns.md](docs/patterns.md) for the forms its calls take, and [the reference](https://emrys-math.github.io/emrys-filter/topics.html), the public API of every header by topic, whose [file list](https://emrys-math.github.io/emrys-filter/files.html) says what each header holds.
 - **How fast it is:** [docs/benchmarks.md](docs/benchmarks.md), EmrysFilter timed against other libraries, against the same filters written by hand in Eigen, and on Cortex-M boards, and how to run the benchmarks on your own machine.
 - **Why it is this way:** [docs/design/decisions.md](docs/design/decisions.md), the decisions and their reasons; [docs/guide/](docs/guide/), the design reviews still open; the [issues](https://github.com/emrys-math/emrys-filter/issues), the planned work; and [docs/design/roadmap.md](docs/design/roadmap.md), the plans larger than one issue.
 - **What it cites:** [docs/reference/bibliography.md](docs/reference/bibliography.md), and [docs/research.md](docs/research.md) for the problems that no published method solves yet.

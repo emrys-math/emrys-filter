@@ -1,0 +1,17 @@
+/* The reference's own changes to the doxygen-awesome-css sidebar-only layout (docs/CMakeLists.txt).
+ *
+ * The title area above the navigation tree holds the project's name, its version, the subtitle
+ * (the DESCRIPTION of project(), a sentence that wraps to three lines at the sidebar's width), and
+ * the search box. The theme gives it a fixed 120px and hides what overflows, which hid the search
+ * box, so it is taller here. The theme also pads the top of each page by that height less 80px; the
+ * padding stays the theme's 40px.
+ */
+html {
+    --top-height: 170px;
+}
+
+@media screen and (min-width: 768px) {
+    #doc-content {
+        padding-top: 40px;
+    }
+}

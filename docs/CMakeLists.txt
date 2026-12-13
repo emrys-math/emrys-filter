@@ -46,7 +46,7 @@ if(EMRYS_FILTER_DOCS_INTERNALS)
   set(DOXYGEN_EXTRACT_PRIVATE YES)
   set(DOXYGEN_EXTRACT_ANON_NSPACES YES)
   set(DOXYGEN_INTERNAL_DOCS YES)
-  # The main page's \if maintainer text.
+  # The \if maintainer text of docs/reference/about.md.
   set(DOXYGEN_ENABLED_SECTIONS maintainer)
 else()
   set(DOXYGEN_EXTRACT_PRIVATE NO)
@@ -93,12 +93,15 @@ FetchContent_Declare(doxygen_awesome_css
 FetchContent_MakeAvailable(doxygen_awesome_css)
 set(DOXYGEN_HTML_EXTRA_STYLESHEET
   "${doxygen_awesome_css_SOURCE_DIR}/doxygen-awesome.css"
-  "${doxygen_awesome_css_SOURCE_DIR}/doxygen-awesome-sidebar-only.css")
+  "${doxygen_awesome_css_SOURCE_DIR}/doxygen-awesome-sidebar-only.css"
+  "${CMAKE_CURRENT_SOURCE_DIR}/reference/site.css")
 set(DOXYGEN_GENERATE_TREEVIEW YES)
 set(DOXYGEN_DISABLE_INDEX NO)
 set(DOXYGEN_FULL_SIDEBAR NO)
 set(DOXYGEN_HTML_COLORSTYLE LIGHT)
-set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/reference/mainpage.md")
+# The site opens with the README, the project's front page on GitHub too, so that a visitor from
+# either reads the same first paragraph. docs/reference/about.md says what the reference holds.
+set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${PROJECT_SOURCE_DIR}/README.md")
 
 # The user's pages, which docs/usage.md lists by chapter, are pages of the reference too. They are
 # written in the Markdown GitHub renders (docs/design/style.md, Documentation), and
@@ -127,6 +130,7 @@ endforeach()
 
 doxygen_add_docs(docs
   "${PROJECT_SOURCE_DIR}/include/EmrysFilter"
+  "${PROJECT_SOURCE_DIR}/README.md"
   "${CMAKE_CURRENT_SOURCE_DIR}/reference"
   ${EMRYS_FILTER_USER_PAGE_FILES}
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
