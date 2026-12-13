@@ -88,6 +88,9 @@ change, when the questions below are closed.
   the smoother follows the invariant RTS smoother (§5, Q4; decided 2026-12-13, not built).
 - **`affine()` extends to a group block, defined by $\boxplus$**; $b$'s weights are variadic
   `on<>()` items; a claim about cost needs a benchmark (§7, Q8; decided 2026-12-13, not built).
+- **Under `Iterated`, an invariant carry takes the covariance from the prior's Jacobian, and the
+  reset from the last iterate's**, after Goffin et al. (2024) (§5, Q12; decided 2026-12-13, not
+  built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -712,6 +715,31 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 > every run of the carries in §11. The prototype applies the carry once, to the whole step from the
 > prior mean to the last iterate, after the last iterate. No run has examined that and no test
 > covers it.
+>
+> *Decided 2026-12-13, not built.* The source says, and its answer is in which linearization the
+> covariance comes from as well as in the carry. The iterated invariant EKF of
+> [Goffin et al. (2024)](https://arxiv.org/abs/2404.10665) iterates the mean in the prior's chart,
+> as [iterated-update] does, with the Jacobian at each iterate; the covariance it updates "once and
+> for all", $P_{k|k} = (I - K_k H_k) P_{k|k-1}$ with the prior's Jacobian $H_k = H_k^0$, since that
+> Jacobian does not depend on the estimate, and one iteration is the invariant EKF. It derives the
+> left-invariant version, $y = \chi d$ (`observedInParent()` with `carries::local()`), and calls
+> the right-invariant one straightforward without deriving it. Its comparison, an iterated EKF on
+> the group (its Algorithm 3), takes the last iterate's linearization and transports it by
+> $\mathcal{J}_r$, which is [iterated-update] with `carries::reset()`. So under `Iterated`:
+>
+> | Carry | The covariance from | Source |
+> | --- | --- | --- |
+> | `carries::local()` | the prior's Jacobian, with no transport | Goffin et al. (2024), derived |
+> | `carries::parent()` | the prior's Jacobian, then the carry once over the whole step | Goffin et al. (2024), stated, not derived |
+> | `carries::reset()` | the last iterate's Jacobian, then the reset | Goffin et al. (2024), Algorithm 3; [iterated-update] |
+>
+> The first two rows hold where the paper's reason does: a measurement whose Jacobian does not
+> depend on the estimate, of the form that matches its carry or `affine()` (Q8). An invariant carry
+> on any other measurement under `Iterated` takes the last iterate's Jacobian, as
+> [iterated-update] does, and is a pair without a source by Q9's rule. These go in Q9's table as a
+> column for `iterated(linearized())`; an iterated sigma-point method follows Q9's rule, and the
+> paper has no sigma-point version in the part read. A test checks that one iteration under
+> `carries::local()` is the plain update, which the paper states.
 
 ## 6. Models on parts of a pose
 
@@ -1380,6 +1408,10 @@ nor the negative compile tests, the sanitizers, or libc++.
   and `roots::local()` and `parent()` (Q9).
 - The smoother on a group after the invariant RTS smoother (Q4), whose paper is not yet read, and
   its bibliography entry.
+- The covariance under `Iterated` by Q12's table, its column in Q9's, and the test of one
+  iteration (Q12).
+- Bibliography entries for the papers this review cites by DOI or arXiv: Dawid and Lauritzen
+  (1993), Jiroušek (2011), van der Laan et al. (2020), and Goffin et al. (2024).
 - The table of Q9 in the documentation of `roots::` and `carries::`, and the defaults that keep
   every unnamed pair a published one.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
@@ -1395,7 +1427,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Open are Q12 and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements
+Open is Q2's `on<>()` factor of a part; the rest are decided. The prototype implements
 the answer marked *Proposed* where the question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1425,4 +1457,5 @@ the answer marked *Proposed* where the question is raised.
 11. *Decided 2026-12-13, not built:* a matrix of noise is placed plain on a `Composite` and as
     `localFrame(Q)` on a pose, a scalar on either, and nothing else compiles; a pose's frames are
     named local and parent. (§6)
-12. What is the carry under `Iterated`? (§5)
+12. *Decided 2026-12-13, not built:* under `Iterated` an invariant carry takes the covariance from
+    the prior's Jacobian and the reset from the last iterate's, after Goffin et al. (2024). (§5)
