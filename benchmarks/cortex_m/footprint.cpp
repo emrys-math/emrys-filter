@@ -2,8 +2,8 @@
 // [embedded-builds]: the case of 3D with 6 anchors in float with the analytic Jacobian, stepped
 // over a simulated run, by the implementation FOOTPRINT_FILTER names: 1 EmrysFilter, 2 the
 // hand-written Eigen EKF of the benchmarks, 3 TinyEKF, in U-D form 4 EmrysFilter and 5 KFCore,
-// and 6 and 7, EmrysFilter's of 1 and 4 given the ranges' noise by its variances rather than as a
-// dense matrix [diagonal-noise]. 0 runs the simulator alone, which every
+// and 6 and 7, EmrysFilter's of 1 and 4 given the ranges' noise as a dense matrix rather than by
+// its variances [diagonal-noise]. 0 runs the simulator alone, which every
 // program shares, so that a filter's footprint is its program's less that one's. A program passes
 // when its estimate ends within 2 m of the true position, which each filter's does.
 
@@ -54,12 +54,12 @@ using Filter = Ranging::KfCoreRanging<Dimension, AnchorCount>;
 constexpr char const * Name = "KFCore";
 #elif FOOTPRINT_FILTER == 6
 using Filter =
-    Ranging::EmrysRanging<Dimension, AnchorCount, Ranging::Jacobian::Analytic, float, Ranging::RangeNoise::Variances>;
-constexpr char const * Name = "EmrysFilter, variances";
+    Ranging::EmrysRanging<Dimension, AnchorCount, Ranging::Jacobian::Analytic, float, Ranging::RangeNoise::Dense>;
+constexpr char const * Name = "EmrysFilter, dense noise";
 #elif FOOTPRINT_FILTER == 7
-using Filter = Ranging::
-    EmrysRangingKind<Dimension, AnchorCount, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Variances>;
-constexpr char const * Name = "EmrysFilter U-D, variances";
+using Filter =
+    Ranging::EmrysRangingKind<Dimension, AnchorCount, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Dense>;
+constexpr char const * Name = "EmrysFilter U-D, dense noise";
 #else
 constexpr char const * Name = "simulator";
 #endif

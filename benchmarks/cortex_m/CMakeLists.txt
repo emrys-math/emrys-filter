@@ -171,7 +171,7 @@ endfunction()
 
 # The footprint programs, by the value of FOOTPRINT_FILTER that footprint.cpp reads.
 set(EMRYS_FOOTPRINT_PROGRAMS
-  simulator emrysfilter hand tinyekf emrysfilter_ud kfcore emrysfilter_variances emrysfilter_ud_variances)
+  simulator emrysfilter hand tinyekf emrysfilter_ud kfcore emrysfilter_dense emrysfilter_ud_dense)
 
 set(footprint_arguments)
 set(footprint_targets)

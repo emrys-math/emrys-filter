@@ -36,9 +36,10 @@ enum class Factorization
 };
 
 /// How EmrysFilter's filters are given the ranges' noise, independent with one variance per range:
-/// as a dense covariance, or by its variances, which the library keeps diagonal, so that it adds
-/// the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
-/// (decisions.md [diagonal-noise]).
+/// by its variances, as a user gives a diagonal noise, which the library keeps diagonal, so that it
+/// adds the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
+/// (decisions.md [diagonal-noise]); or as a dense covariance, which the benchmarks time against it to
+/// measure what the diagonal saves.
 enum class RangeNoise
 {
     Dense,

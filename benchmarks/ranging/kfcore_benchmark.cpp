@@ -1,9 +1,9 @@
 // The ranging benchmark against KFCore: times EmrysFilter's U-D EKF of emrys_ranging_kinds.h
 // against KFCore's of kfcore_ranging.h, over the planar and spatial cases of benchmark.cpp, in
 // float, the only scalar KFCore has, with the analytic Jacobian, the only one it has, and reports
-// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise as a
-// dense matrix and by its variances (decisions.md [diagonal-noise]), since KFCore takes R by its
-// diagonal. KFCore is written for microcontrollers, where the claim it backs is measured in cycles
+// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by
+// its variances, as KFCore takes R by its diagonal, and as a dense matrix (decisions.md
+// [diagonal-noise]). KFCore is written for microcontrollers, where the claim it backs is measured in cycles
 // (docs/design/benchmarks.md, claim 6, benchmarks/cortex_m); this runner
 // is its desktop half (claim 9).
 //
@@ -345,7 +345,7 @@ main(int argc, char ** argv)
         Benchmark::printPreamble("Ranging U-D EKF in float, analytic Jacobian", "KFCore");
         std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
         std::printf(
-            "Case: dimension, anchor count, and EmrysFilter's range noise, a dense matrix or its variances.\n"
+            "Case: dimension, anchor count, and EmrysFilter's range noise, its variances or a dense matrix.\n"
             "Ratio: EmrysFilter's time over KFCore's.\n\n"
         );
         Benchmark::printColumns("case    noise", TimingLabelWidth, "KFCore");
@@ -353,18 +353,18 @@ main(int argc, char ** argv)
 
     using enum Ranging::RangeNoise;
     bool ok = true;
-    ok = benchmarkCase<2, 4, Dense>(options) && ok;
     ok = benchmarkCase<2, 4, Variances>(options) && ok;
-    ok = benchmarkCase<2, 8, Dense>(options) && ok;
+    ok = benchmarkCase<2, 4, Dense>(options) && ok;
     ok = benchmarkCase<2, 8, Variances>(options) && ok;
-    ok = benchmarkCase<2, 16, Dense>(options) && ok;
+    ok = benchmarkCase<2, 8, Dense>(options) && ok;
     ok = benchmarkCase<2, 16, Variances>(options) && ok;
-    ok = benchmarkCase<3, 6, Dense>(options) && ok;
+    ok = benchmarkCase<2, 16, Dense>(options) && ok;
     ok = benchmarkCase<3, 6, Variances>(options) && ok;
-    ok = benchmarkCase<3, 12, Dense>(options) && ok;
+    ok = benchmarkCase<3, 6, Dense>(options) && ok;
     ok = benchmarkCase<3, 12, Variances>(options) && ok;
-    ok = benchmarkCase<3, 24, Dense>(options) && ok;
+    ok = benchmarkCase<3, 12, Dense>(options) && ok;
     ok = benchmarkCase<3, 24, Variances>(options) && ok;
+    ok = benchmarkCase<3, 24, Dense>(options) && ok;
     if (options.count)
     {
         return ok ? 0 : 1;

@@ -3,11 +3,12 @@
 // linearizations, and double and float, and reports the ratio of their time per propagate-update
 // step. It does so twice: against the plain-Eigen EKF that factorizes the innovation covariance as
 // the library does, which measures the library's overhead, and then against the one that
-// factorizes it by Eigen's LLT, as a user of Eigen writes it. A third table times the EmrysFilter
-// EKF given the ranges' noise by its variances against the same filter given it as a dense matrix,
-// which measures what noise kept diagonal saves (decisions.md [diagonal-noise]).
+// factorizes it by Eigen's LLT, as a user of Eigen writes it. Each filter is given the ranges'
+// noise by its variances, as a user gives a diagonal noise. A third table times the EmrysFilter EKF
+// so given it against the same filter given it as a dense matrix, which measures what noise kept
+// diagonal saves (decisions.md [diagonal-noise]).
 //
-// Each case first runs the four filters through the same simulated run and checks that they
+// Each case first runs the five filters through the same simulated run and checks that they
 // agree, as the agreement test does, and stops if they don't: a timing of two different filters
 // means nothing. It then times batches of steps through the pair driver of harness.h, alternating
 // between the two filters, and reports the median, 99th percentile, and worst batch as nanoseconds
@@ -141,8 +142,8 @@ benchmarkCase(Options const & options)
     auto const makeEmrys = [&] {
         return EmrysRanging<D, A, K, Scalar>{scenario};
     };
-    auto const makeEmrysVariances = [&] {
-        return EmrysRanging<D, A, K, Scalar, RangeNoise::Variances>{scenario};
+    auto const makeEmrysDense = [&] {
+        return EmrysRanging<D, A, K, Scalar, RangeNoise::Dense>{scenario};
     };
     auto const makeEigen = [&] {
         return EigenRanging<D, A, K, Scalar>{scenario};
@@ -160,18 +161,18 @@ benchmarkCase(Options const & options)
     // The agreement pass: one pass of each filter over the whole run, then a comparison.
     {
         auto emrys = makeEmrys();
-        auto emrysVariances = makeEmrysVariances();
+        auto emrysDense = makeEmrysDense();
         auto eigen = makeEigen();
         auto eigenLlt = makeEigenLlt();
         Benchmark::runSteps(emrys, step, 0, TrajectoryLength);
-        Benchmark::runSteps(emrysVariances, step, 0, TrajectoryLength);
+        Benchmark::runSteps(emrysDense, step, 0, TrajectoryLength);
         Benchmark::runSteps(eigen, step, 0, TrajectoryLength);
         Benchmark::runSteps(eigenLlt, step, 0, TrajectoryLength);
-        Benchmark::consume(double(meanOf(emrys).sum() + meanOf(emrysVariances).sum()));
+        Benchmark::consume(double(meanOf(emrys).sum() + meanOf(emrysDense).sum()));
         bool const agrees = agree<Scalar>(label, emrys, eigen);
         bool const agreesByLlt = agree<Scalar>(label, emrys, eigenLlt);
-        bool const agreesByVariances = agree<Scalar>(label, emrysVariances, eigen);
-        if (!(agrees && agreesByLlt && agreesByVariances))
+        bool const agreesDense = agree<Scalar>(label, emrysDense, eigen);
+        if (!(agrees && agreesByLlt && agreesDense))
         {
             return false;
         }
@@ -184,14 +185,14 @@ benchmarkCase(Options const & options)
     auto emrys = Benchmark::Replay{makeEmrys, step, TrajectoryLength};
     auto eigen = Benchmark::Replay{makeEigen, step, TrajectoryLength};
     auto eigenLlt = Benchmark::Replay{makeEigenLlt, step, TrajectoryLength};
-    auto emrysVariances = Benchmark::Replay{makeEmrysVariances, step, TrajectoryLength};
+    auto emrysDense = Benchmark::Replay{makeEmrysDense, step, TrajectoryLength};
     Benchmark::PairTiming const timing = Benchmark::timePair(options, emrys, eigen);
     Benchmark::PairTiming const lltTiming = Benchmark::timePair(options, emrys, eigenLlt);
-    Benchmark::PairTiming const varianceTiming = Benchmark::timePair(options, emrysVariances, emrys);
+    Benchmark::PairTiming const varianceTiming = Benchmark::timePair(options, emrys, emrysDense);
     Benchmark::consume(
         double(
             meanOf(emrys.filter()).sum() + meanOf(eigen.filter()).sum() + meanOf(eigenLlt.filter()).sum()
-            + meanOf(emrysVariances.filter()).sum()
+            + meanOf(emrysDense.filter()).sum()
         )
     );
     Benchmark::printRow(label, LabelWidth, timing);

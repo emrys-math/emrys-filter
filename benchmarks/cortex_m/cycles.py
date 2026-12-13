@@ -16,10 +16,10 @@ import sys
 PROGRAMS = [
     "hand",
     "emrysfilter",
-    "emrysfilter_variances",
+    "emrysfilter_dense",
     "tinyekf",
     "emrysfilter_ud",
-    "emrysfilter_ud_variances",
+    "emrysfilter_ud_dense",
     "kfcore",
 ]
 

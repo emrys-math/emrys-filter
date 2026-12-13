@@ -18,7 +18,7 @@ template <
     int AnchorCount_,
     Jacobian Kind_,
     typename Scalar_ = double,
-    RangeNoise Noise_ = RangeNoise::Dense>
+    RangeNoise Noise_ = RangeNoise::Variances>
 struct Case
 {
     static constexpr int Dimension = Dimension_;
@@ -29,8 +29,9 @@ struct Case
 };
 
 /// The planar and spatial cases, under both linearizations, in double and in float, the scalar of
-/// an embedded target [embedded-builds], with the ranges' noise dense; and the spatial case with
-/// the analytic Jacobian given the noise by its variances [diagonal-noise], in both scalars.
+/// an embedded target [embedded-builds], with the ranges' noise given by its variances
+/// [diagonal-noise]; and the spatial case with the analytic Jacobian given the noise as a dense
+/// matrix, in both scalars.
 using Cases = ::testing::Types<
     Case<2, 4, Jacobian::Analytic>,
     Case<2, 4, Jacobian::AutoDiff>,
@@ -40,8 +41,8 @@ using Cases = ::testing::Types<
     Case<2, 4, Jacobian::AutoDiff, float>,
     Case<3, 6, Jacobian::Analytic, float>,
     Case<3, 6, Jacobian::AutoDiff, float>,
-    Case<3, 6, Jacobian::Analytic, double, RangeNoise::Variances>,
-    Case<3, 6, Jacobian::Analytic, float, RangeNoise::Variances>>;
+    Case<3, 6, Jacobian::Analytic, double, RangeNoise::Dense>,
+    Case<3, 6, Jacobian::Analytic, float, RangeNoise::Dense>>;
 
 /// A case of a benchmark against another library: a dimension, an anchor count, which filter, a
 /// scalar, and how EmrysFilter is given the ranges' noise. mherb/kalman has no automatic
@@ -51,7 +52,7 @@ template <
     int AnchorCount_,
     FilterKind Kind_,
     typename Scalar_ = double,
-    RangeNoise Noise_ = RangeNoise::Dense>
+    RangeNoise Noise_ = RangeNoise::Variances>
 struct KindCase
 {
     static constexpr int Dimension = Dimension_;
@@ -120,13 +121,13 @@ using TinyEkfDisagreementCases =
     ::testing::Types<KindCase<2, 4, FilterKind::Ekf, float>, KindCase<3, 6, FilterKind::Ekf, float>>;
 
 /// The cases of the benchmark against KFCore, whose U-D filter runs in float alone: the planar and
-/// spatial cases, with EmrysFilter given the ranges' noise as a dense matrix and by its variances.
+/// spatial cases, with EmrysFilter given the ranges' noise by its variances and as a dense matrix.
 /// Its EKF agrees with EmrysFilter's U-D EKF, so no case is marked (kfcore_agreement.cpp).
 using KfCoreCases = ::testing::Types<
     KindCase<2, 4, FilterKind::UdEkf, float>,
     KindCase<3, 6, FilterKind::UdEkf, float>,
-    KindCase<2, 4, FilterKind::UdEkf, float, RangeNoise::Variances>,
-    KindCase<3, 6, FilterKind::UdEkf, float, RangeNoise::Variances>>;
+    KindCase<2, 4, FilterKind::UdEkf, float, RangeNoise::Dense>,
+    KindCase<3, 6, FilterKind::UdEkf, float, RangeNoise::Dense>>;
 
 /// The cases of the benchmark against OpenCV, which has only the linear filter, run as an EKF: the
 /// planar and spatial cases, and the planar case with 8 anchors, from which OpenCV's steps allocate

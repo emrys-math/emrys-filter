@@ -2,8 +2,8 @@
 // of 2D with 4 anchors and 3D with 6 in float with the analytic Jacobian, each stepped over the
 // same simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
 // does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, in U-D form 4
-// EmrysFilter and 5 KFCore, and 6 and 7, EmrysFilter's of 1 and 4 given the ranges' noise by its
-// variances rather than as a dense matrix [diagonal-noise]. Each implementation is a program of its
+// EmrysFilter and 5 KFCore, and 6 and 7, EmrysFilter's of 1 and 4 given the ranges' noise as a
+// dense matrix rather than by its variances [diagonal-noise]. Each implementation is a program of its
 // own, so that the code GCC makes of one, and where it puts it, does not depend on the others;
 // cycles.py merges their rows. A step is a propagation and an update, timed by the core's cycle
 // counter (cycle_counter.h). The simulation runs first, in double, so none of its cost is in a
@@ -66,12 +66,12 @@ using Filter = Ranging::KfCoreRanging<D, A>;
 constexpr char const * Name = "KFCore";
 #elif CYCLES_FILTER == 6
 template <int D, int A>
-using Filter = Ranging::EmrysRanging<D, A, Jacobian::Analytic, float, Ranging::RangeNoise::Variances>;
-constexpr char const * Name = "EmrysFilter, variances";
+using Filter = Ranging::EmrysRanging<D, A, Jacobian::Analytic, float, Ranging::RangeNoise::Dense>;
+constexpr char const * Name = "EmrysFilter, dense noise";
 #else
 template <int D, int A>
-using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Variances>;
-constexpr char const * Name = "EmrysFilter U-D, variances";
+using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Dense>;
+constexpr char const * Name = "EmrysFilter U-D, dense noise";
 #endif
 
 constexpr int Steps = 200;

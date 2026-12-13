@@ -2,8 +2,9 @@
 
 // The ranging problem solved with EmrysFilter: an extended Kalman filter over a tagged
 // position-velocity state, with a constant-velocity process model and one measurement of every
-// anchor's range per step, in double or in float, given the ranges' noise as a dense covariance or
-// by its variances. Compare eigen_ranging.h, the same filter written from scratch.
+// anchor's range per step, in double or in float, given the ranges' noise by its variances, as a
+// user gives a diagonal noise, or as a dense covariance. Compare eigen_ranging.h, the same filter
+// written from scratch.
 
 #include "scenario.h"
 
@@ -59,7 +60,12 @@ makeRangeNoise(Scenario<Dimension, AnchorCount> const & scenario)
 
 /// The ranging EKF with EmrysFilter in \a Scalar, linearizing the ranges as \a Kind says and given
 /// their noise as \a Noise says.
-template <int Dimension, int AnchorCount, Jacobian Kind, typename Scalar = double, RangeNoise Noise = RangeNoise::Dense>
+template <
+    int Dimension,
+    int AnchorCount,
+    Jacobian Kind,
+    typename Scalar = double,
+    RangeNoise Noise = RangeNoise::Variances>
 class EmrysRanging
 {
 public:
