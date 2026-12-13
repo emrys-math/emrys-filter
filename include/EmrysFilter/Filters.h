@@ -23,13 +23,15 @@
  * [user-extension-points].
  *
  * docs/filters.md says how a filter's steps are called and what they return, docs/filter-structure.md what the
- * filters share and what each does with a part of its state that a measurement rules out, and docs/upkeep.md
- * what the caller does to the state between steps. The decisions behind those are [component-first],
+ * filters share and what each does with a part of its state that a measurement rules out, docs/upkeep.md what
+ * the caller does to the state between steps, and docs/fixed-gain.md how FixedGainFilter runs with no
+ * covariance. The decisions behind those are [component-first],
  * [innovation-cholesky], and [update-outcomes]. Read \ref Smoothers next.
  */
 
 #include <EmrysFilter/Filters/AmmFilter.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
+#include <EmrysFilter/Filters/FixedGainFilter.h>
 #include <EmrysFilter/Filters/MixtureFilter.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
 #include <EmrysFilter/Filters/ImmFilter.h>

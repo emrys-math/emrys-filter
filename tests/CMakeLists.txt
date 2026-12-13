@@ -126,6 +126,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/mixture_filter.cpp
     Filters/time_steps.cpp
     Filters/fixed_step_binding.cpp
+    Filters/fixed_gain_filter.cpp
     Filters/filter_upkeep.cpp
     Filters/update_failure.cpp
     Filters/update_outcomes.cpp
@@ -184,6 +185,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/cramer_rao.cpp
     Models/simulation.cpp
     Models/emission.cpp
+    Models/steady_state.cpp
   )
 endif()
 
@@ -199,6 +201,7 @@ if(EMRYS_FILTER_TEST_SHARD_programs)
     pages/measurement_models.cpp
     pages/filters.cpp
     pages/kalman_forms.cpp
+    pages/fixed_gain.cpp
     pages/mixture_filters.cpp
     pages/multiple_models.cpp
     pages/particle_filters.cpp

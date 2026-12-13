@@ -67,6 +67,9 @@ C. Chahbazian, K. Dahia, N. Merlinge, B. Winter-Bonnet, A. Blanc, and C. Musso. 
 \anchor Chen2023
 Z. Chen, H. Biggie, N. Ahmed, S. Julier, and C. Heckman. Kalman filter auto-tuning through enforcing chi-squared normalized error distributions with Bayesian optimization. arXiv:2306.07225, 2023. [doi:10.48550/arXiv.2306.07225](https://doi.org/10.48550/arXiv.2306.07225). Free: [arXiv](https://arxiv.org/abs/2306.07225).
 
+\anchor Chu2004
+E. K.-W. Chu, H.-Y. Fan, W.-W. Lin, and C.-S. Wang. Structure-preserving algorithms for periodic discrete-time algebraic Riccati equations. *International Journal of Control*, 77(8):767–788, 2004. [doi:10.1080/00207170410001714988](https://doi.org/10.1080/00207170410001714988). **Not read.** \ref Guo2020 "Guo, Chu, Liang, and Lin (2020)", §2, states the algorithm for the discrete-time algebraic Riccati equation and cites this paper for it. No free copy found.
+
 \anchor Dempster1977
 A. P. Dempster, N. M. Laird, and D. B. Rubin. Maximum likelihood from incomplete data via the EM algorithm. *Journal of the Royal Statistical Society, Series B*, 39(1):1–38, 1977. [doi:10.1111/j.2517-6161.1977.tb01600.x](https://doi.org/10.1111/j.2517-6161.1977.tb01600.x). Free: [PDF, course copy](https://www.ms.uky.edu/~mai/sta705/DLR.pdf).
 
@@ -121,6 +124,12 @@ N. J. Gordon, D. J. Salmond, and A. F. M. Smith. Novel approach to nonlinear/non
 \anchor Grassmann1985
 W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and steady state distributions for Markov chains. *Operations Research*, 33(5):1107–1116, 1985. [doi:10.1287/opre.33.5.1107](https://doi.org/10.1287/opre.33.5.1107). **Not read.** The GTH algorithm, as the code implements it (%Gaussian elimination of the states from the last, the diagonal never read), is described in Q. Bu and Y. Q. Zhao, GTH algorithm, censored Markov chains, and RG-factorization in block-form, [arXiv:2604.14347](https://arxiv.org/abs/2604.14347), §2. No free copy found.
 
+\anchor Gray1993
+J. E. Gray and W. J. Murray. A derivation of an analytic expression for the tracking index for the alpha-beta-gamma filter. *IEEE Transactions on Aerospace and Electronic Systems*, 29(3):1064–1065, 1993. [doi:10.1109/7.220956](https://doi.org/10.1109/7.220956). **Not read.** The closed form is as given in [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), whose printed formulas `tests/Models/steady_state.cpp` checks against the steady-state gain of the model they are derived for. No free copy found.
+
+\anchor Guo2020
+Z.-C. Guo, E. K.-W. Chu, X. Liang, and W.-W. Lin. A decoupled form of the structure-preserving doubling algorithm with low-rank structures. arXiv:2005.08288, 2020. [doi:10.48550/arXiv.2005.08288](https://doi.org/10.48550/arXiv.2005.08288). §2, eq. (4), states the doubling for \f$ X = A^T X (I + G X)^{-1} A + H \f$, with \f$ A_k \to 0 \f$ and \f$ H_k \to X \f$ quadratically except in the critical case; §§1–2 were read, not the decoupled form of §3. Free: [arXiv](https://arxiv.org/abs/2005.08288).
+
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. [doi:10.48550/arXiv.2402.08051](https://doi.org/10.48550/arXiv.2402.08051). Free: [arXiv](https://arxiv.org/abs/2402.08051).
 
@@ -150,6 +159,9 @@ S. J. Julier. The spherical simplex unscented transformation. In *Proceedings of
 
 \anchor Julier2004
 S. J. Julier and J. K. Uhlmann. Unscented filtering and nonlinear estimation. *Proceedings of the IEEE*, 92(3):401–422, 2004. [doi:10.1109/jproc.2003.823141](https://doi.org/10.1109/jproc.2003.823141). **Not read.** The transform, its weights, and the Kalman filter built on it are as given in \ref Sarkka2013 "Särkkä (2013)", §5.5, §5.6, and §6.5; no free source read describes the spherical simplex construction. No free copy found.
+
+\anchor Kalata1984
+P. R. Kalata. The tracking index: a generalized parameter for α-β and α-β-γ target trackers. *IEEE Transactions on Aerospace and Electronic Systems*, AES-20(2):174–182, 1984. [doi:10.1109/TAES.1984.310438](https://doi.org/10.1109/TAES.1984.310438). **Not read.** The alpha-beta coefficients of a tracking index are as given in [Alpha beta filter](https://en.wikipedia.org/wiki/Alpha_beta_filter), which does not state the noise model they are derived for; `tests/Models/steady_state.cpp` finds it, an acceleration held over each step, by checking the coefficients against that model's steady-state gain. No free copy found.
 
 \anchor Kalman1960
 R. E. Kalman. A new approach to linear filtering and propagation problems. *Journal of Basic Engineering*, 82(1):35–45, 1960. [doi:10.1115/1.3662552](https://doi.org/10.1115/1.3662552). Free: [PDF, course copy](https://www.cs.yale.edu/homes/yry/readings/general/Kalman1960.pdf).
@@ -249,6 +261,9 @@ H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear
 
 \anchor Runnalls2007
 A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. [doi:10.1109/taes.2007.4383588](https://doi.org/10.1109/taes.2007.4383588). Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
+
+\anchor Safonov1978
+M. G. Safonov and M. Athans. Robustness and computational aspects of nonlinear stochastic estimators and regulators. *IEEE Transactions on Automatic Control*, AC-23(4), 1978. [doi:10.1109/TAC.1978.1101825](https://doi.org/10.1109/TAC.1978.1101825). **Not read.** Its abstract describes the extended Kalman filter with a constant gain designed for a linear time-invariant model of the system; no source read gives its equations. No free copy found.
 
 \anchor Sarkka2012
 S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackwellized particle smoother for conditionally linear %Gaussian models. In *16th IFAC Symposium on System Identification (SYSID)*, 2012. [doi:10.3182/20120711-3-be-2027.00115](https://doi.org/10.3182/20120711-3-be-2027.00115). The Rao-Blackwellized smoother that decisions.md [smoothing] defers. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/rb-smoother-sysid.pdf).

@@ -4665,7 +4665,8 @@ propagate(
  * the transition \f$ F \f$, which every Kalman form reads; a factor of the noise, which the
  * square-root forms and the particle filter add the noise through; and the inverse of the
  * transition, which the square-root information form propagates through. A filter keeps the ones its
- * form reads (decisions.md [fixed-step-models]). A model built by hand holds none unless told otherwise, by
+ * form reads (decisions.md [fixed-step-models]): a FixedGainFilter, which moves an estimate through
+ * the model's function alone, keeps none. A model built by hand holds none unless told otherwise, by
  * <tt>stepCaches<...></tt> among its constructor's arguments; a filter given it adds the ones its form
  * reads, and a free propagate() the ones it reads, computing them where the model lacks them. The values
  * combine with \c |, and a factor of \f$ Q \f$ or the inverse of \f$ F \f$ brings the matrix it is

@@ -58,6 +58,7 @@ A filter owns a process model and a state, propagates the state through time, an
 |---|---|
 | Run a filter: its state, its measurements, its results, and its failures | [filters.md](filters.md) |
 | Run a Kalman filter in its square-root or information form, start one without a prior, and convert a state between the forms | [kalman-forms.md](kalman-forms.md) |
+| Run a filter with no covariance, by the Kalman filter's steady-state gain, a gain of your own, or the alpha-beta gains | [fixed-gain.md](fixed-gain.md) |
 | Carry a posterior that is not one Gaussian as a mixture of them, from a box of components to one, and take outliers by mixture noise | [mixture-filters.md](mixture-filters.md) |
 | Track a system that switches between models, by an interacting multiple model filter, and tell which of several models holds | [multiple-models.md](multiple-models.md) |
 | Carry a posterior as particles, resample them, guide them by a measurement, and sample only the blocks that need it | [particle-filters.md](particle-filters.md) |

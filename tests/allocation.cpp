@@ -1,9 +1,9 @@
 // Allocation control [allocation]: on bounded spaces, the Kalman filter's steps allocate nothing once
 // warmed up, with a fixed-step model too [fixed-step-models] and a linear sensor [linear-sensors], the hidden Markov
 // filter included ([emissions]), an update that reads one repetition of a bounded repeated block
-// ([selected-reads]), and the smoothers' histories ([smoothing]) take no more than a node per step, the covariance
-// reset on a unit quaternion allocates nothing ([covariance-reset]), and neither do the closed-form
-// divergences [divergences], single draws with their log-densities, the Monte Carlo divergences under
+// ([selected-reads]), a FixedGainFilter's steps, and the smoothers' histories ([smoothing]) take no more than a
+// node per step, the covariance reset on a unit quaternion allocates nothing ([covariance-reset]), and neither do the
+// closed-form divergences [divergences], single draws with their log-densities, the Monte Carlo divergences under
 // Sequential, a transform marked for its second differences, or hessians() ([splitting-hooks]). The mixture filters
 // are in allocation_mixtures.cpp and the particle filters in allocation_particles.cpp. These files are their own test
 // target, built with EIGEN_RUNTIME_NO_MALLOC so that every translation unit sees the same Eigen, and this one replaces
@@ -16,11 +16,13 @@
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
+#include <EmrysFilter/Filters/FixedGainFilter.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Smoothers/CategoricalHistory.h>
 #include <EmrysFilter/Smoothers/FixedPointSmoother.h>
 #include <EmrysFilter/Smoothers/GaussianHistory.h>
+#include <EmrysFilter/Models/AlphaBeta.h>
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
 #include <EmrysFilter/Models/Hessians.h>
@@ -245,6 +247,45 @@ TEST(Allocation, AUsersModelsOverABoundedBlockStepWithoutAllocating)
     check(Emrys::methods::cubature());
     check(Emrys::methods::iterated(methods::linearized(), {.tolerance = 0.0, .maxIterations = 4}));
     check(Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4}));
+}
+
+// A FixedGainFilter's propagate() and update() allocate nothing: with a gain and the factorization of its innovation
+// covariance held by std::cref() and a gate, with an alpha-beta gain by rows, and on the bounded state with a user's
+// own process model and a gain sized by the bound (#18).
+TEST(Allocation, FixedGainFilterStepsWithoutAllocating)
+{
+    Eigen::Matrix<double, 4, 2> const gain{{0.5, 0.0}, {0.0, 0.5}, {0.2, 0.0}, {0.0, 0.2}};
+    auto const factor = Emrys::CholeskyFactorization<Eigen::Matrix2d>{Eigen::Matrix2d{{2.0, 0.2}, {0.2, 1.8}}};
+    auto withFactor = Emrys::FixedGainFilter{State{}, Emrys::fixedStep(makeModel(), timeStep), makeInitial().mean()};
+    expectStepsAllocateNothing([&](int k) {
+        withFactor.propagate();
+        auto const updated = withFactor.update(
+            observe(std::cref(gain), std::cref(factor), makeFixModel(), fixAt(k)),
+            Emrys::reductions::gate(0.999)
+        );
+        EXPECT_TRUE(std::isfinite(updated.nis));
+    });
+
+    auto const rows =
+        Emrys::alphaBeta<Position, Velocity>(Emrys::AlphaBetaCoefficients{.alpha = 0.5, .beta = 0.2}, timeStep);
+    auto byRows = Emrys::FixedGainFilter{State{}, Emrys::fixedStep(makeModel(), timeStep), makeInitial().mean()};
+    expectStepsAllocateNothing([&](int k) {
+        byRows.propagate();
+        auto const residual = byRows.update(observe(std::cref(rows), makeFixModel(), fixAt(k)));
+        EXPECT_TRUE(residual.allFinite());
+    });
+
+    using BoundedGain = Eigen::Matrix<double, Eigen::Dynamic, 2, Eigen::ColMajor, 6, 2>;
+    BoundedGain boundedGain = BoundedGain::Zero(5, 2);
+    boundedGain(0, 0) = 0.5;
+    boundedGain(1, 1) = 0.5;
+    auto const boundedInitial = makeBoundedInitial();
+    auto bounded = Emrys::FixedGainFilter{boundedInitial.space(), makeDriftModel(), boundedInitial.mean()};
+    expectStepsAllocateNothing([&](int k) {
+        bounded.propagate(timeStep);
+        auto const residual = bounded.update(observe(std::cref(boundedGain), makeFixModel(), fixAt(k)));
+        EXPECT_TRUE(residual.allFinite());
+    });
 }
 
 // A KalmanFilter recording each step in a fixed-lag GaussianHistory and smoothing over the window

@@ -2,6 +2,7 @@
 # returns nonzero when the filter's consistency check fails.
 set(EMRYS_FILTER_EXAMPLES
   constant_velocity
+  fixed_gain
   linear_kalman
   unicycle
   landmarks

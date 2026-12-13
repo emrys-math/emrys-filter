@@ -61,6 +61,7 @@
  */
 
 #include <EmrysFilter/Models/AffineConstants.h>
+#include <EmrysFilter/Models/AlphaBeta.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
 #include <EmrysFilter/Models/Condition.h>
@@ -68,6 +69,7 @@
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
 #include <EmrysFilter/Models/Expansion.h>
+#include <EmrysFilter/Models/FixedGain.h>
 #include <EmrysFilter/Models/FormSteps.h>
 #include <EmrysFilter/Models/Hessians.h>
 #include <EmrysFilter/Models/IteratedUpdate.h>
@@ -85,6 +87,7 @@
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/Simulation.h>
+#include <EmrysFilter/Models/SteadyState.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Models/UdSteps.h>
