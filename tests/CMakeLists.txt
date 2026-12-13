@@ -166,6 +166,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
     Models/whole_state_models.cpp
+    Models/increment_models.cpp
     Models/placement.cpp
     Models/placement_jacobians.cpp
     Models/transform_models.cpp

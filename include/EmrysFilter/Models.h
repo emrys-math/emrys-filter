@@ -22,7 +22,9 @@
  * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
  * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound];
  * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian and UdSteps.h those of the
- * U-D form [gaussian-forms]; Batched.h marks a function that takes every point at once [batched-functions]; and
+ * U-D form [gaussian-forms]; Batched.h marks a function that takes every point at once [batched-functions];
+ * Increments.h wraps a process model's function that returns the increment of the blocks it writes
+ * [increment-models]; and
  * Hessians.h gives a function's Hessians at its inputs' means, which NonlinearSplit.h reads to split a mixture's
  * components before a measurement's update by how far the measurement is from affine over each [splitting-hooks].
  *
@@ -70,6 +72,7 @@
 #include <EmrysFilter/Models/Expansion.h>
 #include <EmrysFilter/Models/FormSteps.h>
 #include <EmrysFilter/Models/Hessians.h>
+#include <EmrysFilter/Models/Increments.h>
 #include <EmrysFilter/Models/IteratedUpdate.h>
 #include <EmrysFilter/Models/Likelihood.h>
 #include <EmrysFilter/Models/Linearization.h>

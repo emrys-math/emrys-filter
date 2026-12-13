@@ -70,7 +70,47 @@ auto const unicycle = Emrys::processModel(
     Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
 ```
 
-`reads()` names what the function reads, blocks of the state or inputs of the call; `writes()` the blocks of the state its result fills, in order; `continuousNoise()` white-noise spectral densities by block of the output, discretized over the step, or `additiveNoise()` the $Q$ of one step, which only `fixedStep(model, dt)` takes: `propagate(dt)` refuses a model with it, or with a part that has it. A function that knows its Jacobian is given `writesJacobians()` beside it, takes its output `y` last, writes `value(y)` and, when `wantsJacobians(y)`, `jacobian(y)` over its input's differences, or by block `jacobian<Name>(y)` when `wantsJacobian<Name>(y)`, each whole, zeros included, and is never differentiated. `affine(path<...>)` names the inputs the function is affine in given the rest, which every sigma-point method then carries exactly rather than spreading points over them; `affine(on<Bias>(H), offset(on<Range>(c)))` gives a constant part the function leaves out, `H` over every row of the output for the input `Bias`, which the function then does not read, and the term `c` by block of the output, or `offset(c)` for all of it. A process model with one propagates only over `fixedStep()`. A model without a function is `affine()` alone, its exact affine map: `measurementModel(affine(on<Position>(H), offset(c)), outputSpace(...), additiveNoise(R))`, `processModel(affine(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>), noise)`, and `affine(F)` of one matrix for the whole state; `transform(method, affine(...), inputs...)` takes one too. [unicycle.cpp](../examples/unicycle.cpp) and [attitude.cpp](../examples/attitude.cpp) each write one, and `processModel()` in `Models/ProcessModel.h` documents the named arguments.
+`reads()` names what the function reads, blocks of the state or inputs of the call; `writes()` the blocks of the state its result fills, in order; `continuousNoise()` white-noise spectral densities by block of the output, discretized over the step, or `additiveNoise()` the $Q$ of one step, which only `fixedStep(model, dt)` takes: `propagate(dt)` refuses a model with it, or with a part that has it. A function that knows its Jacobian is given `writesJacobians()` beside it, takes its output `y` last, writes `value(y)` and, when `wantsJacobians(y)`, `jacobian(y)` over its input's differences, or by block `jacobian<Name>(y)` when `wantsJacobian<Name>(y)`, each whole, zeros included, and is never differentiated. `affine(path<...>)` names the inputs the function is affine in given the rest, which every sigma-point method then carries exactly rather than spreading points over them; `affine(on<Bias>(H), offset(on<Range>(c)))` gives a constant part the function leaves out, `H` over every row of the output for the input `Bias`, which the function then does not read, and the term `c` by block of the output, or `offset(c)` for all of it. A process model with one propagates only over `fixedStep()`. A model without a function is `affine()` alone, its exact affine map: `measurementModel(affine(on<Position>(H), offset(c)), outputSpace(...), additiveNoise(R))`, `processModel(affine(on<Position>(I), on<Velocity>(dt * I)), writes(path<Position>), noise)`, and `affine(F)` of one matrix for the whole state; `transform(method, affine(...), inputs...)` takes one too. [unicycle.cpp](../examples/unicycle.cpp) and [attitude.cpp](../examples/attitude.cpp) each write one, in the form below, and `processModel()` in `Models/ProcessModel.h` documents the named arguments.
+
+A model whose new values are steps from the old ones can return the steps alone. Given `returnsIncrement()`, the function returns the increment of the blocks it writes, a vector in the differences of `outSpace` that it fills from `zeroDifferences<T>(outSpace)` with `diffBlock<Name>(outSpace, d)`, or one block's difference vector alone, and the library moves each block by it with `plus()`. The model still names each block it writes in `reads()`, as the increment moves the value read. A Jacobian it writes with `writesJacobians()` is the increment's, which the library carries through `plus()`. The model takes no `batched()`, and takes `writesHessians()` and `affine()` only where every block it writes is linear. The unicycle above is then:
+
+<!-- snippet: tests/pages/process_models.cpp unicycle-increment -->
+```cpp
+auto const unicycle = Emrys::processModel(
+    // The function returns the increment of the blocks writes() names,
+    // a vector in outSpace's differences built from
+    // zeroDifferences<T>(outSpace) and filled by block;
+    // returnsIncrement() applies it to each block with plus().
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x,
+        double dt) {
+        using Emrys::block;
+        using Emrys::diffBlock;
+        T const heading = block<Heading>(inSpace, x)(0);
+        T const distance = dt * block<Speed>(inSpace, x)(0);
+        auto const displacement = Emrys::DifferenceVector<Position, T>{
+            distance * Eigen::numext::cos(heading),
+            distance * Eigen::numext::sin(heading)};
+        Emrys::DifferenceVector<Heading, T> const turn =
+            dt * block<TurnRate>(inSpace, x);
+        auto d = Emrys::zeroDifferences<T>(outSpace);
+        diffBlock<Position>(outSpace, d) = displacement;
+        diffBlock<Heading>(outSpace, d) = turn;
+        return d;
+    },
+    Emrys::returnsIncrement(),
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Heading>,
+        Emrys::path<Speed>,
+        Emrys::path<TurnRate>),
+    Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>),
+    Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
+```
+
+A model that sets a block to a value that is not a step from the old one, such as a value read from an input, returns the value as before, and `blockwise()` composes models of both forms. [attitude.cpp](../examples/attitude.cpp) turns a unit quaternion by its increment, which `plus()` applies as $q \otimes \mathrm{Exp}(\delta)$.
 
 The function is differentiated by `methods::linearized()` unless it writes its Jacobian, so it is generic in its scalar, as "Generic functions" in [measurement-models.md](measurement-models.md) says.
 

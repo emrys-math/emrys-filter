@@ -36,23 +36,23 @@ using Reading = Emrys::Linear<3>;
 
 // A process model that turns the attitude by the gyroscope's reading less the bias over the step.
 // The library has no gyroscope model built in, so the user writes one: the function reads the
-// attitude, the bias, and the reading, named in reads(), and writes the attitude, named in
-// writes(); continuousNoise() adds the reading's white noise, integrated over the step, to the
-// attitude's covariance. The function computes in T, the scalar of x, which the filter supplies, so
-// the Linearized propagation finds its Jacobian by automatic differentiation. less() takes the bias
-// from the reading. The rate times the step is a rotation vector in the body frame, a difference of
-// attitudes, and plus() on the attitude applies it, q Exp(turn).
+// bias and the reading, named in reads() beside the attitude it moves, and writes the attitude,
+// named in writes(); continuousNoise() adds the reading's white noise, integrated over the step, to
+// the attitude's covariance. The function computes in T, the scalar of x, which the filter
+// supplies, so the Linearized propagation finds its Jacobian by automatic differentiation. less()
+// takes the bias from the reading. The rate times the step is a rotation vector in the body frame,
+// a difference of attitudes, which the function returns: given returnsIncrement(), the library
+// applies it with plus() on the attitude, q Exp(turn).
 [[nodiscard]] auto
 gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's white noise, rad^2/s
 {
     return Emrys::processModel(
-        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
             auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x));
             Emrys::DifferenceVector<Attitude, T> const turn = rate * dt;
-            auto y = Emrys::zeros<T>(outSpace);
-            Emrys::block<Attitude>(outSpace, y) = Emrys::plus<Attitude>(Emrys::block<Attitude>(inSpace, x), turn);
-            return y;
+            return turn;
         },
+        Emrys::returnsIncrement(),
         Emrys::reads(Emrys::path<Attitude>, Emrys::path<Bias>, Emrys::path<Gyro>),
         Emrys::writes(Emrys::path<Attitude>),
         Emrys::continuousNoise(Emrys::on<Attitude>(noiseDensity))

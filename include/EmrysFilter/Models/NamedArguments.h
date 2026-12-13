@@ -1551,6 +1551,43 @@ outputSpace(X && x)
     return {std::forward<X>(x)};
 }
 
+/** \ingroup Models
+ * \brief The named argument that a process model's function returns the increment of the blocks it writes,
+ * made by returnsIncrement() (decisions.md [increment-models], [argument-wrappers]).
+ */
+struct ReturnsIncrement
+{};
+
+/** \ingroup NamedArguments
+ * \returns the named argument that the function of the process model it is given to returns the increment
+ * \f$ \delta \f$ of the blocks it writes rather than their new values, so that the next state is each written
+ * block moved by plus(), \f$ x \boxplus \delta \f$ (decisions.md [increment-models]). The increment is a vector
+ * in the differences of the output space, which the function fills from <tt>zeroDifferences<T>(outSpace)</tt>
+ * with <tt>diffBlock<Name>(outSpace, d)</tt>; a model that writes one block may return that block's difference
+ * vector. The model reads each block it writes, by the same path under the same name, since the increment
+ * moves the value read. A Jacobian the function writes, given writesJacobians() beside it, is the
+ * increment's, which the library carries through plus(); given writesHessians(), the function writes only
+ * blocks whose values and differences are plain (isLinear). The function takes no batched(), and its affine()
+ * is for such blocks alone.
+ *
+ * \code
+ * auto const attitude = processModel(
+ *     []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+ *       DifferenceVector<Attitude, T> const turn = less<Gyro>(block<Gyro>(inSpace, x), block<Bias>(inSpace, x)) * dt;
+ *       return turn;
+ *     },
+ *     returnsIncrement(),
+ *     reads(path<Attitude>, path<Bias>, path<Gyro>),
+ *     writes(path<Attitude>),
+ *     continuousNoise(on<Attitude>(noiseDensity)));
+ * \endcode
+ */
+[[nodiscard]] constexpr ReturnsIncrement
+returnsIncrement()
+{
+    return {};
+}
+
 namespace internal
 {
 
@@ -1568,6 +1605,7 @@ enum class NamedArgumentKind
     outputSpace,
     batched,
     writesJacobians,
+    returnsIncrement,
     discreteNoise  ///< internal: a built-in process model's closed-form noise over the step
 };
 
@@ -1669,6 +1707,11 @@ inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesJacobi
     NamedArgumentKind::writesJacobians
 };
 
+template <>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ReturnsIncrement>{
+    NamedArgumentKind::returnsIncrement
+};
+
 // writesHessians() is writesJacobians() with the Hessians too, so it takes its place.
 template <>
 inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesHessians>{NamedArgumentKind::writesJacobians};
@@ -1730,8 +1773,8 @@ struct NamedArgumentSet
     static_assert(
         (NamedArgument<NamedArguments> && ...),
         "a model takes its function and then its named arguments, in any order: reads(), writes(), affine(), "
-        "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), and "
-        "writesJacobians() or writesHessians()"
+        "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), "
+        "writesJacobians() or writesHessians(), and returnsIncrement()"
     );
 
     /** The kinds given, in order. */
@@ -1772,9 +1815,12 @@ struct NamedArgumentSet
 
     static_assert(distinct(), "a model takes each named argument at most once");
 
-    /** Whether batched() or writesJacobians() is given, which say how the model's function is called. */
+    /** Whether batched(), writesJacobians(), or returnsIncrement() is given, which say how the model's function
+     * is called.
+     */
     static constexpr bool callsFunction = position(NamedArgumentKind::batched) < sizeof...(NamedArguments)
-                                       || position(NamedArgumentKind::writesJacobians) < sizeof...(NamedArguments);
+                                       || position(NamedArgumentKind::writesJacobians) < sizeof...(NamedArguments)
+                                       || position(NamedArgumentKind::returnsIncrement) < sizeof...(NamedArguments);
 
     /** Whether the named argument of kind \a K is given. */
     template <NamedArgumentKind K>

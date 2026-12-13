@@ -32,6 +32,7 @@
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Models/AffineConstants.h>
 #include <EmrysFilter/Models/Batched.h>
+#include <EmrysFilter/Models/Increments.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/PointOutput.h>
@@ -688,7 +689,9 @@ inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); 
  * (writesJacobians(), decisions.md [returned-jacobians]), rows in \a outSpace's differences and columns in
  * \a inSpace's. A function generic in the scalar may take it as its one template parameter,
  * <tt>[]\<typename T\>(auto const & inSpace, auto const & outSpace, auto const & x, double dt)</tt>, which the
- * call supplies (decisions.md [function-scalars]). The next state is the state with the written blocks replaced. A
+ * call supplies (decisions.md [function-scalars]). The next state is the state with the written blocks replaced.
+ * Given returnsIncrement(), the function returns instead the increment of the blocks it writes, a vector in
+ * \a outSpace's differences, and each is moved by plus() (decisions.md [increment-models]). A
  * model without reads() and writes() reads and writes the whole state of the filter it is given to, and both spaces are
  * the state's (decisions.md [whole-state-models]).
  *
@@ -903,11 +906,11 @@ private:
  * \returns the process model whose function is \a function, <tt>f(inSpace, outSpace, x, dt)</tt>,
  * <tt>f(inSpace, x, dt)</tt>, or <tt>f(x, dt)</tt>, told apart by the count of its arguments, with
  * \a namedArguments, each a call such as reads(), writes(), affine(), continuousNoise(),
- * additiveNoise(), batched(), or writesJacobians(), in any order and each at most once (decisions.md
- * [model-arguments]). A model reads what reads() names and writes the blocks of the state that writes() names; a model
- * with neither reads and writes the whole state of the filter it is given to, its noise over the whole state, and takes
- * no inputs of the call, nor is it composed or placed (decisions.md [whole-state-models]). A model with no noise named
- * argument adds no noise, as one driven by a measured input does.
+ * additiveNoise(), batched(), writesJacobians(), or returnsIncrement(), in any order and each at most once
+ * (decisions.md [model-arguments]). A model reads what reads() names and writes the blocks of the state that writes()
+ * names; a model with neither reads and writes the whole state of the filter it is given to, its noise over the whole
+ * state, and takes no inputs of the call, nor is it composed or placed (decisions.md [whole-state-models]). A model
+ * with no noise named argument adds no noise, as one driven by a measured input does.
  *
  * \code
  * // Constant velocity on a Linear<4> state of position and velocity, as a whole-state model.
@@ -940,7 +943,19 @@ template <typename F, typename... NamedArguments>
 [[nodiscard]] auto
 processModel(F && function, NamedArguments &&... namedArguments)
 {
-    if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
+    if constexpr ((internal::isReturnsIncrement<NamedArguments> || ...))
+    {
+        // returnsIncrement() wraps the function, with writesJacobians() beside it, before anything else does
+        // (Models/Increments.h).
+        return internal::withIncrement(
+            [](auto && made, auto &&... others) {
+                return processModel(std::forward<decltype(made)>(made), std::forward<decltype(others)>(others)...);
+            },
+            std::forward<F>(function),
+            std::forward<NamedArguments>(namedArguments)...
+        );
+    }
+    else if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
         // batched() and writesJacobians() wrap the function before affine() rewrites it.
         return internal::withFunctionCall(
@@ -1012,8 +1027,8 @@ processModel(NamedArguments &&... namedArguments)
 {
     static_assert(
         !internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>::callsFunction,
-        "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
-        "neither"
+        "batched(), writesJacobians(), and returnsIncrement() say how a model's function is called, so a model "
+        "without a function takes none of them"
     );
     static_assert(
         internal::hasAffineMap<NamedArguments...>,

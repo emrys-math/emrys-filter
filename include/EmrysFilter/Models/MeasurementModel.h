@@ -751,6 +751,11 @@ checkMeasurementNamedArguments()
         "continuousNoise() is a process model's; a measurement model's noise is additiveNoise()"
     );
     static_assert(
+        !Set::template has<NamedArgumentKind::returnsIncrement>,
+        "returnsIncrement() is a process model's, whose increment moves the blocks of the state it writes; a "
+        "measurement model's function returns the measurement"
+    );
+    static_assert(
         !Set::template has<NamedArgumentKind::affine> || Set::template has<NamedArgumentKind::reads>,
         "affine() names items of reads(), and a model without reads() reads the whole state under no names"
     );
@@ -1192,8 +1197,8 @@ measurementModel(NamedArguments &&... namedArguments)
 {
     static_assert(
         !internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>::callsFunction,
-        "batched() and writesJacobians() say how a model's function is called, so a model without a function takes "
-        "neither"
+        "batched(), writesJacobians(), and returnsIncrement() say how a model's function is called, so a model "
+        "without a function takes none of them"
     );
     if constexpr (internal::hasAffineMap<NamedArguments...>)
     {

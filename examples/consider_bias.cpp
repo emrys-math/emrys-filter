@@ -33,19 +33,18 @@ using State = Emrys::Composite<Heading, Bias>;
 // The heading turned by the reading less the bias over the step, with the reading's white noise
 // integrated into the heading's variance. The function computes in T, the scalar of x, which the
 // filter supplies: dual numbers when it differentiates the function. less() takes the bias from the
-// reading; the rate times the step is a difference of headings, and plus() turns the heading by it
-// and wraps the result.
+// reading; the rate times the step is a difference of headings, which the function returns, and
+// returnsIncrement() tells the library to turn the heading by it with plus(), which wraps the result.
 [[nodiscard]] auto
 gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's white noise, rad^2/s
 {
     return Emrys::processModel(
-        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
             auto const rate = Emrys::less<Gyro>(Emrys::block<Gyro>(inSpace, x), Emrys::block<Bias>(inSpace, x));
             Emrys::DifferenceVector<Heading, T> const turn = rate * dt;
-            auto y = Emrys::zeros<T>(outSpace);
-            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
-            return y;
+            return turn;
         },
+        Emrys::returnsIncrement(),
         Emrys::reads(Emrys::path<Heading>, Emrys::path<Bias>, Emrys::path<Gyro>),
         Emrys::writes(Emrys::path<Heading>),
         Emrys::continuousNoise(Emrys::on<Heading>(noiseDensity))
@@ -57,12 +56,11 @@ gyroIntegration(double noiseDensity)  // spectral density of the gyroscope's whi
 unbiasedIntegration(double noiseDensity)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
             Emrys::DifferenceVector<Heading, T> const turn = Emrys::block<Gyro>(inSpace, x) * dt;
-            auto y = Emrys::zeros<T>(outSpace);
-            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
-            return y;
+            return turn;
         },
+        Emrys::returnsIncrement(),
         Emrys::reads(Emrys::path<Heading>, Emrys::path<Gyro>),
         Emrys::writes(Emrys::path<Heading>),
         Emrys::continuousNoise(Emrys::on<Heading>(noiseDensity))

@@ -132,6 +132,24 @@ auto const coasting = Emrys::processModel(
     // A noise whose covariance grows with the step, by its density.
     Emrys::continuousNoise(Emrys::on<Position>(0.1)));
 
+// The same model returning the increment of the blocks it writes, a
+// difference, which the library applies with plus().
+auto const drifting = Emrys::processModel(
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x,
+        double step) {
+        auto d = Emrys::zeroDifferences<T>(outSpace);
+        Emrys::diffBlock<Position>(outSpace, d) =
+            step * Emrys::block<Velocity>(inSpace, x);
+        return d;
+    },
+    Emrys::returnsIncrement(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>),
+    Emrys::continuousNoise(Emrys::on<Position>(0.1)));
+
 // A measurement model given by a matrix for each block it reads.
 auto const gps = Emrys::measurementModel(
     Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),

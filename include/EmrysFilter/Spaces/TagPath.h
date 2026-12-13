@@ -1457,4 +1457,17 @@ zeros(S const & space)
     return ValueVector<S, Scalar>::Zero(valueDimension(space));
 }
 
+/** \ingroup Spaces
+ * \returns a zero Eigen vector of \a Scalar with the difference dimension of \a space: the increment a
+ * function given returnsIncrement() fills block by block, <tt>auto d = zeroDifferences<T>(outSpace);
+ * diffBlock<Attitude>(outSpace, d) = ...;</tt> (decisions.md [increment-models]), as zeros() is the value it
+ * fills otherwise. In a fixed-size space it is <tt>DifferenceVector<S, T>::Zero()</tt>.
+ */
+template <typename Scalar, Space S>
+[[nodiscard]] DifferenceVector<S, Scalar>
+zeroDifferences(S const & space)
+{
+    return DifferenceVector<S, Scalar>::Zero(differenceDimension(space));
+}
+
 }  // namespace Emrys

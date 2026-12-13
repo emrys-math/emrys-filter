@@ -1,8 +1,8 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h): each case below is a misuse that must fail to compile with the
-// static_assert it names, checked by tests/compile_errors.cmake. Without a case the file compiles, which checks what
-// the cases share. The evidence for [coverage]'s negative compile tests, and for the method parameters of
+// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h): each case below is a misuse that must fail to compile
+// with the static_assert it names, checked by tests/compile_errors.cmake. Without a case the file compiles, which
+// checks what the cases share. The evidence for [coverage]'s negative compile tests, and for the method parameters of
 // [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
 
 #include <EmrysFilter/EmrysFilter.h>
@@ -2897,6 +2897,103 @@ splitMixtureNoise()
 
 #if defined(SPLIT_COUNTS_MATRIX)  // static_assert: NonlinearSplit.h: splitCounts() takes a vector of curvatures
 [[maybe_unused]] auto const splitCountsMatrix = Emrys::splitCounts(Eigen::Matrix2d::Identity(), 1.0, 4);
+#endif
+
+#if defined(INCREMENT_WRITES_UNREAD)  // static_assert: Increments.h: reads each block it writes
+[[maybe_unused]] auto const incrementWritesUnread = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+        Emrys::DifferenceVector<Position, T> const moved = T(dt) * Emrys::block<Velocity>(inSpace, x);
+        return moved;
+    },
+    Emrys::returnsIncrement(),
+    Emrys::reads(Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(INCREMENT_BATCHED)  // static_assert: Increments.h: takes no batched()
+[[maybe_unused]] auto const incrementBatched = Emrys::processModel(
+    [](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
+        Emrys::values(y) = dt * Emrys::block<Velocity>(inSpace, x);
+    },
+    Emrys::returnsIncrement(),
+    Emrys::batched(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(INCREMENT_AFFINE_NONLINEAR)  // static_assert: Increments.h: affine() of a model given returnsIncrement()
+[[maybe_unused]] auto const incrementAffineNonlinear = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+        Emrys::DifferenceVector<Heading, T> const turn = T(dt) * Emrys::block<Speed>(inSpace, x);
+        return turn;
+    },
+    Emrys::returnsIncrement(),
+    Emrys::reads(Emrys::path<Heading>, Emrys::path<Speed>),
+    Emrys::writes(Emrys::path<Heading>),
+    Emrys::affine(Emrys::path<Speed>)
+);
+#endif
+
+#if defined(INCREMENT_WRONG_SIZE)  // static_assert: Increments.h: returns a vector in the differences
+[[maybe_unused]] void
+incrementWrongSize()
+{
+    // The attitude's increment has three coordinates, not the four of its value.
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const &, auto const &, auto const & x, double) {
+            return Eigen::Matrix<T, 4, 1>{x.template head<4>()};
+        },
+        Emrys::returnsIncrement(),
+        Emrys::reads(Emrys::path<Attitude>),
+        Emrys::writes(Emrys::path<Attitude>)
+    );
+    using Oriented = Emrys::Composite<Attitude>;
+    auto const x = Emrys::ValueVector<Oriented>{0.0, 0.0, 0.0, 1.0};
+    [[maybe_unused]] auto const moved = Emrys::propagate(Oriented{}, x, model, 0.1);
+}
+#endif
+
+#if defined(INCREMENT_HESSIANS_NONLINEAR)  // static_assert: Increments.h: and writesHessians() writes only blocks
+[[maybe_unused]] void
+incrementHessiansNonlinear()
+{
+    // The heading wraps, so its plus() is not linear.
+    auto const model = Emrys::processModel(
+        [](auto const & inSpace, auto const &, auto const & x, double dt, auto & y) {
+            Emrys::value(y) = Eigen::Vector2d{dt * Emrys::block<Speed>(inSpace, x)(0), 0.0};
+            if (Emrys::wantsJacobians(y))
+            {
+                Emrys::jacobian(y) = Eigen::Matrix2d{{0.0, dt}, {0.0, 0.0}};
+            }
+            if (Emrys::wantsHessians(y))
+            {
+                Emrys::hessian(y, 0).setZero();
+                Emrys::hessian(y, 1).setZero();
+            }
+        },
+        Emrys::returnsIncrement(),
+        Emrys::writesHessians(),
+        Emrys::reads(Emrys::path<Heading>, Emrys::path<Speed>),
+        Emrys::writes(Emrys::path<Heading>, Emrys::path<Speed>)
+    );
+    using Course = Emrys::Composite<Heading, Speed>;
+    auto const prior = Emrys::GaussianParams<Course>{Eigen::Vector2d{0.5, 1.0}, Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const moved = Emrys::propagate(methods::secondOrder(), prior, model, 0.1);
+}
+#endif
+
+#if defined(MEASUREMENT_RETURNS_INCREMENT)  // static_assert: MeasurementModel.h: returnsIncrement() is a process
+                                            // model's
+[[maybe_unused]] auto const measurementReturnsIncrement = Emrys::measurementModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
+    },
+    Emrys::returnsIncrement(),
+    Emrys::reads(Emrys::path<Position>),
+    Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+);
 #endif
 
 }  // namespace

@@ -42,10 +42,11 @@ using Measurement = Emrys::Composite<Range, Bearing>;
 
 // The unicycle's motion over a step dt: the position moves dt times the speed along the heading,
 // and the heading turns by dt times the turn rate. The library has no model for it, so it is
-// written here: a function of the blocks it reads, named in reads(), that fills the blocks it
-// writes, named in writes(). It computes in T, the scalar of x, which the filter supplies, since
-// the extended Kalman filter differentiates it automatically. Its noise comes in through the speed
-// and the turn rate, so it adds none of its own.
+// written here: a function of the blocks it reads, named in reads(), that returns the increment of
+// the blocks it writes, named in writes(), which returnsIncrement() tells the library to apply with
+// plus(). It computes in T, the scalar of x, which the filter supplies, since the extended Kalman
+// filter differentiates it automatically. Its noise comes in through the speed and the turn rate,
+// so it adds none of its own.
 [[nodiscard]] auto
 unicycle()
 {
@@ -59,13 +60,14 @@ unicycle()
             };
             Emrys::DifferenceVector<Heading, T> const turn = dt * Emrys::block<TurnRate>(inSpace, x);
 
-            // plus() wraps the turned heading back into [-pi, pi).
-            auto y = Emrys::zeros<T>(outSpace);
-            Emrys::block<Position>(outSpace, y) =
-                Emrys::plus<Position>(Emrys::block<Position>(inSpace, x), displacement);
-            Emrys::block<Heading>(outSpace, y) = Emrys::plus<Heading>(Emrys::block<Heading>(inSpace, x), turn);
-            return y;
+            // The increment is a difference of the blocks written, filled by block; plus() wraps the
+            // turned heading back into [-pi, pi).
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            Emrys::diffBlock<Position>(outSpace, d) = displacement;
+            Emrys::diffBlock<Heading>(outSpace, d) = turn;
+            return d;
         },
+        Emrys::returnsIncrement(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Heading>, Emrys::path<Speed>, Emrys::path<TurnRate>),
         Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>)
     );

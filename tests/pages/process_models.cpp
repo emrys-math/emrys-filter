@@ -105,6 +105,55 @@ TEST(PagesProcessModels, AModelOfTheUsersOwnReadsAndWritesBlocks) {
     EXPECT_NEAR(propagated.mean()(2), 0.05, 1e-12);
 }
 
+TEST(PagesProcessModels, AModelMayReturnTheIncrementOfTheBlocksItWrites) {
+    // snippet: unicycle-increment
+    auto const unicycle = Emrys::processModel(
+        // The function returns the increment of the blocks writes() names,
+        // a vector in outSpace's differences built from
+        // zeroDifferences<T>(outSpace) and filled by block;
+        // returnsIncrement() applies it to each block with plus().
+        []<typename T>(
+            auto const & inSpace,
+            auto const & outSpace,
+            auto const & x,
+            double dt) {
+            using Emrys::block;
+            using Emrys::diffBlock;
+            T const heading = block<Heading>(inSpace, x)(0);
+            T const distance = dt * block<Speed>(inSpace, x)(0);
+            auto const displacement = Emrys::DifferenceVector<Position, T>{
+                distance * Eigen::numext::cos(heading),
+                distance * Eigen::numext::sin(heading)};
+            Emrys::DifferenceVector<Heading, T> const turn =
+                dt * block<TurnRate>(inSpace, x);
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            diffBlock<Position>(outSpace, d) = displacement;
+            diffBlock<Heading>(outSpace, d) = turn;
+            return d;
+        },
+        Emrys::returnsIncrement(),
+        Emrys::reads(
+            Emrys::path<Position>,
+            Emrys::path<Heading>,
+            Emrys::path<Speed>,
+            Emrys::path<TurnRate>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>),
+        Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
+    // end snippet: unicycle-increment
+
+    auto const model = Emrys::blockwise(
+        unicycle,
+        Emrys::RandomWalk<Speed>{0.1},
+        Emrys::RandomWalk<TurnRate>{0.01});
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 0.0, 0.0, 2.0, 0.1},
+        Emrys::DifferenceMatrix<State>::Identity()};
+    auto const propagated =
+        Emrys::propagate(Emrys::methods::linearized(), state, model, 0.5);
+    EXPECT_NEAR(propagated.mean()(0), 1.0, 1e-12);
+    EXPECT_NEAR(propagated.mean()(2), 0.05, 1e-12);
+}
+
 }  // namespace written
 
 namespace inputs {
