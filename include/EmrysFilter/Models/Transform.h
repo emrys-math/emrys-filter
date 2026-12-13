@@ -1820,8 +1820,8 @@ withFactoredPoints(
             conditional.noalias() -= multiply(gain, restAffine);
             refuseFailingAxes<AxesOf<Points>>();
             static_assert(
-                !isLeftSide<AxesOf<Points>>,
-                "roots::leftSide() is not yet taken by a transform that factors out affine() coordinates "
+                !isParentRoot<AxesOf<Points>>,
+                "roots::parent() is not yet taken by a transform that factors out affine() coordinates "
                 "(docs/guide/groups.md)"
             );
             restRoot = rootValue(Problem::spreadAxes(axesOf(method.points)).root(lowerSymmetricBlock(cov, rest, rest)));

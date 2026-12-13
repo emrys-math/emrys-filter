@@ -598,7 +598,7 @@ kalmanConditionInPlace(
             step.resize(nd);
             step.noalias() = multiply(gain, residual);
             moments.mean() = Emrys::plus(state.space(), start, step);
-            // carries::Adjoint reads the whole matrix, and the standard form leaves it so.
+            // carries::Parent reads the whole matrix, and the standard form leaves it so.
             carryCovarianceAt<Carry>(state.space(), start, step, moments.mean(), cov);
         }
     }

@@ -1379,7 +1379,7 @@ checkArguments()
     static_assert(
         ((argumentKind<Args> != ArgumentKind::other) && ...),
         "an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), a covariance "
-        "update form such as updates::joseph(), a carry such as carries::adjoint(), a repair of the innovation "
+        "update form such as updates::joseph(), a carry such as carries::parent(), a repair of the innovation "
         "covariance such as roots::ridge(), or the blocks to consider, consider(path<Bias>); after a propagation's "
         "step, an uncertain or a sure input, or a linearizedAbout(reference)"
     );
@@ -1697,7 +1697,7 @@ using MethodWithoutOne = std::conditional_t<
  * pushed through by \a method, with the call's \a args after it in any order: an uncertain input
  * over a tagged space for each item of the model's reads() that the state lacks, or
  * <tt>sure<Tag>(value)</tt> for one known exactly; a covariance update form (updates::joseph()); what carries the
- * covariance when the update moves the mean (carries::adjoint()); and
+ * covariance when the update moves the mean (carries::parent()); and
  * a repair of an innovation covariance that is not positive definite (roots::ridge()). The model is
  * held by copy, or for <tt>std::cref(model)</tt> by reference to one that outlives the measurement
  * (decisions.md [method-per-measurement], [model-arguments]).

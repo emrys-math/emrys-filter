@@ -54,19 +54,19 @@ namespace internal
 {
 
 /** \returns the sigma-point \a method by which \a resolved, a ResolvedMeasurement whose blocks read are \a Reads,
- * spreads its points: on the left side when its covariance is carried by the adjoint, the right-invariant filter's
- * (docs/guide/groups.md), and \a method itself otherwise. The update and a staged update's points both take it, so
- * that the two spread the same points.
+ * spreads its points: in the parent frame when its covariance is carried by carries::parent(), the right-invariant
+ * filter's (docs/guide/groups.md), and \a method itself otherwise. The update and a staged update's points both take
+ * it, so that the two spread the same points.
  */
 template <typename Reads, typename R, typename Method>
 [[nodiscard]] constexpr auto
 sidedMethod(R const & resolved, Method const & method)
 {
     using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
-    if constexpr (std::is_same_v<Carry, carries::Adjoint>
-                  && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>)
+    if constexpr (std::is_same_v<Carry, carries::Parent>
+                  && !carriesNothing<carries::Parent, typename Reads::JointSpace>)
     {
-        return onLeftSide(method);
+        return atParentRoot(method);
     }
     else
     {
@@ -180,14 +180,14 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
     }
     else if constexpr (isIterated<Method>)
     {
-        // Under sigma points the adjoint carry is the left-side filter's, whose iterates would be spread on the
-        // left side too. That is not written, and the right-side spread with this carry is a filter no paper
-        // describes (docs/guide/groups.md, open question 9).
+        // Under sigma points carries::parent() is the filter of the parent frame's error, whose iterates would be
+        // spread in the parent frame too. That is not written, and the local-frame spread with this carry is a
+        // filter no paper describes (docs/guide/groups.md, question 9).
         static_assert(
             !(isSigmaPointMethod<std::remove_cvref_t<decltype(method.method)>>
-              && std::is_same_v<std::remove_cvref_t<decltype(resolved.covarianceCarry())>, carries::Adjoint>
-              && !carriesNothing<carries::Adjoint, typename Reads::JointSpace>),
-            "carries::adjoint() is not yet taken by an iterated sigma-point method (docs/guide/groups.md): iterate "
+              && std::is_same_v<std::remove_cvref_t<decltype(resolved.covarianceCarry())>, carries::Parent>
+              && !carriesNothing<carries::Parent, typename Reads::JointSpace>),
+            "carries::parent() is not yet taken by an iterated sigma-point method (docs/guide/groups.md): iterate "
             "methods::linearized(), or use the sigma-point method without iterating"
         );
         if constexpr (R::MixtureNoise)
@@ -359,7 +359,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         // (decisions.md [linearization-forms]).
         // A spread by axes that can fail gives the update its error when their root does (decisions.md
         // [sigma-point-axes]).
-        // A measurement carried by the adjoint spreads its points on the left side (sidedMethod()).
+        // A measurement carried by carries::parent() spreads its points in the parent frame (sidedMethod()).
         auto const sided = sidedMethod<Reads>(resolved, method);
         // A staged update evaluated the function at the points already, in a batch (decisions.md
         // [batched-functions]).

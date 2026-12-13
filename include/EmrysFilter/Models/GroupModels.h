@@ -3,7 +3,7 @@
 /** \file
  * Models on a Lie group whose Jacobians are formed, not differentiated (docs/guide/groups.md, "Jacobians that do
  * not depend on the estimate" and open question 8; a prototype): bodyVelocity(), the motion of a group by a velocity
- * in its body frame, and observedInWorld() and observedInBody(), the two measurements of an ExtendedPose that the
+ * in its body frame, and observedInParent() and observedInLocal(), the two measurements of an ExtendedPose that the
  * invariant extended Kalman filters are built on. Each returns its Jacobian in closed form [returned-jacobians], and
  * each measurement names the carry that suits it, so that a measurement by one of them needs neither a method nor a
  * carry: <tt>observe(sight, z)</tt>.
@@ -63,7 +63,7 @@ struct BodyVelocityStep
     }
 };
 
-/** The function of observedInWorld() and observedInBody(): the pose at \a PosePath acting on the point whose part
+/** The function of observedInParent() and observedInLocal(): the pose at \a PosePath acting on the point whose part
  * that only turns is \a point and whose weights on the pose's vectors are \a weights, or when \a Inverse the
  * pose's inverse acting on it.
  */
@@ -71,7 +71,7 @@ template <typename PosePath, bool Inverse, typename Point, typename... Weights>
 struct PoseAction
 {
     /** The carry that suits the measurement, which a measurement that names none takes. */
-    using DefaultCarry = std::conditional_t<Inverse, carries::Adjoint, carries::None>;
+    using DefaultCarry = std::conditional_t<Inverse, carries::Parent, carries::Local>;
 
     /** The method of a measurement that names none: the Jacobian is exact and formed here. */
     using DefaultMethod = methods::Linearized;
@@ -91,7 +91,10 @@ struct PoseAction
         using T = ScalarOf<X>;
         auto const & pose = pathBlock<PosePath>(in);
         using Pose = std::remove_cvref_t<decltype(pose)>;
-        static_assert(IsExtendedPose<Pose>, "observedInWorld() and observedInBody() take the path of an ExtendedPose");
+        static_assert(
+            IsExtendedPose<Pose>,
+            "observedInParent() and observedInLocal() take the path of an ExtendedPose"
+        );
         constexpr int N = Pose::VectorDimension;
         constexpr int Rd = Pose::RotationDifferenceDimension;
         using Vector = Eigen::Matrix<T, N, 1>;
@@ -187,20 +190,20 @@ bodyVelocity(Policies &&... policies)
 }
 
 /** \ingroup Models
- * \returns the measurement model of a point fixed in the body of the ExtendedPose at the tag path \a Pose, observed
- * in the world: \f$ y = X \cdot b = R \, b_0 + \sum_i c_i v_i \f$, where \a point is \f$ b_0 \f$, a vector in the
- * body frame, and each of \a weights names one of the pose's vectors and its weight \f$ c_i \f$,
+ * \returns the measurement model of a point fixed in the local frame of the ExtendedPose at the tag path \a Pose,
+ * observed in its parent frame: \f$ y = X \cdot b = R \, b_0 + \sum_i c_i v_i \f$, where \a point is \f$ b_0 \f$, a
+ * vector in the local frame, and each of \a weights names one of the pose's vectors and its weight \f$ c_i \f$,
  * <tt>on<Position>(1.0)</tt>. A position fix through an antenna's lever arm is
- * <tt>observedInWorld<Body>(arm, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>, and a velocity fix names the
+ * <tt>observedInParent<Body>(arm, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>, and a velocity fix names the
  * velocity with a zero point. \a policies are the model's others: its noise, and its output space if not plain.
  *
- * The model returns its Jacobian, \f$ R \, [G(b_0), \; c_i I] \f$ over the pose's right-side differences, and a
- * measurement by it that names no method is linearized, and one that names no carry takes carries::None: the update
+ * The model returns its Jacobian, \f$ R \, [G(b_0), \; c_i I] \f$ over the pose's local-frame differences, and a
+ * measurement by it that names no method is linearized, and one that names no carry takes carries::Local: the update
  * of the left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".
  */
 template <typename Pose, typename Point, typename... Weights, typename... Policies>
 [[nodiscard]] auto
-observedInWorld(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
+observedInParent(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
 {
     using Held = typename internal::CrtpDerived<Point>::PlainObject;
     return measurementModel(
@@ -211,20 +214,20 @@ observedInWorld(Point const & point, std::tuple<Weights...> weights, Policies &&
 }
 
 /** \ingroup Models
- * \returns the measurement model of a point fixed in the world, observed from the body of the ExtendedPose at the
- * tag path \a Pose: \f$ y = X^{-1} \cdot b = R^T (b_0 - \sum_i c_i v_i) \f$, where \a point is \f$ b_0 \f$, a vector
- * in the world frame, and each of \a weights names one of the pose's vectors and its weight \f$ c_i \f$. A landmark
- * seen from the body is <tt>observedInBody<Body>(landmark, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>,
- * and a magnetometer or a gravity direction names no vector.
+ * \returns the measurement model of a point fixed in the parent frame, observed in the local frame of the
+ * ExtendedPose at the tag path \a Pose: \f$ y = X^{-1} \cdot b = R^T (b_0 - \sum_i c_i v_i) \f$, where \a point is
+ * \f$ b_0 \f$, a vector in the parent frame, and each of \a weights names one of the pose's vectors and its weight \f$
+ * c_i \f$. A landmark seen from the body is <tt>observedInLocal<Body>(landmark, std::tuple{on<Position>(1.0)},
+ * additiveNoise(R))</tt>, and a magnetometer or a gravity direction names no vector.
  *
- * The model returns its Jacobian, \f$ [-G(\hat y), \; -c_i I] \f$ over the pose's right-side differences, which
+ * The model returns its Jacobian, \f$ [-G(\hat y), \; -c_i I] \f$ over the pose's local-frame differences, which
  * depends on the estimate only through the predicted measurement. A measurement by it that names no method is
- * linearized, and one that names no carry takes carries::Adjoint: the update of the right-invariant extended Kalman
+ * linearized, and one that names no carry takes carries::Parent: the update of the right-invariant extended Kalman
  * filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".
  */
 template <typename Pose, typename Point, typename... Weights, typename... Policies>
 [[nodiscard]] auto
-observedInBody(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
+observedInLocal(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
 {
     using Held = typename internal::CrtpDerived<Point>::PlainObject;
     return measurementModel(

@@ -220,7 +220,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::VectorXd z(6);
     z << 0.25, -0.1, -0.55, -0.2, 0.15, -0.62;
     auto const updated =
-        Emrys::update(predicted, Emrys::observe(methods::linearized(), kinematics, z, Emrys::carries::adjoint()));
+        Emrys::update(predicted, Emrys::observe(methods::linearized(), kinematics, z, Emrys::carries::parent()));
     ASSERT_TRUE(updated.has_value());
     Eigen::MatrixXd const posterior = updated->branches[0].posterior.covarianceLower().selfadjointView<Eigen::Lower>();
     EXPECT_LT(posterior.trace(), after.trace());

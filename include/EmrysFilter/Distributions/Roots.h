@@ -1418,29 +1418,32 @@ squareRootWithReport(A const & axes, Eigen::MatrixBase<Derived> const & cov)
 }
 
 /** \ingroup Distributions
- * \brief Axes for a sigma-point spread on the left side of a Lie group (docs/guide/groups.md, open question 9; a
- * prototype): the root \f$ \mathrm{Ad}_{\hat X}^{-1} \, S_w \f$, with \f$ S_w \f$ the root by \a Inner of the
- * covariance in left-side differences, \f$ \mathrm{Ad}_{\hat X} P \, \mathrm{Ad}_{\hat X}^T \f$.
+ * \brief Axes for a sigma-point spread in the parent frame of a Lie group (docs/guide/groups.md, question 9): the
+ * root \f$ \mathrm{Ad}_{\hat X}^{-1} \, S_p \f$, with \f$ S_p \f$ the root by \a Inner of the covariance of the
+ * parent frame's error, \f$ \mathrm{Ad}_{\hat X} P \, \mathrm{Ad}_{\hat X}^T \f$.
  *
- * Every group here has its differences on the right side, \f$ X = \hat X \cdot \mathrm{Exp}(\xi) \f$, and a
- * sigma-point method spreads its points along the columns of a root of the covariance of \f$ \xi \f$. The points
- * these axes give are \f$ \mathrm{Exp}(\zeta_j) \cdot \hat X \f$ with \f$ \zeta_j \f$ the columns of
- * \f$ S_w \f$: those of a filter that keeps its differences on the left side, as the right-invariant filters do
+ * Every group here has its differences in its local frame, on the right side, \f$ X = \hat X \cdot \mathrm{Exp}(\xi)
+ * \f$, and a sigma-point method spreads its points along the columns of a root of the covariance of \f$ \xi \f$. The
+ * points these axes give are \f$ \mathrm{Exp}(\zeta_j) \cdot \hat X \f$ with \f$ \zeta_j \f$ the columns of
+ * \f$ S_p \f$: those of a filter that keeps the parent frame's error, as the right-invariant filters do
  * (\ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)"). They need the mean, which root() is not given, so
  * they have a second member, <tt>rootAt(space, mean, cov)</tt>, which a transform calls where axes have one. On a
  * space whose adjoint is the identity they are \a Inner.
  *
- * A measurement with carries::adjoint() under a sigma-point method spreads by these without being told; a
- * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::leftSide())</tt>.
+ * A measurement with carries::parent() under a sigma-point method spreads by these without being told; a
+ * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::parent())</tt>.
  */
 template <typename Inner = DefaultAxes>
-struct LeftSide
+struct Parent
 {
-    static_assert(!Inner::canFail, "the left side takes its root by axes that cannot fail, such as the default");
+    static_assert(
+        !Inner::canFail,
+        "a spread in the parent frame takes its root by axes that cannot fail, such as the default"
+    );
 
     static constexpr bool canFail = false;  ///< as the axes within
 
-    Inner inner{};  ///< the axes that take the root of the covariance in left-side differences
+    Inner inner{};  ///< the axes that take the root of the covariance of the parent frame's error
 
     /** \returns the root of \a cov by the axes within: the spread where no mean is at hand */
     template <typename Derived>
@@ -1450,8 +1453,8 @@ struct LeftSide
         return inner.root(cov);
     }
 
-    /** \returns \f$ \mathrm{Ad}^{-1} S_w \f$, with \f$ \mathrm{Ad} \f$ the adjoint of the group \a space at
-     * \a mean and \f$ S_w \f$ the root by the axes within of \f$ \mathrm{Ad} \, \mathrm{cov} \, \mathrm{Ad}^T \f$;
+    /** \returns \f$ \mathrm{Ad}^{-1} S_p \f$, with \f$ \mathrm{Ad} \f$ the adjoint of the group \a space at
+     * \a mean and \f$ S_p \f$ the root by the axes within of \f$ \mathrm{Ad} \, \mathrm{cov} \, \mathrm{Ad}^T \f$;
      * \a cov is read whole and must be symmetric
      */
     template <typename S, typename Mean, typename Derived>
@@ -1460,7 +1463,7 @@ struct LeftSide
     {
         static_assert(
             LieGroup<S>,
-            "roots::leftSide() spreads sigma points on the left side of a Lie group, and this input's space is "
+            "roots::parent() spreads sigma points in the parent frame of a Lie group, and this input's space is "
             "not one"
         );
         using Matrix = internal::SquareMatrixOf<Derived>;
@@ -1471,19 +1474,19 @@ struct LeftSide
         else
         {
             Matrix const adjoint = Emrys::adjoint(space, mean);
-            Matrix const world = adjoint * cov * adjoint.transpose();
-            Matrix const worldRoot = inner.root(Matrix{typename Matrix::Scalar(0.5) * (world + world.transpose())});
-            return Matrix{adjoint.partialPivLu().solve(worldRoot)};
+            Matrix const parent = adjoint * cov * adjoint.transpose();
+            Matrix const parentRoot = inner.root(Matrix{typename Matrix::Scalar(0.5) * (parent + parent.transpose())});
+            return Matrix{adjoint.partialPivLu().solve(parentRoot)};
         }
     }
 };
 
 /** \ingroup Distributions
- * \returns the LeftSide axes over \a inner, by default the library's default axes
+ * \returns the Parent axes over \a inner, by default the library's default axes
  */
 template <typename Inner = DefaultAxes>
-[[nodiscard]] constexpr LeftSide<Inner>
-leftSide(Inner inner = {})
+[[nodiscard]] constexpr Parent<Inner>
+parent(Inner inner = {})
 {
     return {std::move(inner)};
 }
@@ -1493,13 +1496,13 @@ leftSide(Inner inner = {})
 namespace internal
 {
 
-/** Whether \a A is roots::LeftSide over some axes. */
+/** Whether \a A is roots::Parent over some axes. */
 template <typename A>
-inline constexpr bool isLeftSide = false;
+inline constexpr bool isParentRoot = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Inner>
-inline constexpr bool isLeftSide<roots::LeftSide<Inner>>{true};
+inline constexpr bool isParentRoot<roots::Parent<Inner>>{true};
 /// \endcond
 
 }  // namespace internal

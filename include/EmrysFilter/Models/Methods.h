@@ -1104,27 +1104,27 @@ axesOf(Method const & method)
     }
 }
 
-/** \returns the sigma-point method \a method with its points spread on the left side of a Lie group: its rule
- * by roots::LeftSide over its own axes, or itself if it is spread so already (docs/guide/groups.md)
+/** \returns the sigma-point method \a method with its points spread in the parent frame of a Lie group: its rule
+ * by roots::Parent over its own axes, or itself if it is spread so already (docs/guide/groups.md)
  */
 template <typename Method>
 [[nodiscard]] constexpr auto
-onLeftSide(Method const & method)
+atParentRoot(Method const & method)
 {
     if constexpr (isSpread<Method>)
     {
-        if constexpr (isLeftSide<std::remove_cvref_t<decltype(method.axes)>>)
+        if constexpr (isParentRoot<std::remove_cvref_t<decltype(method.axes)>>)
         {
             return method;
         }
         else
         {
-            return methods::spread(method.rule, roots::leftSide(method.axes));
+            return methods::spread(method.rule, roots::parent(method.axes));
         }
     }
     else
     {
-        return methods::spread(method, roots::leftSide());
+        return methods::spread(method, roots::parent());
     }
 }
 

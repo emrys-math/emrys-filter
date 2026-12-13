@@ -906,7 +906,7 @@ public:
             Index const d = input.differenceDimension();
             auto const take = [&](auto const & entry) {
                 using Entry = std::remove_cvref_t<decltype(entry)>;
-                if constexpr (internal::isLeftSide<Entry>)
+                if constexpr (internal::isParentRoot<Entry>)
                 {
                     // Axes that need the mean: the root of the covariance in left-side differences, brought back.
                     if constexpr (requires { input.root(); })
@@ -914,8 +914,8 @@ public:
                         // False here. MSVC takes this requires-expression as the condition above and not inside
                         // the static_assert, where it reports a missing member.
                         static_assert(
-                            !internal::isLeftSide<Entry>,
-                            "roots::leftSide() spreads from a covariance so far, not from a square-root form's "
+                            !internal::isParentRoot<Entry>,
+                            "roots::parent() spreads from a covariance so far, not from a square-root form's "
                             "factor (docs/guide/groups.md): filter in a Gaussian"
                         );
                     }

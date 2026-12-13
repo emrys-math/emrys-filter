@@ -1,5 +1,5 @@
 // The models on a Lie group whose Jacobians are formed in closed form (docs/guide/groups.md, open question 8; a
-// prototype; Models/GroupModels.h): bodyVelocity(), observedInWorld(), and observedInBody(). Each is checked against
+// prototype; Models/GroupModels.h): bodyVelocity(), observedInParent(), and observedInLocal(). Each is checked against
 // the same model written as a plain function and differentiated automatically, and each measurement's carry against
 // the one named by hand. The error Jacobian of bodyVelocity() is the same at every estimate.
 
@@ -116,7 +116,7 @@ TEST(GroupModels, BodyVelocityHasTheSameJacobianAtEveryEstimate)
 TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
 {
     Eigen::Vector3d const landmark{4.0, 1.0, -2.0};
-    auto const sight = Emrys::observedInBody<Body>(
+    auto const sight = Emrys::observedInLocal<Body>(
         landmark,
         std::tuple{Emrys::on<Position>(1.0)},
         Emrys::outputSpace(Fix{}),
@@ -133,10 +133,9 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
     );
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     Eigen::Vector3d const z{1.0, 2.5, -3.0};
-    // No method and no carry named: linearized, with the adjoint carry.
+    // No method and no carry named: linearized, with carries::parent().
     auto const updated = Emrys::update(prior, Emrys::observe(sight, z));
-    auto const expected =
-        Emrys::update(prior, Emrys::observe(methods::linearized(), byFunction, z, carries::adjoint()));
+    auto const expected = Emrys::update(prior, Emrys::observe(methods::linearized(), byFunction, z, carries::parent()));
     auto const reset = Emrys::update(prior, Emrys::observe(sight, z, carries::reset()));
     ASSERT_TRUE(updated.has_value() && expected.has_value() && reset.has_value());
     EXPECT_LT(
@@ -151,7 +150,7 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
 TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
 {
     Eigen::Vector3d const arm{0.3, -0.1, 0.2};
-    auto const fix = Emrys::observedInWorld<Body>(
+    auto const fix = Emrys::observedInParent<Body>(
         arm,
         std::tuple{Emrys::on<Position>(1.0)},
         Emrys::outputSpace(Fix{}),
@@ -169,7 +168,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     Eigen::Vector3d const z{2.5, -1.0, 1.2};
     auto const updated = Emrys::update(prior, Emrys::observe(fix, z));
-    auto const expected = Emrys::update(prior, Emrys::observe(methods::linearized(), byFunction, z, carries::none()));
+    auto const expected = Emrys::update(prior, Emrys::observe(methods::linearized(), byFunction, z, carries::local()));
     ASSERT_TRUE(updated.has_value() && expected.has_value());
     EXPECT_LT(
         Emrys::minus<State>(updated->branches[0].posterior.mean(), expected->branches[0].posterior.mean()).norm(),
@@ -178,7 +177,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     EXPECT_LT((full(updated->branches[0].posterior) - full(expected->branches[0].posterior)).norm(), 1e-11);
 
     // A velocity fix: the velocity alone, with no point.
-    auto const speed = Emrys::observedInWorld<Body>(
+    auto const speed = Emrys::observedInParent<Body>(
         Eigen::Vector3d{Eigen::Vector3d::Zero()},
         std::tuple{Emrys::on<Velocity>(1.0)},
         Emrys::outputSpace(Fix{}),
@@ -189,7 +188,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
         Emrys::additiveNoise(noise())
     );
     auto const bySpeed = Emrys::update(prior, Emrys::observe(speed, z));
-    auto const byMatrix = Emrys::update(prior, Emrys::observe(velocityByMatrix, z, carries::none()));
+    auto const byMatrix = Emrys::update(prior, Emrys::observe(velocityByMatrix, z, carries::local()));
     ASSERT_TRUE(bySpeed.has_value() && byMatrix.has_value());
     EXPECT_LT((full(bySpeed->branches[0].posterior) - full(byMatrix->branches[0].posterior)).norm(), 1e-11);
 }

@@ -159,7 +159,7 @@ main()
                     // The group's measurement names its form, a point fixed in the world seen from the body, so
                     // its Jacobian is formed, not differentiated, and its update carries the covariance by the
                     // adjoint: the right-invariant filter's update. No method and no carry are named.
-                    auto const sight = Emrys::observedInBody<Body>(
+                    auto const sight = Emrys::observedInLocal<Body>(
                         landmark,
                         std::tuple{Emrys::on<Position>(1.0)},
                         Emrys::outputSpace(Sighting{}),

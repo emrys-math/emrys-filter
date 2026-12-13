@@ -1,11 +1,11 @@
 // What carries a covariance when an update moves its mean (docs/guide/groups.md, a prototype; Spaces/Reset.h,
-// Models/Condition.h): carries::none(), carries::reset(), and carries::adjoint() as an argument of observe(), on a pose
+// Models/Condition.h): carries::local(), carries::reset(), and carries::parent() as an argument of observe(), on a pose
 // with landmarks seen from the body. Expected values are the two published invariant filters written out in plain
 // Eigen: the left-invariant one in the pose's right-side differences with no carry, and the right-invariant one in
 // left-side differences with no carry there, its covariance then brought to right-side differences by the adjoint
 // at the posterior mean. Also a prediction on the pose, whose Jacobian under a twist on the right is the adjoint of
-// the twist's step at every estimate. Under a sigma-point method the adjoint carry also spreads the points on the
-// left side (roots::leftSide()), checked against a cubature filter written out in left-side differences.
+// the twist's step at every estimate. Under a sigma-point method carries::parent() also spreads the points in the
+// parent frame (roots::parent()), checked against a cubature filter written out in left-side differences.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -140,7 +140,7 @@ TEST(Carries, NoCarryIsTheLeftInvariantUpdate)
 {
     auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
     auto const updated =
-        Emrys::update(prior, Emrys::observe(methods::linearized(), sightings(), observed(), carries::none()));
+        Emrys::update(prior, Emrys::observe(methods::linearized(), sightings(), observed(), carries::local()));
     ASSERT_TRUE(updated.has_value());
     auto const expected = bodyUpdate();
     auto const & posterior = updated->branches[0].posterior;
@@ -188,7 +188,7 @@ TEST(Carries, AdjointCarryIsTheRightInvariantUpdate)
 
     auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
     auto const updated =
-        Emrys::update(prior, Emrys::observe(methods::linearized(), sightings(), observed(), carries::adjoint()));
+        Emrys::update(prior, Emrys::observe(methods::linearized(), sightings(), observed(), carries::parent()));
     ASSERT_TRUE(updated.has_value());
     auto const & posterior = updated->branches[0].posterior;
     Matrix6 const cov = Matrix6{posterior.covarianceLower().selfadjointView<Eigen::Lower>()};
@@ -210,12 +210,12 @@ TEST(Carries, BiasBesideTheGroupIsCarriedUnchanged)
     a.topRightCorner<6, 3>().setConstant(0.2);
     Eigen::Matrix<double, 9, 9> const p = a * a.transpose();
     Eigen::Matrix<double, 9, 9> carried = p;
-    Emrys::carryCovariance(carries::adjoint(), State{}, x, d, carried);
+    Emrys::carryCovariance(carries::parent(), State{}, x, d, carried);
     Eigen::Matrix<double, 9, 9> g = Eigen::Matrix<double, 9, 9>::Identity();
     g.topLeftCorner<6, 6>() = Emrys::adjoint<Pose>(Emrys::exp<Pose>((-d.head<6>()).eval()));
     EXPECT_LT((carried - g * p * g.transpose()).norm(), 1e-12);
     Eigen::Matrix<double, 9, 9> kept = p;
-    Emrys::carryCovariance(carries::none(), State{}, x, d, kept);
+    Emrys::carryCovariance(carries::local(), State{}, x, d, kept);
     EXPECT_EQ(kept, p);
 }
 
@@ -292,7 +292,7 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheLeftSideFilter)
 
     auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
     auto const updated =
-        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::adjoint()));
+        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::parent()));
     ASSERT_TRUE(updated.has_value());
     auto const & posterior = updated->branches[0].posterior;
     Matrix6 const cov = Matrix6{posterior.covarianceLower().selfadjointView<Eigen::Lower>()};
@@ -303,16 +303,16 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheLeftSideFilter)
     auto const named = Emrys::update(
         prior,
         Emrys::observe(
-            methods::spread(methods::cubature(), Emrys::roots::leftSide()),
+            methods::spread(methods::cubature(), Emrys::roots::parent()),
             sightings(),
             observed(),
-            carries::adjoint()
+            carries::parent()
         )
     );
     ASSERT_TRUE(named.has_value());
     EXPECT_EQ(named->branches[0].posterior.mean(), posterior.mean());
     auto const body =
-        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::none()));
+        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::local()));
     ASSERT_TRUE(body.has_value());
     EXPECT_GT(Emrys::minus<Pose>(body->branches[0].posterior.mean(), mean).norm(), 1e-3);
 }
@@ -334,7 +334,7 @@ TEST(Carries, PredictionSpreadsOnTheLeftSideByItsMethod)
     auto const body = Emrys::propagate(prior, Emrys::fixedStep(motion, 0.5, methods::cubature()));
     auto const world = Emrys::propagate(
         prior,
-        Emrys::fixedStep(motion, 0.5, methods::spread(methods::cubature(), Emrys::roots::leftSide()))
+        Emrys::fixedStep(motion, 0.5, methods::spread(methods::cubature(), Emrys::roots::parent()))
     );
     Matrix6 const bodyCov = Matrix6{body.covarianceLower().selfadjointView<Eigen::Lower>()};
     Matrix6 const worldCov = Matrix6{world.covarianceLower().selfadjointView<Eigen::Lower>()};

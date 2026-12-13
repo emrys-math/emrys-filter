@@ -4,7 +4,7 @@
  * The covariance reset (decisions.md [covariance-reset]): hasIdentityReset<>, resetJacobian(), and
  * resetCovariance(), which carry a covariance from the tangent space at a value to the one at that
  * value moved by a step, block by block, and compile to nothing on a space whose every block moves
- * its differences unchanged; and the carries, carries::reset(), carries::none(), and carries::adjoint(), the
+ * its differences unchanged; and the carries, carries::reset(), carries::local(), and carries::parent(), the
  * policy by which a measurement's update chooses what carries its covariance, with carryCovariance()
  * (docs/guide/groups.md, a prototype). The Kalman update and the %Gaussian conditional call it (Condition.h,
  * Indexing.h), and so does the smoother (GaussianHistory.h); the information forms of the %Gaussian move
@@ -215,7 +215,7 @@ struct AdjointCarryNeedsGroup
 {
     static_assert(
         isLieGroup<Block>(),
-        "carries::adjoint() carries a covariance by a group's adjoint, and this block of the state is not a Lie group: "
+        "carries::parent() carries a covariance by a group's adjoint, and this block of the state is not a Lie group: "
         "its space has a plus() of its own and no group members (see LieGroup). Use carries::reset()"
     );
 
@@ -505,15 +505,20 @@ resetCovariance(
 }
 
 /** \ingroup Spaces
- * \brief What carries a covariance when an update moves its mean, each made by its factory (docs/guide/groups.md, a
- * prototype): reset(), none(), and adjoint(). The types beside them name a carry where a type is needed.
+ * \brief What carries a covariance when an update moves its mean, each made by its factory (docs/guide/groups.md):
+ * reset(), local(), and parent(). The types beside them name a carry where a type is needed.
  *
  * An update computes its posterior covariance in the tangent space at the prior mean and moves the mean by a step
- * \f$ \delta \f$. The covariance then becomes \f$ G P G^T \f$, and the three carries are three choices of
- * \f$ G \f$, which agree at zeroth order in \f$ \delta \f$ and differ by half its adjoint each:
+ * \f$ \delta \f$, \f$ \hat{X}^+ = \hat{X} \, \mathrm{Exp}(\delta) \f$. The covariance then becomes
+ * \f$ G P G^T \f$. A group's differences are steps in its local frame, on the right side, so its error
+ * \f$ \xi = \log(\hat{X}^{-1} X) \f$ is the local frame's, and \f$ X \hat{X}^{-1} = \mathrm{Exp}(\mathrm{Ad}_{\hat{X}}
+ * \xi) \f$ is the parent frame's, the frame the group's value is expressed in. local() and parent() keep one of those
+ * errors fixed across the step, which is what the invariant filters do, and reset() keeps the distribution, to first
+ * order. The three \f$ G \f$ agree at zeroth order in \f$ \delta \f$ and differ by half its adjoint each:
  * \f$ I \f$, \f$ J_r(\delta) \approx I - \tfrac12 \mathrm{ad}_\delta \f$, and
  * \f$ \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \approx I - \mathrm{ad}_\delta \f$. On a space whose differences add,
- * all three are the identity.
+ * all three are the identity. A carry is a policy of a filter's update alone: every other operation that moves a mean
+ * keeps the distribution, by the reset.
  */
 namespace carries
 {
@@ -536,39 +541,39 @@ reset()
 }
 
 /** \ingroup Spaces
- * No carry: \f$ G = I \f$, the covariance kept as the update computed it. On a group whose differences are steps
- * on the right side, as every group here has them, this is the left-invariant extended Kalman filter of
- * \ref Barrau2017 "Barrau and Bonnabel (2017)", which suits a measurement of something fixed in the body, observed in
- * the world, \f$ y = X \cdot b \f$: a position or a velocity fix.
+ * The local frame's error kept fixed: \f$ G = I \f$, the covariance kept as the update computed it. This is the
+ * left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)", whose Jacobian does not
+ * depend on the estimate for a point fixed in the local frame and observed in the parent frame,
+ * \f$ y = X \cdot b \f$ (observedInParent()): a position or a velocity fix.
  */
-struct None
+struct Local
 {};
 
 /** \ingroup Spaces
- * \returns the None carry
+ * \returns the Local carry
  */
-[[nodiscard]] constexpr None
-none()
+[[nodiscard]] constexpr Local
+local()
 {
     return {};
 }
 
 /** \ingroup Spaces
- * The adjoint carry: \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$, block by block. On a group whose differences
- * are steps on the right side this is the right-invariant extended Kalman filter of
- * \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held in body coordinates, which suits a
- * measurement of something fixed in the world, observed from the body, \f$ y = X^{-1} \cdot b \f$: a landmark, a
- * magnetic field, a gravity direction. Every block of the space must be a LieGroup; a block that is not fails to
- * compile.
+ * The parent frame's error kept fixed: \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$, block by block, since
+ * \f$ \mathrm{Ad}_{\hat{X}^+}^{-1} \mathrm{Ad}_{\hat{X}} = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$. This is the
+ * right-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held in
+ * the local frame's rows, whose Jacobian does not depend on the estimate for a point fixed in the parent frame and
+ * observed in the local frame, \f$ y = X^{-1} \cdot b \f$ (observedInLocal()): a landmark, a magnetic field, a
+ * gravity direction. Every block of the space must be a LieGroup; a block that is not fails to compile.
  */
-struct Adjoint
+struct Parent
 {};
 
 /** \ingroup Spaces
- * \returns the Adjoint carry
+ * \returns the Parent carry
  */
-[[nodiscard]] constexpr Adjoint
-adjoint()
+[[nodiscard]] constexpr Parent
+parent()
 {
     return {};
 }
@@ -576,11 +581,11 @@ adjoint()
 }  // namespace carries
 
 /** \ingroup Spaces
- * One of the carries: carries::Reset, carries::None, or carries::Adjoint.
+ * One of the carries: carries::Reset, carries::Local, or carries::Parent.
  */
 template <typename T>
 concept CovarianceCarry =
-    std::is_same_v<T, carries::Reset> || std::is_same_v<T, carries::None> || std::is_same_v<T, carries::Adjoint>;
+    std::is_same_v<T, carries::Reset> || std::is_same_v<T, carries::Local> || std::is_same_v<T, carries::Parent>;
 
 namespace internal
 {
@@ -603,7 +608,7 @@ carryCovarianceAt(
     {
         resetCovarianceAt(space, x, d, moved, cov);
     }
-    else if constexpr (std::is_same_v<Carry, carries::Adjoint>)
+    else if constexpr (std::is_same_v<Carry, carries::Parent>)
     {
         forEachAdjointBlock(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
             using Block = std::remove_cvref_t<decltype(block)>;
@@ -627,8 +632,8 @@ carryCovarianceAt(
 /** Whether the carry \a Carry changes nothing on the space \a S, so that an update need not keep the step. */
 template <typename Carry, typename S>
 inline constexpr bool carriesNothing =
-    std::is_same_v<Carry, carries::None> || (std::is_same_v<Carry, carries::Reset> && hasIdentityReset<S>)
-    || (std::is_same_v<Carry, carries::Adjoint> && isLieGroup<S>() && isAbelianGroup<S>());
+    std::is_same_v<Carry, carries::Local> || (std::is_same_v<Carry, carries::Reset> && hasIdentityReset<S>)
+    || (std::is_same_v<Carry, carries::Parent> && isLieGroup<S>() && isAbelianGroup<S>());
 
 }  // namespace internal
 
