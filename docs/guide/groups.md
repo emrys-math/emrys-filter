@@ -77,8 +77,8 @@ change, when the questions below are closed.
 - **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
   every name and wherever the text means one; noise placed as a matrix names `localFrame()` on a
   pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
-- **`Pose`, `carries::local()`, `parent()`, and `reset()`, `observedInParent()` and
-  `observedInLocal()`** (§3, §5, §7, Q5; decided 2026-12-13, not built).
+- **`PoseGroup`, `localVelocity()`, `carries::local()`, `parent()`, and `reset()`,
+  `observedInParent()` and `observedInLocal()`** (§3, §5, §7, Q5; decided and built 2026-12-13).
 - **Every `Periodic` space of one coordinate heads a pose**, one period being one turn (§3, Q6;
   decided 2026-12-13).
 - **Every pair of root and carry compiles; a default always has a source, and a table in the
@@ -343,8 +343,11 @@ the space's.
 > for the cases at the ends: `ExtendedPose<Attitude>` is a rotation alone, and
 > `ExtendedPose<Compass, Place>` is the plane's plain pose.
 >
-> *Decided 2026-12-13, not built, for all three parts.* The family is **`Pose`**: with children it
-> is more than $SE_k(3)$, and `Pose<Compass, Place>` is what it reads as. The carries are named for
+> *Decided 2026-12-13, for all three parts, and built as `474025fa` and `83ddc374`.* The family is
+> **`PoseGroup`**: with children it is more than $SE_k(3)$, and `PoseGroup<Compass, Place>` is what
+> it reads as. `Pose` was chosen first and set aside the same day, since it is the tag a user is
+> likeliest to write, and under `using namespace Emrys` a user's `struct Pose` is ambiguous with the
+> library's. `bodyVelocity()` became `localVelocity()` with it. The carries are named for
 > the frame whose error they keep across the step: **`carries::local()`** (was `none()`), since the
 > rows are the local-frame error $\log(\hat{X}^{-1} X)$, and **`carries::parent()`** (was
 > `adjoint()`), since keeping the parent-frame error $X \hat{X}^{-1}$ across
@@ -1450,8 +1453,8 @@ raised, and the decision follows it.
    (#109 has the others), of a pose's vectors and of its children. (§9)
 4. *Decided 2026-12-13, not built:* on a filter's update, and the reset wherever else a mean moves;
    the smoother follows the invariant RTS smoother, and #110 has the other forms. (§5)
-5. *Decided 2026-12-13, not built:* `Pose`; `carries::local()`, `parent()`, and `reset()`;
-   `observedInParent()` and `observedInLocal()`. (§3, §5, §7)
+5. *Decided and built 2026-12-13:* `PoseGroup` and `localVelocity()`; `carries::local()`,
+   `parent()`, and `reset()`; `observedInParent()` and `observedInLocal()`. (§3, §5, §7)
 6. *Decided 2026-12-13:* a rotation provides the three members of §3, and every `Periodic`
    space of one coordinate is one, one period being one turn. (§3)
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
