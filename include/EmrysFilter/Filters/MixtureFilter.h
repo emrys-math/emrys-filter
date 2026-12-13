@@ -51,7 +51,7 @@ namespace Emrys
  *
  * \c components[i] is the update of the prior's component \a i by its recursion: a FilterUpdate
  * for a %Gaussian, with its own log-likelihood \f$ \log p(z \mid i) \f$, its noise components'
- * posterior probabilities, and their NIS; an ImmFilterUpdate for a hybrid
+ * posterior probabilities, and their NIS; an HybridFilterUpdate for a hybrid
  * state. Its \c accepted is false when the recursion, such as a Gate's policy, dropped that
  * component. When \c accepted is false here, no component with a nonzero weight accepted the
  * measurement and the state kept its prior (decisions.md [update-outcomes]). Prior weights that

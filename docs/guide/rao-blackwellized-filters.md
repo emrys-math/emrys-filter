@@ -671,7 +671,7 @@ for (auto const & fix : fixes)
 
 The same holds for `GridGaussianParams::cells()` and `logWeights()`, and `ParticleGaussianParams::logWeights()`, which are views of the state and change across an upkeep action.
 
-> **Q24.** `RbPointMassFilterUpdate` and `RbParticleFilterUpdate` declare `allocator_type`, while `MixtureFilterUpdate` and `ImmFilterUpdate` have a constructor from an allocator and `get_allocator()` but deliberately no `allocator_type`, "which would ask a pmr container of them for allocator-extended copies". The Rao-Blackwellized results have no allocator-extended copy constructor. Should they drop `allocator_type` to match, or gain the allocator-extended constructors?
+> **Q24.** `RbPointMassFilterUpdate` and `RbParticleFilterUpdate` declare `allocator_type`, while `MixtureFilterUpdate` and `HybridFilterUpdate` have a constructor from an allocator and `get_allocator()` but deliberately no `allocator_type`, "which would ask a pmr container of them for allocator-extended copies". The Rao-Blackwellized results have no allocator-extended copy constructor. Should they drop `allocator_type` to match, or gain the allocator-extended constructors?
 
 > **Q15.** *Decided: the results own their arrays, and `update(measurement, result)` and `update(measurement, policy, result)` refill a kept one, so a step allocates nothing.* ~~Should the update results own their arrays? A lifetime list offered two answers: an owning result with an overload that reuses a caller's `result`, as `MixtureFilter::update` has, or a name that says it is a view (`...UpdateView`). An owning result would cost an allocation per update unless the caller reuses one, which [allocation] asks of a step; the reusable-result overload keeps both.~~
 

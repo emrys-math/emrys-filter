@@ -593,7 +593,7 @@ updateGivenLikelihood(
 
 /** Updates each point's hybrid in the per-point store \a hybrids where it is, by
  * \a updateOne(hybrid, pinned, oneResult), with the point's value or its kernel as \a pinned (see
- * withPoint()) and \a oneResult, an ImmFilterUpdate, reused from point to point, and records in
+ * withPoint()) and \a oneResult, an HybridFilterUpdate, reused from point to point, and records in
  * \a likelihoods each point's log-likelihood, the IMM's evidence, and the NIS of its most probable
  * mode after the update, of that mode's most probable branch. A point no mode accepts keeps its
  * hybrid, which the recursion leaves as it was, and gets likelihood zero. Nothing is copied to undo a

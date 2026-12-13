@@ -41,8 +41,10 @@ namespace Emrys
 {
 
 /** \ingroup Filters
- * \brief What an IMM filter's update did: each mode's update before reduction, the
+ * \brief What the update of a hybrid state did: each mode's update before reduction, the
  * observation's log-likelihood over every mode, and whether any mode accepted the measurement.
+ * ImmFilter, AmmFilter, and a MixtureFilter of hybrid states return it, and the Rao-Blackwellized
+ * filters' hybrid points fill it.
  *
  * \c modes[m] is the update of mode \a m's component (see FilterUpdate), with its
  * log-likelihood \f$ \log p(z \mid m) \f$ and its branches labeled with \c mode = \a m. Its
@@ -62,16 +64,16 @@ namespace Emrys
  * \tparam Allocator   where the modes' updates come from
  */
 template <typename ModeUpdate, typename Scalar_ = double, typename Allocator = DefaultAllocator>
-struct ImmFilterUpdate
+struct HybridFilterUpdate
 {
     using Scalar = Scalar_;                                           ///< the scalar type
     using ModeUpdateType = ModeUpdate;                                ///< one mode's update
     using ModeUpdatesType = internal::Buffer<ModeUpdate, Allocator>;  ///< the modes' container
 
-    ImmFilterUpdate() = default;  ///< an empty result, from a default-constructed allocator
+    HybridFilterUpdate() = default;  ///< an empty result, from a default-constructed allocator
 
     /** An empty result whose modes' updates come from \a allocator. */
-    explicit ImmFilterUpdate(Allocator const & allocator)
+    explicit HybridFilterUpdate(Allocator const & allocator)
         : modes(internal::ReBound<Allocator, ModeUpdate>(allocator))
     {}
 
@@ -104,9 +106,9 @@ namespace internal
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename ModeUpdate, typename Scalar, typename Old, typename Allocator>
-struct RebindUpdateAllocatorOf<ImmFilterUpdate<ModeUpdate, Scalar, Old>, Allocator>
+struct RebindUpdateAllocatorOf<HybridFilterUpdate<ModeUpdate, Scalar, Old>, Allocator>
 {
-    using type = ImmFilterUpdate<RebindUpdateAllocator<ModeUpdate, Allocator>, Scalar, Allocator>;
+    using type = HybridFilterUpdate<RebindUpdateAllocator<ModeUpdate, Allocator>, Scalar, Allocator>;
 };
 
 /// \endcond
@@ -483,7 +485,7 @@ public:
      * mixture noise that is not by mode axis.
      */
     template <typename M>
-    using ResultType = ImmFilterUpdate<
+    using ResultType = HybridFilterUpdate<
         std::conditional_t<
             IsForm,
             MeasuredType<M>,
@@ -524,7 +526,7 @@ public:
      * ResultType has it.
      */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
-    using GivenResultType = ImmFilterUpdate<
+    using GivenResultType = HybridFilterUpdate<
         internal::FilterUpdateWithScratch<
             SpaceType,
             typename GivenMeasuredType<M, Space, P, Selection>::MeasurementSpaceType,
@@ -759,7 +761,7 @@ public:
      * and noise that is %Gaussian, or by mode axis, in all of them, or a mixture in all of them.
      *
      * \returns each mode's update before reduction, the observation's log-likelihood, and whether
-     * it was accepted (see ImmFilterUpdate), with the modes' updates from the
+     * it was accepted (see HybridFilterUpdate), with the modes' updates from the
      * scratch's allocator; or, if any mode's update failed, as one whose innovation covariance is
      * not positive definite does, its error, with \a state unchanged (decisions.md [innovation-cholesky])
      */
@@ -789,7 +791,7 @@ public:
         StateType & state,
         M const & measurement,
         Policy const & policy,
-        ImmFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
         static_assert(checkModeMeasurement<M>());
@@ -856,7 +858,7 @@ public:
         M const & measurement,
         GivenBlock<Space, P, Value, Selection> const & pinned,
         Policy const & policy,
-        ImmFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
         static_assert(checkModeMeasurement<M, Space, P, Selection>());
@@ -922,7 +924,7 @@ public:
         internal::PinnedMeasurement<Space, P, M, Selection> const & f,
         Value const & value,
         Policy const & policy,
-        ImmFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
         using Given = internal::GivenMeasurement<internal::PinnedMeasurement<Space, P, M, Selection> const &, Value>;
@@ -1325,7 +1327,7 @@ private:
     updateModes(
         StateType & state,
         Policy const & policy,
-        ImmFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result,
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result,
         WithMeasurement const & withMeasurement
     )
     {
@@ -1849,7 +1851,7 @@ public:
      * measurement per value of a mode axis, a ByMode (see ImmRecursion::update()) [by-mode].
      *
      * \returns each mode's update before reduction, the observation's log-likelihood, and whether
-     * it was accepted (see ImmFilterUpdate), with the modes' updates from the
+     * it was accepted (see HybridFilterUpdate), with the modes' updates from the
      * state's allocator, in a \c std::expected that is empty, with the state unchanged, when a
      * mode's update failed (see ImmRecursion::update())
      */
@@ -1867,7 +1869,11 @@ public:
      */
     template <internal::ModeMeasurement M, typename Policy, typename ModeUpdate, typename ResultAllocator>
     [[nodiscard]] std::expected<void, NumericError>
-    update(M const & measurement, Policy const & policy, ImmFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result)
+    update(
+        M const & measurement,
+        Policy const & policy,
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
+    )
     {
         return m_recursion.update(m_state, measurement, policy, result);
     }

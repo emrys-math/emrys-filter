@@ -506,7 +506,7 @@ using FilterUpdateWithScratch =
     typename FilterUpdateWithScratchOf<Space, MeasurementSpace, Count, Scalar, Allocator>::type;
 
 /** \a Update, a filter's update type, with \a Allocator as the allocator of whatever in it is
- * sized by a run-time count: a ReusableFilterUpdate's branches and scratch, an ImmFilterUpdate's
+ * sized by a run-time count: a ReusableFilterUpdate's branches and scratch, an HybridFilterUpdate's
  * modes (specialized in ImmFilter.h), or the update inside a form's \c std::expected. A filter
  * that holds a run-time number of elements, such as a MixtureFilter, gives its components'
  * updates its own allocator this way (see \ref Allocation).
@@ -540,14 +540,14 @@ template <typename Update, typename Allocator>
 using RebindUpdateAllocator = typename RebindUpdateAllocatorOf<Update, Allocator>::type;
 
 /** Whether \a Update, a filter's update type, can be made empty from an allocator, to be filled
- * in place: a ReusableFilterUpdate, or an ImmFilterUpdate, whose modes come from it. An array of
+ * in place: a ReusableFilterUpdate, or an HybridFilterUpdate, whose modes come from it. An array of
  * branches can't, since a branch holds an innovation, and is made from the measured update.
  */
 template <typename Update, typename Allocator>
 concept EmptyFromAllocator = std::is_constructible_v<Update, Allocator const &>;
 
 /** \returns an empty \a Update whose storage comes from \a allocator: a ReusableFilterUpdate's,
- * or an ImmFilterUpdate's modes
+ * or an HybridFilterUpdate's modes
  */
 template <typename Update, typename Allocator>
     requires EmptyFromAllocator<Update, Allocator>
