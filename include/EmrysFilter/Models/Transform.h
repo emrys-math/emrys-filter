@@ -860,20 +860,20 @@ struct DividedDifferenceRootAt
 };
 
 /** \returns the DividedDifferenceRootAt of \a problem by a DividedDifference method of order \a Order with
- * the squared interval \a IntervalSquared, \f$ h^2 \f$, from a root \a root, \f$ L \f$, of its joint
- * covariance: \f$ f \f$ at the mean and at \f$ \mu \boxplus \pm h L_j \f$ for each column \f$ j \f$, with
- * \f$ d_{\pm j} = f(\mu \boxplus \pm h L_j) \boxminus f(\mu) \f$ the output differences there,
- * \f$ S^{(1)}_j = (d_{+j} - d_{-j}) / (2h) \f$ and \f$ S^{(2)}_j = \sqrt{h^2 - 1} / (2h^2) \, (d_{+j} +
+ * the squared interval \a IntervalSquared, \f$ h^2 \f$, from \a outputs, the function's values at the mean
+ * and at \f$ \mu \boxplus \pm h L_j \f$ for each column \f$ j \f$ of a root \f$ L \f$ of its joint
+ * covariance: with \f$ d_{\pm j} = f(\mu \boxplus \pm h L_j) \boxminus f(\mu) \f$ the output differences
+ * there, \f$ S^{(1)}_j = (d_{+j} - d_{-j}) / (2h) \f$ and \f$ S^{(2)}_j = \sqrt{h^2 - 1} / (2h^2) \, (d_{+j} +
  * d_{-j}) \f$. DD1's mean is \f$ f(\mu) \f$ and DD2's \f$ f(\mu) \boxplus \sum_j (d_{+j} + d_{-j}) / (2h^2)
  * \f$ (\ref Norgaard2004 "Nørgaard, Poulsen, and Ravn (2004)", equations (25), (32), (93), and page 24),
  * the differences taken in the output space, as an unscented transform's deviations are.
  */
-template <int Order, double IntervalSquared, typename Problem, typename Root>
+template <int Order, double IntervalSquared, typename Problem>
 [[nodiscard]] DividedDifferenceRootAt<Problem, Order>
-dividedDifferenceRoot(
+dividedDifferenceRootFrom(
     methods::DividedDifference<Order, IntervalSquared> const & /*method*/,
     Problem const & problem,
-    Root const & root
+    SigmaOutputs<Problem> const & outputs
 )
 {
     using Scalar = typename Problem::Scalar;
@@ -882,10 +882,6 @@ dividedDifferenceRoot(
     constexpr double interval = compileTimeSqrt(IntervalSquared);
     Eigen::Index const n = problem.inputDifferenceSize();
     Eigen::Index const m = problem.outputDifferenceSize();
-    EMRYS_FILTER_ASSERT(root.rows() == n && root.cols() == n && "a root of the joint covariance is square over it");
-    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
-    typename Problem::InputMatrix const spread = Scalar(interval) * root;
-    SigmaOutputs<Problem> const outputs = evaluateSigmaPoints(problem, mu, spread);
     auto result = Result{};
     result.explained.resize(m, n);
     result.second.resize(m, n);
@@ -911,17 +907,35 @@ dividedDifferenceRoot(
     return result;
 }
 
-/** A DividedDifference method's result (decisions.md [divided-difference-methods]): dividedDifferenceRoot() over
- * the root \f$ L \f$ of the joint covariance, in the root form of the sigma-point methods, with
- * \f$ \Psi = S^{(1)T} \f$, so that \f$ \Sigma_{xy} = L \Psi \f$, and \f$ \Omega = S^{(2)} S^{(2)T} \f$, zero for
- * DD1, which a square-root or U-D form's propagation factors by dividedDifferenceRoot() instead.
+/** \returns the DividedDifferenceRootAt of \a problem by a DividedDifference method from a root \a root,
+ * \f$ L \f$, of its joint covariance: \f$ f \f$ evaluated at the mean and at \f$ \mu \boxplus \pm h L_j \f$,
+ * sigmaPointAt()'s points of the spread \f$ h L \f$, and dividedDifferenceRootFrom() of its values there.
  */
-template <int Order, double IntervalSquared, typename Problem>
-[[nodiscard]] typename Problem::RootResult
-transformResult(methods::DividedDifference<Order, IntervalSquared> const & method, Problem const & problem)
+template <int Order, double IntervalSquared, typename Problem, typename Root>
+[[nodiscard]] DividedDifferenceRootAt<Problem, Order>
+dividedDifferenceRoot(
+    methods::DividedDifference<Order, IntervalSquared> const & method,
+    Problem const & problem,
+    Root const & root
+)
 {
-    typename Problem::InputMatrix root = problem.root();
-    auto moments = dividedDifferenceRoot(method, problem, root);
+    using Scalar = typename Problem::Scalar;
+    [[maybe_unused]] Eigen::Index const n = problem.inputDifferenceSize();
+    EMRYS_FILTER_ASSERT(root.rows() == n && root.cols() == n && "a root of the joint covariance is square over it");
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    typename Problem::InputMatrix const spread = Scalar(compileTimeSqrt(IntervalSquared)) * root;
+    return dividedDifferenceRootFrom(method, problem, evaluateSigmaPoints(problem, mu, spread));
+}
+
+/** \returns a DividedDifference method's result from \a root, the root \f$ L \f$ of the joint covariance that
+ * spread its points, and \a moments, its DividedDifferenceRootAt there: the root form of the sigma-point methods,
+ * with \f$ \Psi = S^{(1)T} \f$, so that \f$ \Sigma_{xy} = L \Psi \f$, and \f$ \Omega = S^{(2)} S^{(2)T} \f$,
+ * zero for DD1.
+ */
+template <typename Problem, int Order, typename Root>
+[[nodiscard]] typename Problem::RootResult
+dividedDifferenceResultFrom(Problem const & problem, Root && root, DividedDifferenceRootAt<Problem, Order> && moments)
+{
     Eigen::Index const m = problem.outputDifferenceSize();
     typename Problem::OutputMatrix unexplained(m, m);
     if constexpr (Order == 2)
@@ -937,7 +951,7 @@ transformResult(methods::DividedDifference<Order, IntervalSquared> const & metho
     {
         return {
             std::move(moments.mean),
-            std::move(root),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
             std::move(whitened),
             std::move(unexplained),
             std::move(moments.second)
@@ -945,8 +959,95 @@ transformResult(methods::DividedDifference<Order, IntervalSquared> const & metho
     }
     else
     {
-        return {std::move(moments.mean), std::move(root), std::move(whitened), std::move(unexplained)};
+        return {
+            std::move(moments.mean),
+            typename Problem::InputMatrix(std::forward<Root>(root)),
+            std::move(whitened),
+            std::move(unexplained)
+        };
     }
+}
+
+/** A DividedDifference method's result (decisions.md [divided-difference-methods]): dividedDifferenceRoot() over
+ * the root \f$ L \f$ of the joint covariance, as dividedDifferenceResultFrom() gives it, which a square-root or U-D
+ * form's propagation factors by dividedDifferenceRoot() instead.
+ */
+template <int Order, double IntervalSquared, typename Problem>
+[[nodiscard]] typename Problem::RootResult
+transformResult(methods::DividedDifference<Order, IntervalSquared> const & method, Problem const & problem)
+{
+    typename Problem::InputMatrix root = problem.root();
+    auto moments = dividedDifferenceRoot(method, problem, root);
+    return dividedDifferenceResultFrom(problem, std::move(root), std::move(moments));
+}
+
+/** \returns the number of points a DividedDifference method evaluates over \a problem's joint input: \f$ 2n + 1
+ * \f$, as an unscented transform's
+ */
+template <int Order, double IntervalSquared, typename Problem>
+[[nodiscard]] Eigen::Index
+stagedPointCount(methods::DividedDifference<Order, IntervalSquared> const & /*method*/, Problem const & problem)
+{
+    return 2 * problem.inputDifferenceSize() + 1;
+}
+
+/** The first stage of transformResult() by a DividedDifference method, as preparePoints() by an UnscentedRule
+ * (decisions.md [batched-functions]): gives the joint input at each point \a k, the mean and
+ * \f$ \mu \boxplus \pm h L_j \f$ along the input's own root \f$ L \f$, to <tt>put(k, point)</tt>, in
+ * sigmaPointAt()'s order. \returns \f$ L \f$, which finishPoints() and finishRootMoments() take with the outputs.
+ */
+template <int Order, double IntervalSquared, typename Problem, typename Put>
+[[nodiscard]] typename Problem::InputMatrix
+preparePoints(
+    methods::DividedDifference<Order, IntervalSquared> const & /*method*/,
+    Problem const & problem,
+    Put const & put
+)
+{
+    using Scalar = typename Problem::Scalar;
+    Eigen::Index const n = problem.inputDifferenceSize();
+    typename Problem::template InputVector<Scalar> const mu{problem.mean()};
+    typename Problem::InputMatrix root = problem.root();
+    typename Problem::InputMatrix const spread = Scalar(compileTimeSqrt(IntervalSquared)) * root;
+    for (Eigen::Index k = 0; k < 2 * n + 1; ++k)
+    {
+        put(k, sigmaPointAt(problem, mu, spread, k));
+    }
+    return root;
+}
+
+/** The last stage of dividedDifferenceRoot() by a DividedDifference method, where a staged step evaluated its points
+ * with other transforms' (evaluatePointsForEach(), decisions.md [batched-functions]): its DividedDifferenceRootAt from
+ * \a given, the function's values at the points preparePoints() gave, a column per point in its order. Bitwise
+ * dividedDifferenceRoot()'s over the root that spread them, which is not read.
+ */
+template <int Order, double IntervalSquared, typename Problem, typename Root, typename Given>
+[[nodiscard]] DividedDifferenceRootAt<Problem, Order>
+finishRootMoments(
+    methods::DividedDifference<Order, IntervalSquared> const & method,
+    Problem const & problem,
+    Root const & /*root*/,
+    Given const & given
+)
+{
+    SigmaSamples<Problem> const outputs = given;
+    return dividedDifferenceRootFrom(method, problem, sigmaOutputsOf<Problem>(outputs, problem.inputDifferenceSize()));
+}
+
+/** The last stage of transformResult() by a DividedDifference method: its result from the root \a root that
+ * preparePoints() returned and the function's values at the points, \a given, a column per point in its order.
+ * Bitwise transformResult()'s.
+ */
+template <int Order, double IntervalSquared, typename Problem, typename Root, typename Given>
+[[nodiscard]] typename Problem::RootResult
+finishPoints(
+    methods::DividedDifference<Order, IntervalSquared> const & method,
+    Problem const & problem,
+    Root const & root,
+    Given const & given
+)
+{
+    return dividedDifferenceResultFrom(problem, root, finishRootMoments(method, problem, root, given));
 }
 
 /** Whether \a Method's moments have a root form of a mean, an explained factor with a column per column of the
@@ -1405,7 +1506,7 @@ finishPoints(methods::Spread<Rule, A> const & method, Problem const & problem, R
 /** Whether transformResult() by \a Method runs in the stages preparePoints(), an evaluation of the
  * points, and finishPoints(), so that a staged step can evaluate several transforms' points in one
  * batch (evaluatePointsForEach(), decisions.md [batched-functions]): an UnscentedRule or a point set,
- * spread by the default axes or by axes of its own that cannot fail.
+ * spread by the default axes or by axes of its own that cannot fail, or a DividedDifference method.
  */
 template <typename Method>
 inline constexpr bool stagesPoints = [] {
@@ -1419,7 +1520,7 @@ inline constexpr bool stagesPoints = [] {
     }
     else
     {
-        return isUnscented<Method> || isPointSet<Method>;
+        return isUnscented<Method> || isPointSet<Method> || isDividedDifference<Method>;
     }
 }();
 

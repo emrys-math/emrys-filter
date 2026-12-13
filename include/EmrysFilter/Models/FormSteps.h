@@ -1977,6 +1977,37 @@ applyRootDeviations(
     return {};
 }
 
+/** Sets the square-root form \a state to the propagation whose moments are \a moments in their root form
+ * (rootMoments()), with the noise's root \a noiseRoot: the mean, and the triangularized stack of the explained
+ * factor, the unexplained factor, and \a noiseRoot, so that no covariance is formed (decisions.md
+ * [second-order-methods], [divided-difference-methods]).
+ */
+template <typename Space, typename Scalar, typename Moments, typename NoiseRoot>
+void
+applyRootMoments(SqrtGaussianParams<Space, Scalar> & state, Moments const & moments, NoiseRoot const & noiseRoot)
+{
+    using Form = SqrtGaussianParams<Space, Scalar>;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    using Explained = decltype(moments.explained);
+    using Unexplained = decltype(moments.unexplained);
+    using Stacked = MatrixOf<
+        Scalar,
+        N,
+        sizeSum<Explained::ColsAtCompileTime, Unexplained::ColsAtCompileTime, N>,
+        NMax,
+        sizeSum<Explained::MaxColsAtCompileTime, Unexplained::MaxColsAtCompileTime, NMax>>;
+    Eigen::Index const n = state.differenceDimension();
+    Eigen::Index const width = moments.explained.cols();
+    Eigen::Index const pairs = moments.unexplained.cols();
+    Stacked stacked(n, width + pairs + n);
+    stacked.leftCols(width) = moments.explained;
+    stacked.middleCols(width, pairs) = moments.unexplained;
+    stacked.rightCols(n) = noiseRoot;
+    state.setMean(typename Form::VectorType{moments.mean});
+    state.setRoot(lowerTriangularRoot(stacked));
+}
+
 /** Moves the square-root form \a state forward by \a dt through \a model by \a method with the
  * process noise \a noise added (decisions.md [gaussian-forms]): the body of both forms of propagateInPlace().
  *
@@ -2093,26 +2124,8 @@ propagateRootWithNoise(
                 }
                 else if constexpr (factorsMoments<Method>)
                 {
-                    // The unexplained covariance by its factor, stacked beside the explained factor and the noise's
-                    // root, so that no covariance is formed (decisions.md [second-order-methods],
-                    // [divided-difference-methods]).
                     auto const problem = Problem{f, space, input, inputs...};
-                    auto const moments = rootMoments(method, problem, problem.root());
-                    using Unexplained = decltype(moments.unexplained);
-                    using Stacked = MatrixOf<
-                        Scalar,
-                        N,
-                        sizeSum<Problem::InputDifferenceSize, Unexplained::ColsAtCompileTime, N>,
-                        NMax,
-                        sizeSum<Problem::InputDifferenceMaxSize, Unexplained::MaxColsAtCompileTime, NMax>>;
-                    Eigen::Index const width = moments.explained.cols();
-                    Eigen::Index const pairs = moments.unexplained.cols();
-                    Stacked stacked(n, width + pairs + n);
-                    stacked.leftCols(width) = moments.explained;
-                    stacked.middleCols(width, pairs) = moments.unexplained;
-                    stacked.rightCols(n) = noiseRoot;
-                    state.setMean(typename Form::VectorType{moments.mean});
-                    state.setRoot(lowerTriangularRoot(stacked));
+                    applyRootMoments(state, rootMoments(method, problem, problem.root()), noiseRoot);
                     return {};
                 }
                 else if constexpr (isSigmaPointMethod<Method>)
@@ -2609,9 +2622,10 @@ propagateInPlace(
  * \a method with the process noise \a noise, as propagateRootWithNoise() moves each, in stages (decisions.md
  * [batched-functions]): under Linearized the function is called once per batch of the states' means
  * (evaluateEachForStep()), and each state takes its step from its own column (propagateRoot()); under a
- * sigma-point method each state spreads its points from its own factor, as a RootInput, the function is called
- * once per batch of every state's points (evaluatePointsForEach()), and each state takes its deviations from its
- * own outputs (finishRoot(), applyRootDeviations()). \a stateAt(i) gives state \a i, and
+ * sigma-point or divided-difference method each state spreads its points from its own factor, as a RootInput, the
+ * function is called once per batch of every state's points (evaluatePointsForEach()), and each state takes its
+ * deviations from its own outputs (finishRoot(), applyRootDeviations()), or a divided-difference method its factors
+ * (finishRootMoments(), applyRootMoments()). \a stateAt(i) gives state \a i, and
  * \a forEachState(policy, f) calls <tt>f(i, state)</tt> for each under \a policy, where \a f returns a
  * \c std::expected that holds a state's error, with the state unchanged. Each state's result is the one
  * propagateRootWithNoise() gives it, bitwise.
@@ -2694,12 +2708,24 @@ propagateRootsStaged(
                         auto const given = staged.given(i);
                         auto const input = Input{space, state.mean(), state.root()};
                         auto const problem = Problem{SizedOutput{}, f, space, input, inputs...};
-                        return applyRootDeviations(
-                            state,
-                            finishRoot(method, problem, given.root, given.outputs),
-                            noiseRoot,
-                            noise
-                        );
+                        if constexpr (factorsMoments<Method>)
+                        {
+                            applyRootMoments(
+                                state,
+                                finishRootMoments(method, problem, given.root, given.outputs),
+                                noiseRoot
+                            );
+                            return std::expected<void, GaussianError>{};
+                        }
+                        else
+                        {
+                            return applyRootDeviations(
+                                state,
+                                finishRoot(method, problem, given.root, given.outputs),
+                                noiseRoot,
+                                noise
+                            );
+                        }
                     }
                 );
             },

@@ -1864,9 +1864,9 @@ private:
      * \a Propagate with \a Inputs in one call of the model's batched function per batch of particles,
      * as a staged propagation does (internal::stagesPropagation, decisions.md [batched-functions]):
      * no cached transition that wholePropagation() takes, and a batched function, which under
-     * Linearized writes its Jacobians, with no uncertain input, or under a sigma-point method whose
-     * transform runs in stages (internal::stagesPoints) is called once per batch of every particle's
-     * points.
+     * Linearized writes its Jacobians, with no uncertain input, or under a sigma-point or divided-difference
+     * method whose transform runs in stages (internal::stagesPoints) is called once per batch of every
+     * particle's points.
      */
     template <typename Propagate, typename... Inputs>
     [[nodiscard]] static constexpr bool

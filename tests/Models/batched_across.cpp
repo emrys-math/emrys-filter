@@ -962,10 +962,10 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesByLinear
     }
 }
 
-// A Gaussian mixture filter propagates its three components by a sigma-point method through a batched model in one
-// call over every component's points, 3 * (2 * 4 + 1) columns for the unscented transform and 3 * 2 * 4 for cubature,
-// and in calls of at most five columns at batched(5), which take points of two components; each component is,
-// bitwise, the one a Kalman filter propagates alone.
+// A Gaussian mixture filter propagates its three components by a sigma-point or divided-difference method through a
+// batched model in one call over every component's points, 3 * (2 * 4 + 1) columns for the unscented transform, DD1,
+// and DD2, and 3 * 2 * 4 for cubature, and in calls of at most five columns at batched(5), which take points of two
+// components; each component is, bitwise, the one a Kalman filter propagates alone.
 TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsInOneCallOverItsComponents)
 {
     auto const mixture = makeMixture();
@@ -990,6 +990,8 @@ TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsInOneCallOverItsComponen
     check(methods::unscented(), 9);
     check(methods::cubature(), 8);
     check(methods::spread(methods::unscented(), Emrys::roots::principal()), 9);
+    check(methods::dividedDifference<1>(), 9);
+    check(methods::dividedDifference<2>(), 9);
 }
 
 // Over a fixed step, and under a policy that runs in parallel, the mixture's components are propagated by the
@@ -1106,6 +1108,8 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
     };
     check(methods::unscented(), 5);
     check(methods::cubature(), 4);
+    check(methods::dividedDifference<1>(), 5);
+    check(methods::dividedDifference<2>(), 5);
 }
 
 // A Gaussian mixture filter updates by an Iterated method in rounds over its components: each round one call of the
@@ -1172,32 +1176,76 @@ TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
 }
 
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own updates every particle's
-// Gaussian by the unscented transform through a batched range model in one call over every particle's points, 40 *
-// (2 * 2 + 1) columns, each at the particle's position, under Sequential and in parallel; at batched(1), a call per
-// point, the particles' weights and Gaussians and the update's log-likelihoods are the same bitwise.
+// Gaussian by the unscented transform, DD1, or DD2 through a batched range model in one call over every particle's
+// points, 40 * (2 * 2 + 1) columns, each at the particle's position, under Sequential and in parallel; at batched(1),
+// a call per point, the particles' weights and Gaussians and the update's log-likelihoods are the same bitwise.
 TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPointsInOneCall)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
-    auto const run = [&](Emrys::Batched batched, auto const & policy) {
-        auto rng = std::mt19937_64{5};
-        auto filter = Emrys::RbParticleFilter{
-            turnModel(Emrys::batched()),
-            Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
-            methods::unscented()
+    auto const checkMethod = [&](auto const & method) {
+        auto const run = [&](Emrys::Batched batched, auto const & policy) {
+            auto rng = std::mt19937_64{5};
+            auto filter = Emrys::RbParticleFilter{
+                turnModel(Emrys::batched()),
+                Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
+                method
+            };
+            resetCalls();
+            auto const updated = filter.update(policy, observe(method, rangeModel(batched), z));
+            EXPECT_TRUE(updated.has_value());
+            return std::pair{std::move(filter), *updated};
         };
-        resetCalls();
-        auto const updated = filter.update(policy, observe(methods::unscented(), rangeModel(batched), z));
-        EXPECT_TRUE(updated.has_value());
-        return std::pair{std::move(filter), *updated};
+        auto const [single, singleUpdate] = run(Emrys::batched(1), Emrys::execution::sequential);
+        EXPECT_EQ(calls, 5 * particleCount);
+        auto const check = [&](auto const & policy) {
+            auto const [whole, update] = run(Emrys::batched(), policy);
+            EXPECT_EQ(calls, 1);
+            EXPECT_EQ(calledColumns, 5 * particleCount);
+            EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
+            EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
+            for (Eigen::Index i = 0; i < particleCount; ++i)
+            {
+                EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+                EXPECT_EQ(
+                    whole.state().conditional(i).covarianceLower(),
+                    single.state().conditional(i).covarianceLower()
+                ) << i;
+            }
+        };
+        check(Emrys::execution::sequential);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+        check(std::execution::par);
+#endif
     };
-    auto const [single, singleUpdate] = run(Emrys::batched(1), Emrys::execution::sequential);
-    EXPECT_EQ(calls, 5 * particleCount);
-    auto const check = [&](auto const & policy) {
-        auto const [whole, update] = run(Emrys::batched(), policy);
+    checkMethod(methods::unscented());
+    checkMethod(methods::dividedDifference<1>());
+    checkMethod(methods::dividedDifference<2>());
+}
+
+// A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates every particle's
+// whole state by the unscented transform, DD1, or DD2 over its rest in one call over every particle's points, 40 *
+// (2 * 2 + 1) columns, each the rest at a point with the particle's position; at batched(1), a call per point, the
+// particles and their Gaussians are the same bitwise.
+TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesBySigmaPointsInOneCall)
+{
+    auto const checkMethod = [&](auto const & method) {
+        auto const run = [&](Emrys::Batched batched) {
+            auto rng = std::mt19937_64{5};
+            auto filter = Emrys::RbParticleFilter{
+                turnModel(batched),
+                Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
+                method
+            };
+            resetCalls();
+            filter.propagate(timeStep, rng);
+            return filter;
+        };
+        auto const single = run(Emrys::batched(1));
+        EXPECT_EQ(calls, 5 * particleCount);
+        auto const whole = run(Emrys::batched());
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(calledColumns, 5 * particleCount);
-        EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
-        EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
+        EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
         for (Eigen::Index i = 0; i < particleCount; ++i)
         {
             EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
@@ -1205,40 +1253,9 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPoin
                 << i;
         }
     };
-    check(Emrys::execution::sequential);
-#if EMRYS_FILTER_TEST_STANDARD_POLICIES
-    check(std::execution::par);
-#endif
-}
-
-// A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates every particle's
-// whole state by the unscented transform over its rest in one call over every particle's points, 40 * (2 * 2 + 1)
-// columns, each the rest at a point with the particle's position; at batched(1), a call per point, the particles and
-// their Gaussians are the same bitwise.
-TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesBySigmaPointsInOneCall)
-{
-    auto const run = [&](Emrys::Batched batched) {
-        auto rng = std::mt19937_64{5};
-        auto filter = Emrys::RbParticleFilter{
-            turnModel(batched),
-            Emrys::drawParticleGaussian<Position>(makeInitial(), particleCount, rng, Emrys::PerPointCovariance{}),
-            methods::unscented()
-        };
-        resetCalls();
-        filter.propagate(timeStep, rng);
-        return filter;
-    };
-    auto const single = run(Emrys::batched(1));
-    EXPECT_EQ(calls, 5 * particleCount);
-    auto const whole = run(Emrys::batched());
-    EXPECT_EQ(calls, 1);
-    EXPECT_EQ(calledColumns, 5 * particleCount);
-    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
-    for (Eigen::Index i = 0; i < particleCount; ++i)
-    {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
-    }
+    checkMethod(methods::unscented());
+    checkMethod(methods::dividedDifference<1>());
+    checkMethod(methods::dividedDifference<2>());
 }
 
 // With an uncertain input, a wind, the mixture's components are propagated by the unscented transform over the state

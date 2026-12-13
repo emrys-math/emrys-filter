@@ -313,15 +313,18 @@ checkUpdate(MeasurementModel const & measurement, Method const & method, int exp
 
 // A mixture filter over the square-root form propagates its three components by Linearized through the Jacobians a
 // batched model writes in one call of a column per component, and by the unscented and cubature transforms in one
-// call over every component's points, each spread from its own factor; under an unscented transform whose center
-// weight is negative, as it is with alpha = 0.5 and beta = 0, the factor of a component whose covariance is not
-// positive definite fails as it does alone.
+// call over every component's points, each spread from its own factor, and by DD1 and DD2 likewise, each component's
+// factors stacked from its own outputs; under an unscented transform whose center weight is negative, as it is with
+// alpha = 0.5 and beta = 0, the factor of a component whose covariance is not positive definite fails as it does
+// alone.
 TEST(BatchedForms, SqrtMixtureFilterPropagatesInOneCall)
 {
     checkPropagation(quadraticDragModel, methods::linearized(), 1, 3);
     checkPropagation(turnModel, methods::unscented(), 1, 3 * 9);
     checkPropagation(turnModel, methods::cubature(), 1, 3 * 8);
     checkPropagation(turnModel, methods::unscented<0.5, 0.0>(), 1, 3 * 9);
+    checkPropagation(turnModel, methods::dividedDifference<1>(), 1, 3 * 9);
+    checkPropagation(turnModel, methods::dividedDifference<2>(), 1, 3 * 9);
 }
 
 // A level clamped below at zero with no noise, batched: under the unscented transform with alpha = 0.5 and beta = 0,
@@ -394,13 +397,16 @@ TEST(BatchedForms, SqrtMixtureFilterOverAFixedStepPropagatesInOneCall)
 }
 
 // A mixture filter over the square-root form updates its three components by Linearized through the Jacobians a
-// batched range model writes in one call of a column per component, and by the unscented and cubature transforms in
-// one call over every component's points, each spread from the rows of its own factor at the position.
+// batched range model writes in one call of a column per component, and by the unscented and cubature transforms,
+// DD1, and DD2 in one call over every component's points, each spread from the rows of its own factor at the
+// position.
 TEST(BatchedForms, SqrtMixtureFilterUpdatesInOneCall)
 {
     checkUpdate(rangeModel, methods::linearized(), 1, 3);
     checkUpdate(rangeModel, methods::unscented(), 1, 3 * 5);
     checkUpdate(rangeModel, methods::cubature(), 1, 3 * 4);
+    checkUpdate(rangeModel, methods::dividedDifference<1>(), 1, 3 * 5);
+    checkUpdate(rangeModel, methods::dividedDifference<2>(), 1, 3 * 5);
 }
 
 // With the position in affine(), the square-root form's update factors it out of the points as it does alone, its
