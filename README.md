@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml/badge.svg?branch=dev)](https://github.com/emrys-math/emrys-filter/actions/workflows/dev.yml) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24195424.svg)](https://doi.org/10.5281/zenodo.24195424) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17308/badge)](https://www.bestpractices.dev/projects/17308)
 
-**Fast, flexible state estimation in C++23 using Eigen.  Composable pieces encompassing nearly every major sequential Bayesian estimator from the Kalman filter to the Rao-Blackwellized particle filter.  Low- and no-cost abstractions for speed, allocation- and exception-free on bounded states for microcontrollers, and parallel execution for multicore machines.  Engineered by humans and agents for humans and agents.**
+**EmrysFilter is a fast, flexible, header-only C++23 library of Kalman, particle, grid, and Markov filters and smoothers using Eigen 5.  Composable pieces encompassing nearly every major sequential Bayesian estimator from the Kalman filter to the Rao-Blackwellized particle filter.  Low- and no-cost abstractions for speed, allocation- and exception-free on bounded states for microcontrollers, and parallel execution for multicore machines.  Engineered by humans and agents for humans and agents.**
 
 A linear Kalman filter that tracks a target in the plane from position fixes:
 

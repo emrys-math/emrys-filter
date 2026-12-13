@@ -13,6 +13,8 @@ has only the published reference would read HTML that Doxygen wrote from them, s
   of the map, docs/usage.md, each with its title and the task the map gives it, and the examples,
   each with the first sentence of its leading comment. Nothing in it is written here but the
   sentences that say what the files are.
+- The home page's meta description, the first sentence of README.md, which a search engine shows
+  under the page's title.
 
 A link between two of the copied files stays relative. A link to another file or directory of the
 repository becomes a link to it on GitHub, as in the reference (tools/doxygen_markdown_filter.py).
@@ -67,6 +69,29 @@ def first_sentence(text):
     text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', ' '.join(text.split()))
     match = SENTENCE_END.search(text)
     return text[:match.end()] if match else text
+
+
+def readme_sentence():
+    """The first sentence of README.md's first paragraph of prose, without its emphasis."""
+    for paragraph in read(markdown.ROOT / 'README.md').split('\n\n'):
+        text = paragraph.strip()
+        if text and not text.startswith(('#', '[![', '```')):
+            return first_sentence(text.replace('**', ''))
+    return None
+
+
+def describe_home(out, sentence, violations):
+    """Writes the sentence into the home page's head as its meta description, which a search engine
+    shows under the page's title in its results; Doxygen has no setting for one."""
+    home = out / 'index.html'
+    text = read(home)
+    content = sentence.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;').replace('>', '&gt;')
+    if 'name="description"' in text:
+        violations.append('index.html: already has a meta description')
+    elif '</head>' not in text:
+        violations.append('index.html: no </head> to put the meta description before')
+    else:
+        write(home, text.replace('</head>', f'<meta name="description" content="{content}"/>\n</head>', 1))
 
 
 def title(text):
@@ -159,6 +184,12 @@ def main():
               f'- [Bibliography]({url(bibliography)}): The sources the library implements. A page cites an entry '
               'by its anchor, the first author and the year.', '']
     write(out / 'llms.txt', '\n'.join(index))
+
+    sentence = readme_sentence()
+    if sentence:
+        describe_home(out, sentence, violations)
+    else:
+        violations.append('README.md: no paragraph of prose to take the meta description from')
 
     # Every relative link of the copy reaches a file of the copy.
     for name in copied.values():
