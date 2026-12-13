@@ -76,6 +76,8 @@ change, when the questions below are closed.
 - **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
   every name and wherever the text means one; noise placed as a matrix names `localFrame()` on a
   pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
+- **`Pose`, `carries::local()`, `parent()`, and `reset()`, `observedInParent()` and
+  `observedInLocal()`** (§3, §5, §7, Q5; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -327,6 +329,17 @@ the space's.
 > *Proposed for the family.* `ExtendedPose`, the literature's term for $SE_k(3)$. It reads oddly
 > for the cases at the ends: `ExtendedPose<Attitude>` is a rotation alone, and
 > `ExtendedPose<Compass, Place>` is the plane's plain pose.
+>
+> *Decided 2026-12-13, not built, for all three parts.* The family is **`Pose`**: with children it
+> is more than $SE_k(3)$, and `Pose<Compass, Place>` is what it reads as. The carries are named for
+> the frame whose error they keep across the step: **`carries::local()`** (was `none()`), since the
+> rows are the local-frame error $\log(\hat{X}^{-1} X)$, and **`carries::parent()`** (was
+> `adjoint()`), since keeping the parent-frame error $X \hat{X}^{-1}$ across
+> $\hat{X}^+ = \hat{X} \, \mathrm{Exp}(\delta)$ gives $\xi^+ = \mathrm{Ad}(\mathrm{Exp}(-\delta)) \, \xi$;
+> **`carries::reset()`** keeps neither and stays. The frame is the side, so `carries::parent()` also
+> says what it does to a sigma-point method's spread. The measurement models are
+> **`observedInParent()`** and **`observedInLocal()`**; a point fixed in the parent frame and observed
+> in the local one, $y = X^{-1} b$, takes `carries::parent()`, which each model's documentation says.
 
 ### What heads the family
 
@@ -1279,6 +1292,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
 - `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
 - `insert()` by a model of a pose's child (§9, Q3); the other forms are #109.
+- The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
 - The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
@@ -1290,7 +1304,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1, Q2, Q3, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
+Each is open but Q1, Q2, Q3, Q5, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1301,8 +1315,8 @@ question is raised.
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`
    (#109 has the others), of a pose's vectors and of its children. (§9)
 4. Where does the carry apply, beside a measurement's update in the covariance form? (§5)
-5. Names: `ExtendedPose` (§3); `carries::reset()`, `none()`, and `adjoint()`, or names that say
-   the side (§5); `observedInWorld()` and `observedInBody()` in place of a general action (§7).
+5. *Decided 2026-12-13, not built:* `Pose`; `carries::local()`, `parent()`, and `reset()`;
+   `observedInParent()` and `observedInLocal()`. (§3, §5, §7)
 6. What must a rotation provide to head the family, and should every one-coordinate `Periodic`
    space be one? (§3)
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
