@@ -597,7 +597,7 @@ TEST(SqrtFilters, AFixedStepModelPropagatesByTheJacobianItsFunctionReturns)
     using Fixed = FixedStepModel<GyroState, Model>;
     using Differentiated = FixedStepModel<GyroState, decltype(makeGyroModel<DifferentiatedGyroTurn>())>;
     using Unscented = FixedStepModel<GyroState, Model, methods::Unscented<>>;
-    static_assert(!Fixed::ReadsOnlyState && !Fixed::CachesTransition);
+    static_assert(!Fixed::ReadsOnlyState && !Fixed::FixesTransition);
     static_assert(propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, SureRate>);
     static_assert(!propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, UncertainRate>);
     static_assert(!propagatesByReturnedJacobian<Differentiated::MethodType, Differentiated::ModelType, SureRate>);

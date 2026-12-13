@@ -190,13 +190,14 @@ private:
     static constexpr bool KeepsFactors = isSqrt(Kind) || isUd(Kind);
 
     using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
-    // The square-root and U-D forms read the factor of the noise, and the covariance form nothing.
+    // Each form reads the noise and the transition, and the square-root and U-D forms the factor of the noise.
     using StepModel = Emrys::FixedStepModel<
         State,
         Model,
         Emrys::methods::Linearized,
         Scalar,
-        KeepsFactors ? Emrys::StepCaches::NoiseRoot : Emrys::StepCaches::None>;
+        Emrys::StepCaches::Noise | Emrys::StepCaches::Transition
+            | (KeepsFactors ? Emrys::StepCaches::NoiseRoot : Emrys::StepCaches::None)>;
     using Filter = std::conditional_t<
         isSqrt(Kind),
         Emrys::SqrtKalmanFilter<State, StepModel, Emrys::methods::Linearized, Scalar>,

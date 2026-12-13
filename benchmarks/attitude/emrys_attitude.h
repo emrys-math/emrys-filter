@@ -123,7 +123,12 @@ public:
 
 private:
 
-    using Model = Emrys::FixedStepModel<State, decltype(makeModel(std::declval<Scenario const &>()))>;
+    using Model = Emrys::FixedStepModel<
+        State,
+        decltype(makeModel(std::declval<Scenario const &>())),
+        Emrys::methods::Linearized,
+        double,
+        Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Model>;
     using Noise = Eigen::DiagonalMatrix<double, 3>;
 

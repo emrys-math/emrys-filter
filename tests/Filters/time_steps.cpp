@@ -200,8 +200,12 @@ TEST(TimeSteps, AFloatFilterPropagatesInFloat)
     expected.diagonal() << dt * dt * dt * (1.0f / 3.0f) * density, dt * dt * dt * (1.0f / 3.0f) * density, dt * density,
         dt * density;
     expected(0, 2) = expected(2, 0) = expected(1, 3) = expected(3, 1) = dt * dt * (1.0f / 2.0f) * density;
-    auto const fixed =
-        FixedStepModel<State, std::remove_cvref_t<decltype(model)>, methods::Linearized, float>{model, State{}, dt};
+    auto const fixed = FixedStepModel<
+        State,
+        std::remove_cvref_t<decltype(model)>,
+        methods::Linearized,
+        float,
+        Emrys::StepCaches::Noise>{model, State{}, dt};
     expectSame(fixed.noise(), expected);
 }
 
@@ -210,9 +214,24 @@ TEST(TimeSteps, AFloatFilterPropagatesInFloat)
 // bitwise, Steps{0} changes nothing, and a form of the Gaussian returns success.
 TEST(TimeSteps, FixedStepModelsTakeAnyTimeAndAdvanceByACount)
 {
-    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
-    auto const inMilliseconds = FixedStepModel{makeModel(), State{}, timeStepInMilliseconds};
-    auto const inTicks = FixedStepModel{makeModel(), State{}, timeStepInTicks};
+    auto const model = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
+    auto const inMilliseconds = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStepInMilliseconds,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
+    auto const inTicks = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStepInTicks,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
     static_assert(std::is_same_v<decltype(inMilliseconds), decltype(model)>);
     EXPECT_EQ(inMilliseconds.timeStep(), timeStep);
     EXPECT_EQ(inTicks.timeStep(), timeStep);

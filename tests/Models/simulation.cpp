@@ -115,7 +115,12 @@ TEST(Simulate, DrawsHaveTheModelsMoments)
     Eigen::Matrix<double, 4, Eigen::Dynamic> const centered = draws.colwise() - mean;
     Eigen::Matrix4d const covariance = centered * centered.transpose() / (count - 1);
     EXPECT_LT((mean - Emrys::propagate(State{}, origin, model, 1.0)).cwiseAbs().maxCoeff(), 0.011);
-    EXPECT_LT((covariance - FixedStepModel{model, State{}, 1.0}.noise()).cwiseAbs().maxCoeff(), 0.005);
+    EXPECT_LT(
+        (covariance - FixedStepModel{model, State{}, 1.0, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise())
+            .cwiseAbs()
+            .maxCoeff(),
+        0.005
+    );
 }
 
 // A seed fixes a run: the same seed gives the same trajectory, bitwise, whether the step is a

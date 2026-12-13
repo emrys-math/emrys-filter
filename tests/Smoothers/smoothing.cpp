@@ -198,7 +198,8 @@ batchPosterior()
     info.topLeftCorner<4, 4>() += p0Inverse;
     vector.head<4>() += p0Inverse * initial.mean();
 
-    Matrix4 const q = Emrys::FixedStepModel{makeModel(), State{}, timeStep}.noise();
+    Matrix4 const q =
+        Emrys::FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
     Matrix4 const qInverse = q.inverse();
     auto a = Eigen::Matrix<double, 4, 8>{};
     a << -transitionMatrix(), Matrix4::Identity();
@@ -252,7 +253,7 @@ TEST(Smoothing, PropagateJointWithAFixedStepModelAndAFilter)
     GaussianParams<State> const prior = makeInitial();
     auto const reference = Emrys::propagateJoint(methods::linearized(), prior, makeModel(), timeStep);
     auto const cached = FixedStepModel{makeModel(), State{}, timeStep};
-    static_assert(decltype(cached)::CachesTransition);
+    static_assert(decltype(cached)::FixesTransition);
     auto const unscented = FixedStepModel{makeModel(), State{}, timeStep, methods::unscented()};
     for (auto const & joint : {Emrys::propagateJoint(prior, cached), Emrys::propagateJoint(prior, unscented)})
     {
@@ -624,7 +625,9 @@ namespace
 struct AffineTransition
 {
     Matrix4 f = transitionMatrix();
-    Eigen::LLT<Matrix4> noise{Emrys::FixedStepModel{makeModel(), State{}, timeStep}.noise()};
+    Eigen::LLT<Matrix4> noise{
+        Emrys::FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise()
+    };
 
     template <typename From, typename To>
     double
@@ -973,7 +976,14 @@ TEST(Smoothing, ImmPropagateJointRecordsModeMatchedPropagations)
     {
         auto const & modeJoint = joint.joints[std::size_t(j)];
         auto const & filtered = before.conditional(j);
-        Matrix4 const q = Emrys::FixedStepModel{makeModel(j == 0 ? quiet : agile), State{}, timeStep}.noise();
+        Matrix4 const q =
+            Emrys::FixedStepModel{
+                makeModel(j == 0 ? quiet : agile),
+                State{},
+                timeStep,
+                Emrys::stepCaches<Emrys::StepCaches::Noise>
+            }
+                .noise();
         EXPECT_EQ(modeJoint.filtered.mean(), filtered.mean());
         EXPECT_TRUE(modeJoint.propagated.mean().isApprox(f * filtered.mean(), 1e-14));
         EXPECT_TRUE(
@@ -1020,8 +1030,8 @@ TEST(Smoothing, ImmSmootherMatchesTheBackwardEquationsByHand)
 
     Matrix4 const f = transitionMatrix();
     auto const q = std::array<Matrix4, 2>{
-        Emrys::FixedStepModel{makeModel(quiet), State{}, timeStep}.noise(),
-        Emrys::FixedStepModel{makeModel(agile), State{}, timeStep}.noise()
+        Emrys::FixedStepModel{makeModel(quiet), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise(),
+        Emrys::FixedStepModel{makeModel(agile), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise()
     };
     Eigen::Matrix2d const p = chain.transition(timeStep).matrix();
 
@@ -1215,8 +1225,8 @@ TEST(Smoothing, ImmSmootherModeProbabilitiesTrackEnumeration)
 
     Matrix4 const f = transitionMatrix();
     auto const q = std::array<Matrix4, 2>{
-        Emrys::FixedStepModel{makeModel(quiet), State{}, timeStep}.noise(),
-        Emrys::FixedStepModel{makeModel(agile), State{}, timeStep}.noise()
+        Emrys::FixedStepModel{makeModel(quiet), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise(),
+        Emrys::FixedStepModel{makeModel(agile), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise()
     };
     Eigen::Matrix2d const p = chain.transition(timeStep).matrix();
     auto const start = Eigen::Vector2d{0.7, 0.3};
@@ -2514,9 +2524,9 @@ TEST(Smoothing, ImmSmootherOverThreeModesMatchesTheBackwardEquationsByHand)
 
     Matrix4 const f = transitionMatrix();
     auto const q = std::array<Matrix4, 3>{
-        FixedStepModel{makeModel(quiet), State{}, timeStep}.noise(),
-        FixedStepModel{makeModel(0.5), State{}, timeStep}.noise(),
-        FixedStepModel{makeModel(agile), State{}, timeStep}.noise()
+        FixedStepModel{makeModel(quiet), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise(),
+        FixedStepModel{makeModel(0.5), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise(),
+        FixedStepModel{makeModel(agile), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise()
     };
     Eigen::Matrix3d const p = Fixed::chain().transition(timeStep).matrix();
 

@@ -1461,12 +1461,19 @@ private:
 
 /// \cond DEDUCTION_GUIDES
 template <typename Space, typename Model, typename Scalar, typename Allocator>
-ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>)
-    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar, StepCaches::NoiseRoot>, Scalar, Allocator>;
+ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>) -> ParticleFilter<
+    Space,
+    internal::BoundStep<Model, Space, Scalar, internal::propagationStepCaches | StepCaches::NoiseRoot>,
+    Scalar,
+    Allocator>;
 
 template <typename Space, typename Model, typename Scalar, typename Allocator, typename U>
-ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>, U)
-    -> ParticleFilter<Space, internal::BoundStep<Model, Space, Scalar, StepCaches::NoiseRoot>, Scalar, Allocator, U>;
+ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>, U) -> ParticleFilter<
+    Space,
+    internal::BoundStep<Model, Space, Scalar, internal::propagationStepCaches | StepCaches::NoiseRoot>,
+    Scalar,
+    Allocator,
+    U>;
 /// \endcond
 
 }  // namespace Emrys

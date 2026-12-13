@@ -85,7 +85,7 @@ The types below are built with braces and no template arguments, which they dedu
 | `HiddenMarkovFilter` | `{chain}`, `{chain, prior, [upkeep]}` | A `CategoricalParams`; without it the filter starts from the uniform distribution |
 | `FixedPointSmoother` | `{fixed}` | The `GaussianParams` a filter holds at the step to smooth |
 | `SwitchingModel` | `{chain, motion}` | The model an `ImmFilter` given a chain and a motion builds |
-| `FixedStepModel` | `{model, space, dt, [method]}` | A space sized at run time; over a fixed-size space, `fixedStep(model, dt)` and the filter binds it. The scalar is `double` |
+| `FixedStepModel` | `{model, space, dt, [method], [stepCaches<...>]}` | A space sized at run time; over a fixed-size space, `fixedStep(model, dt)` and the filter binds it. The scalar is `double`. It holds the matrices `stepCaches<...>` names, none by default, and a filter given it adds those its form reads |
 | `CategoricalParams` | `{space, logWeights}` | A discrete space, such as `Maneuver{}`, and a log-weight per value; `CategoricalParams<Maneuver>{}` is the uniform distribution |
 | `HybridParams` | `{modes, component, [allocator]}`, `{modes, components}` | A `CategoricalParams` over the modes, and one component for every mode or a `std::vector` of one per mode |
 | `GridGaussianParams` | `{grid, conditional, [covariance]}` | As for `RbPointMassFilter`; a `HybridParams` conditional takes `PerPointCovariance{}` alone |

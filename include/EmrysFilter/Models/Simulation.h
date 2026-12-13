@@ -171,7 +171,7 @@ simulate(
 /** \ingroup Models
  * \returns a draw of the true state one step of the fixed-step model \a model after the true
  * state \a x in \a space, with the call's \a args: simulate(space, x, model, dt, rng, args...) over
- * the model's step, with its cached process noise.
+ * the model's step, with its process noise: held, or computed for the call where the model holds none.
  */
 template <Space Space_, typename Derived, typename Model, std::uniform_random_bit_generator G, typename... Args>
     requires isFixedStep<Model>
@@ -183,12 +183,16 @@ simulate(Space_ const & space, Eigen::MatrixBase<Derived> const & x, Model const
     internal::assertPartitions(model, space, "the model must fit the state space");
     auto const call = internal::modelWith(std::cref(model.model()), args...);
     auto const resolved = internal::resolveProcess(call, space);
-    return internal::drawProcessNoise(
-        space,
-        internal::drawStep(resolved, x, Scalar(model.timeStep()), rng),
-        model.noise(),
-        rng
-    );
+    auto const step = Scalar(model.timeStep());
+    auto const moved = internal::drawStep(resolved, x, step, rng);
+    if constexpr (Model::HoldsNoise)
+    {
+        return internal::drawProcessNoise(space, moved, model.noise(), rng);
+    }
+    else
+    {
+        return internal::drawProcessNoise(space, moved, resolved.template noise<Scalar>(step), rng);
+    }
 }
 
 /** \ingroup Models

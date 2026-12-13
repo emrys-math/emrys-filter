@@ -99,7 +99,10 @@ batchGradient(std::vector<GaussianParams<State>> const & states)
     GaussianParams<State> const initial = makeRangeBearingInitial();
     Matrix4 const p0Inverse = initial.covarianceLower().inverse();
     gradient.head<4>() += p0Inverse * (stacked(states, 0) - initial.mean());
-    Matrix4 const qInverse = Emrys::FixedStepModel{makeModel(), State{}, timeStep}.noise().inverse();
+    Matrix4 const qInverse =
+        Emrys::FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}
+            .noise()
+            .inverse();
     for (int k = 0; k + 1 < n; ++k)
     {
         Vector4 const residual = stacked(states, k + 1) - transitionMatrix() * stacked(states, k);

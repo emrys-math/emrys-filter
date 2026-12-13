@@ -329,9 +329,9 @@ TEST(KalmanFilter, AFixedStepModelFixesTheStepAndTheMethod)
 
     auto const cachedModel = FixedStepModel{makeModel(), State{}, timeStep};
     auto cached = KalmanFilter{cachedModel, makeInitial()};
-    static_assert(std::is_same_v<
-                  decltype(cached),
-                  KalmanFilter<Gaussian<State>, std::remove_const_t<decltype(cachedModel)>, methods::Linearized>>);
+    constexpr auto held = Emrys::StepCaches::Noise | Emrys::StepCaches::Transition;
+    using Held = FixedStepModel<State, decltype(makeModel()), methods::Linearized, double, held>;
+    static_assert(std::is_same_v<decltype(cached), KalmanFilter<Gaussian<State>, Held, methods::Linearized>>);
     auto unscented =
         KalmanFilter{FixedStepModel{makeModel(), State{}, timeStep, methods::unscented<0.5>()}, makeInitial()};
     static_assert(std::is_same_v<decltype(unscented)::MethodType, methods::Unscented<0.5>>);
@@ -919,7 +919,12 @@ TEST(KalmanFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     using Emrys::FixedStepModel;
     using Emrys::Steps;
 
-    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
+    auto const model = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
     using Model = std::remove_const_t<decltype(model)>;
     using Inner = Emrys::KalmanRecursion<Gaussian<State>, Model>;
 

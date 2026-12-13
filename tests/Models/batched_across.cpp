@@ -473,7 +473,7 @@ scaledRangeModel(Emrys::Batched batched)
 using Resizable = Linear<Eigen::Dynamic>;
 
 // turnModel() over a Resizable state, batched, with the additive noise of one step of timeStep, so that it is
-// given to a filter by FixedStepModel{model, Resizable{4}, timeStep}.
+// given to a filter by FixedStepModel{model, Resizable{4}, timeStep, stepCaches<...>}.
 auto
 resizableTurnModel(Emrys::Batched batched)
 {
@@ -1399,7 +1399,13 @@ TEST(BatchedAcross, MixtureFilterOverSizesGivenAtRunTimeStagesSigmaPoints)
     auto const mixture = makeResizableMixture();
     auto const z = Eigen::Vector2d{3.0, 0.5};
     auto filter = Emrys::GaussianMixtureFilter{
-        Emrys::FixedStepModel{resizableTurnModel(Emrys::batched()), Resizable{4}, timeStep, methods::unscented()},
+        Emrys::FixedStepModel{
+            resizableTurnModel(Emrys::batched()),
+            Resizable{4},
+            timeStep,
+            methods::unscented(),
+            Emrys::stepCaches<Emrys::StepCaches::Noise>
+        },
         mixture
     };
     resetCalls();
@@ -1413,7 +1419,13 @@ TEST(BatchedAcross, MixtureFilterOverSizesGivenAtRunTimeStagesSigmaPoints)
     for (Eigen::Index i = 0; i < mixture.size(); ++i)
     {
         auto alone = Emrys::KalmanFilter{
-            Emrys::FixedStepModel{resizableTurnModel(Emrys::batched()), Resizable{4}, timeStep, methods::unscented()},
+            Emrys::FixedStepModel{
+                resizableTurnModel(Emrys::batched()),
+                Resizable{4},
+                timeStep,
+                methods::unscented(),
+                Emrys::stepCaches<Emrys::StepCaches::Noise>
+            },
             mixture[i].component
         };
         alone.propagate();

@@ -58,6 +58,9 @@ struct Maneuver : Named<Cruise, Turn>
 
 using State = Composite<Position, Velocity>;
 
+/// The caches the covariance and information forms read, and that a filter's binding adds by default.
+constexpr StepCaches noiseAndTransition = StepCaches::Noise | StepCaches::Transition;
+
 constexpr double timeStep = 0.1;
 
 template <typename Scalar = double>
@@ -121,8 +124,13 @@ TEST(FixedStepBinding, AnUnboundStepConvertsToTheModelOverASpace)
     static_assert(std::is_same_v<Emrys::DefaultMethodFor<Step>, methods::Linearized>);
     EXPECT_EQ(step.timeStep(), timeStep);
 
-    FixedStepModel<State, Motion> const bound = step;
-    auto const byHand = FixedStepModel{makeModel(), State{}, timeStep};
+    FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition> const bound = step;
+    auto const byHand = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
     EXPECT_EQ(bound.timeStep(), timeStep);
     expectSame(bound.noise(), byHand.noise());
     expectSame(bound.transition(), byHand.transition());
@@ -154,23 +162,29 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
     auto single = KalmanFilter{Emrys::fixedStep(makeModel<float>(), timeStep), makeInitial<float>()};
     static_assert(std::is_same_v<
                   decltype(single)::ModelType,
-                  FixedStepModel<State, decltype(makeModel<float>()), methods::Linearized, float>>);
+                  FixedStepModel<State, decltype(makeModel<float>()), methods::Linearized, float, noiseAndTransition>>);
     EXPECT_EQ(single.model().timeStep(), 0.1f);
 
     // Each filter keeps the caches its form reads, and no others: the covariance and information
-    // forms none, the square-root form the factor of the noise, and the square-root information
-    // form that and the inverse of the transition.
-    static_assert(std::is_same_v<decltype(bound)::ModelType, FixedStepModel<State, Motion>>);
+    // forms the noise and the transition, the square-root form the factor of the noise too, and the
+    // square-root information form that and the inverse of the transition.
+    static_assert(std::is_same_v<
+                  decltype(bound)::ModelType,
+                  FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>);
     static_assert(!decltype(bound)::ModelType::HoldsNoiseRoot && !decltype(bound)::ModelType::HoldsTransitionInverse);
 
     auto root = Emrys::SqrtKalmanFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toSqrt(makeInitial()).value()};
-    static_assert(std::is_same_v<
-                  decltype(root)::ModelType,
-                  FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
+    static_assert(
+        std::is_same_v<
+            decltype(root)::ModelType,
+            FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition | StepCaches::NoiseRoot>>
+    );
     EXPECT_TRUE(root.propagate());
 
     auto info = Emrys::InfoFilter{Emrys::fixedStep(makeModel(), timeStep), Emrys::toInfo(makeInitial()).value()};
-    static_assert(std::is_same_v<decltype(info)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(std::is_same_v<
+                  decltype(info)::ModelType,
+                  FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>);
     EXPECT_TRUE(info.propagate());
 
     auto rootInfo =
@@ -182,7 +196,7 @@ TEST(FixedStepBinding, KalmanFiltersBindTheStepToTheirState)
                       Motion,
                       methods::Linearized,
                       double,
-                      StepCaches::NoiseRoot | StepCaches::TransitionInverse>>);
+                      noiseAndTransition | StepCaches::NoiseRoot | StepCaches::TransitionInverse>>);
     EXPECT_TRUE(rootInfo.propagate());
 
     // A model built by hand, which holds no caches, converts to the one a filter keeps, the caches
@@ -226,8 +240,8 @@ TEST(FixedStepBinding, SwitchingFiltersBindEachModel)
         double,
         Emrys::ByMode<
             Maneuver,
-            Emrys::When<Cruise, FixedStepModel<State, Motion>>,
-            Emrys::When<Turn, FixedStepModel<State, Motion>>>>;
+            Emrys::When<Cruise, FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>,
+            Emrys::When<Turn, FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>>>;
     auto bound = Emrys::ImmFilter{chain, motion, makeHybrid()};
     static_assert(std::is_same_v<decltype(bound)::ModelType, Bound>);
     static_assert(Emrys::isFixedStep<decltype(bound)::ModelType>);
@@ -260,14 +274,18 @@ TEST(FixedStepBinding, ParticleFiltersBindTheStepToTheSpaceTheyMove)
     auto const initial = makeInitial();
     auto const particles = Emrys::ParticleSet<State>{State{}, Emrys::drawSamples(initial.toDensity().value(), 50, rng)};
     auto particleFilter = Emrys::ParticleFilter{Emrys::fixedStep(makeModel(), timeStep), particles};
-    static_assert(std::is_same_v<
-                  decltype(particleFilter)::ModelType,
-                  FixedStepModel<State, Motion, methods::Linearized, double, StepCaches::NoiseRoot>>);
+    static_assert(
+        std::is_same_v<
+            decltype(particleFilter)::ModelType,
+            FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition | StepCaches::NoiseRoot>>
+    );
     particleFilter.propagate(rng);
 
     auto const split = Emrys::drawParticleGaussian<Position>(initial, 50, rng);
     auto rb = Emrys::RbParticleFilter{Emrys::fixedStep(makeModel(), timeStep), split};
-    static_assert(std::is_same_v<decltype(rb)::ModelType, FixedStepModel<State, Motion>>);
+    static_assert(std::is_same_v<
+                  decltype(rb)::ModelType,
+                  FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>);
     rb.propagate(rng);
 
     using Grid = Composite<Position, Bias, Drift>;

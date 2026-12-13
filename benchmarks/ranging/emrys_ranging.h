@@ -150,7 +150,12 @@ private:
     using StateVector = Eigen::Matrix<Scalar, ScenarioType::StateSize, 1>;
     using StateMatrix = Eigen::Matrix<Scalar, ScenarioType::StateSize, ScenarioType::StateSize>;
     using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
-    using StepModel = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, Scalar>;
+    using StepModel = Emrys::FixedStepModel<
+        State,
+        Model,
+        Emrys::methods::Linearized,
+        Scalar,
+        Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>;
 
     /// The measurement model of the position by the function \a function, with \a calls, how it is

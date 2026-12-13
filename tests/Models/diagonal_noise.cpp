@@ -427,7 +427,12 @@ expectPropagatesAsTheDenseQ(DiagonalFilter diagonal, DenseFilter dense, double t
 // diagonal on that block's coordinates.
 TEST(DiagonalNoise, AFixedStepHoldsADiagonalQ)
 {
-    auto const diagonal = Emrys::FixedStepModel{constantVelocity(processVariances.asDiagonal()), State{}, timeStep};
+    auto const diagonal = Emrys::FixedStepModel{
+        constantVelocity(processVariances.asDiagonal()),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise>
+    };
     using DiagonalQ = decltype(diagonal)::NoiseMatrix;
     static_assert(Emrys::DiagonalExpression<DiagonalQ>);
     EXPECT_EQ(diagonal.noise().diagonal(), processVariances);
@@ -437,8 +442,12 @@ TEST(DiagonalNoise, AFixedStepHoldsADiagonalQ)
     auto const rooted = Rooted{diagonal};
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(rooted.noiseRoot())>, DiagonalQ>);
     EXPECT_EQ(rooted.noiseRoot().diagonal(), processVariances.cwiseSqrt());
-    auto const dense =
-        Emrys::FixedStepModel{constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()}), State{}, timeStep};
+    auto const dense = Emrys::FixedStepModel{
+        constantVelocity(Eigen::Matrix4d{processVariances.asDiagonal()}),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise>
+    };
     static_assert(!Emrys::DiagonalExpression<decltype(dense)::NoiseMatrix>);
 
     auto const velocityOnly = processModel(
@@ -507,8 +516,10 @@ TEST(DiagonalNoise, ParticlesAndSimulationDrawADiagonalQAsTheDenseQ)
         EXPECT_LT((diagonal.state().state(i) - dense.state().state(i)).cwiseAbs().maxCoeff(), 1e-14) << i;
     }
 
-    auto const diagonalStep = Emrys::FixedStepModel{diagonalModel, State{}, timeStep};
-    auto const denseStep = Emrys::FixedStepModel{denseModel, State{}, timeStep};
+    auto const diagonalStep =
+        Emrys::FixedStepModel{diagonalModel, State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>};
+    auto const denseStep =
+        Emrys::FixedStepModel{denseModel, State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>};
     auto simulateRng = std::mt19937_64{3};
     auto referenceRng = std::mt19937_64{3};
     Eigen::Vector4d const truth = initial.mean();

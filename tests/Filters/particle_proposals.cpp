@@ -185,7 +185,8 @@ TEST(ParticleProposals, TheOptimalProposalWeightsByTheStateMovedFrom)
     auto const stepped = filter.step(1.0, observe(Emrys::methods::linearized(), fixModel(0.25), z), rng);
     ASSERT_TRUE(stepped.has_value());
     ASSERT_TRUE(stepped->accepted);
-    Eigen::Matrix4d const q = FixedStepModel{makeModel(), State{}, 1.0}.noise();
+    Eigen::Matrix4d const q =
+        FixedStepModel{makeModel(), State{}, 1.0, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
     Eigen::Matrix2d const s = q.topLeftCorner<2, 2>() + 0.25 * Eigen::Matrix2d::Identity();
     auto const llt = Eigen::LLT<Eigen::Matrix2d>{s};
     Eigen::ArrayXd expected(before.size());
@@ -336,7 +337,8 @@ TEST(ParticleProposals, AGuidedStepKeepsItsPrecisionUnderAFarMorePreciseMeasurem
     ASSERT_TRUE(stepped->accepted);
     Eigen::MatrixXd const positions = filter.state().states().topRows(2);
     EXPECT_LT((positions.colwise() - z).cwiseAbs().maxCoeff(), 1e-7);
-    Eigen::Matrix4d const q = FixedStepModel{makeModel(), State{}, 1.0}.noise();
+    Eigen::Matrix4d const q =
+        FixedStepModel{makeModel(), State{}, 1.0, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
     Eigen::Matrix2d const s = q.topLeftCorner<2, 2>() + variance * Eigen::Matrix2d::Identity();
     auto const llt = Eigen::LLT<Eigen::Matrix2d>{s};
     Eigen::ArrayXd expected(before.size());

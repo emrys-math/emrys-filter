@@ -359,7 +359,10 @@ TEST(PagesSmoothers, Particles) {
     // snippet: backward-simulation
     // The density of the state after a step given the state before it, up
     // to a constant: here the model's own, a Gaussian about the transition.
-    auto const step = Emrys::FixedStepModel{motion, State{}, dt};
+    // The step holds the noise and the transition it is asked for.
+    using enum Emrys::StepCaches;
+    auto const caches = Emrys::stepCaches<Noise | Transition>;
+    auto const step = Emrys::FixedStepModel{motion, State{}, dt, caches};
     Eigen::LLT<Eigen::Matrix4d> const noise{step.noise()};
     auto const logTransition = [&](auto const & from, auto const & to) {
         Eigen::Vector4d const residual = to - step.transition() * from;

@@ -254,14 +254,13 @@ TEST(ModelMoves, EachHolderMovesTheModelOnce)
         }),
         3
     );
-    // The FixedStepModel and the filter, and between them, for a form that reads a factor of the noise, the
-    // FixedStepModel that holds one.
+    // The FixedStepModel, which holds no cache, the FixedStepModel that holds those the form reads, and the filter.
     expectMoves(
         "KalmanFilter of a FixedStepModel",
         countsOf([] {
             return Emrys::KalmanFilter{Emrys::FixedStepModel{makeModel(), State{}, 0.1}, makeInitial()};
         }),
-        2
+        3
     );
     expectMoves(
         "SqrtKalmanFilter of a FixedStepModel",

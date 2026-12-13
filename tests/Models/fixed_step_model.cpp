@@ -23,6 +23,7 @@ using Emrys::OrnsteinUhlenbeck;
 using Emrys::RadiansPi;
 using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
+using Emrys::StepCaches;
 using Emrys::TimeConstant;
 
 namespace methods = Emrys::methods;
@@ -157,14 +158,16 @@ using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>>;
 
 TYPED_TEST_SUITE(FixedStepMethodTest, Methods);
 
-// The model deduces its type, keeps its step, model, and method, and caches the closed-form noise
-// and, under Linearized, the closed-form transition from the model's transition().
+// The model deduces its type, caches from stepCaches<...>, keeps its step, model, and method, and
+// caches the closed-form noise and, under Linearized, the closed-form transition from the model's
+// transition().
 TEST(FixedStepModel, CachesTheClosedFormNoiseAndTransition)
 {
-    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
-    static_assert(
-        std::is_same_v<decltype(model), FixedStepModel<State, decltype(makeModel()), methods::Linearized> const>
-    );
+    constexpr StepCaches both = StepCaches::Noise | StepCaches::Transition;
+    auto const model = FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<both>};
+    static_assert(std::is_same_v<
+                  decltype(model),
+                  FixedStepModel<State, decltype(makeModel()), methods::Linearized, double, both> const>);
     static_assert(
         Emrys::isFixedStep<std::remove_const_t<decltype(model)>> && !Emrys::isFixedStep<decltype(makeModel())>
     );
@@ -177,11 +180,36 @@ TEST(FixedStepModel, CachesTheClosedFormNoiseAndTransition)
     Vector7 const x = makeState().mean();
     EXPECT_EQ(model.propagate(State{}, x), Emrys::propagate(State{}, x, makeModel(), timeStep));
 
-    auto const unscented = FixedStepModel{makeModel(), State{}, timeStep, methods::unscented<0.5>()};
+    auto const unscented =
+        FixedStepModel{makeModel(), State{}, timeStep, methods::unscented<0.5>(), Emrys::stepCaches<StepCaches::Noise>};
     static_assert(!decltype(unscented)::CachesTransition);
     static_assert(std::is_same_v<decltype(unscented)::MethodType, methods::Unscented<0.5>>);
     EXPECT_EQ(unscented.method().alpha, 0.5);
     EXPECT_LT((unscented.noise() - processNoise()).norm(), 1e-14);
+}
+
+// A model built by hand holds no cache unless told; propagate() and propagateJoint() compute what they
+// read for the call, and give what a model holding it gives, bitwise.
+TEST(FixedStepModel, HoldsNoCacheByDefaultAndPropagatesWithout)
+{
+    auto const bare = FixedStepModel{makeModel(), State{}, timeStep};
+    static_assert(std::is_same_v<
+                  decltype(bare),
+                  FixedStepModel<State, decltype(makeModel()), methods::Linearized, double, StepCaches::None> const>);
+    static_assert(!decltype(bare)::HoldsNoise && !decltype(bare)::CachesTransition && decltype(bare)::FixesTransition);
+
+    auto const held =
+        FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<StepCaches::Noise | StepCaches::Transition>};
+    auto const prior = makeState();
+    auto const propagated = Emrys::propagate(prior, bare);
+    auto const expected = Emrys::propagate(prior, held);
+    EXPECT_EQ(propagated.mean(), expected.mean());
+    EXPECT_EQ(propagated.covarianceLower(), expected.covarianceLower());
+
+    auto const joint = Emrys::propagateJoint(prior, bare);
+    auto const expectedJoint = Emrys::propagateJoint(prior, held);
+    EXPECT_EQ(joint.propagated.covarianceLower(), expectedJoint.propagated.covarianceLower());
+    EXPECT_EQ(joint.cross, expectedJoint.cross);
 }
 
 // A filter's method parameter defaults to DefaultMethodFor its model, the model's own for a fixed
@@ -292,7 +320,7 @@ TEST(FixedStepModel, ACachedTransitionWrapsAPeriodicBlock)
     using Turning = Composite<Heading, Rate>;
     auto const continuous = ConstantVelocity<Heading, Rate>{0.01};
     auto const model = FixedStepModel{continuous, Turning{}, timeStep};
-    static_assert(decltype(model)::CachesTransition);
+    static_assert(decltype(model)::FixesTransition);
     auto const x =
         GaussianParams<Turning>{Turning{}, Eigen::Vector2d{3.0, 0.6}, Eigen::Matrix2d{{0.01, 0.002}, {0.002, 0.04}}};
 

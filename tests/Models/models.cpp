@@ -237,9 +237,9 @@ untransitioned()
     );
 }
 
-// Whether a fixed step over a process model caches its transition matrix in State.
+// Whether a fixed step over a process model has a fixed transition matrix in State, which it can cache.
 template <typename Model>
-constexpr bool hasTransition = Emrys::FixedStepModel<State, Model>::CachesTransition;
+constexpr bool hasTransition = Emrys::FixedStepModel<State, Model>::FixesTransition;
 
 template <typename Method>
 class ModelMethodTest : public ::testing::Test
@@ -259,7 +259,7 @@ TEST(ProcessModel, PartsComposeTheTransitionAndNoise)
     auto const model = makeModel();
     Vector7 const x = makeState().mean();
     EXPECT_LT((Emrys::propagate(State{}, x, model, timeStep) - transitionMatrix() * x).norm(), 1e-14);
-    auto const fixed = Emrys::FixedStepModel{model, State{}, timeStep};
+    auto const fixed = Emrys::FixedStepModel{model, State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>};
     EXPECT_LT((fixed.noise() - processNoise()).norm(), 1e-14);
     EXPECT_TRUE(model.partitions(State{}));
 }
@@ -269,7 +269,13 @@ TEST(ProcessModel, PartsComposeTheTransitionAndNoise)
 // differentiates the model.
 TEST(ProcessModel, TransitionMatrixFromTheParts)
 {
-    EXPECT_LT((Emrys::FixedStepModel{makeModel(), State{}, timeStep}.transition() - transitionMatrix()).norm(), 1e-15);
+    EXPECT_LT(
+        (Emrys::FixedStepModel{makeModel(), State{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Transition>}
+             .transition()
+         - transitionMatrix())
+            .norm(),
+        1e-15
+    );
 
     auto const evaluated =
         blockwise(ConstantAcceleration<Position, Velocity, Acceleration>{jerkDensity}, untransitioned());
@@ -356,7 +362,8 @@ TEST(ProcessModel, ConstantVelocityWithADensityMatrix)
         RandomWalk<Bias>{0.01}
     );
     ASSERT_TRUE(model.partitions(Nested{}));
-    auto const noise = Emrys::FixedStepModel{model, Nested{}, timeStep}.noise();
+    auto const noise =
+        Emrys::FixedStepModel{model, Nested{}, timeStep, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
     EXPECT_NEAR(noise(0, 0), 0.01 * timeStep, 1e-15);
     EXPECT_LT((noise.block<2, 2>(1, 1) - std::pow(timeStep, 3) / 3 * density).norm(), 1e-15);
     EXPECT_LT((noise.block<2, 2>(1, 3) - timeStep * timeStep / 2 * density).norm(), 1e-15);
@@ -383,7 +390,12 @@ TEST(ProcessModel, RandomWalkOnAnAttitude)
     Eigen::Matrix4d expectedNoise = Eigen::Matrix4d::Zero();
     expectedNoise.topLeftCorner<3, 3>() = timeStep * density;
     expectedNoise(3, 3) = 0.01 * timeStep;
-    auto const fixed = Emrys::FixedStepModel{model, Oriented{}, timeStep};
+    auto const fixed = Emrys::FixedStepModel{
+        model,
+        Oriented{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
     EXPECT_LT((fixed.noise() - expectedNoise).norm(), 1e-15);
     EXPECT_EQ(fixed.transition(), Eigen::Matrix4d::Identity());
 

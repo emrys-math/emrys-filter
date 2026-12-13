@@ -229,7 +229,8 @@ TEST(PosteriorCramerRaoBound, OneTruthIsAnExtendedKalmanFilterOnTheTruth)
             Matrix4 f = Matrix4::Identity();
             f.topRightCorner<2, 2>() = Eigen::Matrix2d::Identity();
             Matrix4 const propagated =
-                f * initial.covarianceLower() * f.transpose() + Emrys::FixedStepModel{model, State{}, 1.0}.noise();
+                f * initial.covarianceLower() * f.transpose()
+                + Emrys::FixedStepModel{model, State{}, 1.0, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
             Matrix4 info = propagated.inverse();
             for (auto const & anchor : anchors)
             {
@@ -404,7 +405,7 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
     auto const variances = Vector6{4.0, 4.0, 1.0, 1.0, 0.5, 0.5};
     auto const initial = GaussianParams<Biased>{Biased{}, Vector6::Zero(), Matrix6{variances.asDiagonal()}};
     auto const model = blockwise(makeModel(), Constant<Bias>{});
-    Matrix6 const noise = FixedStepModel{model, Biased{}, 1.0}.noise();
+    Matrix6 const noise = FixedStepModel{model, Biased{}, 1.0, Emrys::stepCaches<Emrys::StepCaches::Noise>}.noise();
     ASSERT_EQ(noise.bottomRows<2>(), (Eigen::Matrix<double, 2, 6>::Zero()));
     auto const fix = measurementModel(
         affine(on<Position>(Eigen::Matrix2d::Identity()), on<Bias>(Eigen::Matrix2d::Identity())),

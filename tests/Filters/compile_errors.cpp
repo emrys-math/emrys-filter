@@ -874,6 +874,16 @@ rbLikelihoodConsider()
 
 // A filter whose fixed-step model type is named by hand without the caches its form reads: a
 // filter deduced from fixedStep() or from a FixedStepModel keeps them [fixed-step-models].
+#if defined(KALMAN_FIXED_STEP_WITHOUT_TRANSITION)  // static_assert: ProcessModel.h: a filter's fixed-step model keeps
+[[maybe_unused]] void
+kalmanFixedStepWithoutTransition()
+{
+    using Noise = Emrys::FixedStepModel<State, Model, Emrys::methods::Linearized, double, Emrys::StepCaches::Noise>;
+    auto filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Noise>{Noise{makeModel(), State{}, 1.0}, makeInitial()};
+    filter.propagate();
+}
+#endif
+
 #if defined(SQRT_FIXED_STEP_WITHOUT_ROOT)  // static_assert: FormSteps.h: a square-root filter's fixed-step model
 [[maybe_unused]] void
 sqrtFixedStepWithoutRoot()

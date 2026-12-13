@@ -4661,17 +4661,23 @@ propagate(
 }
 
 /** \ingroup Models
- * The matrices a FixedStepModel computes once beside \f$ Q \f$ and \f$ F \f$, for the forms that read
- * them: a factor of the noise, which the square-root forms and the particle filter add the noise
- * through, and the inverse of the transition, which the square-root information form propagates
- * through. A filter keeps the ones its form reads (decisions.md [fixed-step-models]), so a set is
- * named by hand only to read one from a model made outside a filter. The values combine with \c |.
+ * The matrices a FixedStepModel computes once, for the forms that read them: the noise \f$ Q \f$ and
+ * the transition \f$ F \f$, which every Kalman form reads; a factor of the noise, which the
+ * square-root forms and the particle filter add the noise through; and the inverse of the
+ * transition, which the square-root information form propagates through. A filter keeps the ones its
+ * form reads (decisions.md [fixed-step-models]). A model built by hand holds none unless told otherwise, by
+ * <tt>stepCaches<...></tt> among its constructor's arguments; a filter given it adds the ones its form
+ * reads, and a free propagate() the ones it reads, computing them where the model lacks them. The values
+ * combine with \c |, and a factor of \f$ Q \f$ or the inverse of \f$ F \f$ brings the matrix it is
+ * made from.
  */
 enum class StepCaches : unsigned char
 {
-    None = 0,              ///< neither
-    NoiseRoot = 1,         ///< \f$ G \f$ with \f$ G G^T = Q \f$
-    TransitionInverse = 2  ///< \f$ F^{-1} \f$, where the model caches \f$ F \f$
+    None = 0,               ///< nothing: the model, its method, and its step alone
+    NoiseRoot = 1,          ///< \f$ G \f$ with \f$ G G^T = Q \f$
+    TransitionInverse = 2,  ///< \f$ F^{-1} \f$, where the model's transition is fixed
+    Noise = 4,              ///< \f$ Q \f$
+    Transition = 8          ///< \f$ F \f$, where the model's transition is fixed
 };
 
 /** \ingroup Models
@@ -4693,7 +4699,29 @@ holds(StepCaches caches, StepCaches cache)
     return (static_cast<unsigned char>(caches) & static_cast<unsigned char>(cache)) != 0;
 }
 
+/** The caches every Kalman form's propagation reads: \f$ Q \f$ and \f$ F \f$. */
+inline constexpr StepCaches propagationStepCaches = StepCaches::Noise | StepCaches::Transition;
+
 }  // namespace internal
+
+/** \ingroup Models
+ * The type of stepCaches: the caches \a Caches_ as a constructor argument of a FixedStepModel, which its
+ * deduction guides read.
+ */
+template <StepCaches Caches_>
+struct StepCachesTag
+{
+    static constexpr StepCaches Caches = Caches_;  ///< the caches named
+};
+
+/** \ingroup Models
+ * The caches \a Caches_ for a FixedStepModel built by hand, as its last constructor argument:
+ * <tt>FixedStepModel{model, space, dt, stepCaches<StepCaches::Noise | StepCaches::Transition>}</tt> holds
+ * \f$ Q \f$ and \f$ F \f$, which noise() and transition() then read. Without it the model holds none
+ * (StepCaches::None).
+ */
+template <StepCaches Caches_>
+inline constexpr StepCachesTag<Caches_> stepCaches{};
 
 template <
     Space Space_,
@@ -5648,6 +5676,12 @@ struct NoTransition
 struct NoCache
 {};
 
+/** The source of the space a FixedStepModel converted without one computes a missing cache over: the
+ * space's one instance.
+ */
+struct OneInstance
+{};
+
 }  // namespace internal
 
 /** \ingroup Models
@@ -5886,10 +5920,11 @@ boundSpace()
  * done once.
  *
  * \a Model_, a ProcessModel, is taken over the step \a dt, by \a Method_, in \a Space_. The process
- * noise \f$ Q \f$ is computed at construction. Under the Linearized method the transition \f$ F \f$
- * is too, when the model is affine in everything it reads, returns its Jacobian, and reads no input
- * of the call, as the built-in models are. Otherwise, and under the other methods, which depend on
- * the state, the model caches only \f$ Q \f$.
+ * noise \f$ Q \f$ is computed at construction where \a Caches_ names it. Under the Linearized method the
+ * step fixes the transition \f$ F \f$ too, when the model is affine in everything it reads, returns its
+ * Jacobian, and reads no input of the call, as the built-in models are (FixesTransition), and the model
+ * computes it where \a Caches_ names it (CachesTransition). Otherwise, and under the other methods, which
+ * depend on the state, there is no \f$ F \f$ to cache.
  *
  * Its propagations take no time step: propagate(prior, model, args...), and a filter that owns one
  * has <tt>propagate(args...)</tt> in place of <tt>propagate(dt, args...)</tt>. The model carries
@@ -5904,12 +5939,17 @@ boundSpace()
  * filter.propagate();
  * \endcode
  *
- * Built directly, <tt>FixedStepModel{model, space, dt}</tt>, it gives its cached matrices to read.
+ * Built directly, <tt>FixedStepModel{model, space, dt, stepCaches<StepCaches::Noise | StepCaches::Transition>}</tt>
+ * gives the matrices it caches to read.
  *
- * The factor of \f$ Q \f$ and the inverse of \f$ F \f$ are computed only where \a Caches_ names them,
- * none by default (StepCaches). A filter keeps the model with the ones its form reads, converted
- * from the one it is given, so a filter in covariance form holds neither and links neither
- * factorization. A propagation that reads one from a model without it fails to compile.
+ * Each matrix is computed only where \a Caches_ names it (StepCaches), none by default; a model built by
+ * hand names them by <tt>stepCaches<...></tt>. A filter keeps the model with the ones its form reads,
+ * converted from the one it is given, so a filter in covariance form holds neither factorization and
+ * links neither. A filter whose model type is named by hand, so that nothing converts it, names the caches
+ * its form reads, and its fixed-step propagation fails to compile without them. A free propagate() or propagateJoint()
+ * given a model without \f$ Q \f$ or \f$ F \f$ computes them for that call. Over a space sized at run time a conversion
+ * has no space to compute a missing matrix over, so a model given to a filter there names the caches the filter reads;
+ * and noise() or transition() of a model that does not hold it fails to compile.
  *
  * With \f$ F \f$ and \f$ Q \f$ fixed, an affine model's propagation is the time-invariant case of
  * \ref Kalman1960 "Kalman (1960)": \f$ \mu' = F \mu \f$ and \f$ P' = F P F^T + Q \f$.
@@ -5918,7 +5958,7 @@ boundSpace()
  * \tparam Model_   the process model, which writes every block of the space
  * \tparam Method_  the propagation method, Linearized by default
  * \tparam Scalar_  scalar type of the cached matrices, \c double by default
- * \tparam Caches_  the matrices computed once beside \f$ Q \f$ and \f$ F \f$, none by default
+ * \tparam Caches_  the matrices computed once, none by default
  *
  * \sa fixedStep(), UnboundFixedStep, processModel(), isFixedStep, StepCaches, \ref Models
  */
@@ -5947,24 +5987,31 @@ public:
     /// whether the model reads blocks of the state alone, so a step needs no input of the call
     static constexpr bool ReadsOnlyState = internal::readsOnlyState<Model_, Space_>();
 
-    /** Whether the model caches the transition: under Linearized, for a model that is affine in
+    /** Whether the model's transition is fixed: under Linearized, for a model that is affine in
      * everything it reads, returns its Jacobian, and reads no input of the call, so that the
      * Jacobian of its step is the same at every state.
      */
-    static constexpr bool CachesTransition = std::is_same_v<Method_, methods::Linearized> && ReadsOnlyState
-                                          && internal::returnsStepJacobianIn<Model_, Space_, Scalar_>
-                                          && internal::affineInEverything<Model_>();
+    static constexpr bool FixesTransition = std::is_same_v<Method_, methods::Linearized> && ReadsOnlyState
+                                         && internal::returnsStepJacobianIn<Model_, Space_, Scalar_>
+                                         && internal::affineInEverything<Model_>();
 
-    /// the matrices computed once beside \f$ Q \f$ and \f$ F \f$
+    /// the matrices computed once
     static constexpr StepCaches Caches = Caches_;
 
     /// whether the model holds a factor of \f$ Q \f$
     static constexpr bool HoldsNoiseRoot = internal::holds(Caches_, StepCaches::NoiseRoot);
 
-    /// whether the model holds the inverse of \f$ F \f$, or nothing where \f$ F \f$ is singular: where it caches \f$ F
-    /// \f$
+    /// whether the model holds \f$ Q \f$: where the caches name it or its factor
+    static constexpr bool HoldsNoise = internal::holds(Caches_, StepCaches::Noise) || HoldsNoiseRoot;
+
+    /// whether the model holds the inverse of \f$ F \f$, or nothing where \f$ F \f$ is singular: where its
+    /// transition is fixed and the caches name the inverse
     static constexpr bool HoldsTransitionInverse =
-        CachesTransition && internal::holds(Caches_, StepCaches::TransitionInverse);
+        FixesTransition && internal::holds(Caches_, StepCaches::TransitionInverse);
+
+    /// whether the model caches the transition: where it is fixed and the caches name it or its inverse
+    static constexpr bool CachesTransition =
+        FixesTransition && (internal::holds(Caches_, StepCaches::Transition) || HoldsTransitionInverse);
 
     /** \a model taken over the step \a dt in \a space, propagating by \a method. The step is any
      * TimeStep, converted once to \a Scalar_ (see \ref Time).
@@ -5973,10 +6020,36 @@ public:
         : FixedStepModel{std::in_place, std::move(model), space, internal::toScalarTime<Scalar_>(dt), std::move(method)}
     {}
 
-    /** \a other with the caches \a Caches_ in place of its own: its model, step, \f$ Q \f$, and
-     * \f$ F \f$ are copied, and a cache it doesn't hold is computed. Implicit, so that a filter keeps
-     * the caches its form reads from the model it is given, and a model assigned to a filter's
-     * converts.
+    /** \a model taken over the step \a dt in \a space, holding the caches \a Caches_ that \a caches,
+     * stepCaches, names: <tt>FixedStepModel{model, space, dt, stepCaches<StepCaches::Noise>}</tt>.
+     */
+    FixedStepModel(
+        Model_ model,
+        Space_ const & space,
+        TimeStep<Scalar_> auto const & dt,
+        [[maybe_unused]] StepCachesTag<Caches_> caches
+    )
+        : FixedStepModel{std::move(model), space, dt, Method_{}}
+    {}
+
+    /** \a model taken over the step \a dt in \a space, propagating by \a method, holding the caches
+     * \a Caches_ that \a caches, stepCaches, names.
+     */
+    FixedStepModel(
+        Model_ model,
+        Space_ const & space,
+        TimeStep<Scalar_> auto const & dt,
+        Method_ method,
+        [[maybe_unused]] StepCachesTag<Caches_> caches
+    )
+        : FixedStepModel{std::move(model), space, dt, std::move(method)}
+    {}
+
+    /** \a other with the caches \a Caches_ in place of its own: its model, step, and the caches both
+     * hold are copied, and a cache it doesn't hold is computed. Implicit, so that a filter keeps the
+     * caches its form reads from the model it is given, and a model assigned to a filter's
+     * converts. A \f$ Q \f$ or an \f$ F \f$ that \a other doesn't hold is computed over the space's one
+     * instance, so over a space sized at run time \a other must hold them.
      */
     template <StepCaches Other>
         requires(Other != Caches_)
@@ -5984,14 +6057,29 @@ public:
         : m_model{other.model()}
         , m_method{other.method()}
         , m_timeStep{other.timeStep()}
-        , m_noise{other.noise()}
+        , m_noise{noiseFrom(other, m_model, internal::OneInstance{})}
         , m_noiseRoot{rootFrom(other, m_noise)}
-        , m_transition{transitionFrom(other)}
+        , m_transition{transitionFrom(other, m_model, internal::OneInstance{})}
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
 
-    /** \a other with the caches \a Caches_ in place of its own, as from a copy, but with its model
-     * and method moved (decisions.md [moved-models]).
+    /** \a other with the caches \a Caches_ in place of its own, a cache it doesn't hold computed over
+     * \a space: how a free propagate() adds the caches it reads.
+     */
+    template <StepCaches Other>
+        requires(Other != Caches_)
+    FixedStepModel(FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other, Space_ const & space)
+        : m_model{other.model()}
+        , m_method{other.method()}
+        , m_timeStep{other.timeStep()}
+        , m_noise{noiseFrom(other, m_model, space)}
+        , m_noiseRoot{rootFrom(other, m_noise)}
+        , m_transition{transitionFrom(other, m_model, space)}
+        , m_transitionInverse{inverseFrom(other, m_transition)}
+    {}
+
+    /** \a other with the caches \a Caches_ in place of its own, as from a copy, but with its model,
+     * its method, and its \f$ Q \f$ where both hold it moved (decisions.md [moved-models]).
      */
     template <StepCaches Other>
         requires(Other != Caches_)
@@ -5999,9 +6087,9 @@ public:
         : m_model{std::move(other.m_model)}
         , m_method{std::move(other.m_method)}
         , m_timeStep{other.m_timeStep}
-        , m_noise{std::move(other.m_noise)}
+        , m_noise{noiseFrom(std::move(other), m_model, internal::OneInstance{})}
         , m_noiseRoot{rootFrom(other, m_noise)}
-        , m_transition{transitionFrom(other)}
+        , m_transition{transitionFrom(other, m_model, internal::OneInstance{})}
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
 
@@ -6064,20 +6152,48 @@ public:
     }
 
     /** \returns the process noise \f$ Q \f$ over the step, over the space's differences: a dense matrix, or a
-     * diagonal where the model's noise is given by its variances (NoiseMatrix)
+     * diagonal where the model's noise is given by its variances (NoiseMatrix). Held where the caches name it or
+     * its factor (StepCaches::Noise).
      */
     [[nodiscard]] NoiseMatrix const &
     noise() const
+        requires HoldsNoise
     {
         return m_noise;
     }
 
-    /** \returns the transition \f$ F \f$ over the step, over the space's differences */
+    /** The noise of a model that does not hold it, which is refused. */
+    void
+    noise() const
+        requires(!HoldsNoise)
+    {
+        static_assert(
+            HoldsNoise,
+            "the model holds no process noise to read: name it, FixedStepModel{model, space, dt, "
+            "stepCaches<StepCaches::Noise>}"
+        );
+    }
+
+    /** \returns the transition \f$ F \f$ over the step, over the space's differences. Held where the
+     * transition is fixed and the caches name it or its inverse (StepCaches::Transition).
+     */
     [[nodiscard]] MatrixType const &
     transition() const
         requires CachesTransition
     {
         return m_transition;
+    }
+
+    /** The transition of a model that does not hold it, which is refused. */
+    void
+    transition() const
+        requires(!CachesTransition)
+    {
+        static_assert(
+            CachesTransition,
+            "the model holds no transition to read: name it, FixedStepModel{model, space, dt, "
+            "stepCaches<StepCaches::Transition>}, for a model whose transition is fixed (FixesTransition)"
+        );
     }
 
     /** \returns a factor \f$ G \f$ of the noise, \f$ G G^T = Q \f$, computed once (see
@@ -6119,7 +6235,14 @@ public:
     [[nodiscard]] bool
     partitions(Space_ const & space) const
     {
-        return m_model.partitions(space) && m_noise.rows() == differenceDimension(space);
+        if constexpr (HoldsNoise)
+        {
+            return m_model.partitions(space) && m_noise.rows() == differenceDimension(space);
+        }
+        else
+        {
+            return m_model.partitions(space);
+        }
     }
 
 private:
@@ -6136,12 +6259,72 @@ private:
         : m_model{std::forward<M>(model)}
         , m_method{std::forward<N>(method)}
         , m_timeStep{dt}
-        , m_noise{internal::processNoise<Scalar_>(m_model, space, m_timeStep)}
+        , m_noise{noiseOf(m_model, space, m_timeStep)}
         , m_noiseRoot{rootOf(m_noise)}
         , m_transition{transitionOf(m_model, space, m_timeStep)}
         , m_transitionInverse{inverseOf(m_transition)}
     {
         internal::assertPartitions(m_model, space);
+    }
+
+    /** \returns the noise of \a model over the step \a dt in \a space, or nothing where the model
+     * doesn't hold it
+     */
+    [[nodiscard]] static auto
+    noiseOf([[maybe_unused]] Model_ const & model, [[maybe_unused]] Space_ const & space, [[maybe_unused]] Scalar_ dt)
+    {
+        if constexpr (HoldsNoise)
+        {
+            return NoiseMatrix{internal::processNoise<Scalar_>(model, space, dt)};
+        }
+        else
+        {
+            return internal::NoCache{};
+        }
+    }
+
+    /** \returns \a other's noise, or the noise of \a model, the one taken from \a other, computed over
+     * \a source's space where \a other holds none, or nothing where this model doesn't hold it
+     */
+    template <StepCaches Other, typename Source>
+    [[nodiscard]] static auto
+    noiseFrom(
+        [[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other,
+        [[maybe_unused]] Model_ const & model,
+        [[maybe_unused]] Source const & source
+    )
+    {
+        if constexpr (!HoldsNoise)
+        {
+            return internal::NoCache{};
+        }
+        else if constexpr (FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoise)
+        {
+            return NoiseMatrix{other.noise()};
+        }
+        else
+        {
+            return noiseOf(model, spaceOf(source), other.timeStep());
+        }
+    }
+
+    /** \returns \a other's noise, moved, where both hold it, and otherwise as from a copy of \a other */
+    template <StepCaches Other, typename Source>
+    [[nodiscard]] static auto
+    noiseFrom(
+        FixedStepModel<Space_, Model_, Method_, Scalar_, Other> && other,
+        Model_ const & model,
+        Source const & source
+    )
+    {
+        if constexpr (HoldsNoise && FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoise)
+        {
+            return NoiseMatrix{std::move(other.m_noise)};
+        }
+        else
+        {
+            return noiseFrom(std::as_const(other), model, source);
+        }
     }
 
     /** \returns the model's transition matrix over the step \a dt in \a space, or nothing where the
@@ -6168,7 +6351,7 @@ private:
 
     /** \returns a factor of \a noise, or nothing where the model doesn't hold one */
     [[nodiscard]] static auto
-    rootOf([[maybe_unused]] NoiseMatrix const & noise)
+    rootOf([[maybe_unused]] auto const & noise)
     {
         if constexpr (HoldsNoiseRoot)
         {
@@ -6185,10 +6368,7 @@ private:
      */
     template <StepCaches Other>
     [[nodiscard]] static auto
-    rootFrom(
-        [[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other,
-        NoiseMatrix const & noise
-    )
+    rootFrom([[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other, auto const & noise)
     {
         if constexpr (HoldsNoiseRoot && FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoiseRoot)
         {
@@ -6200,18 +6380,29 @@ private:
         }
     }
 
-    /** \returns \a other's transition, or nothing where the model doesn't cache one */
-    template <StepCaches Other>
+    /** \returns \a other's transition, or the transition of \a model, the one taken from \a other,
+     * computed over \a source's space where \a other caches none, or nothing where this model doesn't
+     * cache one
+     */
+    template <StepCaches Other, typename Source>
     [[nodiscard]] static auto
-    transitionFrom([[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other)
+    transitionFrom(
+        [[maybe_unused]] FixedStepModel<Space_, Model_, Method_, Scalar_, Other> const & other,
+        [[maybe_unused]] Model_ const & model,
+        [[maybe_unused]] Source const & source
+    )
     {
-        if constexpr (CachesTransition)
+        if constexpr (!CachesTransition)
+        {
+            return internal::NoTransition{};
+        }
+        else if constexpr (FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::CachesTransition)
         {
             return MatrixType{other.transition()};
         }
         else
         {
-            return internal::NoTransition{};
+            return transitionOf(model, spaceOf(source), other.timeStep());
         }
     }
 
@@ -6236,6 +6427,27 @@ private:
         }
     }
 
+    /** \returns \a space, the space a missing cache is computed over */
+    [[nodiscard]] static Space_ const &
+    spaceOf(Space_ const & space)
+    {
+        return space;
+    }
+
+    /** \returns the space's one instance, which a conversion with no space computes a missing cache over */
+    template <typename Source>
+        requires std::is_same_v<Source, internal::OneInstance>
+    [[nodiscard]] static Space_
+    spaceOf(Source)
+    {
+        static_assert(
+            FixedSizeSpace<Space_> && std::default_initializable<Space_>,
+            "a FixedStepModel over a space sized at run time has no space to compute a cache it lacks over: "
+            "name the caches the filter reads, FixedStepModel{model, space, dt, stepCaches<...>}"
+        );
+        return Space_{};
+    }
+
     /** \returns the inverse of \a transition, or nothing where it is singular or not held */
     [[nodiscard]] static auto
     inverseOf([[maybe_unused]] auto const & transition)
@@ -6254,7 +6466,9 @@ private:
     Model_ m_model;                                   ///< the process model taken over the step
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
     Scalar_ m_timeStep;                               ///< \f$ \Delta t \f$, as a scalar
-    NoiseMatrix m_noise;                              ///< \f$ Q \f$
+
+    /** \f$ Q \f$, where the caches name it or its factor */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<HoldsNoise, NoiseMatrix, internal::NoCache> m_noise;
 
     /** \f$ G \f$ with \f$ G G^T = Q \f$, where the caches name it */
     EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<HoldsNoiseRoot, NoiseMatrix, internal::NoCache> m_noiseRoot;
@@ -6278,6 +6492,14 @@ FixedStepModel(Model, Space, Time) -> FixedStepModel<Space, Model, methods::Line
 template <typename Model, typename Space, typename Time, typename Method>
 FixedStepModel(Model, Space, Time, Method) -> FixedStepModel<Space, Model, Method, double>;
 
+template <typename Model, typename Space, typename Time, StepCaches Caches_>
+FixedStepModel(Model, Space, Time, StepCachesTag<Caches_>)
+    -> FixedStepModel<Space, Model, methods::Linearized, double, Caches_>;
+
+template <typename Model, typename Space, typename Time, typename Method, StepCaches Caches_>
+FixedStepModel(Model, Space, Time, Method, StepCachesTag<Caches_>)
+    -> FixedStepModel<Space, Model, Method, double, Caches_>;
+
 /// \endcond
 
 /** \ingroup Combinators
@@ -6297,12 +6519,12 @@ namespace internal
 {
 
 /** The caches of a FixedStepModel that the fixed-step propagations of the state \a Params read
- * (decisions.md [fixed-step-models]): none, as the covariance and information forms read none.
- * FormSteps.h names the square-root forms', beside the propagations that read them, and a filter
- * whose own steps read one, as the particle filter's do, names it itself.
+ * (decisions.md [fixed-step-models]): \f$ Q \f$ and \f$ F \f$, as the covariance and information forms
+ * read. FormSteps.h names the square-root forms', beside the propagations that read them, and a filter
+ * whose own steps read others, as the particle filter's do, names them itself.
  */
 template <typename Params>
-inline constexpr StepCaches stepCachesRead = StepCaches::None;
+inline constexpr StepCaches stepCachesRead = propagationStepCaches;
 
 /** \returns the caches of a FixedStepModel that a filter over the state \a Params reads: those its
  * components' propagations read (stepCachesRead), for a hybrid or a mixture, whose components are
@@ -6325,7 +6547,7 @@ stepCachesFor()
 /** The process model a filter over \a Space and \a Scalar, whose form reads the caches \a Needs,
  * keeps of \a Model: \a Model itself.
  */
-template <typename Model, typename Space, typename Scalar, StepCaches Needs = StepCaches::None>
+template <typename Model, typename Space, typename Scalar, StepCaches Needs = propagationStepCaches>
 struct BoundStepOf
 {
     using type = Model;  ///< the model
@@ -6357,7 +6579,7 @@ struct BoundStepOf<FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>, Sp
  * keeps of \a Model, which its deduction guides name: a FixedStepModel with those caches for
  * fixedStep()'s result or for a FixedStepModel, and otherwise \a Model.
  */
-template <typename Model, typename Space, typename Scalar, StepCaches Needs = StepCaches::None>
+template <typename Model, typename Space, typename Scalar, StepCaches Needs = propagationStepCaches>
 using BoundStep = typename BoundStepOf<Model, Space, Scalar, Needs>::type;
 
 /** An UnboundFixedStep's method is its own. */
@@ -6472,36 +6694,49 @@ propagate(
 {
     static_assert(std::is_same_v<typename Prior::SpaceType, Space_>, "the model must be over the prior's space");
     static_assert(std::is_same_v<typename Prior::Scalar, Scalar_>, "the model's scalar must be the prior's");
-    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
-    [[maybe_unused]] auto const & space = prior.space();
-    internal::assertPartitions(model, space);
-    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    constexpr StepCaches read = Caches_ | internal::propagationStepCaches;
+    if constexpr (read != Caches_)
     {
-        auto result = internal::gaussianOf(prior);
-        internal::propagateInPlaceByTransition(result, model);
-        // What is returned is symmetric: the upper triangle is the lower's, which a filter that
-        // propagates in place leaves for its next step to mirror.
-        auto & cov = internal::GaussianAccess::moments(result).covarianceLower();
-        cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
-        return result;
+        // The model lacks Q or F, which this propagation reads: they are computed for this call.
+        return Emrys::propagate(
+            prior,
+            FixedStepModel<Space_, Model_, Method_, Scalar_, read>{model, prior.space()},
+            args...
+        );
     }
     else
     {
-        return internal::withReference(
-            [&](auto const & reference, auto const &... inputs) {
-                auto const call = internal::modelWith(std::cref(model.model()), inputs...);
-                auto const resolved = internal::resolveProcess(call, space);
-                return internal::propagateResolved(
-                    model.method(),
-                    prior,
-                    resolved,
-                    model.timeStep(),
-                    model.noise(),
-                    reference
-                );
-            },
-            args...
-        );
+        using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
+        [[maybe_unused]] auto const & space = prior.space();
+        internal::assertPartitions(model, space);
+        if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+        {
+            auto result = internal::gaussianOf(prior);
+            internal::propagateInPlaceByTransition(result, model);
+            // What is returned is symmetric: the upper triangle is the lower's, which a filter that
+            // propagates in place leaves for its next step to mirror.
+            auto & cov = internal::GaussianAccess::moments(result).covarianceLower();
+            cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
+            return result;
+        }
+        else
+        {
+            return internal::withReference(
+                [&](auto const & reference, auto const &... inputs) {
+                    auto const call = internal::modelWith(std::cref(model.model()), inputs...);
+                    auto const resolved = internal::resolveProcess(call, space);
+                    return internal::propagateResolved(
+                        model.method(),
+                        prior,
+                        resolved,
+                        model.timeStep(),
+                        model.noise(),
+                        reference
+                    );
+                },
+                args...
+            );
+        }
     }
 }
 
@@ -6529,42 +6764,57 @@ propagateJoint(
 {
     static_assert(std::is_same_v<typename Prior::SpaceType, Space_>, "the model must be over the prior's space");
     static_assert(std::is_same_v<typename Prior::Scalar, Scalar_>, "the model's scalar must be the prior's");
-    using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
-    [[maybe_unused]] auto const & space = prior.space();
-    internal::assertPartitions(model, space);
-    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    constexpr StepCaches read = Caches_ | internal::propagationStepCaches;
+    if constexpr (read != Caches_)
     {
-        return internal::jointOf(prior, internal::propagateByTransition(prior, model));
+        // The model lacks Q or F, which this propagation reads: they are computed for this call.
+        return Emrys::propagateJoint(
+            prior,
+            FixedStepModel<Space_, Model_, Method_, Scalar_, read>{model, prior.space()},
+            args...
+        );
     }
     else
     {
-        return internal::withReference(
-            [&](auto const & reference, auto const &... inputs) {
-                auto const call = internal::modelWith(std::cref(model.model()), inputs...);
-                auto const resolved = internal::resolveProcess(call, space);
-                return internal::propagateJointWithNoise(
-                    model.method(),
-                    prior,
-                    resolved,
-                    model.timeStep(),
-                    model.noise(),
-                    reference
-                );
-            },
-            args...
-        );
+        using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
+        [[maybe_unused]] auto const & space = prior.space();
+        internal::assertPartitions(model, space);
+        if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+        {
+            return internal::jointOf(prior, internal::propagateByTransition(prior, model));
+        }
+        else
+        {
+            return internal::withReference(
+                [&](auto const & reference, auto const &... inputs) {
+                    auto const call = internal::modelWith(std::cref(model.model()), inputs...);
+                    auto const resolved = internal::resolveProcess(call, space);
+                    return internal::propagateJointWithNoise(
+                        model.method(),
+                        prior,
+                        resolved,
+                        model.timeStep(),
+                        model.noise(),
+                        reference
+                    );
+                },
+                args...
+            );
+        }
     }
 }
 
 namespace internal
 {
 
-/** \returns \a step bound to \a prior's space and scalar: the FixedStepModel over them */
+/** \returns \a step bound to \a prior's space and scalar: the FixedStepModel over them, holding the
+ * caches a propagation reads
+ */
 template <typename Prior, typename Model_, typename Method_, typename Time_>
-[[nodiscard]] FixedStepModel<typename Prior::SpaceType, Model_, Method_, typename Prior::Scalar>
+[[nodiscard]] FixedStepModel<typename Prior::SpaceType, Model_, Method_, typename Prior::Scalar, propagationStepCaches>
 boundToPrior(Prior const & prior, UnboundFixedStep<Model_, Method_, Time_> const & step)
 {
-    return FixedStepModel<typename Prior::SpaceType, Model_, Method_, typename Prior::Scalar>{
+    return FixedStepModel<typename Prior::SpaceType, Model_, Method_, typename Prior::Scalar, propagationStepCaches>{
         step.model(),
         prior.space(),
         step.timeStep(),
@@ -6662,10 +6912,18 @@ propagateInPlace(
     using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
     static_assert(std::is_same_v<Space, Space_>);
     static_assert(std::is_same_v<Scalar, Scalar_>);
-    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    if constexpr (Model::FixesTransition && sizeof...(Args) == 0)
     {
-        assertPartitions(model, state.space());
-        propagateInPlaceByTransition(state, model);
+        static_assert(
+            Model::CachesTransition,
+            "a filter's fixed-step model keeps its transition, which its step fixes: give the filter "
+            "fixedStep(model, dt), or name its model with StepCaches::Noise | StepCaches::Transition"
+        );
+        if constexpr (Model::CachesTransition)
+        {
+            assertPartitions(model, state.space());
+            propagateInPlaceByTransition(state, model);
+        }
     }
     else
     {
@@ -6694,12 +6952,12 @@ propagateInPlace(
 
 /** Whether propagateInPlace(state, model, inputs...) of several %Gaussians in \a Space over the fixed
  * step of \a Model, a FixedStepModel, can be staged as propagateEachByJacobian() stages it: its
- * transition not cached with no inputs, which calls no function, and its method and inner model as
+ * transition not fixed with no inputs, which calls no function, and its method and inner model as
  * stagesPropagation says (decisions.md [batched-functions]).
  */
 template <typename Space, typename Model, typename... Inputs>
 inline constexpr bool stagesFixedStepPropagation = [] {
-    if constexpr (Model::CachesTransition && sizeof...(Inputs) == 0)
+    if constexpr (Model::FixesTransition && sizeof...(Inputs) == 0)
     {
         return false;
     }

@@ -133,7 +133,7 @@ TEST(UnequalDimensions, AFixedStepModelCachesNoTransitionOnAQuaternion)
     auto const model = blockwise(attitudeWalk<Orientation>(0.01), Emrys::ConstantVelocity<Position, Velocity>{0.1});
 
     auto const fixedModel = Emrys::FixedStepModel{model, Motion{}, 1.0};
-    static_assert(!decltype(fixedModel)::CachesTransition);
+    static_assert(!decltype(fixedModel)::FixesTransition);
     auto fixed = KalmanFilter{fixedModel, initial};
     auto continuous = KalmanFilter{model, initial};
     fixed.propagate();

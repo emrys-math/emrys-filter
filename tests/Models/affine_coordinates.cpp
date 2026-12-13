@@ -770,7 +770,7 @@ TEST(ConstantItems, AProcessModelWithoutAFunctionCachesItsTransition)
         Constant<Drift>{}
     );
     static_assert(Emrys::internal::holdsOneStep<std::remove_cvref_t<decltype(model)>>);
-    auto const fixed = Emrys::FixedStepModel{model, Surveyed{}, dt};
+    auto const fixed = Emrys::FixedStepModel{model, Surveyed{}, dt, Emrys::stepCaches<Emrys::StepCaches::Transition>};
     static_assert(decltype(fixed)::CachesTransition);
     Eigen::Matrix<double, 6, 6> f = Eigen::Matrix<double, 6, 6>::Identity();
     f.block<2, 2>(0, 4) = dt * i2;

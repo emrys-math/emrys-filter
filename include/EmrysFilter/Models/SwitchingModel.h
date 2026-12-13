@@ -310,7 +310,7 @@ servesEveryValue(Motion const & motion, ModeSpace const & modeSpace)
 /** The motion \a Motion with each process model bound to \a Space and \a Scalar with the caches
  * \a Needs (see BoundStep).
  */
-template <typename Motion, typename Space, typename Scalar, StepCaches Needs = StepCaches::None>
+template <typename Motion, typename Space, typename Scalar, StepCaches Needs = propagationStepCaches>
 struct BoundMotionOf
 {
     using type = BoundStep<Motion, Space, Scalar, Needs>;  ///< the model, bound

@@ -1001,6 +1001,36 @@ updatedBy(Model const & model)
     bound = Emrys::fixedStep(model, 1.0);
 #endif
 
+#if defined(FIXED_STEP_NOISE_NOT_HELD)  // static_assert: ProcessModel.h: the model holds no process noise to read
+[[maybe_unused]] void
+readNoise()
+{
+    makeFixed().noise();
+}
+#endif
+
+#if defined(FIXED_STEP_TRANSITION_NOT_HELD)  // static_assert: ProcessModel.h: the model holds no transition to read
+[[maybe_unused]] void
+readTransition()
+{
+    makeFixed().transition();
+}
+#endif
+
+#if defined(FIXED_STEP_CACHES_OVER_DYNAMIC_SPACE)  // static_assert: ProcessModel.h: has no space to compute a cache
+[[maybe_unused]] auto const model = Emrys::processModel(
+    Emrys::affine(Eigen::MatrixXd::Identity(4, 4)),
+    Emrys::additiveNoise(Eigen::MatrixXd::Identity(4, 4))
+);
+[[maybe_unused]] auto const bare = Emrys::FixedStepModel{model, Emrys::Linear<Eigen::Dynamic>{4}, 1.0};
+[[maybe_unused]] Emrys::FixedStepModel<
+    Emrys::Linear<Eigen::Dynamic>,
+    std::remove_cvref_t<decltype(model)>,
+    methods::Linearized,
+    double,
+    Emrys::StepCaches::Noise> const held = bare;
+#endif
+
 #if defined(FIXED_STEP_OTHER_SPACE)  // static_assert: ProcessModel.h: the model must be over the prior's space
 [[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<Swapped>{Swapped{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()},

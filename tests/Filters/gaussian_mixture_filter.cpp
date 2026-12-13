@@ -902,7 +902,12 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     using Emrys::FixedStepModel;
     using Emrys::Steps;
 
-    auto const model = FixedStepModel{makeModel(), State{}, timeStep};
+    auto const model = FixedStepModel{
+        makeModel(),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
     using Model = std::remove_const_t<decltype(model)>;
     using Inner = Emrys::KalmanRecursion<Emrys::Gaussian<State>, Model>;
     auto const narrow = makeGaussian(Vector4{0, 0, 1, 0});

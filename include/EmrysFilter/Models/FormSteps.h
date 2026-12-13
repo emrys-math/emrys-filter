@@ -2171,7 +2171,8 @@ propagateInPlace(
  * filter in that form keeps (decisions.md [fixed-step-models]).
  */
 template <typename Space, typename Scalar>
-inline constexpr StepCaches stepCachesRead<SqrtGaussianParams<Space, Scalar>> = StepCaches::NoiseRoot;
+inline constexpr StepCaches stepCachesRead<SqrtGaussianParams<Space, Scalar>> =
+    propagationStepCaches | StepCaches::NoiseRoot;
 
 /** propagate() of the square-root form \a state into itself over \a model's fixed step with
  * \a inputs: by the cached transition and the factor of the noise where the model caches them and
@@ -2198,14 +2199,15 @@ propagateInPlace(
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
     internal::assertPartitions(model, state.space());
-    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    if constexpr (Model::FixesTransition && sizeof...(Args) == 0)
     {
         static_assert(
-            Model::HoldsNoiseRoot,
+            Model::CachesTransition && Model::HoldsNoiseRoot,
             "a square-root filter's fixed-step model keeps the factor of its noise: "
-            "give the filter fixedStep(model, dt), or name its model with StepCaches::NoiseRoot"
+            "give the filter fixedStep(model, dt), or name its model with "
+            "StepCaches::Noise | StepCaches::Transition | StepCaches::NoiseRoot"
         );
-        if constexpr (Model::HoldsNoiseRoot)
+        if constexpr (Model::CachesTransition && Model::HoldsNoiseRoot)
         {
             propagateRoot(state, model.transition(), model.noiseRoot(), model.propagate(state.space(), state.mean()));
         }
@@ -2536,7 +2538,7 @@ propagateInPlace(
  */
 template <typename Space, typename Scalar>
 inline constexpr StepCaches stepCachesRead<SqrtInfoGaussianParams<Space, Scalar>> =
-    StepCaches::NoiseRoot | StepCaches::TransitionInverse;
+    propagationStepCaches | StepCaches::NoiseRoot | StepCaches::TransitionInverse;
 
 /** propagate() of the square-root information form \a state into itself over \a model's fixed
  * step with \a inputs: by the inverse of the cached transition and the factor of the noise where
@@ -2563,15 +2565,15 @@ propagateInPlace(
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
     internal::assertPartitions(model, state.space());
-    if constexpr (Model::CachesTransition && sizeof...(Args) == 0)
+    if constexpr (Model::FixesTransition && sizeof...(Args) == 0)
     {
         static_assert(
-            Model::HoldsNoiseRoot && Model::HoldsTransitionInverse,
+            Model::CachesTransition && Model::HoldsNoiseRoot && Model::HoldsTransitionInverse,
             "a square-root information filter's fixed-step model keeps the factor of its noise and the inverse of "
             "its transition: give the filter fixedStep(model, dt), or name its model with "
-            "StepCaches::NoiseRoot | StepCaches::TransitionInverse"
+            "StepCaches::Noise | StepCaches::Transition | StepCaches::NoiseRoot | StepCaches::TransitionInverse"
         );
-        if constexpr (Model::HoldsNoiseRoot && Model::HoldsTransitionInverse)
+        if constexpr (Model::CachesTransition && Model::HoldsNoiseRoot && Model::HoldsTransitionInverse)
         {
             using VectorType = typename SqrtInfoGaussianParams<Space, Scalar>::VectorType;
             auto const mean = state.mean();
