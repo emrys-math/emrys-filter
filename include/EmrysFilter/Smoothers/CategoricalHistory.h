@@ -6,7 +6,7 @@
  * transitionPosterior(); and mostProbableSequence(), the Viterbi path over the same record, with
  * the ValueSequence it returns (decisions.md [smoothing]). The filter is unchanged but for
  * propagateJoint() (see CategoricalPropagatedJoint in HiddenMarkovFilter.h). Read
- * HiddenMarkovFilter.h first; the design review is docs/guide/smoothing.md.
+ * HiddenMarkovFilter.h first.
  */
 
 #include <cstddef>

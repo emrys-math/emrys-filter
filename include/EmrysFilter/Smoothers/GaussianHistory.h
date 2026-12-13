@@ -6,8 +6,7 @@
  * pass that a caller keeps, whose smooth() runs the backward pass over it, fixed-interval or
  * fixed-lag, by Rauch-Tung-Striebel or, with backwardInfoStep(), by two filters. The filter is
  * unchanged but for propagateJoint() (see PropagatedJoint in ProcessModel.h). The other histories
- * follow its shape. Read KalmanFilter.h first, and HybridGaussianHistory.h next; the design review
- * is docs/guide/smoothing.md.
+ * follow its shape. Read KalmanFilter.h first, and HybridGaussianHistory.h next.
  */
 
 #include <expected>

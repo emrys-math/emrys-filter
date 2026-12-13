@@ -4,7 +4,7 @@
  * Iterated smoothing of the Kalman family (decisions.md [smoothing], [linearization-reference]):
  * smoothIterated(), which runs the caller's forward pass again linearized about the smoothed
  * estimates of the last one, and smooths it, until the estimates stop moving. Read
- * GaussianHistory.h first; the design review is docs/guide/smoothing.md.
+ * GaussianHistory.h first.
  */
 
 #include <cstddef>

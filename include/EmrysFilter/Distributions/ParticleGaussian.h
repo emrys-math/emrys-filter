@@ -4,8 +4,7 @@
  * The state of a Rao-Blackwellized particle filter (decisions.md [rb-particle-filter]): ParticleGaussianParams,
  * weighted particles for one block with a %Gaussian or a hybrid of Gaussians over the rest each, built by
  * particleGaussian() or drawn from a joint %Gaussian by drawParticleGaussian(), and its density
- * ParticleGaussian, which gives the collapse. Read \ref Models next; the design
- * review is docs/guide/rao-blackwellized-filters.md.
+ * ParticleGaussian, which gives the collapse. Read \ref Models next.
  */
 
 #include <expected>

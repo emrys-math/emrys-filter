@@ -3,8 +3,7 @@
 /** \file
  * RbPointMassFilter (decisions.md [rb-point-mass] and [rao-blackwellized-core]): fixed points for one block of the
  * state, each carrying a Kalman filter over the rest, or an IMM filter under a switching model, with the
- * PointMassFilter alias for a grid that covers the whole state. The last header; read
- * docs/guide/rao-blackwellized-filters.md for the review.
+ * PointMassFilter alias for a grid that covers the whole state. The last header to read.
  */
 
 #include <expected>

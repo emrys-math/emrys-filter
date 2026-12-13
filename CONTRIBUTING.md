@@ -18,7 +18,7 @@ Open a **Bug report** issue. The form asks for what happened, what you expected 
 
 Open a **Feature request** issue. The form asks for the need and for the literature: the paper, book, or thesis the feature would implement, cited by first author, year, title, and venue, with the section or equation numbers the code would follow. A preprint is fine. A method that has no reference yet can't go into the library, but it can go on the research page below.
 
-Before opening one, read the [open issues](https://github.com/emrys-math/emrys-filter/issues) and [docs/design/roadmap.md](docs/design/roadmap.md) for what is planned, [docs/design/decisions.md](docs/design/decisions.md) for the decisions already made, and the open questions in the design reviews in `docs/guide/`. A request that fits an open issue is still worth a comment there: it adds the reference and the use case to the issue.
+Before opening one, read the [open issues](https://github.com/emrys-math/emrys-filter/issues) and [docs/design/roadmap.md](docs/design/roadmap.md) for what is planned, and [docs/design/decisions.md](docs/design/decisions.md) for the decisions already made. A request that fits an open issue is still worth a comment there: it adds the reference and the use case to the issue.
 
 ## Open problems for researchers
 

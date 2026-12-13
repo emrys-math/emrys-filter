@@ -4,7 +4,7 @@
  * ParticleFilter (decisions.md [upkeep]): a ParticleSet moved by sampling the process model and
  * its noise, weighted by the measurement likelihood, with upkeep left to the caller, and
  * ParticleFilterUpdate; its steps also run under an execution policy [execution-policies]. Read
- * RbUpdate.h next; the design review is docs/guide/particle-filter.md.
+ * RbUpdate.h next.
  */
 
 #include <atomic>

@@ -5,8 +5,7 @@
  * GridCells for a regular grid, PointCells for given points, PointGrid with regularGrid() and pointGrid() for fixed
  * points of one block with optional cell covariances, and GridGaussianParams, the live cells with their probabilities
  * and a %Gaussian or a hybrid of Gaussians over the rest each, which prunes and subdivides, the point-mass filters'
- * state, with its density GridGaussian, which gives the collapse. Read ParticleGaussian.h next; the design review is
- * docs/guide/rao-blackwellized-filters.md.
+ * state, with its density GridGaussian, which gives the collapse. Read ParticleGaussian.h next.
  */
 
 #include <algorithm>

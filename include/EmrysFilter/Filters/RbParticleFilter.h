@@ -4,7 +4,7 @@
  * RbParticleFilter (decisions.md [rb-particle-filter]): particles for one block of the state, each
  * carrying a Kalman filter over the rest, or an IMM filter under a switching model, with a coupled
  * propagation that draws the block from the propagated joint and conditions the rest on it. Read
- * RbPointMassFilter.h next; the design review is docs/guide/rao-blackwellized-filters.md.
+ * RbPointMassFilter.h next.
  */
 
 #include <atomic>

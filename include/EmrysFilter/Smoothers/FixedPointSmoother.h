@@ -4,7 +4,7 @@
  * Fixed-point smoothing of the Kalman family (decisions.md [smoothing]): FixedPointSmoother, which
  * refines the estimate of one past state as the filter goes on, from the PropagatedJoint of each
  * propagation, in constant work per step and without a history. Read GaussianHistory.h first, whose
- * Rauch-Tung-Striebel gains it chains; the design review is docs/guide/smoothing.md.
+ * Rauch-Tung-Striebel gains it chains.
  */
 
 #include <utility>

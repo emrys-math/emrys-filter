@@ -82,6 +82,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 - [README.md](README.md) opens by saying what the library is, "EmrysFilter is a fast, flexible, header-only C++23 library of Kalman, particle, grid, and Markov filters and smoothers using Eigen 5.", and the reference's home page carries that sentence as its meta description, the text a search engine shows under the page's title, written by `tools/publish_markdown.py` after Doxygen.
 - [README.md](README.md) and [docs/install.md](docs/install.md) name the compilers CI tests and point to the CI workflow for their versions, where they gave the versions.
 - [The published site](https://emrys-math.github.io/emrys-filter/) opens with the README, where it opened with a page about the reference, so a visitor from the repository's page or a search reads the same first paragraph as on GitHub. The site's title is "EmrysFilter: Kalman, particle, and grid filters in C++23", and the subtitle under the project's name, the `DESCRIPTION` of `project()`, is the README's first sentence, where it was "State estimation utilities in C++23 using Eigen". The page that opened the site is "About the reference", rewritten for the reference as it is now: its indexes by topic, namespace, concept, class, and file, and links to the design documents on GitHub.
+- The README, [CONTRIBUTING.md](CONTRIBUTING.md), [docs/porting.md](docs/porting.md), the reference's page about itself, and the headers' opening comments no longer send a reader to the maintainer's design reviews in `docs/guide/`.
 
 ### Fixed
 
@@ -224,7 +225,7 @@ The first release: a header-only C++23 library on Eigen 5.0 for sequential Bayes
 
 - MSVC 19.50 at `/O2` on x64 without `/arch:AVX2` miscompiles the column norms of a `float` matrix with 8 or 12 columns, kept in a column and read again, as a model function may write them ([#27](https://github.com/emrys-math/emrys-filter/issues/27)): use MSVC 19.52 or later, which computes them correctly.
 - [docs/usage.md](docs/usage.md), "What is not built yet", lists what is missing.
-- The design reviews in [docs/guide/](docs/guide/) hold open questions whose answers may break code in a later 0.x release, among them the hidden Markov filter's argument order and emissions, the particle and Rao-Blackwellized filters, and the smoothers' value sequences.
+- The design reviews in `docs/guide/` hold open questions whose answers may break code in a later 0.x release, among them the hidden Markov filter's argument order and emissions, the particle and Rao-Blackwellized filters, and the smoothers' value sequences.
 
 [Unreleased]: https://github.com/emrys-math/emrys-filter/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/emrys-math/emrys-filter/compare/v0.1.0...v0.2.0
