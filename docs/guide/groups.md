@@ -78,6 +78,8 @@ change, when the questions below are closed.
   pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
 - **`Pose`, `carries::local()`, `parent()`, and `reset()`, `observedInParent()` and
   `observedInLocal()`** (§3, §5, §7, Q5; decided 2026-12-13, not built).
+- **Every `Periodic` space of one coordinate heads a pose**, one period being one turn (§3, Q6;
+  decided 2026-12-13).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -425,6 +427,13 @@ homomorphism, since the product $v + R v'$ needs $R$.
 > is too broad: every `Periodic` space of one coordinate satisfies `Rotation`, so a phase or a time
 > of day could head a pose of `Linear<2>` vectors and nothing would object. A heading may need to
 > say that it is one.
+>
+> *Decided 2026-12-13.* The three members, as proposed, and every `Periodic` space of one
+> coordinate heads a pose as the circle group, one period being one turn. The group and its action
+> on the plane are the same in any unit, and uses that are not a heading are real: a signal's phase
+> turns an I/Q pair, and a time of day is an angle about the Earth's axis. Nothing is refused, since
+> no one makes a space the first member of a `Pose` by accident; the documentation of `Rotation`
+> says what heads one. A `Join`'s inputs' rotations are of one type (Q2).
 
 ## 4. Right-side rows
 
@@ -1304,7 +1313,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1, Q2, Q3, Q5, Q7, Q10, and Q11. The prototype implements the answer marked *Proposed* where the
+Open are Q4, Q8, Q9, and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1317,8 +1326,8 @@ question is raised.
 4. Where does the carry apply, beside a measurement's update in the covariance form? (§5)
 5. *Decided 2026-12-13, not built:* `Pose`; `carries::local()`, `parent()`, and `reset()`;
    `observedInParent()` and `observedInLocal()`. (§3, §5, §7)
-6. What must a rotation provide to head the family, and should every one-coordinate `Periodic`
-   space be one? (§3)
+6. *Decided 2026-12-13:* a rotation provides the three members of §3, and every `Periodic`
+   space of one coordinate is one, one period being one turn. (§3)
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
    overloads, and the free functions keep their names and return coefficients, which waits on
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
