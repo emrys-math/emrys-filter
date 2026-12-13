@@ -545,8 +545,19 @@ of the part
 > Taking apart and putting back together is not lossless: `join` of the two marginals over
 > $(R, P)$ and $(R, F)$ loses the covariance of $P$ and $F$ given $R$, which is the loss of any
 > product density. A marginal and a conditional do not put a state back together, here or on a
-> linear space, since a conditional is given one value. What an `on<>()` factor of a part is remains
-> open.
+> linear space, since a conditional is given one value.
+>
+> *The `on<>()` factor, decided 2026-12-13, not built.* A `Product` is a density of values, with no
+> mean and no rows, so a factor on a pose's part is a density of the part's values: the rotation's,
+> and each vector's in its own coordinates, the parent frame; a factor in the local frame has no
+> mean to be local to. It is exact: rotating a vector keeps its volume, so the pose's Haar measure
+> is the product of its parts', and the `Product` over a pose is the same function as over the
+> `Composite` of the same blocks. Gaussian factors are not a Gaussian over the pose, whose prior is
+> built by `independent()` and `asPose<>()` (Q10), which `Product`'s documentation says. The rule
+> for marginals is therefore: a distribution in rows, any Gaussian form, keeps the rotation; a
+> distribution of values may drop it, and a `Product`'s marginal of a vector is its factor. It
+> waits on #111, a `Product` on a space whose values and differences differ in size, which today
+> it refuses.
 
 > **Q10.** Should the library turn a vector's covariance between the pose's right-side rows and the
 > vector's own coordinates? A prior goes in as variances in the rows and a covariance comes out in
@@ -1427,14 +1438,14 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Open is Q2's `on<>()` factor of a part; the rest are decided. The prototype implements
-the answer marked *Proposed* where the question is raised.
+All are decided. The prototype implements the answer marked *Proposed* where the question is
+raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
 2. *Decided 2026-12-13, not built:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
-   together; what an `on<>()` factor of a part is stays open. (§3, §4)
+   together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`
    (#109 has the others), of a pose's vectors and of its children. (§9)
 4. *Decided 2026-12-13, not built:* on a filter's update, and the reset wherever else a mean moves;
