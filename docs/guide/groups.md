@@ -86,6 +86,8 @@ change, when the questions below are closed.
   [published-compositions] gained a part used outside an assumption its source states.
 - **A carry is a policy of a filter's update; the reset applies wherever else a mean moves**, and
   the smoother follows the invariant RTS smoother (§5, Q4; decided 2026-12-13, not built).
+- **`affine()` extends to a group block, defined by $\boxplus$**; $b$'s weights are variadic
+  `on<>()` items; a claim about cost needs a benchmark (§7, Q8; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -988,6 +990,28 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > the library turns it as §6 says. `dev` also gave constant items to `affine()`
 > (`affine(on<Name>(H))`), the spelling a group block's $F$ would take if `affine()` were
 > extended to it; nothing of that is built.
+>
+> *Decided 2026-12-13, not built.*
+>
+> - *The mechanism:* the built-in models and `writesJacobians()`, as built, and `affine()` extended
+>   to a group block, with [affine-coordinates] amended to define it by $\boxplus$:
+>   $f(x \boxplus \delta) \boxminus f(x) = F \delta$ exactly, which on a linear space is the affine
+>   map it is now. Group-affine dynamics, $f(ab) = f(a) \, f(I)^{-1} f(b)$, satisfy it in the local
+>   rows for any $\delta$ and any mean, since $g(X) = f(I)^{-1} f(X)$ is a homomorphism and so
+>   $f(\hat{X} \, \mathrm{Exp}(\xi)) = f(\hat{X}) \, \mathrm{Exp}(dg \, \xi)$. `FixedStepModel` then
+>   caches $F$, and a sigma-point method factors the block out exactly, an exact composition
+>   [published-compositions]. Dynamics that read a bias are not group-affine, as
+>   [van der Laan et al. (2020)](https://doi.org/10.1109/LRA.2020.3005132) note, and the
+>   documentation of `affine()` says so.
+> - *The spelling of $b$:* the weights are variadic `on<>()` items, told apart by type as the other
+>   named arguments are, and one element of a `Repeated` is weighted as `marginal<Path>(element)`
+>   chooses one: `observedInLocal<Body>(zero, on<Position>(-1.0), on<Feet>(1.0, foot), ...)`.
+> - *What backs it:* "the library does not differentiate at each step" is behavior, which a test
+>   checks by counting the evaluations in dual numbers, none. A claim about cost is made only with
+>   the benchmark of the invariant filter's step against a hand-written one
+>   ([benchmarks.md](../design/benchmarks.md)); until then no user's page makes it.
+> - *Before the step lands:* the example's mechanization writes its Jacobian, and the family's right
+>   Jacobian has a closed form, so that the requirement is met where this step shows it.
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
 > measurement models stand in its place, named for where the point is observed:
@@ -1361,16 +1385,18 @@ nor the negative compile tests, the sanitizers, or libc++.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
 - The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
-  carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates] and
-  [fixed-step-models] change if `affine()` is extended.
+  carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates]
+  defines `affine()` by $\boxplus$ and [fixed-step-models] caches a group block's $F$ (Q8).
+- `affine()` on a group block, the variadic `on<>()` weights of $b$ with an element, the test that
+  counts differentiations, and the example's mechanization writing its Jacobian (Q8).
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.
 
 ## Questions
 
-Open are Q8 and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
-question is raised.
+Open are Q12 and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements
+the answer marked *Proposed* where the question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
@@ -1388,8 +1414,9 @@ question is raised.
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
    overloads, and the free functions keep their names and return coefficients, which waits on
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
-8. How does a model say that its Jacobian does not depend on the estimate, how is $b$ spelled, and
-   what backs the claim about cost? (§7)
+8. *Decided 2026-12-13, not built:* `affine()` on a group block, defined by $\boxplus$; variadic
+   `on<>()` weights with an element; a test for no differentiation, a claim about cost only with a
+   benchmark; and the example's Jacobian and a closed right Jacobian before landing. (§7)
 9. *Decided 2026-12-13, not built:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)
