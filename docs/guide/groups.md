@@ -84,6 +84,8 @@ change, when the questions below are closed.
 - **Every pair of root and carry compiles; a default always has a source, and a table in the
   documentation says which pairs have one** (§8, Q9; decided 2026-12-13, not built). With it
   [published-compositions] gained a part used outside an assumption its source states.
+- **A carry is a policy of a filter's update; the reset applies wherever else a mean moves**, and
+  the smoother follows the invariant RTS smoother (§5, Q4; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -676,6 +678,26 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 > whose form a carry could suit, and the published invariant filters define none of them. The
 > square-root and information forms' updates should take the carries; the prototype does not have
 > them there.
+>
+> *Decided 2026-12-13, not built.* A carry is a premise of the invariant filters, which frame's
+> error a filter keeps across its step (Q5), so it is a policy of a filter's update, and every other
+> operation that moves a mean keeps the distribution, by the reset:
+>
+> - *A prediction* needs none: under linearization the local-frame and parent-frame errors'
+>   Jacobians differ by $\mathrm{Ad}$ at each end, an exact change of rows, and under a sigma-point
+>   method the root chooses (Q9).
+> - *A conditional* (Q2) resets: given a pose's rotation its vectors are linear, and a child of a
+>   given node, whose rows' mean conditioning moves, is re-expressed about its new mean to first
+>   order, which the conditional's documentation says.
+> - *`join()` with rotation means that differ, `asPose<>()`, and the information forms' reference*
+>   reset, being operations on a distribution.
+> - *The smoother* has a source on a group: the invariant Rauch-Tung-Striebel smoother of
+>   [van der Laan et al. (2020)](https://doi.org/10.1109/LRA.2020.3005132)
+>   ([arXiv](https://arxiv.org/abs/2403.00075)), whose Jacobians do not depend on the estimate
+>   where the filter's do not. The smoother follows it in the frame of the filter that produced its
+>   inputs, which settles what it takes once the paper is read; until then it resets, and its
+>   documentation says that a reset is not the paper's.
+> - *The other forms' updates* take the carries in #110; this step writes the covariance form's.
 
 > **Q5, continued.** *Proposed for the carry.* `carries::reset()`, `carries::none()`, and
 > `carries::adjoint()`, named for what each does to the covariance. These are the weakest names
@@ -1332,6 +1354,8 @@ nor the negative compile tests, the sanitizers, or libc++.
 - `insert()` by a model of a pose's child (§9, Q3); the other forms are #109.
 - The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
   and `roots::local()` and `parent()` (Q9).
+- The smoother on a group after the invariant RTS smoother (Q4), whose paper is not yet read, and
+  its bibliography entry.
 - The table of Q9 in the documentation of `roots::` and `carries::`, and the defaults that keep
   every unnamed pair a published one.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
@@ -1345,7 +1369,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Open are Q4, Q8, and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
+Open are Q8 and Q12, and Q2's `on<>()` factor of a part; the rest are decided. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1355,7 +1379,8 @@ question is raised.
    together; what an `on<>()` factor of a part is stays open. (§3, §4)
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`
    (#109 has the others), of a pose's vectors and of its children. (§9)
-4. Where does the carry apply, beside a measurement's update in the covariance form? (§5)
+4. *Decided 2026-12-13, not built:* on a filter's update, and the reset wherever else a mean moves;
+   the smoother follows the invariant RTS smoother, and #110 has the other forms. (§5)
 5. *Decided 2026-12-13, not built:* `Pose`; `carries::local()`, `parent()`, and `reset()`;
    `observedInParent()` and `observedInLocal()`. (§3, §5, §7)
 6. *Decided 2026-12-13:* a rotation provides the three members of §3, and every `Periodic`
