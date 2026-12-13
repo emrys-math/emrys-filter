@@ -11,7 +11,7 @@ what was checked and what is missing.
 This review differs from the others here in what it reviews: a prototype, on the branch
 `groups-prototype`, of roadmap step 17zf. Nothing in it has landed. It was built on 2026-11-19 to
 try the design's open questions against code, so every question below is followed by the answer the
-prototype implements, marked *Proposed*, and every one is still open. Where this document disagrees
+prototype implements, marked *Proposed*, and each is open until it is marked decided. Where this document disagrees
 with [lie-groups], [covariance-reset], [model-placement], and [unit-quaternion] in
 [decisions.md](../design/decisions.md), this document is the newer one; "Decisions so far" lists
 what was decided and is not yet written there.
@@ -64,6 +64,13 @@ change, when the questions below are closed.
 - **A part's rows of a difference are steps on the pose's right side, everywhere in the API** (§4).
 - **Separate models write parts of one pose, and a read of its vectors takes the smaller pose** of
   the rotation and the vectors read, not the whole pose (§6, Q1; decided 2026-12-13).
+- **A pose is a rotation and the vectors that share it, and its children** (§3, decided
+  2026-12-13, not built). Poses with rotations of their own, each to the world, are siblings in a
+  `Composite`; a child is the transform from its parent's frame. A vector is the only way to share a
+  rotation. The group of a tree is the product of its nodes' groups; `Join<P...>` is the pose of
+  poses that share a rotation.
+- **A marginal keeps the rotation, a conditional is given it, and parts are put together by
+  `independent()` or `join()`** (§4, Q2; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -341,6 +348,58 @@ Emrys::plus<PlanarPose>(Eigen::Vector3d{90.0, 10.0, 0.0}, Eigen::Vector3d{90.0, 
 
 The heading's column of the adjoint is then per degree, which a test checks.
 
+### Siblings, shared rotations, and children
+
+*Decided 2026-12-13; not built, so the code below is not compiled.* A pose is a collection, as a
+`Composite` is, whose first member is a rotation that acts on the others. Rigid bodies stand in
+three relationships, and each has one structure:
+
+- **Siblings** are poses with rotations of their own, each from the world to its body: blocks of a
+  `Composite`. Two bodies estimated in the world frame are siblings.
+- **Vectors that share a rotation** are one pose, an `ExtendedPose`. A velocity or a foot's
+  position is in the same frame as the position and turns with the same rotation; it is not a child
+  of the position. A vector is the only way to share a rotation: there is no child whose rotation is
+  fixed at the identity.
+- **A child** is the transform from its parent's frame to its own: a pose whose rotation, position,
+  and vectors are in its parent's frame. A pose's members are its vectors and its children, to any
+  depth. The root's parent is the world, so a pose without children is the `ExtendedPose` above.
+
+```cpp
+struct Body : ExtendedPose<Attitude, Velocity, Position> {};
+struct Legs : ExtendedPose<Attitude, LeftFoot, RightFoot> {};
+struct Robot : Join<Body, Legs> {};       // the group of ExtendedPose<Attitude, Velocity, Position, LeftFoot, RightFoot>
+struct Cars : Composite<Car1, Car2> {};   // two bodies, each with its own attitude
+```
+
+The group of a tree is the product of its nodes' groups. A child's product does not involve its
+parent: a parent acting on its child, by conjugation, gives the group of the children's world poses,
+which are siblings. So the hierarchy adds no group structure, and $\boxplus$, the adjoint, and the
+Jacobians are each node's, as in a `Composite` of the nodes. It adds three things:
+
+- **Paths** through the tree, such as `path<Robot, LeftLeg, Shin, Foot>`.
+- **Exact marginals** of any set of nodes, since the group is a product: a subtree, or a node
+  without its parent.
+- **Forward kinematics**: a node's world pose is the product of the transforms on its path. That map
+  is not a homomorphism, so a descendant's world pose as a distribution is first order, and needs
+  the covariance of every node on the path.
+
+What the invariant filter gains from the group, a log-linear error and dynamics affine in the group,
+holds within each node and not across the tree: a child's error and its parent's combine only through
+the kinematics. Bodies that need it in the world are siblings.
+
+`Join<P1, P2>` is the pose of poses that share a rotation, the fiber product $P_1 \times_{SO(3)} P_2$,
+named after the natural join of tables, which identifies the columns two tables share. Every input's
+rotation is the same tag type and appears once; the inputs' vectors are disjoint and follow in
+order; a `Join` of `Join`s flattens. Each is a compile error otherwise. A `Join` derives from the
+flattened `ExtendedPose` and keeps its inputs' names, so `path<Legs, LeftFoot>` resolves and
+`marginal<Legs>()` returns a Gaussian over `Legs`. An input's values are not contiguous in the
+`Join`'s, a gap of other vectors between its rotation and its own, so `block<>()` reaches the
+rotation and single vectors, and an input is reached through `marginal<>()`.
+
+Taken apart, a pose gives its rotation alone, or its rotation with any of its vectors, and any node
+or subtree. Its vectors without its rotation are not a part: dropping the rotation is not a
+homomorphism, since the product $v + R v'$ needs $R$.
+
 > **Q6.** What must a rotation provide to head the family? Enough for a `Periodic` heading to act
 > on `Linear<2>` vectors, including one measured in degrees.
 >
@@ -387,8 +446,8 @@ $\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T$, the covariance in left-side d
 pose, whose position rows are $\delta p + \hat{p} \times \phi_w$ and so include the attitude's
 uncertainty times the distance from the origin.
 
-A Gaussian over a part's own space, in the vector's own coordinates, is never what the library
-returns under the part's name. The marginal of a vector is over the smaller pose of the rotation and
+A Gaussian over a part's own space, in the vector's own coordinates, is not what a marginal
+returns under the part's name; a conditional given the rotation is (Q2). The marginal of a vector is over the smaller pose of the rotation and
 that vector:
 
 ```cpp
@@ -420,11 +479,36 @@ of the part
 > `marginal<>`, a conditional, and an `on<>()` factor return for a part is not: a Gaussian labeled
 > with the part's own space would be read as one in the vector's own coordinates.
 >
-> *Proposed.* The marginal as above; the conditional refused, with the message above; an `on<>()`
-> factor of a part not addressed, since a `Product` already refuses a space with a quaternion. The
-> marginal is exact, and it is probably not what a caller of `marginal<Position>()` wants: it hands
-> back seven values and a space the caller did not name, and the Gaussian over the position in
-> its own coordinates that a plot or a gate needs still has to be formed by hand.
+> *Decided 2026-12-13, not built.* The rotation is what makes a pose's vectors a group, so each
+> operation treats it apart from the vectors:
+>
+> - **`marginal<>()`** names the rotation with any of the vectors, the rotation alone, or any node
+>   or subtree (§3), and is exact. Naming a vector without its rotation is a compile error, where the
+>   prototype adds the rotation unasked, as above.
+> - **`conditional<>()`** is given values of a part that holds the rotation of every pose whose
+>   vectors remain, and returns a Gaussian over the rest, the same kind of result as a marginal's.
+>   Once the rotation is given, the remaining vectors are plain vectors: $v = \hat{v} + \hat{R}
+>   J(e_\phi) \rho$ is affine in $\rho$ for a fixed $e_\phi$, so the result is exact and in each
+>   vector's own coordinates, a space that `marginal<>()` refuses. The children of a given node
+>   remain poses. Given vectors without their rotation, the rest is not Gaussian, and the call is a
+>   compile error.
+> - **`independent(a, b)`** puts siblings together over a `Composite`, the product density, under
+>   the name `CategoricalParams::independent()` already has.
+> - **`join(a, b)`** puts poses that share a rotation together over a `Join` (§3): the Markov
+>   combination over the rotation, conditionally independent given it
+>   ([Dawid and Lauritzen (1993)](https://doi.org/10.1214/aos/1176349260)). It takes the rotation's
+>   marginal from `a`, which is the composition $a \triangleright b$ of
+>   [Jiroušek (2011)](https://doi.org/10.1080/03081079.2011.562627) when the two disagree. It is
+>   exact when the rotations' means are equal; otherwise `b`'s vectors' rows are expanded again
+>   about `a`'s mean, to first order. A `join` of poses whose rotations differ in type, or whose
+>   vectors overlap, is a compile error; separate names, not one inferred from the inputs, keep that
+>   check at compile time.
+>
+> Taking apart and putting back together is not lossless: `join` of the two marginals over
+> $(R, P)$ and $(R, F)$ loses the covariance of $P$ and $F$ given $R$, which is the loss of any
+> product density. A marginal and a conditional do not put a state back together, here or on a
+> linear space, since a conditional is given one value. What an `on<>()` factor of a part is remains
+> open.
 
 > **Q10.** Should the library turn a vector's covariance between the pose's right-side rows and the
 > vector's own coordinates? A prior goes in as variances in the rows and a covariance comes out in
@@ -1137,6 +1221,11 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
+- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, the conditional
+  given a pose's rotation, and the compile error for a marginal of vectors without it (§3, §4). The
+  two papers §4 cites have no entries in the bibliography yet, and the entry for
+  [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
+  which `tools/check_bibliography.py` reports.
 - The carries in the square-root and information forms (§5), the left side from a square-root
   form's factor and with `affine()` factoring (§8), and both under an iterated sigma-point
   method.
@@ -1154,12 +1243,14 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1 and Q7. The prototype implements the answer marked *Proposed* where the
+Each is open but Q1, Q2, and Q7. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
-2. What do `marginal<>`, a conditional, and an `on<>()` factor return for a part of a pose? (§4)
+2. *Decided 2026-12-13, not built:* a marginal keeps a pose's rotation, a conditional is given it
+   and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
+   together; what an `on<>()` factor of a part is stays open. (§3, §4)
 3. Inserting a vector as a function of the state: a free function on `GaussianParams` alone, or
    also the other forms and a filter's member? (§9)
 4. Where does the carry apply, beside a measurement's update in the covariance form? (§5)
