@@ -71,6 +71,8 @@ change, when the questions below are closed.
   poses that share a rotation.
 - **A marginal keeps the rotation, a conditional is given it, and parts are put together by
   `independent()` or `join()`** (§4, Q2; decided 2026-12-13, not built).
+- **`asComposite()` and `asPose<>()` convert between a pose and the `Composite` of its blocks**,
+  to first order (§4, Q10; decided 2026-12-13, not built).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -517,6 +519,26 @@ of the part
 > side, in each direction, and nothing in a type says which coordinates a 3 by 3 matrix is in. A
 > function of the state and a path that returns $\hat{R} P_{\rho\rho} \hat{R}^T$, and its inverse
 > for a prior, would cover both.
+>
+> *Decided 2026-12-13, not built.* One pair of conversions, between a pose and the `Composite` of
+> the same blocks: `asComposite(state)` and `asPose<Pose>(gaussian)`. The values are the same; the
+> rows are the rotation's, the same right-side steps in both, and each vector's own coordinates in
+> the `Composite`, so the covariance is $T P T^T$ with $T = \mathrm{blockdiag}(I, \hat{R}, \dots,
+> \hat{R})$, cross-covariances between the vectors and with the rotation included. A round trip at
+> one mean is exact, since $T$ is invertible. The conversion is first order as a statement about the
+> distribution, since $v - \hat{v} = \hat{R} J(\phi) \rho$, and its documentation says so; it is the
+> only approximation, and the rest is what a `Composite` already does:
+>
+> - One vector out: `asComposite(state).marginal<Position>()`, a Gaussian over `Position` whose
+>   space says its coordinates. Several vectors out: the marginal over them, with or without the
+>   rotation.
+> - A prior in: a Gaussian over the `Composite`, by `independent()` or with cross-covariances, then
+>   `asPose<Pose>()`. `independent()` stays exact; the prior needs no name of its own.
+> - A child's own coordinates are its parent's frame, and the same pair converts them. World
+>   coordinates along a path are the forward kinematics of §3, a separate operation.
+>
+> The exact Gaussian over a vector in its own coordinates is the conditional given the rotation
+> (Q2).
 
 ## 5. The covariance carry
 
@@ -1222,7 +1244,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 
 - A closed form for the family's right Jacobian (§3).
 - What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, the conditional
-  given a pose's rotation, and the compile error for a marginal of vectors without it (§3, §4). The
+  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), and the compile error for a marginal of vectors without it (§3, §4). The
   two papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
@@ -1243,7 +1265,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q1, Q2, and Q7. The prototype implements the answer marked *Proposed* where the
+Each is open but Q1, Q2, Q7, and Q10. The prototype implements the answer marked *Proposed* where the
 question is raised.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1265,8 +1287,8 @@ question is raised.
    what backs the claim about cost? (§7)
 9. How does a sigma-point method get the left side: the update's policy, a prediction's method,
    who builds the axes, and which pairs of root and carry compile? (§8)
-10. Should the library turn a vector's covariance between the pose's rows and its own coordinates,
-    for a prior going in and a covariance coming out? (§4)
+10. *Decided 2026-12-13, not built:* `asComposite()` and `asPose<>()` convert between a pose and
+    the `Composite` of its blocks, to first order, both ways. (§4)
 11. A matrix of noise placed on a vector of a pose is in the pose's right-side rows, and on the same
     block of a `Composite` in the vector's own coordinates: refuse it, turn it, or leave it? (§6)
 12. What is the carry under `Iterated`? (§5)
