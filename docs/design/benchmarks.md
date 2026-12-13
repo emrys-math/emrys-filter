@@ -372,4 +372,4 @@ Step 8 of the table, the GPU crossover, waits for the roadmap's GPU backend and 
 
 - Is the ceiling one number for every case, or does the smallest case (2D with 4 anchors, where the fixed overhead is largest in proportion) get its own? One number is simpler to explain; section 1's account of the fixed cost is the argument for a per-case ceiling.
 - Should the results page keep every release's numbers, or only the latest with a link to the release that measured it? The latter keeps the page short; the former shows a trend without anyone keeping a database.
-- Does Compiler Explorer carry Eigen 5? If not, the disassembly artifact is the fallback, and the question is how much of it to quote.
+- Compiler Explorer carries Eigen 5.0.1 (checked 2026-12-12), and #101 puts the library there. Until it does, the disassembly artifact is the fallback, and the question is how much of it to quote.
