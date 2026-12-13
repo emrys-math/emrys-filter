@@ -368,11 +368,11 @@ public:
      * §III-D, apply it to marginalize states; a time update eliminates the process noise, and here
      * it eliminates the rest of the state. Nothing is inverted, and a bounded space allocates nothing.
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::marginalOverPath<Path>(m_space, [&](auto const & kept, auto const & keptSpace) {
+        return internal::marginalOverPath<Path, Paths...>(m_space, [&](auto const & kept, auto const & keptSpace) {
             return marginalAt(kept, keptSpace);
         });
     }

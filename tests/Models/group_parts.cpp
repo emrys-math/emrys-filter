@@ -274,12 +274,13 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     EXPECT_LT((footCov - footExpected).norm(), 1e-12);
 }
 
-// The marginal of a vector of a pose is over the smaller pose of the rotation and that vector, with the rotation's
-// rows and the vector's (docs/guide/groups.md, open question 2). The rotation's marginal is its own.
+// The marginal over a pose's rotation and one of its vectors is over the smaller pose of the two, with the rotation's
+// rows and the vector's (docs/guide/groups.md, question 2). The rotation's marginal is its own. A vector's marginal
+// without the rotation is a compile error (tests/Distributions/compile_errors.cpp).
 TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const marginal = prior.marginal<Emrys::TagPath<Body, Position>>();
+    auto const marginal = prior.marginal<Emrys::TagPath<Body, Attitude>, Emrys::TagPath<Body, Position>>();
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Position>>);
     Eigen::Matrix<double, 7, 1> const mean = marginal.mean();
     EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
@@ -301,6 +302,29 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 
     auto const attitude = prior.marginal<Attitude>();
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(attitude.space())>, Attitude>);
+}
+
+// The marginal over the rotation and two vectors named out of their order in the pose takes the vectors in the order
+// named, and the covariance's blocks in that order.
+TEST(GroupParts, MarginalOfTwoVectorsTakesThemInTheOrderNamed)
+{
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    auto const marginal = prior.marginal<Attitude, Foot, Position>();
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Foot, Position>>);
+    Eigen::Matrix<double, 10, 1> const mean = marginal.mean();
+    EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
+    EXPECT_EQ(mean.segment<3>(4), prior.mean().segment<3>(10));
+    EXPECT_EQ(mean.tail<3>(), prior.mean().segment<3>(7));
+    Eigen::Matrix<double, 9, 9> const cov = marginal.covarianceLower().template selfadjointView<Eigen::Lower>();
+    StateMatrix const p = priorCovariance();
+    Eigen::Vector3i const rows{0, 9, 6};
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int j = 0; j < 3; ++j)
+        {
+            EXPECT_LT((cov.block<3, 3>(3 * i, 3 * j) - p.block<3, 3>(rows[i], rows[j])).norm(), 1e-15);
+        }
+    }
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12

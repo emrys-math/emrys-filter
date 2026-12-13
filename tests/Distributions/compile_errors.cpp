@@ -6,6 +6,7 @@
 // temporaries ([element-marginals]), and for sampling only in a standard floating-point scalar.
 
 #include <EmrysFilter/Distributions.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
 #include <Eigen/Core>
@@ -79,6 +80,15 @@ struct Maneuver : Emrys::Named<Cruise, Turn>
 {};
 
 struct Sensor : Emrys::Named<Good, Bad>
+{};
+
+struct Drift : Emrys::Linear<3>
+{};
+
+struct Offset : Emrys::Linear<3>
+{};
+
+struct Rig : Emrys::PoseGroup<Attitude, Drift, Offset>
 {};
 
 using Mode = Emrys::DiscreteProduct<Maneuver, Sensor>;
@@ -1075,6 +1085,22 @@ splitAlongRootNotUnivariate()
     auto const parent = Emrys::GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
     [[maybe_unused]] auto const children =
         Emrys::splitAlongRoot(parent, Eigen::Matrix2d::Identity(), Emrys::SplitCounts<Emrys::Linear<2>>{2, 1}, 3);
+}
+#endif
+
+#if defined(POSE_VECTOR_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a vector of a PoseGroup has rows
+[[maybe_unused]] void
+poseVectorMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)
+{
+    [[maybe_unused]] auto const offset = rig.marginal<Offset>();
+}
+#endif
+
+#if defined(POSE_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a marginal over several paths is over
+[[maybe_unused]] void
+poseMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)
+{
+    [[maybe_unused]] auto const vectors = rig.marginal<Drift, Offset>();
 }
 #endif
 

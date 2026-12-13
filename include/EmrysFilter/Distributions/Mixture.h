@@ -1607,15 +1607,15 @@ public:
      *
      * \sa class MixtureMarginal
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const &
     {
-        return internal::tagMarginal<MixtureMarginal, Path>(*this);
+        return internal::tagMarginal<MixtureMarginal, Path, Paths...>(*this);
     }
 
     /** A marginal of a temporary would outlive it. */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     void
     marginal() const && = delete;
 
@@ -2282,11 +2282,11 @@ public:
     }
 
     /** marginal() of the subspace named by the tag path \a Path; see MixtureParams::marginal(). */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::tagMarginal<MixtureMarginal, Path>(*this);
+        return internal::tagMarginal<MixtureMarginal, Path, Paths...>(*this);
     }
 
     /** marginal() of one repetition of a repeated block; see GaussianParams::marginal(element). */

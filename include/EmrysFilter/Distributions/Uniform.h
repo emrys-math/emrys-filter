@@ -266,7 +266,7 @@ public:
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::marginalOverPath<Path>(m_space, [&](auto const & target, auto space) {
+        return internal::marginalOverValuesPath<Path>(m_space, [&](auto const & target, auto space) {
             return restricted(target.values, std::move(space));
         });
     }

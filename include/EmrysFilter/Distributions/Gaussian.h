@@ -139,7 +139,7 @@ struct FactorizedGaussian
     }
 };
 
-template <template <typename, typename, typename> typename Marginal, typename Path, typename Source>
+template <template <typename, typename, typename> typename Marginal, typename Path, typename... Paths, typename Source>
 [[nodiscard]] auto
 tagMarginal(Source const & source);
 
@@ -765,17 +765,22 @@ public:
     /** \returns a read-only view of the subspace named by the path \a Path (a tag or a TagPath),
      * whose space is that subspace with its parameters. It checks this object's shape.
      *
+     * Several paths name parts of one PoseGroup: its rotation and any of its vectors,
+     * <tt>marginal<Attitude, Position>()</tt>, whose view is over the smaller pose of those parts, exactly, since
+     * dropping vectors is a homomorphism of the group. A vector named without its pose's rotation fails to compile:
+     * its rows are steps in the pose's local frame (docs/guide/groups.md, question 2).
+     *
      * \sa class GaussianMarginal
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const &
     {
-        return internal::tagMarginal<GaussianMarginal, Path>(*this);
+        return internal::tagMarginal<GaussianMarginal, Path, Paths...>(*this);
     }
 
     /** A marginal of a temporary would outlive it; copy the marginal of a named %Gaussian instead. */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     void
     marginal() const && = delete;
 
@@ -1318,11 +1323,11 @@ public:
     /** marginal() of the subspace named by the path \a Path; see GaussianParams::marginal(). It holds a
      * copy of this view, and so of its check of the parameters.
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::tagMarginal<GaussianMarginal, Path>(*this);
+        return internal::tagMarginal<GaussianMarginal, Path, Paths...>(*this);
     }
 
     /** marginal() of one repetition of a repeated block; see GaussianParams::marginal(element). */
@@ -1621,18 +1626,34 @@ private:
 namespace internal
 {
 
-/** Shared implementation of marginal<Path>(): the marginal over idx() and diffIdx() of
- * \a Path, whose space is the named subspace. Of a vector of a PoseGroup, the marginal over the rotation's
- * coordinates and the vector's, whose space is the pose of the two (marginalOverPath()).
- */
+/** The marginal over idx() and diffIdx() of \a Path, whose space is the named subspace. */
 template <template <typename, typename, typename> typename Marginal, typename Path, typename Source>
+[[nodiscard]] auto
+blockMarginal(Source const & source)
+{
+    auto const selection =
+        Coordinates{asIndexSet(idx<Path>(source.space())), asIndexSet(diffIdx<Path>(source.space()))};
+    auto space = pathSubspace<Path>(source.space());
+    return Marginal<Source, std::remove_cvref_t<decltype(selection)>, decltype(space)>{
+        source,
+        selection,
+        std::move(space)
+    };
+}
+
+/** Shared implementation of marginal<Paths...>() of a distribution in rows: with one path, the marginal over idx()
+ * and diffIdx() of it, whose space is the named subspace; with several, parts of one PoseGroup, the marginal over
+ * the rotation's coordinates and the vectors', whose space is the smaller pose (marginalOverPath()). A vector of a
+ * pose named without its rotation fails to compile.
+ */
+template <template <typename, typename, typename> typename Marginal, typename Path, typename... Paths, typename Source>
 [[nodiscard]] auto
 tagMarginal(Source const & source)
 {
     using SourceSpace = std::remove_cvref_t<decltype(source.space())>;
-    if constexpr (posePartOf<SourceSpace, Path> == PosePart::vectors)
+    if constexpr (sizeof...(Paths) > 0 || posePartOf<SourceSpace, Path> == PosePart::vectors)
     {
-        return marginalOverPath<Path>(source.space(), [&](auto const & coordinates, auto space) {
+        return marginalOverPath<Path, Paths...>(source.space(), [&](auto const & coordinates, auto space) {
             return Marginal<Source, std::remove_cvref_t<decltype(coordinates)>, decltype(space)>{
                 source,
                 coordinates,
@@ -1642,15 +1663,18 @@ tagMarginal(Source const & source)
     }
     else
     {
-        auto const selection =
-            Coordinates{asIndexSet(idx<Path>(source.space())), asIndexSet(diffIdx<Path>(source.space()))};
-        auto space = pathSubspace<Path>(source.space());
-        return Marginal<Source, std::remove_cvref_t<decltype(selection)>, decltype(space)>{
-            source,
-            selection,
-            std::move(space)
-        };
+        return blockMarginal<Marginal, Path>(source);
     }
+}
+
+/** Shared implementation of marginal<Path>() of a distribution of values, such as a particle set: the marginal over
+ * idx() and diffIdx() of \a Path, a vector of a pose included, in its own coordinates (marginalOverValuesPath()).
+ */
+template <template <typename, typename, typename> typename Marginal, typename Path, typename Source>
+[[nodiscard]] auto
+valuesMarginal(Source const & source)
+{
+    return blockMarginal<Marginal, Path>(source);
 }
 
 /** Shared implementation of marginal<Path>(element): the marginal over idx() and

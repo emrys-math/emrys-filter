@@ -325,11 +325,11 @@ public:
      * formed. Never fails. Unlike GaussianParams::marginal(), it returns parameters, since the factors are computed
      * rather than selected.
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::marginalOverPath<Path>(m_space, [&](auto const & kept, auto const & keptSpace) {
+        return internal::marginalOverPath<Path, Paths...>(m_space, [&](auto const & kept, auto const & keptSpace) {
             return marginalAt(kept, keptSpace);
         });
     }

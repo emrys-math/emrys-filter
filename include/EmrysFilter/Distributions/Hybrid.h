@@ -307,15 +307,15 @@ public:
      *
      * \sa class MixtureMarginal
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const &
     {
-        return internal::tagMarginal<MixtureMarginal, Path>(*this);
+        return internal::tagMarginal<MixtureMarginal, Path, Paths...>(*this);
     }
 
     /** A marginal of a temporary would outlive it. */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     void
     marginal() const && = delete;
 

@@ -1480,7 +1480,7 @@ public:
     [[nodiscard]] auto
     marginal() const &
     {
-        return internal::tagMarginal<ParticleSetMarginal, Path>(*this);
+        return internal::valuesMarginal<ParticleSetMarginal, Path>(*this);
     }
 
     /** A marginal of a temporary would outlive it. */

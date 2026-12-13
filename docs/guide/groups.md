@@ -488,12 +488,13 @@ pose, whose position rows are $\delta p + \hat{p} \times \phi_w$ and so include 
 uncertainty times the distance from the origin.
 
 A Gaussian over a part's own space, in the vector's own coordinates, is not what a marginal
-returns under the part's name; a conditional given the rotation is (Q2). The marginal of a vector is over the smaller pose of the rotation and
-that vector:
+returns under the part's name; a conditional given the rotation is (Q2). The marginal over the
+rotation and a vector is over the smaller pose of the two, and a vector named without the rotation
+is a compile error:
 
 ```cpp
-auto const marginal = state.marginal<Position>();
-static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, ExtendedPose<Attitude, Position>>);
+auto const marginal = state.marginal<Attitude, Position>();
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Position>>);
 marginal.mean();              // 7 values: 0.000 0.000 0.707 0.707 10.000 0.000 0.000
 marginal.covarianceLower();   // 6 rows: the attitude's and the position's, and their cross-covariance
 
@@ -1408,8 +1409,9 @@ nor the negative compile tests, the sanitizers, or libc++.
 
 - A closed form for the family's right Jacobian (§3).
 - What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, the conditional
-  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), `localFrame()` and its compile errors (Q11), and the compile error for a marginal of vectors without it (§3, §4). The
-  two papers §4 cites have no entries in the bibliography yet, and the entry for
+  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), and `localFrame()` and its
+  compile errors (Q11) (§3, §4). The marginal is built: over the rotation and the vectors named, in
+  the order named, with a compile error for vectors without the rotation. The two papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
 - The carries in the square-root and information forms (§5), the left side from a square-root
@@ -1446,7 +1448,7 @@ raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
-2. *Decided 2026-12-13, not built:* a marginal keeps a pose's rotation, a conditional is given it
+2. *Decided 2026-12-13, the marginal built:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`

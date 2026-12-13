@@ -341,87 +341,140 @@ tagConditional(Space const & space, Condition condition)
     return condition(target, given, pathComplement<GivenPath>(space), pathSubspace<GivenPath>(space));
 }
 
-/** Shared implementation of marginal<Path>() for distributions that own their parameters.
- *
- * \returns \a make(target, targetSpace): the Coordinates of the subspace named by \a Path, and
- * that subspace
- */
-template <typename Path, typename Space, typename Make>
-[[nodiscard]] auto
-marginalOverPath(Space const & space, Make make)
+/** The vectors among the paths \a Paths, parts of one pose: a std::tuple of those paths whose part is a vector. */
+template <typename Space, typename... Paths>
+using PoseVectorPathsOf = decltype(std::tuple_cat(
+    std::conditional_t<posePartOf<Space, Paths> == PosePart::vectors, std::tuple<Paths>, std::tuple<>>{}...
+));
+
+/** Whether the paths \a Paths of the space \a Space are parts of one pose, the rotation among them. */
+template <typename Space, typename First, typename... Paths>
+inline constexpr bool namesOnePoseWithItsRotation =
+    posePartOf<Space, First> != PosePart::none
+    && ((posePartOf<Space, Paths> != PosePart::none
+         && std::is_same_v<
+             typename PoseLocationOf<Space, Paths>::type::UnitPath,
+             typename PoseLocationOf<Space, First>::type::UnitPath>)
+        && ...)
+    && ((posePartOf<Space, First> == PosePart::rotation) + ... + (posePartOf<Space, Paths> == PosePart::rotation)) == 1;
+
+/** \returns the pose at the path \a UnitPath of \a space, or \a space itself if \a UnitPath is WholeSpace */
+template <typename UnitPath, typename Space>
+[[nodiscard]] auto const &
+poseAt(Space const & space)
 {
-    if constexpr (posePartOf<Space, Path> == PosePart::vectors)
+    if constexpr (std::is_same_v<UnitPath, WholeSpace>)
     {
-        // A vector of a pose has no distribution of its own: its rows are steps on the pose's right side. Its
-        // marginal is that of the smaller pose of the rotation and the vector, which is exact, since dropping the
-        // other vectors is a homomorphism of the group (docs/guide/groups.md, open question 2).
-        using Location = typename PoseLocationOf<Space, Path>::type;
-        auto const & pose = [&]() -> auto const & {
-            if constexpr (std::is_same_v<typename Location::UnitPath, WholeSpace>)
-            {
-                return space;
-            }
-            else
-            {
-                return pathBlock<typename Location::UnitPath>(space);
-            }
-        }();
-        using Pose = std::remove_cvref_t<decltype(pose)>;
-        using Rotation = std::tuple_element_t<0, CompositeBlocks<Pose>>;
-        using Part = PathTag<Path>;
-        auto const & part = pathBlock<Path>(space);
-        auto const sub = PoseGroup<Rotation, Part>{pose.rotation(), part};
-        using Sub = PoseGroup<Rotation, Part>;
-        BlockRows const partRows = blockRows<Path>(space);
-        BlockRows const partDifferences = differenceBlockRows<Path>(space);
-        Eigen::Index const poseStart = [&] {
-            if constexpr (std::is_same_v<typename Location::UnitPath, WholeSpace>)
-            {
-                return Eigen::Index{0};
-            }
-            else
-            {
-                return blockRows<typename Location::UnitPath>(space).start;
-            }
-        }();
-        Eigen::Index const poseDifferenceStart = [&] {
-            if constexpr (std::is_same_v<typename Location::UnitPath, WholeSpace>)
-            {
-                return Eigen::Index{0};
-            }
-            else
-            {
-                return differenceBlockRows<typename Location::UnitPath>(space).start;
-            }
-        }();
-        auto values = IndexVector<valueDimensionAtCompileTime<Sub>, maxValueDimensionAtCompileTime<Sub>>{};
-        values.resize(Pose::RotationValueDimension + partRows.size);
-        auto differences = IndexVector<
-            valueDimensionAtCompileTime<DifferenceSpace<Sub>>,
-            maxValueDimensionAtCompileTime<DifferenceSpace<Sub>>>{};
-        differences.resize(Pose::RotationDifferenceDimension + partDifferences.size);
-        for (Eigen::Index i = 0; i < Pose::RotationValueDimension; ++i)
-        {
-            values(i) = poseStart + i;
-        }
-        for (Eigen::Index i = 0; i < partRows.size; ++i)
-        {
-            values(Pose::RotationValueDimension + i) = partRows.start + i;
-        }
-        for (Eigen::Index i = 0; i < Pose::RotationDifferenceDimension; ++i)
-        {
-            differences(i) = poseDifferenceStart + i;
-        }
-        for (Eigen::Index i = 0; i < partDifferences.size; ++i)
-        {
-            differences(Pose::RotationDifferenceDimension + i) = partDifferences.start + i;
-        }
-        return make(Coordinates{std::move(values), std::move(differences)}, sub);
+        return space;
     }
     else
     {
+        return pathBlock<UnitPath>(space);
+    }
+}
+
+/** \returns the first value and difference rows of the pose at \a UnitPath in \a space */
+template <typename UnitPath, typename Space>
+[[nodiscard]] std::pair<Eigen::Index, Eigen::Index>
+poseStarts(Space const & space)
+{
+    if constexpr (std::is_same_v<UnitPath, WholeSpace>)
+    {
+        return {0, 0};
+    }
+    else
+    {
+        return {blockRows<UnitPath>(space).start, differenceBlockRows<UnitPath>(space).start};
+    }
+}
+
+/** Shared implementation of marginal<Paths...>() of the parts of one pose, its rotation and any of its vectors.
+ *
+ * \returns \a make(target, smaller): the Coordinates of the rotation and the vectors \a Paths names, in that order,
+ * and the smaller pose of the two, a PoseGroup of the rotation and those vectors. It is exact: dropping vectors is
+ * a homomorphism of the group (docs/guide/groups.md, question 2).
+ */
+template <typename Space, typename Make, typename First, typename... Paths>
+[[nodiscard]] auto
+marginalOverPoseParts(Space const & space, Make make)
+{
+    static_assert(
+        namesOnePoseWithItsRotation<Space, First, Paths...>,
+        "a marginal over several paths is over parts of one PoseGroup, and names its rotation once: the rotation "
+        "with any of its vectors, marginal<Attitude, Position>() (docs/guide/groups.md, question 2)"
+    );
+    using UnitPath = typename PoseLocationOf<Space, First>::type::UnitPath;
+    auto const & pose = poseAt<UnitPath>(space);
+    using Pose = std::remove_cvref_t<decltype(pose)>;
+    using Rotation = std::tuple_element_t<0, CompositeBlocks<Pose>>;
+    auto const [poseStart, poseDifferenceStart] = poseStarts<UnitPath>(space);
+    return [&]<typename... Vectors>(std::type_identity<std::tuple<Vectors...>>) {
+        using Sub = PoseGroup<Rotation, PathTag<Vectors>...>;
+        auto const sub = Sub{pose.rotation(), pathBlock<Vectors>(space)...};
+        auto values = IndexVector<valueDimensionAtCompileTime<Sub>, maxValueDimensionAtCompileTime<Sub>>{};
+        values.resize(valueDimension(sub));
+        auto differences = IndexVector<
+            valueDimensionAtCompileTime<DifferenceSpace<Sub>>,
+            maxValueDimensionAtCompileTime<DifferenceSpace<Sub>>>{};
+        differences.resize(differenceDimension(sub));
+        Eigen::Index value = 0;
+        Eigen::Index difference = 0;
+        auto const take = [&](BlockRows rows, BlockRows differenceRows) {
+            for (Eigen::Index i = 0; i < rows.size; ++i)
+            {
+                values(value++) = rows.start + i;
+            }
+            for (Eigen::Index i = 0; i < differenceRows.size; ++i)
+            {
+                differences(difference++) = differenceRows.start + i;
+            }
+        };
+        take(
+            BlockRows{poseStart, Pose::RotationValueDimension},
+            BlockRows{poseDifferenceStart, Pose::RotationDifferenceDimension}
+        );
+        (take(blockRows<Vectors>(space), differenceBlockRows<Vectors>(space)), ...);
+        return make(Coordinates{std::move(values), std::move(differences)}, sub);
+    }(std::type_identity<PoseVectorPathsOf<Space, First, Paths...>>{});
+}
+
+/** Shared implementation of marginal<Paths...>() for distributions in rows, such as every %Gaussian form, that own
+ * their parameters.
+ *
+ * \returns \a make(target, targetSpace): with one path, the Coordinates of the subspace it names and that subspace;
+ * with several, those of parts of one pose and its smaller pose (marginalOverPoseParts()). A vector of a pose named
+ * without the pose's rotation fails to compile: its rows are steps in the pose's local frame, which mean nothing
+ * without the rotation (docs/guide/groups.md, question 2).
+ */
+template <typename Path, typename... Paths, typename Space, typename Make>
+[[nodiscard]] auto
+marginalOverPath(Space const & space, Make make)
+{
+    if constexpr (sizeof...(Paths) > 0)
+    {
+        return marginalOverPoseParts<Space, Make, Path, Paths...>(space, std::move(make));
+    }
+    else
+    {
+        static_assert(
+            posePartOf<Space, Path> != PosePart::vectors,
+            "a vector of a PoseGroup has rows in the pose's local frame, which mean nothing without its rotation: "
+            "name the rotation too, marginal<Attitude, Position>(), or convert the pose first, "
+            "asComposite(state).marginal<Position>() (docs/guide/groups.md, question 2)"
+        );
         return make(pathCoordinates<Path>(space), pathSubspace<Path>(space));
     }
+}
+
+/** Shared implementation of marginal<Path>() for distributions of values, such as a particle set: the Coordinates
+ * of the subspace \a Path names and that subspace, a vector of a pose included, whose values are in its own
+ * coordinates (docs/guide/groups.md, question 2).
+ */
+template <typename Path, typename Space, typename Make>
+[[nodiscard]] auto
+marginalOverValuesPath(Space const & space, Make make)
+{
+    return make(pathCoordinates<Path>(space), pathSubspace<Path>(space));
 }
 
 /** Inserts \a rows into the rows of \a matrix before row \a at. */

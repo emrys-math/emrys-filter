@@ -226,11 +226,11 @@ public:
      * is made from the cached root, as the square-root information form's is (see
      * SqrtInfoGaussianParams::marginal<Path>()), so nothing is factorized again.
      */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::marginalOverPath<Path>(space(), [&](auto const & kept, auto const & keptSpace) {
+        return internal::marginalOverPath<Path, Paths...>(space(), [&](auto const & kept, auto const & keptSpace) {
             return params().densityMarginalAt(kept, keptSpace);
         });
     }

@@ -238,11 +238,11 @@ public:
     }
 
     /** marginal() of the subspace named by the tag path \a Path (see idx()), in that subspace. */
-    template <typename Path>
+    template <typename Path, typename... Paths>
     [[nodiscard]] auto
     marginal() const
     {
-        return internal::marginalOverPath<Path>(space(), [&](auto const & target, auto subspace) {
+        return internal::marginalOverPath<Path, Paths...>(space(), [&](auto const & target, auto subspace) {
             return restricted(target, std::move(subspace));
         });
     }

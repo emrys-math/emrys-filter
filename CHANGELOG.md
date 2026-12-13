@@ -45,7 +45,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
   - `localVelocity<Group, Velocity>()`, `observedInParent<Pose>()`, and `observedInLocal<Pose>()`, models that return their Jacobians in closed form. A measurement by either of the last two needs neither a method nor a carry: `observe(model, z)`.
   - `roots::parent()`, axes that spread sigma points in the parent frame of a group, which a measurement with `carries::parent()` takes without being told.
   - `insert<Path>(state, element, method, model, inputs...)`, which inserts into a resizable block of a `GaussianParams` what a measurement model computes from the state, with its covariance and its cross-covariance with the rest.
-  - `marginal<Path>()` of a vector of an `PoseGroup` is over the pose of the rotation and that vector.
+  - `marginal<Rotation, Vectors...>()` of a `PoseGroup`'s rotation and some of its vectors is over the smaller pose of the rotation and those vectors, in the order named. A vector named without its rotation is a compile error, since its rows are in the pose's local frame.
   - `examples/invariant_ekf.cpp`, and a section of [docs/manifolds.md](docs/manifolds.md) on a pose as one group.
 
 ### Changed
