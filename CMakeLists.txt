@@ -2,8 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 project(EmrysFilter
   VERSION 0.2.0
-  # The first sentence of README.md, which is also the reference's subtitle and its home page's
-  # meta description.
+  # The first sentence of README.md, which is also the reference's home page's meta description.
   DESCRIPTION "EmrysFilter is a fast, flexible, header-only C++23 library of Kalman, particle, grid, and Markov filters and smoothers using Eigen 5."
   LANGUAGES CXX
 )

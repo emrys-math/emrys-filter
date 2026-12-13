@@ -1,17 +1,148 @@
-/* The reference's own changes to the doxygen-awesome-css sidebar-only layout (docs/CMakeLists.txt).
- *
- * The title area above the navigation tree holds the project's name, its version, the subtitle
- * (the DESCRIPTION of project(), a sentence that wraps to three lines at the sidebar's width), and
- * the search box. The theme gives it a fixed 120px and hides what overflows, which hid the search
- * box, so it is taller here. The theme also pads the top of each page by that height less 80px; the
- * padding stays the theme's 40px.
+/* The reference's own look over the doxygen-awesome-css sidebar-only layout (docs/CMakeLists.txt):
+ * a navy sidebar with the logo, the logo's cyan as the accent, and navy headings and links on a
+ * white page; in dark mode, a darker navy throughout. Each text color is at 7:1 or more against
+ * its background but the warnings' labels, which are bold and above 4.5:1.
  */
 html {
-    --top-height: 170px;
+    --navy-sidebar: #0a1a33;
+    --navy-search: #06122a;
+    --navy-hover: #15294a;
+    --navy-pale: #c8d4e6;
+    --navy-tint: #e8eef7;
+    --accent: #4fd1dc;
+    --crimson: #c8102e;
+
+    --primary-color: #17407a;
+    --primary-dark-color: #0a1a33;
+    --primary-light-color: #6f93c4;
+    --link-color: #17407a;
+
+    --page-foreground-color: #1f2b38;
+    --page-secondary-foreground-color: #4f5d6e;
+
+    --side-nav-background: var(--navy-sidebar);
+    --side-nav-foreground: #dce5f1;
+    --header-background: var(--navy-sidebar);
+    --header-foreground: #ffffff;
+    --searchbar-background: var(--navy-search);
+    --searchbar-foreground: #e6ecf5;
+
+    --tablehead-background: var(--navy-tint);
+    --tablehead-foreground: var(--navy-sidebar);
+
+    --note-color: var(--navy-tint);
+    --note-color-dark: #17407a;
+    --note-color-darker: #0a1a33;
+    --warning-color: #fbecee;
+    --warning-color-dark: var(--crimson);
+    --warning-color-darker: #5a1420;
+
+    /* The title area holds the logo beside the name and the version, and the search box under
+     * them, which the theme's 120px cuts off at its foot. */
+    --top-height: 132px;
 }
 
+/* The sidebar-only layout sets the search box's background here, over the variable above. */
 @media screen and (min-width: 768px) {
+    html {
+        --searchbar-background: var(--navy-search);
+    }
+
+    /* The theme pads the top of each page by the title area's height less 80px; it stays 40px. */
     #doc-content {
         padding-top: 40px;
+    }
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not(.light-mode) {
+        --navy-hover: #15294a;
+
+        --primary-color: #7fd6e0;
+        --primary-dark-color: #c9d8f0;
+        --primary-light-color: #4f78b3;
+        --link-color: #7fd6e0;
+
+        --page-background-color: #0a1322;
+        --page-foreground-color: #d8dee8;
+        --page-secondary-foreground-color: #9aa8bb;
+        --separator-color: #263750;
+
+        --side-nav-background: #08142a;
+        --side-nav-foreground: #c9d4e3;
+        --header-background: #08142a;
+        --header-foreground: #ffffff;
+        --searchbar-background: #050d1c;
+        --searchbar-foreground: #d8dee8;
+
+        --code-background: #16243b;
+        --fragment-background: #121f34;
+        --tablehead-background: #16243b;
+        --tablehead-foreground: #d8dee8;
+
+        --note-color: #14284a;
+        --note-color-dark: #8db8ff;
+        --note-color-darker: #d8e4f7;
+        --warning-color: #2e1419;
+        --warning-color-dark: #f0475c;
+        --warning-color-darker: #f6d9dc;
+    }
+}
+
+/* The title area: the logo, the name in white with the version on a line under it, and a rule
+ * in the accent under them. */
+#top {
+    border-bottom: 3px solid var(--accent) !important;
+}
+#projectlogo {
+    padding-right: 12px;
+}
+/* The theme caps the logo's height at twice the title's font size, which would squash it. */
+#projectlogo img {
+    width: 64px;
+    height: 64px;
+    max-height: none;
+    border-radius: 6px;
+}
+#projectname, #projectname a {
+    color: #ffffff !important;
+}
+/* Doxygen puts a space before the version, which this takes back, so it lines up with the name. */
+#projectnumber {
+    display: block;
+    margin-top: 2px;
+    margin-left: -0.3em;
+    color: var(--navy-pale);
+}
+#MSearchField {
+    color: var(--searchbar-foreground);
+}
+#MSearchBox {
+    border-color: #22395e !important;
+}
+
+/* The current page in the sidebar: white and bold, marked by a bar in the accent. */
+#nav-tree .selected,
+#nav-tree .selected a {
+    color: #ffffff !important;
+}
+#nav-tree .selected::after {
+    background: var(--accent);
+}
+#nav-tree .item:hover {
+    background: var(--navy-hover);
+}
+
+/* Headings in navy, and a tinted rule under each page's title. */
+h1, h2, h3, h4, .title {
+    color: var(--primary-dark-color);
+}
+div.header {
+    border-bottom: 2px solid var(--navy-tint);
+}
+
+@media (prefers-color-scheme: dark) {
+    html:not(.light-mode) div.header {
+        border-bottom-color: #263750;
     }
 }

@@ -32,7 +32,13 @@ if(Git_FOUND)
   endif()
 endif()
 set(DOXYGEN_PROJECT_NUMBER "${emrysFilterDocsVersion}")
-set(DOXYGEN_PROJECT_BRIEF "${PROJECT_DESCRIPTION}")
+# No subtitle under the name: the logo and the version are beside it. Left unset, FindDoxygen
+# would make the DESCRIPTION of project() the subtitle.
+set(DOXYGEN_PROJECT_BRIEF "")
+# The logo of Emrys Applied Mathematics on the dark theme's page color, beside the name, and the
+# browser's icon for the site.
+set(DOXYGEN_PROJECT_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/reference/logo.png")
+set(DOXYGEN_PROJECT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/reference/icon.png")
 # A header is named from include/, as it is included, and a page of docs/ from the repository's
 # root, which also names the page's HTML file, so that file's name does not hold the path of the
 # machine that built it.

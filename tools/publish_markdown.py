@@ -15,7 +15,7 @@ has only the published reference would read HTML that Doxygen wrote from them, s
   sentences that say what the files are.
 - The home page's title, and its meta description, the first sentence of README.md, which a
   search engine shows under the title. The DESCRIPTION of project() is checked to be the same
-  sentence, since the reference shows it under the project's name.
+  sentence, so the project has one description.
 
 A link between two of the copied files stays relative. A link to another file or directory of the
 repository becomes a link to it on GitHub, as in the reference (tools/doxygen_markdown_filter.py).
@@ -85,7 +85,7 @@ def readme_sentence():
 
 
 def project_description():
-    """The DESCRIPTION of project() in the top-level CMakeLists.txt, the reference's subtitle."""
+    """The DESCRIPTION of project() in the top-level CMakeLists.txt."""
     match = re.search(r'\bDESCRIPTION\s+"([^"]*)"', read(markdown.ROOT / 'CMakeLists.txt'))
     return match.group(1) if match else None
 
@@ -96,9 +96,9 @@ def escaped(text):
 
 def describe_home(out, sentence, violations):
     """Gives the home page, the README, its title and its meta description, the text a search engine
-    shows for it, and checks that the subtitle is the same sentence. Doxygen titles the page with the
-    project's name and the README's heading, which are both "EmrysFilter", and has no setting for a
-    description."""
+    shows for it, and checks that the DESCRIPTION of project() is the same sentence. Doxygen titles
+    the page with the project's name and the README's heading, which are both "EmrysFilter", and has
+    no setting for a description."""
     if project_description() != sentence:
         violations.append(f'CMakeLists.txt: the DESCRIPTION of project() is not the first sentence of README.md, '
                           f'"{sentence}"')
