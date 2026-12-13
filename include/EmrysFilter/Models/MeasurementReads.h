@@ -925,7 +925,7 @@ private:
                 turnColumns(
                     pose,
                     point.template middleRows<Pose::RotationValueDimension>(
-                        Whole ? m_reads.unitRows(K).start : m_reads.unitJointStart(K)
+                        Whole ? m_reads.rotationStart(K) : m_reads.jointRotationStart(K)
                     ),
                     stateBlock.middleCols(
                         Whole ? m_reads.differenceRows(K).start : m_reads.jointDifferenceStart(K),

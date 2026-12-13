@@ -139,7 +139,8 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
     // through the position's right-side rows.
     EXPECT_GT(Emrys::minus<State>(part->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 
-    // Under sigma points the part's read spreads over the pose, as the whole-state model's does over the state.
+    // Under sigma points the part's read spreads over the smaller pose of the attitude and the position, and the
+    // whole-state model's over the state, so the two agree only to the order the points capture.
     auto const expectedPoints = Emrys::update(prior, Emrys::observe(methods::unscented(), whole, z));
     auto const partPoints = Emrys::update(prior, Emrys::observe(methods::unscented(), byPart, z));
     ASSERT_TRUE(expectedPoints.has_value() && partPoints.has_value());
@@ -148,6 +149,51 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
             .norm(),
         0.05
     );
+}
+
+// A read of vectors of a pose takes the smaller pose of the rotation and the vectors read, in the order read, and
+// no other vector; a rotation read alone is its own block (docs/guide/groups.md, Q1).
+template <typename... Paths>
+using ReadsOf = Emrys::internal::
+    ReadBlocks<State, std::tuple<Emrys::internal::ReadItem<Paths, Emrys::internal::PathTag<Paths>>...>>;
+
+static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Position>>::JointSpace, ExtendedPose<Attitude, Position>>);
+static_assert(std::is_same_v<
+              ReadsOf<Emrys::TagPath<Foot>, Emrys::TagPath<Bias>, Emrys::TagPath<Position>>::JointSpace,
+              Composite<ExtendedPose<Attitude, Foot, Position>, Bias>>);
+static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Body, Attitude>>::JointSpace, Attitude>);
+static_assert(std::is_same_v<
+              ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Body, Attitude>>::JointSpace,
+              ExtendedPose<Attitude, Position>>);
+
+// A measurement of the foot from the position, corrected by the bias, reads two vectors of the pose out of their
+// order in it, with a block between them that is not a part of the pose. The smaller pose's rows are not one run of
+// the state's.
+TEST(GroupParts, MeasurementOfTwoPartsReadsTheSmallerPose)
+{
+    auto const byParts = Emrys::measurementModel(
+        [](auto const & in, auto const & x) {
+            return (block<Foot>(in, x) - block<Position>(in, x) + block<Bias>(in, x)).eval();
+        },
+        Emrys::reads(path<Foot>, path<Bias>, path<Position>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(fixNoise())
+    );
+    auto const whole = Emrys::measurementModel(
+        [](auto const & x) {
+            return (x.template segment<3>(10) - x.template segment<3>(7) + x.template segment<3>(13)).eval();
+        },
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(fixNoise())
+    );
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    Eigen::Vector3d const z{0.2, 2.0, -1.8};
+
+    auto const expected = Emrys::update(prior, Emrys::observe(methods::linearized(), whole, z));
+    auto const parts = Emrys::update(prior, Emrys::observe(methods::linearized(), byParts, z));
+    ASSERT_TRUE(expected.has_value() && parts.has_value());
+    expectSame(parts->branches[0].posterior, expected->branches[0].posterior, 1e-11);
+    EXPECT_GT(Emrys::minus<State>(parts->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 }
 
 // The attitude turned by a known rate, returning its Jacobian over the attitude's own differences.

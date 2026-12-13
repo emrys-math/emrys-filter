@@ -3388,9 +3388,13 @@ touchesPoseParts()
     }
     else
     {
-        constexpr bool reads = []<typename... Items>(std::tuple<Items...> *) {
-            return ((itemPosePart<Space, Items>() != PosePart::none) || ... || false);
-        }(static_cast<typename ItemsOf<typename Model::template Policy<PolicyKind::reads>>::type *>(nullptr));
+        constexpr bool reads =
+            []<typename... Items>(std::tuple<Items...> *) {
+                return ((itemPosePart<Space, Items>() != PosePart::none) || ... || false);
+            }(static_cast<
+                typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type *>(
+                nullptr
+            ));
         constexpr bool writes = []<typename... Paths>(std::tuple<Paths...> *) {
             return ((posePartOf<Space, Paths> != PosePart::none) || ... || false);
         }(static_cast<typename PathsOf<typename Model::WritePaths>::type *>(nullptr));
@@ -4272,7 +4276,7 @@ private:
                 using Pose = std::remove_cvref_t<decltype(pose)>;
                 turnColumns(
                     pose,
-                    state.template middleRows<Pose::RotationValueDimension>(m_reads.unitRows(I).start),
+                    state.template middleRows<Pose::RotationValueDimension>(m_reads.rotationStart(I)),
                     jacobian.middleCols(m_differenceRows[stateItems(I)].start, m_differenceRows[stateItems(I)].size)
                 );
             });

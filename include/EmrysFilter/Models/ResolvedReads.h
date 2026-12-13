@@ -132,22 +132,56 @@ writeItemRows(
     }
 }
 
-/** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the
- * ExtendedPose at the path \a Taken (WholeSpace for the state itself) that the item's block is a part of. A part
- * of a pose has no difference of its own, since its rows are steps on the pose's right side, so the read takes the
- * whole pose (docs/guide/groups.md).
+/** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the smaller
+ * pose of the rotation and the vectors read, at the paths \a VectorPaths, of the ExtendedPose at the path \a Taken
+ * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since its rows are steps on
+ * the pose's right side, so the read takes the rotation with it. It takes no other vector: dropping them is a
+ * homomorphism of the group, so the smaller pose is exact (docs/guide/groups.md, §4 and Q1).
  */
-template <typename Taken, bool Pose>
+template <typename Taken, bool Pose, typename VectorPaths = std::tuple<>>
 struct ReadUnit
 {
     using TakenType = Taken;              ///< the item read, or the path of the pose taken
+    using VectorPathsType = VectorPaths;  ///< the paths of the pose's vectors read, in the order the items read them
     static constexpr bool IsPose = Pose;  ///< whether it is a pose that the item's block is a part of
 };
 
-/** \returns the ReadUnit of the item \a Item in \a Space, in a std::type_identity. A selected item is never a
- * part of a pose, since a selection runs through a repeated block, and no part of a pose is one.
+/** \returns in a std::type_identity the tuple of the path of the item \a Item, if it is a vector of the pose at
+ * \a UnitPath in \a Space, or the empty tuple
  */
-template <typename Space, typename Item>
+template <typename Space, typename UnitPath, typename Item>
+[[nodiscard]] consteval auto
+poseVectorRead()
+{
+    if constexpr (Item::Selected)
+    {
+        return std::type_identity<std::tuple<>>{};
+    }
+    else
+    {
+        using Location = typename PoseLocationOf<Space, typename Item::PathType>::type;
+        if constexpr (Location::part == PosePart::vectors && std::is_same_v<typename Location::UnitPath, UnitPath>)
+        {
+            return std::type_identity<std::tuple<typename Item::PathType>>{};
+        }
+        else
+        {
+            return std::type_identity<std::tuple<>>{};
+        }
+    }
+}
+
+/** The paths of the vectors of the pose at \a UnitPath in \a Space that the items \a Items read, in their order. */
+template <typename Space, typename UnitPath, typename... Items>
+using PoseVectorsRead =
+    decltype(std::tuple_cat(std::declval<typename decltype(poseVectorRead<Space, UnitPath, Items>())::type>()...));
+
+/** \returns the ReadUnit of the item \a Item in \a Space, among the items \a Items a model reads, in a
+ * std::type_identity. A selected item is never a part of a pose, since a selection runs through a repeated block,
+ * and no part of a pose is one. A rotation read with none of its pose's vectors is its own unit: its rows in the
+ * pose are its own steps.
+ */
+template <typename Space, typename Item, typename... Items>
 [[nodiscard]] consteval auto
 readUnitOf()
 {
@@ -164,14 +198,66 @@ readUnitOf()
         }
         else
         {
-            return std::type_identity<ReadUnit<UnitPath, true>>{};
+            using Vectors = PoseVectorsRead<Space, UnitPath, Items...>;
+            if constexpr (std::tuple_size_v<Vectors> == 0)
+            {
+                return std::type_identity<ReadUnit<Item, false>>{};
+            }
+            else
+            {
+                return std::type_identity<ReadUnit<UnitPath, true, Vectors>>{};
+            }
         }
     }
 }
 
-/** The ReadUnit of the item \a Item in \a Space. */
-template <typename Space, typename Item>
-using ReadUnitOf = typename decltype(readUnitOf<Space, Item>())::type;
+/** The ReadUnit of the item \a Item in \a Space, among the items in the tuple type \a Items. */
+template <typename Space, typename Item, typename Items>
+struct ReadUnitOfItem;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Space, typename Item, typename... Items>
+struct ReadUnitOfItem<Space, Item, std::tuple<Items...>>
+{
+    using type = typename decltype(readUnitOf<Space, Item, Items...>())::type;
+};
+
+/// \endcond
+
+/** The ReadUnit of the item \a Item in \a Space, among the items in the tuple type \a Items. */
+template <typename Space, typename Item, typename Items>
+using ReadUnitOf = typename ReadUnitOfItem<Space, Item, Items>::type;
+
+/** The ExtendedPose at the path \a UnitPath in \a Space, as \c type: the space itself for WholeSpace. */
+template <typename Space, typename UnitPath>
+struct PoseAtPath
+{
+    using type = PathTag<UnitPath>;  ///< the pose's tag
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Space>
+struct PoseAtPath<Space, WholeSpace>
+{
+    using type = Space;
+};
+
+/// \endcond
+
+/** The smaller pose of the rotation of the ExtendedPose \a Pose and the vectors at the paths \a VectorPaths, as
+ * \c type.
+ */
+template <typename Pose, typename VectorPaths>
+struct SmallerPoseOf;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Pose, typename... VectorPaths>
+struct SmallerPoseOf<Pose, std::tuple<VectorPaths...>>
+{
+    using type = ExtendedPose<std::tuple_element_t<0, CompositeBlocks<Pose>>, PathTag<VectorPaths>...>;
+};
+
+/// \endcond
 
 /** \returns which part of an ExtendedPose the block that the item \a Item reads in \a Space is, if any */
 template <typename Space, typename Item>
@@ -212,7 +298,7 @@ struct ReadUnitsOf<std::tuple<Kept...>, First, Rest...>
 /// \endcond
 
 /** The space of what the ReadUnit \a Unit takes from a state in \a Space, as \c type: the item's (ReadSpace), or
- * the pose's.
+ * the smaller pose of the rotation and the vectors read.
  */
 template <typename Space, typename Unit>
 struct ReadUnitBlockOf
@@ -221,10 +307,10 @@ struct ReadUnitBlockOf
 };
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename Space, typename Path>
-struct ReadUnitBlockOf<Space, ReadUnit<Path, true>>
+template <typename Space, typename Path, typename VectorPaths>
+struct ReadUnitBlockOf<Space, ReadUnit<Path, true, VectorPaths>>
 {
-    using type = std::conditional_t<std::is_same_v<Path, WholeSpace>, Space, PathTag<Path>>;
+    using type = typename SmallerPoseOf<typename PoseAtPath<Space, Path>::type, VectorPaths>::type;
 };
 
 /// \endcond
@@ -253,16 +339,21 @@ struct JointSpaceOfUnits<Space, std::tuple<First, Second, Rest...>>
 /// \endcond
 
 /** The blocks that the items \a Items read, resolved in \a Space: their rows in the state, in values
- * and in differences, and the joint space they form, in the order given. A block that is a part of an
- * ExtendedPose brings the whole pose into the joint space, once, and is found within it (ReadUnit).
+ * and in differences, and the joint space they form, in the order given. The vectors of an ExtendedPose that
+ * are read bring the smaller pose of its rotation and those vectors into the joint space, once, and are found
+ * within it (ReadUnit).
  */
 template <typename Space, typename... Items>
 class ReadBlocks<Space, std::tuple<Items...>>
 {
     static_assert(sizeof...(Items) > 0, "a model reads at least one block of the state");
 
+    /** The ReadUnit of the item \a I. */
+    template <typename I>
+    using UnitOf = ReadUnitOf<Space, I, std::tuple<Items...>>;
+
     /** The units the items take, in the order they first appear. */
-    using Units = typename ReadUnitsOf<std::tuple<>, ReadUnitOf<Space, Items>...>::type;
+    using Units = typename ReadUnitsOf<std::tuple<>, UnitOf<Items>...>::type;
 
     /** Item \a K. */
     template <std::size_t K>
@@ -277,7 +368,7 @@ class ReadBlocks<Space, std::tuple<Items...>>
     [[nodiscard]] static consteval std::array<bool, sizeof...(Items)>
     sameUnit()
     {
-        return {std::is_same_v<U, ReadUnitOf<Space, Items>>...};
+        return {std::is_same_v<U, UnitOf<Items>>...};
     }
 
     /** \returns the position among the units of the unit of item \a k */
@@ -285,8 +376,8 @@ class ReadBlocks<Space, std::tuple<Items...>>
     unitIndex(std::size_t k)
     {
         constexpr std::size_t count = sizeof...(Items);
-        constexpr auto pose = std::array<bool, count>{ReadUnitOf<Space, Items>::IsPose...};
-        constexpr auto same = std::array<std::array<bool, count>, count>{sameUnit<ReadUnitOf<Space, Items>>()...};
+        constexpr auto pose = std::array<bool, count>{UnitOf<Items>::IsPose...};
+        constexpr auto same = std::array<std::array<bool, count>, count>{sameUnit<UnitOf<Items>>()...};
         std::array<std::size_t, count> index{};
         std::size_t next = 0;
         for (std::size_t i = 0; i < count; ++i)
@@ -385,8 +476,12 @@ public:
                     unitDifferenceStarts[U] = differenceOffset;
                     if constexpr (Unit<U>::IsPose)
                     {
-                        unitRows[U] = poseRows<false, typename Unit<U>::TakenType>(space);
-                        unitDifferenceRows[U] = poseRows<true, typename Unit<U>::TakenType>(space);
+                        // The pose's rotation, then the vectors read (writePoseVectors()).
+                        using Smaller = ReadUnitBlock<Space, Unit<U>>;
+                        using Taken = typename Unit<U>::TakenType;
+                        unitRows[U] = BlockRows{poseRows<false, Taken>(space).start, Smaller::RotationValueDimension};
+                        unitDifferenceRows[U] =
+                            BlockRows{poseRows<true, Taken>(space).start, Smaller::RotationDifferenceDimension};
                         for (Eigen::Index j = 0; j < unitRows[U].size; ++j)
                         {
                             m_indices(offset + j) = unitRows[U].start + j;
@@ -395,6 +490,9 @@ public:
                         {
                             m_differenceIndices(differenceOffset + j) = unitDifferenceRows[U].start + j;
                         }
+                        offset += unitRows[U].size;
+                        differenceOffset += unitDifferenceRows[U].size;
+                        writePoseVectors<U>(space, offset, differenceOffset);
                     }
                     else
                     {
@@ -406,34 +504,29 @@ public:
                             m_differenceIndices,
                             differenceOffset
                         );
+                        offset += unitRows[U].size;
+                        differenceOffset += unitDifferenceRows[U].size;
                     }
-                    offset += unitRows[U].size;
-                    differenceOffset += unitDifferenceRows[U].size;
                 }(),
                 ...
             );
         }(std::make_index_sequence<UnitCount>{});
         EMRYS_FILTER_ASSERT(offset == m_indices.size() && differenceOffset == m_differenceIndices.size());
-        // A block starts in the joint vector where its unit does, and as far into it as in the state.
+        // A block that is its unit, or a pose's rotation, starts in the joint vector where its unit does; a pose's
+        // vector was placed by writePoseVectors().
         [&]<std::size_t... K>(std::index_sequence<K...>) {
             (
                 [&] {
                     constexpr std::size_t u = unitIndex(K);
-                    if constexpr (Unit<u>::IsPose)
-                    {
-                        m_rows[K] = blockRows<typename Item<K>::PathType>(space);
-                        m_differenceRows[K] = differenceBlockRows<typename Item<K>::PathType>(space);
-                    }
-                    else
+                    if constexpr (!Unit<u>::IsPose || Part<K> == PosePart::rotation)
                     {
                         m_rows[K] = unitRows[u];
                         m_differenceRows[K] = unitDifferenceRows[u];
+                        m_jointStarts[K] = unitStarts[u];
+                        m_jointDifferenceStarts[K] = unitDifferenceStarts[u];
                     }
-                    m_unitRows[K] = unitRows[u];
-                    m_unitJointStarts[K] = unitStarts[u];
-                    m_jointStarts[K] = unitStarts[u] + (m_rows[K].start - unitRows[u].start);
-                    m_jointDifferenceStarts[K] =
-                        unitDifferenceStarts[u] + (m_differenceRows[K].start - unitDifferenceRows[u].start);
+                    m_rotationStarts[K] = unitRows[u].start;
+                    m_jointRotationStarts[K] = unitStarts[u];
                 }(),
                 ...
             );
@@ -441,28 +534,30 @@ public:
         EMRYS_FILTER_ASSERT(distinctIndices(m_indices) && "a model must not read a coordinate twice");
     }
 
-    /** \returns the rows in a state's values of the unit that holds block \a k: the block's own, or those of the
-     * pose it is a part of
-     */
-    [[nodiscard]] BlockRows const &
-    unitRows(std::size_t k) const
-    {
-        return m_unitRows[k];
-    }
-
-    /** \returns the first row in the joint vector of values of the unit that holds block \a k */
+    /** \returns the first row in a state's values of the rotation of the pose that block \a k is a vector of */
     [[nodiscard]] Eigen::Index
-    unitJointStart(std::size_t k) const
+    rotationStart(std::size_t k) const
     {
-        return m_unitJointStarts[k];
+        return m_rotationStarts[k];
     }
 
-    /** \returns \a f(pose), with \a pose the ExtendedPose that block \a K is a part of */
+    /** \returns the first row in the joint vector of values of the rotation of the pose that block \a k is a vector
+     * of
+     */
+    [[nodiscard]] Eigen::Index
+    jointRotationStart(std::size_t k) const
+    {
+        return m_jointRotationStarts[k];
+    }
+
+    /** \returns \a f(pose), with \a pose the smaller pose in the joint space that block \a K, a vector of an
+     * ExtendedPose, is read in
+     */
     template <std::size_t K, typename F>
     decltype(auto)
     withPoseOf(F && f) const
     {
-        static_assert(Part<K> != PosePart::none, "the block is a part of no pose");
+        static_assert(Part<K> == PosePart::vectors, "the block is a vector of no pose");
         if constexpr (UnitCount == 1)
         {
             return f(m_space);
@@ -572,12 +667,67 @@ private:
         }
     }
 
+    /** Writes the rows of the vectors that unit \a U, a pose, reads, in the order the items read them, into the
+     * coordinates read from \a offset and \a differenceOffset on, which it advances past them, and each one's rows
+     * and first rows in the joint vectors
+     */
+    template <std::size_t U>
+    void
+    writePoseVectors(Space const & space, Eigen::Index & offset, Eigen::Index & differenceOffset)
+    {
+        [&]<std::size_t... K>(std::index_sequence<K...>) {
+            (writePoseVector<U, K>(space, offset, differenceOffset), ...);
+        }(std::make_index_sequence<Count>{});
+    }
+
+    /** Writes block \a K's rows as writePoseVectors() does, if the block is a vector of unit \a U, a pose. A member
+     * function, since GCC 14 does not find the class's members from a lambda that a pack expansion repeats.
+     */
+    template <std::size_t U, std::size_t K>
+    void
+    writePoseVector(
+        [[maybe_unused]] Space const & space,
+        [[maybe_unused]] Eigen::Index & offset,
+        [[maybe_unused]] Eigen::Index & differenceOffset
+    )
+    {
+        if constexpr (unitIndex(K) == U && Part<K> == PosePart::vectors)
+        {
+            using Path = typename Item<K>::PathType;
+            m_rows[K] = blockRows<Path>(space);
+            m_differenceRows[K] = differenceBlockRows<Path>(space);
+            m_jointStarts[K] = offset;
+            m_jointDifferenceStarts[K] = differenceOffset;
+            for (Eigen::Index j = 0; j < m_rows[K].size; ++j)
+            {
+                m_indices(offset + j) = m_rows[K].start + j;
+            }
+            for (Eigen::Index j = 0; j < m_differenceRows[K].size; ++j)
+            {
+                m_differenceIndices(differenceOffset + j) = m_differenceRows[K].start + j;
+            }
+            offset += m_rows[K].size;
+            differenceOffset += m_differenceRows[K].size;
+        }
+    }
+
+    /** \returns the smaller pose \a Smaller of the rotation of \a pose and the blocks of \a space at the paths
+     * \a VectorPaths
+     */
+    template <typename Smaller, typename Pose, typename... VectorPaths>
+    [[nodiscard]] static Smaller
+    smallerPose(Pose const & pose, Space const & space, std::type_identity<std::tuple<VectorPaths...>>)
+    {
+        return Smaller{pose.rotation(), pathBlock<VectorPaths>(space)...};
+    }
+
     /** \returns the space of what unit \a U takes from \a space, the selections being \a chosen */
     template <std::size_t U, typename Chosen>
     [[nodiscard]] static ReadUnitBlock<Space, Unit<U>>
     unitSpace(Space const & space, [[maybe_unused]] Chosen const & chosen)
     {
         using Taken = typename Unit<U>::TakenType;
+        using Vectors = std::type_identity<typename Unit<U>::VectorPathsType>;
         if constexpr (!Unit<U>::IsPose)
         {
             constexpr std::size_t k = unitItem(U);
@@ -585,11 +735,11 @@ private:
         }
         else if constexpr (std::is_same_v<Taken, WholeSpace>)
         {
-            return space;
+            return smallerPose<ReadUnitBlock<Space, Unit<U>>>(space, space, Vectors{});
         }
         else
         {
-            return pathBlock<Taken>(space);
+            return smallerPose<ReadUnitBlock<Space, Unit<U>>>(pathBlock<Taken>(space), space, Vectors{});
         }
     }
 
@@ -615,8 +765,8 @@ private:
     JointSpace m_space;                                         ///< the joint space
     std::array<BlockRows, Count> m_rows{};                      ///< each block's rows in a state's values
     std::array<BlockRows, Count> m_differenceRows{};            ///< each block's rows in a state's differences
-    std::array<BlockRows, Count> m_unitRows{};                  ///< each block's unit's rows in a state's values
-    std::array<Eigen::Index, Count> m_unitJointStarts{};        ///< each block's unit's first row in the joint values
+    std::array<Eigen::Index, Count> m_rotationStarts{};         ///< each pose vector's rotation's first value row
+    std::array<Eigen::Index, Count> m_jointRotationStarts{};    ///< and its first row in the joint values
     std::array<Eigen::Index, Count> m_jointStarts{};            ///< each block's first row in the joint values
     std::array<Eigen::Index, Count> m_jointDifferenceStarts{};  ///< each block's first row in the joint differences
     Indices m_indices;                                          ///< the value coordinates read
@@ -733,21 +883,23 @@ public:
         return 0;
     }
 
-    /** \returns the rows of the state's values: the whole state is its own unit */
-    [[nodiscard]] BlockRows const &
-    unitRows(std::size_t) const
-    {
-        return m_rows;
-    }
-
-    /** \returns 0, the unit's first row in the joint vector of values */
-    [[nodiscard]] Eigen::Index
-    unitJointStart(std::size_t) const
+    /** \returns 0. Never called, since the whole state is a vector of no pose; here, as withPoseOf() is, so that
+     * the code that turns a vector's columns compiles for every ReadBlocks.
+     */
+    [[nodiscard]] static Eigen::Index
+    rotationStart(std::size_t)
     {
         return 0;
     }
 
-    /** Never called, since the whole state is a part of no pose; here so that the code that turns a part's
+    /** \returns 0, as rotationStart() does */
+    [[nodiscard]] static Eigen::Index
+    jointRotationStart(std::size_t)
+    {
+        return 0;
+    }
+
+    /** Never called, since the whole state is a vector of no pose; here so that the code that turns a vector's
      * columns compiles for every ReadBlocks.
      */
     template <std::size_t K, typename F>

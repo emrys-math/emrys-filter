@@ -62,6 +62,8 @@ change, when the questions below are closed.
 - **`Linear` and `Periodic` are Lie groups**, under addition (§1).
 - **The adjoint carry on a space that is not a group is a compile error** (§5).
 - **A part's rows of a difference are steps on the pose's right side, everywhere in the API** (§4).
+- **Separate models write parts of one pose, and a read of its vectors takes the smaller pose** of
+  the rotation and the vectors read, not the whole pose (§6, Q1; decided 2026-12-13).
 - **`compose(space, a, b)` is the group product**, as in GTSAM and manif, and as "composition"
   means in mathematics: one after the other. **The models' `compose()` is now `blockwise()`** and
   `Composition` is `Blockwise`: `blockwise(range, bearing)` measures `Composite<Range, Bearing>`,
@@ -621,9 +623,12 @@ walk on a foot has the Jacobian $\hat{R}'^T \hat{R}$ in the foot's rows, not the
   library multiplies a vector's columns by $\hat{R}$ and a written vector's rows by $\hat{R}'^T$,
   and gives a vector the step does not write $\hat{R}'^T \hat{R}$ in place of the identity. These
   are products of 3 by 3 blocks, not a differentiation.
-- **A measurement's read of a part takes the whole pose** into the joint space it is pushed
-  through, once however many parts are read. Differences and sigma points are then the pose's. A
-  Jacobian or a matrix the model gives over the part has its columns turned by $\hat{R}$.
+- **A read of a pose's vectors takes the smaller pose** of the rotation and the vectors read into
+  the joint space it is pushed through, once however many of them are read, and no other vector of
+  the pose. Differences and sigma points are then the smaller pose's, which is exact by §4's
+  homomorphism. A rotation read with none of its vectors is its own block, since its rows in the
+  pose are its own steps. A Jacobian or a matrix the model gives over a vector has its columns
+  turned by $\hat{R}$.
 - **Such a model's Jacobian over the state's rows depends on the rotation** even where the function
   is affine. So `affine()` does not factor a part out, and `FixedStepModel` does not cache the
   transition of a model that touches a part.
@@ -647,11 +652,13 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 > **Q1.** How do separate models write parts of one group? This is required, not optional: it is
 > the intended use.
 >
-> *Proposed.* As above. It took the least work of the nine, because a prediction was already one
-> function of the whole state. Undecided within it: whether a measurement's read should take only
-> the smaller pose of the rotation and the vectors read. That is exact, by §4's homomorphism, and
-> cheaper: as built, a position fix on a body with a velocity, a position, and $n$ feet
-> differentiates, or spreads points, over all $9 + 3n$ of the body's rows, where 6 would do.
+> *Decided 2026-12-13.* As above, and a read takes only the smaller pose of the rotation and the
+> vectors read. That is exact, by §4's homomorphism, and cheaper: a position fix on a body with a
+> velocity, a position, and $n$ feet differentiates, or spreads points, over the 6 rows of the
+> attitude and the position, where the prototype took all $9 + 3n$ of the body's. Under sigma
+> points the smaller pose changes the points, so an unscented update of a part agrees with the same
+> update written over the whole state to the order the points capture, not to rounding; a
+> linearized one agrees to rounding.
 >
 > *Since the rebase onto 0.2.0's `dev` (2026-11-27).* `dev` removed a measurement given its matrix
 > and its reads, `measurementModel(H, reads(path<...>), noise)`, for an affine map,
@@ -1147,11 +1154,11 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-Each is open but Q7. The prototype implements the answer marked *Proposed* where the question is
-raised.
+Each is open but Q1 and Q7. The prototype implements the answer marked *Proposed* where the
+question is raised.
 
-1. How do separate models write parts of one group, and should a measurement's read of a part
-   take only the smaller pose of the rotation and the vectors read? (§6)
+1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
+   pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
 2. What do `marginal<>`, a conditional, and an `on<>()` factor return for a part of a pose? (§4)
 3. Inserting a vector as a function of the state: a free function on `GaussianParams` alone, or
    also the other forms and a filter's member? (§9)
