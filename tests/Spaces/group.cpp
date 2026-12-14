@@ -13,7 +13,7 @@
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
-#include <EmrysFilter/Checks/Group.h>
+#include <EmrysFilter/Checks/GroupChecks.h>
 
 #include <gtest/gtest.h>
 

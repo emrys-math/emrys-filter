@@ -145,7 +145,7 @@ isAbelianGroup()
  *    \f$ \mathrm{Exp}(d + \epsilon) \approx \mathrm{Exp}(d) \cdot \mathrm{Exp}(J_r(d) \epsilon) \f$, which is the
  *    space's reset Jacobian (Reset.h).
  *
- * Its plus() and minus() must be the two formulas above; checks::checkGroup() in Checks/Group.h checks the
+ * Its plus() and minus() must be the two formulas above; checks::checkGroup() in Checks/GroupChecks.h checks the
  * members against each other. The library calls them through compose(), inverse(), identity(), exp(), log(), adjoint(),
  * rightJacobian(), and leftJacobian().
  */

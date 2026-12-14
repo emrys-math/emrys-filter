@@ -10,7 +10,7 @@
  *
  * Checks for a test to run on code written against the library, in the namespace Emrys::checks (decisions.md
  * [layered-headers]). The directory is after every layer and no umbrella header includes it, so a program includes a
- * header of it by name. Checks/Group.h checks a Lie group's members against each other.
+ * header of it by name. Checks/GroupChecks.h checks a Lie group's members against each other.
  */
 
 #include <algorithm>

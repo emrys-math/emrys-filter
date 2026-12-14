@@ -16,7 +16,7 @@ with [lie-groups], [covariance-reset], [model-placement], and [unit-quaternion] 
 [decisions.md](../design/decisions.md), this document is the newer one; "Decisions so far" lists
 what was decided and is not yet written there.
 
-Headers reviewed: `Spaces/Group.h`, `Checks/Group.h`, `Spaces/ExtendedPose.h`, the group
+Headers reviewed: `Spaces/Group.h`, `Checks/GroupChecks.h`, `Spaces/ExtendedPose.h`, the group
 members of `Spaces/UnitQuaternion.h`, the carries in `Spaces/Reset.h` and `Models/Condition.h`,
 `roots::leftSide()` in `Distributions/Roots.h`, `Models/GroupModels.h`, `Models/Insertion.h`, and
 what changed for a pose's parts in `Models/ResolvedReads.h`, `Models/MeasurementReads.h`,
@@ -199,7 +199,7 @@ identity. For `Composite<Attitude, Bias>` at `a` with any bias:
 under addition or a `Composite` or `Repeated` of such, and the adjoint carry (§5) does nothing
 there.
 
-`Checks/Group.h` checks a group's members against each other, for the author of a group written from
+`Checks/GroupChecks.h` checks a group's members against each other, for the author of a group written from
 scratch to run in a test. No umbrella header includes it, and its functions are in `Emrys::checks`.
 Each relation has a function that takes only what the relation needs and returns its residual, the
 largest absolute coordinate of what should be zero: `checkIdentity(space, a)` and
