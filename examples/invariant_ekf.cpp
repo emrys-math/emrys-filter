@@ -51,25 +51,51 @@ Eigen::Vector3d const gravity{0.0, 0.0, -9.81};
 
 // The inertial mechanization: the attitude turns by the gyroscope's reading less its bias, and the velocity and
 // position move under the accelerometer's reading turned to the world, plus gravity. The function reads and writes
-// the blocks by tag, so the same model serves the group and the Composite. Its noise is the gyroscope's and the
-// accelerometer's, both in the body frame, which is the frame of the group's right-side rows.
+// the blocks by tag, so the same model serves the group and the Composite. It writes its Jacobian over the blocks'
+// own differences, the attitude's on the right side, and the library turns it into the group's rows, so neither
+// filter differentiates it. Its noise is the gyroscope's and the accelerometer's, both in the body frame, which is
+// the frame of the group's right-side rows.
 [[nodiscard]] auto
 mechanization(double gyroDensity, double accelDensity)
 {
     return Emrys::processModel(
-        []<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
+        [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
             using Emrys::block;
-            Eigen::Quaternion<T> const q{Emrys::UnitQuaternion::map(block<Attitude>(in, x))};
-            Emrys::DifferenceVector<Attitude, T> const turn =
-                dt * Emrys::less<Gyro>(block<Gyro>(in, x), block<Bias>(in, x));
-            Eigen::Matrix<T, 3, 1> const acceleration = q * block<Accel>(in, x).template cast<T>().eval() + gravity;
-            auto y = Emrys::zeros<T>(out);
+            Eigen::Quaterniond const q{Emrys::UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Vector3d const turn = dt * Emrys::less<Gyro>(block<Gyro>(in, x), block<Bias>(in, x));
+            Eigen::Vector3d const force = block<Accel>(in, x);
+            Eigen::Vector3d const acceleration = q * force + gravity;
+            auto y = Emrys::zeros<double>(out);
             block<Attitude>(out, y) = Emrys::plus<Attitude>(block<Attitude>(in, x), turn);
             block<Velocity>(out, y) = block<Velocity>(in, x) + dt * acceleration;
             block<Position>(out, y) =
                 block<Position>(in, x) + dt * block<Velocity>(in, x) + 0.5 * dt * dt * acceleration;
-            return y;
+            Emrys::value(output) = y;
+            if (Emrys::wantsJacobians(output))
+            {
+                // Rows: the attitude's, the velocity's, and the position's differences. Columns: those of the
+                // blocks reads() names, in its order: attitude, velocity, position, bias, gyroscope, accelerometer.
+                Eigen::Matrix3d const turned = q.toRotationMatrix();
+                Eigen::Matrix3d cross;
+                cross << 0, -force.z(), force.y(), force.z(), 0, -force.x(), -force.y(), force.x(), 0;
+                Eigen::Matrix3d const tilt = -turned * cross;  // the acceleration's derivative in the attitude
+                Eigen::Matrix3d const rate = dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                Eigen::Matrix3d const identity = Eigen::Matrix3d::Identity();
+                auto && j = Emrys::jacobian(output);
+                j.setZero();
+                j.block(0, 0, 3, 3) = Emrys::UnitQuaternion::exp(turn).toRotationMatrix().transpose();
+                j.block(0, 9, 3, 3) = -rate;
+                j.block(0, 12, 3, 3) = rate;
+                j.block(3, 0, 3, 3) = dt * tilt;
+                j.block(3, 3, 3, 3) = identity;
+                j.block(3, 15, 3, 3) = dt * turned;
+                j.block(6, 0, 3, 3) = 0.5 * dt * dt * tilt;
+                j.block(6, 3, 3, 3) = dt * identity;
+                j.block(6, 6, 3, 3) = identity;
+                j.block(6, 15, 3, 3) = 0.5 * dt * dt * turned;
+            }
         },
+        Emrys::writesJacobians(),
         Emrys::reads(
             Emrys::path<Attitude>,
             Emrys::path<Velocity>,

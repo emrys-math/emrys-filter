@@ -1060,8 +1060,8 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 >   the benchmark of the invariant filter's step against a hand-written one
 >   ([benchmarks.md](../design/benchmarks.md)); until then no user's page makes it.
 > - *Before the step lands:* the example's mechanization writes its Jacobian, and the family's right
->   Jacobian has a closed form, so that the requirement is met where this step shows it. The closed
->   form is built.
+>   Jacobian has a closed form, so that the requirement is met where this step shows it. Both are
+>   built.
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
 > measurement models stand in its place, named for where the point is observed:
@@ -1297,7 +1297,11 @@ The prior has the heading known to 0.6 rad, the tilt to 0.2 rad, the velocity to
 position to 2 m. One filter has the attitude, velocity, and position as an `ExtendedPose` and takes
 each sighting by `observedInBody()`, so by the adjoint carry. The other has them as blocks of a
 `Composite`, with the same process model object and the same prior values, and takes each sighting
-by the same measurement written as a function, which the library differentiates.
+by the same measurement written as a function, which the library differentiates. The
+mechanization writes its Jacobian over the blocks' own differences, `writesJacobians()`, which the
+library turns into the group's rows, so neither filter differentiates it (Q8, built); a run in
+dual numbers of the same function agrees with it to $10^{-15}$ in a propagated mean and
+covariance, on both spaces, with the inputs uncertain.
 
 ```cpp
 struct Body : Emrys::ExtendedPose<Attitude, Velocity, Position> {};
