@@ -438,8 +438,8 @@ marginalOverPoseParts(Space const & space, Make make)
     );
     using UnitPath = typename PoseLocationOf<Space, First>::type::UnitPath;
     auto const & pose = poseAt<UnitPath>(space);
-    using Pose = std::remove_cvref_t<decltype(pose)>;
-    using Rotation = std::tuple_element_t<0, CompositeBlocks<Pose>>;
+    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+    using Rotation = std::tuple_element_t<0, CompositeBlocks<PoseSpace>>;
     auto const [poseStart, poseDifferenceStart] = poseStarts<UnitPath>(space);
     return [&]<typename... Vectors>(std::type_identity<std::tuple<Vectors...>>) {
         using Sub = PoseGroup<Rotation, PathTag<Vectors>...>;
@@ -463,8 +463,8 @@ marginalOverPoseParts(Space const & space, Make make)
             }
         };
         take(
-            BlockRows{poseStart, Pose::RotationValueDimension},
-            BlockRows{poseDifferenceStart, Pose::RotationDifferenceDimension}
+            BlockRows{poseStart, PoseSpace::RotationValueDimension},
+            BlockRows{poseDifferenceStart, PoseSpace::RotationDifferenceDimension}
         );
         (take(blockRows<Vectors>(space), differenceBlockRows<Vectors>(space)), ...);
         return make(Coordinates{std::move(values), std::move(differences)}, sub);
@@ -519,10 +519,10 @@ isJoinInputIn()
             }
             else
             {
-                using Pose = PoseTypeAtPath<Space, typename Location::UnitPath>;
+                using PoseSpace = PoseTypeAtPath<Space, typename Location::UnitPath>;
                 return []<typename... Inputs>(std::tuple<Inputs...> *) {
                     return (std::is_same_v<Inputs, Input> || ...);
-                }(static_cast<typename JoinInputsOf<Pose>::type *>(nullptr));
+                }(static_cast<typename JoinInputsOf<PoseSpace>::type *>(nullptr));
             }
         }
     }

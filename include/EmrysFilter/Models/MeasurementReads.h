@@ -937,10 +937,10 @@ private:
         if constexpr (Reads::template Part<K> == PosePart::vectors)
         {
             m_reads.template withPoseOf<K>([&](auto const & pose) {
-                using Pose = std::remove_cvref_t<decltype(pose)>;
+                using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                 turnColumns(
                     pose,
-                    point.template middleRows<Pose::RotationValueDimension>(
+                    point.template middleRows<PoseSpace::RotationValueDimension>(
                         Whole ? m_reads.rotationStart(K) : m_reads.jointRotationStart(K)
                     ),
                     stateBlock.middleCols(

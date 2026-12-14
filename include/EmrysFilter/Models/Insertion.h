@@ -121,8 +121,8 @@ insert(
                 return internal::pathBlock<typename Location::UnitPath>(space);
             }
         }();
-        using Pose = std::remove_cvref_t<decltype(pose)>;
-        auto const rotation = state.mean().template middleRows<Pose::RotationValueDimension>(start);
+        using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+        auto const rotation = state.mean().template middleRows<PoseSpace::RotationValueDimension>(start);
         internal::turnRowsBack(pose, rotation, cross);
         internal::turnRowsBack(pose, rotation, cov);
         internal::turnColumns(pose, rotation, cov);

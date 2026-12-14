@@ -152,26 +152,26 @@ struct PoseAction
     {
         using T = ScalarOf<X>;
         auto const & pose = pathBlock<PosePath>(in);
-        using Pose = std::remove_cvref_t<decltype(pose)>;
-        static_assert(IsPoseGroup<Pose>, "observedInParent() and observedInLocal() take the path of a PoseGroup");
-        constexpr int N = Pose::VectorDimension;
-        constexpr int Rd = Pose::RotationDifferenceDimension;
+        using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+        static_assert(IsPoseGroup<PoseSpace>, "observedInParent() and observedInLocal() take the path of a PoseGroup");
+        constexpr int N = PoseSpace::VectorDimension;
+        constexpr int Rd = PoseSpace::RotationDifferenceDimension;
         using Vector = Eigen::Matrix<T, N, 1>;
         using Turn = Eigen::Matrix<T, N, N>;
         using JacobianMatrix = MatrixOf<
             T,
             N,
-            valueDimensionAtCompileTime<DifferenceSpace<Pose>>,
+            valueDimensionAtCompileTime<DifferenceSpace<PoseSpace>>,
             N,
-            maxValueDimensionAtCompileTime<DifferenceSpace<Pose>>>;
-        ValueVector<Pose, T> const value = block<PosePath>(in, x);
+            maxValueDimensionAtCompileTime<DifferenceSpace<PoseSpace>>>;
+        ValueVector<PoseSpace, T> const value = block<PosePath>(in, x);
         Turn turn;
         pose.turn(value, turn);
-        Vector sum = Vector::Zero();
+        Vector weighted = Vector::Zero();
         JacobianMatrix jacobian = JacobianMatrix::Zero(N, differenceDimension(pose));
         std::apply(
             [&](auto const &... weight) {
-                (addWeighted(pose, value, turn, weight, sum, jacobian), ...);
+                (addWeighted(pose, value, turn, weight, weighted, jacobian), ...);
             },
             weights
         );
@@ -180,13 +180,13 @@ struct PoseAction
         Vector y;
         if constexpr (Inverse)
         {
-            y = turn.transpose() * (fixed - sum);
+            y = turn.transpose() * (fixed - weighted);
             actionJacobianInto(pose.rotation(), y, action);
             jacobian.template leftCols<Rd>() = -action;
         }
         else
         {
-            y = turn * fixed + sum;
+            y = turn * fixed + weighted;
             actionJacobianInto(pose.rotation(), fixed, action);
             jacobian.template leftCols<Rd>() = turn * action;
         }
@@ -196,7 +196,7 @@ struct PoseAction
 private:
 
     /** Adds the vector that \a weight names, or the one element of it that its selection names, times its weight, to
-     * \a sum, and its columns to \a jacobian.
+     * \a weighted, and its columns to \a jacobian.
      */
     template <
         typename Pose,
@@ -213,7 +213,7 @@ private:
         Value const & value,
         Turn const & turn,
         OnPath<Scalar, Vector, Selection> const & weight,
-        Sum & sum,
+        Sum & weighted,
         J & jacobian
     )
     {
@@ -226,7 +226,7 @@ private:
                 !endsAtRepeated<AsTagPath<Vector>>,
                 "a weight on a Repeated vector of a pose names one of its elements: on(path<Feet>[k], c)"
             );
-            sum += T(weight.value) * block<Vector>(pose, value);
+            weighted += T(weight.value) * block<Vector>(pose, value);
             start = differenceBlockRows<Vector>(pose).start;
         }
         else
@@ -237,7 +237,7 @@ private:
                 "is one on() of each"
             );
             auto const element = static_cast<Eigen::Index>(weight.selection);
-            sum += T(weight.value) * block<Vector>(pose, value, element);
+            weighted += T(weight.value) * block<Vector>(pose, value, element);
             start = diffIdx<Vector>(pose, element).first();
         }
         if constexpr (Inverse)

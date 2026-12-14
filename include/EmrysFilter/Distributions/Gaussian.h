@@ -228,11 +228,11 @@ poseRotationConditionalGaussian(Source const & source, Eigen::MatrixBase<Derived
             auto const & pose,
             Eigen::Index valueStart,
             Eigen::Index differenceStart) {
-            using Pose = std::remove_cvref_t<decltype(pose)>;
+            using PoseSpace = std::remove_cvref_t<decltype(pose)>;
             using Scalar = typename Source::Scalar;
-            constexpr int Size = Pose::VectorDimension;
-            constexpr int Rv = Pose::RotationValueDimension;
-            constexpr int Rd = Pose::RotationDifferenceDimension;
+            constexpr int Size = PoseSpace::VectorDimension;
+            constexpr int Rv = PoseSpace::RotationValueDimension;
+            constexpr int Rd = PoseSpace::RotationDifferenceDimension;
             auto const & mean = source.mean();
             Eigen::Matrix<Scalar, Rv, 1> const rotationMean = mean.template segment<Rv>(valueStart);
             Eigen::Matrix<Scalar, Rd, 1> const phi = Emrys::minus(givenSpace, values, rotationMean);

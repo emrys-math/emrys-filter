@@ -177,10 +177,10 @@ turnVectorRowsAt(S const & space, Mean const & mean, Cov & cov, Eigen::Index val
     forEachPose(
         space,
         [&](auto const & pose, Eigen::Index valueStart, Eigen::Index differenceStart) {
-            using Pose = std::remove_cvref_t<decltype(pose)>;
-            constexpr int Size = Pose::VectorDimension;
-            constexpr int Rv = Pose::RotationValueDimension;
-            constexpr int Rd = Pose::RotationDifferenceDimension;
+            using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+            constexpr int Size = PoseSpace::VectorDimension;
+            constexpr int Rv = PoseSpace::RotationValueDimension;
+            constexpr int Rd = PoseSpace::RotationDifferenceDimension;
             Eigen::Matrix<Scalar, Rv, 1> const rotation = mean.template segment<Rv>(valueStart);
             Eigen::Matrix<Scalar, Size, Size> turn;
             pose.turn(rotation, turn);

@@ -4276,10 +4276,10 @@ private:
         if constexpr (Reads::template Part<I> == PosePart::vectors)
         {
             m_reads.template withPoseOf<I>([&](auto const & pose) {
-                using Pose = std::remove_cvref_t<decltype(pose)>;
+                using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                 turnColumns(
                     pose,
-                    state.template middleRows<Pose::RotationValueDimension>(m_reads.rotationStart(I)),
+                    state.template middleRows<PoseSpace::RotationValueDimension>(m_reads.rotationStart(I)),
                     jacobian.middleCols(m_differenceRows[stateItems(I)].start, m_differenceRows[stateItems(I)].size)
                 );
             });
@@ -4322,10 +4322,10 @@ private:
                     return pathBlock<typename Location::UnitPath>(space);
                 }
             }();
-            using Pose = std::remove_cvref_t<decltype(pose)>;
+            using PoseSpace = std::remove_cvref_t<decltype(pose)>;
             turnRowsBack(
                 pose,
-                next.template middleRows<Pose::RotationValueDimension>(unit.start),
+                next.template middleRows<PoseSpace::RotationValueDimension>(unit.start),
                 jacobian.middleRows(m_outDifferenceRows[K].start, m_outDifferenceRows[K].size)
             );
         }
@@ -4371,15 +4371,15 @@ private:
                 // A vector the step leaves where it was in the world: its step in the rows at the new rotation is the
                 // old one turned by R'^T R. Rows the function writes are overwritten below.
                 forEachPose(space, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
-                    using Pose = std::remove_cvref_t<decltype(pose)>;
-                    constexpr int N = Pose::VectorDimension;
-                    constexpr int Rv = Pose::RotationValueDimension;
+                    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                    constexpr int N = PoseSpace::VectorDimension;
+                    constexpr int Rv = PoseSpace::RotationValueDimension;
                     Eigen::Matrix<Scalar, N, N> before;
                     Eigen::Matrix<Scalar, N, N> after;
                     pose.turn(state.template middleRows<Rv>(values), before);
                     pose.turn(next.template middleRows<Rv>(values), after);
                     Eigen::Matrix<Scalar, N, N> const turned = after.transpose() * before;
-                    Eigen::Index const first = differences + Pose::RotationDifferenceDimension;
+                    Eigen::Index const first = differences + PoseSpace::RotationDifferenceDimension;
                     for (Eigen::Index i = 0; i < pose.vectorCount(); ++i)
                     {
                         f.template block<N, N>(first + i * N, first + i * N) = turned;
