@@ -303,6 +303,7 @@ struct ReadUnitsOf<std::tuple<Kept...>, First, Rest...>
 template <typename Space, typename Unit>
 struct ReadUnitBlockOf
 {
+    /** the space the item takes */
     using type = ReadSpace<Space, typename Unit::TakenType>;
 };
 
