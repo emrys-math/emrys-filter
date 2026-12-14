@@ -108,6 +108,43 @@ static_assert(Emrys::internal::posePartOf<State, Body> == Emrys::internal::PoseP
 static_assert(Emrys::internal::posePartOf<State, Bias> == Emrys::internal::PosePart::none);
 static_assert(Emrys::internal::posePartOf<Body, Foot> == Emrys::internal::PosePart::vectors);
 
+// A pose with a child, and the same blocks as a Composite of the parent's pose and the child: the tree's group is the
+// product of its nodes' (docs/guide/groups.md, §3).
+struct Knee : UnitQuaternion
+{};
+
+struct Ankle : Linear<3>
+{};
+
+struct Shin : PoseGroup<Knee, Ankle>
+{};
+
+struct Robot : PoseGroup<Attitude, Position, Shin>
+{};
+
+struct Trunk : PoseGroup<Attitude, Position>
+{};
+
+using Tree = Composite<Robot, Bias>;
+using Nodes = Composite<Trunk, Shin, Bias>;
+
+static_assert(Emrys::internal::posePartOf<Tree, Shin> == Emrys::internal::PosePart::none);
+static_assert(Emrys::internal::posePartOf<Tree, Knee> == Emrys::internal::PosePart::rotation);
+static_assert(Emrys::internal::posePartOf<Tree, Ankle> == Emrys::internal::PosePart::vectors);
+static_assert(Emrys::internal::posePartOf<Tree, Position> == Emrys::internal::PosePart::vectors);
+static_assert(
+    std::is_same_v<Emrys::internal::PoseLocationOf<Tree, Ankle>::type::UnitPath, Emrys::TagPath<Robot, Shin>>
+);
+
+Emrys::ValueVector<Tree>
+treeMean()
+{
+    Emrys::ValueVector<Tree> x;
+    x << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5,
+        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5, 0.01, -0.02, 0.03;
+    return x;
+}
+
 // A position fix that reads the position alone, against one that reads the whole state.
 TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
 {
@@ -427,6 +464,83 @@ TEST(GroupParts, AsCompositeTurnsTheVectorsRowsIntoTheirOwnCoordinates)
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(bodyBack.space())>, Body>);
     Eigen::Matrix<double, 12, 12> const bodyCov = bodyBack.covarianceLower().template selfadjointView<Eigen::Lower>();
     EXPECT_LT((bodyCov - p.topLeftCorner<12, 12>()).norm(), 1e-14);
+}
+
+// A tree's conversions, marginals, and conditional: a node's marginal without its parent is exact, its vector's rows
+// are turned by its own rotation, and given the parent's rotation the child remains a pose, as in the Composite of the
+// nodes.
+TEST(GroupParts, APoseWithAChildIsTakenApartAsTheCompositeOfItsNodes)
+{
+    auto const tree = GaussianParams<Tree>{treeMean(), priorCovariance()};
+    auto const nodes = GaussianParams<Nodes>{treeMean(), priorCovariance()};
+    StateMatrix const p = priorCovariance();
+
+    // A child alone, without its parent, and the child's rotation with its vector, by the child's own rows.
+    auto const shin = tree.marginal<Shin>();
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(shin.space())>, Shin>);
+    Eigen::Matrix<double, 6, 6> const shinCov = shin.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((shinCov - p.block<6, 6>(6, 6)).norm(), 1e-15);
+    auto const kneeAndAnkle = tree.marginal<Knee, Ankle>();
+    Eigen::Matrix<double, 6, 6> const kneeAndAnkleCov =
+        kneeAndAnkle.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((kneeAndAnkleCov - p.block<6, 6>(6, 6)).norm(), 1e-15);
+
+    // Each pose's vectors turned by its own rotation, the child's by the knee.
+    auto const separate = Emrys::asComposite(tree);
+    using Separate = Composite<Composite<Attitude, Position, Composite<Knee, Ankle>>, Bias>;
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(separate.space())>, Separate>);
+    StateMatrix t = StateMatrix::Identity();
+    t.block<3, 3>(3, 3) = Eigen::Quaterniond{Eigen::Vector4d{treeMean().head<4>()}}.toRotationMatrix();
+    t.block<3, 3>(9, 9) = Eigen::Quaterniond{Eigen::Vector4d{treeMean().segment<4>(7)}}.toRotationMatrix();
+    StateMatrix const turned = separate.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((turned - t * p * t.transpose()).norm(), 1e-14);
+    auto const back = Emrys::asPose<Robot>(separate);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, Tree>);
+    StateMatrix const roundTrip = back.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((roundTrip - p).norm(), 1e-14);
+
+    // Given the parent's rotation: the parent's vector in its own coordinates, the child still a pose, as given the
+    // same rotation of the Composite of the nodes.
+    Eigen::Vector4d const attitude =
+        Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{treeMean().head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
+    auto const given = tree.conditional<Emrys::TagPath<Robot, Attitude>>(attitude);
+    auto const givenNodes = nodes.conditional<Emrys::TagPath<Trunk, Attitude>>(attitude);
+    Eigen::Matrix<double, 13, 1> const mean = given.mean();
+    Eigen::Matrix<double, 13, 1> const nodesMean = givenNodes.mean();
+    EXPECT_LT((mean - nodesMean).norm(), 1e-14);
+    Eigen::Matrix<double, 12, 12> const cov = given.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 12, 12> const nodesCov =
+        givenNodes.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((cov - nodesCov).norm(), 1e-14);
+}
+
+// A model of a child's parts: a measurement of the ankle from the knee, which reads them in their own coordinates,
+// gives the tree the posterior it gives the Composite of its nodes.
+TEST(GroupParts, ModelsOfAChildsPartsActAsOnTheCompositeOfItsNodes)
+{
+    auto const sight = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Knee>(in, x))};
+            return Eigen::Matrix<T, 3, 1>{q.conjugate() * block<Ankle>(in, x)};
+        },
+        Emrys::reads(path<Knee>, path<Ankle>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(fixNoise())
+    );
+    auto const tree = GaussianParams<Tree>{treeMean(), priorCovariance()};
+    auto const nodes = GaussianParams<Nodes>{treeMean(), priorCovariance()};
+    Eigen::Vector3d const z{0.2, -0.4, 0.3};
+    auto const updated = Emrys::update(tree, Emrys::observe(Emrys::methods::linearized(), sight, z));
+    auto const updatedNodes = Emrys::update(nodes, Emrys::observe(Emrys::methods::linearized(), sight, z));
+    ASSERT_TRUE(updated.has_value() && updatedNodes.has_value());
+    Emrys::ValueVector<Tree> const mean = updated->branches[0].posterior.mean();
+    Emrys::ValueVector<Tree> const nodesMean = updatedNodes->branches[0].posterior.mean();
+    EXPECT_LT((mean - nodesMean).norm(), 1e-13);
+    StateMatrix const cov = updated->branches[0].posterior.covarianceLower().template selfadjointView<Eigen::Lower>();
+    StateMatrix const nodesCov =
+        updatedNodes->branches[0].posterior.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((cov - nodesCov).norm(), 1e-13);
+    EXPECT_GT((mean - treeMean()).norm(), 0.01);
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12

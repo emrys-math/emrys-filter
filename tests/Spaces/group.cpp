@@ -86,6 +86,29 @@ struct Body : PoseGroup<Attitude, Velocity, Position, Feet>
 struct PlanarPose : PoseGroup<Compass, Place>
 {};
 
+// A pose with a child: a shin's pose in the body's frame, its knee's rotation and its ankle's position.
+struct Knee : UnitQuaternion
+{};
+
+struct Ankle : Linear<3>
+{};
+
+struct Shin : PoseGroup<Knee, Ankle>
+{};
+
+struct Robot : PoseGroup<Attitude, Position, Shin>
+{};
+
+struct Shins : Repeated<Shin>
+{
+    using Repeated::Repeated;
+};
+
+struct Walker : PoseGroup<Attitude, Position, Shins>
+{
+    using PoseGroup::PoseGroup;
+};
+
 // A space with a plus() of its own that is not a group: a unit direction would be one.
 struct NotAGroup
 {
@@ -297,6 +320,72 @@ TEST(Group, ClosedRightJacobianAgreesWithTheQuadrature)
         PlanarPose{}.integratedRightJacobian(planar, integratedPlanar);
         EXPECT_LT((closedPlanar - integratedPlanar).cwiseAbs().maxCoeff(), 1e-12) << "scale " << scale;
     }
+}
+
+// A child's group is its own: the tree's product, inverse, plus, adjoint, and right Jacobian are the parent's on its
+// rotation and vectors and the child's on the child, which the rotation does not turn (docs/guide/groups.md, §3).
+TEST(Group, APoseWithAChildIsTheProductOfItsNodes)
+{
+    Eigen::Matrix<double, 14, 1> a;
+    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
+        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5;
+    Eigen::Matrix<double, 14, 1> b;
+    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
+        UnitQuaternion::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2;
+    Eigen::Matrix<double, 12, 1> d;
+    d << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7, -0.2, 0.1, 0.3, 0.5, 0.4, -0.6;
+    EXPECT_LT(checkGroup(Robot{}, a, b, d).largestResidual(), 1e-11);
+    EXPECT_EQ(Robot{}.vectorCount(), 1);
+
+    Eigen::Matrix<double, 7, 1> parentA = a.head<7>();
+    Eigen::Matrix<double, 7, 1> parentB = b.head<7>();
+    Eigen::Matrix<double, 7, 1> childA = a.tail<7>();
+    Eigen::Matrix<double, 7, 1> childB = b.tail<7>();
+    Eigen::Matrix<double, 14, 1> const product = Emrys::compose<Robot>(a, b);
+    EXPECT_TRUE(product.head<7>().isApprox(Emrys::compose<Pose>(parentA, parentB)));
+    EXPECT_TRUE(product.tail<7>().isApprox(Emrys::compose<Shin>(childA, childB)));
+    Eigen::Matrix<double, 14, 1> const moved = Emrys::plus<Robot>(a, d);
+    EXPECT_TRUE(moved.head<7>().isApprox(Emrys::plus<Pose>(parentA, d.head<6>().eval())));
+    EXPECT_TRUE(moved.tail<7>().isApprox(Emrys::plus<Shin>(childA, d.tail<6>().eval())));
+
+    DifferenceMatrix<Robot> const ad = Emrys::adjoint<Robot>(a);
+    Eigen::Matrix<double, 6, 6> const parentAdjoint = ad.topLeftCorner<6, 6>();
+    Eigen::Matrix<double, 6, 6> const childAdjoint = ad.bottomRightCorner<6, 6>();
+    Eigen::Matrix<double, 6, 6> const above = ad.topRightCorner<6, 6>();
+    Eigen::Matrix<double, 6, 6> const below = ad.bottomLeftCorner<6, 6>();
+    EXPECT_TRUE(parentAdjoint.isApprox(Emrys::adjoint<Pose>(parentA)));
+    EXPECT_TRUE(childAdjoint.isApprox(Emrys::adjoint<Shin>(childA)));
+    EXPECT_TRUE(above.isZero());
+    EXPECT_TRUE(below.isZero());
+
+    Eigen::Matrix<double, 12, 12> closed;
+    Eigen::Matrix<double, 12, 12> integrated;
+    Robot{}.closedRightJacobian(d, closed);
+    Robot{}.integratedRightJacobian(d, integrated);
+    EXPECT_LT((closed - integrated).cwiseAbs().maxCoeff(), 1e-12);
+    Eigen::Matrix<double, 6, 6> const childJacobian = closed.bottomRightCorner<6, 6>();
+    EXPECT_TRUE(childJacobian.isApprox(Emrys::rightJacobian<Shin>(d.tail<6>().eval())));
+}
+
+// Children of run-time count: a Repeated of child poses.
+TEST(Group, APoseWithARepeatedChild)
+{
+    auto const space = Walker{Attitude{}, Position{}, Shins{Shin{}, 2}};
+    ASSERT_EQ(valueDimension(space), 21);
+    ASSERT_EQ(differenceDimension(space), 18);
+    EXPECT_EQ(space.vectorCount(), 1);
+    Eigen::VectorXd a(21);
+    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
+        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5,
+        UnitQuaternion::exp(Eigen::Vector3d{0.2, 0.1, -0.3}).coeffs(), -0.1, 0.2, -0.5;
+    Eigen::VectorXd b(21);
+    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
+        UnitQuaternion::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2,
+        UnitQuaternion::exp(Eigen::Vector3d{-0.5, 0.3, 0.1}).coeffs(), 0.3, 0.1, -0.4;
+    Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(18, -0.5, 0.6);
+    EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
+    Eigen::Matrix<double, 7, 1> const secondShin = a.tail<7>();
+    EXPECT_TRUE(Emrys::plus(space, a, d).tail<7>().isApprox(Emrys::plus<Shin>(secondShin, d.tail<6>().eval())));
 }
 
 TEST(Group, RunTimeSizedGroup)

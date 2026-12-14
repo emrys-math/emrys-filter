@@ -197,6 +197,57 @@ template <typename R>
 concept Rotation =
     LieGroup<R> && R::ValueDimensionStep == 0 && (internal::HasRotationMembers<R> || internal::IsPlanarHeading<R>);
 
+template <Rotation R, Space... Members>
+class PoseGroup;
+
+namespace internal
+{
+
+/** Declared, never defined: matched by a pointer to a PoseGroup or a tag derived from one. */
+template <typename R, typename... Members>
+std::tuple<R, Members...> *
+extendedPoseBlocks(PoseGroup<R, Members...> const *);
+
+/** A PoseGroup, or a tag derived from one. */
+template <typename T>
+concept IsPoseGroup = requires(T const * t) { extendedPoseBlocks(t); };
+
+/** Whether \a M is a child of a pose, among its members: a PoseGroup, or a Repeated of one. */
+template <typename M>
+inline constexpr bool isPoseChild = [] {
+    if constexpr (IsPoseGroup<M>)
+    {
+        return true;
+    }
+    else if constexpr (IsRepeated<M>)
+    {
+        return IsPoseGroup<RepeatedBlock<M>>;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** Whether the flags \a child, one per member of a pose, have every child after every vector. */
+template <std::size_t Count>
+[[nodiscard]] consteval bool
+childrenFollowVectors(std::array<bool, Count> const & child)
+{
+    bool seen = false;
+    for (bool const c : child)
+    {
+        if (seen && !c)
+        {
+            return false;
+        }
+        seen = seen || c;
+    }
+    return true;
+}
+
+}  // namespace internal
+
 /** \ingroup Spaces
  * \brief A rotation followed by vectors that turn with it, as one Lie group: \f$ SE(3) \f$ with one vector,
  * \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with any number (docs/guide/groups.md).
@@ -221,27 +272,46 @@ concept Rotation =
  * \f$ v_i + R \rho_i \f$. The extended Kalman filter on this space is the invariant extended Kalman filter of
  * \ref Barrau2017 "Barrau and Bonnabel (2017)", with the error they call left-invariant.
  *
- * The rotation \a R is a Rotation, and each of \a Vectors a linear block that holds whole vectors of the size the
- * rotation turns: <tt>Linear<3></tt> or a Repeated of it under a UnitQuaternion, <tt>Linear<2></tt> under a heading.
+ * The rotation \a R is a Rotation, and \a Members its vectors and then its children. Each vector is a linear block
+ * that holds whole vectors of the size the rotation turns: <tt>Linear<3></tt> or a Repeated of it under a
+ * UnitQuaternion, <tt>Linear<2></tt> under a heading. Each child is a PoseGroup, or a Repeated of one, whose values
+ * are in this pose's frame: the transform from it to the child's own. The group of a pose with children is the
+ * product of its nodes' groups, so a child's \f$ \boxplus \f$, adjoint, and Jacobians are its own, as a block of a
+ * Composite's are, and the rotation turns the vectors alone:
+ * \code
+ * struct Shin : PoseGroup<Knee, Ankle> {};
+ * struct Robot : PoseGroup<Attitude, Velocity, Position, Shin> {};
+ * \endcode
  * The reset Jacobian is the group's right Jacobian, in closed form under a UnitQuaternion and a heading, and under a
  * rotation written from scratch that gives the members Rotation names for it; otherwise integrated by a 12-point
  * Gauss-Legendre rule over the adjoint.
  */
-template <Rotation R, Space... Vectors>
-class PoseGroup : public Composite<R, Vectors...>
+template <Rotation R, Space... Members>
+class PoseGroup : public Composite<R, Members...>
 {
     /** The Composite that holds the blocks. */
-    using Base = Composite<R, Vectors...>;
+    using Base = Composite<R, Members...>;
+
+    /** Which members are children, in order. */
+    static constexpr std::array<bool, sizeof...(Members)> Children{internal::isPoseChild<Members>...};
 
     static constexpr int N = internal::ActionDimensionOf<R>::value;                       ///< the vectors' size
     static constexpr int Rv = R::FixedValueDimension;                                     ///< the rotation's values
     static constexpr int Rd = internal::DifferenceSpaceOf<R>::type::FixedValueDimension;  ///< and differences
 
-    static_assert((isLinear<Vectors> && ...), "the blocks after the rotation are vectors: linear blocks");
     static_assert(
-        ((Vectors::FixedValueDimension % N == 0 && Vectors::ValueDimensionStep % N == 0) && ...),
-        "each block after the rotation holds whole vectors of the size the rotation turns"
+        ((isLinear<Members> || internal::isPoseChild<Members>) && ...),
+        "the blocks after a pose's rotation are its vectors, linear blocks, and its children, each a PoseGroup or a "
+        "Repeated of one"
     );
+    static_assert(internal::childrenFollowVectors(Children), "a pose's children follow its vectors");
+    static_assert(
+        ((internal::isPoseChild<Members>
+          || (Members::FixedValueDimension % N == 0 && Members::ValueDimensionStep % N == 0))
+         && ...),
+        "each vector of a pose holds whole vectors of the size the rotation turns"
+    );
+
 
     /** A square matrix of the vectors' size, in \a T. */
     template <typename T>
@@ -297,11 +367,45 @@ public:
         return this->template block<0>();
     }
 
-    /** \returns the number of vectors, the repetitions of a Repeated block counted each */
+    /** \returns the number of vectors, the repetitions of a Repeated block counted each, and not its children's */
     [[nodiscard]] Eigen::Index
     vectorCount() const
     {
-        return (this->valueDimension() - Rv) / N;
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return (Eigen::Index{0} + ... + (Children[I] ? 0 : this->template block<I + 1>().valueDimension())) / N;
+        }(std::make_index_sequence<sizeof...(Members)>{});
+    }
+
+    /** Calls \a f(child, valueStart, differenceStart) for each child, with the offsets of its first value and
+     * difference coordinates in the pose's.
+     */
+    template <typename F>
+    void
+    forEachChild(F && f) const
+    {
+        Eigen::Index value = Rv + vectorCount() * N;
+        Eigen::Index difference = Rd + vectorCount() * N;
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (
+                [&] {
+                    if constexpr (Children[I])
+                    {
+                        auto const & child = this->template block<I + 1>();
+                        f(child, value, difference);
+                        value += Emrys::valueDimension(child);
+                        difference += Emrys::differenceDimension(child);
+                    }
+                }(),
+                ...
+            );
+        }(std::make_index_sequence<sizeof...(Members)>{});
+    }
+
+    /** \returns whether the pose has children among its members */
+    [[nodiscard]] static constexpr bool
+    hasChildren()
+    {
+        return (internal::isPoseChild<Members> || ...);
     }
 
     /** Writes \f$ x \boxplus d = x \cdot \mathrm{Exp}(d) \f$ through \a out, column by column. */
@@ -328,6 +432,11 @@ public:
                     + step * d.col(j).template segment<N>(Rd + i * N).template cast<T>();
             }
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            Eigen::Index const n = Emrys::valueDimension(child);
+            Eigen::Index const dn = Emrys::differenceDimension(child);
+            internal::plusInto(child, x.middleRows(v, n), d.middleRows(dv, dn), o.middleRows(v, n));
+        });
     }
 
     /** Writes \f$ a \boxminus b = \mathrm{Log}(b^{-1} \cdot a) \f$ through \a out, column by column. */
@@ -358,6 +467,11 @@ public:
                        - b.col(j).template segment<N>(Rv + i * N).template cast<T>());
             }
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            Eigen::Index const n = Emrys::valueDimension(child);
+            Eigen::Index const dn = Emrys::differenceDimension(child);
+            internal::minusInto(child, a.middleRows(v, n), b.middleRows(v, n), o.middleRows(dv, dn));
+        });
     }
 
     /** Writes the product \f$ a \cdot b \f$ through \a out: the rotations' product, and each vector of \a b turned by
@@ -381,6 +495,10 @@ public:
             o.template segment<N>(Rv + i * N) = a.template segment<N>(Rv + i * N).template cast<T>()
                                               + turn * b.template segment<N>(Rv + i * N).template cast<T>();
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
+            Eigen::Index const n = Emrys::valueDimension(child);
+            internal::composeInto(child, a.segment(v, n), b.segment(v, n), o.segment(v, n));
+        });
     }
 
     /** Writes the inverse of \a a through \a out: the rotation's inverse, and each vector turned back and negated. */
@@ -401,6 +519,10 @@ public:
             o.template segment<N>(Rv + i * N) =
                 -(turn.transpose() * a.template segment<N>(Rv + i * N).template cast<T>());
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
+            Eigen::Index const n = Emrys::valueDimension(child);
+            internal::inverseInto(child, a.segment(v, n), o.segment(v, n));
+        });
     }
 
     /** Writes the identity through \a out: the rotation's identity and zero vectors. */
@@ -411,6 +533,9 @@ public:
         auto & o = writable(out);
         o.setZero();
         internal::identityInto(rotation(), o.template head<Rv>());
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
+            internal::identityInto(child, o.segment(v, Emrys::valueDimension(child)));
+        });
     }
 
     /** Writes \f$ \mathrm{Exp}(d) \f$ through \a out: the rotation's exponential, and each vector's step turned by
@@ -432,6 +557,13 @@ public:
         {
             o.template segment<N>(Rv + i * N) = integrated * d.template segment<N>(Rd + i * N).template cast<T>();
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            internal::expInto(
+                child,
+                d.segment(dv, Emrys::differenceDimension(child)),
+                o.segment(v, Emrys::valueDimension(child))
+            );
+        });
     }
 
     /** Writes \f$ \mathrm{Log}(a) \f$ through \a out, the inverse of exp(). */
@@ -452,6 +584,13 @@ public:
         {
             o.template segment<N>(Rd + i * N) = back * a.template segment<N>(Rv + i * N).template cast<T>();
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            internal::logInto(
+                child,
+                a.segment(v, Emrys::valueDimension(child)),
+                o.segment(dv, Emrys::differenceDimension(child))
+            );
+        });
     }
 
     /** Writes the adjoint \f$ \mathrm{Ad}_a \f$ through \a out, a square matrix over the differences: the rotation's
@@ -480,6 +619,10 @@ public:
             o.template block<N, Rd>(Rd + i * N, 0) = -(action * own);
             o.template block<N, N>(Rd + i * N, Rd + i * N) = turn;
         }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            Eigen::Index const dn = Emrys::differenceDimension(child);
+            internal::adjointInto(child, a.segment(v, Emrys::valueDimension(child)), o.block(dv, dv, dn, dn));
+        });
     }
 
     /** Writes the right Jacobian \f$ J_r(d) = \int_0^1 \mathrm{Ad}_{\mathrm{Exp}(-s d)} \, ds \f$ through \a out.
@@ -558,6 +701,10 @@ public:
                 o.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
             }
         }
+        forEachChild([&](auto const & child, Eigen::Index, Eigen::Index dv) {
+            Eigen::Index const dn = Emrys::differenceDimension(child);
+            internal::rightJacobianInto(child, d.segment(dv, dn), o.block(dv, dv, dn, dn));
+        });
     }
 
     /** Writes rightJacobian() of \a d through \a out by a 12-point Gauss-Legendre rule over the adjoint, which is
@@ -624,18 +771,9 @@ namespace internal
 {
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename R, typename... Vectors>
-inline constexpr bool IsUntagged<PoseGroup<R, Vectors...>>{true};
+template <typename R, typename... Members>
+inline constexpr bool IsUntagged<PoseGroup<R, Members...>>{true};
 /// \endcond
-
-/** Declared, never defined: matched by a pointer to a PoseGroup or a tag derived from one. */
-template <typename R, typename... Vectors>
-std::tuple<R, Vectors...> *
-extendedPoseBlocks(PoseGroup<R, Vectors...> const *);
-
-/** A PoseGroup, or a tag derived from one. */
-template <typename T>
-concept IsPoseGroup = requires(T const * t) { extendedPoseBlocks(t); };
 
 template <typename S>
 consteval bool
@@ -676,8 +814,8 @@ containsPose()
 }
 
 /** Calls \a f(pose, valueOffset, differenceOffset) for each PoseGroup of \a space, in order, with the offsets
- * of its first value and difference coordinates: \a space itself, each one among the blocks of a Composite, and
- * each repetition's of a Repeated block.
+ * of its first value and difference coordinates: \a space itself, each one among the blocks of a Composite, each
+ * repetition's of a Repeated block, and each pose's children after the pose.
  */
 template <typename S, typename F>
 void
@@ -686,6 +824,9 @@ forEachPose(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen::Index 
     if constexpr (IsPoseGroup<S>)
     {
         f(space, valueOffset, differenceOffset);
+        space.forEachChild([&](auto const & child, Eigen::Index value, Eigen::Index difference) {
+            forEachPose(child, f, valueOffset + value, differenceOffset + difference);
+        });
     }
     else if constexpr (!containsPose<S>())
     {}
@@ -799,9 +940,15 @@ locatePose()
         {
             return PoseLocation<void, PosePart::none>{};
         }
-        else if constexpr (IsPoseGroup<S>)
+        else if constexpr (IsPoseGroup<S> && !isPoseChild<std::tuple_element_t<i, Blocks>>)
         {
             return PoseLocation<typename PathOfChain<Chain>::type, i == 0 ? PosePart::rotation : PosePart::vectors>{};
+        }
+        else if constexpr (IsPoseGroup<S>)
+        {
+            // A child is a pose of its own: the block is located in it, and the child named whole is a part of none.
+            using Child = std::tuple_element_t<i, Blocks>;
+            return locatePose<typename ChainWith<Chain, Child>::type, Child, Tag, Rest...>();
         }
         else
         {

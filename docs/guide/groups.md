@@ -66,7 +66,7 @@ change, when the questions below are closed.
 - **Separate models write parts of one pose, and a read of its vectors takes the smaller pose** of
   the rotation and the vectors read, not the whole pose (§6, Q1; decided 2026-12-13).
 - **A pose is a rotation and the vectors that share it, and its children** (§3, decided
-  2026-12-13, not built). Poses with rotations of their own, each to the world, are siblings in a
+  2026-12-13; children built 2026-12-14, `Join` not). Poses with rotations of their own, each to the world, are siblings in a
   `Composite`; a child is the transform from its parent's frame. A vector is the only way to share a
   rotation. The group of a tree is the product of its nodes' groups; `Join<P...>` is the pose of
   poses that share a rotation.
@@ -388,8 +388,15 @@ The heading's column of the adjoint is then per degree, which a test checks.
 
 ### Siblings, shared rotations, and children
 
-*Decided 2026-12-13; not built, so the code below is not compiled.* A pose is a collection, as a
-`Composite` is, whose first member is a rotation that acts on the others. Rigid bodies stand in
+*Decided 2026-12-13. Children built 2026-12-14, `Join` not, so the code below is not compiled.* A
+pose is a collection, as a `Composite` is, whose first member is a rotation that acts on the others.
+As built, a pose's members are its vectors and then its children, each a `PoseGroup` or a
+`Repeated` of one, which is a compile error otherwise; the order is the values' and says nothing of
+the group. Each child's $\boxplus$, adjoint, and right Jacobian are its own, a path names a child's
+parts through it, and `asComposite()` turns each child's vectors by the child's own rotation. Tests
+find a pose with a child the same, in its group operations, marginals, conversions, conditional
+given the parent's rotation, and a measurement of the child's parts, as the `Composite` of its
+nodes. Rigid bodies stand in
 three relationships, and each has one structure:
 
 - **Siblings** are poses with rotations of their own, each from the world to its body: blocks of a
@@ -1448,7 +1455,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- What Q2 decided: children, `Join`, and `independent()` and `join()` on a Gaussian (§3, §4); the
+- What Q2 decided: `Join`, and `independent()` and `join()` on a Gaussian (§3, §4); the
   conditional
   given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
   `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a

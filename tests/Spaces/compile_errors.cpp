@@ -329,6 +329,24 @@ mapExpression()
 }
 #endif
 
+struct Ankle : Emrys::Linear<3>
+{};
+
+struct Shin : Emrys::PoseGroup<Attitude, Ankle>
+{};
+
+#if defined(POSE_MEMBER_NEITHER_VECTOR_NOR_CHILD)  // static_assert: PoseGroup.h: and its children, each a PoseGroup
+[[maybe_unused]] Emrys::PoseGroup<Attitude, Heading> const poseMemberNeitherVectorNorChild{};
+#endif
+
+#if defined(POSE_CHILD_BEFORE_A_VECTOR)  // static_assert: PoseGroup.h: a pose's children follow its vectors
+[[maybe_unused]] Emrys::PoseGroup<Attitude, Shin, Ankle> const poseChildBeforeAVector{};
+#endif
+
+#if defined(POSE_VECTOR_OF_ANOTHER_SIZE)  // static_assert: PoseGroup.h: each vector of a pose holds whole vectors
+[[maybe_unused]] Emrys::PoseGroup<Attitude, Position> const poseVectorOfAnotherSize{};
+#endif
+
 #if defined(MAP_TEMPORARY)  // static_assert: UnitQuaternion.h: map() of a temporary matrix would dangle
 [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(Eigen::Vector4d::UnitW().eval());
 #endif
