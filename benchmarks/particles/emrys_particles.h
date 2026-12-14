@@ -52,7 +52,6 @@ public:
         , m_rangeVariance{scenario.rangeStdDev * scenario.rangeStdDev}
         , m_logNormalizer{-0.5 * AnchorCount * std::log(2 * std::numbers::pi * m_rangeVariance)}
         , m_rangeNoise{Ranges::Zero(), RangeMatrix{m_rangeVariance * RangeMatrix::Identity()}}
-        , m_rangeVariances{Ranges::Constant(m_rangeVariance)}
         , m_filter{
               Model{
                   Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>>{scenario.accelDensity},
@@ -113,12 +112,6 @@ public:
             auto const model = Emrys::measurementModel(ranges, reads, noise);
             static_cast<void>(m_filter.update(Emrys::observe(model, z)));
         }
-        else if constexpr (Kind == Likelihood::Variances)
-        {
-            // The same noise given by its variances, whose density the filter evaluates in closed form.
-            auto const model = Emrys::measurementModel(ranges, reads, Emrys::additiveNoise(m_rangeVariances));
-            static_cast<void>(m_filter.update(Emrys::observe(model, z)));
-        }
         else
         {
             // The model supplies its own likelihood: the ranges are independent and Gaussian, so
@@ -175,7 +168,6 @@ private:
     double m_rangeVariance;                                          ///< the variance of each range
     double m_logNormalizer;                                          ///< the log of the ranges' density's normalizer
     Emrys::GaussianParams<Emrys::Linear<AnchorCount>> m_rangeNoise;  ///< independent noise on each range
-    Eigen::DiagonalMatrix<double, AnchorCount> m_rangeVariances;     ///< the same noise's variances
     Filter m_filter;                                                 ///< the filter
     std::mt19937_64 m_rng;                                           ///< draws the noise and the resampling offset
 };

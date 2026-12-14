@@ -52,7 +52,7 @@ expectAgreement()
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 500, 1));
     double const tolerance = Ranging::agreementTolerance<Scalar>;
-    auto emrys = EmrysRanging<D, A, C::Kind, Scalar, C::Noise>{scenario};
+    auto emrys = EmrysRanging<D, A, C::Kind, Scalar>{scenario};
     auto eigen = EigenRanging<D, A, C::Kind, Scalar, F>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
@@ -108,8 +108,8 @@ TYPED_TEST(RangingTest, FloatTracksDouble)
         auto const scenario = Ranging::makeScenario<D, A>();
         auto const run = Ranging::simulate(scenario, 500, 1);
         auto const ranges = Ranging::rangesIn<Scalar>(run);
-        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar, TypeParam::Noise>{scenario};
-        auto reference = EmrysRanging<D, A, TypeParam::Kind, double, TypeParam::Noise>{scenario};
+        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
+        auto reference = EmrysRanging<D, A, TypeParam::Kind>{scenario};
         for (std::size_t k = 0; k < ranges.size(); ++k)
         {
             filter.propagate();
@@ -158,7 +158,7 @@ TYPED_TEST(RangingTest, Consistent)
     {
         auto const run = Ranging::simulate(scenario, steps, 100 + unsigned(r));
         auto const ranges = Ranging::rangesIn<Scalar>(run);
-        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar, TypeParam::Noise>{scenario};
+        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
             filter.propagate();

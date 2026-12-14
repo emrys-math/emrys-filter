@@ -3,12 +3,10 @@
 // linearizations, and double and float, and reports the ratio of their time per propagate-update
 // step. It does so twice: against the plain-Eigen EKF that factorizes the innovation covariance as
 // the library does, which measures the library's overhead, and then against the one that
-// factorizes it by Eigen's LLT, as a user of Eigen writes it. Each filter is given the ranges'
-// noise by its variances, as a user gives a diagonal noise. A third table times the EmrysFilter EKF
-// so given it against the same filter given it as a dense matrix, which measures what noise kept
-// diagonal saves (decisions.md [diagonal-noise]).
+// factorizes it by Eigen's LLT, as a user of Eigen writes it. Each filter is given the ranges' noise
+// as a dense matrix: given by its variances, EmrysFilter's EKF takes longer (#113).
 //
-// Each case first runs the five filters through the same simulated run and checks that they
+// Each case first runs the three filters through the same simulated run and checks that they
 // agree, as the agreement test does, and stops if they don't: a timing of two different filters
 // means nothing. It then times batches of steps through the pair driver of harness.h, alternating
 // between the two filters, and reports the median, 99th percentile, and worst batch as nanoseconds
@@ -43,7 +41,6 @@ using Ranging::EigenRanging;
 using Ranging::EmrysRanging;
 using Ranging::Factorization;
 using Ranging::Jacobian;
-using Ranging::RangeNoise;
 
 /// The steps in a simulated run; a timed filter starts over from the initial estimate at its end.
 constexpr std::size_t TrajectoryLength = 1000;
@@ -52,16 +49,16 @@ constexpr std::size_t TrajectoryLength = 1000;
 /// the scalar.
 constexpr int LabelWidth = 25;
 
-template <int D, int A, Jacobian K, typename S, RangeNoise N>
+template <int D, int A, Jacobian K, typename S>
 [[nodiscard]] auto const &
-meanOf(EmrysRanging<D, A, K, S, N> const & filter)
+meanOf(EmrysRanging<D, A, K, S> const & filter)
 {
     return filter.state().mean();
 }
 
-template <int D, int A, Jacobian K, typename S, RangeNoise N>
+template <int D, int A, Jacobian K, typename S>
 [[nodiscard]] auto const &
-covOf(EmrysRanging<D, A, K, S, N> const & filter)
+covOf(EmrysRanging<D, A, K, S> const & filter)
 {
     return filter.state().covarianceLower();
 }
@@ -90,10 +87,6 @@ struct Row
 
 /// The rows of the second table, in the order of their cases.
 std::vector<Row> lltRows;
-
-/// The rows of the third table, the EmrysFilter EKF given the ranges' noise by its variances against
-/// it given the noise as a dense matrix, in the order of their cases.
-std::vector<Row> varianceRows;
 
 /// Whether \a eigen ended the run where \a emrys did, to agreementTolerance; reports the case
 /// and the differences when it did not.
@@ -131,8 +124,8 @@ nameOf()
     return std::is_same_v<Scalar, float> ? "float" : "double";
 }
 
-/// Benchmarks one case, prints its row of the first table and keeps its rows of the second and the
-/// third, or reports that the filters disagree and returns false.
+/// Benchmarks one case, prints its row of the first table and keeps its row of the second, or
+/// reports that the filters disagree and returns false.
 template <int D, int A, Jacobian K, typename Scalar>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
@@ -141,9 +134,6 @@ benchmarkCase(Options const & options)
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1));
     auto const makeEmrys = [&] {
         return EmrysRanging<D, A, K, Scalar>{scenario};
-    };
-    auto const makeEmrysDense = [&] {
-        return EmrysRanging<D, A, K, Scalar, RangeNoise::Dense>{scenario};
     };
     auto const makeEigen = [&] {
         return EigenRanging<D, A, K, Scalar>{scenario};
@@ -161,18 +151,15 @@ benchmarkCase(Options const & options)
     // The agreement pass: one pass of each filter over the whole run, then a comparison.
     {
         auto emrys = makeEmrys();
-        auto emrysDense = makeEmrysDense();
         auto eigen = makeEigen();
         auto eigenLlt = makeEigenLlt();
         Benchmark::runSteps(emrys, step, 0, TrajectoryLength);
-        Benchmark::runSteps(emrysDense, step, 0, TrajectoryLength);
         Benchmark::runSteps(eigen, step, 0, TrajectoryLength);
         Benchmark::runSteps(eigenLlt, step, 0, TrajectoryLength);
-        Benchmark::consume(double(meanOf(emrys).sum() + meanOf(emrysDense).sum()));
+        Benchmark::consume(double(meanOf(emrys).sum()));
         bool const agrees = agree<Scalar>(label, emrys, eigen);
         bool const agreesByLlt = agree<Scalar>(label, emrys, eigenLlt);
-        bool const agreesDense = agree<Scalar>(label, emrysDense, eigen);
-        if (!(agrees && agreesByLlt && agreesDense))
+        if (!(agrees && agreesByLlt))
         {
             return false;
         }
@@ -185,19 +172,13 @@ benchmarkCase(Options const & options)
     auto emrys = Benchmark::Replay{makeEmrys, step, TrajectoryLength};
     auto eigen = Benchmark::Replay{makeEigen, step, TrajectoryLength};
     auto eigenLlt = Benchmark::Replay{makeEigenLlt, step, TrajectoryLength};
-    auto emrysDense = Benchmark::Replay{makeEmrysDense, step, TrajectoryLength};
     Benchmark::PairTiming const timing = Benchmark::timePair(options, emrys, eigen);
     Benchmark::PairTiming const lltTiming = Benchmark::timePair(options, emrys, eigenLlt);
-    Benchmark::PairTiming const varianceTiming = Benchmark::timePair(options, emrys, emrysDense);
     Benchmark::consume(
-        double(
-            meanOf(emrys.filter()).sum() + meanOf(eigen.filter()).sum() + meanOf(eigenLlt.filter()).sum()
-            + meanOf(emrysDense.filter()).sum()
-        )
+        double(meanOf(emrys.filter()).sum() + meanOf(eigen.filter()).sum() + meanOf(eigenLlt.filter()).sum())
     );
     Benchmark::printRow(label, LabelWidth, timing);
     lltRows.push_back(Row{label, lltTiming});
-    varianceRows.push_back(Row{label, varianceTiming});
     return true;
 }
 
@@ -244,15 +225,6 @@ main(int argc, char ** argv)
         std::printf("\nAgainst the plain-Eigen EKF that factorizes the innovation covariance by Eigen's LLT.\n\n");
         Benchmark::printColumns("case     Jacobian  scalar", LabelWidth, "Eigen, LLT");
         for (Row const & row : lltRows)
-        {
-            Benchmark::printRow(row.label.c_str(), LabelWidth, row.timing);
-        }
-        std::printf(
-            "\nEmrysFilter given the ranges' noise by its variances, against EmrysFilter given it as a dense\n"
-        );
-        std::printf("matrix. Ratio: the time given the variances over the time given the dense matrix.\n\n");
-        Benchmark::printColumns("case     Jacobian  scalar", LabelWidth, "EmrysFilter, dense noise");
-        for (Row const & row : varianceRows)
         {
             Benchmark::printRow(row.label.c_str(), LabelWidth, row.timing);
         }

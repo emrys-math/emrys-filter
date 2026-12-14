@@ -1,9 +1,10 @@
 // The ranging benchmark against KFCore: times EmrysFilter's U-D EKF of emrys_ranging_kinds.h
 // against KFCore's of kfcore_ranging.h, over the planar and spatial cases of benchmark.cpp, in
 // float, the only scalar KFCore has, with the analytic Jacobian, the only one it has, and reports
-// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by
-// its variances, as KFCore takes R by its diagonal, and as a dense matrix (decisions.md
-// [diagonal-noise]). KFCore is written for microcontrollers, where the claim it backs is measured in cycles
+// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by its
+// variances (decisions.md [diagonal-noise]), since KFCore takes R by its diagonal, and since
+// EmrysFilter's U-D update takes less time given them than given a dense matrix (#113). KFCore is
+// written for microcontrollers, where the claim it backs is measured in cycles
 // (docs/design/benchmarks.md, claim 6, benchmarks/cortex_m); this runner
 // is its desktop half (claim 9).
 //
@@ -58,18 +59,15 @@ using Ranging::FilterKind;
 /// The steps in a simulated run; a timed filter starts over from the initial estimate at its end.
 constexpr std::size_t TrajectoryLength = 1000;
 
-/// The width of the timing table's first column: the dimension, the anchor count, and how
-/// EmrysFilter is given the ranges' noise.
-constexpr int TimingLabelWidth = 17;
+/// The width of the timing table's first column: the dimension and the anchor count.
+constexpr int TimingLabelWidth = 8;
 
-/// Benchmarks one case, with EmrysFilter given the ranges' noise as \a Noise says, and prints its
-/// row. Reports that the filters disagree and returns false.
-template <int D, int A, Ranging::RangeNoise Noise>
+/// Benchmarks one case and prints its row. Reports that the filters disagree and returns false.
+template <int D, int A>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
 {
-    using EmrysFilter = Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float, Noise>;
-    char const * const noiseName = Noise == Ranging::RangeNoise::Variances ? "variances" : "dense";
+    using EmrysFilter = Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float, Ranging::RangeNoise::Variances>;
     using KfCoreFilter = Ranging::KfCoreRanging<D, A>;
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1));
@@ -100,10 +98,9 @@ benchmarkCase(Options const & options)
         if (!(d.mean < tolerance && d.cov < tolerance))
         {
             std::printf(
-                "%dD, %2d anchors, %s: the filters disagree (mean %.3g, covariance %.3g relative)\n",
+                "%dD, %2d anchors: the filters disagree (mean %.3g, covariance %.3g relative)\n",
                 D,
                 A,
-                noiseName,
                 d.mean,
                 d.cov
             );
@@ -121,7 +118,7 @@ benchmarkCase(Options const & options)
     Benchmark::consume(double(emrys.filter().mean().sum() + kfcore.filter().mean().sum()));
 
     char label[TimingLabelWidth + 1];
-    std::snprintf(label, sizeof label, "%dD %3d  %-9s", D, A, noiseName);
+    std::snprintf(label, sizeof label, "%dD %3d", D, A);
     Benchmark::printRow(label, TimingLabelWidth, timing);
     return true;
 }
@@ -344,27 +341,17 @@ main(int argc, char ** argv)
     {
         Benchmark::printPreamble("Ranging U-D EKF in float, analytic Jacobian", "KFCore");
         std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
-        std::printf(
-            "Case: dimension, anchor count, and EmrysFilter's range noise, its variances or a dense matrix.\n"
-            "Ratio: EmrysFilter's time over KFCore's.\n\n"
-        );
-        Benchmark::printColumns("case    noise", TimingLabelWidth, "KFCore");
+        std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over KFCore's.\n\n");
+        Benchmark::printColumns("case", TimingLabelWidth, "KFCore");
     }
 
-    using enum Ranging::RangeNoise;
     bool ok = true;
-    ok = benchmarkCase<2, 4, Variances>(options) && ok;
-    ok = benchmarkCase<2, 4, Dense>(options) && ok;
-    ok = benchmarkCase<2, 8, Variances>(options) && ok;
-    ok = benchmarkCase<2, 8, Dense>(options) && ok;
-    ok = benchmarkCase<2, 16, Variances>(options) && ok;
-    ok = benchmarkCase<2, 16, Dense>(options) && ok;
-    ok = benchmarkCase<3, 6, Variances>(options) && ok;
-    ok = benchmarkCase<3, 6, Dense>(options) && ok;
-    ok = benchmarkCase<3, 12, Variances>(options) && ok;
-    ok = benchmarkCase<3, 12, Dense>(options) && ok;
-    ok = benchmarkCase<3, 24, Variances>(options) && ok;
-    ok = benchmarkCase<3, 24, Dense>(options) && ok;
+    ok = benchmarkCase<2, 4>(options) && ok;
+    ok = benchmarkCase<2, 8>(options) && ok;
+    ok = benchmarkCase<2, 16>(options) && ok;
+    ok = benchmarkCase<3, 6>(options) && ok;
+    ok = benchmarkCase<3, 12>(options) && ok;
+    ok = benchmarkCase<3, 24>(options) && ok;
     if (options.count)
     {
         return ok ? 0 : 1;

@@ -1,8 +1,8 @@
 #pragma once
 
-// The cases the ranging tests run: a dimension, an anchor count, a linearization, a scalar, and how
-// EmrysFilter is given the ranges' noise, as GoogleTest types, shared by the agreement and
-// allocation tests.
+// The cases the ranging tests run: a dimension, an anchor count, a linearization or a filter, a
+// scalar, and for a filter against another library, how EmrysFilter is given the ranges' noise, as
+// GoogleTest types, shared by the agreement and allocation tests.
 
 #include "scenario.h"
 
@@ -11,27 +11,18 @@
 namespace Ranging
 {
 
-/// A case of the benchmark: a dimension, an anchor count, a linearization, a scalar, and how
-/// EmrysFilter is given the ranges' noise.
-template <
-    int Dimension_,
-    int AnchorCount_,
-    Jacobian Kind_,
-    typename Scalar_ = double,
-    RangeNoise Noise_ = RangeNoise::Variances>
+/// A case of the benchmark: a dimension, an anchor count, a linearization, and a scalar.
+template <int Dimension_, int AnchorCount_, Jacobian Kind_, typename Scalar_ = double>
 struct Case
 {
     static constexpr int Dimension = Dimension_;
     static constexpr int AnchorCount = AnchorCount_;
     static constexpr Jacobian Kind{Kind_};
     using Scalar = Scalar_;
-    static constexpr RangeNoise Noise{Noise_};
 };
 
 /// The planar and spatial cases, under both linearizations, in double and in float, the scalar of
-/// an embedded target [embedded-builds], with the ranges' noise given by its variances
-/// [diagonal-noise]; and the spatial case with the analytic Jacobian given the noise as a dense
-/// matrix, in both scalars.
+/// an embedded target [embedded-builds].
 using Cases = ::testing::Types<
     Case<2, 4, Jacobian::Analytic>,
     Case<2, 4, Jacobian::AutoDiff>,
@@ -40,9 +31,7 @@ using Cases = ::testing::Types<
     Case<2, 4, Jacobian::Analytic, float>,
     Case<2, 4, Jacobian::AutoDiff, float>,
     Case<3, 6, Jacobian::Analytic, float>,
-    Case<3, 6, Jacobian::AutoDiff, float>,
-    Case<3, 6, Jacobian::Analytic, double, RangeNoise::Dense>,
-    Case<3, 6, Jacobian::Analytic, float, RangeNoise::Dense>>;
+    Case<3, 6, Jacobian::AutoDiff, float>>;
 
 /// A case of a benchmark against another library: a dimension, an anchor count, which filter, a
 /// scalar, and how EmrysFilter is given the ranges' noise. mherb/kalman has no automatic
@@ -52,7 +41,7 @@ template <
     int AnchorCount_,
     FilterKind Kind_,
     typename Scalar_ = double,
-    RangeNoise Noise_ = RangeNoise::Variances>
+    RangeNoise Noise_ = RangeNoise::Dense>
 struct KindCase
 {
     static constexpr int Dimension = Dimension_;
@@ -121,13 +110,13 @@ using TinyEkfDisagreementCases =
     ::testing::Types<KindCase<2, 4, FilterKind::Ekf, float>, KindCase<3, 6, FilterKind::Ekf, float>>;
 
 /// The cases of the benchmark against KFCore, whose U-D filter runs in float alone: the planar and
-/// spatial cases, with EmrysFilter given the ranges' noise by its variances and as a dense matrix.
-/// Its EKF agrees with EmrysFilter's U-D EKF, so no case is marked (kfcore_agreement.cpp).
+/// spatial cases, with EmrysFilter given the ranges' noise by its variances, as KFCore takes R by
+/// its diagonal, and as EmrysFilter's U-D update takes less time given them than given a dense
+/// matrix (#113). Its EKF agrees with EmrysFilter's U-D EKF, so no case is marked
+/// (kfcore_agreement.cpp).
 using KfCoreCases = ::testing::Types<
-    KindCase<2, 4, FilterKind::UdEkf, float>,
-    KindCase<3, 6, FilterKind::UdEkf, float>,
-    KindCase<2, 4, FilterKind::UdEkf, float, RangeNoise::Dense>,
-    KindCase<3, 6, FilterKind::UdEkf, float, RangeNoise::Dense>>;
+    KindCase<2, 4, FilterKind::UdEkf, float, RangeNoise::Variances>,
+    KindCase<3, 6, FilterKind::UdEkf, float, RangeNoise::Variances>>;
 
 /// The cases of the benchmark against OpenCV, which has only the linear filter, run as an EKF: the
 /// planar and spatial cases, and the planar case with 8 anchors, from which OpenCV's steps allocate

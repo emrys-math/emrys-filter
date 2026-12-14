@@ -4,8 +4,8 @@
 // scalar KFCore has. Both run Thornton's propagation and Bierman's update, so they compute the same
 // posterior by nearly the same arithmetic; EmrysFilter's propagation weighs the process noise's
 // Cholesky factor by ones where KFCore's weighs its U-D factors by their diagonal, and EmrysFilter
-// decorrelates the ranges by their noise, which a diagonal noise leaves as they are: given as a
-// dense matrix, it finds the noise diagonal at run time, and given by its variances, by its type.
+// decorrelates the ranges by their noise, which a diagonal noise leaves as they are: given by its
+// variances, as the benchmark gives it, EmrysFilter knows the noise diagonal by its type.
 // The EmrysFilter EKF's consistency carries to KFCore's through the agreement; agreement.cpp tests
 // it. Issue #35.
 

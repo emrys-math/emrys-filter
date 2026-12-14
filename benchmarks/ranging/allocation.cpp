@@ -37,7 +37,7 @@ TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
     auto const scenario = Ranging::makeScenario<D, A>();
     using Scalar = typename TypeParam::Scalar;
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 21, 1));
-    auto emrys = Ranging::EmrysRanging<D, A, TypeParam::Kind, Scalar, TypeParam::Noise>{scenario};
+    auto emrys = Ranging::EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
     auto eigen = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar>{scenario};
     auto eigenLlt = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar, Ranging::Factorization::EigenLlt>{scenario};
     emrys.propagate();

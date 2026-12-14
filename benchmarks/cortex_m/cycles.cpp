@@ -1,16 +1,16 @@
 // Cycles per step of the ranging EKF on a Cortex-M board, for claim 6 [embedded-builds]: the cases
-// of 2D with 4 anchors and 3D with 6 in float with the analytic Jacobian, each stepped over the
-// same simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
-// does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, in U-D form 4
-// EmrysFilter and 5 KFCore, and 6 and 7, EmrysFilter's of 1 and 4 given the ranges' noise as a
-// dense matrix rather than by its variances [diagonal-noise]. Each implementation is a program of its
-// own, so that the code GCC makes of one, and where it puts it, does not depend on the others;
-// cycles.py merges their rows. A step is a propagation and an update, timed by the core's cycle
-// counter (cycle_counter.h). The simulation runs first, in double, so none of its cost is in a
-// step. A board runs nothing else, so every step of a run is counted, the first included, with its
-// cold caches. The program prints a Markdown row per case of the least, median, and most cycles of
-// a step, and passes when the estimate ends within 2 m of the true position, as footprint.cpp's
-// does. QEMU does not model the counter, so the program runs on a board only.
+// of 2D with 4 anchors and 3D with 6 in float with the analytic Jacobian, each stepped over the same
+// simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
+// does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form
+// 4 EmrysFilter and 5 KFCore. EmrysFilter's U-D EKF is given the ranges' noise by its variances, as
+// KFCore takes it, and its EKF as a dense matrix, as each takes less time given it so (#113). Each
+// implementation is a program of its own, so that the code GCC makes of one, and where it puts it,
+// does not depend on the others; cycles.py merges their rows. A step is a propagation and an update,
+// timed by the core's cycle counter (cycle_counter.h). The simulation runs first, in double, so none
+// of its cost is in a step. A board runs nothing else, so every step of a run is counted, the first
+// included, with its cold caches. The program prints a Markdown row per case of the least, median,
+// and most cycles of a step, and passes when the estimate ends within 2 m of the true position, as
+// footprint.cpp's does. QEMU does not model the counter, so the program runs on a board only.
 
 #include "../ranging/scenario.h"
 #include "board.h"
@@ -27,12 +27,8 @@
 #    include "../ranging/emrys_ranging_kinds.h"
 #elif CYCLES_FILTER == 5
 #    include "../ranging/kfcore_ranging.h"
-#elif CYCLES_FILTER == 6
-#    include "../ranging/emrys_ranging.h"
-#elif CYCLES_FILTER == 7
-#    include "../ranging/emrys_ranging_kinds.h"
 #else
-#    error "CYCLES_FILTER is 1 to 7, a filter"
+#    error "CYCLES_FILTER is 1 to 5, a filter"
 #endif
 
 #include <algorithm>
@@ -58,20 +54,12 @@ using Filter = Ranging::TinyEkfRanging<D, A, float>;
 constexpr char const * Name = "TinyEKF";
 #elif CYCLES_FILTER == 4
 template <int D, int A>
-using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>;
+using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Variances>;
 constexpr char const * Name = "EmrysFilter U-D";
-#elif CYCLES_FILTER == 5
+#else
 template <int D, int A>
 using Filter = Ranging::KfCoreRanging<D, A>;
 constexpr char const * Name = "KFCore";
-#elif CYCLES_FILTER == 6
-template <int D, int A>
-using Filter = Ranging::EmrysRanging<D, A, Jacobian::Analytic, float, Ranging::RangeNoise::Dense>;
-constexpr char const * Name = "EmrysFilter, dense noise";
-#else
-template <int D, int A>
-using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, Ranging::RangeNoise::Dense>;
-constexpr char const * Name = "EmrysFilter U-D, dense noise";
 #endif
 
 constexpr int Steps = 200;

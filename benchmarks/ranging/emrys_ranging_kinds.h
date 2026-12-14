@@ -11,8 +11,9 @@
 // methods::unscented() at alpha = 1, beta = 2, kappa = 0, the defaults of both libraries, with a
 // measurement model that reads the whole state, so that the sigma points spread over the whole
 // state as mherb/kalman's do; one that read only the position would spread fewer points with
-// other weights. Each is given the ranges' noise by its variances or as a dense covariance, as
-// emrys_ranging.h is. Compare mherb_ranging.h.
+// other weights. Each is given the ranges' noise as a dense covariance, as emrys_ranging.h is, and a
+// linearized kind may be given it by its variances instead, as the U-D EKF is against KFCore, which
+// takes R by its diagonal (#113). Compare mherb_ranging.h.
 
 #include "emrys_ranging.h"
 #include "scenario.h"
@@ -39,7 +40,7 @@ template <
     int AnchorCount,
     FilterKind Kind,
     typename Scalar = double,
-    RangeNoise Noise = RangeNoise::Variances>
+    RangeNoise Noise = RangeNoise::Dense>
 class EmrysRangingKind
 {
 public:
@@ -108,21 +109,8 @@ public:
                 Ranges r = (m_anchors.colwise() - p).colwise().norm().transpose();
                 return r;
             };
-            auto const noise = Emrys::additiveNoise(std::cref(m_rangeNoise));
-            if constexpr (Noise == RangeNoise::Variances)
-            {
-                // Variances alone name no space, so the model names its output space rather than
-                // have the library find it by calling the function with a double state, which this
-                // function, in Scalar alone, doesn't take.
-                auto const model =
-                    Emrys::measurementModel(ranges, Emrys::outputSpace(Emrys::Linear<AnchorCount>{}), noise);
-                return m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)).has_value();
-            }
-            else
-            {
-                auto const model = Emrys::measurementModel(ranges, noise);
-                return m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)).has_value();
-            }
+            auto const model = Emrys::measurementModel(ranges, Emrys::additiveNoise(std::cref(m_rangeNoise)));
+            return m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)).has_value();
         }
         else
         {

@@ -25,11 +25,9 @@ struct Case
 /// is then about twice the degrees of freedom, where four thousand bring it within a quarter.
 using Cases = ::testing::Types<
     Case<2, 4, 1000, Likelihood::Noise>,
-    Case<2, 4, 1000, Likelihood::Variances>,
     Case<2, 4, 1000, Likelihood::Own>,
     Case<2, 4, 1000, Likelihood::Batched>,
     Case<3, 6, 4000, Likelihood::Noise>,
-    Case<3, 6, 4000, Likelihood::Variances>,
     Case<3, 6, 4000, Likelihood::Own>,
     Case<3, 6, 4000, Likelihood::Batched>>;
 
