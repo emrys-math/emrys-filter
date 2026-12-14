@@ -430,8 +430,8 @@ TEST(GroupParts, AsCompositeTurnsTheVectorsRowsIntoTheirOwnCoordinates)
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
-// rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is on the pose's
-// right side, as its rows are.
+// rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's
+// local frame, as its rows are, and says so by localFrame(), here of a diagonal (docs/guide/groups.md, question 11).
 TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
 {
     Eigen::Matrix<double, 12, 12> const bodyNoise =
@@ -460,7 +460,9 @@ TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
         },
         Emrys::reads(path<Body>, path<Bias>),
         Emrys::writes(path<Body>, path<Bias>),
-        Emrys::additiveNoise(Emrys::on<Emrys::TagPath<Body, Foot>>(footNoise))
+        Emrys::additiveNoise(
+            Emrys::on<Emrys::TagPath<Body, Foot>>(Emrys::localFrame(Eigen::Vector3d{0.1, 0.2, 0.3}.asDiagonal()))
+        )
     );
     StateMatrix const withFoot = Emrys::propagate(prior, Emrys::fixedStep(holdFoot, 1.0, methods::linearized()))
                                      .covarianceLower()

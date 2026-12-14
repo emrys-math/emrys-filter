@@ -659,6 +659,57 @@ inline constexpr bool isPlacedByPath<OnEach<X, Path, Selection>>{true};
 
 }  // namespace internal
 
+namespace internal
+{
+
+/** A matrix of noise, dense or diagonal, in the local frame of a pose: \a M itself, marked by its type, which
+ * localFrame() gives and on() holds as it is.
+ */
+template <typename M>
+struct LocalFrame : M
+{
+    /** \a m, marked. */
+    explicit LocalFrame(M m)
+        : M{std::move(m)}
+    {}
+};
+
+/** Whether \a T is a matrix marked by localFrame(). */
+template <typename T>
+inline constexpr bool isLocalFrame = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename M>
+inline constexpr bool isLocalFrame<LocalFrame<M>>{true};
+
+/** A marked matrix, held as it is. */
+template <typename M>
+struct HeldOf<LocalFrame<M>>
+{
+    /** The marked matrix. */
+    using type = LocalFrame<M>;
+};
+
+/// \endcond
+
+}  // namespace internal
+
+/** \ingroup Marks
+ * \returns \a q, a matrix of noise, dense or diagonal, marked as in the local frame of a pose: the noise of a vector
+ * of a PoseGroup, placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or continuousNoise(). A vector's
+ * rows are steps in the pose's local frame, so a matrix placed on one is in that frame, and a plain matrix placed on
+ * one is a compile error, as is this mark on any other block: on a Composite a vector has no frame but its
+ * coordinates, and a matrix placed on it is plain. A scalar is placed on either as it is. Noise in the parent frame
+ * is an uncertain input that the dynamics read (docs/guide/groups.md, question 11).
+ */
+template <typename X>
+    requires CovarianceExpression<X>
+[[nodiscard]] internal::LocalFrame<typename internal::HeldOf<X>::type>
+localFrame(X q)
+{
+    return internal::LocalFrame<typename internal::HeldOf<X>::type>{typename internal::HeldOf<X>::type{std::move(q)}};
+}
+
 /** \ingroup Marks
  * \returns \a x placed on the block that the path \a Path (a tag or a TagPath) names, in a space
  * that is given later: a factor of a Product or of Factors, such as <tt>on<Heading>(uniform)</tt>,

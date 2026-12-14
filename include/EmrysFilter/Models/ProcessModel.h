@@ -473,6 +473,7 @@ template <typename Out, typename Matrix, typename Part, typename Scalar>
 void
 addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt)
 {
+    checkNoiseFrame<Out, Part>();
     if constexpr (isOnPath<Part>)
     {
         [&]<typename X, typename Path, typename Selection>(OnPath<X, Path, Selection> const & placed) {

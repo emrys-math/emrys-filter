@@ -47,7 +47,8 @@ concept MatrixExpression = requires { typename internal::CrtpDerived<T>; }
  * <tt>const Eigen::DiagonalBase<Derived>&</tt> parameter accepts.
  */
 template <typename T>
-concept DiagonalExpression = std::derived_from<std::remove_cvref_t<T>, Eigen::DiagonalBase<std::remove_cvref_t<T>>>;
+concept DiagonalExpression = requires { typename internal::CrtpDerived<T>; }
+                          && std::derived_from<std::remove_cvref_t<T>, Eigen::DiagonalBase<internal::CrtpDerived<T>>>;
 
 /** \ingroup Core
  * A covariance as a function that stores one takes it: a MatrixExpression, or a

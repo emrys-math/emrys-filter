@@ -2098,7 +2098,15 @@ placeCovariance(Space const & space, OnPath<X, Path> const & part, Cov & cov)
         part.value.rows() == rows.size && part.value.cols() == rows.size
         && "a covariance placed on a block is square over the block's differences"
     );
-    cov.block(rows.start, rows.start, rows.size, rows.size) = part.value.template cast<typename Cov::Scalar>();
+    if constexpr (DiagonalExpression<X>)
+    {
+        cov.block(rows.start, rows.start, rows.size, rows.size).diagonal() =
+            part.value.diagonal().template cast<typename Cov::Scalar>();
+    }
+    else
+    {
+        cov.block(rows.start, rows.start, rows.size, rows.size) = part.value.template cast<typename Cov::Scalar>();
+    }
 }
 
 /** Writes the covariance \a part places on each repetition of a repeated block of \a space into each repetition's
@@ -2125,7 +2133,49 @@ placeCovariance(Space const & space, OnEach<X, Path> const & part, Cov & cov)
     );
     for (Eigen::Index start = rows.start; start < rows.start + rows.size; start += each)
     {
-        cov.block(start, start, each, each) = part.value.template cast<typename Cov::Scalar>();
+        if constexpr (DiagonalExpression<X>)
+        {
+            cov.block(start, start, each, each).diagonal() =
+                part.value.diagonal().template cast<typename Cov::Scalar>();
+        }
+        else
+        {
+            cov.block(start, start, each, each) = part.value.template cast<typename Cov::Scalar>();
+        }
+    }
+}
+
+/** Refuses at compile time the noise \a Part, a part of additiveNoise() or continuousNoise(), in the output space
+ * \a Out where its frame is not that of the block it is placed on: a matrix on a vector of a PoseGroup is placed as
+ * localFrame(Q), and localFrame() on no other block (docs/guide/groups.md, question 11).
+ */
+template <typename Out, typename Part>
+constexpr void
+checkNoiseFrame()
+{
+    if constexpr (requires { typename OnPathParts<Part>::PathType; })
+    {
+        using X = std::remove_cvref_t<typename OnPathParts<Part>::Value>;
+        using Path = typename OnPathParts<Part>::PathType;
+        constexpr bool onVector = !std::is_same_v<Path, WholeSpace> && posePartOf<Out, Path> == PosePart::vectors;
+        if constexpr (isLocalFrame<X>)
+        {
+            static_assert(
+                onVector,
+                "localFrame(Q) places noise in the local frame of a pose, on a vector of a PoseGroup; on a "
+                "Composite a vector has no frame but its coordinates, and Q is placed plain, on<Path>(Q) "
+                "(docs/guide/groups.md, question 11)"
+            );
+        }
+        else if constexpr (CovarianceExpression<X>)
+        {
+            static_assert(
+                !onVector,
+                "a matrix of noise on a vector of a PoseGroup is in the pose's local frame, where the vector's rows "
+                "are: place it as on<Path>(localFrame(Q)); noise in the parent frame is an uncertain input that the "
+                "dynamics read (docs/guide/groups.md, question 11)"
+            );
+        }
     }
 }
 
@@ -2141,6 +2191,7 @@ template <typename Space, typename... Parts>
 [[nodiscard]] auto
 placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
 {
+    (checkNoiseFrame<Space, Parts>(), ...);
     if constexpr (AdditiveNoise<Parts...>::ZeroMean)
     {
         auto const & cov = noise.distribution();

@@ -77,7 +77,7 @@ change, when the questions below are closed.
   to first order (§4, Q10; decided 2026-12-13, built for a Gaussian in moments).
 - **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
   every name and wherever the text means one; noise placed as a matrix names `localFrame()` on a
-  pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
+  pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, built).
 - **`PoseGroup`, `localVelocity()`, `carries::local()`, `parent()`, and `reset()`,
   `observedInParent()` and `observedInLocal()`** (§3, §5, §7, Q5; decided and built 2026-12-13).
 - **Every `Periodic` space of one coordinate heads a pose**, one period being one turn (§3, Q6;
@@ -1411,13 +1411,15 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, and
-  `localFrame()` and its compile errors (Q11) (§3, §4); the conditional
+- What Q2 decided: children, `Join`, and `independent()` and `join()` on a Gaussian (§3, §4); the
+  conditional
   given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
   `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
   compile error for vectors without the rotation; and the conditional given the rotation of
   `GaussianParams` and `Gaussian`, with a compile error for one given a vector; and `asComposite()`
-  and `asPose<>()` (Q10) of a Gaussian in moments, in `Distributions/PoseConversion.h`. The two
+  and `asPose<>()` (Q10) of a Gaussian in moments, in `Distributions/PoseConversion.h`; and
+  `localFrame()` with its two compile errors (Q11), checked where additive or continuous noise is
+  placed in the output space. The two
   papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
@@ -1477,7 +1479,7 @@ raised, and the decision follows it.
    which do. (§8)
 10. *Decided and built 2026-12-13:* `asComposite()` and `asPose<>()` convert between a pose and
     the `Composite` of its blocks, to first order, both ways. (§4)
-11. *Decided 2026-12-13, not built:* a matrix of noise is placed plain on a `Composite` and as
+11. *Decided and built 2026-12-13:* a matrix of noise is placed plain on a `Composite` and as
     `localFrame(Q)` on a pose, a scalar on either, and nothing else compiles; a pose's frames are
     named local and parent. (§6)
 12. *Decided 2026-12-13, not built:* under `Iterated` an invariant carry takes the covariance from

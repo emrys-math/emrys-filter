@@ -14,6 +14,7 @@
 #include <random>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace methods = Emrys::methods;
 
@@ -2983,6 +2984,40 @@ incrementHessiansNonlinear()
     Emrys::reads(Emrys::path<Position>),
     Emrys::additiveNoise(Eigen::Matrix2d::Identity())
 );
+#endif
+
+struct Planar : Emrys::PoseGroup<Heading, Position, Velocity>
+{};
+
+/** Predicts from a prior over \a S by a model that holds its state, with the additive noise \a noise. */
+template <typename S, typename Noise>
+[[maybe_unused]] void
+holdWith(Noise noise)
+{
+    auto const hold = Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::additiveNoise(std::move(noise))
+    );
+    auto const prior = Emrys::GaussianParams<S>{Emrys::ValueVector<S>::Zero(), Emrys::DifferenceMatrix<S>::Identity()};
+    [[maybe_unused]] auto const predicted = Emrys::propagate(prior, Emrys::fixedStep(hold, 1.0));
+}
+
+#if defined(PLAIN_MATRIX_ON_A_POSE_VECTOR)  // static_assert: NamedArguments.h: a matrix of noise on a vector of a
+[[maybe_unused]] void
+plainMatrixOnAPoseVector()
+{
+    holdWith<Planar>(Emrys::on<Velocity>(Eigen::Matrix2d::Identity()));
+}
+#endif
+
+#if defined(LOCAL_FRAME_ON_A_COMPOSITE)  // static_assert: NamedArguments.h: localFrame(Q) places noise in the local
+[[maybe_unused]] void
+localFrameOnAComposite()
+{
+    holdWith<State>(Emrys::on<Velocity>(Emrys::localFrame(Eigen::Matrix2d::Identity())));
+}
 #endif
 
 }  // namespace

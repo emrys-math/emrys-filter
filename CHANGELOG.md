@@ -47,6 +47,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
   - `insert<Path>(state, element, method, model, inputs...)`, which inserts into a resizable block of a `GaussianParams` what a measurement model computes from the state, with its covariance and its cross-covariance with the rest.
   - `marginal<Rotation, Vectors...>()` of a `PoseGroup`'s rotation and some of its vectors is over the smaller pose of the rotation and those vectors, in the order named. A vector named without its rotation is a compile error, since its rows are in the pose's local frame.
   - `conditional<Rotation>(values)` of a `GaussianParams` or a `Gaussian` over a state with a `PoseGroup` is exact, and returns the pose's vectors in their own coordinates, beside the other blocks. A conditional given a vector of a pose, or given the rotation in another form, is a compile error.
+  - `localFrame(Q)` marks a matrix of noise, dense or diagonal, as in the local frame of a pose, and is how a matrix is placed on a vector of a `PoseGroup` in `additiveNoise()` and `continuousNoise()`: `on<Velocity>(localFrame(Q))`. A plain matrix on a pose's vector, whose meaning changes with the space, and `localFrame()` on any other block are compile errors; a scalar is placed on either as it is.
   - `asComposite(gaussian)` turns a Gaussian over a space with a `PoseGroup` into one over the `Composite` of the pose's blocks, each vector's rows turned into its own coordinates by the rotation at the mean, and `asPose<Pose>(gaussian)` turns it back: a vector's own covariance is `asComposite(state).marginal<Position>()`, and a prior given in the vectors' own coordinates goes in through `asPose<>()`. Both are first order, and exact as a round trip at one mean.
   - `examples/invariant_ekf.cpp`, and a section of [docs/manifolds.md](docs/manifolds.md) on a pose as one group.
 
@@ -100,6 +101,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- A diagonal covariance placed by `on<Path>()` in `additiveNoise()` on an output whose differences have other sizes than its values, such as one with a `UnitQuaternion`, compiles, where it did not.
 - A Rao-Blackwellized particle filter with covariances per particle propagates by `Linearized` through the Jacobian a process model gives, written with `writesJacobians()` or returned, where it differentiated the model, so a model whose function takes plain `double`s alone no longer fails to compile there, and the Jacobian is the one a Kalman filter takes.
 - The sigma-point transforms, the factored transform, and the iterated posterior linearization filter call a batched function in calls of at most the size `batched(n)` gives, where they gave it all of a transform's points in one call however many there were.
 - `transform()` of a measurement model or function that declares `affine()` and is given a surely known input, `sure<Tag>(value)`, compiles under a sigma-point method; the factored transform asked the known input for the size of its differences, which it does not have, and failed to compile.
