@@ -33,7 +33,9 @@ namespace Emrys
  *
  * Where the block is among the vectors of a PoseGroup, the model computes the new vector in the world frame, as
  * it would a measurement, and the new rows of the covariance are turned to steps on the pose's right side by the
- * rotation at the state's mean, as every vector's rows of that pose are.
+ * rotation at the state's mean, as every vector's rows of that pose are. Where the block is a Repeated of a pose's
+ * children, the model computes the new child's pose in its parent's frame, and its rows are the method's, by the
+ * child's own minus(), with no turn by the parent's rotation.
  *
  * \code
  * // a foot at the end of a leg whose kinematics give its place in the body frame, with their noise

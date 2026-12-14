@@ -1316,7 +1316,7 @@ the scratch program's: the pose's `vectorCount()` counts the position too.
 > filter's own member are not written, so a `KalmanFilter` in contact-aided use has no way yet to
 > gain a foot.
 >
-> *Decided 2026-12-13, not built.* Every Gaussian form inserts by a model; this step writes it for
+> *Decided 2026-12-13, built 2026-12-14 for `GaussianParams`.* Every Gaussian form inserts by a model; this step writes it for
 > `GaussianParams`, which a filter's `state()` reaches, and #109 the other forms. On a pose it inserts
 > a vector that shares a node's rotation, whose model returns it in the parent frame and whose rows
 > are turned into the local frame with their cross-covariance against the rotation, or a child,
@@ -1471,7 +1471,7 @@ nor the negative compile tests, the sanitizers, or libc++.
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
 - `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
-- `insert()` by a model of a pose's child (§9, Q3); the other forms are #109.
+- `insert()` by a model on the Gaussian forms other than `GaussianParams` (§9, Q3), #109.
 - The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
   and `roots::local()` and `parent()` (Q9).
 - The smoother on a group after the invariant RTS smoother (Q4), whose paper is not yet read, and
@@ -1505,7 +1505,7 @@ raised, and the decision follows it.
 2. *Decided 2026-12-13, built 2026-12-14 for a `GaussianParams` and a `Gaussian`:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
-3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`
+3. *Decided 2026-12-13, built 2026-12-14:* insertion by a model on every form, here on `GaussianParams`
    (#109 has the others), of a pose's vectors and of its children. (§9)
 4. *Decided 2026-12-13, not built:* on a filter's update, and the reset wherever else a mean moves;
    the smoother follows the invariant RTS smoother, and #110 has the other forms. (§5)

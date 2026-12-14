@@ -1,8 +1,9 @@
-// A PoseGroup whose size is known at run time (docs/guide/groups.md, section 9 and open
-// question 3; a prototype): a body with a Repeated block of feet among its vectors. A foot is inserted as a function
-// of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...) (Models/Insertion.h),
-// a model placed on each foot predicts beside the body's, a measurement reads the feet, and a foot is erased.
-// Expected values are written out in plain Eigen from the pose's rows: a foot's rows are its step on the right side.
+// A PoseGroup whose size is known at run time (docs/guide/groups.md, section 9 and question 3): a body with a
+// Repeated block of feet among its vectors, and one with a Repeated block of child poses. A foot is inserted as a
+// function of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...)
+// (Models/Insertion.h), a model placed on each foot predicts beside the body's, a measurement reads the feet, and a
+// foot is erased; a child is inserted as a function of the state. Expected values are written out in plain Eigen from
+// the pose's rows: a foot's rows are its step on the right side.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Insertion.h>
@@ -61,6 +62,35 @@ struct State : Composite<Body, Bias>
 {
     using Composite::Composite;
 };
+
+// A body with a run of limbs, each a child pose: a joint's rotation in the body's frame and a point it carries.
+struct Joint : UnitQuaternion
+{};
+
+struct Tip : Linear<3>
+{};
+
+struct Limb : PoseGroup<Joint, Tip>
+{};
+
+struct Limbs : Repeated<Limb>
+{
+    using Repeated::Repeated;
+};
+
+struct Crawler : PoseGroup<Attitude, Position, Limbs>
+{
+    using PoseGroup::PoseGroup;
+};
+
+struct Rig : Composite<Crawler, Bias>
+{
+    using Composite::Composite;
+};
+
+// The joint's angles, as a rotation vector, measured.
+struct Angles : Linear<3>
+{};
 
 Eigen::Matrix3d
 skew(Eigen::Vector3d const & v)
@@ -261,6 +291,89 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::MatrixXd const differentiatedCovariance =
         differentiated.covarianceLower().template selfadjointView<Eigen::Lower>();
     EXPECT_LT((weightedCovariance - differentiatedCovariance).norm(), 1e-11);
+}
+
+// A child is inserted by a model that returns its pose in its parent's frame, and its rows are the method's, by the
+// child's own minus(): no turn by the parent's rotation, which the child's rows do not hold.
+TEST(GroupRunTime, InsertAChildPoseFromTheState)
+{
+    // The limb's joint is the measured angles less the bias, and its tip a fixed arm turned by the joint.
+    auto const placed = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            Eigen::Matrix<T, 3, 1> const angles = block<Angles>(in, x) - block<Bias>(in, x);
+            Eigen::Quaternion<T> const q = UnitQuaternion::exp(angles);
+            Eigen::Matrix<T, 7, 1> limb;
+            limb << q.coeffs(), q * Eigen::Matrix<T, 3, 1>{T(0.1), T(-0.05), T(-0.4)};
+            return limb;
+        },
+        Emrys::reads(path<Bias>, path<Angles>),
+        Emrys::outputSpace(Limb{})
+    );
+    Eigen::VectorXd mean(10);
+    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
+    Eigen::MatrixXd a = Eigen::MatrixXd::Identity(9, 9);
+    for (int i = 0; i < 9; ++i)
+    {
+        for (int j = 0; j < 9; ++j)
+        {
+            a(i, j) += 0.05 * std::sin(2.0 + 5.0 * i + 3.0 * j);
+        }
+    }
+    Eigen::MatrixXd const p = 0.3 * a * a.transpose();
+    auto state = GaussianParams<Rig>{Rig{Crawler{Attitude{}, Position{}, Limbs{Limb{}, 0}}, Bias{}}, mean, p};
+    Eigen::Vector3d const angles{0.3, 0.2, -0.5};
+    Eigen::Matrix3d const angleNoise = Eigen::Vector3d{0.001, 0.002, 0.003}.asDiagonal();
+
+    Emrys::insert<Emrys::TagPath<Crawler, Limbs>>(
+        state,
+        0,
+        methods::linearized(),
+        placed,
+        GaussianParams<Angles>{angles, angleNoise}
+    );
+    ASSERT_EQ(state.valueDimension(), 17);
+    ASSERT_EQ(state.differenceDimension(), 15);
+
+    // The limb's mean and the Jacobian of g(bias, angles) minus g at the mean, in the limb's own rows, by differences.
+    auto const g = [](Eigen::Vector3d const & biasAt, Eigen::Vector3d const & anglesAt) {
+        Eigen::Quaterniond const q = UnitQuaternion::exp(Eigen::Vector3d{anglesAt - biasAt});
+        Eigen::Matrix<double, 7, 1> limb;
+        limb << q.coeffs(), q * Eigen::Vector3d{0.1, -0.05, -0.4};
+        return limb;
+    };
+    Eigen::Vector3d const bias = mean.tail<3>();
+    Eigen::Matrix<double, 7, 1> const expectedMean = g(bias, angles);
+    Eigen::Matrix<double, 7, 1> const limbMean = state.mean().segment<7>(7);
+    EXPECT_LT((limbMean - expectedMean).norm(), 1e-12);
+    Eigen::Matrix<double, 6, 6> h;
+    double const step = 1e-6;
+    for (int j = 0; j < 6; ++j)
+    {
+        Eigen::Matrix<double, 6, 1> e = Eigen::Matrix<double, 6, 1>::Zero();
+        e(j) = step;
+        Eigen::Matrix<double, 7, 1> const up = g(bias + e.head<3>(), angles + e.tail<3>());
+        Eigen::Matrix<double, 7, 1> const down = g(bias - e.head<3>(), angles - e.tail<3>());
+        h.col(j) = (Emrys::minus(Limb{}, up, expectedMean) - Emrys::minus(Limb{}, down, expectedMean)) / (2 * step);
+    }
+    Eigen::Matrix<double, 6, 3> const hBias = h.leftCols<3>();
+    Eigen::Matrix<double, 6, 3> const hAngles = h.rightCols<3>();
+    Eigen::Matrix<double, 6, 6> const expectedCov =
+        hBias * p.bottomRightCorner<3, 3>() * hBias.transpose() + hAngles * angleNoise * hAngles.transpose();
+    Eigen::MatrixXd const cov = state.covarianceLower().selfadjointView<Eigen::Lower>();
+    // The limb sits after the position: rows 6 to 11, before the bias.
+    EXPECT_LT((cov.block<6, 6>(6, 6) - expectedCov).norm(), 1e-8);
+    Eigen::MatrixXd const expectedCross = hBias * p.bottomRows<3>();
+    Eigen::MatrixXd cross(6, 9);
+    cross << cov.block<6, 6>(6, 0), cov.block<6, 3>(6, 12);
+    EXPECT_LT((cross - expectedCross).norm(), 1e-8);
+
+    // The parent's rows are unchanged, and the limb is erased.
+    Eigen::MatrixXd old(9, 9);
+    old << cov.topLeftCorner<6, 6>(), cov.block<6, 3>(0, 12), cov.block<3, 6>(12, 0), cov.block<3, 3>(12, 12);
+    EXPECT_LT((old - p).norm(), 1e-12);
+    EXPECT_EQ(Emrys::adjoint(state.space(), state.mean()).rows(), 15);
+    state.erase<Emrys::TagPath<Crawler, Limbs>>(0);
+    EXPECT_EQ(state.valueDimension(), 10);
 }
 
 }  // namespace
