@@ -530,6 +530,14 @@ resetCovariance(
  * | parent() | right-invariant EKF, \ref Barrau2017 | no source                | UKF-M, \ref Brossard2020  |
  * | reset()  | decisions.md [covariance-reset]     | the same                  | no source                 |
  *
+ * Under <tt>methods::iterated(methods::linearized())</tt> the mean iterates and the covariance follows the carry,
+ * after the iterated invariant EKF of Goffin, Barrau, Bonnabel, Br&uuml;ls, and Sacr&eacute; (2024,
+ * <a href="https://arxiv.org/abs/2404.10665">arXiv:2404.10665</a>): under local() or parent() on a measurement of
+ * the form that matches it, observedInParent() or observedInLocal(), the covariance is the linearization's at the
+ * prior, carried once over the whole step, a case the paper derives for local() and states for parent(); under
+ * reset(), and on any other measurement, it is the last iterate's, as decisions.md [iterated-update] says, which is
+ * the paper's iterated EKF on the group under reset().
+ *
  * A default is always a pair with a source. A pair without one keeps neither frame's error from the spread through
  * the carry, and loses what its sources show for the matched pairs, though each step is correct; it compiles only
  * when the update names both its frame and its carry.

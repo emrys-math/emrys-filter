@@ -528,7 +528,8 @@ inline constexpr bool stagesIteratedUpdate = [] {
             using Inner = std::remove_cvref_t<decltype(std::declval<Method const &>().method)>;
             if constexpr (std::is_same_v<Inner, methods::Linearized>)
             {
-                return R::InputCount == 0 && R::BatchedWithJacobians;
+                // One that keeps the prior's linearization needs it beside the last, which a stage does not keep.
+                return R::InputCount == 0 && R::BatchedWithJacobians && !keepsPriorJacobian<R>;
             }
             else if constexpr (stagesPoints<Inner>)
             {

@@ -193,4 +193,65 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     EXPECT_LT((full(bySpeed->branches[0].posterior) - full(byMatrix->branches[0].posterior)).norm(), 1e-11);
 }
 
+// Under Iterated an invariant carry that matches its measurement's form takes the covariance of the linearization at
+// the prior, carried once over the whole step, while the mean iterates: the iterated invariant EKF of Goffin et al.
+// (2024), whose one iteration is the invariant EKF (docs/guide/groups.md, question 12). The noise is not isotropic, so
+// the last iterate's linearization would give another covariance.
+TEST(GroupModels, IteratedInvariantUpdateKeepsTheLinearizationAtThePrior)
+{
+    Eigen::Vector3d const landmark{4.0, 1.0, -2.0};
+    auto const sight = Emrys::observedInLocal<Body>(
+        landmark,
+        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const fix = Emrys::observedInParent<Body>(
+        Eigen::Vector3d{0.3, -0.1, 0.2},
+        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    auto const once = methods::iterated(methods::linearized(), Emrys::IteratedOptions<double>{.maxIterations = 1});
+    auto const iterated = methods::iterated(methods::linearized());
+
+    // The left-invariant filter: a fix, carried by nothing, so the covariance is the plain update's.
+    Eigen::Vector3d const fixed{6.5, -4.0, 3.2};
+    auto const fixPlain = Emrys::update(prior, Emrys::observe(methods::linearized(), fix, fixed));
+    auto const fixOnce = Emrys::update(prior, Emrys::observe(once, fix, fixed));
+    auto const fixIterated = Emrys::update(prior, Emrys::observe(iterated, fix, fixed));
+    ASSERT_TRUE(fixPlain.has_value() && fixOnce.has_value() && fixIterated.has_value());
+    auto const & plainFixPosterior = fixPlain->branches[0].posterior;
+    EXPECT_LT(Emrys::minus<State>(fixOnce->branches[0].posterior.mean(), plainFixPosterior.mean()).norm(), 1e-12);
+    EXPECT_LT((full(fixOnce->branches[0].posterior) - full(plainFixPosterior)).norm(), 1e-12);
+    EXPECT_GT(Emrys::minus<State>(fixIterated->branches[0].posterior.mean(), plainFixPosterior.mean()).norm(), 1e-3);
+    EXPECT_LT((full(fixIterated->branches[0].posterior) - full(plainFixPosterior)).norm(), 1e-12);
+
+    // The right-invariant filter: a landmark, carried by the adjoint, once over the whole step.
+    Eigen::Vector3d const seen{-1.0, 4.5, -5.0};
+    auto const sightPlain = Emrys::update(prior, Emrys::observe(methods::linearized(), sight, seen));
+    auto const sightOnce = Emrys::update(prior, Emrys::observe(once, sight, seen));
+    auto const sightIterated = Emrys::update(prior, Emrys::observe(iterated, sight, seen));
+    ASSERT_TRUE(sightPlain.has_value() && sightOnce.has_value() && sightIterated.has_value());
+    auto const & plainSightPosterior = sightPlain->branches[0].posterior;
+    EXPECT_LT(Emrys::minus<State>(sightOnce->branches[0].posterior.mean(), plainSightPosterior.mean()).norm(), 1e-12);
+    EXPECT_LT((full(sightOnce->branches[0].posterior) - full(plainSightPosterior)).norm(), 1e-12);
+    auto const & last = sightIterated->branches[0].posterior;
+    EXPECT_GT(Emrys::minus<State>(last.mean(), plainSightPosterior.mean()).norm(), 1e-3);
+    // The plain update's covariance before its carry, carried instead over the iterated step.
+    StateMatrix expected = full(plainSightPosterior);
+    Emrys::DifferenceVector<State> const plainStep = Emrys::minus<State>(plainSightPosterior.mean(), priorMean());
+    Emrys::carryCovariance(
+        carries::parent(),
+        State{},
+        StateVector{plainSightPosterior.mean()},
+        Emrys::DifferenceVector<State>{-plainStep},
+        expected
+    );
+    Emrys::DifferenceVector<State> const iteratedStep = Emrys::minus<State>(last.mean(), priorMean());
+    Emrys::carryCovariance(carries::parent(), State{}, priorMean(), iteratedStep, expected);
+    EXPECT_LT((full(last) - expected).norm(), 1e-11);
+}
+
 }  // namespace

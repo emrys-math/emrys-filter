@@ -699,6 +699,29 @@ iterateFrom(
     return next;
 }
 
+/** Whether an Iterated update by the resolved measurement \a R takes its covariance from the linearization at the
+ * prior, as the iterated invariant EKF of Goffin et al. (2024) does (docs/guide/groups.md, question 12): its inner
+ * method is Linearized and its carry an invariant one, carries::local() or carries::parent(), that matches the form of
+ * its model, whose Jacobian in that carry's error then does not depend on the estimate (observedInParent(),
+ * observedInLocal()).
+ */
+template <typename R>
+inline constexpr bool keepsPriorJacobian = [] {
+    using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
+    if constexpr (isIterated<Method>)
+    {
+        using Inner = std::remove_cvref_t<decltype(std::declval<Method const &>().method)>;
+        using Carry = std::remove_cvref_t<decltype(std::declval<R const &>().covarianceCarry())>;
+        using Model = typename R::ObservedType::ModelType;
+        return std::is_same_v<Inner, methods::Linearized> && !std::is_same_v<Carry, carries::Reset>
+            && std::is_same_v<Carry, typename DefaultCarryOf<Model>::type>;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
 /** The update of \a prior by \a resolved, a measurement resolved against the prior's space whose
  * method is Iterated and whose noise has one component, with the posterior put where \a sink says
  * (decisions.md [iterated-update]): the inner method's update at each iterate, as Iterated describes,
@@ -709,6 +732,11 @@ iterateFrom(
  * covariance block in the spread (decisions.md [consider-states]). \a given, a GivenIterate from a staged
  * update (iterateEachForUpdate()), gives where the iteration ended and the function's evaluation there, and the
  * update runs only the last linearization, from it, the same bitwise.
+ *
+ * Where keepsPriorJacobian holds, the covariance is the one the linearization at the prior gives, \f$ (I - K_0 H_0) P
+ * \f$, carried once over the whole step from the prior mean to the last iterate's: the iterated invariant EKF of
+ * Goffin et al. (2024), which states that one iteration is the invariant EKF (docs/guide/groups.md, question 12).
+ * Otherwise it is the last linearization's, as [iterated-update] says.
  */
 template <
     bool Statistics,
@@ -739,6 +767,23 @@ iteratedUpdate(
     using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
     auto const & method = resolved.method();
     auto const scale = iterationScale(covarianceLowerOf(prior), Scalar(method.tolerance));
+    using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
+    using CovMatrix = typename GaussianParams<Space, Scalar>::MatrixType;
+    using StateVector = typename GaussianParams<Space, Scalar>::VectorType;
+    constexpr bool KeepsPriorJacobian = keepsPriorJacobian<R>;
+    static_assert(!(KeepsPriorJacobian && isGivenIterate<Given>));
+    // An update in place conditions the prior where it is, so its mean is kept here.
+    auto const priorMean = [&] {
+        if constexpr (KeepsPriorJacobian)
+        {
+            return StateVector{prior.mean()};
+        }
+        else
+        {
+            return std::monostate{};
+        }
+    }();
+    auto priorJacobianCov = std::optional<CovMatrix>{};
     ReadVector const readMean = read.mean();
     Difference delta = Difference::Zero(prior.differenceDimension());
     ReadDifference readStep = ReadDifference::Zero(reads.differenceIndices().size());
@@ -823,8 +868,52 @@ iteratedUpdate(
                 branch.iterations = iteration + 1;
                 branch.converged = converged;
             }
+            if constexpr (KeepsPriorJacobian)
+            {
+                // The covariance of the linearization at the prior, carried over the whole step.
+                auto const keep = [&](auto & posterior) {
+                    CovMatrix cov = *priorJacobianCov;
+                    if constexpr (!carriesNothing<Carry, Space>)
+                    {
+                        auto const moved = Emrys::minus(posterior.space(), posterior.mean(), priorMean).eval();
+                        carryCovarianceAt<Carry>(posterior.space(), priorMean, moved, posterior.mean(), cov);
+                    }
+                    GaussianAccess::moments(posterior).covarianceLower() = cov;
+                };
+                if (priorJacobianCov)
+                {
+                    if constexpr (isIntoPrior<std::remove_cvref_t<Sink>>)
+                    {
+                        if (result->accepted)
+                        {
+                            keep(sink.state);
+                        }
+                    }
+                    else
+                    {
+                        keep(result->branches.front().posterior);
+                    }
+                }
+            }
         }
         return result;
+    };
+
+    // The posterior covariance of the linearization at the prior, before its carry: the first step's carry undone.
+    auto const atPrior = [&](auto const & y, auto const & cross, auto const & readJacobian) {
+        auto first = conditionOnPredictedMeasurement<false>(prior, resolved, y, cross, readJacobian, NewPosteriors{});
+        if (first)
+        {
+            auto const & posterior = first->branches.front().posterior;
+            CovMatrix cov = symmetricFromLower<CovMatrix>(posterior.covarianceLower());
+            if constexpr (!carriesNothing<Carry, Space>)
+            {
+                auto const back = (-Emrys::minus(posterior.space(), posterior.mean(), priorMean)).eval();
+                carryCovarianceAt<Carry>(posterior.space(), posterior.mean(), back, priorMean, cov);
+            }
+            priorJacobianCov = std::move(cov);
+        }
+        return 0;
     };
 
     // A staged update gives where its iteration ended and the function's evaluation there, which the last
@@ -841,6 +930,10 @@ iteratedUpdate(
     else
     {
         static_cast<void>(given);
+        if constexpr (KeepsPriorJacobian)
+        {
+            static_cast<void>(atIterate(atPrior));
+        }
         // A step that moved too little to count stops the iteration at the linearization after it.
         for (; iteration + 1 < method.maxIterations && !converged; ++iteration)
         {

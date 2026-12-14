@@ -1482,5 +1482,5 @@ raised, and the decision follows it.
 11. *Decided and built 2026-12-13:* a matrix of noise is placed plain on a `Composite` and as
     `localFrame(Q)` on a pose, a scalar on either, and nothing else compiles; a pose's frames are
     named local and parent. (§6)
-12. *Decided 2026-12-13, not built:* under `Iterated` an invariant carry takes the covariance from
+12. *Decided and built 2026-12-13 for `iterated(linearized())`:* under `Iterated` an invariant carry takes the covariance from
     the prior's Jacobian and the reset from the last iterate's, after Goffin et al. (2024). (§5)
