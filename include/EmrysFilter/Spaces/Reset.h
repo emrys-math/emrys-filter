@@ -519,6 +519,20 @@ resetCovariance(
  * \f$ \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \approx I - \mathrm{ad}_\delta \f$. On a space whose differences add,
  * all three are the identity. A carry is a policy of a filter's update alone: every other operation that moves a mean
  * keeps the distribution, by the reset.
+ *
+ * Under a sigma-point method the update also spreads its points in a frame, by roots::local() or roots::parent(),
+ * and with no frame named it spreads in its carry's: the parent frame under parent() and the local frame otherwise.
+ * Each pair of root and carry compiles, and these have a source (docs/guide/groups.md, question 9):
+ *
+ * | Carry    | Linearized                          | Spread by roots::local()  | Spread by roots::parent() |
+ * |----------|-------------------------------------|---------------------------|---------------------------|
+ * | local()  | left-invariant EKF, \ref Barrau2017 | UKF-M, \ref Brossard2020  | no source                 |
+ * | parent() | right-invariant EKF, \ref Barrau2017 | no source                | UKF-M, \ref Brossard2020  |
+ * | reset()  | decisions.md [covariance-reset]     | the same                  | no source                 |
+ *
+ * A default is always a pair with a source. A pair without one keeps neither frame's error from the spread through
+ * the carry, and loses what its sources show for the matched pairs, though each step is correct; it compiles only
+ * when the update names both its frame and its carry.
  */
 namespace carries
 {

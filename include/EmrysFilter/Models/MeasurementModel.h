@@ -1466,6 +1466,10 @@ argumentOfKind(std::tuple<Args...> const & args, Default const & fallback)
     }
 }
 
+/** What the carry of a call that names none is, to tell whether one was named. */
+struct NoCarryNamed
+{};
+
 /** The carry of a measurement by the model \a Model that names none: the one its function declares as
  * \c DefaultCarry, as the models of a known form do (GroupModels.h), and otherwise carries::Reset.
  */
@@ -1526,6 +1530,11 @@ public:
         internal::ArgumentKind::carry,
         typename internal::DefaultCarryOf<std::remove_cvref_t<Model>>::type,
         Args...>;
+
+    /// whether the call names its carry, rather than taking the model's own or the reset
+    static constexpr bool NamesCarry = !std::is_same_v<
+        internal::ArgumentOfKind<internal::ArgumentKind::carry, internal::NoCarryNamed, Args...>,
+        internal::NoCarryNamed>;
 
     /** The repair of an innovation covariance that is not positive definite, or internal::NoRepair
      * (decisions.md [innovation-cholesky]).

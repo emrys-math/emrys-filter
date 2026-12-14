@@ -317,6 +317,73 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheLeftSideFilter)
     EXPECT_GT(Emrys::minus<Pose>(body->branches[0].posterior.mean(), mean).norm(), 1e-3);
 }
 
+// A frame named beside the carry it defaults with spreads the same points; a frame that is not the carry's, a pair
+// no paper describes, compiles when the carry is named too, and is another filter (docs/guide/groups.md, question 9).
+TEST(Carries, NamedFramesAndCarriesPair)
+{
+    auto const prior = GaussianParams<Pose>{priorMean(), priorCovariance()};
+    auto const localDefault =
+        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::local()));
+    auto const localNamed = Emrys::update(
+        prior,
+        Emrys::observe(
+            methods::spread(methods::cubature(), Emrys::roots::local()),
+            sightings(),
+            observed(),
+            carries::local()
+        )
+    );
+    ASSERT_TRUE(localDefault.has_value() && localNamed.has_value());
+    EXPECT_EQ(localNamed->branches[0].posterior.mean(), localDefault->branches[0].posterior.mean());
+
+    auto const parentDefault =
+        Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::parent()));
+    auto const localSpreadParentCarry = Emrys::update(
+        prior,
+        Emrys::observe(
+            methods::spread(methods::cubature(), Emrys::roots::local()),
+            sightings(),
+            observed(),
+            carries::parent()
+        )
+    );
+    auto const parentSpreadResetCarry = Emrys::update(
+        prior,
+        Emrys::observe(
+            methods::spread(methods::cubature(), Emrys::roots::parent()),
+            sightings(),
+            observed(),
+            carries::reset()
+        )
+    );
+    ASSERT_TRUE(parentDefault.has_value() && localSpreadParentCarry.has_value() && parentSpreadResetCarry.has_value());
+    // Spread in the local frame, the mean is the local spread's whatever the carry; the carry moves the covariance.
+    EXPECT_LT(
+        Emrys::minus<Pose>(
+            localSpreadParentCarry->branches[0].posterior.mean(),
+            localDefault->branches[0].posterior.mean()
+        )
+            .norm(),
+        1e-12
+    );
+    EXPECT_GT(
+        Emrys::minus<Pose>(
+            localSpreadParentCarry->branches[0].posterior.mean(),
+            parentDefault->branches[0].posterior.mean()
+        )
+            .norm(),
+        1e-3
+    );
+    EXPECT_LT(
+        Emrys::minus<Pose>(
+            parentSpreadResetCarry->branches[0].posterior.mean(),
+            parentDefault->branches[0].posterior.mean()
+        )
+            .norm(),
+        1e-12
+    );
+}
+
 TEST(Carries, PredictionSpreadsOnTheLeftSideByItsMethod)
 {
     // A motion that is not group-affine, so that the side of the spread shows: the position drifts by a

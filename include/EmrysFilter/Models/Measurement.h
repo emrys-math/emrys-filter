@@ -54,22 +54,43 @@ namespace internal
 {
 
 /** \returns the sigma-point \a method by which \a resolved, a ResolvedMeasurement whose blocks read are \a Reads,
- * spreads its points: in the parent frame when its covariance is carried by carries::parent(), the right-invariant
- * filter's (docs/guide/groups.md), and \a method itself otherwise. The update and a staged update's points both take
- * it, so that the two spread the same points.
+ * spreads its points (docs/guide/groups.md, question 9). A method that names no frame spreads in its carry's: in the
+ * parent frame under carries::parent(), the right-invariant filter's, and in the local frame, \a method itself,
+ * otherwise. A method that names its frame, by roots::local() or roots::parent(), spreads in it; one whose frame is
+ * not its carry's is a pair no paper describes, which compiles only when the call names its carry too. The update
+ * and a staged update's points both take it, so that the two spread the same points.
  */
 template <typename Reads, typename R, typename Method>
 [[nodiscard]] constexpr auto
 sidedMethod(R const & resolved, Method const & method)
 {
     using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
-    if constexpr (std::is_same_v<Carry, carries::Parent>
-                  && !carriesNothing<carries::Parent, typename Reads::JointSpace>)
+    using Axes = std::remove_cvref_t<decltype(axesOf(method))>;
+    constexpr bool parentCarry = std::is_same_v<Carry, carries::Parent>;
+    if constexpr (carriesNothing<carries::Parent, typename Reads::JointSpace>)
     {
-        return atParentRoot(method);
+        // The two frames are one where the adjoint is the identity.
+        return method;
+    }
+    else if constexpr (!isParentRoot<Axes> && !isLocalRoot<Axes>)
+    {
+        if constexpr (parentCarry)
+        {
+            return atParentRoot(method);
+        }
+        else
+        {
+            return method;
+        }
     }
     else
     {
+        static_assert(
+            isParentRoot<Axes> == parentCarry || R::ObservedType::NamesCarry,
+            "the frame this method spreads in is not its carry's, a pair of root and carry that no paper describes: "
+            "name the carry too, carries::local(), carries::parent(), or carries::reset(), to use it, or name no "
+            "frame and the update spreads in its carry's (docs/guide/groups.md, question 9)"
+        );
         return method;
     }
 }

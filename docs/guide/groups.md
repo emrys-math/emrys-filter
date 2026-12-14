@@ -1474,7 +1474,7 @@ raised, and the decision follows it.
 8. *Decided 2026-12-13, not built:* `affine()` on a group block, defined by $\boxplus$; variadic
    `on<>()` weights with an element; a test for no differentiation, a claim about cost only with a
    benchmark; and the example's Jacobian and a closed right Jacobian before landing. (§7)
-9. *Decided 2026-12-13, not built:* `roots::local()` and `parent()`; the update's policy is the
+9. *Decided 2026-12-13, built but Q12's column:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)
 10. *Decided and built 2026-12-13:* `asComposite()` and `asPose<>()` convert between a pose and

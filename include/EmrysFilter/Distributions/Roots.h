@@ -1418,6 +1418,48 @@ squareRootWithReport(A const & axes, Eigen::MatrixBase<Derived> const & cov)
 }
 
 /** \ingroup Distributions
+ * \brief Axes for a sigma-point spread in the local frame of a Lie group, the frame its differences are in: the root
+ * by \a Inner of the covariance, as \a Inner alone gives it, named so that an update knows the frame was chosen
+ * (docs/guide/groups.md, question 9).
+ *
+ * A filter's update spreads in the frame of its carry unless a frame is named: in the parent frame under
+ * carries::parent(), and in this one otherwise. Naming this one beside carries::parent() is a pair of root and
+ * carry that no paper describes, which compiles only when the carry is named too; the documentation of
+ * Emrys::carries gives the pairs and their sources. A prediction has no carry and spreads by these as by \a Inner.
+ */
+template <typename Inner = DefaultAxes>
+struct Local
+{
+    static_assert(
+        !Inner::canFail,
+        "a spread in a frame, roots::local() or roots::parent(), takes its root by axes that cannot fail, such as the "
+        "default"
+    );
+
+    static constexpr bool canFail = false;  ///< as the axes within
+
+    Inner inner{};  ///< the axes that take the root
+
+    /** \returns the root of \a cov by the axes within */
+    template <typename Derived>
+    [[nodiscard]] auto
+    root(Eigen::MatrixBase<Derived> const & cov) const
+    {
+        return inner.root(cov);
+    }
+};
+
+/** \ingroup Distributions
+ * \returns the Local axes over \a inner, by default the library's default axes
+ */
+template <typename Inner = DefaultAxes>
+[[nodiscard]] constexpr Local<Inner>
+local(Inner inner = {})
+{
+    return {std::move(inner)};
+}
+
+/** \ingroup Distributions
  * \brief Axes for a sigma-point spread in the parent frame of a Lie group (docs/guide/groups.md, question 9): the
  * root \f$ \mathrm{Ad}_{\hat X}^{-1} \, S_p \f$, with \f$ S_p \f$ the root by \a Inner of the covariance of the
  * parent frame's error, \f$ \mathrm{Ad}_{\hat X} P \, \mathrm{Ad}_{\hat X}^T \f$.
@@ -1431,14 +1473,17 @@ squareRootWithReport(A const & axes, Eigen::MatrixBase<Derived> const & cov)
  * space whose adjoint is the identity they are \a Inner.
  *
  * A measurement with carries::parent() under a sigma-point method spreads by these without being told; a
- * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::parent())</tt>.
+ * prediction is given them in its method, <tt>methods::spread(methods::unscented(), roots::parent())</tt>. Named
+ * beside carries::local() or carries::reset(), they make a pair of root and carry that no paper describes, which
+ * compiles only when the carry is named too; the documentation of Emrys::carries gives the pairs and their sources.
  */
 template <typename Inner = DefaultAxes>
 struct Parent
 {
     static_assert(
         !Inner::canFail,
-        "a spread in the parent frame takes its root by axes that cannot fail, such as the default"
+        "a spread in a frame, roots::local() or roots::parent(), takes its root by axes that cannot fail, such as the "
+        "default"
     );
 
     static constexpr bool canFail = false;  ///< as the axes within
@@ -1503,6 +1548,15 @@ inline constexpr bool isParentRoot = false;
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Inner>
 inline constexpr bool isParentRoot<roots::Parent<Inner>>{true};
+/// \endcond
+
+/** Whether \a A is roots::Local over some axes. */
+template <typename A>
+inline constexpr bool isLocalRoot = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Inner>
+inline constexpr bool isLocalRoot<roots::Local<Inner>>{true};
 /// \endcond
 
 }  // namespace internal

@@ -3012,6 +3012,38 @@ plainMatrixOnAPoseVector()
 }
 #endif
 
+#if defined(FRAME_NAMED_WITHOUT_ITS_CARRY)  // static_assert: Measurement.h: the frame this method spreads in is not
+[[maybe_unused]] void
+frameNamedWithoutItsCarry()
+{
+    auto const heading = Emrys::measurementModel(
+        [](auto const & x) {
+            return x.template segment<2>(1).eval();
+        },
+        Emrys::outputSpace(Offset{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    auto const prior =
+        Emrys::GaussianParams<Planar>{Emrys::ValueVector<Planar>::Zero(), Emrys::DifferenceMatrix<Planar>::Identity()};
+    [[maybe_unused]] auto const posterior = Emrys::update(
+        prior,
+        Emrys::observe(
+            Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()),
+            heading,
+            Eigen::Vector2d::Zero()
+        )
+    );
+}
+#endif
+
+#if defined(FRAME_ROOT_THAT_CAN_FAIL)  // static_assert: Roots.h: a spread in a frame, roots::local() or
+[[maybe_unused]] void
+frameRootThatCanFail()
+{
+    [[maybe_unused]] auto const axes = Emrys::roots::local(Emrys::roots::triangular<Eigen::Lower>());
+}
+#endif
+
 #if defined(LOCAL_FRAME_ON_A_COMPOSITE)  // static_assert: NamedArguments.h: localFrame(Q) places noise in the local
 [[maybe_unused]] void
 localFrameOnAComposite()
