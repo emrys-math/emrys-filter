@@ -124,6 +124,9 @@ W. R. Gilks and C. Berzuini. Following a moving target: Monte Carlo inference fo
 \anchor Godsill2004
 S. J. Godsill, A. Doucet, and M. West. Monte Carlo smoothing for nonlinear time series. *Journal of the American Statistical Association*, 99(465):156–168, 2004. [doi:10.1198/016214504000000151](https://doi.org/10.1198/016214504000000151). Backward simulation for particles, ParticleHistory::smoothByBackwardSimulation(). **Not read.** As given in \ref Sarkka2013 "Särkkä (2013)", §11.2, Algorithm 11.2. No free copy found.
 
+\anchor Goffin2024
+S. Goffin, A. Barrau, S. Bonnabel, O. Brüls, and P. Sacré. Iterated invariant extended Kalman filter (IterIEKF). arXiv:2404.10665, 2024. [doi:10.48550/arXiv.2404.10665](https://doi.org/10.48550/arXiv.2404.10665). **Not read** whole. The iterated invariant EKF, which iterates the mean in the prior's chart and updates the covariance once with the prior's Jacobian; the covariance under <tt>methods::iterated(methods::linearized())</tt> with carries::local() and carries::parent() follows it. Free: [arXiv](https://arxiv.org/abs/2404.10665).
+
 \anchor Golub2013
 G. H. Golub and C. F. Van Loan. *Matrix Computations*. Fourth edition, Johns Hopkins University Press, 2013. [doi:10.56021/9781421407944](https://doi.org/10.56021/9781421407944). **Not read.** The comments link [QR decomposition](https://en.wikipedia.org/wiki/QR_decomposition#Using_Householder_reflections), [Cholesky decomposition](https://en.wikipedia.org/wiki/Cholesky_decomposition), and [Square root of a matrix](https://en.wikipedia.org/wiki/Square_root_of_a_matrix). No free copy found.
 
@@ -309,6 +312,9 @@ P. Tichavský, C. H. Muravchik, and A. Nehorai. Posterior Cramér-Rao bounds for
 
 \anchor Tierney1994
 L. Tierney. Markov chains for exploring posterior distributions. *The Annals of Statistics*, 22(4):1701–1728, 1994. [doi:10.1214/aos/1176325750](https://doi.org/10.1214/aos/1176325750). The independence sampler: a Metropolis-Hastings chain whose proposal does not depend on the present state, accepted by the ratio of the importance weights. **Not read.** The [Metropolis-Hastings algorithm](https://en.wikipedia.org/wiki/Metropolis%E2%80%93Hastings_algorithm) is the source read. Free: [PDF, publisher](https://projecteuclid.org/journals/annals-of-statistics/volume-22/issue-4/Markov-Chains-for-Exploring-Posterior-Distributions/10.1214/aos/1176325750.pdf).
+
+\anchor VanDerLaan2020
+N. van der Laan, M. Cohen, J. Arsenault, and J. R. Forbes. The invariant Rauch-Tung-Striebel smoother. *IEEE Robotics and Automation Letters*, 5(4):5067–5074, 2020. [doi:10.1109/LRA.2020.3005132](https://doi.org/10.1109/LRA.2020.3005132). The left- and right-invariant smoothers, eqs. (10), (12), and (32)–(39), which smoothStep() is under carries::local() and carries::parent(). Read in the arXiv version: its equations, not its experiments. Free: [arXiv](https://arxiv.org/abs/2403.00075).
 
 \anchor VanDerMerwe2000
 R. van der Merwe, A. Doucet, N. de Freitas, and E. Wan. The unscented particle filter. Technical report CUED/F-INFENG/TR 380, Cambridge University Engineering Department, 2000. No DOI. A particle filter whose proposal for each particle is the posterior of an unscented Kalman filter. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes proposals by local linearization. No free copy found.

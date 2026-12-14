@@ -614,9 +614,11 @@ namespace internal
 
 /** Carries \a cov, read and written whole, by the carry \a Carry of \a space after its mean moved from \a x by the
  * step \a d to \a moved: the reset (resetCovarianceAt()), nothing, or the congruence by
- * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ of each block whose adjoint is not the identity.
+ * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ of each block whose adjoint is not the identity. With \a Inverse it carries
+ * \a cov the other way, from \a moved back to \a x: by the inverse reset, nothing, or
+ * \f$ \mathrm{Ad}_{\mathrm{Exp}(d)} \f$.
  */
-template <typename Carry, typename S, typename X, typename D, typename Moved, typename Cov>
+template <typename Carry, bool Inverse = false, typename S, typename X, typename D, typename Moved, typename Cov>
 void
 carryCovarianceAt(
     S const & space,
@@ -628,7 +630,7 @@ carryCovarianceAt(
 {
     if constexpr (std::is_same_v<Carry, carries::Reset>)
     {
-        resetCovarianceAt(space, x, d, moved, cov);
+        resetCovarianceAt<Inverse>(space, x, d, moved, cov);
     }
     else if constexpr (std::is_same_v<Carry, carries::Parent>)
     {
@@ -640,7 +642,9 @@ carryCovarianceAt(
             constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
             constexpr int VMax = maxValueDimensionAtCompileTime<Block>;
             Eigen::Index const k = differenceDimension(block);
-            Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1> const back = -middleRowsOf<K>(d, differences, k);
+            Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1> const back =
+                Inverse ? Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{middleRowsOf<K>(d, differences, k)}
+                        : Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{-middleRowsOf<K>(d, differences, k)};
             auto step = Eigen::Matrix<Scalar, V, 1, Eigen::ColMajor, VMax, 1>{};
             step.resize(valueDimension(block));
             expInto(block, back, step);

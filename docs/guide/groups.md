@@ -85,7 +85,7 @@ change, when the questions below are closed.
   documentation says which pairs have one** (§8, Q9; decided 2026-12-13, not built). With it
   [published-compositions] gained a part used outside an assumption its source states.
 - **A carry is a policy of a filter's update; the reset applies wherever else a mean moves**, and
-  the smoother follows the invariant RTS smoother (§5, Q4; decided 2026-12-13, not built).
+  the smoother follows the invariant RTS smoother (§5, Q4; decided 2026-12-13, built 2026-12-14).
 - **`affine()` extends to a group block, defined by $\boxplus$**; $b$'s weights are variadic
   `on<>()` items; a claim about cost needs a benchmark (§7, Q8; decided 2026-12-13, not built).
 - **Under `Iterated`, an invariant carry takes the covariance from the prior's Jacobian, and the
@@ -730,6 +730,17 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 >   where the filter's do not. The smoother follows it in the frame of the filter that produced its
 >   inputs, which settles what it takes once the paper is read; until then it resets, and its
 >   documentation says that a reset is not the paper's.
+>
+>   *Built 2026-12-14, once the paper was read.* Its left-invariant smoother, eqs. (10), (12), (33),
+>   and (34), is the Rauch-Tung-Striebel step in the local frame's rows with no move of either
+>   covariance between means, and its right-invariant one, eqs. (38) and (39), the same step in the
+>   parent frame's rows, which in the local rows moves each covariance by
+>   $\mathrm{Ad}_{\mathrm{Exp}(\pm\delta)}$. These are the carries' moves, so the smoother takes a
+>   carry: `smoothStep(joint, next, carries::local())` and
+>   `history.smooth(filter.state(), carries::parent())`, the reset by default. The two smoothers'
+>   means are one, since $\log(\hat{X} \check{X}^{-1}) = \mathrm{Ad}_{\check{X}} \log(\check{X}^{-1}
+>   \hat{X})$; their covariances are not. The paper does not say which a smoother over a filter that
+>   used both carries takes; the caller names one.
 > - *The other forms' updates* take the carries in #110; this step writes the covariance form's.
 
 > **Q5, continued.** *Proposed for the carry.* `carries::reset()`, `carries::none()`, and
@@ -1454,7 +1465,6 @@ nor the negative compile tests, the sanitizers, or libc++.
 
 **Missing**, beside what each question says:
 
-- A closed form for the family's right Jacobian (§3).
 - What Q2 decided: the conditional
   given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
   `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
@@ -1462,10 +1472,7 @@ nor the negative compile tests, the sanitizers, or libc++.
   `GaussianParams` and `Gaussian`, with a compile error for one given a vector; and `asComposite()`
   and `asPose<>()` (Q10) of a Gaussian in moments, in `Distributions/PoseConversion.h`; and
   `localFrame()` with its two compile errors (Q11), checked where additive or continuous noise is
-  placed in the output space. The two
-  papers §4 cites have no entries in the bibliography yet, and the entry for
-  [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
-  which `tools/check_bibliography.py` reports.
+  placed in the output space.
 - The carries in the square-root and information forms (§5), the left side from a square-root
   form's factor and with `affine()` factoring (§8), and both under an iterated sigma-point
   method.
@@ -1474,12 +1481,8 @@ nor the negative compile tests, the sanitizers, or libc++.
 - `insert()` by a model on the Gaussian forms other than `GaussianParams` (§9, Q3), #109.
 - The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
   and `roots::local()` and `parent()` (Q9).
-- The smoother on a group after the invariant RTS smoother (Q4), whose paper is not yet read, and
-  its bibliography entry.
-- The covariance under `Iterated` by Q12's table, its column in Q9's, and the test of one
-  iteration (Q12).
-- Bibliography entries for the papers this review cites by DOI or arXiv: Dawid and Lauritzen
-  (1993), Jiroušek (2011), van der Laan et al. (2020), and Goffin et al. (2024).
+- The carry in the other smoothers, over a mixture's or a hybrid's history and the fixed-point
+  smoother (Q4), #110.
 - The table of Q9 in the documentation of `roots::` and `carries::`, and the defaults that keep
   every unnamed pair a published one.
 - The messages and comments that still say "composition" for what `blockwise()` makes.
@@ -1507,7 +1510,7 @@ raised, and the decision follows it.
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
 3. *Decided 2026-12-13, built 2026-12-14:* insertion by a model on every form, here on `GaussianParams`
    (#109 has the others), of a pose's vectors and of its children. (§9)
-4. *Decided 2026-12-13, not built:* on a filter's update, and the reset wherever else a mean moves;
+4. *Decided 2026-12-13, built 2026-12-14 for the covariance form:* on a filter's update, and the reset wherever else a mean moves;
    the smoother follows the invariant RTS smoother, and #110 has the other forms. (§5)
 5. *Decided and built 2026-12-13:* `PoseGroup` and `localVelocity()`; `carries::local()`,
    `parent()`, and `reset()`; `observedInParent()` and `observedInLocal()`. (§3, §5, §7)

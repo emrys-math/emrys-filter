@@ -54,16 +54,27 @@ namespace Emrys
  * identity reset both are nothing. \f$ P_{k+1 \mid k} \f$ is factorized by LDLT, which tolerates a
  * semidefinite propagation.
  *
+ * On a group, \a carry says which error the two covariances are moved by, as it says for a filter's update (see
+ * Emrys::carries): carries::reset(), the default, by the reset above; carries::local() by none, which is the
+ * left-invariant smoother (L-IRTS) of \ref VanDerLaan2020 "van der Laan et al. (2020)", eqs. (10), (12), (33), and
+ * (34); and carries::parent() by \f$ \mathrm{Ad}_{\mathrm{Exp}(\pm\delta)} \f$, which is its right-invariant smoother
+ * (R-IRTS), eqs. (38) and (39), with its covariance held in the local frame's rows. The two invariant smoothers' means
+ * are the same, since \f$ \log(\hat{X} \check{X}^{-1}) = \mathrm{Ad}_{\check{X}} \log(\check{X}^{-1} \hat{X}) \f$;
+ * their covariances differ. The paper's smoother follows the filter that produced its inputs, so the carry to pass is
+ * the one that filter's updates used.
+ *
  * \sa GaussianHistory, PropagatedJoint, \ref Smoothers
  */
-template <typename Space_, typename Scalar_>
+template <typename Space_, typename Scalar_, CovarianceCarry Carry = carries::Reset>
 [[nodiscard]] GaussianParams<Space_, Scalar_>
 smoothStep(
     PropagatedJoint<Space_, Scalar_> const & joint,
     typename GaussianParams<Space_, Scalar_>::MatrixType const & gain,
-    GaussianParams<Space_, Scalar_> const & smoothedNext
+    GaussianParams<Space_, Scalar_> const & smoothedNext,
+    Carry const & carry = {}
 )
 {
+    static_cast<void>(carry);
     using GaussianType = GaussianParams<Space_, Scalar_>;
     using MatrixType = typename GaussianType::MatrixType;
     auto const & space = joint.filtered.space();
@@ -84,7 +95,7 @@ smoothStep(
     MatrixType nextCov = smoothedNext.covarianceLower().template selfadjointView<Eigen::Lower>();
     typename GaussianType::DifferenceVectorType const correction =
         Emrys::minus(joint.propagated.space(), smoothedNext.mean(), joint.propagated.mean());
-    internal::resetCovarianceAt<true>(
+    internal::carryCovarianceAt<Carry, true>(
         joint.propagated.space(),
         joint.propagated.mean(),
         correction,
@@ -96,7 +107,7 @@ smoothStep(
     MatrixType cov = joint.filtered.covarianceLower().template selfadjointView<Eigen::Lower>();
     cov.noalias() += internal::multiply(internal::multiply(gain, nextCov - propagatedCov), gain.transpose());
     internal::symmetrize(cov);
-    internal::resetCovarianceAt(space, joint.filtered.mean(), step, mean, cov);
+    internal::carryCovarianceAt<Carry>(space, joint.filtered.mean(), step, mean, cov);
     return {space, std::move(mean), std::move(cov)};
 }
 
@@ -130,11 +141,15 @@ rtsGain(PropagatedJoint<Space_, Scalar_> const & joint)
  * smoothStep() with the gain computed here, from \a joint alone (internal::rtsGain()): the form
  * for one step; a history keeps the gain with the step and applies it at every smooth().
  */
-template <typename Space_, typename Scalar_>
+template <typename Space_, typename Scalar_, CovarianceCarry Carry = carries::Reset>
 [[nodiscard]] GaussianParams<Space_, Scalar_>
-smoothStep(PropagatedJoint<Space_, Scalar_> const & joint, GaussianParams<Space_, Scalar_> const & smoothedNext)
+smoothStep(
+    PropagatedJoint<Space_, Scalar_> const & joint,
+    GaussianParams<Space_, Scalar_> const & smoothedNext,
+    Carry const & carry = {}
+)
 {
-    return smoothStep(joint, internal::rtsGain(joint), smoothedNext);
+    return smoothStep(joint, internal::rtsGain(joint), smoothedNext, carry);
 }
 
 /** \ingroup Smoothers
@@ -403,15 +418,17 @@ public:
 
     /** Fills every step's smoothed %Gaussian by smoothStep(), from the newest back, given
      * \a latest, the filter's state after the newest step: its posterior \f$ p(x_N \mid z_{1:N}) \f$,
-     * which is its own smoothed %Gaussian.
+     * which is its own smoothed %Gaussian. On a group, \a carry is the one the filter's updates used, which makes the
+     * pass the invariant smoother under carries::local() or carries::parent() (see smoothStep()).
      */
+    template <CovarianceCarry Carry = carries::Reset>
     void
-    smooth(GaussianType const & latest)
+    smooth(GaussianType const & latest, Carry const & carry = {})
     {
         GaussianType const * next{&latest};
         for (auto step = m_steps.rbegin(); step != m_steps.rend(); ++step)
         {
-            step->smoothed = smoothStep(step->joint, step->gain, *next);
+            step->smoothed = smoothStep(step->joint, step->gain, *next, carry);
             next = &step->smoothed;
         }
     }
