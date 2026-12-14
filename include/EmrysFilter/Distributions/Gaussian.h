@@ -149,7 +149,8 @@ elementMarginal(Source const & source, Choice const & element);
 
 /** Shared implementation of GaussianParams::conditional() and Gaussian::conditional(), with
  * resolved indices and the spaces of the target and the given entries, and of their
- * conditionalWithEvidence() when \a WithEvidence is set.
+ * conditionalWithEvidence() when \a WithEvidence is set. \a adjust(mean, cov) changes the conditional's moments in
+ * place before they are returned.
  */
 template <
     bool WithEvidence,
@@ -158,7 +159,8 @@ template <
     typename Given,
     typename Derived,
     typename TargetSpace,
-    typename GivenSpace>
+    typename GivenSpace,
+    typename Adjust>
 [[nodiscard]] auto
 conditionalGaussianIn(
     Source const & source,
@@ -166,7 +168,8 @@ conditionalGaussianIn(
     Given const & given,
     Eigen::MatrixBase<Derived> const & values,
     TargetSpace const & targetSpace,
-    GivenSpace const & givenSpace
+    GivenSpace const & givenSpace,
+    Adjust const & adjust
 )
 {
     using Scalar = typename Source::Scalar;
@@ -187,6 +190,7 @@ conditionalGaussianIn(
         {
             return Result{std::unexpect, GaussianError::NotPositiveDefinite};
         }
+        adjust(result->moments.mean, result->moments.cov);
         return Result{GaussianConditional<TargetSpace, Scalar>{
             {targetSpace, std::move(result->moments.mean), std::move(result->moments.cov)},
             result->logLikelihood
@@ -196,12 +200,68 @@ conditionalGaussianIn(
     {
         auto result =
             conditionMoments(source.mean(), source.covarianceLower(), target, given, values, givenSpace, targetSpace);
+        adjust(result.mean, result.cov);
         return GaussianParams<TargetSpace, Scalar>{targetSpace, std::move(result.mean), std::move(result.cov)};
     }
 }
 
+/** Shared implementation of conditional<GivenPath>() and conditionalWithEvidence<GivenPath>() given the rotation of
+ * a PoseGroup, exact (docs/guide/groups.md, question 2).
+ *
+ * Conditioning in rows gives the Gaussian of the other rows given the rotation's step
+ * \f$ \phi = \hat{R}^{-1} R \f$ from the mean, which is fixed by the value given. A vector of the pose is
+ * \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$, affine in its rows \f$ \rho \f$ for that fixed \f$ \phi \f$, so the
+ * Gaussian of its rows maps exactly to one of the vector in its own coordinates: the mean by that map, and the
+ * covariance's rows and columns of each vector by \f$ \hat{R} \, V(\phi) \f$. The other blocks are conditioned
+ * as on any space.
+ */
+template <bool WithEvidence, typename GivenPath, typename Source, typename Derived>
+[[nodiscard]] auto
+poseRotationConditionalGaussian(Source const & source, Eigen::MatrixBase<Derived> const & values)
+{
+    return poseRotationConditional<GivenPath>(
+        source.space(),
+        [&](auto const & target,
+            auto const & given,
+            auto const & targetSpace,
+            auto const & givenSpace,
+            auto const & pose,
+            Eigen::Index valueStart,
+            Eigen::Index differenceStart) {
+            using Pose = std::remove_cvref_t<decltype(pose)>;
+            using Scalar = typename Source::Scalar;
+            constexpr int Size = Pose::VectorDimension;
+            constexpr int Rv = Pose::RotationValueDimension;
+            constexpr int Rd = Pose::RotationDifferenceDimension;
+            auto const & mean = source.mean();
+            Eigen::Matrix<Scalar, Rv, 1> const rotationMean = mean.template segment<Rv>(valueStart);
+            Eigen::Matrix<Scalar, Rd, 1> const phi = Emrys::minus(givenSpace, values, rotationMean);
+            Eigen::Matrix<Scalar, Size, Size> step;
+            pose.vectorStep(rotationMean, phi, step);
+            Eigen::Index const count = pose.vectorCount();
+            auto const adjust = [&](auto & targetMean, auto & targetCov) {
+                for (Eigen::Index i = 0; i < count; ++i)
+                {
+                    Eigen::Index const value = valueStart + i * Size;
+                    Eigen::Index const row = differenceStart + i * Size;
+                    Eigen::Matrix<Scalar, Size, 1> const own = mean.template segment<Size>(value + Rv);
+                    Eigen::Matrix<Scalar, Size, 1> const rows = targetMean.template segment<Size>(value) - own;
+                    targetMean.template segment<Size>(value) = own + step * rows;
+                    targetCov.middleRows(row, Size) = (step * targetCov.middleRows(row, Size)).eval();
+                }
+                for (Eigen::Index i = 0; i < count; ++i)
+                {
+                    Eigen::Index const row = differenceStart + i * Size;
+                    targetCov.middleCols(row, Size) = (targetCov.middleCols(row, Size) * step.transpose()).eval();
+                }
+            };
+            return conditionalGaussianIn<WithEvidence>(source, target, given, values, targetSpace, givenSpace, adjust);
+        }
+    );
+}
+
 /** Shared implementation of conditional<GivenPath>() and conditionalWithEvidence<GivenPath>();
- * see tagConditional().
+ * see tagConditional(), and poseRotationConditionalGaussian() for the rotation of a PoseGroup.
  */
 template <bool WithEvidence, typename GivenPath, typename Source, typename Derived, typename... Repetitions>
 [[nodiscard]] auto
@@ -211,13 +271,29 @@ tagConditionalGaussian(
     Repetitions const &... repetitions
 )
 {
-    return tagConditional<GivenPath>(
-        source.space(),
-        [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-            return conditionalGaussianIn<WithEvidence>(source, target, given, values, targetSpace, givenSpace);
-        },
-        repetitions...
-    );
+    using Space = std::remove_cvref_t<decltype(source.space())>;
+    if constexpr (sizeof...(Repetitions) == 0 && posePartOf<Space, GivenPath> == PosePart::rotation)
+    {
+        return poseRotationConditionalGaussian<WithEvidence, GivenPath>(source, values);
+    }
+    else
+    {
+        return tagConditional<GivenPath>(
+            source.space(),
+            [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
+                return conditionalGaussianIn<WithEvidence>(
+                    source,
+                    target,
+                    given,
+                    values,
+                    targetSpace,
+                    givenSpace,
+                    [](auto &, auto &) {}
+                );
+            },
+            repetitions...
+        );
+    }
 }
 
 }  // namespace internal

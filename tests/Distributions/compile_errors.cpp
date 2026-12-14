@@ -1096,6 +1096,14 @@ poseVectorMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)
 }
 #endif
 
+#if defined(POSE_CONDITIONAL_GIVEN_A_VECTOR)  // static_assert: Indexing.h: a conditional given a part of a PoseGroup
+[[maybe_unused]] void
+poseConditionalGivenAVector(Emrys::GaussianParams<Rig> const & rig)
+{
+    [[maybe_unused]] auto const rest = rig.conditional<Offset>(Eigen::Vector3d::Zero());
+}
+#endif
+
 #if defined(POSE_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a marginal over several paths is over
 [[maybe_unused]] void
 poseMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)

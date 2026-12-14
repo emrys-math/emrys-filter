@@ -16,6 +16,9 @@
 
 #include <Eigen/Geometry>
 
+#include <cmath>
+#include <numbers>
+
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -325,6 +328,61 @@ TEST(GroupParts, MarginalOfTwoVectorsTakesThemInTheOrderNamed)
             EXPECT_LT((cov.block<3, 3>(3 * i, 3 * j) - p.block<3, 3>(rows[i], rows[j])).norm(), 1e-15);
         }
     }
+}
+
+// The conditional given the attitude returns the pose's vectors in their own coordinates, with the bias: the rows'
+// Gaussian conditioned on the attitude's step phi, each vector's rows then carried by the matrix A that plus() applies
+// to them at that step, v = v-hat + A rho, which is affine in rho and so exact (docs/guide/groups.md, question 2). A
+// is found here from plus() itself, column by column.
+TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinates)
+{
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    StateVector const x = priorMean();
+    StateMatrix const p = priorCovariance();
+    Eigen::Vector3d const phi{0.3, -0.2, 0.5};
+    Eigen::Vector4d const attitude = Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{x.head<4>()}, phi);
+
+    auto const given = prior.conditional<Emrys::TagPath<Body, Attitude>>(attitude);
+    static_assert(Emrys::valueDimensionAtCompileTime<std::remove_cvref_t<decltype(given.space())>> == 12);
+
+    // The rows' conditional given the attitude's step.
+    Eigen::Matrix<double, 12, 3> const cross = p.bottomLeftCorner<12, 3>();
+    Eigen::Matrix3d const attitudeCov = p.topLeftCorner<3, 3>();
+    Eigen::Matrix<double, 12, 3> const gain = cross * attitudeCov.inverse();
+    Eigen::Matrix<double, 12, 1> const rows = gain * phi;
+    Eigen::Matrix<double, 12, 12> const rowsCov = p.bottomRightCorner<12, 12>() - gain * cross.transpose();
+
+    // A from plus(): the vectors moved by the step phi and a unit row, less those moved by phi alone.
+    Emrys::DifferenceVector<State> base = Emrys::DifferenceVector<State>::Zero();
+    base.head<3>() = phi;
+    StateVector const atPhi = Emrys::plus<State>(x, base);
+    Eigen::Matrix3d a;
+    for (int k = 0; k < 3; ++k)
+    {
+        Emrys::DifferenceVector<State> unit = base;
+        unit(6 + k) = 1.0;
+        a.col(k) = Emrys::plus<State>(x, unit).segment<3>(7) - atPhi.segment<3>(7);
+    }
+    Eigen::Matrix<double, 12, 12> carry = Eigen::Matrix<double, 12, 12>::Identity();
+    for (int i = 0; i < 3; ++i)
+    {
+        carry.block<3, 3>(3 * i, 3 * i) = a;
+    }
+    Eigen::Matrix<double, 12, 1> const expectedMean = x.tail<12>() + carry * rows;
+    Eigen::Matrix<double, 12, 12> const expectedCov = carry * rowsCov * carry.transpose();
+
+    Eigen::Matrix<double, 12, 1> const mean = given.mean();
+    Eigen::Matrix<double, 12, 12> const cov = given.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((mean - expectedMean).norm(), 1e-12);
+    EXPECT_LT((cov - expectedCov).norm(), 1e-12);
+
+    // The evidence is the density of the attitude's step in its rows.
+    auto const withEvidence = prior.conditionalWithEvidence<Emrys::TagPath<Body, Attitude>>(attitude);
+    ASSERT_TRUE(withEvidence.has_value());
+    double const expectedLog = -0.5 * phi.dot(attitudeCov.inverse() * phi) - 0.5 * std::log(attitudeCov.determinant())
+                             - 1.5 * std::log(2.0 * std::numbers::pi);
+    EXPECT_NEAR(withEvidence->logEvidence, expectedLog, 1e-12);
+    EXPECT_LT((Eigen::Matrix<double, 12, 1>{withEvidence->conditional.mean()} - expectedMean).norm(), 1e-12);
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12

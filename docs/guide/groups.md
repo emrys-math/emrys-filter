@@ -503,18 +503,20 @@ auto const attitude = state.marginal<Attitude>();   // 4 values, 3 rows: the rot
 
 It is exact, not first order: dropping the other vectors is a homomorphism of the group, so a
 state moved by a difference has the smaller pose moved by that difference's rows, which a test
-checks at a large step. A conditional given a part does not compile:
+checks at a large step. A conditional given the rotation returns the vectors and the other blocks
+in their own coordinates, exactly, and one given a vector does not compile:
 
 ```cpp
-auto const given = state.conditional<Position>(Eigen::Vector3d{10.0, 0.5, 0.0});
+auto const rest = state.conditional<Attitude>(attitude);   // a Gaussian over the vectors' own values
+auto const given = state.conditional<Position>(Eigen::Vector3d{10.0, 0.5, 0.0});   // a compile error
 ```
 
 ```
 error: static assertion failed due to requirement 'posePartOf<Navigation, Position> ==
-PosePart::none': a conditional given a part of an ExtendedPose is not defined yet
-(docs/guide/groups.md, open question 2): the part's rows are steps on the pose's right side, so
-its value alone gives no residual in them. Condition on the pose whole, or update by a measurement
-of the part
+PosePart::none': a conditional given a part of a PoseGroup is given its rotation, and of a
+GaussianParams or a Gaussian (docs/guide/groups.md, question 2): a vector's rows are in the pose's
+local frame, so its value alone gives no residual in them. Condition on the rotation, or on the pose
+whole, or update by a measurement of the part
 ```
 
 > **Q2.** What is a distribution over a part? `covariance<>()` of a part is settled above. What
@@ -1408,10 +1410,12 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, the conditional
-  given a pose's rotation, `asComposite()` and `asPose<>()` (Q10), and `localFrame()` and its
-  compile errors (Q11) (§3, §4). The marginal is built: over the rotation and the vectors named, in
-  the order named, with a compile error for vectors without the rotation. The two papers §4 cites have no entries in the bibliography yet, and the entry for
+- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, `asComposite()`
+  and `asPose<>()` (Q10), and `localFrame()` and its compile errors (Q11) (§3, §4); the conditional
+  given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
+  `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
+  compile error for vectors without the rotation; and the conditional given the rotation of
+  `GaussianParams` and `Gaussian`, with a compile error for one given a vector. The two papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
 - The carries in the square-root and information forms (§5), the left side from a square-root
@@ -1448,7 +1452,7 @@ raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
-2. *Decided 2026-12-13, the marginal built:* a marginal keeps a pose's rotation, a conditional is given it
+2. *Decided 2026-12-13, the marginal and the conditional of a `GaussianParams` built:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`

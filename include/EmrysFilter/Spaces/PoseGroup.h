@@ -255,6 +255,27 @@ public:
         internal::rotationMatrixInto(rotation(), q, out);
     }
 
+    /** Writes through \a out, a square matrix of the vectors' size, \f$ R \, V(\phi) \f$: the matrix by which
+     * plus() moves each vector of the value \a x along its rows, for a step whose rotation's part is \a phi.
+     */
+    template <typename X, typename Phi, typename Out>
+    void
+    vectorStep(
+        Eigen::MatrixBase<X> const & x,
+        Eigen::MatrixBase<Phi> const & phi,
+        Eigen::MatrixBase<Out> const & out
+    ) const
+    {
+        using T = typename Out::Scalar;
+        Eigen::Matrix<T, Rv, 1> const q = x.template head<Rv>().template cast<T>();
+        Eigen::Matrix<T, Rd, 1> const rotationStep = phi.template head<Rd>().template cast<T>();
+        Turn<T> turn;
+        Turn<T> integrated;
+        internal::rotationMatrixInto(rotation(), q, turn);
+        internal::integratedRotationInto(rotation(), rotationStep, integrated);
+        writable(out) = turn * integrated;
+    }
+
     /** \returns the rotation's block */
     [[nodiscard]] R const &
     rotation() const
@@ -284,11 +305,8 @@ public:
             Eigen::Matrix<T, Rv, 1> moved;
             internal::plusInto(rotation(), q, phi, moved);
             o.col(j).template head<Rv>() = moved;
-            Turn<T> turn;
-            Turn<T> integrated;
-            internal::rotationMatrixInto(rotation(), q, turn);
-            internal::integratedRotationInto(rotation(), phi, integrated);
-            Turn<T> const step = turn * integrated;
+            Turn<T> step;
+            vectorStep(q, phi, step);
             for (Eigen::Index i = 0; i < m; ++i)
             {
                 o.col(j).template segment<N>(Rv + i * N) =

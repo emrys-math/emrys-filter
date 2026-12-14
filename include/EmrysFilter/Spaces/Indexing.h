@@ -330,15 +330,48 @@ tagConditional(Space const & space, Condition condition)
     Eigen::Index const d = differenceDimension(space);
     static_assert(
         posePartOf<Space, GivenPath> == PosePart::none,
-        "a conditional given a part of a PoseGroup is not defined yet (docs/guide/groups.md, open question 2): "
-        "the "
-        "part's rows are steps on the pose's right side, so its value alone gives no residual in them. Condition on "
-        "the pose whole, or update by a measurement of the part"
+        "a conditional given a part of a PoseGroup is given its rotation, and of a GaussianParams or a Gaussian "
+        "(docs/guide/groups.md, question 2): a vector's rows are in the pose's local frame, so its value alone gives "
+        "no residual in them. Condition on the rotation, or on the pose whole, or update by a measurement of the part"
     );
     auto const given = pathCoordinates<GivenPath>(space);
     auto const target =
         Coordinates{complementIndices<N, NMax>(n, given.values), complementIndices<D, DMax>(d, given.differences)};
     return condition(target, given, pathComplement<GivenPath>(space), pathSubspace<GivenPath>(space));
+}
+
+/** Shared implementation of conditional<GivenPath>() given the rotation of a PoseGroup, as tagConditional() is of the
+ * others.
+ *
+ * \returns \a condition(target, given, targetSpace, givenSpace, pose, valueStart, differenceStart): those of
+ * tagConditional(), the pose, and the first value and difference of the pose's vectors in the target, which are those
+ * of the pose in \a space
+ */
+template <typename GivenPath, typename Space, typename Condition>
+[[nodiscard]] auto
+poseRotationConditional(Space const & space, Condition condition)
+{
+    static_assert(posePartOf<Space, GivenPath> == PosePart::rotation);
+    constexpr int N = valueDimensionAtCompileTime<Space>;
+    constexpr int NMax = maxValueDimensionAtCompileTime<Space>;
+    constexpr int D = valueDimensionAtCompileTime<DifferenceSpace<Space>>;
+    constexpr int DMax = maxValueDimensionAtCompileTime<DifferenceSpace<Space>>;
+    auto const given = pathCoordinates<GivenPath>(space);
+    auto const target = Coordinates{
+        complementIndices<N, NMax>(valueDimension(space), given.values),
+        complementIndices<D, DMax>(differenceDimension(space), given.differences)
+    };
+    using UnitPath = typename PoseLocationOf<Space, GivenPath>::type::UnitPath;
+    auto const [poseStart, poseDifferenceStart] = poseStarts<UnitPath>(space);
+    return condition(
+        target,
+        given,
+        pathComplement<GivenPath>(space),
+        pathSubspace<GivenPath>(space),
+        poseAt<UnitPath>(space),
+        poseStart,
+        poseDifferenceStart
+    );
 }
 
 /** The vectors among the paths \a Paths, parts of one pose: a std::tuple of those paths whose part is a vector. */

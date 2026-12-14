@@ -46,6 +46,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
   - `roots::parent()`, axes that spread sigma points in the parent frame of a group, which a measurement with `carries::parent()` takes without being told.
   - `insert<Path>(state, element, method, model, inputs...)`, which inserts into a resizable block of a `GaussianParams` what a measurement model computes from the state, with its covariance and its cross-covariance with the rest.
   - `marginal<Rotation, Vectors...>()` of a `PoseGroup`'s rotation and some of its vectors is over the smaller pose of the rotation and those vectors, in the order named. A vector named without its rotation is a compile error, since its rows are in the pose's local frame.
+  - `conditional<Rotation>(values)` of a `GaussianParams` or a `Gaussian` over a state with a `PoseGroup` is exact, and returns the pose's vectors in their own coordinates, beside the other blocks. A conditional given a vector of a pose, or given the rotation in another form, is a compile error.
   - `examples/invariant_ekf.cpp`, and a section of [docs/manifolds.md](docs/manifolds.md) on a pose as one group.
 
 ### Changed
