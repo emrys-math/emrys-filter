@@ -1066,6 +1066,31 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > - *Before the step lands:* the example's mechanization writes its Jacobian, and the family's right
 >   Jacobian has a closed form, so that the requirement is met where this step shows it. Both are
 >   built.
+>
+> *Built 2026-12-14, but the factoring.* `affine()` on a group block needed no new code for
+> `Linearized`: a fixed step's `FixesTransition` asks only that the model name what it reads in
+> `affine()`, read no input, and return its Jacobian, and a test finds that a fixed step caches a
+> falling body's $F$ in the pose's local rows and steps with it as a step linearized at each mean
+> does, to $10^{-13}$, at a mean far from where it was cached. A second test runs five steps of the
+> invariant filter, an iterated update among them, and finds no call of the model in another scalar.
+> [affine-coordinates] defines `affine()` on a group block by $\boxplus$, and `affine()`'s
+> documentation says dynamics that read a bias are not group-affine. The factoring of a group block
+> out of a sigma-point transform is not built, because it is not exact as written above (Q13); a
+> sigma-point method spreads over the block, which [affine-coordinates] says is never wrong.
+
+> **Q13.** How should a sigma-point method factor a group block that `affine()` names? The factored
+> transform puts its points over $x_n$, gives $x_a$ at each point the conditional mean
+> $\mu_a \boxplus G \delta_n$ with $G = P_{an} P_{nn}^{-1}$, evaluates there, and adds
+> $H P_{a|n} H^T$ in that point's rows. On a linear block that is exact. On a group the conditional is
+> a Gaussian in the rows at $\mu_a$, $\mu_a \boxplus (G \delta_n + \epsilon)$, and in the rows at
+> $\mu_a \boxplus G \delta_n$ it is not a Gaussian; the per-point term errs at the order of
+> $|G \delta_n| \, P_{a|n}$. Group-affinity gives an exact form instead:
+> $f(x_n, \mu_a \boxplus \delta_a) = f(x_n, \mu_a) \boxplus F \delta_a$, so each point's output is
+> $f(x_n, \mu_a) \boxplus (F G \delta_n + F \epsilon)$, a Gaussian in the rows of the output at
+> $\mu_a$ with its mean moved. The transform would then evaluate at $\mu_a$ and carry each point's
+> output moments from those rows to the output's mean, which is the step every sigma-point method on
+> a group already takes for its points, first order in the spread. Whether that is worth building, and
+> under which name it is exact, is open. (§7)
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
 > measurement models stand in its place, named for where the point is observed:
@@ -1456,9 +1481,10 @@ nor the negative compile tests, the sanitizers, or libc++.
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
   carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates]
   defines `affine()` by $\boxplus$ and [fixed-step-models] caches a group block's $F$ (Q8).
-- `affine()` on a group block and the test that counts differentiations (Q8); the variadic
-  `on<>()` weights, the example's mechanization writing its Jacobian, and the closed right Jacobian
-  are built.
+- The factoring of a group block out of a sigma-point transform (Q13). The rest of Q8 is built:
+  `affine()` on a group block for `Linearized` and a fixed step, the test that counts
+  differentiations, the variadic `on<>()` weights, the example's mechanization writing its Jacobian,
+  and the closed right Jacobian.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.
@@ -1484,10 +1510,10 @@ raised, and the decision follows it.
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
    overloads, and the free functions keep their names and return coefficients, which waits on
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
-8. *Decided 2026-12-13, built but `affine()` and the test:* `affine()` on a group block, defined by
-   $\boxplus$; variadic `on<>()` weights with an element (built); a test for no differentiation, a
+8. *Decided 2026-12-13, built 2026-12-14 but the factoring (Q13):* `affine()` on a group block,
+   defined by $\boxplus$; variadic `on<>()` weights with an element; a test for no differentiation, a
    claim about cost only with a benchmark; and the example's Jacobian and a closed right Jacobian
-   before landing (both built). (§7)
+   before landing. (§7)
 9. *Decided 2026-12-13, built but Q12's column:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)
@@ -1498,3 +1524,5 @@ raised, and the decision follows it.
     named local and parent. (§6)
 12. *Decided and built 2026-12-13 for `iterated(linearized())`:* under `Iterated` an invariant carry takes the covariance from
     the prior's Jacobian and the reset from the last iterate's, after Goffin et al. (2024). (§5)
+13. *Open:* how a sigma-point method factors a group block that `affine()` names, which is not exact
+    as Q8 wrote it; until then it spreads over the block. (§7)

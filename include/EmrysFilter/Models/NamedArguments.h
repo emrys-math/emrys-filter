@@ -581,7 +581,12 @@ struct Affine
 
 /** \ingroup NamedArguments
  * \returns the affine() named argument of \a names, each the one tag an item of reads() is read under, as
- * a path value of one tag
+ * a path value of one tag. On a PoseGroup, or another Lie group block, it says the function is affine in it by
+ * \f$ \boxplus \f$: \f$ f(x \boxplus \delta) \boxminus f(x) = F \delta \f$ at every \f$ x \f$, which group-affine
+ * dynamics in the sense of \ref Barrau2017 "Barrau and Bonnabel (2017)" are, and which a linear block's affine map
+ * is. A FixedStepModel under Linearized then caches \f$ F \f$; a sigma-point method spreads its points over such a
+ * block as over any block that is not linear. Dynamics that read a bias are not group-affine, as
+ * van der Laan et al. (2020) note (decisions.md [affine-coordinates]).
  */
 template <PathValue... Names>
 [[nodiscard]] auto

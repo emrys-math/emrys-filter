@@ -15,6 +15,8 @@
 
 #include <Eigen/Geometry>
 
+#include <type_traits>
+
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
@@ -147,6 +149,65 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
     EXPECT_GT((full(updated->branches[0].posterior) - full(reset->branches[0].posterior)).norm(), 1e-4);
 }
 
+// The body falling under gravity with no other force, over its whole pose: X' = (R, v + g dt, p + v dt + g dt^2 / 2).
+// The dynamics are group-affine, so in the pose's local rows the Jacobian is the same at every estimate, and the
+// function writes it. It counts its calls in \a calls, and in \a differentiated those made in a scalar other than
+// double, which a method that differentiated it would make.
+auto
+fallingStep(int & calls, int & differentiated)
+{
+    return [&calls, &differentiated](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
+        using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+        ++calls;
+        if constexpr (!std::is_same_v<T, double>)
+        {
+            ++differentiated;
+        }
+        Eigen::Matrix<T, 3, 1> const gravity{T(0), T(0), T(-9.81)};
+        auto y = Emrys::zeros<T>(out);
+        auto pose = block<Body>(out, y);
+        pose = block<Body>(in, x);
+        Eigen::Matrix<T, 3, 1> const velocity = pose.template segment<3>(4);
+        pose.template segment<3>(4) += T(dt) * gravity;
+        pose.template segment<3>(7) += T(dt) * velocity + T(0.5 * dt * dt) * gravity;
+        Emrys::value(output) = y;
+        if (Emrys::wantsJacobians(output))
+        {
+            auto && j = Emrys::jacobian(output);
+            j.setIdentity();
+            j.block(6, 3, 3, 3) = T(dt) * Eigen::Matrix<T, 3, 3>::Identity();
+        }
+    };
+}
+
+// The falling body's model, declared affine() in its pose: f(X boxplus d) boxminus f(X) = F d at every X
+// (decisions.md [affine-coordinates]).
+auto
+falling(int & calls, int & differentiated)
+{
+    return Emrys::processModel(
+        fallingStep(calls, differentiated),
+        Emrys::writesJacobians(),
+        Emrys::reads(path<Body>),
+        Emrys::writes(path<Body>),
+        Emrys::affine(path<Body>),
+        Emrys::continuousNoise(Emrys::on<Attitude>(1e-4), Emrys::on<Velocity>(1e-3))
+    );
+}
+
+// The same model with no affine() named, whose Jacobian is taken at each step's mean.
+auto
+fallingEachStep(int & calls, int & differentiated)
+{
+    return Emrys::processModel(
+        fallingStep(calls, differentiated),
+        Emrys::writesJacobians(),
+        Emrys::reads(path<Body>),
+        Emrys::writes(path<Body>),
+        Emrys::continuousNoise(Emrys::on<Attitude>(1e-4), Emrys::on<Velocity>(1e-3))
+    );
+}
+
 TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
 {
     Eigen::Vector3d const arm{0.3, -0.1, 0.2};
@@ -252,6 +313,75 @@ TEST(GroupModels, IteratedInvariantUpdateKeepsTheLinearizationAtThePrior)
     Emrys::DifferenceVector<State> const iteratedStep = Emrys::minus<State>(last.mean(), priorMean());
     Emrys::carryCovariance(carries::parent(), State{}, priorMean(), iteratedStep, expected);
     EXPECT_LT((full(last) - expected).norm(), 1e-11);
+}
+
+// affine() on a group block: a fixed step caches the model's F in the pose's local rows, once, and its steps agree
+// with a step that takes the Jacobian at each mean, at a mean far from where the cache was formed
+// (decisions.md [affine-coordinates], [fixed-step-models]).
+TEST(GroupModels, AFixedStepCachesTheTransitionOfAGroupAffineBlock)
+{
+    int calls = 0;
+    int differentiated = 0;
+    double const dt = 0.1;
+    auto const fixed = Emrys::FixedStepModel{
+        Emrys::blockwise(falling(calls, differentiated), Emrys::RandomWalk<Bias>{1e-6}),
+        State{},
+        dt,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
+    static_assert(decltype(fixed)::FixesTransition);
+    Eigen::Matrix<double, 9, 9> f = Eigen::Matrix<double, 9, 9>::Identity();
+    f.block<3, 3>(6, 3) = dt * Eigen::Matrix3d::Identity();
+    EXPECT_LT((fixed.transition().topLeftCorner<9, 9>() - f).norm(), 1e-14);
+
+    int const callsBefore = calls;
+    auto const prior = GaussianParams<State>{priorMean(2.0), priorCovariance()};
+    auto const cached = Emrys::propagate(prior, fixed);
+    auto const eachStep = Emrys::propagate(
+        methods::linearized(),
+        prior,
+        Emrys::blockwise(fallingEachStep(calls, differentiated), Emrys::RandomWalk<Bias>{1e-6}),
+        dt
+    );
+    EXPECT_LT(Emrys::minus<State>(cached.mean(), eachStep.mean()).norm(), 1e-13);
+    EXPECT_LT((full(cached) - full(eachStep)).norm(), 1e-13);
+    // The cached step evaluates the function once, for the mean, and the step at the mean once more.
+    EXPECT_EQ(calls - callsBefore, 2);
+    EXPECT_EQ(differentiated, 0);
+}
+
+// The invariant filter's steps, by a model that writes its Jacobian and the built-in measurements, differentiate
+// nothing: no call of the model's function is made in another scalar (docs/guide/groups.md, question 8).
+TEST(GroupModels, TheInvariantFilterDifferentiatesNothing)
+{
+    int calls = 0;
+    int differentiated = 0;
+    auto const motion = Emrys::blockwise(fallingEachStep(calls, differentiated), Emrys::RandomWalk<Bias>{1e-6});
+    auto filter = Emrys::KalmanFilter{motion, GaussianParams<State>{priorMean(), priorCovariance()}};
+    auto const sight = Emrys::observedInLocal<Body>(
+        Eigen::Vector3d{4.0, 1.0, -2.0},
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const fix = Emrys::observedInParent<Body>(
+        Eigen::Vector3d{0.3, -0.1, 0.2},
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    for (int k = 0; k < 5; ++k)
+    {
+        filter.propagate(0.1);
+        ASSERT_TRUE(filter.update(Emrys::observe(sight, Eigen::Vector3d{3.0, 0.5, -1.0})).has_value());
+        ASSERT_TRUE(
+            filter
+                .update(Emrys::observe(methods::iterated(methods::linearized()), fix, Eigen::Vector3d{1.0, -2.0, 0.4}))
+                .has_value()
+        );
+    }
+    EXPECT_GT(calls, 0);
+    EXPECT_EQ(differentiated, 0);
 }
 
 }  // namespace
