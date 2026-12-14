@@ -41,6 +41,15 @@ concept HasRotationMembers = requires(R const & rotation, Eigen::MatrixXd & m) {
     rotation.actionJacobian(m.col(0), m.middleRows(0, 0));
 };
 
+/** Whether the rotation \a R gives a PoseGroup's right Jacobian in closed form: its own rightJacobian(d, out) and
+ * actionRightJacobian(d, v, out), the block below its columns for a vector's step \a v (see Rotation).
+ */
+template <typename R>
+concept HasClosedRightJacobian = requires(R const & rotation, Eigen::MatrixXd & m) {
+    rotation.rightJacobian(m.col(0), m.middleRows(0, 0));
+    rotation.actionRightJacobian(m.col(0), m.col(0), m.middleRows(0, 0));
+};
+
 /** A Periodic space of one fixed coordinate, or a tag derived from one: a heading, which turns vectors of the plane.
  * Its period is one turn, whatever its unit.
  */
@@ -178,7 +187,11 @@ inline constexpr std::array<double, 12> unitGaussLegendreWeights{
  *  - <tt>actionJacobian(v, out)</tt>, the \f$ n \f$ by \f$ k \f$ derivative of \f$ R(\mathrm{Exp}(\phi)) v \f$ in
  *    the rotation's step \f$ \phi \f$ of \f$ k \f$ coordinates, at zero,
  *
- * each const, in any scalar, writing through \a out as plus() does.
+ * each const, in any scalar, writing through \a out as plus() does. With two more, its own
+ * <tt>rightJacobian(d, out)</tt> and <tt>actionRightJacobian(d, v, out)</tt>, the \f$ n \f$ by \f$ k \f$ block
+ * \f$ \int_0^1 G(s \, V(-s d) \, v) \, \mathrm{Ad}_{\mathrm{Exp}(-s d)} \, ds \f$ with \f$ G \f$ its
+ * actionJacobian(), the PoseGroup it heads gives its right Jacobian in closed form, as a UnitQuaternion and a heading
+ * do; without them, by a quadrature.
  */
 template <typename R>
 concept Rotation =
@@ -210,8 +223,9 @@ concept Rotation =
  *
  * The rotation \a R is a Rotation, and each of \a Vectors a linear block that holds whole vectors of the size the
  * rotation turns: <tt>Linear<3></tt> or a Repeated of it under a UnitQuaternion, <tt>Linear<2></tt> under a heading.
- * The reset Jacobian is the group's right Jacobian, integrated by a 12-point Gauss-Legendre rule over the adjoint
- * (a closed form is still to write).
+ * The reset Jacobian is the group's right Jacobian, in closed form under a UnitQuaternion and a heading, and under a
+ * rotation written from scratch that gives the members Rotation names for it; otherwise integrated by a 12-point
+ * Gauss-Legendre rule over the adjoint.
  */
 template <Rotation R, Space... Vectors>
 class PoseGroup : public Composite<R, Vectors...>
@@ -468,12 +482,90 @@ public:
         }
     }
 
-    /** Writes the right Jacobian \f$ J_r(d) = \int_0^1 \mathrm{Ad}_{\mathrm{Exp}(-s d)} \, ds \f$ through \a out, by
-     * a 12-point Gauss-Legendre rule, which is exact to rounding for steps of a turn or less.
+    /** Writes the right Jacobian \f$ J_r(d) = \int_0^1 \mathrm{Ad}_{\mathrm{Exp}(-s d)} \, ds \f$ through \a out.
+     * It is block lower triangular: the rotation's own right Jacobian in its rows; \f$ V(-\phi) \f$ in each vector's,
+     * with \f$ \phi \f$ the rotation's step; and below the rotation's columns, for the vector's step \f$ \rho_i
+     * \f$, \f$ \int_0^1 G(s \, V(-s\phi) \, \rho_i) \, \mathrm{Ad}_{\mathrm{Exp}(-s\phi)} \, ds \f$, with \f$ G
+     * \f$ the rotation's action Jacobian. Under a UnitQuaternion that block is \ref Barfoot2017 "Barfoot (2017)"'s
+     * \f$ Q(-\rho_i, -\phi) \f$, and under a heading of angle \f$ a \f$ it is \f$ k J M \rho_i \f$, with
+     * \f$ k \f$ the radians per unit, \f$ J \f$ the quarter turn, and \f$ M \f$ the matrix of
+     * \f$ (1 - \cos a) / a^2 \f$ on its diagonal and \f$ \pm (a - \sin a) / a^2 \f$ off it, by series below a
+     * small angle. A rotation written from scratch without the members Rotation names for it has it by a 12-point
+     * Gauss-Legendre rule, exact to rounding for steps of a turn or less.
      */
     template <typename D, typename Out>
     void
     rightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        if constexpr (internal::IsPlanarHeading<R> || internal::HasClosedRightJacobian<R>)
+        {
+            closedRightJacobian(d, out);
+        }
+        else
+        {
+            integratedRightJacobian(d, out);
+        }
+    }
+
+    /** Writes rightJacobian() of \a d through \a out in closed form, under a rotation that has one. */
+    template <typename D, typename Out>
+    void
+    closedRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        using T = typename Out::Scalar;
+        auto & o = writable(out);
+        o.setZero();
+        Eigen::Matrix<T, Rd, 1> const phi = d.template head<Rd>().template cast<T>();
+        Eigen::Matrix<T, Rd, 1> const back = -phi;
+        Turn<T> reversed;
+        internal::integratedRotationInto(rotation(), back, reversed);
+        if constexpr (internal::IsPlanarHeading<R>)
+        {
+            o(0, 0) = T(1);
+            T const k = T(internal::radiansPerUnit<R>);
+            T const angle = k * phi(0);
+            T const angle2 = angle * angle;
+            T diagonal = T(0.5) - angle2 / T(24);
+            T off = angle / T(6) - angle * angle2 / T(120);
+            if (angle2 >= T(1e-8))
+            {
+                diagonal = (T(1) - Eigen::numext::cos(angle)) / angle2;
+                off = (angle - Eigen::numext::sin(angle)) / angle2;
+            }
+            Turn<T> m;
+            m << diagonal, off, -off, diagonal;
+            Turn<T> quarter;
+            quarter << T(0), T(-1), T(1), T(0);
+            Turn<T> const block = k * quarter * m;
+            for (Eigen::Index i = 0; i < vectorCount(); ++i)
+            {
+                Eigen::Matrix<T, N, 1> const rho = d.template segment<N>(Rd + i * N).template cast<T>();
+                o.template block<N, 1>(Rd + i * N, 0) = block * rho;
+                o.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
+            }
+        }
+        else
+        {
+            Eigen::Matrix<T, Rd, Rd> own;
+            rotation().rightJacobian(phi, own);
+            o.template topLeftCorner<Rd, Rd>() = own;
+            for (Eigen::Index i = 0; i < vectorCount(); ++i)
+            {
+                Eigen::Matrix<T, N, 1> const rho = d.template segment<N>(Rd + i * N).template cast<T>();
+                Eigen::Matrix<T, N, Rd> below;
+                rotation().actionRightJacobian(phi, rho, below);
+                o.template block<N, Rd>(Rd + i * N, 0) = below;
+                o.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
+            }
+        }
+    }
+
+    /** Writes rightJacobian() of \a d through \a out by a 12-point Gauss-Legendre rule over the adjoint, which is
+     * exact to rounding for steps of a turn or less: what a rotation without a closed form gives it by.
+     */
+    template <typename D, typename Out>
+    void
+    integratedRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
     {
         using T = typename Out::Scalar;
         using Value =

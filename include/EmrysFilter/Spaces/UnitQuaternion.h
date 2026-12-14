@@ -257,6 +257,57 @@ struct UnitQuaternion
         o << T(0), T(v(2)), -T(v(1)), -T(v(2)), T(0), T(v(0)), T(v(1)), -T(v(0)), T(0);
     }
 
+    /** Writes through \a out, 3 by 3, the block of the right Jacobian of \f$ SE(3) \f$ at the step \f$ (d, v) \f$
+     * below the rotation's columns and in the vector's rows, \f$ \int_0^1 -[s \, V(-s d) \, v]_\times \,
+     * R(\mathrm{Exp}(-s d)) \, ds \f$, which is \f$ Q(-v, -d) \f$ of \ref Barfoot2017 "Barfoot (2017)", in closed
+     * form, and below a small angle the series of its coefficients to \f$ \theta^4 \f$. A PoseGroup headed by
+     * this rotation takes its right Jacobian in closed form from it.
+     */
+    template <typename D, typename V, typename Out>
+    void
+    actionRightJacobian(
+        Eigen::MatrixBase<D> const & d,
+        Eigen::MatrixBase<V> const & v,
+        Eigen::MatrixBase<Out> const & out
+    ) const
+    {
+        using T = typename Out::Scalar;
+        using Matrix = Eigen::Matrix<T, 3, 3>;
+        auto const hat = [](Eigen::Matrix<T, 3, 1> const & w) {
+            Matrix m;
+            m << T(0), -w(2), w(1), w(2), T(0), -w(0), -w(1), w(0), T(0);
+            return m;
+        };
+        Eigen::Matrix<T, 3, 1> const phi = -d.template cast<T>();
+        Eigen::Matrix<T, 3, 1> const rho = -v.template cast<T>();
+        Matrix const p = hat(phi);
+        Matrix const r = hat(rho);
+        T const angle2 = phi.squaredNorm();
+        T second;
+        T third;
+        T fourth;
+        if (angle2 < T(1e-2))
+        {
+            second = T(1) / T(6) - angle2 / T(120) + angle2 * angle2 / T(5040);
+            third = T(1) / T(24) - angle2 / T(720) + angle2 * angle2 / T(40320);
+            fourth = T(1) / T(120) - angle2 / T(2520) + angle2 * angle2 / T(120960);
+        }
+        else
+        {
+            T const angle = Eigen::numext::sqrt(angle2);
+            T const sine = Eigen::numext::sin(angle);
+            T const cosine = Eigen::numext::cos(angle);
+            second = (angle - sine) / (angle2 * angle);
+            third = (angle2 + T(2) * cosine - T(2)) / (T(2) * angle2 * angle2);
+            fourth = (T(2) * angle - T(3) * sine + angle * cosine) / (T(2) * angle2 * angle2 * angle);
+        }
+        Matrix const pr = p * r;
+        Matrix const rp = r * p;
+        Matrix const prp = pr * p;
+        writable(out) = T(0.5) * r + second * (pr + rp + prp) + third * (p * pr + rp * p - T(3) * prp)
+                      + fourth * (prp * p + p * prp);
+    }
+
     /** \returns the unit quaternion of the rotation vector \a d, the exponential map of SO(3):
      * \f$ \mathrm{Exp}(\delta) = (\hat\delta \sin\tfrac\theta2, \cos\tfrac\theta2) \f$ with
      * \f$ \theta = |\delta| \f$, and its series below a small angle, where it stays

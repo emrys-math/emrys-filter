@@ -31,6 +31,9 @@ M. Athans, D. Castañon, K.-P. Dunn, C. S. Greene, W. H. Lee, N. R. Sandell, Jr.
 \anchor Barber2006
 D. Barber. Expectation correction for smoothed inference in switching linear dynamical systems. *Journal of Machine Learning Research*, 7:2515–2540, 2006. No DOI. Section 2.2 is the backward pass; (12) and (13) give the smoothed switch given the next one, and the mean approximation evaluates the average in (12) at the mean of the smoothed %Gaussian. Free: [JMLR](https://jmlr.org/papers/v7/barber06a.html).
 
+\anchor Barfoot2017
+T. D. Barfoot. *State Estimation for Robotics*. Cambridge University Press, 2017. [doi:10.1017/9781316671528](https://doi.org/10.1017/9781316671528). **Not read.** The closed form of the matrix \f$ Q \f$ in the left Jacobian of \f$ SE(3) \f$, which PoseGroup's right Jacobian takes under a UnitQuaternion; the tests check it against a quadrature. Free: [the author's copy](https://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf).
+
 \anchor Barrau2017
 A. Barrau and S. Bonnabel. The invariant extended Kalman filter as a stable observer. *IEEE
 Transactions on Automatic Control*, 62(4):1797–1812, 2017. The left- and right-invariant extended

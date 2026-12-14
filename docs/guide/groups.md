@@ -332,10 +332,13 @@ the space's.
   entries between the rotation's columns and each vector's rows, which a `Composite`'s
   block-by-block carry cannot produce, and in the group a vector's correction is coupled to the
   attitude's at second order. This is from the algebra; no run has checked it.
-- **The right Jacobian is not a closed form.** The family's reset is
-  $J_r(\delta) = \int_0^1 \mathrm{Ad}_{\mathrm{Exp}(-s\delta)} \, ds$, which the prototype
-  integrates by a 12-point Gauss-Legendre rule. It agrees with automatic differentiation to
-  rounding for steps of a turn or less. `UnitQuaternion`'s own is the closed form it had.
+- **The right Jacobian is a closed form under the library's rotations only.** The family's reset
+  is $J_r(\delta) = \int_0^1 \mathrm{Ad}_{\mathrm{Exp}(-s\delta)} \, ds$. Under a
+  `UnitQuaternion` it is in closed form, with the block below the rotation's columns Barfoot's
+  $Q$, and under a heading in closed form too (Q8, built). A rotation written from scratch gives
+  it in closed form only with two more members; without them a 12-point Gauss-Legendre rule
+  integrates it, which a test finds agrees with the closed forms to $10^{-12}$ for steps of up to
+  2.5 radians.
 
 > **Q5.** Names: the family, the carry policy and its three values (§5), and the action of a value
 > on a point (§7).
@@ -1057,7 +1060,8 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 >   the benchmark of the invariant filter's step against a hand-written one
 >   ([benchmarks.md](../design/benchmarks.md)); until then no user's page makes it.
 > - *Before the step lands:* the example's mechanization writes its Jacobian, and the family's right
->   Jacobian has a closed form, so that the requirement is met where this step shows it.
+>   Jacobian has a closed form, so that the requirement is met where this step shows it. The closed
+>   form is built.
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
 > measurement models stand in its place, named for where the point is observed:

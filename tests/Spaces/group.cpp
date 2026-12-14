@@ -276,6 +276,29 @@ TEST(Group, ResetJacobianIsTheRightJacobian)
     EXPECT_TRUE(Emrys::leftJacobian<Pose>(d).isApprox(Emrys::rightJacobian<Pose>((-d).eval())));
 }
 
+TEST(Group, ClosedRightJacobianAgreesWithTheQuadrature)
+{
+    // Steps from below the series' threshold to most of a turn, under a quaternion and under a heading in degrees.
+    for (double const scale : {1e-5, 0.05, 0.3, 1.0, 2.5})
+    {
+        Eigen::Matrix<double, 9, 1> d;
+        d << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7, -0.6, 0.2, 1.5;
+        d.head<3>() *= scale;
+        Eigen::Matrix<double, 9, 9> closed;
+        Eigen::Matrix<double, 9, 9> integrated;
+        Navigation{}.closedRightJacobian(d, closed);
+        Navigation{}.integratedRightJacobian(d, integrated);
+        EXPECT_LT((closed - integrated).cwiseAbs().maxCoeff(), 1e-12) << "scale " << scale;
+
+        Eigen::Vector3d planar{57.0 * scale, 0.4, -0.2};
+        Eigen::Matrix3d closedPlanar;
+        Eigen::Matrix3d integratedPlanar;
+        PlanarPose{}.closedRightJacobian(planar, closedPlanar);
+        PlanarPose{}.integratedRightJacobian(planar, integratedPlanar);
+        EXPECT_LT((closedPlanar - integratedPlanar).cwiseAbs().maxCoeff(), 1e-12) << "scale " << scale;
+    }
+}
+
 TEST(Group, RunTimeSizedGroup)
 {
     auto const space = Body{Attitude{}, Velocity{}, Position{}, Feet{Foot{}, 2}};
