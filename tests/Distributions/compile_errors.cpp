@@ -1148,4 +1148,25 @@ poseMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)
 }
 #endif
 
+struct Finger : Emrys::Linear<3>
+{};
+
+struct Fingers : Emrys::Repeated<Finger>
+{
+    using Repeated::Repeated;
+};
+
+struct Grip : Emrys::PoseGroup<Attitude, Fingers>
+{
+    using PoseGroup::PoseGroup;
+};
+
+#if defined(JOIN_OF_A_RUN_TIME_SIZE)  // static_assert: PoseConversion.h: join() takes poses whose size is known
+[[maybe_unused]] void
+joinOfARunTimeSize(Emrys::GaussianParams<Arm> const & arm, Emrys::GaussianParams<Grip> const & grip)
+{
+    [[maybe_unused]] auto const joined = Emrys::join(arm, grip);
+}
+#endif
+
 }  // namespace

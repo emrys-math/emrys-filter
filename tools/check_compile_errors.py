@@ -25,6 +25,12 @@ CASE = re.compile(r'^#if defined\((\w+)\)\s*// (static_assert|deleted|constraint
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 # Claims no case can reach, and why.
 UNREACHABLE = {
+    ('ResolvedReads.h', 'a part of a pose has no block of its own in the joint space'):
+        'the library asks blockSpace() only of a block that is no part of a pose',
+    ('ResolvedReads.h', 'the block is a vector of no pose'):
+        'the library calls withPoseOf() only for a block among the vectors of a pose',
+    ('PoseConversion.h', 'a pose\'s member that holds a pose is a child or a Repeated of children'):
+        'PoseGroup refuses any other member that holds a pose, with a message of its own',
     ('Version.h', 'EmrysFilter requires Eigen 5.0 or newer'):
         'the build has the Eigen it requires, and a case cannot include another',
     ('Indexing.h', 'marginal and conditional indices must select a set, not one index'):

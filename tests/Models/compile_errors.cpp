@@ -3040,7 +3040,7 @@ seeMarksWith(Weight weight)
     [[maybe_unused]] auto const posterior = Emrys::update(prior, Emrys::observe(seen, Eigen::Vector2d{1.0, 2.0}));
 }
 
-#if defined(WEIGHT_ON_A_WHOLE_REPEATED_VECTOR)  // static_assert: GroupModels.h: a weight on a Repeated vector of a
+#if defined(WEIGHT_ON_A_WHOLE_REPEATED_VECTOR)  // static_assert: GroupModels.h: names one of its elements
 [[maybe_unused]] void
 weightOnAWholeRepeatedVector()
 {
@@ -3101,6 +3101,270 @@ frameRootThatCanFail()
 localFrameOnAComposite()
 {
     holdWith<State>(Emrys::on<Velocity>(Emrys::localFrame(Eigen::Matrix2d::Identity())));
+}
+#endif
+
+/** A measurement of the heading's sine and cosine, over Planar. */
+[[maybe_unused]] auto
+headingSeen()
+{
+    return Emrys::measurementModel(
+        [](auto const & x) {
+            return x.template segment<2>(1).eval();
+        },
+        Emrys::outputSpace(Offset{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+}
+
+/** A prior over Planar. */
+[[maybe_unused]] Emrys::GaussianParams<Planar>
+planarPrior()
+{
+    return {Emrys::ValueVector<Planar>::Zero(), Emrys::DifferenceMatrix<Planar>::Identity()};
+}
+
+/** A square-root filter over Planar that holds its state. */
+[[maybe_unused]] auto
+planarSqrtFilter()
+{
+    auto const hold = Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::additiveNoise(Emrys::DifferenceMatrix<Planar>::Identity())
+    );
+    return Emrys::SqrtKalmanFilter{
+        hold,
+        Emrys::SqrtGaussianParams<Planar>{
+            Planar{},
+            Emrys::ValueVector<Planar>::Zero(),
+            Emrys::DifferenceMatrix<Planar>::Identity()
+        }
+    };
+}
+
+#if defined(CARRY_IN_A_SQUARE_ROOT_FORM)  // static_assert: FormSteps.h: is the covariance form's so far
+[[maybe_unused]] void
+carryInASquareRootForm()
+{
+    auto filter = planarSqrtFilter();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(Emrys::methods::linearized(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::local())
+    );
+}
+#endif
+
+#if defined(OBSERVED_IN_A_VECTOR)  // static_assert: GroupModels.h: take the path of a PoseGroup
+[[maybe_unused]] void
+observedInAVector()
+{
+    auto const seen = Emrys::observedInParent<Position>(
+        Eigen::Vector2d{Eigen::Vector2d::Zero()},
+        Emrys::outputSpace(Offset{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    [[maybe_unused]] auto const posterior = Emrys::update(planarPrior(), Emrys::observe(seen, Eigen::Vector2d::Zero()));
+}
+#endif
+
+#if defined(PARENT_CARRY_ITERATED_SIGMA_POINTS)  // static_assert: Measurement.h: is not yet taken by an iterated
+[[maybe_unused]] void
+parentCarryIteratedSigmaPoints()
+{
+    [[maybe_unused]] auto const posterior = Emrys::update(
+        planarPrior(),
+        Emrys::observe(
+            Emrys::methods::iterated(Emrys::methods::cubature()),
+            headingSeen(),
+            Eigen::Vector2d::Zero(),
+            Emrys::carries::parent()
+        )
+    );
+}
+#endif
+
+#if defined(CARRY_GIVEN_TWICE)  // static_assert: MeasurementModel.h: give the covariance's carry once
+[[maybe_unused]] void
+carryGivenTwice()
+{
+    [[maybe_unused]] auto const posterior = Emrys::update(
+        planarPrior(),
+        Emrys::observe(headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::local(), Emrys::carries::parent())
+    );
+}
+#endif
+
+#if defined(PLACED_DISTRIBUTION_BESIDE_A_QUATERNION)  // static_assert: NamedArguments.h: is given by covariances
+[[maybe_unused]] void
+placedDistributionBesideAQuaternion()
+{
+    using Oriented = Emrys::Composite<Attitude, Offset>;
+    auto const seen = Emrys::measurementModel(
+        [](auto const & x) {
+            return x.eval();
+        },
+        Emrys::outputSpace(Oriented{}),
+        Emrys::additiveNoise(
+            Emrys::on<Attitude>(Eigen::Matrix3d::Identity()),
+            Emrys::on<Offset>(Emrys::GaussianParams<Offset>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()})
+        )
+    );
+    auto const prior = Emrys::GaussianParams<Oriented>{
+        Emrys::ValueVector<Oriented>{Emrys::ValueVector<Oriented>::Zero()},
+        Emrys::DifferenceMatrix<Oriented>::Identity()
+    };
+    [[maybe_unused]] auto const posterior =
+        Emrys::update(prior, Emrys::observe(seen, Emrys::ValueVector<Oriented>{Emrys::ValueVector<Oriented>::Zero()}));
+}
+#endif
+
+#if defined(UNTAGGED_POSE_READ_BY_PART)  // static_assert: PoseGroup.h: finds the pose by its tag
+[[maybe_unused]] void
+untaggedPoseReadByPart()
+{
+    using Bare = Emrys::Composite<Emrys::PoseGroup<Heading, Position>, Speed>;
+    auto const seen = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+        },
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Offset{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    auto const prior =
+        Emrys::GaussianParams<Bare>{Emrys::ValueVector<Bare>::Zero(), Emrys::DifferenceMatrix<Bare>::Identity()};
+    [[maybe_unused]] auto const posterior = Emrys::update(prior, Emrys::observe(seen, Eigen::Vector2d::Zero()));
+}
+#endif
+
+/** A space with a plus() of its own and no group members. */
+struct NotAGroup
+{
+    static constexpr int FixedValueDimension = 1;
+    static constexpr int ValueDimensionStep = 0;
+    static constexpr int MaxValueDimension = 1;
+
+    [[nodiscard]] static constexpr Eigen::Index
+    valueDimension()
+    {
+        return 1;
+    }
+
+    [[nodiscard]] Emrys::Linear<1>
+    difference() const
+    {
+        return {};
+    }
+
+    template <typename X, typename D, typename Out>
+    void
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        Emrys::writable(out) = x + d;
+    }
+
+    template <typename A, typename B, typename Out>
+    void
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    {
+        Emrys::writable(out) = a - b;
+    }
+
+    [[maybe_unused]] friend bool
+    operator==(NotAGroup const &, NotAGroup const &) = default;
+};
+
+struct Odd : NotAGroup
+{};
+
+using PlanarAndOdd = Emrys::Composite<Planar, Odd>;
+
+#if defined(PARENT_CARRY_ON_A_NON_GROUP)  // static_assert: Reset.h: and this block of the state is not a Lie group
+[[maybe_unused]] void
+parentCarryOnANonGroup()
+{
+    auto const prior = Emrys::GaussianParams<PlanarAndOdd>{
+        Emrys::ValueVector<PlanarAndOdd>::Zero(),
+        Emrys::DifferenceMatrix<PlanarAndOdd>::Identity()
+    };
+    auto const seen = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+        },
+        Emrys::reads(Emrys::path<Heading>, Emrys::path<Position>),
+        Emrys::outputSpace(Offset{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    [[maybe_unused]] auto const posterior = Emrys::update(
+        prior,
+        Emrys::observe(Emrys::methods::linearized(), seen, Eigen::Vector2d::Zero(), Emrys::carries::parent())
+    );
+}
+#endif
+
+#if defined(PARENT_ROOT_ON_A_NON_GROUP)  // static_assert: Roots.h: and this input's space is not one
+[[maybe_unused]] void
+parentRootOnANonGroup()
+{
+    auto const prior =
+        Emrys::GaussianParams<Odd>{Emrys::ValueVector<Odd>::Zero(), Emrys::DifferenceMatrix<Odd>::Identity()};
+    auto const hold = Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>::Identity())
+    );
+    [[maybe_unused]] auto const predicted = Emrys::propagate(
+        prior,
+        Emrys::fixedStep(hold, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))
+    );
+}
+#endif
+
+#if defined(PARENT_ROOT_WITH_AFFINE)  // static_assert: Transform.h: by a transform that factors out affine()
+[[maybe_unused]] void
+parentRootWithAffine()
+{
+    using Moving = Emrys::Composite<Planar, Speed>;
+    auto const prior =
+        Emrys::GaussianParams<Moving>{Emrys::ValueVector<Moving>::Zero(), Emrys::DifferenceMatrix<Moving>::Identity()};
+    auto const drift = Emrys::processModel(
+        []<typename T>(auto const & in, auto const & x, double) {
+            return Eigen::Matrix<T, 1, 1>{Emrys::block<Speed>(in, x)};
+        },
+        Emrys::reads(Emrys::path<Speed>),
+        Emrys::writes(Emrys::path<Speed>),
+        Emrys::affine(Emrys::path<Speed>),
+        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>::Identity())
+    );
+    auto const model = Emrys::blockwise(Emrys::RandomWalk<Planar>{0.1}, drift);
+    [[maybe_unused]] auto const predicted = Emrys::propagate(
+        prior,
+        Emrys::fixedStep(model, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))
+    );
+}
+#endif
+
+#if defined(PARENT_ROOT_FROM_A_FACTOR)  // static_assert: TransformArgs.h: not from a square-root form's factor
+[[maybe_unused]] void
+parentRootFromAFactor()
+{
+    auto const hold = Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::additiveNoise(Emrys::DifferenceMatrix<Planar>::Identity())
+    );
+    auto filter = Emrys::SqrtKalmanFilter{
+        Emrys::fixedStep(hold, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent())),
+        Emrys::SqrtGaussianParams<Planar>{
+            Planar{},
+            Emrys::ValueVector<Planar>::Zero(),
+            Emrys::DifferenceMatrix<Planar>::Identity()
+        }
+    };
+    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 
