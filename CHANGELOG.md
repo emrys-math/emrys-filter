@@ -47,6 +47,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
   - `insert<Path>(state, element, method, model, inputs...)`, which inserts into a resizable block of a `GaussianParams` what a measurement model computes from the state, with its covariance and its cross-covariance with the rest.
   - `marginal<Rotation, Vectors...>()` of a `PoseGroup`'s rotation and some of its vectors is over the smaller pose of the rotation and those vectors, in the order named. A vector named without its rotation is a compile error, since its rows are in the pose's local frame.
   - `conditional<Rotation>(values)` of a `GaussianParams` or a `Gaussian` over a state with a `PoseGroup` is exact, and returns the pose's vectors in their own coordinates, beside the other blocks. A conditional given a vector of a pose, or given the rotation in another form, is a compile error.
+  - `asComposite(gaussian)` turns a Gaussian over a space with a `PoseGroup` into one over the `Composite` of the pose's blocks, each vector's rows turned into its own coordinates by the rotation at the mean, and `asPose<Pose>(gaussian)` turns it back: a vector's own covariance is `asComposite(state).marginal<Position>()`, and a prior given in the vectors' own coordinates goes in through `asPose<>()`. Both are first order, and exact as a round trip at one mean.
   - `examples/invariant_ekf.cpp`, and a section of [docs/manifolds.md](docs/manifolds.md) on a pose as one group.
 
 ### Changed

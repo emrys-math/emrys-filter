@@ -1104,6 +1104,14 @@ poseConditionalGivenAVector(Emrys::GaussianParams<Rig> const & rig)
 }
 #endif
 
+#if defined(AS_POSE_WITHOUT_ITS_BLOCKS)  // static_assert: PoseConversion.h: asPose<Pose>() turns the one block
+[[maybe_unused]] void
+asPoseWithoutItsBlocks(Emrys::GaussianParams<Emrys::Linear<3>> const & vector)
+{
+    [[maybe_unused]] auto const rig = Emrys::asPose<Rig>(vector);
+}
+#endif
+
 #if defined(POSE_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a marginal over several paths is over
 [[maybe_unused]] void
 poseMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)

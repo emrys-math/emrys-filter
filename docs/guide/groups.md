@@ -71,9 +71,10 @@ change, when the questions below are closed.
   rotation. The group of a tree is the product of its nodes' groups; `Join<P...>` is the pose of
   poses that share a rotation.
 - **A marginal keeps the rotation, a conditional is given it, and parts are put together by
-  `independent()` or `join()`** (§4, Q2; decided 2026-12-13, not built).
+  `independent()` or `join()`** (§4, Q2; decided 2026-12-13; the marginal and the conditional
+  built).
 - **`asComposite()` and `asPose<>()` convert between a pose and the `Composite` of its blocks**,
-  to first order (§4, Q10; decided 2026-12-13, not built).
+  to first order (§4, Q10; decided 2026-12-13, built for a Gaussian in moments).
 - **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
   every name and wherever the text means one; noise placed as a matrix names `localFrame()` on a
   pose and nothing on a `Composite` (§6, Q11; decided 2026-12-13, not built).
@@ -1410,12 +1411,14 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, `asComposite()`
-  and `asPose<>()` (Q10), and `localFrame()` and its compile errors (Q11) (§3, §4); the conditional
+- What Q2 decided: children, `Join`, `independent()` and `join()` on a Gaussian, and
+  `localFrame()` and its compile errors (Q11) (§3, §4); the conditional
   given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
   `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
   compile error for vectors without the rotation; and the conditional given the rotation of
-  `GaussianParams` and `Gaussian`, with a compile error for one given a vector. The two papers §4 cites have no entries in the bibliography yet, and the entry for
+  `GaussianParams` and `Gaussian`, with a compile error for one given a vector; and `asComposite()`
+  and `asPose<>()` (Q10) of a Gaussian in moments, in `Distributions/PoseConversion.h`. The two
+  papers §4 cites have no entries in the bibliography yet, and the entry for
   [Hartley et al. (2020)](../reference/bibliography.md#hartley2020) lacks its DOI and its free copy,
   which `tools/check_bibliography.py` reports.
 - The carries in the square-root and information forms (§5), the left side from a square-root
@@ -1472,7 +1475,7 @@ raised, and the decision follows it.
 9. *Decided 2026-12-13, not built:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)
-10. *Decided 2026-12-13, not built:* `asComposite()` and `asPose<>()` convert between a pose and
+10. *Decided and built 2026-12-13:* `asComposite()` and `asPose<>()` convert between a pose and
     the `Composite` of its blocks, to first order, both ways. (§4)
 11. *Decided 2026-12-13, not built:* a matrix of noise is placed plain on a `Composite` and as
     `localFrame(Q)` on a pose, a scalar on either, and nothing else compiles; a pose's frames are

@@ -54,6 +54,7 @@
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/Params.h>
+#include <EmrysFilter/Distributions/PoseConversion.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/Product.h>
 #include <EmrysFilter/Distributions/Roots.h>

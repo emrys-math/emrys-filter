@@ -5,6 +5,7 @@
 // library turns between the two. Expected values come from the same models written over the whole state, which
 // reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
 
+#include <EmrysFilter/Distributions/PoseConversion.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
@@ -383,6 +384,49 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
                              - 1.5 * std::log(2.0 * std::numbers::pi);
     EXPECT_NEAR(withEvidence->logEvidence, expectedLog, 1e-12);
     EXPECT_LT((Eigen::Matrix<double, 12, 1>{withEvidence->conditional.mean()} - expectedMean).norm(), 1e-12);
+}
+
+// asComposite() turns each vector's rows into its own coordinates by the rotation at the mean, T P T^T with
+// T = blockdiag(I, R, R, R, I), and asPose<>() turns them back (docs/guide/groups.md, question 10). A vector's own
+// covariance then comes out of a marginal of the Composite, R P R^T.
+TEST(GroupParts, AsCompositeTurnsTheVectorsRowsIntoTheirOwnCoordinates)
+{
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    auto const separate = Emrys::asComposite(prior);
+    using Separate = Composite<Composite<Attitude, Velocity, Position, Foot>, Bias>;
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(separate.space())>, Separate>);
+    EXPECT_EQ(separate.mean(), prior.mean());
+
+    Eigen::Matrix3d const turn = Eigen::Quaterniond{Eigen::Vector4d{priorMean().head<4>()}}.toRotationMatrix();
+    StateMatrix t = StateMatrix::Identity();
+    for (int i = 0; i < 3; ++i)
+    {
+        t.block<3, 3>(3 + 3 * i, 3 + 3 * i) = turn;
+    }
+    StateMatrix const p = priorCovariance();
+    StateMatrix const expected = t * p * t.transpose();
+    StateMatrix const cov = separate.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((cov - expected).norm(), 1e-14);
+
+    Eigen::Matrix3d const position = separate.marginal<Position>().covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((position - turn * p.block<3, 3>(6, 6) * turn.transpose()).norm(), 1e-14);
+
+    auto const back = Emrys::asPose<Body>(separate);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, State>);
+    EXPECT_EQ(back.mean(), prior.mean());
+    StateMatrix const roundTrip = back.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((roundTrip - p).norm(), 1e-14);
+
+    // A Gaussian over the pose alone turns into one over the Composite of its blocks and back.
+    auto const body = prior.marginal<Body>();
+    auto const bodyBlocks = Emrys::asComposite(body);
+    static_assert(
+        std::is_same_v<std::remove_cvref_t<decltype(bodyBlocks.space())>, Composite<Attitude, Velocity, Position, Foot>>
+    );
+    auto const bodyBack = Emrys::asPose<Body>(bodyBlocks);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(bodyBack.space())>, Body>);
+    Eigen::Matrix<double, 12, 12> const bodyCov = bodyBack.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((bodyCov - p.topLeftCorner<12, 12>()).norm(), 1e-14);
 }
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
