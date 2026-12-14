@@ -626,12 +626,26 @@ public:
         );
     }
 
+    /// whether a block read is a vector of a PoseGroup, whose Jacobian's columns are turned by the rotation at the
+    /// point read, which a stage that evaluated the function in a batch does not keep
+    static constexpr bool ReadsPoseVector = [] {
+        for (std::size_t k = 0; k < Reads::Count; ++k)
+        {
+            if (Reads::part(k) == PosePart::vectors)
+            {
+                return true;
+            }
+        }
+        return false;
+    }();
+
     /// whether the function is batched and writes its Jacobians, writesJacobians() (decisions.md
-    /// [returned-jacobians])
+    /// [returned-jacobians]), so that a stage evaluates it with them in a batch: not where it reads a vector of a
+    /// pose, whose columns turn at the point read (docs/guide/groups.md)
     static constexpr bool BatchedWithJacobians = [] {
         if constexpr (BatchedFunction)
         {
-            return !std::is_same_v<BatchMark<Function>, NoJacobians>;
+            return !std::is_same_v<BatchMark<Function>, NoJacobians> && !ReadsPoseVector;
         }
         else
         {
@@ -704,7 +718,9 @@ public:
             valueDimensionAtCompileTime<DifferenceSpace<In>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
-        return split<WholeState>(withJacobian(PointValue{value}, PointJacobian{jacobian}));
+        // No block read is a vector of a pose (BatchedWithJacobians), so no column turns and no point is needed.
+        static_assert(!ReadsPoseVector);
+        return split<WholeState>(withJacobian(PointValue{value}, PointJacobian{jacobian}), std::monostate{});
     }
 
     /** \returns the inputs of a batch, a column per point in the input space, as many as \a Y has:

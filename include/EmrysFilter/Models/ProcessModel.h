@@ -4100,7 +4100,9 @@ public:
     [[nodiscard]] auto
     stepFrom(State const & state, Value const & value, J const & jacobian) const
     {
-        return withJacobian(scattered(state, value), expand(jacobian));
+        auto next = scattered(state, value);
+        auto expanded = expand(jacobian, state, next);
+        return withJacobian(std::move(next), std::move(expanded));
     }
 
     /** \returns the inputs of a batch, a column per point in the input space, as many as \a Y has:
