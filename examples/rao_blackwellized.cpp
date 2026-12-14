@@ -17,8 +17,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <functional>
-#include <print>
+#include <iostream>
 #include <random>
 
 // The state is a position and a velocity in the plane. The particles sample the Position block;
@@ -117,13 +118,13 @@ main()
             {
                 // A particle's innovation covariance was not positive definite, or no particle could
                 // explain the ranges. Either way the state is unchanged.
-                std::println("run {}, step {}: the update failed", run, k);
+                std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                 return 1;
             }
             if (!resampling(filter.state()))
             {
                 // The weights could not be normalized, which an accepted update rules out.
-                std::println("run {}, step {}: resampling failed", run, k);
+                std::cout << std::format("run {}, step {}: resampling failed", run, k) << '\n';
                 return 1;
             }
         }
@@ -137,22 +138,22 @@ main()
         nees.add(truth, estimate);
     }
 
-    std::println(
+    std::cout << std::format(
         "RMS error after {} steps: position {:.2f} m, velocity {:.2f} m/s",
         steps,
         std::sqrt(positionError / runs),
         std::sqrt(velocityError / runs)
-    );
+    ) << '\n';
 
     // The average is the NEES sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES of the final estimates of {} runs {:.2f} per degree of freedom",
         runs,
         nees.average().value()
-    );
+    ) << '\n';
 
     // A consistent filter's NEES sum falls within the two-sided chi-squared bounds.
     bool const consistent = nees.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", consistent ? "consistent" : "NOT consistent");
+    std::cout << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }

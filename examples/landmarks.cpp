@@ -11,7 +11,8 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <print>
+#include <format>
+#include <iostream>
 #include <random>
 
 // The vehicle is a position in meters, a heading in radians, a speed in m/s, and a turn rate in
@@ -147,7 +148,7 @@ main()
             if (!updated)
             {
                 // The innovation covariance was not positive definite, and the state is unchanged.
-                std::println("run {}, step {}: an update failed", run, k);
+                std::cout << std::format("run {}, step {}: an update failed", run, k) << '\n';
                 return 1;
             }
             nis.add(*updated);
@@ -159,15 +160,15 @@ main()
     }
 
     // Each average is the sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES: whole state {:.2f}, landmark last sighted {:.2f}; average NIS {:.2f}",
         nees.average().value(),
         landmarkNees.average().value(),
         nis.average().value()
-    );
+    ) << '\n';
     constexpr auto Consistent = Emrys::Consistency::Consistent;
     bool const consistent = nees.verdict(0.999) == Consistent && landmarkNees.verdict(0.999) == Consistent
                          && nis.verdict(0.999) == Consistent;
-    std::println("{}", consistent ? "consistent" : "NOT consistent");
+    std::cout << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }

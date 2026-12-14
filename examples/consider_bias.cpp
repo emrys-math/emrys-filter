@@ -10,8 +10,9 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
+#include <format>
+#include <iostream>
 #include <numbers>
-#include <print>
 #include <random>
 
 // The heading, in radians, an angle in [-pi, pi) that plus() and minus() wrap.
@@ -142,7 +143,7 @@ main()
             if (!a || !b || !c)
             {
                 // An innovation covariance was not positive definite, and that filter's state is unchanged.
-                std::println("run {}, step {}: an update failed", run, k);
+                std::cout << std::format("run {}, step {}: an update failed", run, k) << '\n';
                 return 1;
             }
         }
@@ -158,14 +159,14 @@ main()
     // filter is overconfident, and below them underconfident.
     auto const report = [](char const * name, auto const & monitor) {
         auto const verdict = monitor.verdict(0.999).value();
-        std::println(
+        std::cout << std::format(
             "{:<20} average NEES {:6.2f}  {}",
             name,
             monitor.average().value(),
             verdict == Emrys::Consistency::Consistent      ? "consistent"
             : verdict == Emrys::Consistency::Overconfident ? "overconfident"
                                                            : "underconfident"
-        );
+        ) << '\n';
         return verdict == Emrys::Consistency::Consistent;
     };
     report("estimating the bias", estimated);

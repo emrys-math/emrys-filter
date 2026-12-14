@@ -4,7 +4,8 @@
 
 #include <EmrysFilter/EmrysFilter.h>
 
-#include <print>
+#include <format>
+#include <iostream>
 
 struct Position : Emrys::Linear<2>
 {};
@@ -33,10 +34,12 @@ main()
     filter.propagate(0.5);
     if (!filter.update(Emrys::observe(gps, Emrys::ValueVector<Position>{0.6, 0.2})))
     {
-        std::println("the update failed");
+        std::cout << "the update failed\n";
         return 1;
     }
     Emrys::ValueVector<State> const mean = filter.state().mean();
-    std::println("position ({:.2f}, {:.2f}) m, velocity ({:.2f}, {:.2f}) m/s", mean[0], mean[1], mean[2], mean[3]);
+    std::cout
+        << std::format("position ({:.2f}, {:.2f}) m, velocity ({:.2f}, {:.2f}) m/s", mean[0], mean[1], mean[2], mean[3])
+        << '\n';
     return 0;
 }

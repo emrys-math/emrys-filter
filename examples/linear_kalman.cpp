@@ -17,7 +17,8 @@
 
 #include <EmrysFilter/EmrysFilter.h>
 
-#include <print>
+#include <format>
+#include <iostream>
 #include <random>
 
 // x, y, and their rates. A plain vector has no blocks to name, so the models take the whole of it.
@@ -76,7 +77,7 @@ main()
             if (!updated)
             {
                 // The innovation covariance was not positive definite, and the state is unchanged.
-                std::println("run {}, step {}: the update failed", run, k);
+                std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                 return 1;
             }
             nis.add(*updated);
@@ -85,13 +86,13 @@ main()
     }
 
     // Each average is the sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES {:.2f}, average NIS {:.2f} per degree of freedom",
         nees.average().value(),
         nis.average().value()
-    );
+    ) << '\n';
     bool const consistent =
         nees.verdict(0.999) == Emrys::Consistency::Consistent && nis.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", consistent ? "consistent" : "NOT consistent");
+    std::cout << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }

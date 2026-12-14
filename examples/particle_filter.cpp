@@ -15,8 +15,9 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
+#include <format>
 #include <functional>
-#include <print>
+#include <iostream>
 #include <random>
 
 // The state is the target's position in the plane.
@@ -123,7 +124,7 @@ main()
             }
             if (!accepted)
             {
-                std::println("run {}, step {}: an update failed or was rejected", run, k);
+                std::cout << std::format("run {}, step {}: an update failed or was rejected", run, k) << '\n';
                 return 1;
             }
 
@@ -141,17 +142,17 @@ main()
             if (run == 0 && k == rangeOnlySteps)
             {
                 // The weights are valid, as above, so moments() can't fail here.
-                std::println(
+                std::cout << std::format(
                     "ranges only: {:.0f}% of the weight above the line; target at y = {:.1f} m, mean at y = {:.1f} m",
                     100.0 * weightAbove(),
                     truth(1),
                     filter.state().moments().value().mean()(1)
-                );
+                ) << '\n';
             }
 
             if (!resampling(filter.state()))
             {
-                std::println("run {}, step {}: the particles' weights are invalid", run, k);
+                std::cout << std::format("run {}, step {}: the particles' weights are invalid", run, k) << '\n';
                 return 1;
             }
         }
@@ -161,29 +162,29 @@ main()
         auto const moments = filter.state().moments();
         if (!moments)
         {
-            std::println("run {}: the particles' weights are invalid", run);
+            std::cout << std::format("run {}: the particles' weights are invalid", run) << '\n';
             return 1;
         }
         if (run == 0)
         {
-            std::println(
+            std::cout << std::format(
                 "with fixes:  {:.0f}% of the weight above the line; target at y = {:.1f} m, mean at y = {:.1f} m",
                 100.0 * weightAbove(),
                 truth(1),
                 moments->mean()(1)
-            );
+            ) << '\n';
         }
         nees.add(truth, Emrys::GaussianParams<State>{*moments});
     }
 
     // The average is the NEES sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES of the final estimates of {} runs {:.2f} per degree of freedom",
         runs,
         nees.average().value()
-    );
+    ) << '\n';
 
     bool const passed = keptBothSides && nees.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", passed ? "passed" : "FAILED");
+    std::cout << (passed ? "passed" : "FAILED") << '\n';
     return passed ? 0 : 1;
 }

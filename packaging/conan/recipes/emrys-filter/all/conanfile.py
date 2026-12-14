@@ -28,15 +28,16 @@ class EmrysFilterConan(ConanFile):
     def _min_cppstd(self):
         return 23
 
-    # The compilers that build the library's tests. `std::expected`, `std::forward_like`, and the
-    # rest of C++23 that it uses set the floor (README.md). "msvc" 194 is Visual Studio 2022.
+    # The floor that docs/install.md gives: the oldest of each compiler that was tried and builds
+    # the library's tests. Core/Version.h stops an older GCC or Clang with a message too. "msvc"
+    # 195 is Visual Studio 2026, whose 19.50 miscompiles one pattern (docs/usage.md, Known issues).
     @property
     def _compilers_minimum_version(self):
         return {
             "gcc": "14",
-            "clang": "21",
+            "clang": "20",
             "apple-clang": "21",
-            "msvc": "194",
+            "msvc": "195",
         }
 
     def layout(self):

@@ -25,9 +25,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <functional>
+#include <iostream>
 #include <numbers>
-#include <print>
 #include <random>
 #include <utility>
 #include <vector>
@@ -204,7 +205,7 @@ main()
             if (!exact || !exact->accepted || !approximate || !approximate->accepted)
             {
                 // No cell could explain the range, which a tag on the floor rules out.
-                std::println("run {}: the update was rejected", run);
+                std::cout << std::format("run {}: the update was rejected", run) << '\n';
                 return 1;
             }
 
@@ -212,7 +213,7 @@ main()
             if (!prune(filter.state()) || !prune(matched.state()))
             {
                 // The probabilities could not be normalized, which an accepted update rules out.
-                std::println("run {}: pruning failed", run);
+                std::cout << std::format("run {}: pruning failed", run) << '\n';
                 return 1;
             }
         }
@@ -224,18 +225,23 @@ main()
         areaMatched += double(cellsMatched) * spacing * spacing;
     }
 
-    std::println("the 90% set held the tag in {} of {} runs, over {:.2f} m^2 on average", covered, runs, area / runs);
-    std::println(
+    std::cout << std::format(
+        "the 90% set held the tag in {} of {} runs, over {:.2f} m^2 on average",
+        covered,
+        runs,
+        area / runs
+    ) << '\n';
+    std::cout << std::format(
         "with the moment-matched Gaussian: in {} of {} runs, over {:.2f} m^2 on average",
         coveredMatched,
         runs,
         areaMatched / runs
-    );
+    ) << '\n';
 
     // The count is binomial with probability 0.9 if the posterior is calibrated; 3.29 standard
     // deviations either side is its two-sided 99.9% interval.
     double const bound = 3.29 * std::sqrt(runs * 0.9 * 0.1);
     bool const calibrated = std::abs(covered - 0.9 * runs) <= bound;
-    std::println("{}", calibrated ? "calibrated" : "NOT calibrated");
+    std::cout << (calibrated ? "calibrated" : "NOT calibrated") << '\n';
     return calibrated ? 0 : 1;
 }

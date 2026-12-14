@@ -1,10 +1,10 @@
 # Installing EmrysFilter
 
-This page says how to get the library into a project, how to build against it on a desktop and on a microcontroller, and how to install the skills for a coding agent.
+This page says how to get the library into a project, how to build against it on a desktop and on a microcontroller, which compilers build it, and how to install the skills for a coding agent.
 
 ## Getting it
 
-The library needs a C++23 compiler and Eigen 5.0, which its CMake project fetches when no installed Eigen 5.0 is found. CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs; GCC 13 builds the examples but is not tested. `std::expected` sets the floor, and a compiler without it, Clang 18 on libstdc++ among them, stops at the first `std::expected` in `Core/Weights.h` rather than with a message naming the floor. Use MSVC 19.52 or later, as [Known issues](usage.md#known-issues) says. Install it from a checkout with
+The library needs a C++23 compiler and standard library ([Compilers](#compilers) gives the oldest that build it) and Eigen 5.0, which its CMake project fetches when no installed Eigen 5.0 is found. Install it from a checkout with
 
 ```sh
 cmake -S <checkout> -B <build directory> -DEMRYS_FILTER_BUILD_TESTS=OFF
@@ -49,6 +49,20 @@ Compile the code that steps a filter with `-O2` or `-O3`, not `-Os`, even where 
 ```cmake
 set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS -O2)
 ```
+
+## Compilers
+
+CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs, Clang with both libstdc++ and libc++. The floor is GCC 14 and Clang 20, with libstdc++ 13 or later, and MSVC 19.52, as [Known issues](usage.md#known-issues) says. The table gives what the compilers below or beside those that CI tests did when they were tried on Linux on 2026-12-14, building the examples and the library's tests in Debug and running them. It names only what was tried: no MSVC before Visual Studio 2026, no older Apple Clang, and no libc++ before 21.
+
+| Compiler | Standard library | Result |
+|---|---|---|
+| Clang 21 | libstdc++ 13 | Builds, and the tests pass |
+| Clang 20 | libstdc++ 13 and 14 | Builds, and the tests pass |
+| Clang 19 | libstdc++ 14 | Crashes on a type alias inside a lambda expanded over a pack, in three of the examples and some of the tests |
+| Clang 18 | libstdc++ 13 and 14 | Fails at the first `std::expected`, which libstdc++ hides from a compiler whose concepts are older than C++20's |
+| GCC 13 | libstdc++ 13 | Fails in the headers, where it rejects a lambda inside `decltype` in an alias template |
+
+`Core/Version.h` stops GCC before 14 and Clang before 20, and any build without `std::expected`, such as one below C++23, with a message that names the floor and before any other error. It stops no Apple Clang or MSVC, since no older one has been tried. The Conan recipe refuses a profile below the floor before anything compiles.
 
 ## Skills for a coding agent
 

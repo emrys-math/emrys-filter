@@ -9,7 +9,8 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <print>
+#include <format>
+#include <iostream>
 #include <random>
 
 // The state is a position and a velocity in the plane, as in constant_velocity.cpp.
@@ -110,7 +111,7 @@ main()
             if (!filter.update(fix) || !single.update(fix))
             {
                 // An innovation covariance was not positive definite, and the state is unchanged.
-                std::println("run {}, step {}: the update failed", run, k);
+                std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                 return 1;
             }
 
@@ -119,7 +120,8 @@ main()
             auto const modes = filter.state().modes().toDensity();
             if (!modes)
             {
-                std::println("run {}, step {}: the mode probabilities are not a distribution", run, k);
+                std::cout << std::format("run {}, step {}: the mode probabilities are not a distribution", run, k)
+                          << '\n';
                 return 1;
             }
             bool const saysManeuvering = modes->probability<Maneuvering>() > 0.5;
@@ -138,12 +140,15 @@ main()
 
     double const immRms = std::sqrt(immSquaredError / (runs * steps));
     double const singleRms = std::sqrt(singleSquaredError / (runs * steps));
-    std::println("the more probable mode is the true mode at {} of {} steps", modeMatches, runs * steps);
-    std::println("position RMS error {:.2f} m, against {:.2f} m for the single-model filter", immRms, singleRms);
+    std::cout << std::format("the more probable mode is the true mode at {} of {} steps", modeMatches, runs * steps)
+              << '\n';
+    std::cout
+        << std::format("position RMS error {:.2f} m, against {:.2f} m for the single-model filter", immRms, singleRms)
+        << '\n';
 
     // The average is the sum divided by its degrees of freedom, so 1 is ideal.
     double const average = nees.average().value();
-    std::println("average NEES {:.2f} per degree of freedom", average);
+    std::cout << std::format("average NEES {:.2f} per degree of freedom", average) << '\n';
 
     // The combined estimate is the moments of a mixture, not a Gaussian, so its NEES is not
     // chi-squared. The two-sided chi-squared test of constant_velocity.cpp fails here for one seed
@@ -155,6 +160,7 @@ main()
     // the single model does.
     bool const consistent = average > 1 / 1.5 && average < 1.5;
     bool const better = immRms < singleRms;
-    std::println("{}, {}", consistent ? "consistent" : "NOT consistent", better ? "better" : "NOT better");
+    std::cout << std::format("{}, {}", consistent ? "consistent" : "NOT consistent", better ? "better" : "NOT better")
+              << '\n';
     return consistent && better ? 0 : 1;
 }

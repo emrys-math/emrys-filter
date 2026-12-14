@@ -17,8 +17,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <functional>
-#include <print>
+#include <iostream>
 #include <random>
 
 // The state is the aircraft's position in the plane, in meters east and north.
@@ -146,12 +147,12 @@ main()
             ++updates;
             if (!updated || !updated->accepted)
             {
-                std::println("run {}, step {}: the update failed or was rejected", run, k);
+                std::cout << std::format("run {}, step {}: the update failed or was rejected", run, k) << '\n';
                 return 1;
             }
             if (!resampling(filter.state()))
             {
-                std::println("run {}, step {}: the particles' weights are invalid", run, k);
+                std::cout << std::format("run {}, step {}: the particles' weights are invalid", run, k) << '\n';
                 return 1;
             }
         }
@@ -161,32 +162,33 @@ main()
         auto const moments = filter.state().moments();
         if (!moments)
         {
-            std::println("run {}: the particles' weights are invalid", run);
+            std::cout << std::format("run {}: the particles' weights are invalid", run) << '\n';
             return 1;
         }
         if (run == 0)
         {
-            std::println(
+            std::cout << std::format(
                 "aircraft at ({:.1f}, {:.1f}) m, estimate ({:.1f}, {:.1f}) m",
                 truth(0),
                 truth(1),
                 moments->mean()(0),
                 moments->mean()(1)
-            );
+            ) << '\n';
         }
         nees.add(truth, Emrys::GaussianParams<State>{*moments});
     }
 
-    std::println("{} updates of {} particles looked the terrain up in {} calls", updates, count, lookups);
+    std::cout << std::format("{} updates of {} particles looked the terrain up in {} calls", updates, count, lookups)
+              << '\n';
 
     // The average is the NEES sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES of the final estimates of {} runs {:.2f} per degree of freedom",
         runs,
         nees.average().value()
-    );
+    ) << '\n';
 
     bool const passed = lookups == updates && nees.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", passed ? "passed" : "FAILED");
+    std::cout << (passed ? "passed" : "FAILED") << '\n';
     return passed ? 0 : 1;
 }

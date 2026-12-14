@@ -10,7 +10,8 @@
 
 #include <array>
 #include <cmath>
-#include <print>
+#include <format>
+#include <iostream>
 #include <random>
 
 // The state is a position in meters, a heading in radians, a speed in m/s, and a turn rate in
@@ -166,7 +167,7 @@ main()
                 if (!ekfUpdated || !ukfUpdated)
                 {
                     // The innovation covariance was not positive definite, and the state is unchanged.
-                    std::println("run {}, step {}: an update failed", run, k);
+                    std::cout << std::format("run {}, step {}: an update failed", run, k) << '\n';
                     return 1;
                 }
                 ekfNis.add(*ekfUpdated);
@@ -181,25 +182,28 @@ main()
         ukfSquaredError += Emrys::diffBlock<State, Position>(ukfError).squaredNorm();
     }
 
-    std::println(
+    std::cout << std::format(
         "RMS position error after {} steps: EKF {:.2f} m, UKF {:.2f} m",
         steps,
         std::sqrt(ekfSquaredError / runs),
         std::sqrt(ukfSquaredError / runs)
-    );
+    ) << '\n';
 
     // Each average is the sum divided by its degrees of freedom, so 1 is ideal.
-    std::println("average NEES: EKF {:.2f}, UKF {:.2f}", ekfNees.average().value(), ukfNees.average().value());
-    std::println("average NIS: EKF {:.2f}, UKF {:.2f}", ekfNis.average().value(), ukfNis.average().value());
+    std::cout
+        << std::format("average NEES: EKF {:.2f}, UKF {:.2f}", ekfNees.average().value(), ukfNees.average().value())
+        << '\n';
+    std::cout << std::format("average NIS: EKF {:.2f}, UKF {:.2f}", ekfNis.average().value(), ukfNis.average().value())
+              << '\n';
 
     // A consistent filter's NEES and NIS sums fall within the two-sided chi-squared bounds.
     constexpr auto Consistent = Emrys::Consistency::Consistent;
     bool const ekfConsistent = ekfNees.verdict(0.999) == Consistent && ekfNis.verdict(0.999) == Consistent;
     bool const ukfConsistent = ukfNees.verdict(0.999) == Consistent && ukfNis.verdict(0.999) == Consistent;
-    std::println(
+    std::cout << std::format(
         "EKF {}, UKF {}",
         ekfConsistent ? "consistent" : "NOT consistent",
         ukfConsistent ? "consistent" : "NOT consistent"
-    );
+    ) << '\n';
     return ekfConsistent && ukfConsistent ? 0 : 1;
 }

@@ -24,7 +24,6 @@
 #include <cstddef>
 #include <numbers>
 #include <random>
-#include <ranges>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -648,9 +647,15 @@ TEST(GaussianMixtureFilter, GateDropsComponentsAndRejectsWhenNoneSurvive)
 TEST(GaussianMixtureFilter, PosteriorIndicesSayWhereEachPriorWent)
 {
     using Indices = std::vector<Eigen::Index>;
-    // Not Indices(begin, end): libstdc++'s iota iterator over a long is not a C++17 iterator.
+    // Not Indices(begin, end): libstdc++'s iota iterator over a long is not a C++17 iterator. Not
+    // std::ranges::to either, which libstdc++ 13 lacks.
     auto const indices = [](auto const & result, Eigen::Index i) {
-        return std::ranges::to<Indices>(result.posteriorIndices(i));
+        Indices out;
+        for (Eigen::Index const j : result.posteriorIndices(i))
+        {
+            out.push_back(j);
+        }
+        return out;
     };
     auto const near = Eigen::Vector2d{0.5, -0.5};
     auto const farAway = Eigen::Vector2d{2000.0, 3000.0};
