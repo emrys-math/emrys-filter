@@ -1727,7 +1727,8 @@ template <template <typename, typename, typename> typename Marginal, typename Pa
 tagMarginal(Source const & source)
 {
     using SourceSpace = std::remove_cvref_t<decltype(source.space())>;
-    if constexpr (sizeof...(Paths) > 0 || posePartOf<SourceSpace, Path> == PosePart::vectors)
+    if constexpr (sizeof...(Paths) > 0 || posePartOf<SourceSpace, Path> == PosePart::vectors
+                  || isJoinInputIn<SourceSpace, Path>())
     {
         return marginalOverPath<Path, Paths...>(source.space(), [&](auto const & coordinates, auto space) {
             return Marginal<Source, std::remove_cvref_t<decltype(coordinates)>, decltype(space)>{

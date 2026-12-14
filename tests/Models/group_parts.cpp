@@ -543,6 +543,110 @@ TEST(GroupParts, ModelsOfAChildsPartsActAsOnTheCompositeOfItsNodes)
     EXPECT_GT((mean - treeMean()).norm(), 0.01);
 }
 
+// Two poses that share the attitude, and their Join.
+struct LeftFoot : Linear<3>
+{};
+
+struct RightFoot : Linear<3>
+{};
+
+struct Legs : PoseGroup<Attitude, LeftFoot, RightFoot>
+{};
+
+struct Walking : Emrys::Join<Trunk, Legs>
+{};
+
+static_assert(
+    std::is_same_v<Emrys::internal::PoseTupleOf<Walking>, std::tuple<Attitude, Position, LeftFoot, RightFoot>>
+);
+
+// A Gaussian over the Join whose inputs' vectors are independent given the attitude: rho_trunk = A phi + e_t and
+// rho_legs = B phi + e_l, so the Markov combination of its inputs' marginals is the Gaussian itself.
+GaussianParams<Walking>
+walking()
+{
+    Eigen::Matrix<double, 12, 12> root = Eigen::Matrix<double, 12, 12>::Zero();
+    root.topLeftCorner<3, 3>() = Eigen::Vector3d{0.3, 0.2, 0.4}.asDiagonal();
+    for (int i = 0; i < 9; ++i)
+    {
+        for (int j = 0; j < 3; ++j)
+        {
+            root(3 + i, j) = 0.1 * std::sin(1.0 + 2.0 * i + 5.0 * j);
+        }
+    }
+    root.block<3, 3>(3, 3) = 0.2 * Eigen::Matrix3d::Identity();
+    root.block<6, 6>(6, 6) = 0.15 * Eigen::Matrix<double, 6, 6>::Identity();
+    root(7, 6) = 0.05;
+    root(10, 8) = -0.04;
+    Emrys::ValueVector<Walking> mean;
+    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.3, 0.2, -1.0, -0.3, 0.2,
+        -1.0;
+    return GaussianParams<Walking>{mean, root * root.transpose()};
+}
+
+// marginal<>() of a Join's input is a Gaussian over the input, and join() of the two puts them back, exactly at equal
+// rotation means (docs/guide/groups.md, question 2).
+TEST(GroupParts, JoinPutsTheMarginalsOfAJoinsInputsBackTogether)
+{
+    auto const whole = walking();
+    auto const trunk = whole.marginal<Trunk>();
+    auto const legs = whole.marginal<Legs>();
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(trunk.space())>, Trunk>);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(legs.space())>, Legs>);
+    Eigen::Matrix<double, 12, 12> const p = whole.covarianceLower().selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 9, 9> const legsCov = legs.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 9, 9> expectedLegs;
+    expectedLegs << p.topLeftCorner<3, 3>(), p.block<3, 6>(0, 6), p.block<6, 3>(6, 0), p.block<6, 6>(6, 6);
+    EXPECT_LT((legsCov - expectedLegs).norm(), 1e-15);
+
+    auto const joined = Emrys::join(trunk, legs);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(joined.space())>, Emrys::Join<Trunk, Legs>>);
+    EXPECT_LT((joined.mean() - whole.mean()).norm(), 1e-15);
+    Eigen::Matrix<double, 12, 12> const cov = joined.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((cov - p).norm(), 1e-13);
+
+    // With legs about another attitude, the rotation's marginal is the trunk's, and the feet's mean moves by their
+    // regression on the attitude, as their conditional given the trunk's attitude does to first order.
+    auto const legsElsewhere = GaussianParams<Legs>{
+        Emrys::ValueVector<Legs>{Emrys::plus<Legs>(
+            legs.mean(),
+            Emrys::DifferenceVector<Legs>{Emrys::DifferenceVector<Legs>{{0.01, -0.005, 0.008, 0, 0, 0, 0, 0, 0}}}
+        )},
+        legsCov
+    };
+    auto const near = Emrys::join(trunk, legsElsewhere);
+    Eigen::Matrix<double, 12, 12> const nearCov = near.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 6, 6> const trunkPart = nearCov.topLeftCorner<6, 6>();
+    Eigen::Matrix<double, 6, 6> const trunkCov = trunk.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((trunkPart - trunkCov).norm(), 1e-15);
+    Eigen::Matrix<double, 6, 1> const feet = near.mean().tail<6>();
+    Eigen::Matrix<double, 6, 1> const given =
+        legsElsewhere.conditional<Attitude>(Eigen::Vector4d{trunk.mean().head<4>()}).mean();
+    EXPECT_LT((feet - given).norm(), 1e-3);
+    EXPECT_GT((feet - whole.mean().tail<6>()).norm(), 1e-3);
+}
+
+// independent() of siblings is their product density over the Composite of their spaces.
+TEST(GroupParts, IndependentPutsSiblingsSideBySide)
+{
+    auto const whole = walking();
+    auto const trunk = whole.marginal<Trunk>();
+    auto const bias = GaussianParams<Bias>{Eigen::Vector3d{0.1, 0.2, 0.3}, 0.01 * Eigen::Matrix3d::Identity()};
+    auto const both = Emrys::independent(trunk, bias);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(both.space())>, Composite<Trunk, Bias>>);
+    Eigen::Matrix<double, 10, 1> const mean = both.mean();
+    EXPECT_EQ(mean.head<7>(), trunk.mean());
+    EXPECT_EQ(mean.tail<3>(), bias.mean());
+    Eigen::Matrix<double, 9, 9> const cov = both.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 6, 6> const trunkCov = trunk.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::Matrix<double, 6, 6> const trunkPart = cov.topLeftCorner<6, 6>();
+    Eigen::Matrix<double, 6, 3> const between = cov.topRightCorner<6, 3>();
+    Eigen::Matrix3d const biasPart = cov.bottomRightCorner<3, 3>();
+    EXPECT_EQ((trunkPart - trunkCov).norm(), 0.0);
+    EXPECT_EQ(between.norm(), 0.0);
+    EXPECT_EQ((biasPart - 0.01 * Eigen::Matrix3d::Identity()).norm(), 0.0);
+}
+
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
 // rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's
 // local frame, as its rows are, and says so by localFrame(), here of a diagonal (docs/guide/groups.md, question 11).

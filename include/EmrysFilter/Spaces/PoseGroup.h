@@ -851,6 +851,135 @@ forEachPose(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen::Index 
     }
 }
 
+/** The rotation and the members of the PoseGroup \a P, or of a tag derived from one, as a std::tuple type. */
+template <typename P>
+using PoseTupleOf = std::remove_pointer_t<decltype(extendedPoseBlocks(static_cast<P const *>(nullptr)))>;
+
+/** The members of the PoseGroup \a P after its rotation that are vectors, or with \a Children those that are
+ * children, as a std::tuple type.
+ */
+template <typename P, bool Children>
+struct PoseMembersOf;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename P, bool Children>
+    requires IsPoseGroup<P>
+struct PoseMembersOf<P, Children>
+{
+    using type = decltype([]<typename R, typename... Members>(std::tuple<R, Members...> *) {
+        return std::tuple_cat(
+            std::conditional_t<isPoseChild<Members> == Children, std::tuple<Members>, std::tuple<>>{}...
+        );
+    }(static_cast<PoseTupleOf<P> *>(nullptr)));
+};
+
+/// \endcond
+
+/** The inputs a Join stands for: \a P itself, or the inputs of a Join or a tag derived from one. */
+template <typename P>
+struct JoinInputsOf
+{
+    using type = std::tuple<P>;  ///< a pose that is not a Join stands for itself
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename P>
+    requires requires { typename P::JoinInputs; }
+struct JoinInputsOf<P>
+{
+    using type = typename P::JoinInputs;
+};
+
+/// \endcond
+
+/** How many of \a Types are \a T. */
+template <typename T, typename... Types>
+inline constexpr int typeCount = (0 + ... + int{std::is_same_v<T, Types>});
+
+/** The PoseGroup that a Join of \a Inputs, a std::tuple of poses that are not Joins, flattens to: their rotation,
+ * then every input's vectors in order, then every input's children.
+ */
+template <typename Inputs>
+struct JoinedPose;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename First, typename... Rest>
+struct JoinedPose<std::tuple<First, Rest...>>
+{
+    static_assert((IsPoseGroup<First> && ... && IsPoseGroup<Rest>), "a Join's inputs are PoseGroups, or Joins of them");
+    using R = std::tuple_element_t<0, PoseTupleOf<First>>;  ///< the rotation the inputs share
+    static_assert(
+        (std::is_same_v<R, std::tuple_element_t<0, PoseTupleOf<Rest>>> && ...),
+        "a Join's inputs share one rotation, the same tag in each: Join<P1, P2> is the pose of poses that share a "
+        "rotation (docs/guide/groups.md, §3)"
+    );
+    using Vectors = decltype(std::tuple_cat(
+        std::declval<typename PoseMembersOf<First, false>::type>(),
+        std::declval<typename PoseMembersOf<Rest, false>::type>()...
+    ));  ///< every input's vectors, in order
+    using Children = decltype(std::tuple_cat(
+        std::declval<typename PoseMembersOf<First, true>::type>(),
+        std::declval<typename PoseMembersOf<Rest, true>::type>()...
+    ));  ///< every input's children, in order
+    using type = decltype([]<typename... V, typename... C>(std::tuple<V...> *, std::tuple<C...> *) {
+        static_assert(
+            ((typeCount<V, V..., C...> == 1) && ...) && ((typeCount<C, V..., C...> == 1) && ...),
+            "a Join's inputs have no vector or child in common: each block of the joined pose is one input's"
+        );
+        return static_cast<PoseGroup<R, V..., C...> *>(nullptr);
+    }(static_cast<Vectors *>(nullptr), static_cast<Children *>(nullptr)));
+};
+
+/// \endcond
+
+/** The inputs of a Join of \a Poses, each Join among them replaced by its own inputs. */
+template <typename... Poses>
+using FlatJoinInputs = decltype(std::tuple_cat(std::declval<typename JoinInputsOf<Poses>::type>()...));
+
+/** The PoseGroup that a Join of \a Poses derives from. */
+template <typename... Poses>
+using JoinBaseOf = std::remove_pointer_t<typename JoinedPose<FlatJoinInputs<Poses...>>::type>;
+
+}  // namespace internal
+
+/** \ingroup Spaces
+ * \brief The pose of poses that share a rotation, the fiber product \f$ P_1 \times_{SO(3)} P_2 \f$
+ * (docs/guide/groups.md, §3): one PoseGroup of their rotation, then every input's vectors in order, then every
+ * input's children.
+ *
+ * \code
+ * struct Body : PoseGroup<Attitude, Velocity, Position> {};
+ * struct Legs : PoseGroup<Attitude, LeftFoot, RightFoot> {};
+ * struct Robot : Join<Body, Legs> {};  // the group of PoseGroup<Attitude, Velocity, Position, LeftFoot, RightFoot>
+ * \endcode
+ * Every input's rotation is the same tag, and the inputs' other blocks are distinct; a Join of Joins flattens. Each
+ * is a compile error otherwise. Its blocks are named by their own tags, unique in the Join, so <tt>path<LeftFoot></tt>
+ * names a foot; an input's values are not contiguous in the Join's, so the input's tag names it only to
+ * <tt>marginal<Legs>()</tt>, a Gaussian over \a Legs, and to join(), which puts Gaussians over the inputs together.
+ */
+template <typename... Poses>
+class Join : public internal::JoinBaseOf<Poses...>
+{
+    /** The flattened pose. */
+    using Base = internal::JoinBaseOf<Poses...>;
+
+public:
+
+    using JoinInputs = internal::FlatJoinInputs<Poses...>;  ///< the inputs, each Join among them flattened
+
+    using Base::Base;
+
+    Join() = default;
+};
+
+namespace internal
+{
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Poses>
+inline constexpr bool IsUntagged<Join<Poses...>>{true};
+/// \endcond
+
 /** Where the block that a path names sits in a pose. */
 enum class PosePart
 {

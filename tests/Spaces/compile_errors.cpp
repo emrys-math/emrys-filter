@@ -347,6 +347,27 @@ struct Shin : Emrys::PoseGroup<Attitude, Ankle>
 [[maybe_unused]] Emrys::PoseGroup<Attitude, Position> const poseVectorOfAnotherSize{};
 #endif
 
+struct Knee : Emrys::UnitQuaternion
+{};
+
+struct Thigh : Emrys::PoseGroup<Knee, Ankle>
+{};
+
+struct Calf : Emrys::PoseGroup<Attitude, Ankle>
+{};
+
+#if defined(JOIN_OF_ANOTHER_ROTATION)  // static_assert: PoseGroup.h: a Join's inputs share one rotation
+[[maybe_unused]] Emrys::Join<Shin, Thigh> const joinOfAnotherRotation{};
+#endif
+
+#if defined(JOIN_OF_A_SHARED_VECTOR)  // static_assert: PoseGroup.h: a Join's inputs have no vector or child in common
+[[maybe_unused]] Emrys::Join<Shin, Calf> const joinOfASharedVector{};
+#endif
+
+#if defined(JOIN_OF_A_VECTOR)  // static_assert: PoseGroup.h: a Join's inputs are PoseGroups
+[[maybe_unused]] Emrys::Join<Shin, Ankle> const joinOfAVector{};
+#endif
+
 #if defined(MAP_TEMPORARY)  // static_assert: UnitQuaternion.h: map() of a temporary matrix would dangle
 [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(Eigen::Vector4d::UnitW().eval());
 #endif

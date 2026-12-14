@@ -1112,6 +1112,34 @@ asPoseWithoutItsBlocks(Emrys::GaussianParams<Emrys::Linear<3>> const & vector)
 }
 #endif
 
+struct Lever : Emrys::Linear<3>
+{};
+
+struct Arm : Emrys::PoseGroup<Attitude, Lever>
+{};
+
+struct Palm : Emrys::Linear<3>
+{};
+
+struct Hand : Emrys::PoseGroup<Attitude, Palm, Rig>
+{};
+
+#if defined(JOIN_OF_SIBLINGS)  // static_assert: PoseConversion.h: join() puts Gaussians over poses that share a
+[[maybe_unused]] void
+joinOfSiblings(Emrys::GaussianParams<Drift> const & drift, Emrys::GaussianParams<Offset> const & offset)
+{
+    [[maybe_unused]] auto const joined = Emrys::join(drift, offset);
+}
+#endif
+
+#if defined(JOIN_INPUT_WITH_CHILDREN)  // static_assert: Indexing.h: and this input has children
+[[maybe_unused]] void
+joinInputWithChildren(Emrys::GaussianParams<Emrys::Join<Arm, Hand>> const & joined)
+{
+    [[maybe_unused]] auto const hand = joined.marginal<Hand>();
+}
+#endif
+
 #if defined(POSE_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a marginal over several paths is over
 [[maybe_unused]] void
 poseMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)

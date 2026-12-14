@@ -14,6 +14,7 @@
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
+#include <EmrysFilter/Spaces/Reset.h>
 
 namespace Emrys
 {
@@ -284,6 +285,144 @@ asPose(Source const & gaussian)
     cov = gaussian.covarianceLower().template selfadjointView<Eigen::Lower>();
     internal::turnVectorRows<true, Pose>(space, gaussian.mean(), cov);
     return GaussianParams<decltype(space), Scalar>{std::move(space), gaussian.mean().eval(), std::move(cov)};
+}
+
+/** \ingroup Distributions
+ * \returns the product density of \a parts, Gaussians over siblings, as one over the Composite of their spaces: the
+ * means side by side and the covariances block-diagonal (docs/guide/groups.md, question 2). The name is
+ * CategoricalParams::independent()'s. Parts that are not independent are put together by inserting one into the
+ * other by a model, insert(), which forms their cross-covariance.
+ */
+template <typename... Parts>
+    requires(sizeof...(Parts) > 0 && (internal::HasGaussianMoments<Parts> && ...))
+[[nodiscard]] auto
+independent(Parts const &... parts)
+{
+    using Scalar = std::common_type_t<typename std::remove_cvref_t<decltype(parts.mean())>::Scalar...>;
+    using Space = Composite<std::remove_cvref_t<decltype(parts.space())>...>;
+    auto space = Space{parts.space()...};
+    auto mean = ValueVector<Space, Scalar>{};
+    mean.resize(valueDimension(space));
+    auto cov = DifferenceMatrix<Space, Space, Scalar>{};
+    cov.setZero(differenceDimension(space), differenceDimension(space));
+    Eigen::Index value = 0;
+    Eigen::Index difference = 0;
+    (
+        [&] {
+            Eigen::Index const n = parts.mean().size();
+            Eigen::Index const d = parts.covarianceLower().rows();
+            mean.segment(value, n) = parts.mean().template cast<Scalar>();
+            cov.block(difference, difference, d, d) =
+                parts.covarianceLower().template cast<Scalar>().template selfadjointView<Eigen::Lower>();
+            value += n;
+            difference += d;
+        }(),
+        ...
+    );
+    return GaussianParams<Space, Scalar>{std::move(space), std::move(mean), std::move(cov)};
+}
+
+/** \ingroup Distributions
+ * \returns the Markov combination of \a a and \a b, Gaussians over poses that share a rotation, as one over their
+ * Join: the rotation's marginal from \a a, and each input's other blocks conditionally independent of the other's
+ * given the rotation (\ref Dawid1993 "Dawid and Lauritzen (1993)"), which is the composition
+ * \f$ a \triangleright b \f$ of \ref Jirousek2011 "Jiroušek (2011)" when the two disagree on the rotation
+ * (docs/guide/groups.md, question 2).
+ *
+ * In rows, with \f$ \phi \f$ the rotation's and \f$ \rho_a \f$, \f$ \rho_b \f$ the others', \f$ b \f$'s are
+ * regressed on its rotation, \f$ \rho_b = B \phi + e \f$, and that regression is taken with \f$ a \f$'s \f$ \phi \f$.
+ * It is exact when the two rotation means are equal. Otherwise \f$ b \f$ is first expressed about \f$ a \f$'s
+ * rotation mean, \f$ \delta^* = \hat{R}_a \boxminus \hat{R}_b \f$, by its reset Jacobian, to first order, and its
+ * other blocks' mean moves by its regression on the rotation, \f$ B \delta^* \f$. Taking apart and putting back is not
+ * lossless: the join of two marginals has no covariance between the inputs' blocks given the rotation. Inserting by
+ * a model, insert(), forms it. Poses whose size is known only at run time are not joined.
+ */
+template <typename A, typename B>
+    requires internal::HasGaussianMoments<A> && internal::HasGaussianMoments<B>
+[[nodiscard]] auto
+join(A const & a, B const & b)
+{
+    using PA = std::remove_cvref_t<decltype(a.space())>;
+    using PB = std::remove_cvref_t<decltype(b.space())>;
+    static_assert(
+        internal::IsPoseGroup<PA> && internal::IsPoseGroup<PB>,
+        "join() puts Gaussians over poses that share a rotation together over their Join; independent() puts "
+        "siblings together"
+    );
+    using Joined = Join<PA, PB>;
+    static_assert(FixedSizeSpace<Joined>, "join() takes poses whose size is known at compile time");
+    using Scalar = std::common_type_t<
+        typename std::remove_cvref_t<decltype(a.mean())>::Scalar,
+        typename std::remove_cvref_t<decltype(b.mean())>::Scalar>;
+    using Matrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+    constexpr int Rv = PA::RotationValueDimension;
+    constexpr int Rd = PA::RotationDifferenceDimension;
+    PA const & pa = a.space();
+    PB const & pb = b.space();
+
+    // b expressed about a's rotation mean: its mean moved by delta*, and its covariance by the reset Jacobian, with
+    // the mean of its rows then -delta*.
+    ValueVector<PB, Scalar> const bMean = b.mean().template cast<Scalar>();
+    Eigen::Matrix<Scalar, Rv, 1> const aRotation = a.mean().template head<Rv>().template cast<Scalar>();
+    Eigen::Matrix<Scalar, Rv, 1> const bRotation = bMean.template head<Rv>();
+    DifferenceVector<PB, Scalar> star = DifferenceVector<PB, Scalar>::Zero();
+    star.template head<Rd>() = Emrys::minus(pb.rotation(), aRotation, bRotation);
+    ValueVector<PB, Scalar> const moved = Emrys::plus(pb, bMean, star);
+    DifferenceMatrix<PB, PB, Scalar> const reset = Emrys::resetJacobian(pb, bMean, star);
+    DifferenceMatrix<PB, PB, Scalar> const bCov =
+        b.covarianceLower().template cast<Scalar>().template selfadjointView<Eigen::Lower>();
+    Matrix const s = reset * bCov * reset.transpose();
+
+    // b's other rows given its rotation's: rho_b = c + B phi + e, with c = B delta*.
+    Eigen::Index const nb = s.rows() - Rd;
+    Matrix const sRotation = s.topLeftCorner(Rd, Rd);
+    Matrix const sCross = s.bottomLeftCorner(nb, Rd);
+    Matrix const gain = sRotation.ldlt().solve(sCross.transpose()).transpose();
+    Matrix const residual = s.bottomRightCorner(nb, nb) - gain * sCross.transpose();
+    DifferenceVector<PB, Scalar> shift = DifferenceVector<PB, Scalar>::Zero();
+    shift.tail(nb) = gain * star.template head<Rd>();
+    ValueVector<PB, Scalar> const bJoined = Emrys::plus(pb, moved, shift);
+
+    // The joint in the order of a's rows and then b's other rows.
+    DifferenceMatrix<PA, PA, Scalar> const aCov =
+        a.covarianceLower().template cast<Scalar>().template selfadjointView<Eigen::Lower>();
+    Eigen::Index const na = aCov.rows() - Rd;
+    Eigen::Index const total = aCov.rows() + nb;
+    Matrix joint = Matrix::Zero(total, total);
+    joint.topLeftCorner(aCov.rows(), aCov.rows()) = aCov;
+    Matrix const bOnA = gain * aCov.topRows(Rd);
+    joint.bottomLeftCorner(nb, aCov.rows()) = bOnA;
+    joint.topRightCorner(aCov.rows(), nb) = bOnA.transpose();
+    joint.bottomRightCorner(nb, nb) = gain * aCov.topLeftCorner(Rd, Rd) * gain.transpose() + residual;
+
+    // Into the Join's order: the rotation, a's vectors, b's vectors, a's children, b's children.
+    constexpr int N = PA::VectorDimension;
+    Eigen::Index const aVectors = pa.vectorCount() * N;
+    Eigen::Index const bVectors = pb.vectorCount() * N;
+    Eigen::Index const aChildRows = na - aVectors;
+    Eigen::Index const bChildRows = nb - bVectors;
+    Eigen::Index const aChildValues = valueDimension(pa) - Rv - aVectors;
+    Eigen::Index const bChildValues = valueDimension(pb) - Rv - bVectors;
+    auto rows = Eigen::VectorXi{total};
+    Eigen::Index next = 0;
+    auto const take = [&](Eigen::Index start, Eigen::Index count) {
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            rows(next++) = static_cast<int>(start + i);
+        }
+    };
+    take(0, Rd);
+    take(Rd, aVectors);
+    take(Rd + na, bVectors);
+    take(Rd + aVectors, aChildRows);
+    take(Rd + na + bVectors, bChildRows);
+    auto const joined = Joined{};
+    ValueVector<Joined, Scalar> mean;
+    mean << aRotation, a.mean().segment(Rv, aVectors).template cast<Scalar>(), bJoined.segment(Rv, bVectors),
+        a.mean().segment(Rv + aVectors, aChildValues).template cast<Scalar>(),
+        bJoined.segment(Rv + bVectors, bChildValues);
+    DifferenceMatrix<Joined, Joined, Scalar> const cov = joint(rows, rows);
+    return GaussianParams<Joined, Scalar>{joined, std::move(mean), cov};
 }
 
 }  // namespace Emrys

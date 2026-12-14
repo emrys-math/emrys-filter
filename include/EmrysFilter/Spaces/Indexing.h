@@ -471,6 +471,94 @@ marginalOverPoseParts(Space const & space, Make make)
     }(std::type_identity<PoseVectorPathsOf<Space, First, Paths...>>{});
 }
 
+/** The pose at the path \a UnitPath of the space \a Space, or \a Space itself if \a UnitPath is WholeSpace. */
+template <typename Space, typename UnitPath>
+using PoseTypeAtPath = std::remove_cvref_t<decltype(poseAt<UnitPath>(std::declval<Space const &>()))>;
+
+/** The path \a UnitPath, WholeSpace or a TagPath, with \a Tag after its tags. */
+template <typename UnitPath, typename Tag>
+struct AppendTagOf
+{
+    using type = TagPath<Tag>;  ///< a block of the whole space
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Tags, typename Tag>
+struct AppendTagOf<TagPath<Tags...>, Tag>
+{
+    using type = TagPath<Tags..., Tag>;
+};
+
+/// \endcond
+
+/** \returns whether \a Input is one of the inputs of a Join in the space \a Space, and not itself a block of it: the
+ * pose that holds \a Input's first vector is a Join of it
+ */
+template <typename Space, typename Input>
+[[nodiscard]] consteval bool
+isJoinInputIn()
+{
+    if constexpr (!IsPoseGroup<Input> || countTag<Input, Space>() != 0)
+    {
+        return false;
+    }
+    else
+    {
+        using Vectors = typename PoseMembersOf<Input, false>::type;
+        if constexpr (std::tuple_size_v<Vectors> == 0)
+        {
+            return false;
+        }
+        else
+        {
+            using First = std::tuple_element_t<0, Vectors>;
+            using Location = typename PoseLocationOf<Space, First>::type;
+            if constexpr (countTag<First, Space>() != 1 || Location::part != PosePart::vectors)
+            {
+                return false;
+            }
+            else
+            {
+                using Pose = PoseTypeAtPath<Space, typename Location::UnitPath>;
+                return []<typename... Inputs>(std::tuple<Inputs...> *) {
+                    return (std::is_same_v<Inputs, Input> || ...);
+                }(static_cast<typename JoinInputsOf<Pose>::type *>(nullptr));
+            }
+        }
+    }
+}
+
+/** Shared implementation of marginal<Input>() of an input of a Join: the marginal over the Join's rotation and the
+ * input's vectors, exact as marginalOverPoseParts() is, whose space is \a Input itself.
+ *
+ * \returns \a make(target, input)
+ */
+template <typename Space, typename Make, typename Input>
+[[nodiscard]] auto
+marginalOverJoinInput(Space const & space, Make make)
+{
+    static_assert(
+        std::tuple_size_v<typename PoseMembersOf<Input, true>::type> == 0,
+        "marginal<Input>() of a Join's input is over its rotation and vectors, and this input has children: name "
+        "the rotation and the vectors, and take each child's own marginal"
+    );
+    using Vectors = typename PoseMembersOf<Input, false>::type;
+    using UnitPath = typename PoseLocationOf<Space, std::tuple_element_t<0, Vectors>>::type::UnitPath;
+    using Rotation = std::tuple_element_t<0, PoseTupleOf<Input>>;
+    auto const wrap = [&](auto const & coordinates, auto const & smaller) {
+        Input input{};
+        static_cast<std::remove_cvref_t<decltype(smaller)> &>(input) = smaller;
+        return make(coordinates, input);
+    };
+    return [&]<typename... V>(std::tuple<V...> *) {
+        return marginalOverPoseParts<
+            Space,
+            decltype(wrap),
+            typename AppendTagOf<UnitPath, Rotation>::type,
+            typename AppendTagOf<UnitPath, V>::type...>(space, wrap);
+    }(static_cast<Vectors *>(nullptr));
+}
+
 /** Shared implementation of marginal<Paths...>() for distributions in rows, such as every %Gaussian form, that own
  * their parameters.
  *
@@ -486,6 +574,10 @@ marginalOverPath(Space const & space, Make make)
     if constexpr (sizeof...(Paths) > 0)
     {
         return marginalOverPoseParts<Space, Make, Path, Paths...>(space, std::move(make));
+    }
+    else if constexpr (isJoinInputIn<Space, Path>())
+    {
+        return marginalOverJoinInput<Space, Make, Path>(space, std::move(make));
     }
     else
     {

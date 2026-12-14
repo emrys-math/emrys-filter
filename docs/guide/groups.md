@@ -66,13 +66,12 @@ change, when the questions below are closed.
 - **Separate models write parts of one pose, and a read of its vectors takes the smaller pose** of
   the rotation and the vectors read, not the whole pose (§6, Q1; decided 2026-12-13).
 - **A pose is a rotation and the vectors that share it, and its children** (§3, decided
-  2026-12-13; children built 2026-12-14, `Join` not). Poses with rotations of their own, each to the world, are siblings in a
+  2026-12-13; children and `Join` built 2026-12-14). Poses with rotations of their own, each to the world, are siblings in a
   `Composite`; a child is the transform from its parent's frame. A vector is the only way to share a
   rotation. The group of a tree is the product of its nodes' groups; `Join<P...>` is the pose of
   poses that share a rotation.
 - **A marginal keeps the rotation, a conditional is given it, and parts are put together by
-  `independent()` or `join()`** (§4, Q2; decided 2026-12-13; the marginal and the conditional
-  built).
+  `independent()` or `join()`** (§4, Q2; decided 2026-12-13; built 2026-12-14).
 - **`asComposite()` and `asPose<>()` convert between a pose and the `Composite` of its blocks**,
   to first order (§4, Q10; decided 2026-12-13, built for a Gaussian in moments).
 - **A pose's own frame is its local frame, and the one it is expressed in its parent frame**, in
@@ -388,7 +387,7 @@ The heading's column of the adjoint is then per degree, which a test checks.
 
 ### Siblings, shared rotations, and children
 
-*Decided 2026-12-13. Children built 2026-12-14, `Join` not, so the code below is not compiled.* A
+*Decided 2026-12-13. Children and `Join` built 2026-12-14; the code below is the decision's sketch, and the tests hold the compiled form.* A
 pose is a collection, as a `Composite` is, whose first member is a rotation that acts on the others.
 As built, a pose's members are its vectors and then its children, each a `PoseGroup` or a
 `Repeated` of one, which is a compile error otherwise; the order is the values' and says nothing of
@@ -436,8 +435,9 @@ the kinematics. Bodies that need it in the world are siblings.
 named after the natural join of tables, which identifies the columns two tables share. Every input's
 rotation is the same tag type and appears once; the inputs' vectors are disjoint and follow in
 order; a `Join` of `Join`s flattens. Each is a compile error otherwise. A `Join` derives from the
-flattened `ExtendedPose` and keeps its inputs' names, so `path<Legs, LeftFoot>` resolves and
-`marginal<Legs>()` returns a Gaussian over `Legs`. An input's values are not contiguous in the
+flattened `ExtendedPose` and keeps its inputs' names, so `marginal<Legs>()` returns a Gaussian
+over `Legs`. As built, a path names a vector of a `Join` by its own tag, `path<LeftFoot>`, and
+`path<Legs, LeftFoot>` is not one: an input's tag is a name for `marginal<>()` and `join()` only. An input's values are not contiguous in the
 `Join`'s, a gap of other vectors between its rotation and its own, so `block<>()` reaches the
 rotation and single vectors, and an input is reached through `marginal<>()`.
 
@@ -1455,8 +1455,7 @@ nor the negative compile tests, the sanitizers, or libc++.
 **Missing**, beside what each question says:
 
 - A closed form for the family's right Jacobian (§3).
-- What Q2 decided: `Join`, and `independent()` and `join()` on a Gaussian (§3, §4); the
-  conditional
+- What Q2 decided: the conditional
   given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
   `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
   compile error for vectors without the rotation; and the conditional given the rotation of
@@ -1503,7 +1502,7 @@ raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
    pose's vectors takes only the smaller pose of the rotation and the vectors read. (§6)
-2. *Decided 2026-12-13, the marginal and the conditional of a `GaussianParams` built:* a marginal keeps a pose's rotation, a conditional is given it
+2. *Decided 2026-12-13, built 2026-12-14 for a `GaussianParams` and a `Gaussian`:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
 3. *Decided 2026-12-13, not built:* insertion by a model on every form, here on `GaussianParams`

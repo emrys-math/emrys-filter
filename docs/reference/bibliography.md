@@ -35,13 +35,7 @@ D. Barber. Expectation correction for smoothed inference in switching linear dyn
 T. D. Barfoot. *State Estimation for Robotics*. Cambridge University Press, 2017. [doi:10.1017/9781316671528](https://doi.org/10.1017/9781316671528). **Not read.** The closed form of the matrix \f$ Q \f$ in the left Jacobian of \f$ SE(3) \f$, which PoseGroup's right Jacobian takes under a UnitQuaternion; the tests check it against a quadrature. Free: [the author's copy](https://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf).
 
 \anchor Barrau2017
-A. Barrau and S. Bonnabel. The invariant extended Kalman filter as a stable observer. *IEEE
-Transactions on Automatic Control*, 62(4):1797–1812, 2017. The left- and right-invariant extended
-Kalman filters and the group-affine dynamics on which their error's Jacobian does not depend on
-the estimate. Free: [arXiv](https://arxiv.org/abs/1410.1465). **Not read.**
-\ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)" and
-\ref Sola2018 "Solà, Deray, and Atchuthan (2018)" describe the two error definitions and the
-groups; the filters' updates as implemented are in docs/guide/groups.md.
+A. Barrau and S. Bonnabel. The invariant extended Kalman filter as a stable observer. *IEEE Transactions on Automatic Control*, 62(4):1797–1812, 2017. [doi:10.1109/TAC.2016.2594085](https://doi.org/10.1109/TAC.2016.2594085). The left- and right-invariant extended Kalman filters and the group-affine dynamics on which their error's Jacobian does not depend on the estimate. Free: [arXiv](https://arxiv.org/abs/1410.1465). **Not read.** \ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)" and \ref Sola2018 "Solà, Deray, and Atchuthan (2018)" describe the two error definitions and the groups; the filters' updates as implemented are in docs/guide/groups.md.
 
 \anchor BarShalom1975
 Y. Bar-Shalom and E. Tse. Tracking in a cluttered environment with probabilistic data association. *Automatica*, 11(5):451–460, 1975. [doi:10.1016/0005-1098(75)90021-7](https://doi.org/10.1016/0005-1098%2875%2990021-7). No free copy found.
@@ -68,10 +62,7 @@ G. J. Bierman. *Factorization Methods for Discrete Sequential Estimation*. Acade
 H. A. P. Blom and Y. Bar-Shalom. The interacting multiple model algorithm for systems with Markovian switching coefficients. *IEEE Transactions on Automatic Control*, 33(8):780–783, 1988. [doi:10.1109/9.1299](https://doi.org/10.1109/9.1299). **Not read.** Described in \ref Hashimzade2024 "Hashimzade et al. (2024)", §2.2.3. No free copy found.
 
 \anchor Brossard2020
-M. Brossard, A. Barrau, and S. Bonnabel. A code for unscented Kalman filtering on manifolds
-(UKF-M). In *IEEE International Conference on Robotics and Automation (ICRA)*, pages 5701–5708,
-2020. The unscented filter on a Lie group with its uncertainty on the left or on the right of the
-mean. Free: [arXiv](https://arxiv.org/abs/2002.00878).
+M. Brossard, A. Barrau, and S. Bonnabel. A code for unscented Kalman filtering on manifolds (UKF-M). In *IEEE International Conference on Robotics and Automation (ICRA)*, pages 5701–5708, 2020. [doi:10.1109/ICRA40945.2020.9197489](https://doi.org/10.1109/ICRA40945.2020.9197489). The unscented filter on a Lie group with its uncertainty on the left or on the right of the mean. Free: [arXiv](https://arxiv.org/abs/2002.00878).
 
 \anchor Bucy1971
 R. S. Bucy and K. D. Senne. Digital synthesis of non-linear filters. *Automatica*, 7(3):287–298, 1971. [doi:10.1016/0005-1098(71)90121-x](https://doi.org/10.1016/0005-1098%2871%2990121-x). **Not read.** Described in \ref Bergman1999 "Bergman (1999)", §2.3 and §5.2. No free copy found.
@@ -84,6 +75,9 @@ C. Chahbazian, K. Dahia, N. Merlinge, B. Winter-Bonnet, A. Blanc, and C. Musso. 
 
 \anchor Chen2023
 Z. Chen, H. Biggie, N. Ahmed, S. Julier, and C. Heckman. Kalman filter auto-tuning through enforcing chi-squared normalized error distributions with Bayesian optimization. arXiv:2306.07225, 2023. [doi:10.48550/arXiv.2306.07225](https://doi.org/10.48550/arXiv.2306.07225). Free: [arXiv](https://arxiv.org/abs/2306.07225).
+
+\anchor Dawid1993
+A. P. Dawid and S. L. Lauritzen. Hyper Markov laws in the statistical analysis of decomposable graphical models. *The Annals of Statistics*, 21(3):1272–1317, 1993. [doi:10.1214/aos/1176349260](https://doi.org/10.1214/aos/1176349260). **Not read.** The Markov combination of two distributions that agree on the variables they share, which join() forms over a shared rotation. Free: [Project Euclid](https://projecteuclid.org/euclid.aos/1176349260).
 
 \anchor Dempster1977
 A. P. Dempster, N. M. Laird, and D. B. Rubin. Maximum likelihood from incomplete data via the EM algorithm. *Journal of the Royal Statistical Society, Series B*, 39(1):1–38, 1977. [doi:10.1111/j.2517-6161.1977.tb01600.x](https://doi.org/10.1111/j.2517-6161.1977.tb01600.x). Free: [PDF, course copy](https://www.ms.uky.edu/~mai/sta705/DLR.pdf).
@@ -140,13 +134,7 @@ N. J. Gordon, D. J. Salmond, and A. F. M. Smith. Novel approach to nonlinear/non
 W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and steady state distributions for Markov chains. *Operations Research*, 33(5):1107–1116, 1985. [doi:10.1287/opre.33.5.1107](https://doi.org/10.1287/opre.33.5.1107). **Not read.** The GTH algorithm, as the code implements it (%Gaussian elimination of the states from the last, the diagonal never read), is described in Q. Bu and Y. Q. Zhao, GTH algorithm, censored Markov chains, and RG-factorization in block-form, [arXiv:2604.14347](https://arxiv.org/abs/2604.14347), §2. No free copy found.
 
 \anchor Hartley2020
-R. Hartley, M. Ghaffari, R. M. Eustice, and J. W. Grizzle. Contact-aided invariant extended Kalman
-filtering for robot state estimation. *The International Journal of Robotics Research*,
-39(4):402–430, 2020. The invariant filter of a legged robot, whose state keeps the position of
-each foot in contact inside the group, so that the group's size changes as feet touch down and
-lift. Free: [arXiv](https://arxiv.org/abs/1904.09251). **Not read.** The library takes no
-algorithm from it: it is the use that PoseGroup's run-time size is designed for
-(docs/guide/groups.md, §9).
+R. Hartley, M. Ghaffari, R. M. Eustice, and J. W. Grizzle. Contact-aided invariant extended Kalman filtering for robot state estimation. *The International Journal of Robotics Research*, 39(4):402–430, 2020. [doi:10.1177/0278364919894385](https://doi.org/10.1177/0278364919894385). The invariant filter of a legged robot, whose state keeps the position of each foot in contact inside the group, so that the group's size changes as feet touch down and lift. Free: [arXiv](https://arxiv.org/abs/1904.09251). **Not read.** The library takes no algorithm from it: it is the use that PoseGroup's run-time size is designed for (docs/guide/groups.md, §9).
 
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. [doi:10.48550/arXiv.2402.08051](https://doi.org/10.48550/arXiv.2402.08051). Free: [arXiv](https://arxiv.org/abs/2402.08051).
@@ -171,6 +159,9 @@ L. Isserlis. On a formula for the product-moment coefficient of any order of a n
 
 \anchor Ito2000
 K. Ito and K. Xiong. %Gaussian filters for nonlinear filtering problems. *IEEE Transactions on Automatic Control*, 45(5):910–927, 2000. [doi:10.1109/9.855552](https://doi.org/10.1109/9.855552). The Gauss-Hermite filter, which GaussHermite implements as \ref Sarkka2013 "Särkkä (2013)" states it. No free copy found.
+
+\anchor Jirousek2011
+R. Jiroušek. Foundations of compositional model theory. *International Journal of General Systems*, 40(6):623–678, 2011. [doi:10.1080/03081079.2011.562627](https://doi.org/10.1080/03081079.2011.562627). **Not read.** The operator of composition, of which the Markov combination of \ref Dawid1993 "Dawid and Lauritzen (1993)" is the case of consistent marginals. No free copy found.
 
 \anchor Julier2003
 S. J. Julier. The spherical simplex unscented transformation. In *Proceedings of the American Control Conference*, volume 3, pages 2430–2434, 2003. [doi:10.1109/acc.2003.1243439](https://doi.org/10.1109/acc.2003.1243439). The spherical simplex set, which SphericalSimplex builds by the construction of \ref Julier2004 "Julier and Uhlmann (2004)". No free copy found.
