@@ -187,7 +187,7 @@ main()
                     // adjoint: the right-invariant filter's update. No method and no carry are named.
                     auto const sight = Emrys::observedInLocal<Body>(
                         landmark,
-                        std::tuple{Emrys::on<Position>(1.0)},
+                        Emrys::on<Position>(1.0),
                         Emrys::outputSpace(Sighting{}),
                         Emrys::additiveNoise(sightingVariance * Emrys::DifferenceMatrix<Sighting>::Identity())
                     );

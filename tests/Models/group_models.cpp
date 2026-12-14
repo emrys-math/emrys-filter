@@ -118,7 +118,7 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
     Eigen::Vector3d const landmark{4.0, 1.0, -2.0};
     auto const sight = Emrys::observedInLocal<Body>(
         landmark,
-        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::on<Position>(1.0),
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );
@@ -152,7 +152,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     Eigen::Vector3d const arm{0.3, -0.1, 0.2};
     auto const fix = Emrys::observedInParent<Body>(
         arm,
-        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::on<Position>(1.0),
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );
@@ -179,7 +179,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     // A velocity fix: the velocity alone, with no point.
     auto const speed = Emrys::observedInParent<Body>(
         Eigen::Vector3d{Eigen::Vector3d::Zero()},
-        std::tuple{Emrys::on<Velocity>(1.0)},
+        Emrys::on<Velocity>(1.0),
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );
@@ -202,13 +202,13 @@ TEST(GroupModels, IteratedInvariantUpdateKeepsTheLinearizationAtThePrior)
     Eigen::Vector3d const landmark{4.0, 1.0, -2.0};
     auto const sight = Emrys::observedInLocal<Body>(
         landmark,
-        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::on<Position>(1.0),
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );
     auto const fix = Emrys::observedInParent<Body>(
         Eigen::Vector3d{0.3, -0.1, 0.2},
-        std::tuple{Emrys::on<Position>(1.0)},
+        Emrys::on<Position>(1.0),
         Emrys::outputSpace(Fix{}),
         Emrys::additiveNoise(noise())
     );

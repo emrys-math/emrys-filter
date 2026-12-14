@@ -21,6 +21,7 @@
 #include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Reset.h>
+#include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Subspace.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
@@ -67,6 +68,67 @@ struct LocalVelocityStep
  * that only turns is \a point and whose weights on the pose's vectors are \a weights, or when \a Inverse the
  * pose's inverse acting on it.
  */
+template <typename PosePath, bool Inverse, typename Point, typename... Weights>
+struct PoseAction;
+
+/** Whether \a T is a weight of observedInParent() or observedInLocal(): a number placed on a path by on(). */
+template <typename T>
+inline constexpr bool isPoseWeight = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X, typename Path, typename Selection>
+inline constexpr bool isPoseWeight<OnPath<X, Path, Selection>> = std::is_arithmetic_v<X>;
+
+/// \endcond
+
+/** \returns the measurement model of observedInParent() or observedInLocal(): the weights among \a arguments in a
+ * tuple, given to the function, and the rest given to measurementModel() as its policies.
+ */
+template <typename Pose, bool Inverse, typename Point, typename... Arguments>
+[[nodiscard]] auto
+poseActionModel(Point const & point, Arguments &&... arguments)
+{
+    using Held = typename CrtpDerived<Point>::PlainObject;
+    auto weights = std::tuple_cat([&] {
+        if constexpr (isPoseWeight<std::remove_cvref_t<Arguments>>)
+        {
+            return std::tuple<std::remove_cvref_t<Arguments>>{arguments};
+        }
+        else
+        {
+            return std::tuple<>{};
+        }
+    }()...);
+    auto policies = std::tuple_cat([&] {
+        if constexpr (isPoseWeight<std::remove_cvref_t<Arguments>>)
+        {
+            return std::tuple<>{};
+        }
+        else
+        {
+            return std::forward_as_tuple(std::forward<Arguments>(arguments));
+        }
+    }()...);
+    return std::apply(
+        [&]<typename... Weights>(Weights &&... weight) {
+            return std::apply(
+                [&](auto &&... policy) {
+                    return measurementModel(
+                        PoseAction<Pose, Inverse, Held, std::remove_cvref_t<Weights>...>{
+                            point,
+                            std::tuple{std::forward<Weights>(weight)...}
+                        },
+                        reads(path<Pose>),
+                        std::forward<decltype(policy)>(policy)...
+                    );
+                },
+                std::move(policies)
+            );
+        },
+        std::move(weights)
+    );
+}
+
 template <typename PosePath, bool Inverse, typename Point, typename... Weights>
 struct PoseAction
 {
@@ -133,22 +195,51 @@ struct PoseAction
 
 private:
 
-    /** Adds the vector that \a weight names, times its weight, to \a sum, and its columns to \a jacobian. */
-    template <typename Pose, typename Value, typename Turn, typename Scalar, typename Vector, typename Sum, typename J>
+    /** Adds the vector that \a weight names, or the one element of it that its selection names, times its weight, to
+     * \a sum, and its columns to \a jacobian.
+     */
+    template <
+        typename Pose,
+        typename Value,
+        typename Turn,
+        typename Scalar,
+        typename Vector,
+        typename Selection,
+        typename Sum,
+        typename J>
     static void
     addWeighted(
         Pose const & pose,
         Value const & value,
         Turn const & turn,
-        OnPath<Scalar, Vector> const & weight,
+        OnPath<Scalar, Vector, Selection> const & weight,
         Sum & sum,
         J & jacobian
     )
     {
         using T = typename Sum::Scalar;
         constexpr int N = Pose::VectorDimension;
-        sum += T(weight.value) * block<Vector>(pose, value);
-        Eigen::Index const start = differenceBlockRows<Vector>(pose).start;
+        Eigen::Index start = 0;
+        if constexpr (std::is_same_v<Selection, NoSelection>)
+        {
+            static_assert(
+                !endsAtRepeated<AsTagPath<Vector>>,
+                "a weight on a Repeated vector of a pose names one of its elements: on(path<Feet>[k], c)"
+            );
+            sum += T(weight.value) * block<Vector>(pose, value);
+            start = differenceBlockRows<Vector>(pose).start;
+        }
+        else
+        {
+            static_assert(
+                RepetitionIndex<Selection>,
+                "a weight on a Repeated vector of a pose names one element, on(path<Feet>[k], c); a weight on several "
+                "is one on() of each"
+            );
+            auto const element = static_cast<Eigen::Index>(weight.selection);
+            sum += T(weight.value) * block<Vector>(pose, value, element);
+            start = diffIdx<Vector>(pose, element).first();
+        }
         if constexpr (Inverse)
         {
             jacobian.template middleCols<N>(start) = -T(weight.value) * Eigen::Matrix<T, N, N>::Identity();
@@ -189,49 +280,42 @@ localVelocity(Policies &&... policies)
 /** \ingroup Models
  * \returns the measurement model of a point fixed in the local frame of the PoseGroup at the tag path \a Pose,
  * observed in its parent frame: \f$ y = X \cdot b = R \, b_0 + \sum_i c_i v_i \f$, where \a point is \f$ b_0 \f$, a
- * vector in the local frame, and each of \a weights names one of the pose's vectors and its weight \f$ c_i \f$,
- * <tt>on<Position>(1.0)</tt>. A position fix through an antenna's lever arm is
- * <tt>observedInParent<Body>(arm, std::tuple{on<Position>(1.0)}, additiveNoise(R))</tt>, and a velocity fix names the
- * velocity with a zero point. \a policies are the model's others: its noise, and its output space if not plain.
+ * vector in the local frame. Among \a arguments, each number placed by on() names one of the pose's vectors and
+ * its weight \f$ c_i \f$, <tt>on<Position>(1.0)</tt>, or one element of a Repeated vector,
+ * <tt>on(path<Feet>[k], 1.0)</tt>; the others are the model's policies: its noise, and its output space if not
+ * plain. A position fix through an antenna's lever arm is
+ * <tt>observedInParent<Body>(arm, on<Position>(1.0), additiveNoise(R))</tt>, and a velocity fix names the
+ * velocity with a zero point.
  *
  * The model returns its Jacobian, \f$ R \, [G(b_0), \; c_i I] \f$ over the pose's local-frame differences, and a
  * measurement by it that names no method is linearized, and one that names no carry takes carries::Local: the update
  * of the left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".
  */
-template <typename Pose, typename Point, typename... Weights, typename... Policies>
+template <typename Pose, typename Point, typename... Arguments>
 [[nodiscard]] auto
-observedInParent(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
+observedInParent(Point const & point, Arguments &&... arguments)
 {
-    using Held = typename internal::CrtpDerived<Point>::PlainObject;
-    return measurementModel(
-        internal::PoseAction<Pose, false, Held, Weights...>{point, std::move(weights)},
-        reads(path<Pose>),
-        std::forward<Policies>(policies)...
-    );
+    return internal::poseActionModel<Pose, false>(point, std::forward<Arguments>(arguments)...);
 }
 
 /** \ingroup Models
  * \returns the measurement model of a point fixed in the parent frame, observed in the local frame of the
  * PoseGroup at the tag path \a Pose: \f$ y = X^{-1} \cdot b = R^T (b_0 - \sum_i c_i v_i) \f$, where \a point is
- * \f$ b_0 \f$, a vector in the parent frame, and each of \a weights names one of the pose's vectors and its weight \f$
- * c_i \f$. A landmark seen from the body is <tt>observedInLocal<Body>(landmark, std::tuple{on<Position>(1.0)},
- * additiveNoise(R))</tt>, and a magnetometer or a gravity direction names no vector.
+ * \f$ b_0 \f$, a vector in the parent frame, and \a arguments are weights and policies as for observedInParent().
+ * A landmark seen from the body is <tt>observedInLocal<Body>(landmark, on<Position>(1.0), additiveNoise(R))</tt>, a
+ * foot seen from the body <tt>observedInLocal<Body>(zero, on<Position>(-1.0), on(path<Feet>[k], 1.0), ...)</tt>,
+ * and a magnetometer or a gravity direction names no vector.
  *
  * The model returns its Jacobian, \f$ [-G(\hat y), \; -c_i I] \f$ over the pose's local-frame differences, which
  * depends on the estimate only through the predicted measurement. A measurement by it that names no method is
  * linearized, and one that names no carry takes carries::Parent: the update of the right-invariant extended Kalman
  * filter of \ref Barrau2017 "Barrau and Bonnabel (2017)".
  */
-template <typename Pose, typename Point, typename... Weights, typename... Policies>
+template <typename Pose, typename Point, typename... Arguments>
 [[nodiscard]] auto
-observedInLocal(Point const & point, std::tuple<Weights...> weights, Policies &&... policies)
+observedInLocal(Point const & point, Arguments &&... arguments)
 {
-    using Held = typename internal::CrtpDerived<Point>::PlainObject;
-    return measurementModel(
-        internal::PoseAction<Pose, true, Held, Weights...>{point, std::move(weights)},
-        reads(path<Pose>),
-        std::forward<Policies>(policies)...
-    );
+    return internal::poseActionModel<Pose, true>(point, std::forward<Arguments>(arguments)...);
 }
 
 }  // namespace Emrys

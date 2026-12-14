@@ -6,6 +6,7 @@
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Insertion.h>
+#include <EmrysFilter/Models/GroupModels.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Placement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
@@ -225,6 +226,41 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::MatrixXd const posterior = updated->branches[0].posterior.covarianceLower().selfadjointView<Eigen::Lower>();
     EXPECT_LT(posterior.trace(), after.trace());
     EXPECT_TRUE(updated->branches[0].posterior.mean().allFinite());
+
+    // The second foot alone seen from the body, R^T (f_1 - p), by weights on the position and on one element of the
+    // feet: the model's own Jacobian against the function's differentiated, under the same carry.
+    Eigen::Matrix3d const footNoise = 0.01 * Eigen::Matrix3d::Identity();
+    auto const secondFoot = Emrys::observedInLocal<Body>(
+        Eigen::Vector3d{Eigen::Vector3d::Zero()},
+        Emrys::on<Position>(1.0),
+        Emrys::on(path<Feet>[1], -1.0),
+        Emrys::outputSpace(Foot{}),
+        Emrys::additiveNoise(footNoise)
+    );
+    auto const secondFootByFunction = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Matrix<T, 3, 1> const foot = block<Feet>(in, x).template segment<3>(3);
+            return Eigen::Matrix<T, 3, 1>{q.conjugate() * (foot - block<Position>(in, x)).eval()};
+        },
+        Emrys::reads(path<Attitude>, path<Position>, path<Body, Feet>),
+        Emrys::outputSpace(Foot{}),
+        Emrys::additiveNoise(footNoise)
+    );
+    Eigen::Vector3d const seen{-0.2, 0.15, -0.62};
+    auto const byWeights = Emrys::update(predicted, Emrys::observe(secondFoot, seen));
+    auto const byFunction = Emrys::update(
+        predicted,
+        Emrys::observe(methods::linearized(), secondFootByFunction, seen, Emrys::carries::parent())
+    );
+    ASSERT_TRUE(byWeights.has_value() && byFunction.has_value());
+    auto const & weighted = byWeights->branches[0].posterior;
+    auto const & differentiated = byFunction->branches[0].posterior;
+    EXPECT_LT((weighted.mean() - differentiated.mean()).norm(), 1e-11);
+    Eigen::MatrixXd const weightedCovariance = weighted.covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::MatrixXd const differentiatedCovariance =
+        differentiated.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((weightedCovariance - differentiatedCovariance).norm(), 1e-11);
 }
 
 }  // namespace

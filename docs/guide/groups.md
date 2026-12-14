@@ -1055,6 +1055,10 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > - *The spelling of $b$:* the weights are variadic `on<>()` items, told apart by type as the other
 >   named arguments are, and one element of a `Repeated` is weighted as `marginal<Path>(element)`
 >   chooses one: `observedInLocal<Body>(zero, on<Position>(-1.0), on<Feet>(1.0, foot), ...)`.
+>   *Built 2026-12-14* with the element spelled as the library already places a value on one
+>   repetition [placed-repetitions], `on(path<Feet>[foot], 1.0)`, rather than by a second spelling
+>   of the same thing. A weight on a whole `Repeated` vector, or on several of its elements in one
+>   `on()`, is a compile error; a weight on several is one `on()` of each.
 > - *What backs it:* "the library does not differentiate at each step" is behavior, which a test
 >   checks by counting the evaluations in dual numbers, none. A claim about cost is made only with
 >   the benchmark of the invariant filter's step against a hand-written one
@@ -1452,8 +1456,9 @@ nor the negative compile tests, the sanitizers, or libc++.
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
   carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates]
   defines `affine()` by $\boxplus$ and [fixed-step-models] caches a group block's $F$ (Q8).
-- `affine()` on a group block, the variadic `on<>()` weights of $b$ with an element, the test that
-  counts differentiations, and the example's mechanization writing its Jacobian (Q8).
+- `affine()` on a group block and the test that counts differentiations (Q8); the variadic
+  `on<>()` weights, the example's mechanization writing its Jacobian, and the closed right Jacobian
+  are built.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.
@@ -1479,9 +1484,10 @@ raised, and the decision follows it.
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
    overloads, and the free functions keep their names and return coefficients, which waits on
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
-8. *Decided 2026-12-13, not built:* `affine()` on a group block, defined by $\boxplus$; variadic
-   `on<>()` weights with an element; a test for no differentiation, a claim about cost only with a
-   benchmark; and the example's Jacobian and a closed right Jacobian before landing. (§7)
+8. *Decided 2026-12-13, built but `affine()` and the test:* `affine()` on a group block, defined by
+   $\boxplus$; variadic `on<>()` weights with an element (built); a test for no differentiation, a
+   claim about cost only with a benchmark; and the example's Jacobian and a closed right Jacobian
+   before landing (both built). (§7)
 9. *Decided 2026-12-13, built but Q12's column:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)

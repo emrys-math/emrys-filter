@@ -3004,6 +3004,58 @@ holdWith(Noise noise)
     [[maybe_unused]] auto const predicted = Emrys::propagate(prior, Emrys::fixedStep(hold, 1.0));
 }
 
+struct Mark : Emrys::Linear<2>
+{};
+
+struct Marks : Emrys::Repeated<Mark, 3>
+{
+    using Repeated::Repeated;
+};
+
+struct Marked : Emrys::PoseGroup<Heading, Position, Marks>
+{
+    using PoseGroup::PoseGroup;
+};
+
+/** Updates a prior over Marked by a mark seen from the pose, with the weight \a weight on the marks. */
+template <typename Weight>
+[[maybe_unused]] void
+seeMarksWith(Weight weight)
+{
+    auto const seen = Emrys::observedInLocal<Marked>(
+        Eigen::Vector2d{Eigen::Vector2d::Zero()},
+        Emrys::on<Position>(1.0),
+        weight,
+        Emrys::outputSpace(Mark{}),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    auto const space = Marked{Heading{}, Position{}, Marks{Mark{}, 2}};
+    Eigen::Index const n = Emrys::valueDimension(space);
+    Eigen::Index const d = Emrys::differenceDimension(space);
+    auto const prior = Emrys::GaussianParams<Marked>{
+        space,
+        Emrys::ValueVector<Marked>{Emrys::ValueVector<Marked>::Zero(n)},
+        Emrys::DifferenceMatrix<Marked>{Emrys::DifferenceMatrix<Marked>::Identity(d, d)}
+    };
+    [[maybe_unused]] auto const posterior = Emrys::update(prior, Emrys::observe(seen, Eigen::Vector2d{1.0, 2.0}));
+}
+
+#if defined(WEIGHT_ON_A_WHOLE_REPEATED_VECTOR)  // static_assert: GroupModels.h: a weight on a Repeated vector of a
+[[maybe_unused]] void
+weightOnAWholeRepeatedVector()
+{
+    seeMarksWith(Emrys::on<Marks>(-1.0));
+}
+#endif
+
+#if defined(WEIGHT_ON_SEVERAL_ELEMENTS)  // static_assert: GroupModels.h: a weight on several is one on() of each
+[[maybe_unused]] void
+weightOnSeveralElements()
+{
+    seeMarksWith(Emrys::on(Emrys::path<Marks>[Eigen::seqN(0, 2)], -1.0));
+}
+#endif
+
 #if defined(PLAIN_MATRIX_ON_A_POSE_VECTOR)  // static_assert: NamedArguments.h: a matrix of noise on a vector of a
 [[maybe_unused]] void
 plainMatrixOnAPoseVector()
