@@ -516,6 +516,59 @@ TEST(GroupParts, AsCompositeTurnsTheVectorsDifferencesIntoTheirOwnCoordinates)
     EXPECT_LT((bodyCov - p.topLeftCorner<12, 12>()).norm(), 1e-14);
 }
 
+// asSpace<>() takes a Gaussian to the same space with a group's differences in the other frame: the pose's by its
+// adjoint at the mean, Ad P Ad^T, and back by the inverse's. It is exact: the difference xi in the local frame and
+// Ad xi in the parent frame step to the same value, so the two Gaussians are one distribution.
+TEST(GroupParts, AsSpaceTurnsAGroupIntoTheOtherFrameByItsAdjoint)
+{
+    struct WorldAttitude : UnitQuaternion<Emrys::frames::Parent>
+    {};
+
+    struct WorldBody : PoseGroup<WorldAttitude, Velocity, Position, Foot, Emrys::frames::Parent>
+    {};
+
+    using WorldState = Composite<WorldBody, Bias>;
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    auto const world = Emrys::asSpace<WorldState>(prior);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(world.space())>, WorldState>);
+    EXPECT_EQ(world.mean(), prior.mean());
+
+    StateMatrix ad = StateMatrix::Identity();
+    ad.topLeftCorner<12, 12>() = Emrys::adjoint<Body>(priorMean().head<13>().eval());
+    StateMatrix const p = priorCovariance();
+    StateMatrix const cov = world.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((cov - ad * p * ad.transpose()).norm(), 1e-13);
+
+    Eigen::Matrix<double, 15, 1> xi;
+    xi << 0.3, -0.2, 0.1, 0.5, -0.4, 0.2, 1.0, 0.3, -0.6, 0.2, 0.1, -0.3, 0.01, 0.02, -0.03;
+    StateVector const fromLocal = Emrys::plus<State>(priorMean(), xi);
+    StateVector const fromWorld = Emrys::plus<WorldState>(priorMean(), (ad * xi).eval());
+    EXPECT_LT(Emrys::minus<State>(fromWorld, fromLocal).norm(), 1e-12);
+
+    auto const back = Emrys::asSpace<State>(world);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, State>);
+    EXPECT_EQ(back.mean(), prior.mean());
+    StateMatrix const roundTrip = back.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((roundTrip - p).norm(), 1e-12);
+
+    // A rotation alone, and a target of the same frames, which changes nothing.
+    using Turning = Composite<Attitude, Bias>;
+    using WorldTurning = Composite<WorldAttitude, Bias>;
+    Eigen::Matrix<double, 7, 1> q;
+    q << priorMean().head<4>(), 0.01, -0.02, 0.03;
+    Eigen::Matrix<double, 6, 6> const turningCov =
+        p.bottomRightCorner<6, 6>() + 0.1 * Eigen::Matrix<double, 6, 6>::Identity();
+    auto const turning = GaussianParams<Turning>{q, turningCov};
+    auto const worldTurning = Emrys::asSpace<WorldTurning>(turning);
+    Eigen::Matrix<double, 6, 6> turn = Eigen::Matrix<double, 6, 6>::Identity();
+    turn.topLeftCorner<3, 3>() = Emrys::adjoint<Attitude>(q.head<4>().eval());
+    Eigen::Matrix<double, 6, 6> const turned = worldTurning.covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((turned - turn * turningCov * turn.transpose()).norm(), 1e-13);
+    Eigen::Matrix<double, 6, 6> const same =
+        Emrys::asSpace<Turning>(turning).covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_LT((same - turningCov).norm(), 1e-15);
+}
+
 // A tree's conversions, marginals, and conditional: a node's marginal without its parent is exact, its vector's
 // differences are turned by its own rotation, and given the parent's rotation the child remains a pose, as in the
 // Composite of the nodes.

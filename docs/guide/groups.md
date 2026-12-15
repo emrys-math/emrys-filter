@@ -1663,7 +1663,7 @@ raised, and the decision follows it.
 13. *Decided and built 2026-12-14:* a sigma-point method factors a group block out, carrying each
     point's Jacobian to the charts at the block's mean and the output's mean; not exact, its error
     of fourth order in the spread. (§7)
-14. *Decided 2026-12-14, spelled 2026-12-15, built but `asSpace<>()` and the benchmark:* a group
+14. *Decided 2026-12-14, spelled 2026-12-15, built 2026-12-15:* a group
     whose product does not commute takes the frame of its differences as a template parameter,
     `frames::Local` or `frames::Parent`; `isAbelian<S>`; the carries stay the update's, each the
     identity in its own frame; a sigma-point method spreads in the space's frame and defaults to

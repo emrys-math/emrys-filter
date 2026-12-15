@@ -1146,6 +1146,14 @@ struct Palm : Emrys::Linear<3>
 struct Hand : Emrys::PoseGroup<Attitude, Palm, Rig>
 {};
 
+#if defined(AS_SPACE_OF_ANOTHER_SPACE)  // static_assert: PoseConversion.h: asSpace<Target>() turns a Gaussian into
+[[maybe_unused]] void
+asSpaceOfAnotherSpace(Emrys::GaussianParams<Arm> const & arm)
+{
+    [[maybe_unused]] auto const hand = Emrys::asSpace<Hand>(arm);
+}
+#endif
+
 #if defined(JOIN_OF_SIBLINGS)  // static_assert: PoseConversion.h: join() puts Gaussians over poses that share a
 [[maybe_unused]] void
 joinOfSiblings(Emrys::GaussianParams<Drift> const & drift, Emrys::GaussianParams<Offset> const & offset)

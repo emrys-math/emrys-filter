@@ -2,10 +2,12 @@
 
 /** \file
  * asComposite() and asPose<>(), which turn a Gaussian over a space with a PoseGroup into one over the Composite of
- * the pose's blocks and back (docs/guide/groups.md, question 10). Read Gaussian.h first.
+ * the pose's blocks and back (docs/guide/groups.md, question 10), and asSpace<>(), which turns one into the same
+ * space with its groups' differences in the other frame (question 14). Read Gaussian.h first.
  */
 
 #include <cstddef>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -15,6 +17,7 @@
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Reset.h>
+#include <EmrysFilter/Spaces/UnitQuaternion.h>
 
 namespace Emrys
 {
@@ -226,7 +229,190 @@ turnVectorRows(Posed const & posed, Mean const & mean, Cov & cov)
     }
 }
 
+/** Declared, never defined: matched by a pointer to a UnitQuaternion or a tag derived from one. */
+template <typename Frame>
+Frame *
+unitQuaternionFrame(UnitQuaternion<Frame> const *);
+
+/** A UnitQuaternion, or a tag derived from one. */
+template <typename T>
+concept IsUnitQuaternion = requires(T const * t) { unitQuaternionFrame(t); };
+
+template <typename A, typename B>
+[[nodiscard]] consteval bool
+sameUpToFrame();
+
+/** \returns whether the std::tuple types \a A and \a B hold blocks that are pairwise sameUpToFrame() */
+template <typename... A, typename... B>
+[[nodiscard]] consteval bool
+blocksSameUpToFrame(std::tuple<A...> *, std::tuple<B...> *)
+{
+    if constexpr (sizeof...(A) != sizeof...(B))
+    {
+        return false;
+    }
+    else
+    {
+        return (sameUpToFrame<A, B>() && ...);
+    }
+}
+
+/** \returns whether the space \a B is the space \a A with the differences of none, some, or all of its groups in the
+ * other frame: the same Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, the same linear
+ * blocks up to their tags, and otherwise the same types.
+ */
+template <typename A, typename B>
+[[nodiscard]] consteval bool
+sameUpToFrame()
+{
+    if constexpr (std::is_same_v<A, B>)
+    {
+        return true;
+    }
+    else if constexpr (IsComposite<A> && IsComposite<B>)
+    {
+        return blocksSameUpToFrame(
+            static_cast<CompositeBlocks<A> *>(nullptr),
+            static_cast<CompositeBlocks<B> *>(nullptr)
+        );
+    }
+    else if constexpr (IsRepeated<A> && IsRepeated<B>)
+    {
+        return A::MaxCount == B::MaxCount && sameUpToFrame<RepeatedBlock<A>, RepeatedBlock<B>>();
+    }
+    else if constexpr (IsPoseGroup<A> && IsPoseGroup<B>)
+    {
+        return blocksSameUpToFrame(
+            static_cast<std::remove_pointer_t<decltype(extendedPoseBlocks(std::declval<A const *>()))> *>(nullptr),
+            static_cast<std::remove_pointer_t<decltype(extendedPoseBlocks(std::declval<B const *>()))> *>(nullptr)
+        );
+    }
+    else if constexpr (IsUnitQuaternion<A> && IsUnitQuaternion<B>)
+    {
+        return true;
+    }
+    else if constexpr (isLinear<A> && isLinear<B>)
+    {
+        return valueDimensionAtCompileTime<A> == valueDimensionAtCompileTime<B>
+            && maxValueDimensionAtCompileTime<A> == maxValueDimensionAtCompileTime<B>;
+    }
+    else
+    {
+        return false;
+    }
+}
+
+/** Writes into \a turn, the identity where no group changes frame, the derivative at \a mean of the differences of
+ * \a target in those of \a source, sameUpToFrame(), from the first value and difference at \a valueStart and
+ * \a differenceStart: for a group whose frame changes, \f$ \mathrm{Ad}_X \f$ from the local frame to the parent and
+ * \f$ \mathrm{Ad}_{X^{-1}} \f$ back.
+ */
+template <typename Source, typename Target, typename Mean, typename Turn>
+void
+frameTurnInto(
+    Source const & source,
+    Target const & target,
+    Mean const & mean,
+    Turn & turn,
+    Eigen::Index valueStart,
+    Eigen::Index differenceStart
+)
+{
+    if constexpr (IsPoseGroup<Source> || IsUnitQuaternion<Source>)
+    {
+        if constexpr (isParentFrame<Source> != isParentFrame<Target>)
+        {
+            Eigen::Index const d = differenceDimension(source);
+            auto const at = mean.segment(valueStart, valueDimension(source)).eval();
+            turn.block(differenceStart, differenceStart, d, d) =
+                isParentFrame<Source> ? Emrys::adjoint(source, Emrys::inverse(source, at)) : Emrys::adjoint(source, at);
+        }
+    }
+    else if constexpr (IsComposite<Source>)
+    {
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            ((frameTurnInto(
+                  source.template block<I>(),
+                  target.template block<I>(),
+                  mean,
+                  turn,
+                  valueStart,
+                  differenceStart
+              ),
+              valueStart += valueDimension(source.template block<I>()),
+              differenceStart += differenceDimension(source.template block<I>())),
+             ...);
+        }(std::make_index_sequence<std::tuple_size_v<CompositeBlocks<Source>>>{});
+    }
+    else if constexpr (IsRepeated<Source>)
+    {
+        EMRYS_FILTER_ASSERT(
+            source.count() == target.count() && "asSpace<Target>() takes a target with as many repetitions"
+        );
+        Eigen::Index const v = valueDimension(source.block());
+        Eigen::Index const k = differenceDimension(source.block());
+        for (Eigen::Index i = 0; i < source.count(); ++i)
+        {
+            frameTurnInto(source.block(), target.block(), mean, turn, valueStart + i * v, differenceStart + i * k);
+        }
+    }
+}
+
 }  // namespace internal
+
+/** \ingroup Distributions
+ * \returns \a gaussian over \a target, the space of \a gaussian with the differences of some of its groups in the
+ * other frame: the same mean, and the covariance \f$ T P T^T \f$, with \f$ T \f$ the identity but for each group
+ * whose frame changes, where it is \f$ \mathrm{Ad}_{\hat{X}} \f$ from the local frame to the parent and
+ * \f$ \mathrm{Ad}_{\hat{X}^{-1}} \f$ back, at the group's mean \f$ \hat{X} \f$ (docs/guide/groups.md, question 14).
+ *
+ * It is exact: the two frames' differences at the mean are related by \f$ \hat{X} \cdot \mathrm{Exp}(\xi) =
+ * \mathrm{Exp}(\mathrm{Ad}_{\hat{X}} \xi) \cdot \hat{X} \f$, which is linear, so the Gaussian over one is the
+ * Gaussian over the other. It is how a filter in one frame takes a prior, or gives an estimate, in the other:
+ * \code
+ * struct WorldAttitude : UnitQuaternion<frames::Parent> {};
+ * struct WorldBody : PoseGroup<WorldAttitude, Velocity, Position, frames::Parent> {};
+ * auto const world = asSpace<Composite<WorldBody, Bias>>(local);
+ * \endcode
+ * \a Target is refused at compile time unless it is the space of \a gaussian with only frames changed: the same
+ * Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, its linear blocks of the same sizes
+ * but under any tags. \a target is \a Target{} unless given, and must have the same dimensions as the space of
+ * \a gaussian.
+ */
+template <typename Target, typename Source>
+    requires internal::HasGaussianMoments<Source>
+[[nodiscard]] auto
+asSpace(Source const & gaussian, Target const & target = Target{})
+{
+    using Space = std::remove_cvref_t<decltype(gaussian.space())>;
+    using Scalar = typename std::remove_cvref_t<decltype(gaussian.mean())>::Scalar;
+    constexpr bool sameSpace = internal::sameUpToFrame<Space, Target>();
+    static_assert(
+        sameSpace,
+        "asSpace<Target>() turns a Gaussian into the same space with the differences of some of its groups in the "
+        "other frame: the target has the same Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same "
+        "order, and linear blocks of the same sizes"
+    );
+    if constexpr (sameSpace)
+    {
+        auto const & space = gaussian.space();
+        EMRYS_FILTER_ASSERT(
+            valueDimension(target) == valueDimension(space) && differenceDimension(target) == differenceDimension(space)
+            && "asSpace<Target>() takes a target with the dimensions of the Gaussian's space"
+        );
+        DifferenceMatrix<Space, Space, Scalar> cov = gaussian.covarianceLower();
+        cov = gaussian.covarianceLower().template selfadjointView<Eigen::Lower>();
+        DifferenceMatrix<Space, Space, Scalar> turn =
+            DifferenceMatrix<Space, Space, Scalar>::Identity(differenceDimension(space), differenceDimension(space));
+        internal::frameTurnInto(space, target, gaussian.mean(), turn, 0, 0);
+        DifferenceMatrix<Space, Space, Scalar> turned = turn * cov * turn.transpose();
+        return GaussianParams<Target, Scalar>{target, gaussian.mean().eval(), std::move(turned)};
+    }
+    else
+    {
+        return GaussianParams<Target, Scalar>{};
+    }
+}
 
 /** \ingroup Distributions
  * \returns \a gaussian over the space with each PoseGroup in it turned into the Composite of the pose's blocks: the
