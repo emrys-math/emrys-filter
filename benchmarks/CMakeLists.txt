@@ -112,6 +112,10 @@ if(EMRYS_FILTER_BENCHMARK_OPENCV)
 endif()
 
 if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs)
+  # Included here as well as in tests/: before CMake 3.29 the module keeps the path of its discovery
+  # script in a variable of the directory that includes it, and without it gtest_discover_tests()
+  # below registers only a failing placeholder.
+  include(GoogleTest)
   add_executable(emrys_filter_benchmark_tests
     heap_counter.cpp
     ranging/agreement.cpp
