@@ -124,6 +124,8 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs)
     particles/allocation.cpp
     attitude/agreement.cpp
     attitude/allocation.cpp
+    invariant/agreement.cpp
+    invariant/allocation.cpp
   )
   target_link_libraries(emrys_filter_benchmark_tests PRIVATE
     EmrysFilter::EmrysFilter
@@ -172,7 +174,7 @@ endif()
 
 if(EMRYS_FILTER_BUILD_BENCHMARKS)
   # One runner per problem, each timing its EmrysFilter implementation against its plain-Eigen one.
-  foreach(problem ranging attitude particles)
+  foreach(problem ranging attitude invariant particles)
     add_executable(emrys_filter_${problem}_benchmark
       ${problem}/benchmark.cpp
     )
@@ -183,6 +185,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   set(benchmark_commands
     COMMAND emrys_filter_ranging_benchmark
     COMMAND emrys_filter_attitude_benchmark
+    COMMAND emrys_filter_invariant_benchmark
     COMMAND emrys_filter_particles_benchmark
   )
   # The ranging filters against mherb/kalman's, each filter kind's cases in each scalar in a
@@ -273,6 +276,13 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
       )
     endforeach()
   endforeach()
+  # The invariant filter has one linearization, the one its models return.
+  emrys_filter_compile_cost_unit(emrys_filter_compile_cost_invariant_eigen
+    invariant/compile_cost.cpp "invariant, plain Eigen" "" COMPILE_COST_EMRYS=0
+  )
+  emrys_filter_compile_cost_unit(emrys_filter_compile_cost_invariant_emrys
+    invariant/compile_cost.cpp "invariant, EmrysFilter" emrys_filter_compile_cost_invariant_eigen COMPILE_COST_EMRYS=1
+  )
   # The plain-Eigen particle filter computes its likelihood one way, and is the reference for both
   # of EmrysFilter's.
   emrys_filter_compile_cost_unit(emrys_filter_compile_cost_particles_eigen
