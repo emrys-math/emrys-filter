@@ -3338,7 +3338,17 @@ parentRootWithAffine()
         Emrys::affine(Emrys::path<Speed>),
         Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>::Identity())
     );
-    auto const model = Emrys::blockwise(Emrys::RandomWalk<Planar>{0.1}, drift);
+    // The pose is held by a function that names no affine(), so the transform spreads points over it: a random
+    // walk on it would be affine, and leave nothing to spread.
+    auto const hold = Emrys::processModel(
+        [](auto const & in, auto const & x, double) {
+            return Emrys::block<Planar>(in, x).eval();
+        },
+        Emrys::reads(Emrys::path<Planar>),
+        Emrys::writes(Emrys::path<Planar>),
+        Emrys::additiveNoise(Emrys::DifferenceMatrix<Planar>::Identity())
+    );
+    auto const model = Emrys::blockwise(hold, drift);
     [[maybe_unused]] auto const predicted = Emrys::propagate(
         prior,
         Emrys::fixedStep(model, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))

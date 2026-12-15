@@ -18,7 +18,9 @@
 
 #include <Eigen/Geometry>
 
+#include <cmath>
 #include <type_traits>
+#include <utility>
 
 using Emrys::block;
 using Emrys::Composite;
@@ -459,6 +461,122 @@ TEST(GroupModels, TheSmootherUnderACarryIsTheInvariantRtsSmoother)
     history.push(joint);
     history.smooth(smoothedNext, carries::parent());
     EXPECT_LT((covarianceOf(history.front().smoothed) - rightCov).norm(), 1e-10);
+}
+
+// An attitude turned at a gyro's rate less its bias, R' = R Exp((omega - b) dt), b' = b, declared affine() in the
+// attitude, which it is given the bias: f(R [+] d) [-] f(R) = Exp(-(omega - b) dt)'s adjoint times d at every R.
+// It counts its calls in \a calls.
+template <bool Affine, bool Batched>
+auto
+gyro(int & calls)
+{
+    auto const turnOf = []<typename T>(auto const & in, auto const & column, double dt) {
+        Eigen::Matrix<T, 3, 1> const rate{T(0.3), T(-0.5), T(0.8)};
+        return Emrys::DifferenceVector<Attitude, T>{(rate - block<Bias>(in, column)) * T(dt)};
+    };
+    auto const step = [&calls, turnOf](auto const & in, auto const & out, auto const & x, double dt) {
+        using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+        ++calls;
+        auto y = Emrys::zeros<T>(out);
+        block<Attitude>(out, y) =
+            Emrys::plus<Attitude>(block<Attitude>(in, x), turnOf.template operator()<T>(in, x, dt));
+        block<Bias>(out, y) = block<Bias>(in, x);
+        return y;
+    };
+    auto const batchedStep = [&calls, turnOf](auto const & in, auto const & out, auto const & x, double dt, auto & y) {
+        using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+        ++calls;
+        auto && values = Emrys::values(y);
+        for (Eigen::Index j = 0; j < x.cols(); ++j)
+        {
+            block<Attitude>(out, values.col(j)) =
+                Emrys::plus<Attitude>(block<Attitude>(in, x.col(j)), turnOf.template operator()<T>(in, x.col(j), dt));
+        }
+        block<Bias>(out, values) = block<Bias>(in, x);
+    };
+    auto const noise = Emrys::continuousNoise(Emrys::on<Attitude>(1e-6), Emrys::on<Bias>(1e-6));
+    auto const reads = Emrys::reads(path<Attitude>, path<Bias>);
+    auto const writes = Emrys::writes(path<Attitude>, path<Bias>);
+    if constexpr (Batched)
+    {
+        return Emrys::processModel(batchedStep, Emrys::batched(), reads, writes, Emrys::affine(path<Attitude>), noise);
+    }
+    else if constexpr (Affine)
+    {
+        return Emrys::processModel(step, reads, writes, Emrys::affine(path<Attitude>), noise);
+    }
+    else
+    {
+        return Emrys::processModel(step, reads, writes, noise);
+    }
+}
+
+GaussianParams<Composite<Attitude, Bias>>
+gyroPrior(double scale)
+{
+    using Gyro = Composite<Attitude, Bias>;
+    Emrys::ValueVector<Gyro> mean;
+    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.05, -0.02, 0.03;
+    Emrys::DifferenceMatrix<Gyro> a = Emrys::DifferenceMatrix<Gyro>::Identity();
+    for (int i = 0; i < 6; ++i)
+    {
+        for (int j = 0; j < 6; ++j)
+        {
+            a(i, j) += 0.4 * std::sin(1.0 + 3.0 * i + 7.0 * j);
+        }
+    }
+    return GaussianParams<Gyro>{mean, scale * a * a.transpose()};
+}
+
+// A sigma-point method factors a group block that affine() names out of its transform: its points spread over the
+// bias alone, and each point's Jacobian in the attitude is carried from the point's chart to the chart at the
+// attitude's mean, and from the chart of the point's output to the chart at the output's mean
+// (decisions.md [affine-coordinates]). On a group the factoring is not exact, as it is on a linear block; what it
+// leaves out is of fourth order in the spread, the order at which the unscented transform over every coordinate
+// errs, so its error falls sixteenfold as the covariance falls fourfold. Without the carry the error is of the same
+// order but larger, more than twice the unscented transform's in this model, which the bound below refuses.
+TEST(GroupModels, ASigmaPointMethodFactorsAGroupBlockOut)
+{
+    using Gyro = Composite<Attitude, Bias>;
+    int calls = 0;
+    double const dt = 1.0;
+    auto const full = [](GaussianParams<Gyro> const & g) {
+        return Emrys::DifferenceMatrix<Gyro>{g.covarianceLower().selfadjointView<Eigen::Lower>()};
+    };
+    auto const errors = [&](double scale) {
+        auto const prior = gyroPrior(scale);
+        auto const reference = Emrys::propagate(methods::gaussHermite<3>(), prior, gyro<false, false>(calls), dt);
+        calls = 0;
+        auto const spread = Emrys::propagate(methods::unscented(), prior, gyro<false, false>(calls), dt);
+        int const spreadCalls = calls;
+        calls = 0;
+        auto const factored = Emrys::propagate(methods::unscented(), prior, gyro<true, false>(calls), dt);
+        // Points over the bias alone: 2 * 3 + 1 of them, against 2 * 6 + 1 over every coordinate.
+        EXPECT_EQ(spreadCalls, 13);
+        EXPECT_EQ(calls, 7);
+        EXPECT_LT(Emrys::minus<Gyro>(factored.mean(), spread.mean()).norm(), 1e-6);
+        return std::pair{(full(factored) - full(reference)).norm(), (full(spread) - full(reference)).norm()};
+    };
+    auto const [wider, widerSpread] = errors(0.0016);
+    auto const [narrower, narrowerSpread] = errors(0.0004);
+    EXPECT_GT(wider / narrower, 12.0);
+    EXPECT_GT(widerSpread / narrowerSpread, 12.0);
+    EXPECT_LT(narrower, 2.0 * narrowerSpread);
+}
+
+// A batched function differentiated by the library is differentiated in the group block's own chart, as a function
+// of one point is: the factored transform through it agrees with the one through the unbatched function.
+TEST(GroupModels, ABatchedFunctionFactorsAGroupBlockOut)
+{
+    using Gyro = Composite<Attitude, Bias>;
+    int calls = 0;
+    auto const prior = gyroPrior(0.01);
+    auto const one = Emrys::propagate(methods::unscented(), prior, gyro<true, false>(calls), 1.0);
+    calls = 0;
+    auto const batched = Emrys::propagate(methods::unscented(), prior, gyro<true, true>(calls), 1.0);
+    EXPECT_EQ(calls, 1);
+    EXPECT_LT(Emrys::minus<Gyro>(batched.mean(), one.mean()).norm(), 1e-13);
+    EXPECT_LT((batched.covarianceLower() - one.covarianceLower()).norm(), 1e-13);
 }
 
 }  // namespace

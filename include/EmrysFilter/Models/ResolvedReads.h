@@ -1450,8 +1450,9 @@ public:
         }
     }
 
-    /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
-     * linear space, and a block of the state or an uncertain input, since a sure input has no spread. A part of
+    /** \returns whether item \a I is one the method factors out: named in the model's affine(), and a block of the
+     * state or an uncertain input, since a sure input has no spread, in a linear space or one that is not, such as a
+     * group (decisions.md [affine-coordinates]). A part of
      * a PoseGroup is not factored out: its rows are steps on the pose's right side, in which a function
      * affine in the part is affine only given the rotation (docs/guide/groups.md).
      */
@@ -1463,11 +1464,11 @@ public:
         using Name = typename Item<I>::NameType;
         if constexpr (inState(I))
         {
-            return affineNames<AffineArgument, Name> && isLinear<Name> && itemPart<I>() == PosePart::none;
+            return affineNames<AffineArgument, Name> && itemPart<I>() == PosePart::none;
         }
         else
         {
-            return affineNames<AffineArgument, Name> && isLinear<Name> && argumentIsUncertain(I);
+            return affineNames<AffineArgument, Name> && argumentIsUncertain(I);
         }
     }
 

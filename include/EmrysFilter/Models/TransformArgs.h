@@ -27,6 +27,7 @@
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Indexing.h>
+#include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>
 #include <EmrysFilter/Spaces/TagPath.h>
@@ -530,6 +531,23 @@ argInput(Arg const & arg)
     }
 }
 
+/** Whether the argument \a Arg is sure, or uncertain in a space with an identity reset (hasIdentityReset), so that
+ * its reset Jacobian is the identity at every step.
+ */
+template <typename Arg>
+[[nodiscard]] consteval bool
+argHasIdentityReset()
+{
+    if constexpr (ArgTraits<Arg>::isUncertain)
+    {
+        return hasIdentityReset<std::remove_cvref_t<decltype(argInput(std::declval<Arg const &>()).space())>>;
+    }
+    else
+    {
+        return true;
+    }
+}
+
 /** The first of the types that is not \c void: the uncertain inputs' scalar among the arguments'. */
 template <typename First, typename... Rest>
 struct FirstNonVoidOf
@@ -727,6 +745,11 @@ public:
      * second differences of its outputs (decisions.md [splitting-hooks]).
      */
     static constexpr bool KeepsSecondDifferences = ArgInfo::keepsSecondDifferences;
+
+    /** Whether every uncertain input's space has an identity reset (hasIdentityReset), so that the joint input's
+     * reset Jacobian is the identity at every step (resetJacobianIn()).
+     */
+    static constexpr bool InputsHaveIdentityReset = (argHasIdentityReset<Args>() && ...);
 
     /** What a sigma-point method computes over the joint input, the root form (decisions.md [linearization-forms]):
      * the output mean, the block-diagonal root \f$ S \f$ of the joint covariance that spread the
@@ -1263,6 +1286,65 @@ public:
     differenceOffset(std::size_t i) const
     {
         return m_differenceOffsets[i];
+    }
+
+    /** Writes through \a out the joint input's reset Jacobian (resetJacobian(), decisions.md [covariance-reset]) at
+     * the joint value \a x and the joint step \a d, in the joint input's difference coordinates \a coordinates
+     * alone: block-diagonal by input, each input's from its own space, and the identity in an input whose space
+     * has an identity reset or that holds none of \a coordinates.
+     * \returns whether any input's was written, so that a caller need not apply the identity
+     */
+    template <typename X, typename D, typename Coordinates, typename Out>
+    bool
+    resetJacobianIn(
+        Eigen::MatrixBase<X> const & x,
+        Eigen::MatrixBase<D> const & d,
+        Coordinates const & coordinates,
+        Out & out
+    ) const
+    {
+        Index const l = coordinates.size();
+        out.setIdentity(l, l);
+        bool written = false;
+        forEachUncertain([&]<std::size_t I>(auto const & input) {
+            using InputSpace = std::remove_cvref_t<decltype(input.space())>;
+            if constexpr (!hasIdentityReset<InputSpace>)
+            {
+                Index const start = m_differenceOffsets[I];
+                Index const size = input.differenceDimension();
+                auto const holds = [&](Index j) {
+                    return coordinates(j) >= start && coordinates(j) < start + size;
+                };
+                bool any = false;
+                for (Index j = 0; j < l; ++j)
+                {
+                    any = any || holds(j);
+                }
+                if (!any)
+                {
+                    return;
+                }
+                constexpr int Values = internal::rowsAtCompileTime<false, InputSpace>;
+                constexpr int Differences = internal::rowsAtCompileTime<true, InputSpace>;
+                auto const reset = Emrys::resetJacobian(
+                    input.space(),
+                    internal::middleRowsOf<Values>(x, m_offsets[I], input.valueDimension()),
+                    internal::middleRowsOf<Differences>(d, start, size)
+                );
+                for (Index j = 0; j < l; ++j)
+                {
+                    for (Index k = 0; k < l; ++k)
+                    {
+                        if (holds(j) && holds(k))
+                        {
+                            out(j, k) = reset(coordinates(j) - start, coordinates(k) - start);
+                        }
+                    }
+                }
+                written = true;
+            }
+        });
+        return written;
     }
 
     /** \returns the distribution of the output from \a result, what the method computed over the

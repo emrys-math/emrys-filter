@@ -28,6 +28,7 @@
 
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
+#include <Eigen/LU>
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Execution.h>
@@ -1736,7 +1737,11 @@ evaluateWithAffineJacobians(
  * \f$ P_{a|n} = P_{aa} - P_{an} P_{nn}^{-1} P_{na} \f$, through \a f exactly with its Jacobian \f$ H \f$ in
  * them (valueWithAffineJacobian()): the output adds \f$ H P_{a|n} H^T \f$ at each point. With
  * \ref Julier2004 "Julier and Uhlmann (2004)"'s points over \f$ x_n \f$ this is the marginalized transform of
- * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)".
+ * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)". On a block or an output that is not linear, the mean is
+ * \f$ \mu_a \boxplus P_{an} P_{nn}^{-1} (x_n \boxminus \mu_n) \f$ and each point's \f$ H \f$ is carried, to first
+ * order in \f$ P_{a|n} \f$, to the chart at \f$ \mu_a \f$ and the chart at the output's mean, by the reset
+ * Jacobians of the input at the point's step and of the output at its mean; the transform is then not exact, and
+ * what it leaves out is of fourth order in the spread.
  */
 template <typename Problem, int AffineSize, int AffineMaxSize, typename Points, typename Use>
 decltype(auto)
@@ -1848,11 +1853,14 @@ withFactoredPoints(
     // it is its own mean and does not deviate, so it adds nothing to Omega_a.
     auto const & shared = method.shared;
     bool const anyShared = shared.size() > 0 && shared.maxCoeff() > 0;
+    // Whether the shared columns are read at the first point alone: not once carryJacobians() has carried them,
+    // since a column the same at every point in the points' own charts differs in the charts it is carried to.
+    bool sharedAtFirst = anyShared;
     auto const affineParts = [&](auto const & jacobians, auto const & pointWeights) {
         Index const count = pointWeights.size();
         AffineJacobian meanJacobian = AffineJacobian::Zero(m, l);
         OutputMatrix omega = OutputMatrix::Zero(m, m);
-        if (!anyShared)
+        if (!sharedAtFirst)
         {
             for (Index k = 0; k < count; ++k)
             {
@@ -1913,11 +1921,76 @@ withFactoredPoints(
             {
                 for (Index a = 0; a < l; ++a)
                 {
-                    mixed(k * n + j, a) = anyShared && shared(a) != 0
+                    mixed(k * n + j, a) = sharedAtFirst && shared(a) != 0
                                             ? Scalar(0)
                                             : Scalar(0.5) * (jacobians(k, plus * l + a) - jacobians(k, minus * l + a));
                 }
             }
+        }
+    };
+
+    // A point's Jacobian in x_a is taken in the point's own chart, at x_a = mu_a [+] G (x_n - mu_n), and lands in the
+    // chart of its output y_k; but x_a given x_n is Gaussian in the chart at mu_a, and the output's moments are taken
+    // in the chart at its mean. Where a block is not linear, the Jacobian h_k is carried to both, to first order in
+    // P_a|n: h_k R_k, with R_k the joint input's reset Jacobian at the point's step, and then
+    // R_y^-1 h_k R_k, with R_y the output's reset Jacobian at its mean and y_k [-] mean, since
+    // (y_k [+] v) [-] mean = (y_k [-] mean) + R_y^-1 v to first order (decisions.md [affine-coordinates],
+    // [covariance-reset]). On linear blocks and a linear output both are the identity, and the Jacobians are
+    // used as they are.
+    using OutputSpace = typename Problem::OutputSpaceType;
+    constexpr bool CarriesJacobians = !Problem::InputsHaveIdentityReset || !hasIdentityReset<OutputSpace>;
+    auto const carryJacobians = [&](auto const & jacobians,
+                                    [[maybe_unused]] auto const & outputs,
+                                    [[maybe_unused]] OutputVector const & mean,
+                                    [[maybe_unused]] auto const & shiftAt,
+                                    [[maybe_unused]] Index count) -> decltype(auto) {
+        if constexpr (!CarriesJacobians)
+        {
+            return (jacobians);
+        }
+        else
+        {
+            auto carried = std::remove_cvref_t<decltype(jacobians)>{jacobians};
+            if (l == 0)
+            {
+                return carried;
+            }
+            // A shared column was read at the first point alone (evaluateWithAffineJacobians()).
+            if (anyShared)
+            {
+                for (Index k = 1; k < count; ++k)
+                {
+                    for (Index j = 0; j < l; ++j)
+                    {
+                        if (shared(j) != 0)
+                        {
+                            carried.col(k * l + j) = carried.col(j);
+                        }
+                    }
+                }
+            }
+            AffineMatrix reset = AffineMatrix::Identity(l, l);
+            for (Index k = 0; k < count; ++k)
+            {
+                if constexpr (!Problem::InputsHaveIdentityReset)
+                {
+                    if (problem.resetJacobianIn(mu, shiftAt(k), affine, reset))
+                    {
+                        AffineJacobian const atMean = multiply(carried.middleCols(k * l, l), reset);
+                        carried.middleCols(k * l, l) = atMean;
+                    }
+                }
+                if constexpr (!hasIdentityReset<OutputSpace>)
+                {
+                    auto const & space = problem.outputSpace();
+                    auto const deviation = Emrys::minus(space, outputs.col(k), mean);
+                    auto const outputReset = Emrys::resetJacobian(space, mean, deviation);
+                    AffineJacobian const atOutputMean = outputReset.partialPivLu().solve(carried.middleCols(k * l, l));
+                    carried.middleCols(k * l, l) = atOutputMean;
+                }
+            }
+            sharedAtFirst = false;
+            return carried;
         }
     };
 
@@ -2070,7 +2143,8 @@ withFactoredPoints(
                 }
             }
             auto sigma = sigmaMoments(problem, weights, center, plus, minus);
-            auto [whitened, omega] = affineParts(jacobians, pointWeights);
+            decltype(auto) carried = carryJacobians(jacobians, outputs, sigma.mean, shiftAt, 2 * n + 1);
+            auto [whitened, omega] = affineParts(carried, pointWeights);
             auto second = RestSecond{};
             auto mixed = RestMixed{};
             if constexpr (Problem::KeepsSecondDifferences)
@@ -2080,7 +2154,7 @@ withFactoredPoints(
                 mixed.resize(m * n, l);
                 for (Index j = 0; j < n; ++j)
                 {
-                    mixedRow(mixed, jacobians, j, 1 + 2 * j, 2 + 2 * j);
+                    mixedRow(mixed, carried, j, 1 + 2 * j, 2 + 2 * j);
                 }
             }
             return assemble(
@@ -2123,7 +2197,8 @@ withFactoredPoints(
         };
         auto const finish = [&](Outputs const & outputs, Jacobians const & jacobians) {
             auto points = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, restRoot);
-            auto [whitened, omega] = affineParts(jacobians, unit.weights);
+            decltype(auto) carried = carryJacobians(jacobians, outputs, points.mean, shiftAt, count);
+            auto [whitened, omega] = affineParts(carried, unit.weights);
             auto second = RestSecond{};
             auto mixed = RestMixed{};
             if constexpr (Problem::KeepsSecondDifferences)
@@ -2145,7 +2220,7 @@ withFactoredPoints(
                         second.col(j) =
                             Scalar(0.5) * (points.deviations.col(pair.plus) + points.deviations.col(pair.minus))
                             - points.deviations.col(pair.center);
-                        mixedRow(mixed, jacobians, j, pair.plus, pair.minus);
+                        mixedRow(mixed, carried, j, pair.plus, pair.minus);
                     }
                 }
             }
@@ -3655,15 +3730,15 @@ public:
         return x;
     }
 
-    /** \returns whether item \a I is one the method factors out: named in the model's affine(), in a
-     * linear space, and an uncertain input
+    /** \returns whether item \a I is one the method factors out: named in the model's affine() and an uncertain
+     * input, in a linear space or one that is not (decisions.md [affine-coordinates])
      */
     template <std::size_t I>
     [[nodiscard]] static consteval bool
     itemFactored()
     {
         using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
-        return affineNames<AffineArgument, Name<I>> && isLinear<Name<I>> && uncertain(inputOfItem<I>());
+        return affineNames<AffineArgument, Name<I>> && uncertain(inputOfItem<I>());
     }
 
     /** \returns whether any item is factored out */

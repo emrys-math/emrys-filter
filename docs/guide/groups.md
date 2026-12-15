@@ -1093,8 +1093,7 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > invariant filter, an iterated update among them, and finds no call of the model in another scalar.
 > [affine-coordinates] defines `affine()` on a group block by $\boxplus$, and `affine()`'s
 > documentation says dynamics that read a bias are not group-affine. The factoring of a group block
-> out of a sigma-point transform is not built, because it is not exact as written above (Q13); a
-> sigma-point method spreads over the block, which [affine-coordinates] says is never wrong.
+> out of a sigma-point transform was left to Q13, since it is not exact as written above.
 
 > **Q13.** How should a sigma-point method factor a group block that `affine()` names? The factored
 > transform puts its points over $x_n$, gives $x_a$ at each point the conditional mean
@@ -1109,6 +1108,10 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > output moments from those rows to the output's mean, which is the step every sigma-point method on
 > a group already takes for its points, first order in the spread. Whether that is worth building, and
 > under which name it is exact, is open. (§7)
+>
+> *Decided and built 2026-12-14.* A sigma-point method factors the block out, carrying each point's
+> Jacobian to the charts at the block's mean and the output's mean; not exact, its error of fourth
+> order in the spread. [affine-coordinates] gives the rule and its reasons.
 
 > **Q5, continued.** *Proposed for the action.* No general action of a value on a point. The two
 > measurement models stand in its place, named for where the point is observed:
@@ -1477,7 +1480,7 @@ nor the negative compile tests, the sanitizers, or libc++.
   form's factor and with `affine()` factoring (§8), and both under an iterated sigma-point
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
-- `affine()` on a group block, and the benchmark of the invariant filter's step (§7).
+- The benchmark of the invariant filter's step (§7).
 - `insert()` by a model on the Gaussian forms other than `GaussianParams` (§9, Q3), #109.
 - The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
   and `roots::local()` and `parent()` (Q9).
@@ -1490,10 +1493,6 @@ nor the negative compile tests, the sanitizers, or libc++.
 - The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
   carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates]
   defines `affine()` by $\boxplus$ and [fixed-step-models] caches a group block's $F$ (Q8).
-- The factoring of a group block out of a sigma-point transform (Q13). The rest of Q8 is built:
-  `affine()` on a group block for `Linearized` and a fixed step, the test that counts
-  differentiations, the variadic `on<>()` weights, the example's mechanization writing its Jacobian,
-  and the closed right Jacobian.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.
@@ -1519,7 +1518,7 @@ raised, and the decision follows it.
 7. *Decided 2026-11-27:* members write through `out`, `UnitQuaternion` keeps its typed
    overloads, and the free functions keep their names and return coefficients, which waits on
    users' feedback ([user-questions.md](../design/user-questions.md)). (§1)
-8. *Decided 2026-12-13, built 2026-12-14 but the factoring (Q13):* `affine()` on a group block,
+8. *Decided 2026-12-13, built 2026-12-14, the factoring by Q13:* `affine()` on a group block,
    defined by $\boxplus$; variadic `on<>()` weights with an element; a test for no differentiation, a
    claim about cost only with a benchmark; and the example's Jacobian and a closed right Jacobian
    before landing. (§7)
@@ -1533,5 +1532,6 @@ raised, and the decision follows it.
     named local and parent. (§6)
 12. *Decided and built 2026-12-13 for `iterated(linearized())`:* under `Iterated` an invariant carry takes the covariance from
     the prior's Jacobian and the reset from the last iterate's, after Goffin et al. (2024). (§5)
-13. *Open:* how a sigma-point method factors a group block that `affine()` names, which is not exact
-    as Q8 wrote it; until then it spreads over the block. (§7)
+13. *Decided and built 2026-12-14:* a sigma-point method factors a group block out, carrying each
+    point's Jacobian to the charts at the block's mean and the output's mean; not exact, its error
+    of fourth order in the spread. (§7)

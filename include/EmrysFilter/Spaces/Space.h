@@ -762,14 +762,18 @@ plus(S const & space, Eigen::MatrixBase<XDerived> const & x, Eigen::MatrixBase<D
     auto const & dInMemory = internal::inMemory(d);
     auto const & paired = internal::withColumns<Columns::broadcastLeft>(xInMemory, cols);
     auto const & offsets = internal::withColumns<Columns::broadcastRight>(dInMemory, cols);
-    if constexpr (internal::HasPlus<S>)
+    // Over no columns at compile time there is nothing to move, and a space's own plus() need not take none.
+    if constexpr (Result::ColsAtCompileTime != 0)
     {
-        space.plus(paired, offsets, result);
-    }
-    else
-    {
-        result = paired + offsets;
-        normalizeValues(space, result);
+        if constexpr (internal::HasPlus<S>)
+        {
+            space.plus(paired, offsets, result);
+        }
+        else
+        {
+            result = paired + offsets;
+            normalizeValues(space, result);
+        }
     }
     return result;
 }
@@ -806,14 +810,18 @@ minus(S const & space, Eigen::MatrixBase<ADerived> const & a, Eigen::MatrixBase<
     auto const & bInMemory = internal::inMemory(b);
     auto const & left = internal::withColumns<Columns::broadcastLeft>(aInMemory, cols);
     auto const & right = internal::withColumns<Columns::broadcastRight>(bInMemory, cols);
-    if constexpr (internal::HasMinus<S>)
+    // Over no columns at compile time there is nothing to take, and a space's own minus() need not take none.
+    if constexpr (Result::ColsAtCompileTime != 0)
     {
-        space.minus(left, right, result);
-    }
-    else
-    {
-        result = left - right;
-        normalizeDifferences(space, result);
+        if constexpr (internal::HasMinus<S>)
+        {
+            space.minus(left, right, result);
+        }
+        else
+        {
+            result = left - right;
+            normalizeDifferences(space, result);
+        }
     }
     return result;
 }

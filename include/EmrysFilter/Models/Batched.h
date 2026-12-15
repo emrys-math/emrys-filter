@@ -1529,15 +1529,51 @@ differentiateBatch(
                 {
                     BlockRows const values = inputValueBlockRows<Name>(inSpace);
                     BlockRows const differences = inputBlockRows<Name>(inSpace);
-                    EMRYS_FILTER_ASSERT(
-                        isLinear<Name> && values.size == differences.size
-                        && "a block differentiated in a batch is linear, its values its differences"
-                    );
-                    for (Eigen::Index r = 0; r < values.size; ++r)
+                    if constexpr (isLinear<Name>)
                     {
+                        EMRYS_FILTER_ASSERT(
+                            values.size == differences.size
+                            && "a linear block differentiated in a batch has its values for its differences"
+                        );
+                        for (Eigen::Index r = 0; r < values.size; ++r)
+                        {
+                            for (Eigen::Index j = 0; j < count; ++j)
+                            {
+                                xd(values.start + r, j).derivatives()(offset + r) = T(1);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // A block that is not linear is differentiated in its own chart, as a function of one
+                        // point is (decisions.md [affine-coordinates]): its values are x [+] d at d = 0.
+                        auto const & block = *locate<Name>(inSpace).second;
+                        using Block = std::remove_cvref_t<decltype(block)>;
+                        using Step = MatrixOf<
+                            Dual,
+                            valueDimensionAtCompileTime<DifferenceSpace<Block>>,
+                            1,
+                            maxValueDimensionAtCompileTime<DifferenceSpace<Block>>,
+                            1>;
+                        using Value = MatrixOf<
+                            Dual,
+                            valueDimensionAtCompileTime<Block>,
+                            1,
+                            maxValueDimensionAtCompileTime<Block>,
+                            1>;
+                        auto step = Step{};
+                        step.resize(differences.size);
+                        for (Eigen::Index r = 0; r < differences.size; ++r)
+                        {
+                            step(r) = Dual{T(0), Derivatives::Zero(w)};
+                            step(r).derivatives()(offset + r) = T(1);
+                        }
                         for (Eigen::Index j = 0; j < count; ++j)
                         {
-                            xd(values.start + r, j).derivatives()(offset + r) = T(1);
+                            Value const start = x.col(j).segment(values.start, values.size).template cast<Dual>();
+                            Value moved = Value::Zero(values.size);
+                            plusInto(block, start, step, moved);
+                            xd.col(j).segment(values.start, values.size) = moved;
                         }
                     }
                     offset += differences.size;
