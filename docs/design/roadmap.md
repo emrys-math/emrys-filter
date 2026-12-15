@@ -20,22 +20,21 @@ Done when: a particle filter and a Rao-Blackwellized particle filter run every s
 
 Cheap, in the order to run them:
 
-1. The device-only syntax check, which #68 runs.
-2. The ranging benchmark's particle filter built with nvc++ `-stdpar=gpu`, timed against `std::execution::par` on the host at $10^3$ to $10^6$ particles: the crossover, with no backend written.
-3. libc++'s parallel algorithms at the LLVM version CI uses, whose coverage no status page gave. libstdc++ runs `par` on TBB, which CI's Linux jobs install, and MSVC's are built in.
-4. The device annotations recounted in the Eigen 5.0.x that CI fetches: an annotated `LLT` upstream deletes the device Cholesky below.
+1. The ranging benchmark's particle filter built with nvc++ `-stdpar=gpu`, timed against `std::execution::par` on the host at $10^3$ to $10^6$ particles: the crossover, with no backend written.
+2. libc++'s parallel algorithms at the LLVM version CI uses, whose coverage no status page gave. libstdc++ runs `par` on TBB, which CI's Linux jobs install, and MSVC's are built in.
+3. The device annotations recounted in the Eigen 5.0.x that CI fetches: an annotated `LLT` upstream deletes the device Cholesky below.
 
 ### Eigen on the device
 
 Eigen runs fixed-size objects inside CUDA and HIP kernels (`EIGEN_GPUCC`; Eigen's page "Using Eigen in CUDA kernels"), meant for numerous small problems, which is all a bounded space produces. Host SIMD is off in device code, and a device build sets `EIGEN_DEFAULT_DENSE_INDEX_TYPE` to `int`. Eigen's SYCL backend serves the Tensor module only.
 
-In Eigen 5.0.0, products, triangular and self-adjoint views, triangular solves, and fixed-size `inverse()` carry `EIGEN_DEVICE_FUNC`; `LLT.h` carries none, `LDLT.h` only `rows()` and `cols()`, and `AutoDiffScalar.h` none. Every density evaluation and Kalman update calls `Eigen::LLT`, so:
+In Eigen 5.0.0, products, triangular and self-adjoint views, triangular solves, and fixed-size `inverse()` carry `EIGEN_DEVICE_FUNC`; `LLT.h` carries none, `LDLT.h` only `rows()` and `cols()`, and `AutoDiffScalar.h` none. A covariance of a fixed size of at most 24 is factorized by the library's own code [own-cholesky], which compiles for the device as it is, with Eigen's triangular solves; any other goes to `Eigen::LLT`. So:
 
-- A device-callable unblocked Cholesky, forward and back substitution, and log-determinant for fixed-size matrices go into `Core/`, exact for $d \le 16$ or so, and a candidate for Upstream to Eigen below.
+- On a device a covariance has a fixed size within [own-cholesky]'s bound; a larger one stays on the host, and a device-callable factorization above the bound is a candidate for Upstream to Eigen below.
 - On a device the methods are the affine ones, `Unscented`, and `Linearized` with an analytic Jacobian; autodiff, dynamic-size spaces, and unbounded spaces stay on the host.
 - `EMRYS_FILTER_DEVICE`, `__host__ __device__` under `EIGEN_GPUCC` and nothing otherwise, marks every library function a kernel body reaches: the spaces' `plus()`, `minus()`, and `normalize()`, `Moments`, the Gaussian density, the process models' `propagate()`, the sensors' `measure()`, and the Kalman update. A CI job that compiles a device-only instantiation with clang holds the line.
 - `std::expected`, `std::span`, `std::tuple`, and `std::optional` compile in device code (nvcc wants `--expt-relaxed-constexpr`), and `EMRYS_FILTER_ASSERT` maps to the device `assert`. The no-exceptions, no-`std::function` rules [embedded-builds] are the device's rules already.
-- Clang is the compiler the design leans on: it compiles CUDA, HIP, and SYCL (through DPC++ or AdaptiveCpp) in C++23, and checks a device instantiation with no GPU present. nvcc is a target to test against: CUDA 13's option tables disagree on C++23 from one 13.x release to the next, and nvcc with Visual Studio is unsupported for Eigen.
+- Clang is the compiler the design leans on: it compiles CUDA, HIP, and SYCL (through DPC++ or AdaptiveCpp) in C++23, and checks a device instantiation with no GPU present. Clang 21 parses the CUDA headers up to 12.8 and not 13.x's, so a CI job pairs a Clang with a CUDA it parses. nvcc is a target to test against: CUDA 13's option tables disagree on C++23 from one 13.x release to the next, and nvcc with Visual Studio is unsupported for Eigen.
 
 ### The backend
 
@@ -43,7 +42,7 @@ The device workload is $N$ independent small dense problems ($d \lesssim 12$, $m
 
 | Runtime | What it gives | Reach | Fit |
 | --- | --- | --- | --- |
-| nvc++ `-stdpar=gpu` | the standard parallel algorithms over unified memory, no annotations | NVIDIA | experiment 2, with no code changed |
+| nvc++ `-stdpar=gpu` | the standard parallel algorithms over unified memory, no annotations | NVIDIA | experiment 1, with no code changed |
 | Thrust / rocThrust | `for_each`, `transform_reduce`, `inclusive_scan`, `gather`, `copy_if`, with `thrust::device` and `universal_allocator` | NVIDIA, AMD | the first backend: the standard's shapes and signatures, shipped with CUDA and ROCm |
 | oneDPL over SYCL | the standard algorithms over a `sycl::queue`, `usm_allocator` | Intel, and NVIDIA and AMD through DPC++ or AdaptiveCpp | the second backend: vendor-neutral, and runs the device path on a CPU device in CI |
 | Kokkos | its own views, `parallel_for`, `parallel_reduce`, batched kernels | all | a second storage model beside the allocator design |
@@ -61,11 +60,11 @@ ParticleFilter filter{model, DeviceParticles{space, states, weights}};
 filter.propagate(Emrys::Device{stream}, dt, rng);
 ```
 
-The first device path takes shared memory: CUDA's managed memory (`universal_allocator`) and SYCL's shared USM are host-accessible, so `internal::Buffer`, a `std::vector` over the rebound allocator, and the `Eigen::Map` accessors work unchanged, at the cost of page migration when the host touches what the device just wrote. The filter's count-sized scratch comes from the same allocator, and a backend's own scratch, such as CUB's reduction storage, is sized at the container's capacity once. Device-only memory is faster and never migrates, but `std::vector` cannot hold it and a host-side `Map` over it reads garbage; it needs `BufferFor<Allocator, T>`, defaulting to `std::vector`, and an explicit copy to the host. #68 decides now what the accessors become, so that this adds a type rather than changes an accessor.
+The first device path takes shared memory: CUDA's managed memory (`universal_allocator`) and SYCL's shared USM are host-accessible, so `internal::Buffer`, a `std::vector` over the rebound allocator, and the `Eigen::Map` accessors work unchanged, at the cost of page migration when the host touches what the device just wrote. The filter's count-sized scratch comes from the same allocator, and a backend's own scratch, such as CUB's reduction storage, is sized at the container's capacity once. Device-only memory is faster and never migrates, but `std::vector` cannot hold it and a host-side `Map` over it reads garbage; it needs `BufferFor<Allocator, T>`, defaulting to `std::vector`, and an explicit copy to the host. It is an addition: device-only memory is a new allocator and so a new instantiation of each container, whose `StatesType` and `LogWeightsType` may differ from today's `Eigen::Map`s without changing them for any other allocator.
 
 ### Where the GPU pays
 
-Each primitive is a launch of several microseconds, and a particle filter step is six to ten of them, so a step costs about a hundred microseconds before any particle moves. Against the host's parallel path the device should win from about $10^4$ to $10^5$ particles, earlier for a dear model, and never for a mixture of a hundred components; experiment 2 measures it. The Rao-Blackwellized particle filter, a Kalman update per particle at the same launch count, is the best case.
+Each primitive is a launch of several microseconds, and a particle filter step is six to ten of them, so a step costs about a hundred microseconds before any particle moves. Against the host's parallel path the device should win from about $10^4$ to $10^5$ particles, earlier for a dear model, and never for a mixture of a hundred components; experiment 1 measures it. The Rao-Blackwellized particle filter, a Kalman update per particle at the same launch count, is the best case.
 
 Consumer GPUs run `double` at a thirty-second of the `float` rate, so the device path will mostly be `float`. In single precision the standard resamplers are biased above a few hundred thousand particles, and the Metropolis and rejection resamplers of Murray, Lee, and Jacob (2016), which #74 brings to the host first, are not.
 
@@ -74,8 +73,9 @@ A direction, not a plan: C++26's `std::execution` (senders and receivers) would 
 ### The work
 
 - [ ] The experiments above.
-- [ ] `EMRYS_FILTER_DEVICE` on what a kernel body reaches, and the CI job that compiles a device-only instantiation with clang.
-- [ ] The device-callable fixed-size Cholesky, triangular solves, and log-determinant in `Core/`.
+- [ ] `EMRYS_FILTER_DEVICE` on what a kernel body reaches, and the CI job that compiles a device-only instantiation of each filter the device path takes with clang. Clang's `-foffload-implicit-host-device-templates` leaves a class template's members that are not templates host functions, and nvcc needs every annotation, so they are written out. The device-only check of #68 compiled only a `ParticleFilter` and an `RbParticleFilter`; its edits and test file are in that issue.
+- [ ] What that check found the device rejecting inside function bodies. Eigen's indexed views, `x(indices)`, carry no `EIGEN_DEVICE_FUNC`, and become loops over the indices (`Conditionals.h`, `Measurement.h`). `std::pair{offset, tag}` in `TagPath.h` uses a deduction guide that Clang counts as a host function, and becomes `std::make_pair()`. `Composite`'s shared instance of an empty part is a mutable static, which device code cannot name, and becomes one it can, with the non-const `part()` keeping its signature. `selfadjointView().rankUpdate()` in `weightedCovarianceInPlace()` reaches Eigen's blocked product kernel, and becomes a `lazyProduct()`.
+- [ ] The loop bodies capture by reference what they read, so a kernel would receive pointers to the host's stack: a backend passes each body what it reads by value or in memory the device reads.
 - [ ] `Device` over Thrust (CUDA and rocThrust): the for-each, the reductions, resampling by scan and search, compaction, and a `UniversalAllocator` alias, on shared memory.
 - [ ] A second backend over oneDPL and SYCL, which runs the device path on a CPU device in CI.
 - [ ] Later: `BufferFor<Allocator, T>` for device-only memory, with an explicit copy to the host.
@@ -84,7 +84,7 @@ A direction, not a plan: C++26's `std::execution` (senders and receivers) would 
 
 Open questions:
 
-- Where the device gets its normal draws: the standard distributions are not callable on a device, and the library writes no transform of its own. Drawing on the host before the loop is the fallback, and at $10^6$ particles in six dimensions it is $6 \times 10^6$ draws per step, about a tenth of a second, which by Amdahl's law caps the speedup at a few times.
+- Where the device gets its normal draws: the standard distributions are not callable on a device, and the library writes no transform of its own. Drawing on the host before the loop is the fallback, and at $10^6$ particles in six dimensions it is $6 \times 10^6$ draws per step, about a tenth of a second, which by Amdahl's law caps the speedup at a few times. The generator signature #74 settles must not rule out an answer.
 - Whether a `float` log-sum-exp over $10^7$ particles is accurate enough, or the evidence wants a `double` accumulator while the weights stay `float`.
 
 ## Documentation — in progress
