@@ -106,6 +106,15 @@ identityResetOf()
 template <typename S>
 inline constexpr bool hasIdentityReset = internal::identityResetOf<S>();
 
+namespace carries
+{
+
+struct Reset;
+struct Local;
+struct Parent;
+
+}  // namespace carries
+
 namespace internal
 {
 
@@ -222,17 +231,55 @@ struct AdjointCarryNeedsGroup
     static constexpr bool value = true;  ///< read to make the assertion
 };
 
-/** Calls \a f(block, valueOffset, differenceOffset) for each block of \a space whose adjoint is not the identity, in
- * order: each such block of a Composite, each repetition of a Repeated block, and a group with members of its own as
- * a whole. A block that is not a group fails to compile (AdjointCarryNeedsGroup).
+/** Whether the invariant carry \a Carry, carries::Local or carries::Parent, keeps the error of the frame that the
+ * differences of the group \a S are in, so that it is the identity on \a S.
  */
-template <typename S, typename F>
-void
-forEachAdjointBlock(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen::Index differenceOffset = 0)
+template <typename Carry, typename S>
+inline constexpr bool carryMatchesFrame = std::is_same_v<Carry, carries::Parent> == isParentFrame<S>;
+
+/** \returns whether the invariant carry \a Carry, carries::Local or carries::Parent, moves any block of \a S: a group
+ * whose product does not commute and whose differences are in the other frame than the carry's error.
+ */
+template <typename Carry, typename S>
+consteval bool
+carriesSomeBlock()
 {
     if constexpr (HasGroupMembers<S>)
     {
-        if constexpr (!isAbelianGroup<S>())
+        return !isAbelianGroup<S>() && !carryMatchesFrame<Carry, S>;
+    }
+    else if constexpr (IsComposite<S>)
+    {
+        return []<typename... Blocks>(std::tuple<Blocks...> *) {
+            return (carriesSomeBlock<Carry, Blocks>() || ...);
+        }(static_cast<CompositeBlocks<S> *>(nullptr));
+    }
+    else if constexpr (IsRepeated<S>)
+    {
+        return carriesSomeBlock<Carry, RepeatedBlock<S>>();
+    }
+    else
+    {
+        if constexpr (std::is_same_v<Carry, carries::Parent>)
+        {
+            static_assert(AdjointCarryNeedsGroup<S>::value);
+        }
+        return false;
+    }
+}
+
+/** Calls \a f(block, valueOffset, differenceOffset) for each block of \a space that the invariant carry \a Carry,
+ * carries::Local or carries::Parent, moves (carriesSomeBlock()), in order: each such block of a Composite, each
+ * repetition of a Repeated block, and a group with members of its own as a whole. Under carries::Parent a block that is
+ * not a group fails to compile (AdjointCarryNeedsGroup); carries::Local leaves one as it is.
+ */
+template <typename Carry, typename S, typename F>
+void
+forEachCarriedBlock(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen::Index differenceOffset = 0)
+{
+    if constexpr (HasGroupMembers<S>)
+    {
+        if constexpr (!isAbelianGroup<S>() && !carryMatchesFrame<Carry, S>)
         {
             f(space, valueOffset, differenceOffset);
         }
@@ -240,7 +287,7 @@ forEachAdjointBlock(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen
     else if constexpr (IsComposite<S>)
     {
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            ((forEachAdjointBlock(space.template block<I>(), f, valueOffset, differenceOffset),
+            ((forEachCarriedBlock<Carry>(space.template block<I>(), f, valueOffset, differenceOffset),
               valueOffset += valueDimension(space.template block<I>()),
               differenceOffset += differenceDimension(space.template block<I>())),
              ...);
@@ -253,10 +300,10 @@ forEachAdjointBlock(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen
         Eigen::Index const differences = differenceDimension(block);
         for (Eigen::Index k = 0; k < space.count(); ++k)
         {
-            forEachAdjointBlock(block, f, valueOffset + k * values, differenceOffset + k * differences);
+            forEachCarriedBlock<Carry>(block, f, valueOffset + k * values, differenceOffset + k * differences);
         }
     }
-    else
+    else if constexpr (std::is_same_v<Carry, carries::Parent>)
     {
         static_assert(AdjointCarryNeedsGroup<S>::value);
     }
@@ -509,26 +556,27 @@ resetCovariance(
  * reset(), local(), and parent(). The types beside them name a carry where a type is needed.
  *
  * An update computes its posterior covariance in the tangent space at the prior mean and moves the mean by a step
- * \f$ \delta \f$, \f$ \hat{X}^+ = \hat{X} \, \mathrm{Exp}(\delta) \f$. The covariance then becomes
- * \f$ G P G^T \f$. A group's differences are steps in its local frame, on the right side, so its error
- * \f$ \xi = \log(\hat{X}^{-1} X) \f$ is the local frame's, and \f$ X \hat{X}^{-1} = \mathrm{Exp}(\mathrm{Ad}_{\hat{X}}
- * \xi) \f$ is the parent frame's, the frame the group's value is expressed in. local() and parent() keep one of those
- * errors fixed across the step, which is what the invariant filters do, and reset() keeps the distribution, to first
- * order. The three \f$ G \f$ agree at zeroth order in \f$ \delta \f$ and differ by half its adjoint each:
- * \f$ I \f$, \f$ J_r(\delta) \approx I - \tfrac12 \mathrm{ad}_\delta \f$, and
- * \f$ \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \approx I - \mathrm{ad}_\delta \f$. On a space whose differences add,
- * all three are the identity. A carry is a policy of a filter's update alone: every other operation that moves a mean
- * keeps the distribution, by the reset.
+ * \f$ \delta \f$, \f$ \hat{X}^+ = \hat{X} \boxplus \delta \f$. The covariance then becomes \f$ G P G^T \f$. A
+ * group's error has two forms, the local frame's \f$ \xi = \log(\hat{X}^{-1} X) \f$ and the parent frame's
+ * \f$ \zeta = \log(X \hat{X}^{-1}) = \mathrm{Ad}_{\hat{X}} \xi \f$, and its differences are one of them, by its frame
+ * (Emrys::frames). local() and parent() keep one of those errors fixed across the step, which is what the invariant
+ * filters do, and reset() keeps the distribution, to first order. The carry of the space's own frame is the identity;
+ * the other is the adjoint, \f$ \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$ for parent() on differences in the local
+ * frame and \f$ \mathrm{Ad}_{\mathrm{Exp}(\delta)} \f$ for local() on differences in the parent frame; the reset is
+ * \f$ J_r(\delta) \f$ and \f$ J_l(\delta) \f$ there. The three \f$ G \f$ agree at zeroth order in \f$ \delta \f$
+ * and differ by half its adjoint each. On a group whose product commutes all three are the identity, and a block of a
+ * Composite takes the carry in its own frame. A carry is a policy of a filter's update alone: every other operation
+ * that moves a mean keeps the distribution, by the reset.
  *
- * Under a sigma-point method the update also spreads its points in a frame, by roots::local() or roots::parent(),
- * and with no frame named it spreads in its carry's: the parent frame under parent() and the local frame otherwise.
- * Each pair of root and carry compiles, and these have a source (docs/guide/groups.md, question 9):
+ * Under a sigma-point method the update spreads its points from the space's differences, and the carry of the space's
+ * own frame keeps the error the points were spread in, which is UKF-M of \ref Brossard2020 in that frame. These pairs
+ * have a source:
  *
- * | Carry    | Linearized                          | Spread by roots::local()  | Spread by roots::parent() |
- * |----------|-------------------------------------|---------------------------|---------------------------|
- * | local()  | left-invariant EKF, \ref Barrau2017 | UKF-M, \ref Brossard2020  | no source                 |
- * | parent() | right-invariant EKF, \ref Barrau2017 | no source                | UKF-M, \ref Brossard2020  |
- * | reset()  | decisions.md [covariance-reset]     | the same                  | no source                 |
+ * | Carry    | Linearized                           | A sigma-point method                                 |
+ * |----------|--------------------------------------|------------------------------------------------------|
+ * | local()  | left-invariant EKF, \ref Barrau2017  | UKF-M, \ref Brossard2020, on differences in the local frame |
+ * | parent() | right-invariant EKF, \ref Barrau2017 | UKF-M, \ref Brossard2020, on differences in the parent frame |
+ * | reset()  | decisions.md [covariance-reset]      | the same                                             |
  *
  * Under <tt>methods::iterated(methods::linearized())</tt> the mean iterates and the covariance follows the carry,
  * after the iterated invariant EKF of Goffin, Barrau, Bonnabel, Br&uuml;ls, and Sacr&eacute; (2024,
@@ -588,8 +636,10 @@ reset()
 }
 
 /** \ingroup Spaces
- * The local frame's error kept fixed: \f$ G = I \f$, the covariance kept as the update computed it. This is the
- * left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)", whose Jacobian does not
+ * The local frame's error kept fixed: \f$ G = I \f$ on differences in the local frame, the covariance kept as the
+ * update computed it, and \f$ G = \mathrm{Ad}_{\mathrm{Exp}(\delta)} \f$ on differences in the parent frame, since
+ * \f$ \mathrm{Ad}_{\hat{X}^+} \mathrm{Ad}_{\hat{X}}^{-1} = \mathrm{Ad}_{\mathrm{Exp}(\delta)} \f$ there. This is
+ * the left-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)", whose Jacobian does not
  * depend on the estimate for a point fixed in the local frame and observed in the parent frame,
  * \f$ y = X \cdot b \f$ (observedInParent()): a position or a velocity fix.
  */
@@ -606,12 +656,13 @@ local()
 }
 
 /** \ingroup Spaces
- * The parent frame's error kept fixed: \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$, block by block, since
- * \f$ \mathrm{Ad}_{\hat{X}^+}^{-1} \mathrm{Ad}_{\hat{X}} = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$. This is the
- * right-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held over
- * differences in the local frame, whose Jacobian does not depend on the estimate for a point fixed in the parent frame
- * and observed in the local frame, \f$ y = X^{-1} \cdot b \f$ (observedInLocal()): a landmark, a magnetic field, a
- * gravity direction. Every block of the space must be a LieGroup; a block that is not fails to compile.
+ * The parent frame's error kept fixed: \f$ G = I \f$ on differences in the parent frame, and
+ * \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$ on differences in the local frame, block by block, since
+ * \f$ \mathrm{Ad}_{\hat{X}^+}^{-1} \mathrm{Ad}_{\hat{X}} = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$ there. This is
+ * the right-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)", whose Jacobian does not
+ * depend on the estimate for a point fixed in the parent frame and observed in the local frame, \f$ y = X^{-1} \cdot b
+ * \f$ (observedInLocal()): a landmark, a magnetic field, a gravity direction. Every block of the space must be a
+ * LieGroup; a block that is not fails to compile.
  */
 struct Parent
 {};
@@ -661,10 +712,10 @@ adjointCarryBlock(Block const & block, Eigen::MatrixBase<D> const & d, Eigen::In
 }
 
 /** Carries \a cov, read and written whole, by the carry \a Carry of \a space after its mean moved from \a x by the
- * step \a d to \a moved: the reset (resetCovarianceAt()), nothing, or the congruence by
- * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ of each block whose adjoint is not the identity. With \a Inverse it carries
- * \a cov the other way, from \a moved back to \a x: by the inverse reset, nothing, or
- * \f$ \mathrm{Ad}_{\mathrm{Exp}(d)} \f$.
+ * step \a d to \a moved: the reset (resetCovarianceAt()), or, for an invariant carry, the congruence of each block it
+ * moves (forEachCarriedBlock()) by \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ under carries::Parent and
+ * \f$ \mathrm{Ad}_{\mathrm{Exp}(d)} \f$ under carries::Local. With \a Inverse it carries \a cov the other way, from
+ * \a moved back to \a x: by the inverse reset, or the adjoint of the opposite step.
  */
 template <typename Carry, bool Inverse = false, typename S, typename X, typename D, typename Moved, typename Cov>
 void
@@ -680,25 +731,33 @@ carryCovarianceAt(
     {
         resetCovarianceAt<Inverse>(space, x, d, moved, cov);
     }
-    else if constexpr (std::is_same_v<Carry, carries::Parent>)
+    else
     {
-        forEachAdjointBlock(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
-            congruence(cov, differences, adjointCarryBlock<Inverse, typename Cov::Scalar>(block, d, differences));
+        constexpr bool Back = Inverse != std::is_same_v<Carry, carries::Local>;
+        forEachCarriedBlock<Carry>(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
+            congruence(cov, differences, adjointCarryBlock<Back, typename Cov::Scalar>(block, d, differences));
         });
     }
 }
 
 /** Whether the carry \a Carry changes nothing on the space \a S, so that an update need not keep the step. */
 template <typename Carry, typename S>
-inline constexpr bool carriesNothing =
-    std::is_same_v<Carry, carries::Local> || (std::is_same_v<Carry, carries::Reset> && hasIdentityReset<S>)
-    || (std::is_same_v<Carry, carries::Parent> && isLieGroup<S>() && isAbelianGroup<S>());
+inline constexpr bool carriesNothing = [] {
+    if constexpr (std::is_same_v<Carry, carries::Reset>)
+    {
+        return hasIdentityReset<S>;
+    }
+    else
+    {
+        return !carriesSomeBlock<Carry, S>();
+    }
+}();
 
 /** \returns the matrix \f$ G \f$ of the carry \a Carry of \a space after its mean moved from \a x by the step \a d
  * (see Emrys::carries), for a form that carries a factor of its covariance rather than the covariance, as
- * \f$ G S \f$ or \f$ G U \f$: the reset Jacobian (resetJacobian()), the identity, or the identity but for
- * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ at each block whose adjoint is not the identity. A form whose carry
- * changes nothing (carriesNothing) need not form it.
+ * \f$ G S \f$ or \f$ G U \f$: the reset Jacobian (resetJacobian()), or for an invariant carry the identity but for
+ * the adjoint at each block it moves, as carryCovarianceAt() says. A form whose carry changes nothing
+ * (carriesNothing) need not form it.
  */
 template <typename Carry, typename S, typename X, typename D>
 [[nodiscard]] auto
@@ -716,13 +775,11 @@ carryJacobian(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase
         Eigen::Index const n = differenceDimension(space);
         auto result = MatrixOf<Scalar, N, N, NMax, NMax>{};
         result.setIdentity(n, n);
-        if constexpr (std::is_same_v<Carry, carries::Parent>)
-        {
-            forEachAdjointBlock(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
-                auto const g = adjointCarryBlock<false, Scalar>(block, d, differences);
-                result.block(differences, differences, g.rows(), g.cols()) = g;
-            });
-        }
+        constexpr bool Back = std::is_same_v<Carry, carries::Local>;
+        forEachCarriedBlock<Carry>(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
+            auto const g = adjointCarryBlock<Back, Scalar>(block, d, differences);
+            result.block(differences, differences, g.rows(), g.cols()) = g;
+        });
         return result;
     }
 }

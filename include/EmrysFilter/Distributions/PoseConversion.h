@@ -33,9 +33,9 @@ concept HasGaussianMoments = requires(T const & t) {
 };
 
 /** \returns the Composite of the blocks of \a pose, the space that holds them apart */
-template <typename R, typename... Vectors>
-[[nodiscard]] Composite<R, Vectors...>
-poseBlocksOf(PoseGroup<R, Vectors...> const & pose)
+template <typename R, typename... Members>
+[[nodiscard]] PoseCompositeOf<R, Members...>
+poseBlocksOf(PoseGroup<R, Members...> const & pose)
 {
     return pose;
 }

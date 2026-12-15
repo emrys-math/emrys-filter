@@ -46,7 +46,7 @@ template <typename D>
 Quaternion<typename D::Scalar>
 exponential(D const & d)
 {
-    return UnitQuaternion::exp(d).coeffs();
+    return UnitQuaternion<>::exp(d).coeffs();
 }
 
 // The rotation vector of the unit quaternion q.
@@ -55,7 +55,7 @@ Eigen::Matrix<typename Q::Scalar, 3, 1>
 logarithm(Q const & q)
 {
     Quaternion<typename Q::Scalar> const fixed = q;
-    return UnitQuaternion::log(Eigen::Quaternion<typename Q::Scalar>{fixed});
+    return UnitQuaternion<>::log(Eigen::Quaternion<typename Q::Scalar>{fixed});
 }
 
 // v rotated by the unit quaternion q.
@@ -89,7 +89,7 @@ template <typename T>
 Eigen::Matrix<T, 3, 3>
 rightJacobian(Eigen::Matrix<T, 3, 1> const & d)
 {
-    return UnitQuaternion::rightJacobian(d);
+    return UnitQuaternion<>::rightJacobian(d);
 }
 
 // The library's unit quaternion without its closed-form reset Jacobian, so that the reset comes
@@ -110,7 +110,7 @@ struct AutoDiffQuaternion
     void
     normalize(Eigen::MatrixBase<Derived> const & block) const
     {
-        UnitQuaternion{}.normalize(block);
+        UnitQuaternion<>{}.normalize(block);
     }
 
     [[nodiscard]] Emrys::Linear<3>
@@ -123,14 +123,14 @@ struct AutoDiffQuaternion
     void
     plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
     {
-        UnitQuaternion{}.plus(x, d, out);
+        UnitQuaternion<>{}.plus(x, d, out);
     }
 
     template <typename A, typename B, typename Out>
     void
     minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
     {
-        UnitQuaternion{}.minus(a, b, out);
+        UnitQuaternion<>{}.minus(a, b, out);
     }
 
     friend bool

@@ -85,11 +85,11 @@ TEST(Moments, DynamicWithMaxSize)
 // coordinates and 9 difference coordinates, so the mean and covariance get different sizes.
 TEST(Moments, ResizeTakesItsDimensionsFromASpace)
 {
-    using Attitudes = Emrys::Repeated<Emrys::UnitQuaternion, 4>;
-    auto m = Moments<Attitudes>{Attitudes{Emrys::UnitQuaternion{}, 1}};
+    using Attitudes = Emrys::Repeated<Emrys::UnitQuaternion<>, 4>;
+    auto m = Moments<Attitudes>{Attitudes{Emrys::UnitQuaternion<>{}, 1}};
     EXPECT_EQ(m.valueDimension(), 4);
     EXPECT_EQ(m.differenceDimension(), 3);
-    m.resize(Attitudes{Emrys::UnitQuaternion{}, 3});
+    m.resize(Attitudes{Emrys::UnitQuaternion<>{}, 3});
     EXPECT_EQ(m.valueDimension(), 12);
     EXPECT_EQ(m.mean().size(), 12);
     EXPECT_EQ(m.differenceDimension(), 9);

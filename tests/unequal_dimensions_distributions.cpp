@@ -43,8 +43,8 @@ namespace
 // quaternion are inverse and keep it unit.
 TEST(UnequalDimensions, SpacesNameBothDimensions)
 {
-    EXPECT_EQ(valueDimension(UnitQuaternion{}), 4);
-    EXPECT_EQ(differenceDimension(UnitQuaternion{}), 3);
+    EXPECT_EQ(valueDimension(UnitQuaternion<>{}), 4);
+    EXPECT_EQ(differenceDimension(UnitQuaternion<>{}), 3);
     EXPECT_EQ(valueDimension(Pose{}), 6);
     EXPECT_EQ(differenceDimension(Pose{}), 5);
 
@@ -195,7 +195,7 @@ TEST(UnequalDimensions, MixturesAverageInTheTangentSpace)
     EXPECT_EQ(given->differenceDimension(), 3);
 }
 
-struct Landmark : UnitQuaternion
+struct Landmark : UnitQuaternion<>
 {};
 
 struct Landmarks : Repeated<Landmark, 4>

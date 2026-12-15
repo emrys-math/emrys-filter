@@ -16,7 +16,7 @@
 #include <numbers>
 #include <random>
 
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 struct Velocity : Emrys::Linear<3>
@@ -62,7 +62,7 @@ mechanization(double gyroDensity, double accelDensity)
     return Emrys::processModel(
         [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
             using Emrys::block;
-            Eigen::Quaterniond const q{Emrys::UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaterniond const q{Emrys::UnitQuaternion<>::map(block<Attitude>(in, x))};
             Eigen::Vector3d const turn = dt * Emrys::less<Gyro>(block<Gyro>(in, x), block<Bias>(in, x));
             Eigen::Vector3d const force = block<Accel>(in, x);
             Eigen::Vector3d const acceleration = q * force + gravity;
@@ -80,11 +80,11 @@ mechanization(double gyroDensity, double accelDensity)
                 Eigen::Matrix3d cross;
                 cross << 0, -force.z(), force.y(), force.z(), 0, -force.x(), -force.y(), force.x(), 0;
                 Eigen::Matrix3d const tilt = -turned * cross;  // the acceleration's derivative in the attitude
-                Eigen::Matrix3d const rate = dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                Eigen::Matrix3d const rate = dt * Emrys::UnitQuaternion<>::rightJacobian(turn);
                 Eigen::Matrix3d const identity = Eigen::Matrix3d::Identity();
                 auto && j = Emrys::jacobian(output);
                 j.setZero();
-                j.block(0, 0, 3, 3) = Emrys::UnitQuaternion::exp(turn).toRotationMatrix().transpose();
+                j.block(0, 0, 3, 3) = Emrys::UnitQuaternion<>::exp(turn).toRotationMatrix().transpose();
                 j.block(0, 9, 3, 3) = -rate;
                 j.block(0, 12, 3, 3) = rate;
                 j.block(3, 0, 3, 3) = dt * tilt;
@@ -116,7 +116,7 @@ sightingByFunction(Eigen::Vector3d const & landmark, double variance)
 {
     return Emrys::measurementModel(
         [landmark]<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{Emrys::UnitQuaternion::map(Emrys::block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(in, x))};
             return Emrys::ValueVector<Sighting, T>{q.conjugate() * (landmark - Emrys::block<Position>(in, x)).eval()};
         },
         Emrys::reads(Emrys::path<Attitude>, Emrys::path<Position>),
@@ -149,7 +149,7 @@ main()
     // same. The heading is no wider because each run's truth is drawn from the prior: at 1 rad a run in a few dozen
     // starts facing nearly backward, and from there the invariant filter's covariance does not match its error either.
     Emrys::ValueVector<GroupState> mean = Emrys::ValueVector<GroupState>::Zero();
-    mean.head<4>() = Emrys::UnitQuaternion::identity();
+    mean.head<4>() = Emrys::UnitQuaternion<>::identity();
     auto const variances =
         Emrys::DifferenceVector<GroupState>{{0.04, 0.04, 0.36, 1.0, 1.0, 1.0, 4.0, 4.0, 4.0, 1e-4, 1e-4, 1e-4}};
     auto const groupPrior = Emrys::GaussianParams<GroupState>{mean, variances.asDiagonal()};

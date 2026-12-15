@@ -31,7 +31,7 @@ struct Bearing : Emrys::RadiansPi<>
 struct Speed : Emrys::Linear<1>
 {};
 
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 /// a resizable block

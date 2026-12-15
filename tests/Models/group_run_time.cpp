@@ -38,7 +38,7 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Position : Linear<3>
@@ -69,7 +69,7 @@ struct State : Composite<Body, Bias>
 };
 
 // A body with a run of limbs, each a child pose: a joint's rotation in the body's frame and a point it carries.
-struct Joint : UnitQuaternion
+struct Joint : UnitQuaternion<>
 {};
 
 struct Tip : Linear<3>
@@ -115,7 +115,7 @@ GaussianParams<State>
 prior()
 {
     Eigen::VectorXd mean(10);
-    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
+    mean << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
     Eigen::MatrixXd a = Eigen::MatrixXd::Identity(9, 9);
     for (int i = 0; i < 9; ++i)
     {
@@ -133,7 +133,7 @@ placedFoot()
 {
     return Emrys::measurementModel(
         []<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             Eigen::Matrix<T, 3, 1> const leg = block<Leg>(in, x);
             return Eigen::Matrix<T, 3, 1>{block<Position>(in, x) + q * leg};
         },
@@ -149,7 +149,7 @@ placedLimb()
     return Emrys::measurementModel(
         []<typename T>(auto const & in, auto const & x) {
             Eigen::Matrix<T, 3, 1> const angles = block<Angles>(in, x) - block<Bias>(in, x);
-            Eigen::Quaternion<T> const q = UnitQuaternion::exp(angles);
+            Eigen::Quaternion<T> const q = UnitQuaternion<>::exp(angles);
             Eigen::Matrix<T, 7, 1> limb;
             limb << q.coeffs(), q * Eigen::Matrix<T, 3, 1>{T(0.1), T(-0.05), T(-0.4)};
             return limb;
@@ -163,7 +163,7 @@ GaussianParams<Rig>
 rigPrior()
 {
     Eigen::VectorXd mean(10);
-    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
+    mean << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
     Eigen::MatrixXd a = Eigen::MatrixXd::Identity(9, 9);
     for (int i = 0; i < 9; ++i)
     {
@@ -245,9 +245,9 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::Vector3d const rate{0.3, -0.5, 0.8};
     auto const turning = Emrys::processModel(
         [rate]<typename T>(auto const & in, auto const & out, auto const & x, double dt) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             auto y = Emrys::zeros<T>(out);
-            block<Attitude>(out, y) = (q * UnitQuaternion::exp((dt * rate).eval()).template cast<T>()).coeffs();
+            block<Attitude>(out, y) = (q * UnitQuaternion<>::exp((dt * rate).eval()).template cast<T>()).coeffs();
             block<Position>(out, y) = block<Position>(in, x);
             return y;
         },
@@ -266,7 +266,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::MatrixXd const after = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
     // Each foot stays where it was in the world, so its differences turn from those at the old attitude to those at the
     // new.
-    Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
+    Eigen::Matrix3d const turn = UnitQuaternion<>::exp((dt * rate).eval()).toRotationMatrix();
     for (int foot = 0; foot < 2; ++foot)
     {
         int const r = 6 + 3 * foot;
@@ -278,7 +278,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     // The feet seen from the body through the legs: y_i = R^T (f_i - p), which reads the whole run of feet.
     auto const kinematics = Emrys::measurementModel(
         []<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             auto const feet = block<Feet>(in, x);
             Eigen::Matrix<T, Eigen::Dynamic, 1> y(feet.size());
             for (Eigen::Index i = 0; i < feet.size() / 3; ++i)
@@ -313,7 +313,7 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     );
     auto const secondFootByFunction = Emrys::measurementModel(
         []<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             Eigen::Matrix<T, 3, 1> const foot = block<Feet>(in, x).template segment<3>(3);
             return Eigen::Matrix<T, 3, 1>{q.conjugate() * (foot - block<Position>(in, x)).eval()};
         },
@@ -361,7 +361,7 @@ TEST(GroupRunTime, InsertAChildPoseFromTheState)
     // The limb's mean and the Jacobian of g(bias, angles) minus g at the mean, over the limb's own differences, by
     // finite differences.
     auto const g = [](Eigen::Vector3d const & biasAt, Eigen::Vector3d const & anglesAt) {
-        Eigen::Quaterniond const q = UnitQuaternion::exp(Eigen::Vector3d{anglesAt - biasAt});
+        Eigen::Quaterniond const q = UnitQuaternion<>::exp(Eigen::Vector3d{anglesAt - biasAt});
         Eigen::Matrix<double, 7, 1> limb;
         limb << q.coeffs(), q * Eigen::Vector3d{0.1, -0.05, -0.4};
         return limb;

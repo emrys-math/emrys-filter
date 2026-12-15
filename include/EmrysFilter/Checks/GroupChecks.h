@@ -44,6 +44,63 @@ groupDistance(S const & space, X const & x, Y const & y)
     return largestCoefficient(DifferenceVector<S>{Emrys::minus(space, ValueVector<S>{x}, ValueVector<S>{y})});
 }
 
+/** \returns \a a moved by \a d by the group's product in the frame of \a space's differences, block by block:
+ * \f$ a \cdot \mathrm{Exp}(d) \f$ in the local frame and \f$ \mathrm{Exp}(d) \cdot a \f$ in the parent frame.
+ */
+template <typename S>
+[[nodiscard]] Eigen::VectorXd
+productPlus(S const & space, Eigen::VectorXd const & a, Eigen::VectorXd const & d)
+{
+    if constexpr (IsBlockwiseGroup<S>)
+    {
+        Eigen::VectorXd result{a.size()};
+        forEachGroupPart(
+            space,
+            [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
+                result.segment(v, n) = productPlus(block, a.segment(v, n), d.segment(dv, dn));
+            }
+        );
+        return result;
+    }
+    else
+    {
+        ValueVector<S> const va = a;
+        ValueVector<S> const step = Emrys::exp(space, DifferenceVector<S>{d});
+        return isParentFrame<S> ? Eigen::VectorXd{Emrys::compose(space, step, va)}
+                                : Eigen::VectorXd{Emrys::compose(space, va, step)};
+    }
+}
+
+/** \returns the difference from \a b to \a a by the group's product in the frame of \a space's differences, block by
+ * block: \f$ \mathrm{Log}(b^{-1} \cdot a) \f$ in the local frame and \f$ \mathrm{Log}(a \cdot b^{-1}) \f$ in the
+ * parent frame.
+ */
+template <typename S>
+[[nodiscard]] Eigen::VectorXd
+productMinus(S const & space, Eigen::VectorXd const & a, Eigen::VectorXd const & b)
+{
+    if constexpr (IsBlockwiseGroup<S>)
+    {
+        Eigen::VectorXd result{differenceDimension(space)};
+        forEachGroupPart(
+            space,
+            [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
+                result.segment(dv, dn) = productMinus(block, a.segment(v, n), b.segment(v, n));
+            }
+        );
+        return result;
+    }
+    else
+    {
+        ValueVector<S> const va = a;
+        ValueVector<S> const back = Emrys::inverse(space, ValueVector<S>{b});
+        return Eigen::VectorXd{Emrys::log(
+            space,
+            ValueVector<S>{isParentFrame<S> ? Emrys::compose(space, va, back) : Emrys::compose(space, back, va)}
+        )};
+    }
+}
+
 /** \returns the largest absolute difference between \a jacobian and the automatic derivative in \f$ \epsilon \f$ at
  * zero of \f$ \mathrm{Log}(\mathrm{Exp}(d)^{-1} \mathrm{Exp}(d + \epsilon)) \f$, or, when \a left, of
  * \f$ \mathrm{Log}(\mathrm{Exp}(d + \epsilon) \mathrm{Exp}(d)^{-1}) \f$ */
@@ -154,8 +211,9 @@ checkLogOfExp(S const & space, Eigen::MatrixBase<D> const & d)
 }
 
 /** \ingroup Checks
- * \returns the largest absolute coordinate of minus() between plus(a, d) and \f$ a \cdot \mathrm{Exp}(d) \f$ in the
- * group \a space
+ * \returns the largest absolute coordinate of minus() between plus(a, d) and the product of \a a and
+ * \f$ \mathrm{Exp}(d) \f$ in the group \a space, on the side of its frame (Emrys::frames), block by block:
+ * \f$ a \cdot \mathrm{Exp}(d) \f$ in the local frame and \f$ \mathrm{Exp}(d) \cdot a \f$ in the parent frame
  */
 template <LieGroup S, typename A, typename D>
 [[nodiscard]] double
@@ -166,13 +224,14 @@ checkPlus(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<D> 
     return internal::groupDistance(
         space,
         Emrys::plus(space, va, step),
-        Emrys::compose(space, va, ValueVector<S>{Emrys::exp(space, step)})
+        ValueVector<S>{internal::productPlus(space, Eigen::VectorXd{va}, Eigen::VectorXd{step})}
     );
 }
 
 /** \ingroup Checks
- * \returns the largest absolute coordinate of minus(a, b) less \f$ \mathrm{Log}(b^{-1} \cdot a) \f$ in the group
- * \a space
+ * \returns the largest absolute coordinate of minus(a, b) less the logarithm of the product of \a a and \f$ b^{-1}
+ * \f$ in the group \a space, on the side of its frame (Emrys::frames), block by block:
+ * \f$ \mathrm{Log}(b^{-1} \cdot a) \f$ in the local frame and \f$ \mathrm{Log}(a \cdot b^{-1}) \f$ in the parent frame
  */
 template <LieGroup S, typename A, typename B>
 [[nodiscard]] double
@@ -183,7 +242,7 @@ checkMinus(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B>
     return internal::largestCoefficient(
         DifferenceVector<S>{
             Emrys::minus(space, va, vb)
-            - Emrys::log(space, ValueVector<S>{Emrys::compose(space, ValueVector<S>{Emrys::inverse(space, vb)}, va)})
+            - DifferenceVector<S>{internal::productMinus(space, Eigen::VectorXd{va}, Eigen::VectorXd{vb})}
         }
     );
 }

@@ -36,7 +36,7 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Velocity : Linear<3>
@@ -65,8 +65,8 @@ StateVector
 priorMean(double scale = 1.0)
 {
     StateVector x;
-    x << UnitQuaternion::exp(scale * Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.5, 1.0, -0.2, 1.5 * scale, -2.0, 0.5,
-        0.01, -0.02, 0.03;
+    x << UnitQuaternion<>::exp(scale * Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.5, 1.0, -0.2, 1.5 * scale, -2.0,
+        0.5, 0.01, -0.02, 0.03;
     return x;
 }
 
@@ -131,7 +131,7 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
     );
     auto const byFunction = Emrys::measurementModel(
         [landmark]<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             return Eigen::Matrix<T, 3, 1>{q.conjugate() * (landmark - block<Position>(in, x)).eval()};
         },
         Emrys::reads(path<Attitude>, path<Position>),
@@ -224,7 +224,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
     );
     auto const byFunction = Emrys::measurementModel(
         [arm]<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             return Eigen::Matrix<T, 3, 1>{block<Position>(in, x) + q * arm};
         },
         Emrys::reads(path<Attitude>, path<Position>),
@@ -517,7 +517,7 @@ gyroPrior(double scale)
 {
     using Gyro = Composite<Attitude, Bias>;
     Emrys::ValueVector<Gyro> mean;
-    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.05, -0.02, 0.03;
+    mean << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.05, -0.02, 0.03;
     Emrys::DifferenceMatrix<Gyro> a = Emrys::DifferenceMatrix<Gyro>::Identity();
     for (int i = 0; i < 6; ++i)
     {

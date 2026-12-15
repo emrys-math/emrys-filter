@@ -189,7 +189,7 @@ TEST(Space, SizedVectorsAndMatrices)
     {};
 
     using CappedWorld = Composite<Ownship, Fleet>;
-    using Rotation = Emrys::UnitQuaternion;
+    using Rotation = Emrys::UnitQuaternion<>;
     using Jet = Eigen::AutoDiffScalar<Eigen::VectorXd>;
     static_assert(std::is_same_v<Emrys::ValueVector<State>, Eigen::Matrix<double, 5, 1>>);
     static_assert(std::is_same_v<Emrys::ValueVector<Position, float>, Eigen::Vector3f>);

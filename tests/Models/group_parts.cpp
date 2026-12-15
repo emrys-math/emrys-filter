@@ -36,7 +36,7 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Velocity : Linear<3>
@@ -68,8 +68,8 @@ StateVector
 priorMean()
 {
     StateVector x;
-    x << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.5, 1.0, -0.2, 1.5, -2.0, 0.5, 2.0, 0.3, -1.0,
-        0.01, -0.02, 0.03;
+    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.5, 1.0, -0.2, 1.5, -2.0, 0.5, 2.0, 0.3,
+        -1.0, 0.01, -0.02, 0.03;
     return x;
 }
 
@@ -113,7 +113,7 @@ static_assert(Emrys::internal::posePartOf<Body, Foot> == Emrys::internal::PosePa
 
 // A pose with a child, and the same blocks as a Composite of the parent's pose and the child: the tree's group is the
 // product of its nodes' (docs/guide/groups.md, §3).
-struct Knee : UnitQuaternion
+struct Knee : UnitQuaternion<>
 {};
 
 struct Ankle : Linear<3>
@@ -143,8 +143,8 @@ Emrys::ValueVector<Tree>
 treeMean()
 {
     Emrys::ValueVector<Tree> x;
-    x << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5,
-        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5, 0.01, -0.02, 0.03;
+    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5,
+        UnitQuaternion<>::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5, 0.01, -0.02, 0.03;
     return x;
 }
 
@@ -246,8 +246,8 @@ turning()
 {
     return Emrys::processModel(
         [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
-            Eigen::Quaterniond const step = UnitQuaternion::exp((dt * rate).eval());
-            Eigen::Quaterniond const q{UnitQuaternion::map(block<Attitude>(in, x))};
+            Eigen::Quaterniond const step = UnitQuaternion<>::exp((dt * rate).eval());
+            Eigen::Quaterniond const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
             auto y = Emrys::zeros<double>(out);
             block<Attitude>(out, y) = (q * step).coeffs();
             Emrys::value(output) = y;
@@ -274,7 +274,7 @@ wholeStateMotion()
         []<typename T>(auto const & x, double dt) {
             Eigen::Matrix<T, 16, 1> y = x;
             Eigen::Quaternion<T> const q{x(3), x(0), x(1), x(2)};
-            Eigen::Quaternion<T> const step = UnitQuaternion::exp((dt * rate).eval()).template cast<T>();
+            Eigen::Quaternion<T> const step = UnitQuaternion<>::exp((dt * rate).eval()).template cast<T>();
             y.template head<4>() = (q * step).coeffs();
             y.template segment<3>(7) = x.template segment<3>(7) + dt * x.template segment<3>(4);
             return y;
@@ -311,7 +311,7 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
 
     // The foot's rows against the attitude's: the turn from its differences at the old attitude to those at the new.
     StateMatrix const p = priorCovariance();
-    Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
+    Eigen::Matrix3d const turn = UnitQuaternion<>::exp((dt * rate).eval()).toRotationMatrix();
     Eigen::Matrix3d const footCov = a.block<3, 3>(9, 9);
     Eigen::Matrix3d const footExpected =
         turn.transpose() * p.block<3, 3>(9, 9) * turn + 0.05 * dt * Eigen::Matrix3d::Identity();
@@ -381,7 +381,7 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
     StateVector const x = priorMean();
     StateMatrix const p = priorCovariance();
     Eigen::Vector3d const phi{0.3, -0.2, 0.5};
-    Eigen::Vector4d const attitude = Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{x.head<4>()}, phi);
+    Eigen::Vector4d const attitude = Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{x.head<4>()}, phi);
 
     auto const given = prior.conditional<Emrys::TagPath<Body, Attitude>>(attitude);
     static_assert(Emrys::valueDimensionAtCompileTime<std::remove_cvref_t<decltype(given.space())>> == 12);
@@ -435,7 +435,7 @@ TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDo
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     StateVector const x = priorMean();
     Eigen::Vector4d const attitude =
-        Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{x.head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
+        Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{x.head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
     auto const expected = prior.conditional<GivenAttitude>(attitude);
     Eigen::Matrix<double, 12, 12> const expectedCov = expected.covarianceLower().selfadjointView<Eigen::Lower>();
 
@@ -552,7 +552,7 @@ TEST(GroupParts, APoseWithAChildIsTakenApartAsTheCompositeOfItsNodes)
     // Given the parent's rotation: the parent's vector in its own coordinates, the child still a pose, as given the
     // same rotation of the Composite of the nodes.
     Eigen::Vector4d const attitude =
-        Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{treeMean().head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
+        Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{treeMean().head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
     auto const given = tree.conditional<Emrys::TagPath<Robot, Attitude>>(attitude);
     auto const givenNodes = nodes.conditional<Emrys::TagPath<Trunk, Attitude>>(attitude);
     Eigen::Matrix<double, 13, 1> const mean = given.mean();
@@ -570,7 +570,7 @@ TEST(GroupParts, ModelsOfAChildsPartsActAsOnTheCompositeOfItsNodes)
 {
     auto const sight = Emrys::measurementModel(
         []<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Knee>(in, x))};
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Knee>(in, x))};
             return Eigen::Matrix<T, 3, 1>{q.conjugate() * block<Ankle>(in, x)};
         },
         Emrys::reads(path<Knee>, path<Ankle>),
@@ -629,7 +629,7 @@ walking()
     root(7, 6) = 0.05;
     root(10, 8) = -0.04;
     Emrys::ValueVector<Walking> mean;
-    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.3, 0.2, -1.0, -0.3, 0.2,
+    mean << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.3, 0.2, -1.0, -0.3, 0.2,
         -1.0;
     return GaussianParams<Walking>{mean, root * root.transpose()};
 }

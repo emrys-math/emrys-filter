@@ -83,7 +83,7 @@ struct Theater : Composite<Fleet, Bias>
 
 using Campaign = Composite<Position, Theater>;
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 using Pose = Composite<Attitude, Position>;
@@ -453,7 +453,7 @@ TEST(Blocks, UnitQuaternionBlock)
     diffBlock<Attitude, Position>(Pose{}, cov).setOnes();
     EXPECT_EQ((cov.block<3, 2>(0, 3)), (Eigen::Matrix<double, 3, 2>::Ones()));
     EXPECT_EQ(cov.sum(), 6.0);
-    auto q = UnitQuaternion::map(block<Attitude>(Pose{}, x));
+    auto q = UnitQuaternion<>::map(block<Attitude>(Pose{}, x));
     EXPECT_EQ(q.coeffs().data(), x.data());
     q = Eigen::Quaterniond{Eigen::AngleAxisd{0.5, Eigen::Vector3d::UnitZ()}};
     EXPECT_NEAR(x(2), std::sin(0.25), 1e-15);

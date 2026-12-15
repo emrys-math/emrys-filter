@@ -45,10 +45,10 @@ using EmrysTest::rotationMatrix;
 using EmrysTest::skew;
 using EmrysTest::UnitQuaternion;
 
-static_assert(Space<UnitQuaternion>);
-static_assert(std::is_same_v<DifferenceSpace<UnitQuaternion>, Linear<3>>);
+static_assert(Space<UnitQuaternion<>>);
+static_assert(std::is_same_v<DifferenceSpace<UnitQuaternion<>>, Linear<3>>);
 
-struct Orientation : UnitQuaternion
+struct Orientation : UnitQuaternion<>
 {};
 
 struct Position : Linear<2>

@@ -201,7 +201,7 @@ namespace
 struct Attitude : EmrysTest::AutoDiffQuaternion
 {};
 
-struct ClosedFormAttitude : EmrysTest::UnitQuaternion
+struct ClosedFormAttitude : EmrysTest::UnitQuaternion<>
 {};
 
 template <typename Q>

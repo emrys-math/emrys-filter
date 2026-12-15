@@ -12,7 +12,7 @@ namespace declaring {
 // snippet: declaring-a-space
 struct Position : Emrys::Linear<2> {};
 struct Heading : Emrys::RadiansPi<1> {};  // periodic, in [-pi, pi)
-struct Attitude : Emrys::UnitQuaternion {};
+struct Attitude : Emrys::UnitQuaternion<> {};
 using State = Emrys::Composite<Position, Heading>;
 // end snippet: declaring-a-space
 }  // namespace declaring

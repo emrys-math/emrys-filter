@@ -16,8 +16,8 @@ namespace {
 // A block of a state is a type of your own, derived from a coordinate type.
 struct Position : Emrys::Linear<2> {};
 struct Velocity : Emrys::Linear<2> {};
-struct Heading : Emrys::RadiansPi<1> {};     // periodic, in [-pi, pi)
-struct Attitude : Emrys::UnitQuaternion {};  // 4 values, 3 differences
+struct Heading : Emrys::RadiansPi<1> {};       // periodic, in [-pi, pi)
+struct Attitude : Emrys::UnitQuaternion<> {};  // 4 values, 3 differences
 struct Landmark : Emrys::Linear<2> {};
 // A block repeated a number of times set at run time, here at most 8.
 struct Landmarks : Emrys::Repeated<Landmark, 8> {

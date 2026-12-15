@@ -2,7 +2,7 @@
 // and resetCovariance() in Spaces/Reset.h, and their use by the Kalman update (Models/Transform.h),
 // the Gaussian conditional (Spaces/Indexing.h), and the smoother's step (Smoothers/GaussianHistory.h). The
 // unit quaternion of tests/Spaces/unit_quaternion.h is the space with a reset, by automatic
-// differentiation (AutoDiffQuaternion) and in closed form (UnitQuaternion).
+// differentiation (AutoDiffQuaternion) and in closed form (UnitQuaternion<>).
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
@@ -107,7 +107,7 @@ struct Position : Linear<3>
 struct Attitude : AutoDiffQuaternion
 {};
 
-struct ClosedFormAttitude : UnitQuaternion
+struct ClosedFormAttitude : UnitQuaternion<>
 {};
 
 struct Velocity : Linear<3>
@@ -170,7 +170,7 @@ static_assert(hasIdentityReset<Gain>);
 static_assert(hasIdentityReset<Composite<Position, Gain>>);
 static_assert(!hasIdentityReset<UndeclaredGain>);
 static_assert(!hasIdentityReset<AutoDiffQuaternion>);
-static_assert(!hasIdentityReset<UnitQuaternion>);
+static_assert(!hasIdentityReset<UnitQuaternion<>>);
 static_assert(!hasIdentityReset<Body>);
 static_assert(!hasIdentityReset<Attitudes>);
 static_assert(!hasIdentityReset<Formation>);
@@ -230,7 +230,7 @@ TEST(Reset, QuaternionJacobianIsTheRightJacobian)
             Eigen::Matrix3d const expected = rightJacobian(d);
             Eigen::Matrix3d const automatic = resetJacobian(AutoDiffQuaternion{}, x, d);
             EXPECT_LT((automatic - expected).norm(), 1e-12) << d.transpose();
-            Eigen::Matrix3d const closed = resetJacobian(UnitQuaternion{}, x, d);
+            Eigen::Matrix3d const closed = resetJacobian(UnitQuaternion<>{}, x, d);
             EXPECT_EQ(closed, expected);
         }
     }

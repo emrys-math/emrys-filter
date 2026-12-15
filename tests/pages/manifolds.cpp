@@ -13,7 +13,7 @@ namespace {
 
 // snippet: attitude-state
 // The attitude takes vectors in the body frame to the world frame.
-struct Attitude : Emrys::UnitQuaternion {};
+struct Attitude : Emrys::UnitQuaternion<> {};
 // The gyroscope's reading, an input of each propagation, and its bias, which
 // is an error of a reading and so a difference of readings.
 struct Gyro : Emrys::Linear<3> {};
@@ -82,7 +82,7 @@ auto referenceModel(Eigen::Vector3d const & reference) {
                              auto const & x) {
         // The attitude block as an Eigen quaternion, without a copy.
         auto const q =
-            Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x));
+            Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(inSpace, x));
         Emrys::ValueVector<Reading, T> const v = q.conjugate() * reference;
         return v;
     };
@@ -96,11 +96,11 @@ auto referenceModel(Eigen::Vector3d const & reference) {
 TEST(PagesManifolds, AttitudeValues) {
     // snippet: attitude-values
     // The attitude of a rotation by the vector (0.3, -0.2, 1.0) radians.
-    Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(
+    Eigen::Quaterniond const q = Emrys::UnitQuaternion<>::exp(
         Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     // A value holds it as (x, y, z, w), the order of Eigen's coeffs().
     Emrys::ValueVector<State> mean;
-    mean << Emrys::UnitQuaternion::coefficientsOf(q), 0.0, 0.0, 0.0;
+    mean << Emrys::UnitQuaternion<>::coefficientsOf(q), 0.0, 0.0, 0.0;
     // The variances are of the three rotation coordinates and the bias's.
     Emrys::DifferenceVector<State> const
         variances{0.01, 0.01, 0.01, 1e-4, 1e-4, 1e-4};
@@ -122,7 +122,7 @@ TEST(PagesManifolds, AttitudeValues) {
     EXPECT_TRUE(error.isApprox(step, 1e-12));
     EXPECT_NEAR(rotation(2), 0.1, 1e-12);
     // The identity is (0, 0, 0, 1), and q and -q are one attitude.
-    EXPECT_EQ(Emrys::UnitQuaternion::identity()(3), 1.0);
+    EXPECT_EQ(Emrys::UnitQuaternion<>::identity()(3), 1.0);
     Emrys::ValueVector<State> opposite = turned;
     opposite.head<4>() *= -1.0;
     EXPECT_LT(Emrys::minus<State>(opposite, turned).norm(), 1e-12);
@@ -130,10 +130,10 @@ TEST(PagesManifolds, AttitudeValues) {
 
 TEST(PagesManifolds, AttitudeFilter) {
     double const dt = 0.01;
-    Eigen::Quaterniond const start = Emrys::UnitQuaternion::exp(
+    Eigen::Quaterniond const start = Emrys::UnitQuaternion<>::exp(
         Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     Emrys::ValueVector<State> mean;
-    mean << Emrys::UnitQuaternion::coefficientsOf(start), 0.0, 0.0, 0.0;
+    mean << Emrys::UnitQuaternion<>::coefficientsOf(start), 0.0, 0.0, 0.0;
     Emrys::DifferenceVector<State> const
         variances{0.01, 0.01, 0.01, 1e-4, 1e-4, 1e-4};
     auto const prior =

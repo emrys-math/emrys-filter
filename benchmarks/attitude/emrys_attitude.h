@@ -21,7 +21,7 @@ namespace Orientation
 
 /// The state's blocks: the attitude, which takes body-frame vectors to the world frame, and the
 /// gyroscope's bias.
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 struct Bias : Emrys::Linear<3>
@@ -48,15 +48,15 @@ gyroIntegration(double noiseDensity)
     return Emrys::processModel(
         [](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & output) {
             Eigen::Vector3d const turn = (Emrys::block<Gyro>(inSpace, x) - Emrys::block<Bias>(inSpace, x)) * dt;
-            auto const step = Emrys::UnitQuaternion::exp(turn);
-            Emrys::UnitQuaternion::map(Emrys::block<Attitude>(outSpace, Emrys::value(output))) =
-                Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * step;
+            auto const step = Emrys::UnitQuaternion<>::exp(turn);
+            Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(outSpace, Emrys::value(output))) =
+                Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(inSpace, x)) * step;
             if (Emrys::wantsJacobians(output))
             {
                 // Over the attitude, the bias, and the gyroscope's reading, whose columns are zero.
                 auto jacobian = Emrys::jacobian(output);
                 jacobian.template leftCols<3>() = step.toRotationMatrix().transpose();
-                jacobian.template middleCols<3>(3) = -dt * Emrys::UnitQuaternion::rightJacobian(turn);
+                jacobian.template middleCols<3>(3) = -dt * Emrys::UnitQuaternion<>::rightJacobian(turn);
                 jacobian.template rightCols<3>().setZero();
             }
         },
@@ -154,7 +154,7 @@ private:
             auto const withJacobian =
                 [&](auto const & inSpace, auto const &, Eigen::Vector4d const & x, auto & output) {
                     Eigen::Vector4d const q = Emrys::block<Attitude>(inSpace, x);
-                    Eigen::Vector3d const v = Emrys::UnitQuaternion::map(q).conjugate() * reference;
+                    Eigen::Vector3d const v = Emrys::UnitQuaternion<>::map(q).conjugate() * reference;
                     Emrys::value(output) = v;
                     if (Emrys::wantsJacobians(output))
                     {
@@ -177,7 +177,7 @@ private:
             // The predicted reading R(q)^T r, generic in its scalar so that it can be differentiated.
             auto const reading = [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
                 Eigen::Matrix<T, 4, 1> const q = Emrys::block<Attitude>(inSpace, x);
-                Eigen::Matrix<T, 3, 1> v = Emrys::UnitQuaternion::map(q).conjugate() * reference.cast<T>();
+                Eigen::Matrix<T, 3, 1> v = Emrys::UnitQuaternion<>::map(q).conjugate() * reference.cast<T>();
                 return v;
             };
             return observe(

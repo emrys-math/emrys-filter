@@ -34,7 +34,7 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Position : Linear<3>
@@ -67,7 +67,7 @@ Vector7
 poseMean()
 {
     Vector7 x;
-    x << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5;
+    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5;
     return x;
 }
 

@@ -45,7 +45,7 @@ struct Velocity : Linear<2>
 struct Heading : RadiansPi<>
 {};
 
-struct Attitude : EmrysTest::UnitQuaternion
+struct Attitude : EmrysTest::UnitQuaternion<>
 {};
 
 struct Offset : Linear<3>

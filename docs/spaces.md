@@ -10,7 +10,7 @@ A state is a `Composite` of blocks, each a type derived from a coordinate type s
 ```cpp
 struct Position : Emrys::Linear<2> {};
 struct Heading : Emrys::RadiansPi<1> {};  // periodic, in [-pi, pi)
-struct Attitude : Emrys::UnitQuaternion {};
+struct Attitude : Emrys::UnitQuaternion<> {};
 using State = Emrys::Composite<Position, Heading>;
 ```
 

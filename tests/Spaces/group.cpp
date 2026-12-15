@@ -1,9 +1,10 @@
 // Lie groups as spaces (docs/guide/groups.md, a prototype): which spaces satisfy LieGroup; the group members of
 // Linear, Periodic, UnitQuaternion, Composite, and Repeated through the free functions of Spaces/Group.h; and
 // PoseGroup, the family of a rotation and the vectors it turns, of fixed size, of run-time size, and in the plane
-// under a heading in degrees. checks::checkGroup() checks each group's members against each other; expected values for
-// the poses come from Eigen's 4 by 4 homogeneous matrices and its matrix exponential, an implementation independent of
-// the space's.
+// under a heading in degrees; each group with its differences in its local frame and in its parent frame
+// (Emrys::frames), and the carries of either frame, which agree once a covariance is turned between the two.
+// checks::checkGroup() checks each group's members against each other; expected values for the poses come from Eigen's
+// 4 by 4 homogeneous matrices and its matrix exponential, an implementation independent of the space's.
 
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -27,8 +28,8 @@ using Emrys::Composite;
 using Emrys::Degrees360;
 using Emrys::DifferenceMatrix;
 using Emrys::DifferenceVector;
-using Emrys::hasIdentityAdjoint;
 using Emrys::hasIdentityReset;
+using Emrys::isAbelian;
 using Emrys::LieGroup;
 using Emrys::Linear;
 using Emrys::PoseGroup;
@@ -39,11 +40,13 @@ using Emrys::Space;
 using Emrys::UnitQuaternion;
 using Emrys::ValueVector;
 using Emrys::checks::checkGroup;
+namespace frames = Emrys::frames;
+namespace carries = Emrys::carries;
 
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Velocity : Linear<3>
@@ -87,7 +90,7 @@ struct PlanarPose : PoseGroup<Compass, Place>
 {};
 
 // A pose with a child: a shin's pose in the body's frame, its knee's rotation and its ankle's position.
-struct Knee : UnitQuaternion
+struct Knee : UnitQuaternion<>
 {};
 
 struct Ankle : Linear<3>
@@ -108,6 +111,25 @@ struct Walker : PoseGroup<Attitude, Position, Shins>
 {
     using PoseGroup::PoseGroup;
 };
+
+// The same groups with their differences in their parent frames.
+struct WorldAttitude : UnitQuaternion<frames::Parent>
+{};
+
+struct WorldPose : PoseGroup<WorldAttitude, Position, frames::Parent>
+{};
+
+struct WorldPlanarPose : PoseGroup<Compass, Place, frames::Parent>
+{};
+
+struct WorldKnee : UnitQuaternion<frames::Parent>
+{};
+
+struct WorldShin : PoseGroup<WorldKnee, Ankle, frames::Parent>
+{};
+
+struct WorldRobot : PoseGroup<WorldAttitude, Position, WorldShin, frames::Parent>
+{};
 
 // A space with a plus() of its own that is not a group: a unit direction would be one.
 struct NotAGroup
@@ -148,7 +170,7 @@ struct NotAGroup
 
 static_assert(LieGroup<Linear<3>>);
 static_assert(LieGroup<Heading>);
-static_assert(LieGroup<UnitQuaternion>);
+static_assert(LieGroup<UnitQuaternion<>>);
 static_assert(LieGroup<Attitude>);
 static_assert(LieGroup<Composite<Attitude, Bias>>);
 static_assert(LieGroup<Repeated<Attitude>>);
@@ -163,9 +185,17 @@ static_assert(Rotation<Attitude>);
 static_assert(Rotation<Compass>);
 static_assert(!Rotation<Position>);
 
-static_assert(hasIdentityAdjoint<Composite<Position, Heading>>);
-static_assert(!hasIdentityAdjoint<Attitude>);
-static_assert(!hasIdentityAdjoint<Composite<Pose, Bias>>);
+static_assert(isAbelian<Composite<Position, Heading>>);
+static_assert(!isAbelian<Attitude>);
+static_assert(!isAbelian<Composite<Pose, Bias>>);
+
+static_assert(Emrys::GroupFrame<frames::Local> && Emrys::GroupFrame<frames::Parent>);
+static_assert(std::is_same_v<Attitude::Frame, frames::Local> && std::is_same_v<Pose::Frame, frames::Local>);
+static_assert(std::is_same_v<WorldAttitude::Frame, frames::Parent> && std::is_same_v<WorldPose::Frame, frames::Parent>);
+static_assert(LieGroup<WorldRobot> && LieGroup<Composite<WorldPose, Attitude, Bias>>);
+static_assert(std::is_same_v<
+              Emrys::internal::PoseCompositeOf<WorldAttitude, Position, frames::Parent>,
+              Composite<WorldAttitude, Position>>);
 
 static_assert(Space<Body> && !hasIdentityReset<Body>);
 static_assert(std::is_empty_v<Navigation>);
@@ -199,7 +229,7 @@ Eigen::Matrix<double, 7, 1>
 somePose(double scale)
 {
     Eigen::Matrix<double, 7, 1> x;
-    x.head<4>() = UnitQuaternion::exp(scale * Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
+    x.head<4>() = UnitQuaternion<>::exp(scale * Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
     x.tail<3>() = scale * Eigen::Vector3d{1.5, -2.0, 0.5};
     return x;
 }
@@ -224,8 +254,8 @@ TEST(Group, AdditiveGroupsComposeByAddition)
 
 TEST(Group, UnitQuaternionIsAGroup)
 {
-    Eigen::Vector4d const a = UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
-    Eigen::Vector4d const b = UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
+    Eigen::Vector4d const a = UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
+    Eigen::Vector4d const b = UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
     Eigen::Vector3d const d{0.3, 0.5, -0.4};
     EXPECT_LT(checkGroup(Attitude{}, a, b, d).largestResidual(), tolerance);
     Eigen::Quaterniond const product = Eigen::Quaterniond{a} * Eigen::Quaterniond{b};
@@ -237,9 +267,9 @@ TEST(Group, CompositeIsAGroupBlockByBlock)
 {
     using State = Composite<Attitude, Bias>;
     Eigen::Matrix<double, 7, 1> a;
-    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3;
+    a << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3;
     Eigen::Matrix<double, 7, 1> b;
-    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), -1, 0.5, 2;
+    b << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), -1, 0.5, 2;
     Eigen::Matrix<double, 6, 1> d;
     d << 0.3, 0.5, -0.4, 0.1, 0.2, 0.3;
     EXPECT_LT(checkGroup(State{}, a, b, d).largestResidual(), tolerance);
@@ -327,11 +357,11 @@ TEST(Group, ClosedRightJacobianAgreesWithTheQuadrature)
 TEST(Group, APoseWithAChildIsTheProductOfItsNodes)
 {
     Eigen::Matrix<double, 14, 1> a;
-    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
-        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5;
+    a << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
+        UnitQuaternion<>::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5;
     Eigen::Matrix<double, 14, 1> b;
-    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
-        UnitQuaternion::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2;
+    b << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
+        UnitQuaternion<>::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2;
     Eigen::Matrix<double, 12, 1> d;
     d << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7, -0.2, 0.1, 0.3, 0.5, 0.4, -0.6;
     EXPECT_LT(checkGroup(Robot{}, a, b, d).largestResidual(), 1e-11);
@@ -375,13 +405,13 @@ TEST(Group, APoseWithARepeatedChild)
     ASSERT_EQ(differenceDimension(space), 18);
     EXPECT_EQ(space.vectorCount(), 1);
     Eigen::VectorXd a(21);
-    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
-        UnitQuaternion::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5,
-        UnitQuaternion::exp(Eigen::Vector3d{0.2, 0.1, -0.3}).coeffs(), -0.1, 0.2, -0.5;
+    a << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
+        UnitQuaternion<>::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5,
+        UnitQuaternion<>::exp(Eigen::Vector3d{0.2, 0.1, -0.3}).coeffs(), -0.1, 0.2, -0.5;
     Eigen::VectorXd b(21);
-    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
-        UnitQuaternion::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2,
-        UnitQuaternion::exp(Eigen::Vector3d{-0.5, 0.3, 0.1}).coeffs(), 0.3, 0.1, -0.4;
+    b << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
+        UnitQuaternion<>::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2,
+        UnitQuaternion<>::exp(Eigen::Vector3d{-0.5, 0.3, 0.1}).coeffs(), 0.3, 0.1, -0.4;
     Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(18, -0.5, 0.6);
     EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
     Eigen::Matrix<double, 7, 1> const secondShin = a.tail<7>();
@@ -394,9 +424,9 @@ TEST(Group, RunTimeSizedGroup)
     ASSERT_EQ(valueDimension(space), 16);
     ASSERT_EQ(differenceDimension(space), 15);
     Eigen::VectorXd a(16);
-    a << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3, -1, 0.5, 2, 0.3, 0.1, -0.2, 4, 5, 6;
+    a << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3, -1, 0.5, 2, 0.3, 0.1, -0.2, 4, 5, 6;
     Eigen::VectorXd b(16);
-    b << UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1, 2, 2, -3, 1, 1, 1, -2, 0, 3;
+    b << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1, 2, 2, -3, 1, 1, 1, -2, 0, 3;
     Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(15, -0.5, 0.6);
     EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
 
@@ -433,6 +463,140 @@ TEST(Group, PlanarPoseUnderAHeadingInDegrees)
     DifferenceMatrix<PlanarPose> const ad = Emrys::adjoint<PlanarPose>(a);
     EXPECT_NEAR(ad(1, 0), a(2) * std::numbers::pi / 180.0, tolerance);
     EXPECT_NEAR(ad(2, 0), -a(1) * std::numbers::pi / 180.0, tolerance);
+}
+
+// The reset Jacobian of \a S at \a x and the step \a d by central differences of plus() and minus(), as the reset is
+// defined [covariance-reset].
+template <typename S, typename X, typename D>
+Eigen::MatrixXd
+numericReset(X const & x, D const & d)
+{
+    ValueVector<S> const moved = Emrys::plus<S>(x, d);
+    Eigen::Index const n = d.size();
+    Eigen::MatrixXd result(n, n);
+    double const h = 1e-6;
+    for (Eigen::Index k = 0; k < n; ++k)
+    {
+        DifferenceVector<S> up = d;
+        DifferenceVector<S> down = d;
+        up(k) += h;
+        down(k) -= h;
+        result.col(k) =
+            (Emrys::minus<S>(Emrys::plus<S>(x, up), moved) - Emrys::minus<S>(Emrys::plus<S>(x, down), moved)) / (2 * h);
+    }
+    return result;
+}
+
+TEST(Group, ParentFrameAttitudeStepsOnTheLeft)
+{
+    Eigen::Vector4d const a = UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
+    Eigen::Vector4d const b = UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
+    Eigen::Vector3d const d{0.3, 0.5, -0.4};
+    EXPECT_LT(checkGroup(WorldAttitude{}, a, b, d).largestResidual(), tolerance);
+    Eigen::Quaterniond const moved = UnitQuaternion<>::exp(d) * Eigen::Quaterniond{a};
+    EXPECT_TRUE(Emrys::plus<WorldAttitude>(a, d).isApprox(moved.coeffs()));
+    EXPECT_TRUE(Emrys::minus<WorldAttitude>(Emrys::plus<WorldAttitude>(a, d), a).isApprox(d));
+    // The product, exponential, and adjoint are the group's whatever the frame.
+    EXPECT_TRUE(Emrys::compose<WorldAttitude>(a, b).isApprox(Emrys::compose<Attitude>(a, b)));
+    EXPECT_TRUE(Emrys::adjoint<WorldAttitude>(a).isApprox(Emrys::adjoint<Attitude>(a)));
+    // The reset Jacobian is the left Jacobian.
+    Eigen::Matrix3d const reset = Emrys::resetJacobian(WorldAttitude{}, a, d);
+    EXPECT_TRUE(reset.isApprox(numericReset<WorldAttitude>(a, d), 1e-8));
+    EXPECT_TRUE(reset.isApprox(Emrys::leftJacobian<Attitude>(d)));
+}
+
+TEST(Group, ParentFramePoseMatchesHomogeneousMatrices)
+{
+    auto const a = somePose(1.0);
+    auto const b = somePose(-0.6);
+    Eigen::Matrix<double, 6, 1> d;
+    d << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7;
+    EXPECT_TRUE(homogeneous(Emrys::plus<WorldPose>(a, d)).isApprox(hat(d).exp() * homogeneous(a), 1e-12));
+    EXPECT_TRUE(Emrys::minus<WorldPose>(Emrys::plus<WorldPose>(a, d), a).isApprox(d, 1e-12));
+    EXPECT_LT(checkGroup(WorldPose{}, a, b, d).largestResidual(), 1e-11);
+
+    // A position's difference is a step in the parent frame: a step in it alone moves the position by itself.
+    Eigen::Matrix<double, 6, 1> alone = Eigen::Matrix<double, 6, 1>::Zero();
+    alone.tail<3>() << 0.1, 0.2, 0.3;
+    Eigen::Matrix<double, 7, 1> const moved = Emrys::plus<WorldPose>(a, alone);
+    EXPECT_TRUE(moved.head<4>().isApprox(a.head<4>()));
+    EXPECT_TRUE((moved.tail<3>() - a.tail<3>()).isApprox(alone.tail<3>()));
+
+    // The reset Jacobian is the left Jacobian, and a difference in one frame is the adjoint of the other's.
+    Eigen::Matrix<double, 6, 6> const reset = Emrys::resetJacobian(WorldPose{}, a, d);
+    EXPECT_TRUE(reset.isApprox(numericReset<WorldPose>(a, d), 1e-8));
+    EXPECT_TRUE(reset.isApprox(Emrys::leftJacobian<Pose>(d)));
+    Eigen::Matrix<double, 7, 1> const local = Emrys::plus<Pose>(a, d);
+    Eigen::Matrix<double, 6, 1> const turned = Emrys::adjoint<Pose>(a) * d;
+    EXPECT_TRUE(Emrys::plus<WorldPose>(a, turned).isApprox(local, 1e-12));
+}
+
+TEST(Group, ParentFramePlanarPoseAndChildren)
+{
+    Eigen::Vector3d const a{30.0, 1.0, 2.0};
+    Eigen::Vector3d const b{100.0, -0.5, 0.3};
+    Eigen::Vector3d const d{20.0, 0.4, -0.2};
+    EXPECT_LT(checkGroup(WorldPlanarPose{}, a, b, d).largestResidual(), 1e-11);
+    EXPECT_TRUE(Emrys::resetJacobian(WorldPlanarPose{}, a, d).isApprox(numericReset<WorldPlanarPose>(a, d), 1e-7));
+
+    Eigen::Matrix<double, 14, 1> x;
+    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1, 2, 3,
+        UnitQuaternion<>::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5;
+    Eigen::Matrix<double, 14, 1> y;
+    y << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1,
+        UnitQuaternion<>::exp(Eigen::Vector3d{0.6, 0.1, -0.4}).coeffs(), -0.3, 0.4, 0.2;
+    Eigen::Matrix<double, 12, 1> step;
+    step << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7, -0.2, 0.1, 0.3, 0.5, 0.4, -0.6;
+    EXPECT_LT(checkGroup(WorldRobot{}, x, y, step).largestResidual(), 1e-11);
+    EXPECT_TRUE(Emrys::resetJacobian(WorldRobot{}, x, step).isApprox(numericReset<WorldRobot>(x, step), 1e-8));
+
+    // A Composite takes each block in its own frame.
+    using Mixed = Composite<WorldAttitude, Attitude, Bias>;
+    Eigen::Matrix<double, 11, 1> m;
+    m << x.head<4>(), y.head<4>(), 1, 2, 3;
+    Eigen::Matrix<double, 11, 1> n;
+    n << y.head<4>(), x.head<4>(), -1, 0.5, 2;
+    Eigen::Matrix<double, 9, 1> e;
+    e << 0.3, 0.5, -0.4, -0.2, 0.1, 0.3, 0.1, 0.2, 0.3;
+    EXPECT_LT(checkGroup(Mixed{}, m, n, e).largestResidual(), tolerance);
+}
+
+// Each carry keeps the same distribution in either frame: carried in one frame and turned to the other at the new mean,
+// by its adjoint, a covariance is the one carried in the other frame.
+TEST(Group, CarriesAgreeInEitherFrame)
+{
+    auto const x = somePose(1.0);
+    Eigen::Matrix<double, 6, 1> d;
+    d << 0.3, 0.5, -0.4, 1.0, -2.0, 0.7;
+    Eigen::Matrix<double, 6, 6> square = Eigen::Matrix<double, 6, 6>::Random();
+    Eigen::Matrix<double, 6, 6> const local = square * square.transpose() + Eigen::Matrix<double, 6, 6>::Identity();
+    Eigen::Matrix<double, 6, 6> const turn = Emrys::adjoint<Pose>(x);
+    Eigen::Matrix<double, 6, 6> const parent = turn * local * turn.transpose();
+    // The same move of the mean in each frame.
+    Eigen::Matrix<double, 7, 1> const moved = Emrys::plus<Pose>(x, d);
+    Eigen::Matrix<double, 6, 1> const parentStep = turn * d;
+    ASSERT_TRUE(Emrys::plus<WorldPose>(x, parentStep).isApprox(moved, 1e-12));
+    Eigen::Matrix<double, 6, 6> const turnMoved = Emrys::adjoint<Pose>(moved);
+
+    auto const agree = [&](auto carry) {
+        Eigen::Matrix<double, 6, 6> inLocal = local;
+        Eigen::Matrix<double, 6, 6> inParent = parent;
+        Emrys::carryCovariance(carry, Pose{}, x, d, inLocal);
+        Emrys::carryCovariance(carry, WorldPose{}, x, parentStep, inParent);
+        return (turnMoved * inLocal * turnMoved.transpose()).isApprox(inParent, 1e-10);
+    };
+    EXPECT_TRUE(agree(carries::reset()));
+    EXPECT_TRUE(agree(carries::local()));
+    EXPECT_TRUE(agree(carries::parent()));
+
+    // The carry of the space's own frame is the identity, and the other is the adjoint of the step.
+    static_assert(Emrys::internal::carriesNothing<carries::Parent, WorldPose>);
+    static_assert(!Emrys::internal::carriesNothing<carries::Local, WorldPose>);
+    static_assert(Emrys::internal::carriesNothing<carries::Local, Pose>);
+    static_assert(!Emrys::internal::carriesNothing<carries::Local, Composite<Pose, WorldPose>>);
+    static_assert(Emrys::internal::carriesNothing<carries::Parent, Composite<Position, Heading>>);
+    Eigen::Matrix<double, 6, 6> const g = Emrys::internal::carryJacobian<carries::Local>(WorldPose{}, x, parentStep);
+    EXPECT_TRUE(g.isApprox(Emrys::adjoint<Pose>(Emrys::exp<Pose>(parentStep))));
 }
 
 }  // namespace

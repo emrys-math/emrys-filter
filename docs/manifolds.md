@@ -5,7 +5,7 @@ Some states are not vectors: an attitude is a rotation, a heading wraps, and a s
 <!-- snippet: tests/pages/manifolds.cpp attitude-state -->
 ```cpp
 // The attitude takes vectors in the body frame to the world frame.
-struct Attitude : Emrys::UnitQuaternion {};
+struct Attitude : Emrys::UnitQuaternion<> {};
 // The gyroscope's reading, an input of each propagation, and its bias, which
 // is an error of a reading and so a difference of readings.
 struct Gyro : Emrys::Linear<3> {};
@@ -18,16 +18,16 @@ This page takes the attitude first, since it is the curved space most states hav
 
 ## An attitude's values and differences
 
-A `UnitQuaternion` block has four coordinates, a quaternion of unit norm, and three differences, a rotation vector in radians about the body's axes. Its coordinates are in the order (x, y, z, w), which is the order of `Eigen::Quaternion::coeffs()` and not the order of Eigen's four-scalar constructor, so build one with `UnitQuaternion::identity()`, `UnitQuaternion::coefficientsOf(q)`, or `UnitQuaternion::exp(rotationVector)` rather than by writing four numbers.
+A `UnitQuaternion` block has four coordinates, a quaternion of unit norm, and three differences, a rotation vector in radians about the body's axes. Its coordinates are in the order (x, y, z, w), which is the order of `Eigen::Quaternion::coeffs()` and not the order of Eigen's four-scalar constructor, so build one with `UnitQuaternion<>::identity()`, `UnitQuaternion<>::coefficientsOf(q)`, or `UnitQuaternion<>::exp(rotationVector)` rather than by writing four numbers.
 
 <!-- snippet: tests/pages/manifolds.cpp attitude-values -->
 ```cpp
 // The attitude of a rotation by the vector (0.3, -0.2, 1.0) radians.
-Eigen::Quaterniond const q = Emrys::UnitQuaternion::exp(
+Eigen::Quaterniond const q = Emrys::UnitQuaternion<>::exp(
     Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
 // A value holds it as (x, y, z, w), the order of Eigen's coeffs().
 Emrys::ValueVector<State> mean;
-mean << Emrys::UnitQuaternion::coefficientsOf(q), 0.0, 0.0, 0.0;
+mean << Emrys::UnitQuaternion<>::coefficientsOf(q), 0.0, 0.0, 0.0;
 // The variances are of the three rotation coordinates and the bias's.
 Emrys::DifferenceVector<State> const
     variances{0.01, 0.01, 0.01, 1e-4, 1e-4, 1e-4};
@@ -81,7 +81,7 @@ auto gyroIntegration(double noiseDensity) {
 }
 ```
 
-Bare arithmetic on the four coordinates would be wrong here: a quaternion plus a rate times a time is not a rotation. Where a model needs the rotation itself, `UnitQuaternion::map()` views the block as an `Eigen::Quaternion` over the same memory:
+Bare arithmetic on the four coordinates would be wrong here: a quaternion plus a rate times a time is not a rotation. Where a model needs the rotation itself, `UnitQuaternion<>::map()` views the block as an `Eigen::Quaternion` over the same memory:
 
 <!-- snippet: tests/pages/manifolds.cpp reference-model -->
 ```cpp
@@ -94,7 +94,7 @@ auto referenceModel(Eigen::Vector3d const & reference) {
                              auto const & x) {
         // The attitude block as an Eigen quaternion, without a copy.
         auto const q =
-            Emrys::UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x));
+            Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(inSpace, x));
         Emrys::ValueVector<Reading, T> const v = q.conjugate() * reference;
         return v;
     };

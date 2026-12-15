@@ -378,7 +378,7 @@ TEST(ProcessModel, ConstantVelocityWithADensityMatrix)
 // vector rows, so the linearized and unscented propagations keep the mean and add the noise.
 TEST(ProcessModel, RandomWalkOnAnAttitude)
 {
-    struct Attitude : Emrys::UnitQuaternion
+    struct Attitude : Emrys::UnitQuaternion<>
     {};
 
     using Oriented = Composite<Attitude, Bias>;

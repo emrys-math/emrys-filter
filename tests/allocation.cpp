@@ -337,7 +337,7 @@ namespace
 struct Attitude : EmrysTest::AutoDiffQuaternion
 {};
 
-struct ClosedFormAttitude : EmrysTest::UnitQuaternion
+struct ClosedFormAttitude : EmrysTest::UnitQuaternion<>
 {};
 
 // Random-walk noise on the rotation vector of the quaternion at Path, which does not move: a

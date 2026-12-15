@@ -20,7 +20,7 @@ struct Position : Emrys::Linear<2>
 struct Heading : Emrys::RadiansPi<>
 {};
 
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 /// a resizable block, which makes the offsets of the blocks after it run-time values
@@ -307,7 +307,7 @@ diffBlockColumns()
 mapNumber()
 {
     double coefficient = 1.0;
-    [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(coefficient);
+    [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(coefficient);
 }
 #endif
 
@@ -316,7 +316,7 @@ mapNumber()
 mapThree()
 {
     Eigen::Vector3d coefficients = Eigen::Vector3d::Zero();
-    [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(coefficients);
+    [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(coefficients);
 }
 #endif
 
@@ -325,7 +325,7 @@ mapThree()
 mapExpression()
 {
     Eigen::Vector4d coefficients = Eigen::Vector4d::UnitW();
-    [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(2.0 * coefficients);
+    [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(2.0 * coefficients);
 }
 #endif
 
@@ -347,7 +347,7 @@ struct Shin : Emrys::PoseGroup<Attitude, Ankle>
 [[maybe_unused]] Emrys::PoseGroup<Attitude, Position> const poseVectorOfAnotherSize{};
 #endif
 
-struct Knee : Emrys::UnitQuaternion
+struct Knee : Emrys::UnitQuaternion<>
 {};
 
 struct Thigh : Emrys::PoseGroup<Knee, Ankle>
@@ -368,8 +368,46 @@ struct Calf : Emrys::PoseGroup<Attitude, Ankle>
 [[maybe_unused]] Emrys::Join<Shin, Ankle> const joinOfAVector{};
 #endif
 
+struct WorldAttitude : Emrys::UnitQuaternion<Emrys::frames::Parent>
+{};
+
+#if defined(POSE_ROTATION_IN_ANOTHER_FRAME)  // static_assert: PoseGroup.h: a pose's rotation has its differences in
+[[maybe_unused]] Emrys::PoseGroup<Attitude, Ankle, Emrys::frames::Parent> const poseRotationInAnotherFrame{};
+#endif
+
+#if defined(POSE_FRAME_BEFORE_A_BLOCK)  // static_assert: PoseGroup.h: a pose's frame comes last, after its blocks
+[[maybe_unused]] Emrys::PoseGroup<WorldAttitude, Emrys::frames::Parent, Ankle> const poseFrameBeforeABlock{};
+#endif
+
+#if defined(POSE_CHILD_IN_ANOTHER_FRAME)  // static_assert: PoseGroup.h: a pose's children have their differences in
+[[maybe_unused]] Emrys::PoseGroup<WorldAttitude, Ankle, Shin, Emrys::frames::Parent> const poseChildInAnotherFrame{};
+#endif
+
+struct Spot : Emrys::Linear<2>
+{};
+
+struct Course : Emrys::PoseGroup<Heading, Position>
+{};
+
+struct Track : Emrys::PoseGroup<Heading, Spot, Emrys::frames::Parent>
+{};
+
+#if defined(JOIN_OF_ANOTHER_FRAME)  // static_assert: PoseGroup.h: a Join's inputs have their differences in one frame
+[[maybe_unused]] Emrys::Join<Course, Track> const joinOfAnotherFrame{};
+#endif
+
+#if defined(ABELIAN_GROUP_WITH_A_FRAME)  // static_assert: Group.h: a group whose product commutes has one frame
+// A group of its own members that declares both: the frame it inherits and abelian.
+struct Commuting : Emrys::UnitQuaternion<>
+{
+    static constexpr bool abelian = true;
+};
+
+static_assert(Emrys::LieGroup<Commuting>);
+#endif
+
 #if defined(MAP_TEMPORARY)  // static_assert: UnitQuaternion.h: map() of a temporary matrix would dangle
-[[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(Eigen::Vector4d::UnitW().eval());
+[[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(Eigen::Vector4d::UnitW().eval());
 #endif
 
 #if defined(MAP_HEADING_BLOCK)  // static_assert: UnitQuaternion.h: map() takes one column of four coordinates
@@ -377,7 +415,7 @@ struct Calf : Emrys::PoseGroup<Attitude, Ankle>
 mapHeading()
 {
     Eigen::Vector<double, 3> x = Eigen::Vector<double, 3>::Zero();
-    [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(Emrys::block<Heading>(State{}, x));
+    [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(Emrys::block<Heading>(State{}, x));
 }
 #endif
 
@@ -386,7 +424,7 @@ mapHeading()
 mapColumns()
 {
     Eigen::Matrix<double, 6, 2> x = Eigen::Matrix<double, 6, 2>::Zero();
-    [[maybe_unused]] auto const q = Emrys::UnitQuaternion::map(Emrys::block<Attitude>(Pose{}, x));
+    [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(Emrys::block<Attitude>(Pose{}, x));
 }
 #endif
 

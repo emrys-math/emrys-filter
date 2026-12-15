@@ -50,7 +50,7 @@ namespace methods = Emrys::methods;
 namespace
 {
 
-struct Attitude : UnitQuaternion
+struct Attitude : UnitQuaternion<>
 {};
 
 struct Position : Linear<3>
@@ -74,10 +74,10 @@ struct Attitudes : Repeated<Attitude, 4>
     using Repeated::Repeated;
 };
 
-static_assert(Space<UnitQuaternion>);
+static_assert(Space<UnitQuaternion<>>);
 static_assert(Space<Body>);
-static_assert(std::is_same_v<DifferenceSpace<UnitQuaternion>, Linear<3>>);
-static_assert(!hasIdentityReset<UnitQuaternion>);
+static_assert(std::is_same_v<DifferenceSpace<UnitQuaternion<>>, Linear<3>>);
+static_assert(!hasIdentityReset<UnitQuaternion<>>);
 static_assert(
     Emrys::valueDimensionAtCompileTime<Body> == 10 && Emrys::valueDimensionAtCompileTime<DifferenceSpace<Body>> == 9
 );
@@ -100,12 +100,12 @@ std::array<Eigen::Vector3d, 5> const steps{
 // coordinates is Eigen's rotation matrix. 1e-15 is rounding in sin and cos.
 TEST(UnitQuaternion, StoresEigensCoefficientOrder)
 {
-    Eigen::Vector4d const q = UnitQuaternion::exp(0.9 * axis).coeffs();
+    Eigen::Vector4d const q = UnitQuaternion<>::exp(0.9 * axis).coeffs();
     EXPECT_LT((q - turned.coeffs()).norm(), 1e-15);
     EXPECT_GT(q(3), 0.0);
     EXPECT_DOUBLE_EQ(q(3), std::cos(0.45));
     auto const u = Eigen::Vector3d{0.3, -1.0, 2.0};
-    EXPECT_LT((UnitQuaternion::map(q) * u - turned.toRotationMatrix() * u).norm(), 1e-15);
+    EXPECT_LT((UnitQuaternion<>::map(q) * u - turned.toRotationMatrix() * u).norm(), 1e-15);
     EXPECT_EQ(Eigen::Quaterniond::FromCoeffsScalarFirst(q(3), q(0), q(1), q(2)).coeffs(), q);
 }
 
@@ -113,11 +113,11 @@ TEST(UnitQuaternion, StoresEigensCoefficientOrder)
 // the identity is w = 1 last, and a quaternion's coefficients are its coeffs().
 TEST(UnitQuaternion, BuildsValuesInItsOwnOrder)
 {
-    EXPECT_EQ(UnitQuaternion::identity(), Eigen::Vector4d(0.0, 0.0, 0.0, 1.0));
-    EXPECT_EQ(UnitQuaternion::identity<float>(), Eigen::Vector4f(0.0f, 0.0f, 0.0f, 1.0f));
-    EXPECT_EQ(UnitQuaternion::coefficientsOf(turned), turned.coeffs());
-    Eigen::Vector4d const identity = UnitQuaternion::identity();
-    EXPECT_EQ(UnitQuaternion::map(identity).coeffs(), Eigen::Quaterniond::Identity().coeffs());
+    EXPECT_EQ(UnitQuaternion<>::identity(), Eigen::Vector4d(0.0, 0.0, 0.0, 1.0));
+    EXPECT_EQ(UnitQuaternion<>::identity<float>(), Eigen::Vector4f(0.0f, 0.0f, 0.0f, 1.0f));
+    EXPECT_EQ(UnitQuaternion<>::coefficientsOf(turned), turned.coeffs());
+    Eigen::Vector4d const identity = UnitQuaternion<>::identity();
+    EXPECT_EQ(UnitQuaternion<>::map(identity).coeffs(), Eigen::Quaterniond::Identity().coeffs());
 }
 
 // normalize() scales to unit norm and picks w > 0, so q and -q give one value (the half turn, with
@@ -126,13 +126,13 @@ TEST(UnitQuaternion, BuildsValuesInItsOwnOrder)
 TEST(UnitQuaternion, NormalizesOntoOneHemisphere)
 {
     Eigen::Vector4d q = -3.0 * turned.coeffs();
-    Emrys::normalizeValues(UnitQuaternion{}, q);
+    Emrys::normalizeValues(UnitQuaternion<>{}, q);
     EXPECT_LT((q - turned.coeffs()).norm(), 1e-15);
 
     Eigen::Vector4d const p = Eigen::Quaterniond{Eigen::AngleAxisd{0.4, Eigen::Vector3d::UnitZ()}}.coeffs();
-    Eigen::Vector3d const d = minus(UnitQuaternion{}, q, p);
-    EXPECT_LT((minus(UnitQuaternion{}, Eigen::Vector4d{-q}, p) - d).norm(), 1e-15);
-    EXPECT_LT((minus(UnitQuaternion{}, q, Eigen::Vector4d{-p}) - d).norm(), 1e-15);
+    Eigen::Vector3d const d = minus(UnitQuaternion<>{}, q, p);
+    EXPECT_LT((minus(UnitQuaternion<>{}, Eigen::Vector4d{-q}, p) - d).norm(), 1e-15);
+    EXPECT_LT((minus(UnitQuaternion<>{}, q, Eigen::Vector4d{-p}) - d).norm(), 1e-15);
 }
 
 // plus() applies a step in the body frame, x ⊗ Exp(d), which is Eigen's product with the AngleAxis
@@ -142,7 +142,7 @@ TEST(UnitQuaternion, PlusIsBodyFrameAndMinusInvertsIt)
 {
     for (auto const & d : steps)
     {
-        Eigen::Vector4d const moved = plus(UnitQuaternion{}, turned.coeffs(), d);
+        Eigen::Vector4d const moved = plus(UnitQuaternion<>{}, turned.coeffs(), d);
         Eigen::Quaterniond step = Eigen::Quaterniond::Identity();
         if (d.norm() > 0)
         {
@@ -152,7 +152,7 @@ TEST(UnitQuaternion, PlusIsBodyFrameAndMinusInvertsIt)
         EXPECT_LT(std::abs(std::abs(expected.coeffs().dot(moved)) - 1.0), 1e-15) << d.transpose();
         EXPECT_NEAR(moved.norm(), 1.0, 1e-15);
         EXPECT_GE(moved(3), 0.0);
-        EXPECT_LT((minus(UnitQuaternion{}, moved, turned.coeffs()) - d).norm(), 1e-12) << d.transpose();
+        EXPECT_LT((minus(UnitQuaternion<>{}, moved, turned.coeffs()) - d).norm(), 1e-12) << d.transpose();
     }
 }
 
@@ -161,9 +161,9 @@ TEST(UnitQuaternion, PlusIsBodyFrameAndMinusInvertsIt)
 TEST(UnitQuaternion, LogarithmTakesTheShortWay)
 {
     auto const far = Eigen::Quaterniond{Eigen::AngleAxisd{1.5 * std::numbers::pi, Eigen::Vector3d::UnitX()}};
-    Eigen::Vector3d const d = UnitQuaternion::log(far);
+    Eigen::Vector3d const d = UnitQuaternion<>::log(far);
     EXPECT_LT((d - Eigen::Vector3d{-0.5 * std::numbers::pi, 0.0, 0.0}).norm(), 1e-15);
-    EXPECT_LT((UnitQuaternion::log(UnitQuaternion::exp(d)) - d).norm(), 1e-15);
+    EXPECT_LT((UnitQuaternion<>::log(UnitQuaternion<>::exp(d)) - d).norm(), 1e-15);
 }
 
 // On either side of the angle where each switches to its series, and at a milliradian, the right
@@ -206,7 +206,7 @@ TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
              },
          })
     {
-        EXPECT_LT((UnitQuaternion::rightJacobian(c.step) - c.expected).cwiseAbs().maxCoeff(), 4e-16)
+        EXPECT_LT((UnitQuaternion<>::rightJacobian(c.step) - c.expected).cwiseAbs().maxCoeff(), 4e-16)
             << c.step.transpose();
     }
 
@@ -236,7 +236,7 @@ TEST(UnitQuaternion, AccurateOnEitherSideOfEachSeries)
          })
     {
         double const w = std::sqrt(1 - c.v.squaredNorm());
-        Eigen::Vector3d const rotation = UnitQuaternion::log(Eigen::Quaterniond{w, c.v(0), c.v(1), c.v(2)});
+        Eigen::Vector3d const rotation = UnitQuaternion<>::log(Eigen::Quaterniond{w, c.v(0), c.v(1), c.v(2)});
         EXPECT_LT((rotation - c.expected).norm(), 4e-16 * c.expected.norm()) << c.v.transpose();
     }
 }
@@ -260,9 +260,9 @@ TEST(UnitQuaternion, HalfTurnHasOneValueAndOneRotationVector)
         for (double const sign : {1.0, -1.0})
         {
             Eigen::Vector4d q = sign * Eigen::Vector4d{halfTurnAxis(0), halfTurnAxis(1), halfTurnAxis(2), 0.0};
-            Emrys::normalizeValues(UnitQuaternion{}, q);
+            Emrys::normalizeValues(UnitQuaternion<>{}, q);
             EXPECT_LT((q - value).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
-            Eigen::Vector3d const rotation = UnitQuaternion::log(
+            Eigen::Vector3d const rotation = UnitQuaternion<>::log(
                 Eigen::Quaterniond{0.0, sign * halfTurnAxis(0), sign * halfTurnAxis(1), sign * halfTurnAxis(2)}
             );
             EXPECT_LT((rotation - std::numbers::pi * chosen).norm(), 1e-15) << halfTurnAxis.transpose() << ", " << sign;
@@ -278,22 +278,22 @@ TEST(UnitQuaternion, ResetJacobianIsTheRightJacobian)
 {
     for (auto const & d : steps)
     {
-        Eigen::Matrix3d const closed = Emrys::resetJacobian(UnitQuaternion{}, turned.coeffs(), d);
-        EXPECT_EQ(closed, UnitQuaternion::rightJacobian(d));
+        Eigen::Matrix3d const closed = Emrys::resetJacobian(UnitQuaternion<>{}, turned.coeffs(), d);
+        EXPECT_EQ(closed, UnitQuaternion<>::rightJacobian(d));
         Eigen::Matrix3d const automatic = Emrys::resetJacobian(EmrysTest::AutoDiffQuaternion{}, turned.coeffs(), d);
         EXPECT_LT((automatic - closed).norm(), 1e-12) << d.transpose();
     }
     Eigen::Vector3d const d = steps[3];
-    Eigen::Vector4d const moved = plus(UnitQuaternion{}, turned.coeffs(), d);
+    Eigen::Vector4d const moved = plus(UnitQuaternion<>{}, turned.coeffs(), d);
     double const h = 1e-6;
     for (int j = 0; j < 3; ++j)
     {
         Eigen::Vector3d const e = h * Eigen::Vector3d::Unit(j);
-        Eigen::Vector4d const ahead = plus(UnitQuaternion{}, turned.coeffs(), Eigen::Vector3d{d + e});
-        Eigen::Vector4d const behind = plus(UnitQuaternion{}, turned.coeffs(), Eigen::Vector3d{d - e});
+        Eigen::Vector4d const ahead = plus(UnitQuaternion<>{}, turned.coeffs(), Eigen::Vector3d{d + e});
+        Eigen::Vector4d const behind = plus(UnitQuaternion<>{}, turned.coeffs(), Eigen::Vector3d{d - e});
         Eigen::Vector3d const column =
-            (minus(UnitQuaternion{}, ahead, moved) - minus(UnitQuaternion{}, behind, moved)) / (2 * h);
-        EXPECT_LT((column - UnitQuaternion::rightJacobian(d).col(j)).norm(), 1e-9);
+            (minus(UnitQuaternion<>{}, ahead, moved) - minus(UnitQuaternion<>{}, behind, moved)) / (2 * h);
+        EXPECT_LT((column - UnitQuaternion<>::rightJacobian(d).col(j)).norm(), 1e-9);
     }
 }
 
@@ -302,27 +302,27 @@ TEST(UnitQuaternion, ResetJacobianIsTheRightJacobian)
 TEST(UnitQuaternion, MapViewsTheBlockWithoutCopying)
 {
     Eigen::Vector4d q = turned.coeffs();
-    auto writable = UnitQuaternion::map(q);
+    auto writable = UnitQuaternion<>::map(q);
     static_assert(std::is_same_v<decltype(writable), Eigen::Map<Eigen::Quaterniond>>);
     EXPECT_EQ(writable.coeffs().data(), q.data());
     writable = Eigen::Quaterniond::Identity();
     EXPECT_EQ(q, Eigen::Vector4d::UnitW());
 
     Eigen::Vector4d const fixed = turned.coeffs();
-    auto const view = UnitQuaternion::map(fixed);
+    auto const view = UnitQuaternion<>::map(fixed);
     static_assert(std::is_same_v<std::remove_const_t<decltype(view)>, Eigen::Map<Eigen::Quaterniond const>>);
     EXPECT_EQ(view.coeffs().data(), fixed.data());
 
     Eigen::Matrix<double, 4, 3> states = Eigen::Matrix<double, 4, 3>::Zero();
-    UnitQuaternion::map(states.col(1)) = turned;
+    UnitQuaternion<>::map(states.col(1)) = turned;
     EXPECT_EQ(Eigen::Vector4d{states.col(1)}, turned.coeffs());
     EXPECT_EQ(states.col(0), Eigen::Vector4d::Zero());
 
     Eigen::Matrix<double, 4, 3> const constStates = states;
     static_assert(
-        std::is_same_v<decltype(UnitQuaternion::map(constStates.col(1))), Eigen::Map<Eigen::Quaterniond const>>
+        std::is_same_v<decltype(UnitQuaternion<>::map(constStates.col(1))), Eigen::Map<Eigen::Quaterniond const>>
     );
-    EXPECT_EQ(UnitQuaternion::map(constStates.col(1)).coeffs(), turned.coeffs());
+    EXPECT_EQ(UnitQuaternion<>::map(constStates.col(1)).coeffs(), turned.coeffs());
 }
 
 // map(block<Path>(space, x)) views the block found by tag path in a whole state, after a position's
@@ -333,24 +333,24 @@ TEST(UnitQuaternion, MapViewsTheBlockFoundByTagPath)
 {
     auto x = Eigen::Matrix<double, 10, 1>{};
     x << 1.0, 2.0, 3.0, turned.coeffs(), 0.1, 0.2, 0.3;
-    auto const attitude = UnitQuaternion::map(block<Attitude>(Body{}, x));
+    auto const attitude = UnitQuaternion<>::map(block<Attitude>(Body{}, x));
     EXPECT_EQ(attitude.coeffs().data(), x.data() + 3);
     EXPECT_TRUE(attitude.isApprox(turned));
-    UnitQuaternion::map(block<Body, Attitude>(x)) = Eigen::Quaterniond::Identity();
+    UnitQuaternion<>::map(block<Body, Attitude>(x)) = Eigen::Quaterniond::Identity();
     EXPECT_EQ(Eigen::Vector4d{x.segment<4>(3)}, Eigen::Vector4d::UnitW());
     static_assert(std::is_same_v<
-                  decltype(UnitQuaternion::map(block<Attitude>(Body{}, std::as_const(x)))),
+                  decltype(UnitQuaternion<>::map(block<Attitude>(Body{}, std::as_const(x)))),
                   Eigen::Map<Eigen::Quaterniond const>>);
 
     using Formation = Composite<Position, Attitudes>;
     auto const formation = Formation{Position{}, Attitudes{Attitude{}, 3}};
     Eigen::Matrix<double, 15, 1> const values = Eigen::Matrix<double, 15, 1>::Zero();
-    EXPECT_EQ(UnitQuaternion::map(block<Attitudes>(formation, values, 2)).coeffs().data(), values.data() + 11);
+    EXPECT_EQ(UnitQuaternion<>::map(block<Attitudes>(formation, values, 2)).coeffs().data(), values.data() + 11);
 
     using Convoy = Composite<Position, Fleet>;
     auto const convoy = Convoy{Position{}, Fleet{Vehicle{}, 3}};
     Eigen::Matrix<double, 24, 1> vehicles = Eigen::Matrix<double, 24, 1>::Zero();
-    auto const second = UnitQuaternion::map(block<TagPath<Fleet, Attitude>>(convoy, vehicles, 1));
+    auto const second = UnitQuaternion<>::map(block<TagPath<Fleet, Attitude>>(convoy, vehicles, 1));
     EXPECT_EQ(second.coeffs().data(), vehicles.data() + 13);
 }
 
@@ -365,8 +365,8 @@ bodyRate(Eigen::Vector3d const & rate, double spectralDensity)
         [rate]<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double dt) {
             auto y = Emrys::zeros<T>(outSpace);
             Eigen::Matrix<T, 3, 1> const turn = (dt * rate).template cast<T>();
-            UnitQuaternion::map(block<Tag>(outSpace, y)) =
-                UnitQuaternion::map(block<Tag>(inSpace, x)) * UnitQuaternion::exp(turn);
+            UnitQuaternion<>::map(block<Tag>(outSpace, y)) =
+                UnitQuaternion<>::map(block<Tag>(inSpace, x)) * UnitQuaternion<>::exp(turn);
             return y;
         },
         Emrys::reads(Emrys::path<Path>),
@@ -384,7 +384,7 @@ direction(Method method, Eigen::Vector3d const & observed, Eigen::Vector3d const
     auto const model = Emrys::measurementModel(
         [body]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             Eigen::Matrix<T, 3, 1> const v = body.cast<T>();
-            return Eigen::Matrix<T, 3, 1>{UnitQuaternion::map(Emrys::block<Attitude>(inSpace, x)) * v};
+            return Eigen::Matrix<T, 3, 1>{UnitQuaternion<>::map(Emrys::block<Attitude>(inSpace, x)) * v};
         },
         Emrys::reads(Emrys::path<Attitude>),
         Emrys::additiveNoise(GaussianParams<Linear<3>>{Eigen::Vector3d::Zero(), 0.001 * Eigen::Matrix3d::Identity()})
@@ -432,9 +432,9 @@ TEST(UnitQuaternion, KalmanFilterRunsModelsThroughMap)
     copied.propagate(0.5);
     unscented.propagate(0.5);
 
-    Eigen::Quaterniond const turnedOn = turned * UnitQuaternion::exp(Eigen::Vector3d{0.5 * rate});
-    EXPECT_TRUE(UnitQuaternion::map(block<Attitude>(Body{}, linearized.state().mean())).isApprox(turnedOn, 1e-14));
-    EXPECT_TRUE(UnitQuaternion::map(block<Attitude>(Body{}, unscented.state().mean())).isApprox(turnedOn, 1e-12));
+    Eigen::Quaterniond const turnedOn = turned * UnitQuaternion<>::exp(Eigen::Vector3d{0.5 * rate});
+    EXPECT_TRUE(UnitQuaternion<>::map(block<Attitude>(Body{}, linearized.state().mean())).isApprox(turnedOn, 1e-14));
+    EXPECT_TRUE(UnitQuaternion<>::map(block<Attitude>(Body{}, unscented.state().mean())).isApprox(turnedOn, 1e-12));
 
     ASSERT_TRUE(linearized.update(direction(methods::linearized(), observed, body)).value().accepted);
     ASSERT_TRUE(copied.update(copiedDirection(observed, body)).value().accepted);

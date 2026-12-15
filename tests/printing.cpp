@@ -192,7 +192,7 @@ TEST(Printing, FormatTakesTheStreamsPrecision)
 // four coordinates and three degrees of freedom.
 TEST(Printing, DifferenceDimensionIsNamedWhereItDiffers)
 {
-    auto const attitude = GaussianParams<UnitQuaternion>{Eigen::Vector4d{0, 0, 0, 1}, Eigen::Matrix3d::Identity()};
+    auto const attitude = GaussianParams<UnitQuaternion<>>{Eigen::Vector4d{0, 0, 0, 1}, Eigen::Matrix3d::Identity()};
     std::string const text = printed(attitude);
     EXPECT_EQ(text.substr(0, text.find('\n')), "Gaussian of dimension 4 (3 in differences)");
 }

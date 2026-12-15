@@ -310,9 +310,9 @@ TEST(ParticleSet, ZeroWeightPointsLeaveANonEuclideanMeanAndCovarianceAlone)
     attitudes.col(0) = EmrysTest::exponential(Eigen::Vector3d{3.0, 0.0, 0.0});
     attitudes.col(1) = EmrysTest::exponential(Eigen::Vector3d{0.1, 0.0, 0.0});
     attitudes.col(2) = EmrysTest::exponential(Eigen::Vector3d{-0.1, 0.0, 0.0});
-    expectLeftOut(Emrys::UnitQuaternion{}, attitudes, 0);
+    expectLeftOut(Emrys::UnitQuaternion<>{}, attitudes, 0);
     attitudes.col(0).swap(attitudes.col(2));
-    expectLeftOut(Emrys::UnitQuaternion{}, attitudes, 2);
+    expectLeftOut(Emrys::UnitQuaternion<>{}, attitudes, 2);
 }
 
 // A resample that fails on the weights leaves the states as they were.

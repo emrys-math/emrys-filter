@@ -2,7 +2,7 @@
 
 /** \file
  * The unit quaternion space (decisions.md [unit-quaternion]): UnitQuaternion, an attitude stored in
- * <tt>Eigen::Quaternion</tt>'s own coefficient order with body-frame rotation vectors as its
+ * <tt>Eigen::Quaternion</tt>'s own coefficient order with rotation vectors in its local or parent frame as its
  * differences, its exponential exp() and logarithm log(), the closed-form reset Jacobian of [covariance-reset], the
  * members that make it a LieGroup (Group.h) and a rotation that can head a PoseGroup (PoseGroup.h), and map(),
  * which views an attitude block, such as block<Attitude>(space, x) of a state (TagPath.h), as an
@@ -10,8 +10,9 @@
  *
  * The four coordinates are (x, y, z, w), the order of <tt>Eigen::Quaternion::coeffs()</tt> and of
  * an <tt>Eigen::Map</tt> over one, not the (w, x, y, z) of Eigen's four-scalar constructor
- * <tt>Quaternion(w, x, y, z)</tt>. Build a value with UnitQuaternion::identity(),
- * UnitQuaternion::coefficientsOf(q), or by writing through map().
+ * <tt>Quaternion(w, x, y, z)</tt>. Build a value with <tt>UnitQuaternion<>::identity()</tt>,
+ * <tt>UnitQuaternion<>::coefficientsOf(q)</tt>, or by writing through map(), each also reached through a tag,
+ * <tt>Attitude::map(...)</tt>.
  * Reset.h describes the covariance reset this space supplies in closed form. Read Indexing.h next.
  */
 
@@ -24,6 +25,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
+#include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Space.h>
 
 namespace Emrys
@@ -31,28 +33,35 @@ namespace Emrys
 
 /** \ingroup Spaces
  * \brief An attitude: a [unit quaternion](https://en.wikipedia.org/wiki/Quaternions_and_spatial_rotation)
- * of four coordinates whose differences are three-coordinate rotation vectors in the body frame.
+ * of four coordinates whose differences are three-coordinate rotation vectors in the frame \a Frame_, its local frame
+ * by default.
  *
  * Values are stored as (x, y, z, w), the order of <tt>Eigen::Quaternion::coeffs()</tt>, so a
  * state's attitude block is exactly what an <tt>Eigen::Quaternion</tt> stores and map() views it
  * as one; the product is Eigen's, Hamilton's. normalize() scales a value to unit norm with
  * \f$ w > 0 \f$, choosing one of the two quaternions of each rotation, and for a half turn, where
  * \f$ w = 0 \f$, the one whose axis points to positive x, y, then z (hemisphereSign()). Differences are rotation
- * vectors in Linear<3>, applied on the right, in the body frame:
+ * vectors in Linear<3>. In the local frame, frames::Local, the default, they are applied on the right, in the
+ * attitude's own frame:
  * \f[ q \boxplus \delta = q \otimes \mathrm{Exp}(\delta), \qquad
  *     q \boxminus p = \mathrm{Log}(p^{-1} \otimes q), \f]
  * the right \f$ \oplus \f$ and \f$ \ominus \f$ of \ref Sola2018 "Solà, Deray, and Atchuthan (2018)"
  * on SO(3), the group's \f$ \boxplus \f$ and \f$ \boxminus \f$ in the sense of
- * \ref Hertzberg2013 "Hertzberg, Wagner, Frese, and Schröder (2013)". The logarithm takes the short
- * way round, so a difference has norm at most \f$ \pi \f$. The reset Jacobian is the right Jacobian
- * of SO(3) in closed form (rightJacobian()), so a covariance is carried to a moved mean without
- * automatic differentiation (decisions.md [covariance-reset]).
+ * \ref Hertzberg2013 "Hertzberg, Wagner, Frese, and Schröder (2013)"; in the parent frame, frames::Parent, on the
+ * left, in the frame the attitude is written in, \f$ q \boxplus \zeta = \mathrm{Exp}(\zeta) \otimes q \f$ and
+ * \f$ q \boxminus p = \mathrm{Log}(q \otimes p^{-1}) \f$, Solà's left \f$ \oplus \f$ and \f$ \ominus \f$. The
+ * logarithm takes the short way round, so a difference has norm at most \f$ \pi \f$. The reset Jacobian is the
+ * right Jacobian of SO(3) in closed form (rightJacobian()) in the local frame, and the left one in the parent frame,
+ * so a covariance is carried to a moved mean without automatic differentiation (decisions.md [covariance-reset]).
  *
- * Name the block with a tag, <tt>struct Attitude : UnitQuaternion {};</tt>, and view it in model
- * code with <tt>UnitQuaternion::map(block<Attitude>(space, x))</tt>. Use Repeated for several.
+ * Name the block with a tag, <tt>struct Attitude : UnitQuaternion<> {};</tt>, and view it in model
+ * code with <tt>Attitude::map(block<Attitude>(space, x))</tt>. Use Repeated for several.
  */
+template <GroupFrame Frame_ = frames::Local>
 struct UnitQuaternion
 {
+    using Frame = Frame_;  ///< the frame of the differences, frames::Local or frames::Parent
+
     static constexpr int FixedValueDimension = 4;  ///< four coordinates, (x, y, z, w)
     static constexpr int ValueDimensionStep = 0;   ///< not resizable
     static constexpr int MaxValueDimension = 4;    ///< the value dimension, as for any fixed space
@@ -108,8 +117,8 @@ struct UnitQuaternion
         return T(1);
     }
 
-    /** Writes \f$ x \boxplus d = x \otimes \mathrm{Exp}(d) \f$ through \a out, column by column,
-     * normalized.
+    /** Writes \f$ x \boxplus d \f$ through \a out, column by column, normalized: \f$ x \otimes \mathrm{Exp}(d) \f$
+     * in the local frame and \f$ \mathrm{Exp}(d) \otimes x \f$ in the parent frame.
      */
     template <typename X, typename D, typename Out>
     void
@@ -119,13 +128,20 @@ struct UnitQuaternion
         auto & o = writable(out);
         for (Eigen::Index j = 0; j < o.cols(); ++j)
         {
-            o.col(j) = (quaternionOf<T>(x.col(j)) * exp(d.col(j).template cast<T>())).coeffs();
+            if constexpr (std::is_same_v<Frame_, frames::Parent>)
+            {
+                o.col(j) = (exp(d.col(j).template cast<T>()) * quaternionOf<T>(x.col(j))).coeffs();
+            }
+            else
+            {
+                o.col(j) = (quaternionOf<T>(x.col(j)) * exp(d.col(j).template cast<T>())).coeffs();
+            }
         }
         normalize(o);
     }
 
-    /** Writes \f$ a \boxminus b = \mathrm{Log}(b^{-1} \otimes a) \f$ through \a out, column by
-     * column.
+    /** Writes \f$ a \boxminus b \f$ through \a out, column by column: \f$ \mathrm{Log}(b^{-1} \otimes a) \f$ in
+     * the local frame and \f$ \mathrm{Log}(a \otimes b^{-1}) \f$ in the parent frame.
      */
     template <typename A, typename B, typename Out>
     void
@@ -135,12 +151,20 @@ struct UnitQuaternion
         auto & o = writable(out);
         for (Eigen::Index j = 0; j < o.cols(); ++j)
         {
-            o.col(j) = log(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
+            if constexpr (std::is_same_v<Frame_, frames::Parent>)
+            {
+                o.col(j) = log(quaternionOf<T>(a.col(j)) * quaternionOf<T>(b.col(j)).conjugate());
+            }
+            else
+            {
+                o.col(j) = log(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
+            }
         }
     }
 
-    /** Writes the reset Jacobian at the step \a d through \a out: rightJacobian() of \a d, whatever
-     * the value. See resetJacobian(space, x, d) for what it is and its sources.
+    /** Writes the reset Jacobian at the step \a d through \a out, whatever the value: rightJacobian() of \a d in
+     * the local frame, and of \f$ -d \f$, the left Jacobian, in the parent frame. See resetJacobian(space, x, d) for
+     * what it is and its sources.
      */
     template <typename X, typename D, typename Out>
     void
@@ -151,7 +175,14 @@ struct UnitQuaternion
     ) const
     {
         using T = typename Out::Scalar;
-        writable(out) = rightJacobian(d.template cast<T>());
+        if constexpr (std::is_same_v<Frame_, frames::Parent>)
+        {
+            writable(out) = rightJacobian((-d).template cast<T>().eval());
+        }
+        else
+        {
+            writable(out) = rightJacobian(d.template cast<T>());
+        }
     }
 
     /** Writes the product \f$ a \otimes b \f$ through \a out, normalized: the group's compose() (Group.h). */
@@ -413,8 +444,8 @@ struct UnitQuaternion
      * outlive the storage, and a non-unit quaternion written through it is canonicalized where the
      * library takes values from outside, by normalizeValues(). Copy it with
      * <tt>Eigen::Quaterniond q = map(block);</tt>. The attitude block of a whole state is
-     * <tt>UnitQuaternion::map(block<Attitude>(space, x))</tt>, and that of vehicle \a k in a
-     * Repeated block <tt>UnitQuaternion::map(block<Fleet>(space, x, k))</tt> (TagPath.h).
+     * <tt>Attitude::map(block<Attitude>(space, x))</tt>, and that of vehicle \a k in a
+     * Repeated block <tt>UnitQuaternion<>::map(block<Fleet>(space, x, k))</tt> (TagPath.h).
      *
      * \a block must have direct access with unit inner stride, such as a column, a segment, or a
      * whole vector; an unevaluated expression does not compile, and is to be evaluated first. A

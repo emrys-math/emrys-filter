@@ -2826,7 +2826,7 @@ struct ParticleAxis
     static Space
     space()
     {
-        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion>)
+        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion<>>)
         {
             return Space{};
         }
@@ -2843,7 +2843,7 @@ struct ParticleAxis
     static Vector
     value(int s, int j)
     {
-        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion>)
+        if constexpr (std::is_same_v<Space, EmrysTest::UnitQuaternion<>>)
         {
             double const t = 4.0 * s + j;
             return EmrysTest::exponential(Eigen::Vector3d{0.1 * t + 0.05, 0.02 * (s + 1), -0.03 * j})
@@ -2864,7 +2864,7 @@ using ParticleAxes = ::testing::Types<
     ParticleAxis<Linear<2>, float>,
     ParticleAxis<Linear<Eigen::Dynamic>, double>,
     ParticleAxis<Linear<Eigen::Dynamic>, float>,
-    ParticleAxis<EmrysTest::UnitQuaternion, double>>;
+    ParticleAxis<EmrysTest::UnitQuaternion<>, double>>;
 TYPED_TEST_SUITE(ParticleHistoryAxes, ParticleAxes);
 
 }  // namespace

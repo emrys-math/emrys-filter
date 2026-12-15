@@ -243,7 +243,7 @@ insertLinearized(State & state, Eigen::Index element, Linearization const & line
  * auto const placed = measurementModel(
  *     [](auto const & in, auto const & x) {
  *         return (block<Position>(in, x)
- *                 + UnitQuaternion::map(block<Attitude>(in, x)) * block<Leg>(in, x)).eval();
+ *                 + UnitQuaternion<>::map(block<Attitude>(in, x)) * block<Leg>(in, x)).eval();
  *     },
  *     reads(path<Attitude>, path<Position>, path<Leg>), outputSpace(Foot{}));
  * insert<path<Body, Feet>>(filter.state(), 0, methods::linearized(), placed, GaussianParams<Leg>{leg, noise});

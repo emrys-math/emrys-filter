@@ -17,7 +17,7 @@
 // The attitude takes vectors in the body frame to the world frame. It is stored as Eigen stores a
 // quaternion, (x, y, z, w), but its differences are a 3-vector: a small rotation about the body's
 // axes, in radians. So the state has 7 values and 6 differences, and its covariance is 6 by 6.
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 // The gyroscope's reading, in radians per second, an input of each propagation.
@@ -67,7 +67,7 @@ referenceModel(Eigen::Vector3d const & reference)
 {
     auto const reading = [reference]<typename T>(auto const & inSpace, auto const &, auto const & x) {
         Emrys::ValueVector<Attitude, T> const q = Emrys::block<Attitude>(inSpace, x);
-        Emrys::ValueVector<Reading, T> const v = Emrys::UnitQuaternion::map(q).conjugate() * reference;
+        Emrys::ValueVector<Reading, T> const v = Emrys::UnitQuaternion<>::map(q).conjugate() * reference;
         return v;
     };
     double const readingVariance = 4e-4;
@@ -99,7 +99,7 @@ main()
     // The prior: an attitude known to about 6 degrees on each axis, and a bias of zero known to
     // 0.01 rad/s (0.6 degrees per second).
     // The mean's attitude is a rotation by the vector (0.3, -0.2, 1.0) radians.
-    Eigen::Quaterniond const attitude = Emrys::UnitQuaternion::exp(Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
+    Eigen::Quaterniond const attitude = Emrys::UnitQuaternion<>::exp(Emrys::DifferenceVector<Attitude>{0.3, -0.2, 1.0});
     Emrys::ValueVector<State> const mean = (Emrys::ValueVector<State>{} << attitude.coeffs(), 0.0, 0.0, 0.0).finished();
     auto const variances = Emrys::DifferenceVector<State>{{0.01, 0.01, 0.01, 1e-4, 1e-4, 1e-4}};
     auto const prior = Emrys::GaussianParams<State>{mean, variances.asDiagonal()};

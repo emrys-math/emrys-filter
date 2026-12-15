@@ -24,7 +24,7 @@ namespace Invariant
 
 /// The pose's parts: the attitude, which takes body-frame vectors to the world frame, and the position in the
 /// world.
-struct Attitude : Emrys::UnitQuaternion
+struct Attitude : Emrys::UnitQuaternion<>
 {};
 
 struct Position : Emrys::Linear<3>

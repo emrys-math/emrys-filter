@@ -22,8 +22,73 @@
 namespace Emrys
 {
 
+/** \ingroup Spaces
+ * \brief The frame of a group's differences, a template argument of a group whose product does not commute:
+ * Local, the default, and Parent (docs/guide/groups.md, question 14).
+ *
+ * A group has two ways to apply a difference to a value: on the right, \f$ x \cdot \mathrm{Exp}(\xi) \f$, and on the
+ * left, \f$ \mathrm{Exp}(\zeta) \cdot x \f$, the right \f$ \oplus \f$ and the left \f$ \oplus \f$ of
+ * \ref Sola2018 "Solà, Deray, and Atchuthan (2018)". For a group of changes of coordinates, which every group of
+ * matrices is, a value maps its own frame into the one it is written in, and the two are steps in its own frame, the
+ * local one, and in the one it is written in, its parent frame; for any other group the names mean the side alone.
+ * <tt>struct Attitude : UnitQuaternion<frames::Parent> {};</tt> is an attitude with its differences in the parent
+ * frame, and <tt>struct Body : PoseGroup<Attitude, Position, frames::Parent> {};</tt> a pose with its own. A group
+ * whose product commutes has one frame, and takes neither: Linear and Periodic take no frame, and a group written
+ * from scratch that declares <tt>abelian</tt> and a frame is a compile error.
+ *
+ * The frame chooses where a filter's covariance is held, and so what each carry of an update costs (Emrys::carries):
+ * the carry of the space's own frame is the identity. It changes no estimate of a linearized filter.
+ */
+namespace frames
+{
+
+/** \ingroup Spaces
+ * Differences applied on the right, \f$ x \boxplus \xi = x \cdot \mathrm{Exp}(\xi) \f$, steps in the value's own
+ * frame: the default.
+ */
+struct Local
+{};
+
+/** \ingroup Spaces
+ * Differences applied on the left, \f$ x \boxplus \zeta = \mathrm{Exp}(\zeta) \cdot x \f$, steps in the frame the
+ * value is written in.
+ */
+struct Parent
+{};
+
+}  // namespace frames
+
+/** \ingroup Spaces
+ * One of the frames of a group's differences: frames::Local or frames::Parent.
+ */
+template <typename T>
+concept GroupFrame = std::is_same_v<T, frames::Local> || std::is_same_v<T, frames::Parent>;
+
 namespace internal
 {
+
+/** The frame of the differences of \a S: its member type \c Frame, or frames::Local for a space without one. */
+template <typename S>
+struct FrameOf
+{
+    /** frames::Local */
+    using type = frames::Local;
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename S>
+    requires requires { typename S::Frame; }
+struct FrameOf<S>
+{
+    /** The space's frame. */
+    using type = typename S::Frame;
+};
+
+/// \endcond
+
+/** Whether the differences of \a S are steps in its parent frame. */
+template <typename S>
+inline constexpr bool isParentFrame = std::is_same_v<typename FrameOf<S>::type, frames::Parent>;
 
 /** Whether \a S has a group's members of its own: compose(a, b, out), inverse(a, out), identity(out), exp(d, out),
  * log(a, out), adjoint(a, out), and rightJacobian(d, out), each const, taking one column per operand and writing
@@ -43,6 +108,14 @@ concept HasGroupMembers = requires(S const & space, Eigen::MatrixXd & m) {
 template <typename S>
 consteval bool
 isLieGroup();
+
+/** \returns whether \a S declares <tt>static constexpr bool abelian = true;</tt> */
+template <typename S>
+consteval bool
+declaresAbelian()
+{
+    return requires { requires bool(S::abelian); };
+}
 
 /** Whether every one of the blocks in the tuple type \a Blocks is a group. */
 template <typename Blocks>
@@ -65,6 +138,14 @@ isLieGroup()
 {
     if constexpr (HasGroupMembers<S>)
     {
+        if constexpr (requires { typename S::Frame; })
+        {
+            static_assert(
+                !declaresAbelian<S>(),
+                "a group whose product commutes has one frame: its differences are the same on either side, so it "
+                "declares abelian or a Frame, not both (frames::Local, frames::Parent)"
+            );
+        }
         return true;
     }
     else if constexpr (IsComposite<S>)
@@ -105,7 +186,7 @@ isAbelianGroup()
 {
     if constexpr (HasGroupMembers<S>)
     {
-        return requires { requires bool(S::abelian); };
+        return declaresAbelian<S>();
     }
     else if constexpr (IsComposite<S>)
     {
@@ -127,12 +208,14 @@ isAbelianGroup()
  * \brief A Space that is a Lie group: two values combine into a third, every value has an inverse, and one value is
  * the identity (docs/guide/groups.md).
  *
- * In a group the product determines the space's operations,
- * \f[ x \boxplus \delta = x \cdot \mathrm{Exp}(\delta), \qquad a \boxminus b = \mathrm{Log}(b^{-1} \cdot a), \f]
- * with the increment on the right, so that a difference is a step on the right side (for a pose from body to world
- * coordinates, in the body frame). Linear and Periodic are groups under addition; UnitQuaternion and PoseGroup have
- * their own products; a Composite or Repeated of groups is one block by block. A space with a plus() of its own that is
- * not a group, such as a unit direction, stays a Space.
+ * In a group the product determines the space's operations, by the frame of its differences (Emrys::frames): in the
+ * local frame, the default,
+ * \f[ x \boxplus \xi = x \cdot \mathrm{Exp}(\xi), \qquad a \boxminus b = \mathrm{Log}(b^{-1} \cdot a), \f]
+ * with the increment on the right, and in the parent frame
+ * \f[ x \boxplus \zeta = \mathrm{Exp}(\zeta) \cdot x, \qquad a \boxminus b = \mathrm{Log}(a \cdot b^{-1}), \f]
+ * with the increment on the left. Linear and Periodic are groups under addition; UnitQuaternion and PoseGroup have
+ * their own products; a Composite or Repeated of groups is one block by block, each block in its own frame. A space
+ * with a plus() of its own that is not a group, such as a unit direction, stays a Space.
  *
  * A group written from scratch has, beside what Space asks for, these const members, each taking one column per
  * operand, in any scalar, and writing through \a out as plus() does:
@@ -145,7 +228,11 @@ isAbelianGroup()
  *    \f$ \mathrm{Exp}(d + \epsilon) \approx \mathrm{Exp}(d) \cdot \mathrm{Exp}(J_r(d) \epsilon) \f$, which is the
  *    space's reset Jacobian (Reset.h).
  *
- * Its plus() and minus() must be the two formulas above; checks::checkGroup() in Checks/GroupChecks.h checks the
+ * and, for a group whose product does not commute and whose differences are in the parent frame, the member type
+ * <tt>using Frame = frames::Parent;</tt>, and for one whose product commutes, <tt>static constexpr bool abelian =
+ * true;</tt> instead. Its plus() and minus() must be the formulas of its frame above, and its resetJacobian(), if it
+ * writes one, \f$ J_r(d) \f$ in the local frame and \f$ J_l(d) = J_r(-d) \f$ in the parent frame;
+ * checks::checkGroup() in Checks/GroupChecks.h checks the
  * members against each other. The library calls them through compose(), inverse(), identity(), exp(), log(), adjoint(),
  * rightJacobian(), and leftJacobian().
  */
@@ -153,11 +240,12 @@ template <typename S>
 concept LieGroup = Space<S> && internal::isLieGroup<S>();
 
 /** \ingroup Spaces
- * Whether the adjoint of the group \a S is the identity at every value: true of a group under addition and of a
- * Composite or Repeated of such. Where it holds, the adjoint carry of an update does nothing.
+ * Whether the product of the group \a S commutes, so that its adjoint is the identity at every value and its two
+ * frames are one: true of a group under addition, of a Composite or Repeated of such, and of a group that declares
+ * <tt>static constexpr bool abelian = true;</tt>. Where it holds, every carry of an update does nothing.
  */
 template <LieGroup S>
-inline constexpr bool hasIdentityAdjoint = internal::isAbelianGroup<S>();
+inline constexpr bool isAbelian = internal::isAbelianGroup<S>();
 
 namespace internal
 {

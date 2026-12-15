@@ -197,7 +197,66 @@ template <typename R>
 concept Rotation =
     LieGroup<R> && R::ValueDimensionStep == 0 && (internal::HasRotationMembers<R> || internal::IsPlanarHeading<R>);
 
-template <Rotation R, Space... Members>
+namespace internal
+{
+
+/** What may follow a pose's rotation: a block, or, last, the frame of its differences. */
+template <typename T>
+concept PoseArgument = Space<T> || GroupFrame<T>;
+
+/** The frame and the blocks of a PoseGroup's arguments after its rotation, \a Args: \c Frame, the last argument if it
+ * is a frame and frames::Local otherwise, and \c Blocks, the others, as a std::tuple type.
+ */
+template <typename... Args>
+struct PoseArguments
+{
+    /// no frame given
+    using Frame = frames::Local;
+
+    /// no blocks
+    using Blocks = std::tuple<>;
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename A, typename... Rest>
+struct PoseArguments<A, Rest...>
+{
+    static_assert(
+        !GroupFrame<A> || sizeof...(Rest) == 0,
+        "a pose's frame comes last, after its blocks: PoseGroup<Attitude, Position, frames::Parent>"
+    );
+    using Frame = std::conditional_t<GroupFrame<A>, A, typename PoseArguments<Rest...>::Frame>;
+    using Blocks = std::conditional_t<
+        GroupFrame<A>,
+        std::tuple<>,
+        decltype(std::tuple_cat(
+            std::declval<std::tuple<A>>(),
+            std::declval<typename PoseArguments<Rest...>::Blocks>()
+        ))>;
+};
+
+/// \endcond
+
+/** The Composite of the rotation \a R and the blocks of \a Members, a std::tuple type. */
+template <typename R, typename Members>
+struct CompositeOfMembers;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename R, typename... Members>
+struct CompositeOfMembers<R, std::tuple<Members...>>
+{
+    using type = Composite<R, Members...>;  ///< the Composite
+};
+
+/// \endcond
+
+/** The Composite that holds the blocks of a PoseGroup of the rotation \a R and the arguments \a Args. */
+template <typename R, typename... Args>
+using PoseCompositeOf = typename CompositeOfMembers<R, typename PoseArguments<Args...>::Blocks>::type;
+
+}  // namespace internal
+
+template <Rotation R, internal::PoseArgument... Members>
 class PoseGroup;
 
 namespace internal
@@ -205,7 +264,7 @@ namespace internal
 
 /** Declared, never defined: matched by a pointer to a PoseGroup or a tag derived from one. */
 template <typename R, typename... Members>
-std::tuple<R, Members...> *
+decltype(std::tuple_cat(std::declval<std::tuple<R>>(), std::declval<typename PoseArguments<Members...>::Blocks>())) *
 extendedPoseBlocks(PoseGroup<R, Members...> const *);
 
 /** A PoseGroup, or a tag derived from one. */
@@ -228,6 +287,61 @@ inline constexpr bool isPoseChild = [] {
         return false;
     }
 }();
+
+/** \returns one flag per member of a pose, the std::tuple type of \a Members, whether it is a child. */
+template <typename... Members>
+[[nodiscard]] consteval std::array<bool, sizeof...(Members)>
+poseChildFlags(std::tuple<Members...> *)
+{
+    return {isPoseChild<Members>...};
+}
+
+/** \returns whether every member of a pose, the std::tuple type of \a Members, is a vector, a linear block of whole
+ * vectors of \a N coordinates, or a child.
+ */
+template <int N, typename... Members>
+[[nodiscard]] consteval bool
+poseMembersFit(std::tuple<Members...> *)
+{
+    static_assert(
+        ((isLinear<Members> || isPoseChild<Members>) && ...),
+        "the blocks after a pose's rotation are its vectors, linear blocks, and its children, each a PoseGroup or a "
+        "Repeated of one"
+    );
+    static_assert(
+        ((isPoseChild<Members> || (Members::FixedValueDimension % N == 0 && Members::ValueDimensionStep % N == 0))
+         && ...),
+        "each vector of a pose holds whole vectors of the size the rotation turns"
+    );
+    return true;
+}
+
+/** The frame of the PoseGroup \a M, or of the PoseGroup that the Repeated \a M repeats, a child of a pose. */
+template <typename M>
+struct ChildFrameOf
+{
+    using type = typename FrameOf<M>::type;  ///< a PoseGroup's frame
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename M>
+    requires IsRepeated<M>
+struct ChildFrameOf<M>
+{
+    using type = typename FrameOf<RepeatedBlock<M>>::type;  ///< the repeated pose's frame
+};
+
+/// \endcond
+
+/** \returns whether every child among the members of a pose, the std::tuple type of \a Members, has its
+ * differences in the frame \a Frame.
+ */
+template <typename Frame, typename... Members>
+[[nodiscard]] consteval bool
+childrenInFrame(std::tuple<Members...> *)
+{
+    return ((!isPoseChild<Members> || std::is_same_v<typename ChildFrameOf<Members>::type, Frame>) && ...);
+}
 
 /** Whether the flags \a child, one per member of a pose, have every child after every vector. */
 template <std::size_t Count>
@@ -255,7 +369,7 @@ childrenFollowVectors(std::array<bool, Count> const & child)
  * The blocks are the user's tags, as in a Composite, and a Repeated may be among the vectors, so that the group's
  * size is known only at run time:
  * \code
- * struct Attitude : UnitQuaternion {};
+ * struct Attitude : UnitQuaternion<> {};
  * struct Velocity : Linear<3> {};
  * struct Position : Linear<3> {};
  * struct Foot : Linear<3> {};
@@ -285,31 +399,62 @@ childrenFollowVectors(std::array<bool, Count> const & child)
  * The reset Jacobian is the group's right Jacobian, in closed form under a UnitQuaternion and a heading, and under a
  * rotation written from scratch that gives the members Rotation names for it; otherwise integrated by a 12-point
  * Gauss-Legendre rule over the adjoint.
+ *
+ * Its differences are in its local frame, as above, unless its last argument is frames::Parent, which puts them in
+ * its parent frame, the one its value is written in (Emrys::frames):
+ * \f[ (R, v_i) \boxplus (\phi, \rho_i) = \mathrm{Exp}(\phi, \rho_i) \cdot (R, v_i)
+ *     = (\mathrm{Exp}(\phi) \, R, \; \mathrm{Exp}(\phi) \, v_i + V(\phi) \, \rho_i), \f]
+ * a step of each vector in the parent frame, to first order \f$ v_i + \rho_i + \phi \times v_i \f$ under a
+ * UnitQuaternion, and its reset Jacobian is the left Jacobian, \f$ J_r(-d) \f$. The extended Kalman filter on it is
+ * Barrau and Bonnabel's with the error they call right-invariant:
+ * \code
+ * struct Attitude : UnitQuaternion<frames::Parent> {};
+ * struct Body : PoseGroup<Attitude, Velocity, Position, frames::Parent> {};
+ * \endcode
+ * A rotation whose product does not commute has its differences in the pose's frame, and so does each child; a
+ * heading has one frame and heads a pose in either.
  */
-template <Rotation R, Space... Members>
-class PoseGroup : public Composite<R, Members...>
+template <Rotation R, internal::PoseArgument... Members>
+class PoseGroup : public internal::PoseCompositeOf<R, Members...>
 {
     /** The Composite that holds the blocks. */
-    using Base = Composite<R, Members...>;
+    using Base = internal::PoseCompositeOf<R, Members...>;
+
+    /** The blocks after the rotation, as a std::tuple type. */
+    using MemberTuple = typename internal::PoseArguments<Members...>::Blocks;
+
+    /** How many blocks follow the rotation. */
+    static constexpr std::size_t MemberCount = std::tuple_size_v<MemberTuple>;
 
     /** Which members are children, in order. */
-    static constexpr std::array<bool, sizeof...(Members)> Children{internal::isPoseChild<Members>...};
+    static constexpr std::array<bool, MemberCount> Children =
+        internal::poseChildFlags(static_cast<MemberTuple *>(nullptr));
 
     static constexpr int N = internal::ActionDimensionOf<R>::value;                       ///< the vectors' size
     static constexpr int Rv = R::FixedValueDimension;                                     ///< the rotation's values
     static constexpr int Rd = internal::DifferenceSpaceOf<R>::type::FixedValueDimension;  ///< and differences
 
-    static_assert(
-        ((isLinear<Members> || internal::isPoseChild<Members>) && ...),
-        "the blocks after a pose's rotation are its vectors, linear blocks, and its children, each a PoseGroup or a "
-        "Repeated of one"
-    );
+    static_assert(internal::poseMembersFit<N>(static_cast<MemberTuple *>(nullptr)));
     static_assert(internal::childrenFollowVectors(Children), "a pose's children follow its vectors");
+
+public:
+
+    /** The frame of the differences, frames::Local or frames::Parent: the last argument if it is one. */
+    using Frame = typename internal::PoseArguments<Members...>::Frame;
+
+private:
+
+    /** Whether the differences are in the parent frame. */
+    static constexpr bool InParent = std::is_same_v<Frame, frames::Parent>;
+
     static_assert(
-        ((internal::isPoseChild<Members>
-          || (Members::FixedValueDimension % N == 0 && Members::ValueDimensionStep % N == 0))
-         && ...),
-        "each vector of a pose holds whole vectors of the size the rotation turns"
+        internal::isAbelianGroup<R>() || std::is_same_v<typename internal::FrameOf<R>::type, Frame>,
+        "a pose's rotation has its differences in the pose's frame: under PoseGroup<..., frames::Parent> the "
+        "rotation is a UnitQuaternion<frames::Parent>, and under a pose in the local frame a UnitQuaternion<>"
+    );
+    static_assert(
+        internal::childrenInFrame<Frame>(static_cast<MemberTuple *>(nullptr)),
+        "a pose's children have their differences in the pose's frame"
     );
 
 
@@ -373,7 +518,7 @@ public:
     {
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
             return (Eigen::Index{0} + ... + (Children[I] ? 0 : this->template block<I + 1>().valueDimension())) / N;
-        }(std::make_index_sequence<sizeof...(Members)>{});
+        }(std::make_index_sequence<MemberCount>{});
     }
 
     /** Calls \a f(child, valueStart, differenceStart) for each child, with the offsets of its first value and
@@ -398,17 +543,28 @@ public:
                 }(),
                 ...
             );
-        }(std::make_index_sequence<sizeof...(Members)>{});
+        }(std::make_index_sequence<MemberCount>{});
     }
 
     /** \returns whether the pose has children among its members */
     [[nodiscard]] static constexpr bool
     hasChildren()
     {
-        return (internal::isPoseChild<Members> || ...);
+        return [] {
+            for (bool const child : Children)
+            {
+                if (child)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }();
     }
 
-    /** Writes \f$ x \boxplus d = x \cdot \mathrm{Exp}(d) \f$ through \a out, column by column. */
+    /** Writes \f$ x \boxplus d \f$ through \a out, column by column: \f$ x \cdot \mathrm{Exp}(d) \f$ in the local
+     * frame and \f$ \mathrm{Exp}(d) \cdot x \f$ in the parent frame.
+     */
     template <typename X, typename D, typename Out>
     void
     plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
@@ -424,11 +580,22 @@ public:
             internal::plusInto(rotation(), q, phi, moved);
             o.col(j).template head<Rv>() = moved;
             Turn<T> step;
-            vectorStep(q, phi, step);
+            Turn<T> turnOld = Turn<T>::Identity();
+            if constexpr (InParent)
+            {
+                Eigen::Matrix<T, Rv, 1> rotated;
+                internal::expInto(rotation(), phi, rotated);
+                internal::rotationMatrixInto(rotation(), rotated, turnOld);
+                internal::integratedRotationInto(rotation(), phi, step);
+            }
+            else
+            {
+                vectorStep(q, phi, step);
+            }
             for (Eigen::Index i = 0; i < m; ++i)
             {
                 o.col(j).template segment<N>(Rv + i * N) =
-                    x.col(j).template segment<N>(Rv + i * N).template cast<T>()
+                    turnOld * x.col(j).template segment<N>(Rv + i * N).template cast<T>()
                     + step * d.col(j).template segment<N>(Rd + i * N).template cast<T>();
             }
         }
@@ -439,7 +606,9 @@ public:
         });
     }
 
-    /** Writes \f$ a \boxminus b = \mathrm{Log}(b^{-1} \cdot a) \f$ through \a out, column by column. */
+    /** Writes \f$ a \boxminus b \f$ through \a out, column by column: \f$ \mathrm{Log}(b^{-1} \cdot a) \f$ in the
+     * local frame and \f$ \mathrm{Log}(a \cdot b^{-1}) \f$ in the parent frame.
+     */
     template <typename A, typename B, typename Out>
     void
     minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
@@ -456,15 +625,32 @@ public:
             o.col(j).template head<Rd>() = phi;
             Turn<T> turn;
             Turn<T> integrated;
-            internal::rotationMatrixInto(rotation(), qb, turn);
             internal::integratedRotationInto(rotation(), phi, integrated);
-            Turn<T> const back = integrated.inverse() * turn.transpose();
-            for (Eigen::Index i = 0; i < m; ++i)
+            if constexpr (InParent)
             {
-                o.col(j).template segment<N>(Rd + i * N) =
-                    back
-                    * (a.col(j).template segment<N>(Rv + i * N).template cast<T>()
-                       - b.col(j).template segment<N>(Rv + i * N).template cast<T>());
+                Eigen::Matrix<T, Rv, 1> rotated;
+                internal::expInto(rotation(), phi, rotated);
+                internal::rotationMatrixInto(rotation(), rotated, turn);
+                Turn<T> const back = integrated.inverse();
+                for (Eigen::Index i = 0; i < m; ++i)
+                {
+                    o.col(j).template segment<N>(Rd + i * N) =
+                        back
+                        * (a.col(j).template segment<N>(Rv + i * N).template cast<T>()
+                           - turn * b.col(j).template segment<N>(Rv + i * N).template cast<T>());
+                }
+            }
+            else
+            {
+                internal::rotationMatrixInto(rotation(), qb, turn);
+                Turn<T> const back = integrated.inverse() * turn.transpose();
+                for (Eigen::Index i = 0; i < m; ++i)
+                {
+                    o.col(j).template segment<N>(Rd + i * N) =
+                        back
+                        * (a.col(j).template segment<N>(Rv + i * N).template cast<T>()
+                           - b.col(j).template segment<N>(Rv + i * N).template cast<T>());
+                }
             }
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
@@ -748,8 +934,9 @@ public:
         }
     }
 
-    /** Writes the reset Jacobian at the step \a d through \a out: rightJacobian() of \a d, whatever the value
-     * (decisions.md [covariance-reset]).
+    /** Writes the reset Jacobian at the step \a d through \a out, whatever the value (decisions.md
+     * [covariance-reset]): rightJacobian() of \a d in the local frame, and of \f$ -d \f$, the left Jacobian, in the
+     * parent frame, each child's block its own, since a child is in the pose's frame.
      */
     template <typename X, typename D, typename Out>
     void
@@ -759,7 +946,14 @@ public:
         Eigen::MatrixBase<Out> const & out
     ) const
     {
-        rightJacobian(d, out);
+        if constexpr (InParent)
+        {
+            rightJacobian((-d).eval(), out);
+        }
+        else
+        {
+            rightJacobian(d, out);
+        }
     }
 
     /** Equal when every stored parameter and size is. */
@@ -920,13 +1114,25 @@ struct JoinedPose<std::tuple<First, Rest...>>
     using Children = decltype(std::tuple_cat(
         std::declval<typename PoseMembersOf<First, true>::type>(),
         std::declval<typename PoseMembersOf<Rest, true>::type>()...
-    ));  ///< every input's children, in order
+    ));                                           ///< every input's children, in order
+    using Frame = typename FrameOf<First>::type;  ///< the frame the inputs share
+    static_assert(
+        (std::is_same_v<Frame, typename FrameOf<Rest>::type> && ...),
+        "a Join's inputs have their differences in one frame (frames::Local, frames::Parent)"
+    );
     using type = decltype([]<typename... V, typename... C>(std::tuple<V...> *, std::tuple<C...> *) {
         static_assert(
             ((typeCount<V, V..., C...> == 1) && ...) && ((typeCount<C, V..., C...> == 1) && ...),
             "a Join's inputs have no vector or child in common: each block of the joined pose is one input's"
         );
-        return static_cast<PoseGroup<R, V..., C...> *>(nullptr);
+        if constexpr (std::is_same_v<Frame, frames::Parent>)
+        {
+            return static_cast<PoseGroup<R, V..., C..., frames::Parent> *>(nullptr);
+        }
+        else
+        {
+            return static_cast<PoseGroup<R, V..., C...> *>(nullptr);
+        }
     }(static_cast<Vectors *>(nullptr), static_cast<Children *>(nullptr)));
 };
 

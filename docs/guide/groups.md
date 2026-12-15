@@ -159,15 +159,15 @@ matrices. Each takes the space first, since a group of run-time size keeps its c
 instance, and a fixed-size group may be named as a template argument instead:
 
 ```cpp
-struct Attitude : UnitQuaternion {};
+struct Attitude : UnitQuaternion<> {};
 struct Bias : Linear<3> {};
 struct Heading : RadiansPi<> {};
 using AttitudeAndBias = Composite<Attitude, Bias>;
 
 static_assert(LieGroup<Bias> && LieGroup<Heading> && LieGroup<Attitude> && LieGroup<AttitudeAndBias>);
 
-Eigen::Vector4d const a = UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
-Eigen::Vector4d const b = UnitQuaternion::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
+Eigen::Vector4d const a = UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs();
+Eigen::Vector4d const b = UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs();
 Eigen::Vector3d const d{0.3, 0.5, -0.4};
 
 // x [+] d is x Exp(d), and a [-] b is Log(b^-1 a).
@@ -414,7 +414,7 @@ number of vectors that turn with it. The parts are the user's tags, as in a `Com
 time (§9).
 
 ```cpp
-struct Attitude : UnitQuaternion {};
+struct Attitude : UnitQuaternion<> {};
 struct Velocity : Linear<3> {};
 struct Position : Linear<3> {};
 
@@ -441,7 +441,7 @@ $$(R, v_1, \dots, v_k) \boxplus (\phi, \rho_1, \dots, \rho_k) =
 ```cpp
 // A body at (10, 0, 0) that has turned a quarter turn about z, so its first axis points along the world's y.
 Eigen::Matrix<double, 7, 1> x;
-x << UnitQuaternion::exp(Eigen::Vector3d{0.0, 0.0, quarter}).coeffs(), 10.0, 0.0, 0.0;
+x << UnitQuaternion<>::exp(Eigen::Vector3d{0.0, 0.0, quarter}).coeffs(), 10.0, 0.0, 0.0;
 
 // One unit in the first row of the position's difference.
 Eigen::Matrix<double, 6, 1> ahead;
@@ -768,7 +768,7 @@ the likely reason the papers omit it. It is not proved here that this explains �
 // Two landmarks seen from the body, y_i = R^T (l_i - p), on the Pose of §3.
 auto const sightings = Emrys::measurementModel(
     []<typename T>(auto const & in, auto const & x) {
-        Eigen::Quaternion<T> const q{UnitQuaternion::map(Emrys::block<Attitude>(in, x))};
+        Eigen::Quaternion<T> const q{UnitQuaternion<>::map(Emrys::block<Attitude>(in, x))};
         Eigen::Matrix<T, 6, 1> y;
         y.template head<3>() = q.conjugate() * (landmarkA - Emrys::block<Position>(in, x)).eval();
         y.template tail<3>() = q.conjugate() * (landmarkB - Emrys::block<Position>(in, x)).eval();
@@ -938,8 +938,8 @@ using Separate = Composite<Attitude, Velocity, Position, Foot, Bias>;
 // The attitude turned by a known rate. The model writes its Jacobian over the attitude's own differences.
 auto const turning = Emrys::processModel(
     [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
-        Eigen::Quaterniond const step = UnitQuaternion::exp((dt * rate).eval());
-        Eigen::Quaterniond const q{UnitQuaternion::map(block<Attitude>(in, x))};
+        Eigen::Quaterniond const step = UnitQuaternion<>::exp((dt * rate).eval());
+        Eigen::Quaterniond const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
         auto y = Emrys::zeros<double>(out);
         block<Attitude>(out, y) = (q * step).coeffs();
         Emrys::value(output) = y;
@@ -1403,7 +1403,7 @@ auto state = GaussianParams<State>{space, mean, Eigen::MatrixXd{0.3 * Eigen::Mat
 // A foot touches down at the end of a leg: the position plus the leg's vector, measured in the body frame.
 auto const touchdown = Emrys::measurementModel(
     []<typename T>(auto const & in, auto const & x) {
-        Eigen::Quaternion<T> const q{UnitQuaternion::map(block<Attitude>(in, x))};
+        Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
         Eigen::Matrix<T, 3, 1> const leg = block<Leg>(in, x);
         return Eigen::Matrix<T, 3, 1>{block<Position>(in, x) + q * leg};
     },

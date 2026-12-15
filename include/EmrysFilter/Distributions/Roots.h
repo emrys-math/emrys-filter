@@ -1512,7 +1512,7 @@ struct Parent
             "not one"
         );
         using Matrix = internal::SquareMatrixOf<Derived>;
-        if constexpr (hasIdentityAdjoint<S>)
+        if constexpr (isAbelian<S>)
         {
             return Matrix{inner.root(cov)};
         }
