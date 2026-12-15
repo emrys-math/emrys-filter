@@ -5,7 +5,11 @@
 // with carries::local() and carries::parent() is the invariant RTS smoother of van der Laan et al. (2020), written
 // out from the paper's equations, the right-invariant one over differences in the parent frame.
 
+#include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
+#include <EmrysFilter/Filters/SqrtInfoFilter.h>
+#include <EmrysFilter/Filters/SqrtKalmanFilter.h>
+#include <EmrysFilter/Filters/UdKalmanFilter.h>
 #include <EmrysFilter/Models/GroupModels.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
@@ -233,6 +237,190 @@ TEST(GroupModels, AProcessModelOnParentFramePartsMatchesTheWholePose)
         EXPECT_LT(Emrys::minus<WorldState>(predicted.mean(), expected.mean()).norm(), 1e-12);
         EXPECT_LT((full(predicted) - full(expected)).norm(), 1e-12);
     }
+}
+
+// Noise given in the body's frame, localFrame(Q), on a pose in either frame: in the parent frame it is turned by the
+// adjoint at the step's mean, so the two filters' covariances stay related by the adjoint at every step, exactly for
+// localVelocity(). The same through a fixed step, which holds Q and turns it at each step.
+TEST(GroupModels, NoiseInTheBodysFrameIsTurnedIntoTheParentFrame)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    Eigen::Matrix<double, 9, 9> const twistNoise = 0.01 * Eigen::Matrix<double, 9, 9>::Identity();
+    Eigen::Matrix3d const turning = Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal();
+    Eigen::Matrix3d const pushing = Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal();
+    auto const local = Emrys::blockwise(
+        Emrys::localVelocity<Body, Twist>(Emrys::continuousNoise(
+            Emrys::on<Attitude>(Emrys::localFrame(turning)),
+            Emrys::on<Velocity>(Emrys::localFrame(pushing))
+        )),
+        Emrys::RandomWalk<Bias>{0.001}
+    );
+    auto const world = Emrys::blockwise(
+        Emrys::localVelocity<WorldBody, Twist>(Emrys::continuousNoise(
+            Emrys::on<WorldAttitude>(Emrys::localFrame(turning)),
+            Emrys::on<Velocity>(Emrys::localFrame(pushing))
+        )),
+        Emrys::RandomWalk<Bias>{0.001}
+    );
+    double const dt = 0.5;
+    StateVector const mean = priorMean();
+    StateMatrix const localCov = priorCovariance();
+    auto const toWorld = [](StateVector const & x) {
+        StateMatrix a = StateMatrix::Identity();
+        a.topLeftCorner<9, 9>() = Emrys::adjoint<Body>(x.head<10>().eval());
+        return a;
+    };
+    StateMatrix const worldCov = toWorld(mean) * localCov * toWorld(mean).transpose();
+    auto const input = GaussianParams<Twist>{twist, twistNoise};
+    auto const expectRelated = [&](auto const & fromLocal, auto const & fromWorld) {
+        EXPECT_LT(Emrys::minus<WorldState>(fromWorld.mean(), fromLocal.mean()).norm(), 1e-12);
+        StateMatrix const a = toWorld(fromLocal.mean());
+        EXPECT_LT((full(fromWorld) - a * full(fromLocal) * a.transpose()).norm(), 1e-11);
+    };
+    expectRelated(
+        Emrys::propagate(methods::linearized(), GaussianParams<State>{mean, localCov}, local, dt, input),
+        Emrys::propagate(methods::linearized(), GaussianParams<WorldState>{mean, worldCov}, world, dt, input)
+    );
+    auto const localStep = Emrys::FixedStepModel<
+        State,
+        std::remove_cvref_t<decltype(local)>,
+        Emrys::methods::Linearized,
+        double,
+        Emrys::StepCaches::Noise>{local, State{}, dt};
+    auto const worldStep = Emrys::FixedStepModel<
+        WorldState,
+        std::remove_cvref_t<decltype(world)>,
+        Emrys::methods::Linearized,
+        double,
+        Emrys::StepCaches::Noise>{world, WorldState{}, dt};
+    expectRelated(
+        Emrys::propagate(GaussianParams<State>{mean, localCov}, localStep, input),
+        Emrys::propagate(GaussianParams<WorldState>{mean, worldCov}, worldStep, input)
+    );
+}
+
+// Every form of the Gaussian turns noise given in the other frame than the pose's as the covariance form does, with
+// the model and with a fixed step of it.
+TEST(GroupModels, EveryFormTurnsNoiseInTheOtherFrame)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    auto const input = GaussianParams<Twist>{twist, 0.01 * Eigen::Matrix<double, 9, 9>::Identity()};
+    auto const world = Emrys::blockwise(
+        Emrys::localVelocity<WorldBody, Twist>(Emrys::continuousNoise(
+            Emrys::on<WorldAttitude>(
+                Emrys::localFrame(Eigen::Matrix3d{Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal()})
+            ),
+            Emrys::on<Velocity>(Emrys::localFrame(Eigen::Matrix3d{Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal()}))
+        )),
+        Emrys::RandomWalk<Bias>{0.001}
+    );
+    double const dt = 0.5;
+    auto const prior = GaussianParams<WorldState>{priorMean(), priorCovariance()};
+    auto expected = Emrys::KalmanFilter{world, prior};
+    expected.propagate(dt, input);
+    auto const expectSame = [&](auto filter, auto const &... step) {
+        if constexpr (std::is_void_v<decltype(filter.propagate(step..., input))>)
+        {
+            filter.propagate(step..., input);
+        }
+        else
+        {
+            ASSERT_TRUE(filter.propagate(step..., input));
+        }
+        auto const moments = [&] {
+            if constexpr (requires { Emrys::toGaussian(filter.state()).value(); })
+            {
+                return Emrys::toGaussian(filter.state()).value();
+            }
+            else
+            {
+                return Emrys::toGaussian(filter.state());
+            }
+        }();
+        EXPECT_LT(Emrys::minus<WorldState>(moments.mean(), expected.state().mean()).norm(), 1e-10);
+        EXPECT_LT((full(moments) - full(expected.state())).norm(), 1e-10 * full(expected.state()).norm());
+    };
+    expectSame(Emrys::SqrtKalmanFilter{world, *Emrys::toSqrt(prior)}, dt);
+    expectSame(Emrys::UdKalmanFilter{world, *Emrys::toUd(prior)}, dt);
+    expectSame(Emrys::InfoFilter{world, *Emrys::toInfo(prior), methods::linearized()}, dt);
+    expectSame(Emrys::SqrtInfoFilter{world, *Emrys::toSqrtInfo(prior), methods::linearized()}, dt);
+    auto const step = Emrys::fixedStep(world, dt);
+    expectSame(Emrys::KalmanFilter{step, prior});
+    expectSame(Emrys::SqrtKalmanFilter{step, *Emrys::toSqrt(prior)});
+    expectSame(Emrys::UdKalmanFilter{step, *Emrys::toUd(prior)});
+    expectSame(Emrys::InfoFilter{step, *Emrys::toInfo(prior)});
+    expectSame(Emrys::SqrtInfoFilter{step, *Emrys::toSqrtInfo(prior)});
+}
+
+// A sigma-point method adds noise in the other frame turned at the step's mean: the covariance it gives is the one it
+// gives with no noise on the pose, plus the adjoint at its mean times the noise in the body's frame times its
+// transpose. Each form gives the same with the model and with a fixed step of it.
+TEST(GroupModels, SigmaPointsTurnNoiseAtTheStepsMean)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    auto const input = GaussianParams<Twist>{twist, 0.01 * Eigen::Matrix<double, 9, 9>::Identity()};
+    Eigen::Matrix3d const turning = Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal();
+    Eigen::Matrix3d const pushing = Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal();
+    auto const motion = [](auto const & turn, auto const & push) {
+        return Emrys::blockwise(
+            Emrys::localVelocity<WorldBody, Twist>(Emrys::continuousNoise(
+                Emrys::on<WorldAttitude>(Emrys::localFrame(turn)),
+                Emrys::on<Velocity>(Emrys::localFrame(push))
+            )),
+            Emrys::RandomWalk<Bias>{0.001}
+        );
+    };
+    auto const world = motion(turning, pushing);
+    double const dt = 0.5;
+    auto const prior = GaussianParams<WorldState>{priorMean(), priorCovariance()};
+    auto const noisy = Emrys::propagate(methods::unscented(), prior, world, dt, input);
+    auto const quiet = Emrys::propagate(
+        methods::unscented(),
+        prior,
+        motion(Eigen::Matrix3d::Zero().eval(), Eigen::Matrix3d::Zero().eval()),
+        dt,
+        input
+    );
+    EXPECT_LT(Emrys::minus<WorldState>(noisy.mean(), quiet.mean()).norm(), 1e-12);
+    Eigen::Matrix<double, 9, 9> local = Eigen::Matrix<double, 9, 9>::Zero();
+    local.topLeftCorner<3, 3>() = dt * turning;
+    local.block<3, 3>(3, 3) = dt * pushing;
+    Eigen::Matrix<double, 9, 9> const a = Emrys::adjoint<WorldBody>(noisy.mean().head<10>().eval());
+    StateMatrix expected = full(quiet);
+    expected.topLeftCorner<9, 9>() += a * local * a.transpose();
+    EXPECT_LT((full(noisy) - expected).norm(), 1e-12 * expected.norm());
+    auto const expectSame = [&](auto filter, auto const &... step) {
+        if constexpr (std::is_void_v<decltype(filter.propagate(step..., input))>)
+        {
+            filter.propagate(step..., input);
+        }
+        else
+        {
+            ASSERT_TRUE(filter.propagate(step..., input));
+        }
+        auto const moments = [&] {
+            if constexpr (requires { Emrys::toGaussian(filter.state()).value(); })
+            {
+                return Emrys::toGaussian(filter.state()).value();
+            }
+            else
+            {
+                return Emrys::toGaussian(filter.state());
+            }
+        }();
+        EXPECT_LT(Emrys::minus<WorldState>(moments.mean(), noisy.mean()).norm(), 1e-10);
+        EXPECT_LT((full(moments) - full(noisy)).norm(), 1e-10 * full(noisy).norm());
+    };
+    expectSame(Emrys::KalmanFilter{world, prior, methods::unscented()}, dt);
+    expectSame(Emrys::SqrtKalmanFilter{world, *Emrys::toSqrt(prior), methods::unscented()}, dt);
+    expectSame(Emrys::UdKalmanFilter{world, *Emrys::toUd(prior), methods::unscented()}, dt);
+    auto const step = Emrys::fixedStep(world, dt, methods::unscented());
+    expectSame(Emrys::KalmanFilter{step, prior});
+    expectSame(Emrys::SqrtKalmanFilter{step, *Emrys::toSqrt(prior)});
+    expectSame(Emrys::UdKalmanFilter{step, *Emrys::toUd(prior)});
 }
 
 // observedInLocal() and observedInParent() on a pose in the parent frame match the same measurements written as plain

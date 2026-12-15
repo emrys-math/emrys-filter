@@ -3533,6 +3533,325 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
     return q;
 }
 
+/** A part of a process noise placed by a mark in the other frame than its group's, localFrame() on a group whose
+ * differences are in its parent frame or parentFrame() on one in its local frame: the group \a Unit, the pose the
+ * part is of or the group it is placed on, where it sits in the state, and the part's block of \f$ Q \f$ as placed,
+ * which turn() takes into the group's differences at the step's mean (docs/guide/groups.md, question 14).
+ * \a Inverse when the mark names the parent frame, so that the turn is by \f$ \mathrm{Ad}^{-1} \f$.
+ */
+template <typename Unit, typename Scalar, bool Inverse>
+struct FramedNoisePart
+{
+    Unit unit;                 ///< the group
+    Eigen::Index values;       ///< the group's first value coordinate in the state
+    Eigen::Index differences;  ///< the group's first difference coordinate in the state
+    Eigen::Index start;        ///< the part's first difference coordinate within the group
+    Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic> q;  ///< the part's block of \f$ Q \f$, as placed
+
+    /** Takes the part's block in \a m, a covariance over the state's differences in which it was added as placed,
+     * into the group's differences at \a next, the state's values: \f$ m \mathrel{+}= A q A^T \f$ over the group's
+     * differences, with \f$ A \f$ the part's columns of \f$ \mathrm{Ad}_X \f$, or of \f$ \mathrm{Ad}_X^{-1} \f$ when
+     * \a Inverse, and \f$ m \mathrel{-}= q \f$ over the part's own.
+     */
+    template <typename M, typename Next>
+    void
+    turn(M & m, Next const & next) const
+    {
+        ValueVector<Unit, Scalar> at = next.segment(values, valueDimension(unit)).template cast<Scalar>();
+        if constexpr (Inverse)
+        {
+            at = Emrys::inverse(unit, at);
+        }
+        auto const adjoint = Emrys::adjoint(unit, at);
+        Eigen::Index const d = differenceDimension(unit);
+        Eigen::Index const n = q.rows();
+        auto const a = adjoint.middleCols(start, n);
+        m.block(differences, differences, d, d) += a * q * a.transpose();
+        m.block(differences + start, differences + start, n, n) -= q;
+    }
+};
+
+/** A process noise \f$ Q \f$ with parts placed in the other frame than their group's: \a raw, every part placed as
+ * given, and \a parts, a tuple of FramedNoisePart, which noiseAt() turns at the step's mean. \a Raw and \a Parts may
+ * be references, for a model that holds them. With \a Root, it stands for the factor of the turned \f$ Q \f$ that
+ * noiseRootAt() gives.
+ */
+template <typename Raw, typename Parts, bool Root = false>
+struct FramedNoise
+{
+    Raw raw;      ///< \f$ Q \f$ with every part placed as given
+    Parts parts;  ///< the parts placed in the other frame
+};
+
+/** The dense matrix type of a process noise held as \a Raw, a dense matrix or a diagonal, as \c type. */
+template <typename Raw>
+struct DenseNoiseOf
+{
+    using type = typename Raw::PlainObject;  ///< a dense matrix's own
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Raw>
+    requires DiagonalExpression<Raw>
+struct DenseNoiseOf<Raw>
+{
+    using type = typename Raw::DenseMatrixType;  ///< a diagonal's dense form
+};
+
+/// \endcond
+
+/** Whether \a T is a FramedNoise. */
+template <typename T>
+inline constexpr bool isFramedNoise = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Raw, typename Parts, bool Root>
+inline constexpr bool isFramedNoise<FramedNoise<Raw, Parts, Root>> = true;
+
+/// \endcond
+
+/** \returns the process noise \a noise at the step's mean \a next, the state's values after the step: a FramedNoise
+ * as a dense matrix with its parts turned into their groups' differences, and any other noise itself.
+ */
+template <typename Noise, typename Next>
+[[nodiscard]] decltype(auto)
+noiseAt(Noise const & noise, [[maybe_unused]] Next const & next)
+{
+    if constexpr (isFramedNoise<Noise>)
+    {
+        using Raw = std::remove_cvref_t<decltype(noise.raw)>;
+        using Matrix = typename DenseNoiseOf<Raw>::type;
+        Matrix m = denseCovariance<Matrix>(noise.raw);
+        std::apply(
+            [&](auto const &... part) {
+                (part.turn(m, next), ...);
+            },
+            noise.parts
+        );
+        return m;
+    }
+    else
+    {
+        return (noise);
+    }
+}
+
+/** \returns the process noise \a noise of a filter of particles, which draws each particle's noise from one factor:
+ * \a noise itself, which must not be a FramedNoise, whose noise in the other frame than its group's turns with each
+ * particle's state.
+ */
+template <typename Noise>
+[[nodiscard]] decltype(auto)
+particleNoise(Noise const & noise)
+{
+    static_assert(
+        !isFramedNoise<Noise>,
+        "a filter of particles takes process noise in its group's frame: noise placed in the other frame by "
+        "localFrame(Q) or parentFrame(Q) turns with each particle's state, which it does not yet draw (#17)"
+    );
+    return (noise);
+}
+
+/** \returns the factor \a root of a process noise at the step's mean \a next: for a FramedNoise the default root
+ * (defaultRoot()) of its noise turned there (noiseAt()), and any other factor itself.
+ */
+template <typename Root, typename Next>
+[[nodiscard]] decltype(auto)
+noiseRootAt(Root const & root, [[maybe_unused]] Next const & next)
+{
+    if constexpr (isFramedNoise<Root>)
+    {
+        return defaultRoot(noiseAt(root, next));
+    }
+    else
+    {
+        return (root);
+    }
+}
+
+/** The value a part \a Part of a process noise places and the path it places it on: those of an on<Path>() part, and
+ * the part itself on the whole space for one given unplaced.
+ */
+template <typename Part>
+struct NoisePartPlacement
+{
+    using Value = Part;           ///< the value placed
+    using PathType = WholeSpace;  ///< the whole space
+
+    /** \returns \a part, the value placed */
+    [[nodiscard]] static Part const &
+    value(Part const & part)
+    {
+        return part;
+    }
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Part>
+    requires requires { typename OnPathParts<Part>::Value; }
+struct NoisePartPlacement<Part>
+{
+    using Value = typename OnPathParts<Part>::Value;
+    using PathType = typename OnPathParts<Part>::PathType;
+
+    [[nodiscard]] static auto const &
+    value(Part const & part)
+    {
+        return part.value;
+    }
+};
+
+/// \endcond
+
+/** \returns the part \a part of a process noise, placed in \a space and scaled by \a scale, the step for a spectral
+ * density and 1 for a covariance, as a tuple of one FramedNoisePart where a mark places it in the other frame than its
+ * group's, and an empty tuple otherwise.
+ */
+template <typename Scalar, typename Space, typename Part>
+[[nodiscard]] auto
+framedNoisePart([[maybe_unused]] Space const & space, [[maybe_unused]] Part const & part, [[maybe_unused]] Scalar scale)
+{
+    using X = std::remove_cvref_t<typename NoisePartPlacement<Part>::Value>;
+    if constexpr (!isFrameMark<X>)
+    {
+        return std::tuple<>{};
+    }
+    else
+    {
+        // checkNoiseFrame() refused a mark placed on a selection of repetitions or by onEach().
+        using Path = typename NoisePartPlacement<Part>::PathType;
+        using Location = typename PoseLocationOf<Space, Path>::type;
+        constexpr bool InPose = !std::is_same_v<Path, WholeSpace> && Location::part != PosePart::none;
+        using UnitPath = std::conditional_t<InPose, typename Location::UnitPath, Path>;
+        auto const & unit = [&]() -> auto const & {
+            if constexpr (std::is_same_v<UnitPath, WholeSpace>)
+            {
+                return space;
+            }
+            else
+            {
+                return pathBlock<UnitPath>(space);
+            }
+        }();
+        using Unit = std::remove_cvref_t<decltype(unit)>;
+        using Frame = typename MarkFrame<X>::type;
+        if constexpr (std::is_same_v<Frame, typename FrameOf<Unit>::type>)
+        {
+            return std::tuple<>{};
+        }
+        else
+        {
+            auto const rowsOf = [&]<typename P, bool Differences>() {
+                if constexpr (std::is_same_v<P, WholeSpace>)
+                {
+                    return BlockRows{0, Differences ? differenceDimension(space) : valueDimension(space)};
+                }
+                else if constexpr (Differences)
+                {
+                    return differenceBlockRows<P>(space);
+                }
+                else
+                {
+                    return blockRows<P>(space);
+                }
+            };
+            BlockRows const values = rowsOf.template operator()<UnitPath, false>();
+            BlockRows const differences = rowsOf.template operator()<UnitPath, true>();
+            BlockRows const rows = rowsOf.template operator()<Path, true>();
+            using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+            Dense q = Dense::Zero(rows.size, rows.size);
+            addSpectralDensity(q, BlockRows{0, rows.size}, NoisePartPlacement<Part>::value(part), scale);
+            return std::tuple{FramedNoisePart<Unit, Scalar, std::is_same_v<Frame, frames::Parent>>{
+                unit,
+                values.start,
+                differences.start,
+                rows.start - differences.start,
+                std::move(q)
+            }};
+        }
+    }
+}
+
+/** \returns the parts of the noise of the process model \a model over the step \a dt in \a space that a mark places in
+ * the other frame than their group's, a tuple of FramedNoisePart: those of continuousNoise() and of additiveNoise()
+ * placed on blocks, and of each part of a Blockwise. A model placed by place<>() or onEach() holds no mark of a frame
+ * where its turn would be needed, which is not built.
+ */
+template <typename Scalar, typename Model, typename Space>
+[[nodiscard]] auto
+framedNoiseParts([[maybe_unused]] Model const & model, [[maybe_unused]] Space const & space, [[maybe_unused]] Scalar dt)
+{
+    if constexpr (isBlockwise<Model>)
+    {
+        return std::apply(
+            [&](auto const &... part) {
+                return std::tuple_cat(framedNoiseParts<Scalar>(part, space, dt)...);
+            },
+            model.parts()
+        );
+    }
+    else if constexpr (requires { model.template namedArgument<NamedArgumentKind::reads>(); })
+    {
+        auto const continuous = [&] {
+            if constexpr (Model::template has<NamedArgumentKind::continuousNoise>)
+            {
+                return std::apply(
+                    [&](auto const &... part) {
+                        return std::tuple_cat(framedNoisePart<Scalar>(space, part, dt)...);
+                    },
+                    model.template namedArgument<NamedArgumentKind::continuousNoise>().parts()
+                );
+            }
+            else
+            {
+                return std::tuple<>{};
+            }
+        }();
+        auto const additive = [&] {
+            if constexpr (Model::template has<NamedArgumentKind::additiveNoise>)
+            {
+                using Noise = typename Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>;
+                if constexpr (Noise::Placed)
+                {
+                    return std::apply(
+                        [&](auto const &... part) {
+                            return std::tuple_cat(framedNoisePart<Scalar>(space, part, Scalar(1))...);
+                        },
+                        model.template namedArgument<NamedArgumentKind::additiveNoise>().parts()
+                    );
+                }
+                else
+                {
+                    return std::tuple<>{};
+                }
+            }
+            else
+            {
+                return std::tuple<>{};
+            }
+        }();
+        return std::tuple_cat(continuous, additive);
+    }
+    else
+    {
+        return std::tuple<>{};
+    }
+}
+
+/** The tuple of FramedNoisePart of the process model \a Model in the state space \a Space (framedNoiseParts()). */
+template <typename Model, typename Space, typename Scalar>
+using FramedNoiseParts = decltype(framedNoiseParts<Scalar>(
+    std::declval<Model const &>(),
+    std::declval<Space const &>(),
+    std::declval<Scalar>()
+));
+
+/** Whether a part of the noise of the process model \a Model in \a Space is placed in the other frame than its
+ * group's, so that its \f$ Q \f$ is turned at each step's mean (FramedNoise).
+ */
+template <typename Model, typename Space>
+inline constexpr bool turnsNoise = std::tuple_size_v<FramedNoiseParts<Model, Space, double>> != 0;
+
 /** \returns the process noise \f$ Q \f$ of \a model over \a dt in \a space, a matrix in \a Scalar
  * over the space's differences: the model's noise over its output, placed on the blocks it writes,
  * or the whole of it for a whole-state model; a diagonal, NoiseDiagonal, where the model's own is one
@@ -3708,11 +4027,31 @@ public:
 
     /** \returns the process noise \f$ Q \f$ over \a dt, in \a Scalar over the state's differences: what
      * every propagation over a step it is given takes, and so where a model that holds one step is
-     * refused (internal::holdsOneStep); FixedStepModel computes its \f$ Q \f$ by processNoise().
+     * refused (internal::holdsOneStep); FixedStepModel computes its \f$ Q \f$ by processNoise(). Where a
+     * part of the noise is placed in the other frame than its group's (turnsNoise), a FramedNoise, which
+     * the propagation turns at the step's mean (noiseAt()).
      */
     template <typename Scalar>
-    [[nodiscard]] typename Moments<Space, Scalar>::MatrixType
+    [[nodiscard]] auto
     noise(Scalar dt) const
+    {
+        if constexpr (turnsNoise<Model, Space>)
+        {
+            return FramedNoise<typename Moments<Space, Scalar>::MatrixType, FramedNoiseParts<Model, Space, Scalar>>{
+                rawNoise(dt),
+                framedNoiseParts<Scalar>(model(), *this->m_stateSpace, dt)
+            };
+        }
+        else
+        {
+            return rawNoise(dt);
+        }
+    }
+
+    /** \returns noise() with each part placed as it is given, in whatever frame its mark names. */
+    template <typename Scalar>
+    [[nodiscard]] typename Moments<Space, Scalar>::MatrixType
+    rawNoise(Scalar dt) const
     {
         static_assert(
             !holdsOneStep<std::remove_cvref_t<decltype(model())>>,
@@ -5229,7 +5568,7 @@ jointOf(
     using Matrix = typename PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;
     Matrix cross = step.crossCovariance();
     auto propagated = std::move(step).output();
-    propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
+    propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noiseAt(noise, propagated.mean())));
     return {gaussianOf(prior), std::move(propagated), std::move(cross)};
 }
 
@@ -5293,7 +5632,7 @@ applyStepByJacobian(GaussianParams<Space, Scalar> & state, Step step, AddNoise c
     auto propagated = Matrix{};
     propagated.noalias() = multiply(step.jacobian, cov);
     cov.noalias() = multiply(propagated, step.jacobian.transpose());
-    addNoise(cov);
+    addNoise(cov, step.value);
     moments.mean() = std::move(step.value);
     normalizeValues(space, moments.mean());
 }
@@ -5305,8 +5644,8 @@ template <typename Space, typename Scalar, typename R>
 void
 propagateInPlaceByJacobian(GaussianParams<Space, Scalar> & state, R const & resolved, Scalar dt)
 {
-    auto const addNoise = [&](typename GaussianParams<Space, Scalar>::MatrixType & cov) {
-        cov += resolved.template noise<Scalar>(dt);
+    auto const addNoise = [&](typename GaussianParams<Space, Scalar>::MatrixType & cov, auto const & next) {
+        cov += noiseAt(resolved.template noise<Scalar>(dt), next);
     };
     propagateInPlaceByJacobianWithNoise(state, resolved, dt, addNoise);
 }
@@ -5629,7 +5968,9 @@ propagateEachBySigmaPoints(
             );
             forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
                 auto propagated = transformGivenPoints(pointsMethod, staged.given(i), f, space, state, inputs...);
-                propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
+                propagated.setCovariance(
+                    plusCovariance(propagated.covarianceLower(), noiseAt(noise, propagated.mean()))
+                );
                 state = std::move(propagated);
             });
         },
@@ -5678,8 +6019,8 @@ propagateEachStaged(
             },
             forEachState,
             scratch,
-            [&](Matrix & cov) {
-                cov += noise;
+            [&](Matrix & cov, auto const & next) {
+                cov += noiseAt(noise, next);
             }
         );
     }
@@ -5829,7 +6170,7 @@ propagateAbout(
     Matrix explained = multiply(linearization.jacobian, cross);
     internal::symmetrize(explained);
     // The process noise is one more input the step does not explain.
-    Matrix others = linearization.inputs + denseCovariance<Matrix>(noise);
+    Matrix others = linearization.inputs + denseCovariance<Matrix>(noiseAt(noise, linearization.value));
     return Result{
         space,
         std::move(linearization.value),
@@ -5863,7 +6204,7 @@ propagateWithNoise(
     else
     {
         auto propagated = transformStep(method, prior.space(), prior, resolved, dt);
-        propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noise));
+        propagated.setCovariance(plusCovariance(propagated.covarianceLower(), noiseAt(noise, propagated.mean())));
         return propagated;
     }
 }
@@ -5915,9 +6256,14 @@ propagateResolved(
             typename Result::VectorType{prior.mean()},
             typename Result::MatrixType{covarianceLowerOf(prior)}
         };
-        propagateInPlaceByJacobianWithNoise(result, resolved, dt, [&](typename Result::MatrixType & cov) {
-            cov += noise;
-        });
+        propagateInPlaceByJacobianWithNoise(
+            result,
+            resolved,
+            dt,
+            [&](typename Result::MatrixType & cov, auto const & next) {
+                cov += noiseAt(noise, next);
+            }
+        );
         return result;
     }
     else
@@ -6348,6 +6694,14 @@ public:
         std::declval<Scalar_>()
     ));
 
+    /// the parts of the noise placed in the other frame than their group's (internal::framedNoiseParts()), where the
+    /// model turns its noise and holds it, and internal::NoCache otherwise
+    using FramedParts = std::conditional_t<
+        internal::turnsNoise<Model_, Space_>
+            && (internal::holds(Caches_, StepCaches::Noise) || internal::holds(Caches_, StepCaches::NoiseRoot)),
+        internal::FramedNoiseParts<Model_, Space_, Scalar_>,
+        internal::NoCache>;
+
     /// whether the model reads blocks of the state alone, so a step needs no input of the call
     static constexpr bool ReadsOnlyState = internal::readsOnlyState<Model_, Space_>();
 
@@ -6368,6 +6722,10 @@ public:
 
     /// whether the model holds \f$ Q \f$: where the caches name it or its factor
     static constexpr bool HoldsNoise = internal::holds(Caches_, StepCaches::Noise) || HoldsNoiseRoot;
+
+    /// whether a part of the model's noise is placed in the other frame than its group's, so that noise() and
+    /// noiseRoot() give an internal::FramedNoise that each propagation turns at its step's mean
+    static constexpr bool TurnsNoise = internal::turnsNoise<Model_, Space_>;
 
     /// whether the model holds the inverse of \f$ F \f$, or nothing where \f$ F \f$ is singular: where its
     /// transition is fixed and the caches name the inverse
@@ -6424,6 +6782,7 @@ public:
         , m_timeStep{other.timeStep()}
         , m_noise{noiseFrom(other, m_model, internal::OneInstance{})}
         , m_noiseRoot{rootFrom(other, m_noise)}
+        , m_framed{framedOf(m_model, internal::OneInstance{}, m_timeStep)}
         , m_transition{transitionFrom(other, m_model, internal::OneInstance{})}
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
@@ -6439,6 +6798,7 @@ public:
         , m_timeStep{other.timeStep()}
         , m_noise{noiseFrom(other, m_model, space)}
         , m_noiseRoot{rootFrom(other, m_noise)}
+        , m_framed{framedOf(m_model, space, m_timeStep)}
         , m_transition{transitionFrom(other, m_model, space)}
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
@@ -6454,6 +6814,7 @@ public:
         , m_timeStep{other.m_timeStep}
         , m_noise{noiseFrom(std::move(other), m_model, internal::OneInstance{})}
         , m_noiseRoot{rootFrom(other, m_noise)}
+        , m_framed{framedOf(m_model, internal::OneInstance{}, m_timeStep)}
         , m_transition{transitionFrom(other, m_model, internal::OneInstance{})}
         , m_transitionInverse{inverseFrom(other, m_transition)}
     {}
@@ -6520,8 +6881,23 @@ public:
      * diagonal where the model's noise is given by its variances (NoiseMatrix). Held where the caches name it or
      * its factor (StepCaches::Noise).
      */
-    [[nodiscard]] NoiseMatrix const &
+    [[nodiscard]] decltype(auto)
     noise() const
+        requires HoldsNoise
+    {
+        if constexpr (TurnsNoise)
+        {
+            return internal::FramedNoise<NoiseMatrix const &, FramedParts const &>{m_noise, m_framed};
+        }
+        else
+        {
+            return (m_noise);
+        }
+    }
+
+    /** \returns noise() with each part placed as it is given, in whatever frame its mark names. */
+    [[nodiscard]] NoiseMatrix const &
+    rawNoise() const
         requires HoldsNoise
     {
         return m_noise;
@@ -6566,8 +6942,24 @@ public:
      * through, so a fixed step factorizes it once rather than on every propagation. Held where the
      * caches name it (StepCaches::NoiseRoot). A diagonal \f$ Q \f$'s is the diagonal of its standard deviations.
      */
-    [[nodiscard]] NoiseMatrix const &
+    [[nodiscard]] decltype(auto)
     noiseRoot() const
+        requires HoldsNoiseRoot
+    {
+        if constexpr (TurnsNoise)
+        {
+            // A factor of the noise turned at each step's mean is taken there (internal::noiseRootAt()).
+            return internal::FramedNoise<NoiseMatrix const &, FramedParts const &, true>{m_noise, m_framed};
+        }
+        else
+        {
+            return (m_noiseRoot);
+        }
+    }
+
+    /** \returns the factor held of the noise with each part placed as it is given. */
+    [[nodiscard]] NoiseMatrix const &
+    rawNoiseRoot() const
         requires HoldsNoiseRoot
     {
         return m_noiseRoot;
@@ -6626,6 +7018,7 @@ private:
         , m_timeStep{dt}
         , m_noise{noiseOf(m_model, space, m_timeStep)}
         , m_noiseRoot{rootOf(m_noise)}
+        , m_framed{framedOf(m_model, space, m_timeStep)}
         , m_transition{transitionOf(m_model, space, m_timeStep)}
         , m_transitionInverse{inverseOf(m_transition)}
     {
@@ -6665,7 +7058,7 @@ private:
         }
         else if constexpr (FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoise)
         {
-            return NoiseMatrix{other.noise()};
+            return NoiseMatrix{other.rawNoise()};
         }
         else
         {
@@ -6728,6 +7121,24 @@ private:
         }
     }
 
+    /** \returns the parts of the noise of \a model over the step \a dt that are placed in the other frame than their
+     * group's, over \a source's space (internal::framedNoiseParts()), or nothing where the model turns no noise or
+     * holds none
+     */
+    template <typename Source>
+    [[nodiscard]] static auto
+    framedOf([[maybe_unused]] Model_ const & model, [[maybe_unused]] Source const & source, [[maybe_unused]] Scalar_ dt)
+    {
+        if constexpr (TurnsNoise && HoldsNoise)
+        {
+            return internal::framedNoiseParts<Scalar_>(model, spaceOf(source), dt);
+        }
+        else
+        {
+            return internal::NoCache{};
+        }
+    }
+
     /** \returns \a other's factor of the noise, or one of \a noise where it holds none, or nothing
      * where this model doesn't hold one
      */
@@ -6737,7 +7148,7 @@ private:
     {
         if constexpr (HoldsNoiseRoot && FixedStepModel<Space_, Model_, Method_, Scalar_, Other>::HoldsNoiseRoot)
         {
-            return NoiseMatrix{other.noiseRoot()};
+            return NoiseMatrix{other.rawNoiseRoot()};
         }
         else
         {
@@ -6837,6 +7248,9 @@ private:
 
     /** \f$ G \f$ with \f$ G G^T = Q \f$, where the caches name it */
     EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<HoldsNoiseRoot, NoiseMatrix, internal::NoCache> m_noiseRoot;
+
+    /** The parts of \f$ Q \f$ placed in the other frame than their group's, where the model turns its noise */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS FramedParts m_framed;
 
     /** \f$ F \f$, where the model caches it */
     EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<CachesTransition, MatrixType, internal::NoTransition>
@@ -6985,14 +7399,15 @@ propagateByTransition(Prior const & prior, FixedStepModel<Space_, Model_, Method
     MatrixType explained = multiply(f, cross);
     internal::symmetrize(explained);
     Eigen::Index const n = explained.rows();
-    // The process noise is one more input the transition does not explain.
+    // The process noise is one more input the transition does not explain, at the step's mean.
+    MatrixType noise{noiseAt(model.noise(), mean)};
     return OutputWithCross<Space_, Space_, JacobianForm, Scalar_>{
         space,
         std::move(mean),
         MatrixType{f},
         std::move(cross),
         std::move(explained),
-        MatrixType{model.noise()},
+        std::move(noise),
         MatrixType::Zero(n, n)
     };
 }
@@ -7024,7 +7439,7 @@ propagateInPlaceByTransition(
     auto propagated = MatrixType{};
     propagated.noalias() = multiply(f, cov);
     cov.noalias() = multiply(propagated, f.transpose());
-    cov += model.noise();
+    cov += noiseAt(model.noise(), moments.mean());
 }
 
 }  // namespace internal
@@ -7301,9 +7716,14 @@ propagateInPlace(
                               && propagatesByJacobian<Method_, R>)
                 {
                     assertPartitions(model, state.space());
-                    propagateInPlaceByJacobianWithNoise(state, resolved, model.timeStep(), [&](auto & cov) {
-                        cov += model.noise();
-                    });
+                    propagateInPlaceByJacobianWithNoise(
+                        state,
+                        resolved,
+                        model.timeStep(),
+                        [&](auto & cov, auto const & next) {
+                            cov += internal::noiseAt(model.noise(), next);
+                        }
+                    );
                 }
                 else
                 {

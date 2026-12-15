@@ -160,10 +160,11 @@ simulate(
     Scalar const step = internal::toScalarTime<Scalar>(dt);
     auto const call = internal::modelWith(std::cref(model), args...);
     auto const resolved = internal::resolveProcess(call, space);
+    auto const moved = internal::drawStep(resolved, x, step, rng);
     return internal::drawProcessNoise(
         space,
-        internal::drawStep(resolved, x, step, rng),
-        resolved.template noise<Scalar>(step),
+        moved,
+        internal::noiseAt(resolved.template noise<Scalar>(step), moved),
         rng
     );
 }
@@ -187,11 +188,16 @@ simulate(Space_ const & space, Eigen::MatrixBase<Derived> const & x, Model const
     auto const moved = internal::drawStep(resolved, x, step, rng);
     if constexpr (Model::HoldsNoise)
     {
-        return internal::drawProcessNoise(space, moved, model.noise(), rng);
+        return internal::drawProcessNoise(space, moved, internal::noiseAt(model.noise(), moved), rng);
     }
     else
     {
-        return internal::drawProcessNoise(space, moved, resolved.template noise<Scalar>(step), rng);
+        return internal::drawProcessNoise(
+            space,
+            moved,
+            internal::noiseAt(resolved.template noise<Scalar>(step), moved),
+            rng
+        );
     }
 }
 

@@ -262,6 +262,12 @@ public:
         auto const call = internal::modelWith(std::cref(model), inputs...);
         auto const resolved = internal::resolveProcess(call, m_space);
         using R = std::remove_cvref_t<decltype(resolved)>;
+        static_assert(
+            !internal::isFramedNoise<std::remove_cvref_t<decltype(resolved.template noise<Scalar_>(step))>>,
+            "the bound takes process noise in its group's frame: noise placed in the other frame by localFrame(Q) or "
+            "parentFrame(Q) turns with the true state, and a transition density whose covariance depends on the state "
+            "adds terms that the bound's recursion does not have (decisions.md [cramer-rao-bound])"
+        );
         auto const noise = internal::symmetricFromLower<MatrixType>(resolved.template noise<Scalar_>(step));
         auto const noiseCholesky = CholeskyFactorization<MatrixType>{noise};
         if constexpr (R::Affine && R::ReturnsJacobian && R::InputCount == 0)

@@ -23,6 +23,7 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
+#include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Space.h>
 
 namespace Emrys
@@ -662,32 +663,48 @@ inline constexpr bool isPlacedByPath<OnEach<X, Path, Selection>>{true};
 namespace internal
 {
 
-/** A matrix of noise, dense or diagonal, in the local frame of a pose: \a M itself, marked by its type, which
- * localFrame() gives and on() holds as it is.
+/** A matrix of noise, dense or diagonal, over the differences of a group in the frame \a Frame, frames::Local or
+ * frames::Parent: \a M itself, marked by its type, which localFrame() and parentFrame() give and on() holds as it
+ * is.
  */
-template <typename M>
-struct LocalFrame : M
+template <GroupFrame Frame, typename M>
+struct InFrame : M
 {
     /** \a m, marked. */
-    explicit LocalFrame(M m)
+    explicit InFrame(M m)
         : M{std::move(m)}
     {}
 };
 
-/** Whether \a T is a matrix marked by localFrame(). */
+/** Whether \a T is a matrix marked by localFrame() or parentFrame(). */
 template <typename T>
-inline constexpr bool isLocalFrame = false;
+inline constexpr bool isFrameMark = false;
+
+/** The frame a mark names, void for anything not marked. */
+template <typename T>
+struct MarkFrame
+{
+    /** No frame. */
+    using type = void;
+};
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename M>
-inline constexpr bool isLocalFrame<LocalFrame<M>>{true};
+template <typename Frame, typename M>
+inline constexpr bool isFrameMark<InFrame<Frame, M>>{true};
+
+template <typename Frame, typename M>
+struct MarkFrame<InFrame<Frame, M>>
+{
+    /** The frame named. */
+    using type = Frame;
+};
 
 /** A marked matrix, held as it is. */
-template <typename M>
-struct HeldOf<LocalFrame<M>>
+template <typename Frame, typename M>
+struct HeldOf<InFrame<Frame, M>>
 {
     /** The marked matrix. */
-    using type = LocalFrame<M>;
+    using type = InFrame<Frame, M>;
 };
 
 /// \endcond
@@ -695,19 +712,40 @@ struct HeldOf<LocalFrame<M>>
 }  // namespace internal
 
 /** \ingroup Marks
- * \returns \a q, a matrix of noise, dense or diagonal, marked as in the local frame of a pose: the noise of a vector
- * of a PoseGroup, placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or continuousNoise(). A vector's
- * differences are steps in the pose's local frame, so a matrix placed on one is in that frame, and a plain matrix
- * placed on one is a compile error, as is this mark on any other block: on a Composite a vector has no frame but its
- * coordinates, and a matrix placed on it is plain. A scalar is placed on either as it is. Noise in the parent frame
- * is an uncertain input that the dynamics read (docs/guide/groups.md, question 11).
+ * \returns \a q, a matrix of noise, dense or diagonal, marked as in the local frame of a group that does not
+ * commute: placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or continuousNoise() on a vector of a
+ * PoseGroup, its rotation, or the group whole, it is noise in the body's frame, the frame of the group's value. On a
+ * group whose differences are in its local frame (frames::Local) it is placed as it is; on one in its parent frame it
+ * is turned into the group's differences by the adjoint at the step's mean, \f$ \mathrm{Ad} Q \mathrm{Ad}^T \f$
+ * over the group's differences, so noise on the rotation moves its vectors as well. A plain matrix on a vector of a
+ * pose is a compile error, since the vector's frame is not said, as is a mark on any block that is no such group or
+ * part: on a Composite a vector has no frame but its coordinates, and a matrix placed on it is plain. A scalar is
+ * placed on any block as it is (docs/guide/groups.md, questions 11 and 14).
  */
 template <typename X>
     requires CovarianceExpression<X>
-[[nodiscard]] internal::LocalFrame<typename internal::HeldOf<X>::type>
+[[nodiscard]] internal::InFrame<frames::Local, typename internal::HeldOf<X>::type>
 localFrame(X q)
 {
-    return internal::LocalFrame<typename internal::HeldOf<X>::type>{typename internal::HeldOf<X>::type{std::move(q)}};
+    return internal::InFrame<frames::Local, typename internal::HeldOf<X>::type>{
+        typename internal::HeldOf<X>::type{std::move(q)}
+    };
+}
+
+/** \ingroup Marks
+ * \returns \a q, a matrix of noise, dense or diagonal, marked as in the parent frame of a group that does not
+ * commute, the frame the group's value is expressed in, as localFrame() marks one in its local frame: placed as it is
+ * on a group whose differences are in its parent frame (frames::Parent), and turned by the inverse adjoint at the
+ * step's mean on one in its local frame.
+ */
+template <typename X>
+    requires CovarianceExpression<X>
+[[nodiscard]] internal::InFrame<frames::Parent, typename internal::HeldOf<X>::type>
+parentFrame(X q)
+{
+    return internal::InFrame<frames::Parent, typename internal::HeldOf<X>::type>{
+        typename internal::HeldOf<X>::type{std::move(q)}
+    };
 }
 
 /** \ingroup Marks

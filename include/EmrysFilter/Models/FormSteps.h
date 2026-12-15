@@ -2116,10 +2116,15 @@ propagateRootWithNoise(
     }
     else if constexpr (propagatesByJacobian<Method, R>)
     {
-        MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
         auto step = stepWithJacobian(resolved, state.mean(), dt);
+        MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noiseAt(noise, step.value)));
         propagateRoot(state, step.jacobian, noiseRoot, std::move(step.value));
         return {};
+    }
+    else if constexpr (isFramedNoise<Noise>)
+    {
+        // Noise turned at the step's mean, which the transform gives only after the factor is stacked.
+        return throughMoments();
     }
     else
     {
@@ -2256,7 +2261,9 @@ propagateInPlace(
         );
         if constexpr (Model::CachesTransition && Model::HoldsNoiseRoot)
         {
-            propagateRoot(state, model.transition(), model.noiseRoot(), model.propagate(state.space(), state.mean()));
+            auto next = model.propagate(state.space(), state.mean());
+            auto const & noiseRoot = noiseRootAt(model.noiseRoot(), next);
+            propagateRoot(state, model.transition(), noiseRoot, std::move(next));
         }
         return {};
     }
@@ -2478,11 +2485,15 @@ propagateRootInfoWithNoise(
             return std::unexpected{mean.error()};
         }
         VectorType const & reference = state.reference();
-        MatrixType total = denseCovariance<MatrixType>(noise);
+        // The noise at the step's mean, where a part placed in the other frame than its group's is turned (noiseAt()).
+        auto const noiseAtMean = [&](auto const & next) {
+            return denseCovariance<MatrixType>(noiseAt(noise, next));
+        };
         if constexpr (isLinearizedAbout<Reference>)
         {
             // The step linearized about the given reference, in the chart of the form's own.
             auto const linearization = linearizeStepAbout(method, resolved, space, dt, reference, about);
+            MatrixType total = noiseAtMean(linearization.value);
             total += linearization.error();
             return propagateRootInfo(
                 state,
@@ -2495,7 +2506,7 @@ propagateRootInfoWithNoise(
         {
             auto step = stepWithJacobian(resolved, reference, dt);
             normalizeValues(space, step.value);
-            return propagateRootInfo(state, step.jacobian, defaultRoot(total), std::move(step.value));
+            return propagateRootInfo(state, step.jacobian, defaultRoot(noiseAtMean(step.value)), std::move(step.value));
         }
         else
         {
@@ -2509,6 +2520,7 @@ propagateRootInfoWithNoise(
                     auto const problem = Problem{f, space, point, inputs...};
                     auto const linearized = linearizeAt(method, problem);
                     MatrixType const transition = linearized.jacobian.middleCols(problem.differenceOffset(0), n);
+                    MatrixType total = noiseAtMean(linearized.mean);
                     problem.forEachUncertain([&]<std::size_t I>(auto const & inSpace) {
                         if constexpr (I != 0)
                         {
@@ -2639,7 +2651,8 @@ propagateInPlace(
             {
                 return std::unexpected{GaussianError::Singular};
             }
-            propagateRootInfoByInverse(state, *(model.transitionInverse()), model.noiseRoot(), std::move(propagated));
+            auto const & noiseRoot = noiseRootAt(model.noiseRoot(), propagated);
+            propagateRootInfoByInverse(state, *(model.transitionInverse()), noiseRoot, std::move(propagated));
             return {};
         }
         else
@@ -2705,6 +2718,15 @@ propagateRootsStaged(
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
     using MatrixType = typename Form::MatrixType;
+    if constexpr (isFramedNoise<Noise>)
+    {
+        // Noise placed in the other frame than its group's is turned at each state's own mean, so each state steps
+        // alone (propagateRootWithNoise()).
+        forEachState(std::forward<P>(policy), [&](Eigen::Index, Form & state) -> std::expected<void, GaussianError> {
+            return propagateRootWithNoise(method, state, resolved, dt, noise);
+        });
+        return;
+    }
     MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
     if constexpr (std::is_same_v<Method, methods::Linearized>)
     {

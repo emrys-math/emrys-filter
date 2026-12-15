@@ -2150,9 +2150,32 @@ placeCovariance(Space const & space, OnEach<X, Path> const & part, Cov & cov)
     }
 }
 
+/** Whether the path \a Path names in \a Out a block that a mark of a frame may be placed on: a part of a PoseGroup, or
+ * a Lie group whose product does not commute (localFrame(), parentFrame()).
+ */
+template <typename Out, typename Path>
+[[nodiscard]] consteval bool
+takesFrameMark()
+{
+    using Block = std::conditional_t<std::is_same_v<Path, WholeSpace>, Out, PathTag<Path>>;
+    if constexpr (!std::is_same_v<Path, WholeSpace> && posePartOf<Out, Path> != PosePart::none)
+    {
+        return true;
+    }
+    else if constexpr (HasGroupMembers<Block>)
+    {
+        return !isAbelianGroup<Block>();
+    }
+    else
+    {
+        return false;
+    }
+}
+
 /** Refuses at compile time the noise \a Part, a part of additiveNoise() or continuousNoise(), in the output space
- * \a Out where its frame is not that of the block it is placed on: a matrix on a vector of a PoseGroup is placed as
- * localFrame(Q), and localFrame() on no other block (docs/guide/groups.md, question 11).
+ * \a Out where its frame is not said or has no meaning: a matrix on a vector of a PoseGroup names its frame,
+ * localFrame(Q) or parentFrame(Q), and a mark of a frame goes on a part of a pose or on a Lie group whose product does
+ * not commute, and on no other block (docs/guide/groups.md, questions 11 and 14).
  */
 template <typename Out, typename Part>
 constexpr void
@@ -2163,23 +2186,27 @@ checkNoiseFrame()
         using X = std::remove_cvref_t<typename OnPathParts<Part>::Value>;
         using Path = typename OnPathParts<Part>::PathType;
         constexpr bool onVector = !std::is_same_v<Path, WholeSpace> && posePartOf<Out, Path> == PosePart::vectors;
-        if constexpr (isLocalFrame<X>)
+        if constexpr (isFrameMark<X>)
         {
             static_assert(
-                onVector,
-                "localFrame(Q) places noise in the local frame of a pose, on a vector of a PoseGroup; on a "
-                "Composite a vector has no frame but its coordinates, and Q is placed plain, on<Path>(Q) "
-                "(docs/guide/groups.md, question 11)"
+                OnPathParts<Part>::Unselected,
+                "localFrame(Q) and parentFrame(Q) are placed by on<Path>() on one block, with no selection of "
+                "repetitions"
+            );
+            static_assert(
+                takesFrameMark<Out, Path>(),
+                "localFrame(Q) and parentFrame(Q) place noise in a frame of a Lie group whose product does not "
+                "commute, on such a group or on a part of a PoseGroup; on a Composite a vector has no frame but its "
+                "coordinates, and Q is placed plain, on<Path>(Q) (docs/guide/groups.md, questions 11 and 14)"
             );
         }
         else if constexpr (CovarianceExpression<X>)
         {
             static_assert(
                 !onVector,
-                "a matrix of noise on a vector of a PoseGroup is in the pose's local frame, where the vector's "
-                "differences "
-                "are: place it as on<Path>(localFrame(Q)); noise in the parent frame is an uncertain input that the "
-                "dynamics read (docs/guide/groups.md, question 11)"
+                "a matrix of noise on a vector of a PoseGroup names its frame: place it as on<Path>(localFrame(Q)) "
+                "for noise in the body's frame, or on<Path>(parentFrame(Q)) for noise in the frame the pose is "
+                "expressed in (docs/guide/groups.md, questions 11 and 14)"
             );
         }
     }

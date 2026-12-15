@@ -354,7 +354,7 @@ public:
                     propagateInBatches(
                         std::forward<P>(policy),
                         rng,
-                        internal::defaultRoot(resolved.template noise<Scalar_>(step)),
+                        internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
                         resolved,
                         step,
                         internal::inputOf(uncertain)...
@@ -365,7 +365,7 @@ public:
                     propagateParticles(
                         std::forward<P>(policy),
                         rng,
-                        internal::defaultRoot(resolved.template noise<Scalar_>(step)),
+                        internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
                         [&](auto const & x, auto const &... in) {
                             return resolved.propagateValue(x, step, in...);
                         },
@@ -415,7 +415,7 @@ public:
                         propagateInBatches(
                             std::forward<P>(policy),
                             rng,
-                            m_model.noiseRoot(),
+                            internal::particleNoise(m_model.noiseRoot()),
                             resolved,
                             m_model.timeStep(),
                             internal::inputOf(uncertain)...
@@ -426,7 +426,7 @@ public:
                         propagateParticles(
                             std::forward<P>(policy),
                             rng,
-                            m_model.noiseRoot(),
+                            internal::particleNoise(m_model.noiseRoot()),
                             [&](auto const & x, auto const &... in) {
                                 return resolved.propagateValue(x, m_model.timeStep(), in...);
                             },
@@ -941,7 +941,7 @@ private:
             lookAhead,
             process,
             step,
-            internal::defaultRoot(process.template noise<Scalar_>(step)),
+            internal::defaultRoot(internal::particleNoise(process.template noise<Scalar_>(step))),
             measurement,
             rng
         );
@@ -968,7 +968,7 @@ private:
                 lookAhead,
                 process,
                 m_model.timeStep(),
-                internal::denseOf(m_model.noiseRoot()),
+                internal::denseOf(internal::particleNoise(m_model.noiseRoot())),
                 measurement,
                 rng
             );

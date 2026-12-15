@@ -3100,11 +3100,72 @@ frameRootThatCanFail()
 }
 #endif
 
-#if defined(LOCAL_FRAME_ON_A_COMPOSITE)  // static_assert: NamedArguments.h: localFrame(Q) places noise in the local
+#if defined(LOCAL_FRAME_ON_A_COMPOSITE)  // static_assert: NamedArguments.h: localFrame(Q) and parentFrame(Q) place
 [[maybe_unused]] void
 localFrameOnAComposite()
 {
     holdWith<State>(Emrys::on<Velocity>(Emrys::localFrame(Eigen::Matrix2d::Identity())));
+}
+#endif
+
+#if defined(FRAME_MARK_ON_A_SELECTION)  // static_assert: NamedArguments.h: localFrame(Q) and parentFrame(Q) are placed
+[[maybe_unused]] void
+frameMarkOnASelection()
+{
+    holdWith<Emrys::Composite<Position, Fixes>>(
+        Emrys::on(Emrys::path<Fixes>[1], Emrys::localFrame(Eigen::Matrix2d::Identity()))
+    );
+}
+#endif
+
+#if (defined(PARTICLE_FRAME_NOISE) || defined(CRAMER_RAO_FRAME_NOISE))
+/** An attitude whose differences are taken on the left, in the parent frame. */
+struct WorldAttitude : Emrys::UnitQuaternion<Emrys::frames::Parent>
+{};
+
+using Turning = Emrys::Composite<WorldAttitude, Position>;
+
+/** A model that holds the state, with noise on the attitude given in its local frame, which turns with the state. */
+[[maybe_unused]] auto
+holdTurning()
+{
+    return Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::additiveNoise(
+            Emrys::on<WorldAttitude>(Emrys::localFrame(Eigen::Matrix3d::Identity())),
+            Emrys::on<Position>(Eigen::Matrix2d::Identity())
+        )
+    );
+}
+
+/** The identity attitude at the origin, a column for each of \a count states. */
+[[maybe_unused]] Eigen::Matrix<double, 6, Eigen::Dynamic>
+turningStates(Eigen::Index count)
+{
+    Eigen::Matrix<double, 6, Eigen::Dynamic> states = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, count);
+    states.row(0).setOnes();
+    return states;
+}
+#endif
+
+#if defined(PARTICLE_FRAME_NOISE)  // static_assert: ProcessModel.h: a filter of particles takes process noise in its
+[[maybe_unused]] void
+particleFrameNoise()
+{
+    auto rng = std::mt19937_64{1};
+    auto filter = Emrys::ParticleFilter{holdTurning(), Emrys::ParticleSet<Turning>{Turning{}, turningStates(8)}};
+    filter.propagate(1.0, rng);
+}
+#endif
+
+#if defined(CRAMER_RAO_FRAME_NOISE)  // static_assert: CramerRao.h: the bound takes process noise in its group's frame
+[[maybe_unused]] void
+cramerRaoFrameNoise()
+{
+    auto bound = Emrys::PosteriorCramerRaoBound<Turning>{Turning{}, Eigen::Matrix<double, 5, 5>::Identity()};
+    [[maybe_unused]] auto const moved = bound.propagate(holdTurning(), turningStates(1), 1.0);
 }
 #endif
 

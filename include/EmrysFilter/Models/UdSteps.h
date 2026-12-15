@@ -616,10 +616,15 @@ propagateUdWithNoise(
     }
     else if constexpr (propagatesByJacobian<Method, R>)
     {
-        auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
         auto step = stepWithJacobian(resolved, state.mean(), dt);
+        auto const columns = weightedColumnsOfNoise<MatrixType>(noiseAt(noise, step.value));
         propagateUd(state, step.jacobian, columns.columns, columns.weights, std::move(step.value));
         return {};
+    }
+    else if constexpr (isFramedNoise<Noise>)
+    {
+        // Noise turned at the step's mean, which the transform gives only after the factors are stacked.
+        return throughMoments();
     }
     else
     {
@@ -836,7 +841,16 @@ propagateInPlace(
             "give the filter fixedStep(model, dt), or name its model with "
             "StepCaches::Noise | StepCaches::Transition | StepCaches::NoiseRoot"
         );
-        if constexpr (Model::CachesTransition && DiagonalExpression<typename Model::NoiseMatrix>)
+        if constexpr (Model::CachesTransition && Model::TurnsNoise)
+        {
+            // Noise placed in the other frame than its group's, turned at the step's mean and factored there.
+            auto next = model.propagate(state.space(), state.mean());
+            auto const columns = weightedColumnsOfNoise<typename UdGaussianParams<Space, Scalar>::MatrixType>(
+                noiseAt(model.noise(), next)
+            );
+            propagateUd(state, model.transition(), columns.columns, columns.weights, std::move(next));
+        }
+        else if constexpr (Model::CachesTransition && DiagonalExpression<typename Model::NoiseMatrix>)
         {
             // A diagonal Q is its own U-D factors: the identity's columns weighted by its variances.
             Eigen::Index const n = state.differenceDimension();

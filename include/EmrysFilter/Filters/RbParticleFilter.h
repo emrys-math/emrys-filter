@@ -1478,7 +1478,7 @@ private:
                 moveParticles(
                     std::forward<P>(policy),
                     rng,
-                    resolved.template noise<Scalar_>(step),
+                    internal::particleNoise(resolved.template noise<Scalar_>(step)),
                     [&] {
                         // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
                         // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
@@ -1518,7 +1518,7 @@ private:
                 moveParticles(
                     std::forward<P>(policy),
                     rng,
-                    model.noise(),
+                    internal::particleNoise(model.noise()),
                     [&] {
                         // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the call
                         // alone, as before staging, so that its path is unchanged (decisions.md [batched-functions]).
@@ -2206,7 +2206,7 @@ private:
                 [&](auto const &... uncertain) {
                     return propagateBy(
                         method,
-                        resolved.template noise<Scalar_>(interval),
+                        internal::particleNoise(resolved.template noise<Scalar_>(interval)),
                         [&] {
                             // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the
                             // call alone, as before staging, so that its path is unchanged (decisions.md
@@ -2248,7 +2248,7 @@ private:
                 [&](auto const &... uncertain) {
                     return propagateBy(
                         method,
-                        model.noise(),
+                        internal::particleNoise(model.noise()),
                         [&] {
                             // A batched model's step evaluates batches (ProcessStepValues); an unbatched one's is the
                             // call alone, as before staging, so that its path is unchanged (decisions.md
@@ -2310,7 +2310,7 @@ private:
             return std::apply(
                 [&](auto const &... uncertain) {
                     return body(
-                        resolved.template noise<Scalar_>(interval),
+                        internal::particleNoise(resolved.template noise<Scalar_>(interval)),
                         [&](auto const & x, auto const &... in) {
                             return resolved.propagateValue(x, interval, in...);
                         },
@@ -2351,7 +2351,7 @@ private:
             return std::apply(
                 [&](auto const &... uncertain) {
                     return body(
-                        model.noise(),
+                        internal::particleNoise(model.noise()),
                         [&](auto const & x, auto const &... in) {
                             return resolved.propagateValue(x, model.timeStep(), in...);
                         },
