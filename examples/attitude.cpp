@@ -9,7 +9,8 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <print>
+#include <format>
+#include <iostream>
 #include <numbers>
 #include <random>
 
@@ -142,7 +143,7 @@ main()
                 if (!updated)
                 {
                     // The innovation covariance was not positive definite, and the state is unchanged.
-                    std::println("run {}, step {}: the update failed", run, k);
+                    std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                     return 1;
                 }
                 nis.add(*updated);
@@ -156,22 +157,22 @@ main()
     }
 
     double const degrees = 180.0 / std::numbers::pi;
-    std::println(
+    std::cout << std::format(
         "RMS attitude error after {:g} s: {:.3f} deg",
         steps * dt,
         degrees * std::sqrt(squaredAttitudeError / runs)
-    );
+    ) << '\n';
 
     // Each average is the sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES {:.2f}, average NIS {:.2f} per degree of freedom",
         nees.average().value(),
         nis.average().value()
-    );
+    ) << '\n';
 
     // A consistent filter's NEES and NIS sums fall within the two-sided chi-squared bounds.
     bool const consistent =
         nees.verdict(0.999) == Emrys::Consistency::Consistent && nis.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", consistent ? "consistent" : "NOT consistent");
+    std::cout << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }

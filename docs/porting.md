@@ -146,7 +146,7 @@ when (val stats = filter.update(rangeAt(z))) {
 
 **Cost: small, and mechanical.** The library uses one thing from C++23, and nothing else: `std::expected` and `std::unexpected`, throughout the headers, with `transform()` on an expected and `std::unexpect`. It used `std::forward_like` too, and no longer does: `Core/Forwarding.h` spells its own `internal::forwardLike()`, since libstdc++ 14.2 deduces the standard one's return type in a way Clang 21 rejects, and that one is C++20.
 
-Replace `std::expected` with an implementation that runs on C++20 and has `transform()`, such as [tl::expected](https://github.com/TartanLlama/expected).
+Replace `std::expected` with an implementation that runs on C++20 and has `transform()`, such as [tl::expected](https://github.com/TartanLlama/expected). Remove the check for `std::expected` in `Core/Version.h` too, which stops a build without it.
 
 We checked this on 2026-10-31, when `std::forward_like` still needed replacing too: with both replaced, `EmrysFilter.h` and the tests of the Kalman, IMM, Rao-Blackwellized particle, and update-failure filters compiled as C++20 with Clang 21. We compiled them; we did not run them. Eigen 5.0 needs only C++14. The standard library must have `<format>`, since `Core/Print.h` specializes `std::formatter`, unless printing is left out with `EMRYS_FILTER_NO_IO` (which Eigen's `EIGEN_NO_IO` implies).
 

@@ -9,7 +9,8 @@ A linear Kalman filter that tracks a target in the plane from position fixes:
 ```cpp
 #include <EmrysFilter/EmrysFilter.h>
 
-#include <print>
+#include <format>
+#include <iostream>
 
 using namespace Emrys;
 
@@ -42,7 +43,8 @@ int main()
             return 1;  // the innovation covariance was not positive definite
         }
     }
-    std::println("{:.3}", filter.state().marginal<Velocity>().copy());
+    auto const velocity = filter.state().marginal<Velocity>().copy();
+    std::cout << std::format("{:.3}\n", velocity);
 }
 ```
 

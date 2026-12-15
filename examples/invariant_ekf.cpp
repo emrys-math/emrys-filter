@@ -11,8 +11,9 @@
 
 #include <array>
 #include <cmath>
+#include <format>
+#include <iostream>
 #include <numbers>
-#include <print>
 #include <random>
 
 struct Attitude : Emrys::UnitQuaternion
@@ -198,7 +199,7 @@ main()
                         blocks.update(Emrys::observe(Emrys::methods::linearized(), byFunction, z));
                     if (!groupUpdated || !blocksUpdated)
                     {
-                        std::println("run {}, step {}: an update failed", run, k);
+                        std::cout << std::format("run {}, step {}: an update failed", run, k) << '\n';
                         return 1;
                     }
                 }
@@ -213,18 +214,18 @@ main()
     }
 
     double const degrees = 180.0 / std::numbers::pi;
-    std::println(
+    std::cout << std::format(
         "RMS attitude error after {:g} s: group {:.3f} deg, blocks {:.3f} deg",
         steps * dt,
         degrees * std::sqrt(groupSquaredError / runs),
         degrees * std::sqrt(blockSquaredError / runs)
-    );
-    std::println(
+    ) << '\n';
+    std::cout << std::format(
         "average NEES per degree of freedom (1 is ideal): group {:.2f}, blocks {:.2f}",
         groupNees.average().value(),
         blockNees.average().value()
-    );
+    ) << '\n';
     bool const consistent = groupNees.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("the invariant filter is {}", consistent ? "consistent" : "NOT consistent");
+    std::cout << "the invariant filter is " << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }

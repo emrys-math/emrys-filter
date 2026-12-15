@@ -11,9 +11,10 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <functional>
-#include <print>
 #include <expected>
+#include <format>
+#include <functional>
+#include <iostream>
 #include <limits>
 #include <random>
 
@@ -149,12 +150,12 @@ main()
             if (!kept.update(fix, Emrys::reductions::keep()) || !collapsed.update(fix, Emrys::reductions::collapse()))
             {
                 // An innovation covariance was not positive definite, and the state is unchanged.
-                std::println("run {}, step {}: the update failed", run, k);
+                std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                 return 1;
             }
             if (!reduce(kept.state()))
             {
-                std::println("run {}, step {}: the weights are not a distribution", run, k);
+                std::cout << std::format("run {}, step {}: the weights are not a distribution", run, k) << '\n';
                 return 1;
             }
 
@@ -173,11 +174,12 @@ main()
 
     double const keptRms = std::sqrt(keptSquaredError / (runs * steps));
     double const collapsedRms = std::sqrt(collapsedSquaredError / (runs * steps));
-    std::println("position RMS error {:.3f} m, against {:.3f} m with Collapse", keptRms, collapsedRms);
+    std::cout << std::format("position RMS error {:.3f} m, against {:.3f} m with Collapse", keptRms, collapsedRms)
+              << '\n';
 
     // The average is the sum divided by its degrees of freedom, so 1 is ideal.
     double const average = nees.average().value();
-    std::println("average NEES {:.2f} per degree of freedom", average);
+    std::cout << std::format("average NEES {:.2f} per degree of freedom", average) << '\n';
 
     // The combined estimate is the moments of a mixture, not a Gaussian, so its NEES is not
     // chi-squared, as in imm.cpp: the check asks that its average be within a factor of 1.5 of 1,
@@ -185,6 +187,7 @@ main()
     // collapsing them at every fix.
     bool const consistent = average > 1 / 1.5 && average < 1.5;
     bool const better = keptRms < collapsedRms;
-    std::println("{}, {}", consistent ? "consistent" : "NOT consistent", better ? "better" : "NOT better");
+    std::cout << std::format("{}, {}", consistent ? "consistent" : "NOT consistent", better ? "better" : "NOT better")
+              << '\n';
     return consistent && better ? 0 : 1;
 }

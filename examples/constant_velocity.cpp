@@ -10,7 +10,8 @@
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <print>
+#include <format>
+#include <iostream>
 #include <random>
 
 // The state is a position and a velocity in the plane. Each block of the state is a type, so the
@@ -78,7 +79,7 @@ main()
             if (!updated)
             {
                 // The innovation covariance was not positive definite, and the state is unchanged.
-                std::println("run {}, step {}: the update failed", run, k);
+                std::cout << std::format("run {}, step {}: the update failed", run, k) << '\n';
                 return 1;
             }
             nis.add(*updated);
@@ -88,19 +89,20 @@ main()
         squaredError += Emrys::diffBlock<State, Position>(error).squaredNorm();
     }
 
-    std::println("RMS position error after {} fixes: {:.2f} m", steps, std::sqrt(squaredError / runs));
+    std::cout << std::format("RMS position error after {} fixes: {:.2f} m", steps, std::sqrt(squaredError / runs))
+              << '\n';
 
     // Each average is the sum divided by its degrees of freedom, so 1 is ideal.
-    std::println(
+    std::cout << std::format(
         "average NEES {:.2f}, average NIS {:.2f} per degree of freedom",
         nees.average().value(),
         nis.average().value()
-    );
+    ) << '\n';
 
     // A consistent filter's NEES and NIS sums fall within the two-sided chi-squared bounds. A
     // verdict compares equal to Consistent only when there is one, so an empty monitor fails.
     bool const consistent =
         nees.verdict(0.999) == Emrys::Consistency::Consistent && nis.verdict(0.999) == Emrys::Consistency::Consistent;
-    std::println("{}", consistent ? "consistent" : "NOT consistent");
+    std::cout << (consistent ? "consistent" : "NOT consistent") << '\n';
     return consistent ? 0 : 1;
 }
