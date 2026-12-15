@@ -51,6 +51,8 @@ change, when the questions below are closed.
 
 - **No space has a side.** Every group applies its increment on the right,
   $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, so every difference is a step on the right side (§2).
+  *Reversed 2026-12-14 by Q14:* a group space says which frame its differences are in, the
+  local frame by default.
   [lie-groups] says each pose space has "the side its increment is applied on".
 - **The sides are named right and left**, for where $\mathrm{Exp}(\delta)$ sits in the product
   (§2), wherever the text means a side: "right-side differences". *Amended 2026-12-13 by Q9:* the API's
@@ -266,6 +268,70 @@ There is no side parameter on any space, for two reasons.
 Without the reset the side does matter, and the two published invariant filters omit the reset. In
 one set of coordinates they and the library's filter differ only in the matrix that carries the
 covariance after an update. That is why the side is a policy of the update (§5).
+
+> **Q14.** Should a group space say which frame its differences are in? *Raised 2026-12-14* by the
+> invariant filter's benchmark ([benchmarks.md](../design/benchmarks.md), 2b). It runs the
+> right-invariant EKF, which the library writes as a pose with differences in its local frame and
+> `carries::parent()`: each update multiplies the covariance by
+> $\mathrm{Ad}_{\mathrm{Exp}(-\delta)}$ on both sides, and each propagation forms $F P F^T$ with
+> $F = \mathrm{Ad}_{\mathrm{Exp}(-\omega \Delta t)}$. The hand-written filter keeps its covariance
+> over differences in the parent frame, where both matrices are the identity, and a Callgrind
+> breakdown found those products the largest part of what the library's step costs over the hand
+> code's.
+>
+> The first reason above against a side, that the side changes no estimate, is the reason a choice
+> of frame is safe to offer: the frame is a representation, chosen for its cost, as a Gaussian form
+> is. The second, that a parameter changing the frame of the covariance and the process noise would
+> be chosen wrongly with no visible error, holds only if what the user writes changes meaning with
+> it, and it need not: noise names its frame, `localFrame(Q)` (Q11), a model writes its Jacobian
+> over its blocks' own differences (§6), and a carry names the frame whose error it keeps (§5).
+>
+> Three other answers were weighed and rejected. *The group chooses the carry*, or *the group's
+> frame is the default carry*: §11's consistency table has the carry that matches a measurement's
+> form the most consistent and the other invariant carry the least, at wide priors, so a carry
+> fixed by the space would give every measurement of the other form the worst of the three.
+> *Carries removed*, the update keeping the error of the space's frame where the model's form
+> matches it and resetting otherwise: that keeps less API, gives up the best carry for the
+> measurements of the other form in a filter that mixes forms, and drops a published filter that
+> mixes them. The carry stays the update's, the model's form stays its default under
+> `Linearized`, and the frame decides only what each carry costs.
+>
+> *Decided 2026-12-14, not built:*
+> - `InParentFrame<G>`, for any `LieGroup` `G`, is `G` with its increment on the left,
+>   $X = \mathrm{Exp}(\zeta) \cdot \hat{X}$, and its differences in the parent frame; `G` keeps its
+>   increment on the right and its differences in the local frame, the default. It is a space, so a
+>   tag derives from it and it sits in a `Composite` beside biases:
+>   `struct Body : InParentFrame<PoseGroup<Attitude, Position>> {};`. The spelling is proposed.
+> - Each carry keeps the same error in either frame, and the library computes its $G$ in the
+>   space's: on differences in the parent frame `carries::parent()` is the identity and costs
+>   nothing, `carries::local()` is $\mathrm{Ad}_{\mathrm{Exp}(\delta)}$, and `carries::reset()` is
+>   that space's reset Jacobian. Under `Linearized` and its iterated form the frame changes no
+>   estimate. A user chooses the frame whose carry is the identity for the measurements that
+>   dominate: landmarks seen from the body take the parent frame, position fixes the local one.
+> - What a user writes keeps its meaning in either frame. A matrix of noise names its frame,
+>   `localFrame(Q)` or a new `parentFrame(Q)`, and the library turns it into the space's
+>   differences, by the adjoint at the step's mean; a model's Jacobian over its blocks' own
+>   differences is turned likewise; a prior, and a covariance read back, are over the space's
+>   differences, and a conversion between `G` and `InParentFrame<G>`, exact at the mean,
+>   $P' = \mathrm{Ad}_{\hat{X}} P \, \mathrm{Ad}_{\hat{X}}^T$, takes one to the other.
+> - A part's differences are steps in the space's frame (§4). The smaller pose of the rotation and
+>   some of its vectors stays exact, since dropping vectors is a homomorphism and commutes with
+>   $\mathrm{Exp}$ on either side.
+> - A sigma-point method spreads from the space's differences. `roots::local()` and
+>   `roots::parent()` are removed, with Q9's table of root and carry: the two spreads are roots of
+>   one covariance in two frames, which the space's frame now chooses. A model's `DefaultCarry`
+>   is the default under `Linearized` alone, since what it buys is a Jacobian that does not depend
+>   on the estimate; under a sigma-point method the default is the reset, and UKF-M is the update
+>   that names the carry of the space's own frame.
+> - A fixed step caches $F$ over the space's differences; noise given in the other frame is turned
+>   at each step and not cached.
+> - The square-root, U-D, and information forms take the carry of the space's own frame, the
+>   identity, so the matched invariant filter runs in every form; #110 keeps the other carries.
+> - `localVelocity()`, `observedInParent()`, and `observedInLocal()` return their Jacobians in
+>   either frame, in closed form.
+> - [lie-groups], [covariance-carries], [pose-parts], [group-models], [sigma-point-axes], and
+>   [fixed-step-models] are rewritten with the code, and the benchmark's EmrysFilter side becomes a
+>   pose in the parent frame.
 
 Sigma-point methods are the exception to "changes no estimate". Under `Unscented` and `Cubature`
 the two sides differ, by up to 0.9 rad in the first step at a prior of 1.2 rad standard deviation
@@ -1499,7 +1565,7 @@ raised, and the decision follows it.
    defined by $\boxplus$; variadic `on<>()` weights with an element; a test for no differentiation, a
    claim about cost only with a benchmark; and the example's Jacobian and a closed right Jacobian
    before landing. (§7)
-9. *Decided 2026-12-13, built but Q12's column:* `roots::local()` and `parent()`; the update's policy is the
+9. *Decided 2026-12-13, built but Q12's column; the roots removed by Q14:* `roots::local()` and `parent()`; the update's policy is the
    frame; every pair of root and carry compiles, a default always has a source, and a table says
    which do. (§8)
 10. *Decided and built 2026-12-13:* `asComposite()` and `asPose<>()` convert between a pose and
@@ -1512,3 +1578,6 @@ raised, and the decision follows it.
 13. *Decided and built 2026-12-14:* a sigma-point method factors a group block out, carrying each
     point's Jacobian to the charts at the block's mean and the output's mean; not exact, its error
     of fourth order in the spread. (§7)
+14. *Decided 2026-12-14, not built:* a group space says which frame its differences are in,
+    `InParentFrame<G>` for the parent frame; the carries stay the update's, each the identity
+    in its own frame; a sigma-point method spreads in the space's frame. (§2)
