@@ -260,11 +260,32 @@ carriesSomeBlock()
     }
     else
     {
-        if constexpr (std::is_same_v<Carry, carries::Parent>)
-        {
-            static_assert(AdjointCarryNeedsGroup<S>::value);
-        }
         return false;
+    }
+}
+
+/** Refuses at compile time carries::Parent on a space with a block that is not a Lie group, whose adjoint it would
+ * need (AdjointCarryNeedsGroup); every other carry passes.
+ */
+template <typename Carry, typename S>
+consteval void
+checkCarry()
+{
+    if constexpr (!std::is_same_v<Carry, carries::Parent> || HasGroupMembers<S>)
+    {}
+    else if constexpr (IsComposite<S>)
+    {
+        []<typename... Blocks>(std::tuple<Blocks...> *) {
+            (checkCarry<Carry, Blocks>(), ...);
+        }(static_cast<CompositeBlocks<S> *>(nullptr));
+    }
+    else if constexpr (IsRepeated<S>)
+    {
+        checkCarry<Carry, RepeatedBlock<S>>();
+    }
+    else
+    {
+        static_assert(AdjointCarryNeedsGroup<S>::value);
     }
 }
 
@@ -749,6 +770,7 @@ inline constexpr bool carriesNothing = [] {
     }
     else
     {
+        checkCarry<Carry, S>();
         return !carriesSomeBlock<Carry, S>();
     }
 }();

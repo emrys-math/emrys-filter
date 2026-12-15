@@ -205,14 +205,25 @@ conditionalGaussianIn(
     }
 }
 
-/** \returns \f$ \hat{R} \, V(\phi) \f$, the matrix that takes the differences of each vector of the PoseGroup \a pose
- * to the vector's own coordinates once its rotation is given as \a values: \f$ \hat{R} \f$ is the rotation of \a mean,
- * a value of the space the pose is a block of, whose rotation starts at \a valueStart, and \f$ \phi \f$ the step to
- * \a values in \a givenSpace, the rotation's space.
+/** How each vector of a PoseGroup moves once its rotation is given: to \f$ \mathrm{before} \, \hat{v} +
+ * \mathrm{step} \, \rho \f$ from its value \f$ \hat{v} \f$ by its difference \f$ \rho \f$ (PoseGroup::vectorMove()).
+ */
+template <typename Scalar, int Size>
+struct PoseVectorMove
+{
+    Eigen::Matrix<Scalar, Size, Size> before;  ///< what turns the vector's value
+    Eigen::Matrix<Scalar, Size, Size> step;    ///< what takes its difference to its own coordinates
+};
+
+/** \returns how each vector of the PoseGroup \a pose moves once its rotation is given as \a values
+ * (PoseGroup::vectorMove()), at the step \f$ \phi \f$ to \a values in \a givenSpace, the rotation's space, from the
+ * rotation of \a mean, a value of the space the pose is a block of, whose rotation starts at \a valueStart: in the
+ * pose's local frame the vector is \f$ \hat{v} + \hat{R} \, V(\phi) \, \rho \f$, and in its parent frame
+ * \f$ \mathrm{Exp}(\phi) \, \hat{v} + V(\phi) \, \rho \f$.
  */
 template <typename Scalar, typename Pose, typename Mean, typename Values, typename GivenSpace>
-[[nodiscard]] Eigen::Matrix<Scalar, Pose::VectorDimension, Pose::VectorDimension>
-poseVectorStepAt(
+[[nodiscard]] PoseVectorMove<Scalar, Pose::VectorDimension>
+poseVectorMoveAt(
     Pose const & pose,
     Mean const & mean,
     Eigen::MatrixBase<Values> const & values,
@@ -220,22 +231,45 @@ poseVectorStepAt(
     Eigen::Index valueStart
 )
 {
-    constexpr int Size = Pose::VectorDimension;
     constexpr int Rv = Pose::RotationValueDimension;
     constexpr int Rd = Pose::RotationDifferenceDimension;
     Eigen::Matrix<Scalar, Rv, 1> const rotation = mean.template segment<Rv>(valueStart);
     Eigen::Matrix<Scalar, Rd, 1> const phi = Emrys::minus(givenSpace, values, rotation);
-    Eigen::Matrix<Scalar, Size, Size> step;
-    pose.vectorStep(rotation, phi, step);
-    return step;
+    PoseVectorMove<Scalar, Pose::VectorDimension> move;
+    pose.vectorMove(rotation, phi, move.before, move.step);
+    return move;
+}
+
+/** Moves the rows of \a reference, a value of the target of a conditional given the rotation of the PoseGroup
+ * \a pose, that hold its vectors, from \a valueStart on, by \a before: in the pose's parent frame a vector's value
+ * turns with the rotation given, and its difference about the moved value is then its step times \f$ \rho \f$. Nothing
+ * in the local frame, where \a before is the identity.
+ */
+template <typename Pose, typename Move, typename Reference>
+void
+movePoseVectorReference(
+    [[maybe_unused]] Pose const & pose,
+    [[maybe_unused]] Move const & move,
+    [[maybe_unused]] Eigen::Index valueStart,
+    [[maybe_unused]] Reference & reference
+)
+{
+    if constexpr (isParentFrame<Pose>)
+    {
+        constexpr int Size = Pose::VectorDimension;
+        for (Eigen::Index i = 0; i < pose.vectorCount(); ++i)
+        {
+            reference.template segment<Size>(valueStart + i * Size) =
+                (move.before * reference.template segment<Size>(valueStart + i * Size)).eval();
+        }
+    }
 }
 
 /** Moves the moments \a targetMean and \a targetCov of a conditional given the rotation of the PoseGroup \a pose,
- * conditioned over the differences, to its vectors' own coordinates, by poseVectorStepAt() at \a mean, the source's
- * value: each vector's mean by \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$ and its rows and columns of the
- * covariance by
- * \f$ \hat{R} \, V(\phi) \f$. The pose starts at \a valueStart and \a differenceStart in the source, which is
- * where its vectors start in the target.
+ * conditioned over the differences, to its vectors' own coordinates, by poseVectorMoveAt() at \a mean, the source's
+ * value: each vector's mean by \f$ v = \mathrm{before} \, \hat{v} + \mathrm{step} \, \rho \f$ and its rows and columns
+ * of the covariance by \f$ \mathrm{step} \f$. The pose starts at \a valueStart and \a differenceStart in the source,
+ * which is where its vectors start in the target.
  */
 template <typename Pose, typename Mean, typename Values, typename GivenSpace, typename TargetMean, typename TargetCov>
 void
@@ -253,7 +287,8 @@ movePoseVectorsGivenRotation(
     using Scalar = typename TargetCov::Scalar;
     constexpr int Size = Pose::VectorDimension;
     constexpr int Rv = Pose::RotationValueDimension;
-    auto const step = poseVectorStepAt<Scalar>(pose, mean, values, givenSpace, valueStart);
+    auto const move = poseVectorMoveAt<Scalar>(pose, mean, values, givenSpace, valueStart);
+    auto const & step = move.step;
     Eigen::Index const count = pose.vectorCount();
     for (Eigen::Index i = 0; i < count; ++i)
     {
@@ -261,7 +296,7 @@ movePoseVectorsGivenRotation(
         Eigen::Index const row = differenceStart + i * Size;
         Eigen::Matrix<Scalar, Size, 1> const own = mean.template segment<Size>(value + Rv);
         Eigen::Matrix<Scalar, Size, 1> const rows = targetMean.template segment<Size>(value) - own;
-        targetMean.template segment<Size>(value) = own + step * rows;
+        targetMean.template segment<Size>(value) = move.before * own + step * rows;
         targetCov.middleRows(row, Size) = (step * targetCov.middleRows(row, Size)).eval();
     }
     for (Eigen::Index i = 0; i < count; ++i)
@@ -275,11 +310,12 @@ movePoseVectorsGivenRotation(
  * a PoseGroup, exact (docs/guide/groups.md, question 2).
  *
  * Conditioning over the differences gives the Gaussian of the other blocks' differences given the rotation's step
- * \f$ \phi = \hat{R}^{-1} R \f$ from the mean, which is fixed by the value given. A vector of the pose is
- * \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$, affine in its difference \f$ \rho \f$ for that fixed \f$ \phi \f$,
- * so the Gaussian of its difference maps exactly to one of the vector in its own coordinates: the mean by that map, and
- * the covariance's rows and columns of each vector by \f$ \hat{R} \, V(\phi) \f$. The other blocks are conditioned as
- * on any space.
+ * \f$ \phi \f$ from the mean, which is fixed by the value given. A vector of the pose is
+ * \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$ in the pose's local frame and
+ * \f$ v = \mathrm{Exp}(\phi) \, \hat{v} + V(\phi) \, \rho \f$ in its parent frame, affine in its difference \f$ \rho
+ * \f$ for that fixed \f$ \phi \f$, so the Gaussian of its difference maps exactly to one of the vector in its own
+ * coordinates: the mean by that map, and the covariance's rows and columns of each vector by its linear part,
+ * \f$ \hat{R} \, V(\phi) \f$ or \f$ V(\phi) \f$. The other blocks are conditioned as on any space.
  */
 template <bool WithEvidence, typename GivenPath, typename Source, typename Derived>
 [[nodiscard]] auto

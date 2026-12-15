@@ -254,7 +254,10 @@ struct SmallerPoseOf;
 template <typename Pose, typename... VectorPaths>
 struct SmallerPoseOf<Pose, std::tuple<VectorPaths...>>
 {
-    using type = PoseGroup<std::tuple_element_t<0, CompositeBlocks<Pose>>, PathTag<VectorPaths>...>;
+    using type = PoseGroupIn<
+        typename FrameOf<Pose>::type,
+        std::tuple_element_t<0, CompositeBlocks<Pose>>,
+        PathTag<VectorPaths>...>;
 };
 
 /// \endcond
@@ -528,6 +531,8 @@ public:
                     }
                     m_rotationStarts[K] = unitRows[u].start;
                     m_jointRotationStarts[K] = unitStarts[u];
+                    m_rotationDifferenceStarts[K] = unitDifferenceRows[u].start;
+                    m_jointRotationDifferenceStarts[K] = unitDifferenceStarts[u];
                 }(),
                 ...
             );
@@ -549,6 +554,22 @@ public:
     jointRotationStart(std::size_t k) const
     {
         return m_jointRotationStarts[k];
+    }
+
+    /** \returns the first row in a state's differences of the rotation of the pose that block \a k is a vector of */
+    [[nodiscard]] Eigen::Index
+    rotationDifferenceStart(std::size_t k) const
+    {
+        return m_rotationDifferenceStarts[k];
+    }
+
+    /** \returns the first row in the joint vector of differences of the rotation of the pose that block \a k is a
+     * vector of
+     */
+    [[nodiscard]] Eigen::Index
+    jointRotationDifferenceStart(std::size_t k) const
+    {
+        return m_jointRotationDifferenceStarts[k];
     }
 
     /** \returns \a f(pose), with \a pose the smaller pose in the joint space that block \a K, a vector of an
@@ -763,12 +784,14 @@ private:
         }(std::make_index_sequence<UnitCount>{});
     }
 
-    JointSpace m_space;                                         ///< the joint space
-    std::array<BlockRows, Count> m_rows{};                      ///< each block's rows in a state's values
-    std::array<BlockRows, Count> m_differenceRows{};            ///< each block's rows in a state's differences
-    std::array<Eigen::Index, Count> m_rotationStarts{};         ///< each pose vector's rotation's first value row
-    std::array<Eigen::Index, Count> m_jointRotationStarts{};    ///< and its first row in the joint values
-    std::array<Eigen::Index, Count> m_jointStarts{};            ///< each block's first row in the joint values
+    JointSpace m_space;                                            ///< the joint space
+    std::array<BlockRows, Count> m_rows{};                         ///< each block's rows in a state's values
+    std::array<BlockRows, Count> m_differenceRows{};               ///< each block's rows in a state's differences
+    std::array<Eigen::Index, Count> m_rotationStarts{};            ///< each pose vector's rotation's first value row
+    std::array<Eigen::Index, Count> m_jointRotationStarts{};       ///< and its first row in the joint values
+    std::array<Eigen::Index, Count> m_rotationDifferenceStarts{};  ///< its first difference row
+    std::array<Eigen::Index, Count> m_jointRotationDifferenceStarts{};  ///< and its first in the joint differences
+    std::array<Eigen::Index, Count> m_jointStarts{};                    ///< each block's first row in the joint values
     std::array<Eigen::Index, Count> m_jointDifferenceStarts{};  ///< each block's first row in the joint differences
     Indices m_indices;                                          ///< the value coordinates read
     DifferenceIndices m_differenceIndices;                      ///< the difference coordinates read
@@ -896,6 +919,20 @@ public:
     /** \returns 0, as rotationStart() does */
     [[nodiscard]] static Eigen::Index
     jointRotationStart(std::size_t)
+    {
+        return 0;
+    }
+
+    /** \returns 0, as rotationStart() does */
+    [[nodiscard]] static Eigen::Index
+    rotationDifferenceStart(std::size_t)
+    {
+        return 0;
+    }
+
+    /** \returns 0, as rotationStart() does */
+    [[nodiscard]] static Eigen::Index
+    jointRotationDifferenceStart(std::size_t)
     {
         return 0;
     }

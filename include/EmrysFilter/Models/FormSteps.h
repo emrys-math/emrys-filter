@@ -1202,7 +1202,7 @@ inline constexpr bool carriesAsTheCovarianceForm = [] {
     }
     else
     {
-        return !std::is_same_v<Carry, carries::Parent> || carriesNothing<carries::Parent, Space>;
+        return !std::is_same_v<Carry, carries::Parent> || !carriesSomeBlock<carries::Parent, Space>();
     }
 }();
 

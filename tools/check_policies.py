@@ -24,6 +24,7 @@ CONCEPTS = {
     'methods': ['TransformMethod'],
     'updates': ['CovarianceUpdate'],
     'carries': ['CovarianceCarry'],
+    'frames': ['GroupFrame'],
     'reductions': ['ReductionPolicy', 'MixtureReductionPolicy'],
     'resamplers': ['Resampler'],
     'splits': ['UnivariateSplit'],

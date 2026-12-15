@@ -930,8 +930,9 @@ private:
     }
 
     /** Turns the columns of \a stateBlock that are block \a K's of the state read, when the block is among the
-     * vectors of a PoseGroup, from the block's own differences to its differences in the pose, by the pose's rotation
-     * at \a point; nothing for any other block. A member function, since GCC 14 does not find the class's members
+     * vectors of a PoseGroup, from the block's own differences to its differences in the pose, at \a point
+     * (turnColumns()): by the pose's rotation in its local frame, and into the rotation's columns in its parent frame;
+     * nothing for any other block. A member function, since GCC 14 does not find the class's members
      * from a lambda that a pack expansion repeats.
      */
     template <bool Whole, std::size_t K, typename Point, typename StateBlock>
@@ -942,15 +943,18 @@ private:
         {
             m_reads.template withPoseOf<K>([&](auto const & pose) {
                 using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                Eigen::Index const size = m_differenceRows[stateItems(K)].size;
                 turnColumns(
                     pose,
                     point.template middleRows<PoseSpace::RotationValueDimension>(
                         Whole ? m_reads.rotationStart(K) : m_reads.jointRotationStart(K)
                     ),
-                    stateBlock.middleCols(
-                        Whole ? m_reads.differenceRows(K).start : m_reads.jointDifferenceStart(K),
-                        m_differenceRows[stateItems(K)].size
-                    )
+                    point.middleRows(Whole ? m_reads.rows(K).start : m_reads.jointStart(K), size),
+                    stateBlock.template middleCols<PoseSpace::RotationDifferenceDimension>(
+                        Whole ? m_reads.rotationDifferenceStart(K) : m_reads.jointRotationDifferenceStart(K)
+                    ),
+                    stateBlock
+                        .middleCols(Whole ? m_reads.differenceRows(K).start : m_reads.jointDifferenceStart(K), size)
                 );
             });
         }

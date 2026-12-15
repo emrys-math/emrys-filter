@@ -165,39 +165,36 @@ posedSpace(S const & space)
     }
 }
 
-/** Turns, in the full symmetric \a cov, the rows and columns of each vector of each pose of \a space, its children's
- * included, whose first value and difference are at \a valueStart and \a differenceStart in \a mean and \a cov: by
- * the pose's rotation matrix at \a mean, or by its transpose when \a Back is set.
+/** Turns, in the full symmetric \a cov, the rows and columns of each pose of \a space, its children's included, whose
+ * first value and difference are at \a valueStart and \a differenceStart in \a mean and \a cov: from the pose's
+ * differences to its blocks' own coordinates, \f$ C P C^T \f$, or back when \a Back is set (turnRows()). In the
+ * pose's local frame that turns each vector's rows and columns by the rotation matrix at \a mean; in its parent frame
+ * it adds to each vector's the rotation's, turned by the rotation's actionJacobian() at the vector.
  */
 template <bool Back, typename S, typename Mean, typename Cov>
 void
 turnVectorRowsAt(S const & space, Mean const & mean, Cov & cov, Eigen::Index valueOffset, Eigen::Index differenceOffset)
 {
-    using Scalar = typename Cov::Scalar;
     forEachPose(
         space,
         [&](auto const & pose, Eigen::Index valueStart, Eigen::Index differenceStart) {
             using PoseSpace = std::remove_cvref_t<decltype(pose)>;
-            constexpr int Size = PoseSpace::VectorDimension;
             constexpr int Rv = PoseSpace::RotationValueDimension;
             constexpr int Rd = PoseSpace::RotationDifferenceDimension;
-            Eigen::Matrix<Scalar, Rv, 1> const rotation = mean.template segment<Rv>(valueStart);
-            Eigen::Matrix<Scalar, Size, Size> turn;
-            pose.turn(rotation, turn);
-            if constexpr (Back)
+            Eigen::Index const size = pose.vectorCount() * PoseSpace::VectorDimension;
+            auto const rotation = mean.template segment<Rv>(valueStart);
+            auto const vectors = mean.segment(valueStart + Rv, size);
+            // C P, then C (C P)^T, which is C P C^T transposed and so the same, P being symmetric.
+            for (int pass = 0; pass < 2; ++pass)
             {
-                turn.transposeInPlace();
-            }
-            Eigen::Index const count = pose.vectorCount();
-            for (Eigen::Index i = 0; i < count; ++i)
-            {
-                Eigen::Index const row = differenceStart + Rd + i * Size;
-                cov.middleRows(row, Size) = (turn * cov.middleRows(row, Size)).eval();
-            }
-            for (Eigen::Index i = 0; i < count; ++i)
-            {
-                Eigen::Index const row = differenceStart + Rd + i * Size;
-                cov.middleCols(row, Size) = (cov.middleCols(row, Size) * turn.transpose()).eval();
+                turnRows<Back>(
+                    pose,
+                    rotation,
+                    vectors,
+                    cov.template middleRows<Rd>(differenceStart),
+                    cov.middleRows(differenceStart + Rd, size)
+                );
+                cov.transposeInPlace();
             }
         },
         valueOffset,
@@ -233,15 +230,19 @@ turnVectorRows(Posed const & posed, Mean const & mean, Cov & cov)
 
 /** \ingroup Distributions
  * \returns \a gaussian over the space with each PoseGroup in it turned into the Composite of the pose's blocks: the
- * same mean, and the covariance with each vector's differences turned from the pose's local frame into the vector's own
- * coordinates, the parent frame (docs/guide/groups.md, question 10).
+ * same mean, and the covariance with each vector's differences turned from the pose's differences into the vector's
+ * own coordinates (docs/guide/groups.md, question 10).
  *
- * The rotation's differences are the same right-side steps in both spaces, so with \f$ \hat{R} \f$ the rotation at the
- * mean the covariance is \f$ T P T^T \f$ for \f$ T = \mathrm{blockdiag}(I, \hat{R}, \dots, \hat{R}) \f$, the
- * cross-covariances between the vectors and with the rotation included. That is first order as a statement about the
- * distribution: a vector moves by \f$ \hat{R} \, V(\phi) \, \rho \f$, and \f$ V(\phi) = I \f$ only at \f$ \phi = 0
- * \f$. The exact Gaussian over the vectors in their own coordinates is the conditional given the rotation,
- * conditional<Rotation>(). asPose<>() turns the result back, exactly at the same mean, since \f$ T \f$ is invertible.
+ * The rotation's differences are the same steps in both spaces, so the covariance is \f$ C P C^T \f$ for \f$ C \f$ the
+ * derivative of the blocks' coordinates in the pose's differences at the mean, the cross-covariances between the
+ * vectors and with the rotation included. In the pose's local frame \f$ C = \mathrm{blockdiag}(I, \hat{R}, \dots,
+ * \hat{R}) \f$, with \f$ \hat{R} \f$ the rotation at the mean; in its parent frame \f$ C \f$ is the identity but for
+ * \f$ G(\hat{v}_i) \f$, the rotation's actionJacobian() at each vector, in that vector's rows and the rotation's
+ * columns, since a step of the rotation turns the vectors. That is first order as a statement about the
+ * distribution: in the local frame a vector moves by \f$ \hat{R} \, V(\phi) \, \rho \f$, and \f$ V(\phi) = I \f$
+ * only at \f$ \phi = 0 \f$. The exact Gaussian over the vectors in their own coordinates is the conditional given the
+ * rotation, conditional<Rotation>(). asPose<>() turns the result back, exactly at the same mean, since \f$ T \f$ is
+ * invertible.
  *
  * A Composite or Repeated block that holds a pose becomes an untagged one, so a path that named the pose's tag names
  * the vectors by their own tags after the conversion: `asComposite(state).marginal<Position>()`. A pose's children are
@@ -263,7 +264,8 @@ asComposite(Source const & gaussian)
 /** \ingroup Distributions
  * \returns \a gaussian with the one block of its space that is the Composite of the blocks of \a Pose turned into
  * \a Pose, the inverse of asComposite(): the same mean, and the covariance with each vector's differences turned from
- * its own coordinates into the pose's local frame by \f$ \hat{R}^T \f$ (docs/guide/groups.md, question 10).
+ * its own coordinates into the pose's differences by \f$ C^{-1} \f$, \f$ \hat{R}^T \f$ in the local frame
+ * (docs/guide/groups.md, question 10).
  *
  * It is how a prior over a pose is given in each vector's own coordinates: a Gaussian over the Composite, by
  * independent() or with cross-covariances, then asPose<Pose>(). It is first order, as asComposite() says.

@@ -31,13 +31,59 @@ namespace Emrys
 namespace internal
 {
 
+/** Writes through \a groupBlock and \a velocityBlock the Jacobian of \f$ X' = X \cdot \mathrm{Exp}(w) \f$, with
+ * \f$ w = u \, \Delta t \f$ the step \a step and \a moved the value \f$ X' \f$, over the differences of the group
+ * \a group and of the velocity, in the frame of each block of the group: \f$ \mathrm{Ad}_{\mathrm{Exp}(-w)} \f$ and
+ * \f$ \Delta t \, J_r(w) \f$ in the local frame, and the identity and \f$ \Delta t \, \mathrm{Ad}_{X'} J_r(w) \f$ in
+ * the parent frame, where the step on the right is moved to the left.
+ */
+template <typename T, typename G, typename Moved, typename Step, typename GroupBlock, typename VelocityBlock>
+void
+localVelocityJacobians(
+    G const & group,
+    Moved const & moved,
+    Step const & step,
+    T dt,
+    GroupBlock && groupBlock,
+    VelocityBlock && velocityBlock
+)
+{
+    if constexpr (IsBlockwiseGroup<G>)
+    {
+        forEachGroupPart(
+            group,
+            [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
+                localVelocityJacobians(
+                    block,
+                    moved.segment(v, n),
+                    step.segment(dv, dn),
+                    dt,
+                    groupBlock.block(dv, dv, dn, dn),
+                    velocityBlock.block(dv, dv, dn, dn)
+                );
+            }
+        );
+    }
+    else if constexpr (isParentFrame<G>)
+    {
+        groupBlock.setIdentity();
+        velocityBlock = dt * (Emrys::adjoint(group, moved) * Emrys::rightJacobian(group, step));
+    }
+    else
+    {
+        groupBlock = Emrys::adjoint(group, Emrys::exp(group, (-step).eval()));
+        velocityBlock = dt * Emrys::rightJacobian(group, step);
+    }
+}
+
 /** The step of localVelocity(): the group block \a Group moved by the velocity \a Velocity over the step. */
 template <typename Group, typename Velocity>
 struct LocalVelocityStep
 {
-    /** \returns \f$ X \cdot \mathrm{Exp}(u \, \Delta t) \f$ with its Jacobian over the differences of \a in:
-     * \f$ \mathrm{Ad}_{\mathrm{Exp}(-u \Delta t)} \f$ in the group's columns and \f$ \Delta t \, J_r(u \Delta t) \f$
-     * in the velocity's, neither of which depends on \f$ X \f$
+    /** \returns \f$ X \cdot \mathrm{Exp}(u \, \Delta t) \f$ with its Jacobian over the differences of \a in
+     * (localVelocityJacobians()): in the local frame \f$ \mathrm{Ad}_{\mathrm{Exp}(-u \Delta t)} \f$ in the group's
+     * columns and \f$ \Delta t \, J_r(u \Delta t) \f$ in the velocity's, neither of which depends on \f$ X \f$; in the
+     * parent frame the identity and \f$ \Delta t \, \mathrm{Ad}_{X'} J_r(u \Delta t) \f$
      */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
@@ -48,7 +94,6 @@ struct LocalVelocityStep
         using G = std::remove_cvref_t<decltype(group)>;
         ValueVector<G, T> const value = block<Group>(in, x);
         DifferenceVector<G, T> const step = T(dt) * block<Velocity>(in, x);
-        DifferenceVector<G, T> const back = -step;
         using JacobianMatrix = MatrixOf<
             T,
             valueDimensionAtCompileTime<DifferenceSpace<Out>>,
@@ -56,10 +101,18 @@ struct LocalVelocityStep
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
         JacobianMatrix jacobian = JacobianMatrix::Zero(differenceDimension(out), differenceDimension(in));
-        diffBlock<Group, Group>(out, in, jacobian) = Emrys::adjoint(group, ValueVector<G, T>{Emrys::exp(group, back)});
-        diffBlock<Group, Velocity>(out, in, jacobian) = T(dt) * Emrys::rightJacobian(group, step);
+        // The step is on the right in either frame: plus() steps on the left in the parent frame.
+        ValueVector<G, T> const moved = Emrys::compose(group, value, Emrys::exp(group, step));
+        localVelocityJacobians(
+            group,
+            moved,
+            step,
+            T(dt),
+            diffBlock<Group, Group>(out, in, jacobian),
+            diffBlock<Group, Velocity>(out, in, jacobian)
+        );
         auto y = zeros<T>(out);
-        block<Group>(out, y) = Emrys::plus(group, value, step);
+        block<Group>(out, y) = moved;
         return withJacobian(std::move(y), std::move(jacobian));
     }
 };
@@ -142,9 +195,10 @@ struct PoseAction
     std::tuple<Weights...> weights;  ///< the weight of each vector named, <tt>on<Position>(1.0)</tt>
 
     /** \returns \f$ R b_0 + \sum c_i v_i \f$, or when \a Inverse \f$ R^T (b_0 - \sum c_i v_i) \f$, with its
-     * Jacobian over the pose's differences: \f$ R \, [G(b_0), \; c_i I] \f$, or
-     * \f$ [-G(y), \; -c_i I] \f$ with \f$ y \f$ the value returned, where \f$ G \f$ is the rotation's
-     * actionJacobian(), \f$ -[\cdot]_\times \f$ for a UnitQuaternion
+     * Jacobian over the pose's differences, where \f$ G \f$ is the rotation's actionJacobian(),
+     * \f$ -[\cdot]_\times \f$ for a UnitQuaternion: in the local frame \f$ R \, [G(b_0), \; c_i I] \f$, or
+     * \f$ [-G(y), \; -c_i I] \f$ with \f$ y \f$ the value returned; in the parent frame \f$ [G(y), \; c_i I] \f$, or
+     * \f$ -R^T [G(b_0), \; c_i I] \f$
      */
     template <typename In, typename X>
     [[nodiscard]] auto
@@ -181,14 +235,30 @@ struct PoseAction
         if constexpr (Inverse)
         {
             y = turn.transpose() * (fixed - weighted);
-            actionJacobianInto(pose.rotation(), y, action);
-            jacobian.template leftCols<Rd>() = -action;
+            if constexpr (isParentFrame<PoseSpace>)
+            {
+                actionJacobianInto(pose.rotation(), fixed, action);
+                jacobian.template leftCols<Rd>() = -(turn.transpose() * action);
+            }
+            else
+            {
+                actionJacobianInto(pose.rotation(), y, action);
+                jacobian.template leftCols<Rd>() = -action;
+            }
         }
         else
         {
             y = turn * fixed + weighted;
-            actionJacobianInto(pose.rotation(), fixed, action);
-            jacobian.template leftCols<Rd>() = turn * action;
+            if constexpr (isParentFrame<PoseSpace>)
+            {
+                actionJacobianInto(pose.rotation(), y, action);
+                jacobian.template leftCols<Rd>() = action;
+            }
+            else
+            {
+                actionJacobianInto(pose.rotation(), fixed, action);
+                jacobian.template leftCols<Rd>() = turn * action;
+            }
         }
         return withJacobian(std::move(y), std::move(jacobian));
     }
@@ -240,14 +310,12 @@ private:
             weighted += T(weight.value) * block<Vector>(pose, value, element);
             start = diffIdx<Vector>(pose, element).first();
         }
-        if constexpr (Inverse)
-        {
-            jacobian.template middleCols<N>(start) = -T(weight.value) * Eigen::Matrix<T, N, N>::Identity();
-        }
-        else
-        {
-            jacobian.template middleCols<N>(start) = T(weight.value) * turn;
-        }
+        // A vector's columns: R in the local frame and the identity under the inverse, the identity in the parent
+        // frame and R^T under the inverse, negated under the inverse.
+        using Turned = Eigen::Matrix<T, N, N>;
+        Turned const columns = isParentFrame<Pose> ? (Inverse ? Turned{turn.transpose()} : Turned::Identity())
+                                                   : (Inverse ? Turned::Identity() : Turned{turn});
+        jacobian.template middleCols<N>(start) = (Inverse ? -T(weight.value) : T(weight.value)) * columns;
     }
 };
 

@@ -687,7 +687,7 @@ public:
                     internal::lowerSymmetricBlock(m_infoMatrix, target.differences, given.differences);
                 vector.noalias() -= internal::multiply(cross, offset);
             }
-            adjust(matrix, vector);
+            adjust(matrix, vector, reference);
             return Result{targetSpace, std::move(reference), std::move(matrix), std::move(vector)};
         };
         using Space = std::remove_cvref_t<decltype(m_space)>;
@@ -703,15 +703,17 @@ public:
                     auto const & pose,
                     Eigen::Index valueStart,
                     Eigen::Index differenceStart) {
-                    // About the reference, a vector's difference is rho and its own coordinates step * rho, so the
-                    // precision becomes step^-T Lambda step^-1 and the information vector step^-T eta.
+                    // About the reference, moved with the rotation in the parent frame, a vector's difference is rho
+                    // and its own coordinates step * rho, so the precision becomes step^-T Lambda step^-1 and the
+                    // information vector step^-T eta.
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                     constexpr int Size = PoseSpace::VectorDimension;
-                    auto const step =
-                        internal::poseVectorStepAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
-                    Eigen::Matrix<Scalar, Size, Size> const inverse = step.partialPivLu().inverse();
+                    auto const move =
+                        internal::poseVectorMoveAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
+                    Eigen::Matrix<Scalar, Size, Size> const inverse = move.step.partialPivLu().inverse();
                     Eigen::Index const count = pose.vectorCount();
-                    auto const adjust = [&](auto & matrix, auto & vector) {
+                    auto const adjust = [&](auto & matrix, auto & vector, auto & reference) {
+                        internal::movePoseVectorReference(pose, move, valueStart, reference);
                         for (Eigen::Index i = 0; i < count; ++i)
                         {
                             Eigen::Index const row = differenceStart + i * Size;
@@ -734,7 +736,7 @@ public:
             return internal::tagConditional<GivenPath>(
                 m_space,
                 [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &, auto &) {});
+                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &, auto &, auto &) {});
                 },
                 repetitions...
             );

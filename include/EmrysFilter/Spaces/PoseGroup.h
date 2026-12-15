@@ -267,6 +267,15 @@ template <typename R, typename... Members>
 decltype(std::tuple_cat(std::declval<std::tuple<R>>(), std::declval<typename PoseArguments<Members...>::Blocks>())) *
 extendedPoseBlocks(PoseGroup<R, Members...> const *);
 
+/** The PoseGroup of the rotation \a R and the blocks \a Members with its differences in the frame \a Frame: with
+ * frames::Parent last for the parent frame, and with no frame for the local one, as a user writes it.
+ */
+template <typename Frame, typename R, typename... Members>
+using PoseGroupIn = std::conditional_t<
+    std::is_same_v<Frame, frames::Parent>,
+    PoseGroup<R, Members..., frames::Parent>,
+    PoseGroup<R, Members...>>;
+
 /** A PoseGroup, or a tag derived from one. */
 template <typename T>
 concept IsPoseGroup = requires(T const * t) { extendedPoseBlocks(t); };
@@ -484,8 +493,41 @@ public:
         internal::rotationMatrixInto(rotation(), q, out);
     }
 
+    /** Writes through \a before and \a step, square matrices of the vectors' size, how plus() moves each vector
+     * \f$ v_i \f$ of the value \a x by a step whose rotation's part is \a phi and whose vector's part is \f$ \rho_i
+     * \f$: to \f$ \mathrm{before} \, v_i + \mathrm{step} \, \rho_i \f$. In the local frame \a before is the identity
+     * and
+     * \a step is \f$ R \, V(\phi) \f$ (vectorStep()); in the parent frame \a before is the rotation matrix of
+     * \f$ \mathrm{Exp}(\phi) \f$ and \a step is \f$ V(\phi) \f$.
+     */
+    template <typename X, typename Phi, typename Before, typename Step>
+    void
+    vectorMove(
+        Eigen::MatrixBase<X> const & x,
+        Eigen::MatrixBase<Phi> const & phi,
+        Eigen::MatrixBase<Before> const & before,
+        Eigen::MatrixBase<Step> const & step
+    ) const
+    {
+        using T = typename Step::Scalar;
+        if constexpr (InParent)
+        {
+            Eigen::Matrix<T, Rd, 1> const rotationStep = phi.template head<Rd>().template cast<T>();
+            Eigen::Matrix<T, Rv, 1> rotated;
+            internal::expInto(rotation(), rotationStep, rotated);
+            internal::rotationMatrixInto(rotation(), rotated, before);
+            internal::integratedRotationInto(rotation(), rotationStep, step);
+        }
+        else
+        {
+            writable(before).setIdentity();
+            vectorStep(x, phi, step);
+        }
+    }
+
     /** Writes through \a out, a square matrix of the vectors' size, \f$ R \, V(\phi) \f$: the matrix by which
-     * plus() moves each vector of the value \a x by its part of a step, for a step whose rotation's part is \a phi.
+     * plus() moves each vector of the value \a x by its part of a step in the local frame, for a step whose rotation's
+     * part is \a phi.
      */
     template <typename X, typename Phi, typename Out>
     void
@@ -579,23 +621,13 @@ public:
             Eigen::Matrix<T, Rv, 1> moved;
             internal::plusInto(rotation(), q, phi, moved);
             o.col(j).template head<Rv>() = moved;
+            Turn<T> before;
             Turn<T> step;
-            Turn<T> turnOld = Turn<T>::Identity();
-            if constexpr (InParent)
-            {
-                Eigen::Matrix<T, Rv, 1> rotated;
-                internal::expInto(rotation(), phi, rotated);
-                internal::rotationMatrixInto(rotation(), rotated, turnOld);
-                internal::integratedRotationInto(rotation(), phi, step);
-            }
-            else
-            {
-                vectorStep(q, phi, step);
-            }
+            vectorMove(q, phi, before, step);
             for (Eigen::Index i = 0; i < m; ++i)
             {
                 o.col(j).template segment<N>(Rv + i * N) =
-                    turnOld * x.col(j).template segment<N>(Rv + i * N).template cast<T>()
+                    before * x.col(j).template segment<N>(Rv + i * N).template cast<T>()
                     + step * d.col(j).template segment<N>(Rd + i * N).template cast<T>();
             }
         }
@@ -1007,6 +1039,33 @@ containsPose()
     }
 }
 
+/** \returns whether the space \a S is a PoseGroup whose differences are in its parent frame or has one among its
+ * blocks, at any depth (a pose's children are in its frame)
+ */
+template <typename S>
+consteval bool
+containsParentPose()
+{
+    if constexpr (IsPoseGroup<S>)
+    {
+        return isParentFrame<S>;
+    }
+    else if constexpr (IsComposite<S>)
+    {
+        return []<typename... Blocks>(std::tuple<Blocks...> *) {
+            return (containsParentPose<Blocks>() || ...);
+        }(static_cast<CompositeBlocks<S> *>(nullptr));
+    }
+    else if constexpr (IsRepeated<S>)
+    {
+        return containsParentPose<RepeatedBlock<S>>();
+    }
+    else
+    {
+        return false;
+    }
+}
+
 /** Calls \a f(pose, valueOffset, differenceOffset) for each PoseGroup of \a space, in order, with the offsets
  * of its first value and difference coordinates: \a space itself, each one among the blocks of a Composite, each
  * repetition's of a Repeated block, and each pose's children after the pose.
@@ -1125,14 +1184,7 @@ struct JoinedPose<std::tuple<First, Rest...>>
             ((typeCount<V, V..., C...> == 1) && ...) && ((typeCount<C, V..., C...> == 1) && ...),
             "a Join's inputs have no vector or child in common: each block of the joined pose is one input's"
         );
-        if constexpr (std::is_same_v<Frame, frames::Parent>)
-        {
-            return static_cast<PoseGroup<R, V..., C..., frames::Parent> *>(nullptr);
-        }
-        else
-        {
-            return static_cast<PoseGroup<R, V..., C...> *>(nullptr);
-        }
+        return static_cast<PoseGroupIn<Frame, R, V..., C...> *>(nullptr);
     }(static_cast<Vectors *>(nullptr), static_cast<Children *>(nullptr)));
 };
 
@@ -1338,46 +1390,110 @@ struct PoseLocationOf<S, TagPath<Tags...>>
 template <typename S, typename P>
 inline constexpr PosePart posePartOf = PoseLocationOf<S, P>::type::part;
 
-/** Multiplies the columns of \a m, three by three (or by the size of the vectors of \a pose), on the right by the
- * turn of \a pose at its value \a x, or by its transpose when \a Back: from columns over the vectors' own
- * differences, in the coordinates they are stored in, to columns over their differences in the pose, steps on its right
- * side, or back.
+/** Multiplies a matrix on the right by \f$ C \f$, or by \f$ C^{-1} \f$ when \a Inverse, where \f$ C \f$ is the
+ * derivative of the coordinates of some vectors of \a pose, as they are stored, and of its rotation, in its
+ * differences, at the value whose rotation is \a q and whose vectors read are \a v, whole vectors one after another:
+ * from columns over the blocks' own differences to columns over the pose's, or back. The matrix is given as its
+ * columns over the rotation's differences, \a rotationColumns, and over the vectors', \a vectorColumns, as many as
+ * \a v. In the local frame \f$ C \f$ turns each vector's columns by the rotation matrix \f$ \hat{R} \f$ and leaves the
+ * rotation's; in the parent frame it leaves each vector's, and adds to the rotation's the vector's times the rotation's
+ * actionJacobian() at the vector, since a step of the rotation turns the vectors as well (Emrys::frames).
  */
-template <bool Back = false, typename Pose, typename X, typename M>
+template <bool Inverse = false, typename Pose, typename Q, typename V, typename RotationColumns, typename VectorColumns>
 void
-turnColumns(Pose const & pose, Eigen::MatrixBase<X> const & x, M && m)
+turnColumns(
+    Pose const & pose,
+    Eigen::MatrixBase<Q> const & q,
+    Eigen::MatrixBase<V> const & v,
+    [[maybe_unused]] RotationColumns && rotationColumns,
+    VectorColumns && vectorColumns
+)
 {
-    using T = typename std::remove_cvref_t<M>::Scalar;
+    using T = typename std::remove_cvref_t<VectorColumns>::Scalar;
     constexpr int N = Pose::VectorDimension;
-    Eigen::Matrix<T, N, N> turn;
-    pose.turn(x, turn);
-    if constexpr (Back)
+    constexpr int Rd = Pose::RotationDifferenceDimension;
+    EMRYS_FILTER_ASSERT(vectorColumns.cols() % N == 0 && "the columns are whole vectors of the pose");
+    EMRYS_FILTER_ASSERT(vectorColumns.cols() == v.size() && "one column per coordinate of the vectors read");
+    if constexpr (std::is_same_v<typename Pose::Frame, frames::Parent>)
     {
-        turn.transposeInPlace();
+        for (Eigen::Index c = 0; c < vectorColumns.cols(); c += N)
+        {
+            Eigen::Matrix<T, N, Rd> action;
+            actionJacobianInto(pose.rotation(), v.template segment<N>(c).template cast<T>().eval(), action);
+            if constexpr (Inverse)
+            {
+                rotationColumns -= vectorColumns.template middleCols<N>(c) * action;
+            }
+            else
+            {
+                rotationColumns += vectorColumns.template middleCols<N>(c) * action;
+            }
+        }
     }
-    EMRYS_FILTER_ASSERT(m.cols() % N == 0 && "the columns are whole vectors of the pose");
-    for (Eigen::Index c = 0; c < m.cols(); c += N)
+    else
     {
-        m.template middleCols<N>(c) = (m.template middleCols<N>(c) * turn).eval();
+        Eigen::Matrix<T, N, N> turn;
+        pose.turn(q, turn);
+        if constexpr (Inverse)
+        {
+            turn.transposeInPlace();
+        }
+        for (Eigen::Index c = 0; c < vectorColumns.cols(); c += N)
+        {
+            vectorColumns.template middleCols<N>(c) = (vectorColumns.template middleCols<N>(c) * turn).eval();
+        }
     }
 }
 
-/** Multiplies the rows of \a m, by the size of the vectors of \a pose, on the left by the transpose of the turn of
- * \a pose at its value \a x: from rows over the vectors' own differences, in the coordinates they are stored in, to
- * rows over their differences in the pose, steps on its right side.
+/** Multiplies a matrix on the left by \f$ C \f$, or by \f$ C^{-1} \f$ when \a Inverse, with \f$ C \f$ as turnColumns()
+ * says: from rows over the pose's differences to rows over the blocks' own, or back. The matrix is given as its rows
+ * over the rotation's differences, \a rotationRows, and over the vectors', \a vectorRows, as many as \a v. In the
+ * local frame each vector's rows are turned by \f$ \hat{R} \f$; in the parent frame each gains the rotation's
+ * actionJacobian() at the vector times the rotation's rows.
  */
-template <typename Pose, typename X, typename M>
+template <bool Inverse = false, typename Pose, typename Q, typename V, typename RotationRows, typename VectorRows>
 void
-turnRowsBack(Pose const & pose, Eigen::MatrixBase<X> const & x, M && m)
+turnRows(
+    Pose const & pose,
+    Eigen::MatrixBase<Q> const & q,
+    Eigen::MatrixBase<V> const & v,
+    [[maybe_unused]] RotationRows const & rotationRows,
+    VectorRows && vectorRows
+)
 {
-    using T = typename std::remove_cvref_t<M>::Scalar;
+    using T = typename std::remove_cvref_t<VectorRows>::Scalar;
     constexpr int N = Pose::VectorDimension;
-    Eigen::Matrix<T, N, N> turn;
-    pose.turn(x, turn);
-    EMRYS_FILTER_ASSERT(m.rows() % N == 0 && "the rows are whole vectors of the pose");
-    for (Eigen::Index r = 0; r < m.rows(); r += N)
+    constexpr int Rd = Pose::RotationDifferenceDimension;
+    EMRYS_FILTER_ASSERT(vectorRows.rows() % N == 0 && "the rows are whole vectors of the pose");
+    EMRYS_FILTER_ASSERT(vectorRows.rows() == v.size() && "one row per coordinate of the vectors read");
+    if constexpr (std::is_same_v<typename Pose::Frame, frames::Parent>)
     {
-        m.template middleRows<N>(r) = (turn.transpose() * m.template middleRows<N>(r)).eval();
+        for (Eigen::Index r = 0; r < vectorRows.rows(); r += N)
+        {
+            Eigen::Matrix<T, N, Rd> action;
+            actionJacobianInto(pose.rotation(), v.template segment<N>(r).template cast<T>().eval(), action);
+            if constexpr (Inverse)
+            {
+                vectorRows.template middleRows<N>(r) -= action * rotationRows;
+            }
+            else
+            {
+                vectorRows.template middleRows<N>(r) += action * rotationRows;
+            }
+        }
+    }
+    else
+    {
+        Eigen::Matrix<T, N, N> turn;
+        pose.turn(q, turn);
+        if constexpr (Inverse)
+        {
+            turn.transposeInPlace();
+        }
+        for (Eigen::Index r = 0; r < vectorRows.rows(); r += N)
+        {
+            vectorRows.template middleRows<N>(r) = (turn * vectorRows.template middleRows<N>(r)).eval();
+        }
     }
 }
 

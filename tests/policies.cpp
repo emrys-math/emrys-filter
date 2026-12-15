@@ -23,6 +23,7 @@
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Discrete.h>
+#include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
@@ -140,6 +141,10 @@ static_assert(Emrys::CovarianceCarry<Emrys::carries::Parent>);
 static_assert(Emrys::CovarianceCarry<decltype(Emrys::carries::reset())>);
 static_assert(Emrys::CovarianceCarry<decltype(Emrys::carries::local())>);
 static_assert(Emrys::CovarianceCarry<decltype(Emrys::carries::parent())>);
+
+// frames: each a GroupFrame.
+static_assert(Emrys::GroupFrame<Emrys::frames::Local>);
+static_assert(Emrys::GroupFrame<Emrys::frames::Parent>);
 
 // reductions: a ReductionPolicy to a Gaussian, or a MixtureReductionPolicy for Keep and a gate over it.
 static_assert(ReductionPolicy<reductions::Collapse, Update, Posterior>);

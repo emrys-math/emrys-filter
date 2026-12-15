@@ -31,6 +31,7 @@ using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
 namespace carries = Emrys::carries;
+namespace frames = Emrys::frames;
 namespace methods = Emrys::methods;
 
 namespace
@@ -58,6 +59,16 @@ struct Body : PoseGroup<Attitude, Velocity, Position>
 {};
 
 using State = Composite<Body, Bias>;
+
+// The same state with its pose in the parent frame: its differences are taken on the left.
+struct WorldAttitude : UnitQuaternion<frames::Parent>
+{};
+
+struct WorldBody : PoseGroup<WorldAttitude, Velocity, Position, frames::Parent>
+{};
+
+using WorldState = Composite<WorldBody, Bias>;
+
 using StateVector = Emrys::ValueVector<State>;
 using StateMatrix = Emrys::DifferenceMatrix<State>;
 
@@ -84,10 +95,11 @@ priorCovariance()
     return 0.3 * a * a.transpose();
 }
 
+template <typename S>
 StateMatrix
-full(GaussianParams<State> const & g)
+full(GaussianParams<S> const & g)
 {
-    return g.covarianceLower().selfadjointView<Eigen::Lower>();
+    return g.covarianceLower().template selfadjointView<Eigen::Lower>();
 }
 
 Eigen::Matrix3d
@@ -118,6 +130,177 @@ TEST(GroupModels, LocalVelocityHasTheSameJacobianAtEveryEstimate)
         expected.bottomRightCorner<3, 3>() += 0.001 * dt * Eigen::Matrix3d::Identity();
         EXPECT_LT((full(predicted) - expected).norm(), 1e-12) << scale;
     }
+}
+
+// In the parent frame the step stays on the right, X' = X Exp(u dt), and the Jacobian is the identity in the pose's
+// columns and dt Ad(X') J_r(u dt) in the velocity's.
+TEST(GroupModels, LocalVelocityInTheParentFrameHasTheIdentityInThePoseColumns)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    Eigen::Matrix<double, 9, 9> const twistNoise = 0.01 * Eigen::Matrix<double, 9, 9>::Identity();
+    auto const motion = Emrys::blockwise(Emrys::localVelocity<WorldBody, Twist>(), Emrys::RandomWalk<Bias>{0.001});
+    double const dt = 0.5;
+    auto const prior = GaussianParams<WorldState>{priorMean(), priorCovariance()};
+    auto const predicted =
+        Emrys::propagate(methods::linearized(), prior, motion, dt, GaussianParams<Twist>{twist, twistNoise});
+    Emrys::ValueVector<WorldBody> const moved =
+        Emrys::compose<WorldBody>(priorMean().head<10>().eval(), Emrys::exp<WorldBody>((dt * twist).eval()));
+    EXPECT_LT((predicted.mean().head<10>() - moved).norm(), 1e-12);
+    Eigen::Matrix<double, 9, 9> const g =
+        dt * Emrys::adjoint<WorldBody>(moved) * Emrys::rightJacobian<WorldBody>((dt * twist).eval());
+    StateMatrix expected = priorCovariance();
+    expected.topLeftCorner<9, 9>() += g * twistNoise * g.transpose();
+    expected.bottomRightCorner<3, 3>() += 0.001 * dt * Eigen::Matrix3d::Identity();
+    EXPECT_LT((full(predicted) - expected).norm(), 1e-12);
+}
+
+// A process model on a pose in the parent frame predicts the same whether it reads and writes the pose whole, its
+// parts, or the pose whole and writes its parts: the body falling under gravity, differentiated automatically.
+TEST(GroupModels, AProcessModelOnParentFramePartsMatchesTheWholePose)
+{
+    double const g = -9.81;
+    auto const turning = Emrys::continuousNoise(Emrys::on<WorldAttitude>(1e-4));
+    auto const bias = Emrys::RandomWalk<Bias>{0.001};
+    auto const whole = Emrys::blockwise(
+        Emrys::processModel(
+            [g]<typename T>(auto const & x, double dt) {
+                Eigen::Matrix<T, 10, 1> y = x;
+                y(6) += T(dt * g);
+                y.template segment<3>(7) += T(dt) * x.template segment<3>(4);
+                y(9) += T(0.5 * dt * dt * g);
+                return y;
+            },
+            Emrys::reads(path<WorldBody>),
+            Emrys::writes(path<WorldBody>),
+            turning
+        ),
+        bias
+    );
+    auto const attitude = Emrys::processModel(
+        [](auto const & x, double) {
+            return x.eval();
+        },
+        Emrys::reads(path<WorldAttitude>),
+        Emrys::writes(path<WorldAttitude>),
+        turning
+    );
+    auto const parts = Emrys::blockwise(
+        attitude,
+        Emrys::processModel(
+            [g]<typename T>(auto const & x, double dt) {
+                Eigen::Matrix<T, 6, 1> y = x;
+                y(2) += T(dt * g);
+                y.template tail<3>() += T(dt) * x.template head<3>();
+                y(5) += T(0.5 * dt * dt * g);
+                return y;
+            },
+            Emrys::reads(path<Velocity>, path<Position>),
+            Emrys::writes(path<Velocity>, path<Position>)
+        ),
+        bias
+    );
+    // The rotation's model reads the pose whole as well: a Blockwise reads each block once, whole or by its parts.
+    auto const mixed = Emrys::blockwise(
+        Emrys::processModel(
+            [](auto const & x, double) {
+                return x.template head<4>().eval();
+            },
+            Emrys::reads(path<WorldBody>),
+            Emrys::writes(path<WorldAttitude>),
+            turning
+        ),
+        Emrys::processModel(
+            [g]<typename T>(auto const & x, double dt) {
+                Eigen::Matrix<T, 6, 1> y = x.template tail<6>();
+                y(2) += T(dt * g);
+                y.template tail<3>() += T(dt) * x.template segment<3>(4);
+                y(5) += T(0.5 * dt * dt * g);
+                return y;
+            },
+            Emrys::reads(path<WorldBody>),
+            Emrys::writes(path<Velocity>, path<Position>)
+        ),
+        bias
+    );
+    auto const prior = GaussianParams<WorldState>{priorMean(), priorCovariance()};
+    double const dt = 0.3;
+    auto const expected = Emrys::propagate(methods::linearized(), prior, whole, dt);
+    for (auto const & predicted :
+         {Emrys::propagate(methods::linearized(), prior, parts, dt),
+          Emrys::propagate(methods::linearized(), prior, mixed, dt)})
+    {
+        EXPECT_LT(Emrys::minus<WorldState>(predicted.mean(), expected.mean()).norm(), 1e-12);
+        EXPECT_LT((full(predicted) - full(expected)).norm(), 1e-12);
+    }
+}
+
+// observedInLocal() and observedInParent() on a pose in the parent frame match the same measurements written as plain
+// functions and differentiated over the parent frame's differences.
+TEST(GroupModels, PoseActionsInTheParentFrameMatchTheFunctions)
+{
+    Eigen::Vector3d const landmark{4.0, 1.0, -2.0};
+    Eigen::Vector3d const arm{0.3, -0.1, 0.2};
+    auto const sight = Emrys::observedInLocal<WorldBody>(
+        landmark,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const sightByFunction = Emrys::measurementModel(
+        [landmark]<typename T>(auto const & in, auto const & x) {
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<WorldAttitude>(in, x))};
+            return Eigen::Matrix<T, 3, 1>{q.conjugate() * (landmark - block<Position>(in, x)).eval()};
+        },
+        Emrys::reads(path<WorldAttitude>, path<Position>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const fix = Emrys::observedInParent<WorldBody>(
+        arm,
+        Emrys::on<Position>(1.0),
+        Emrys::on<Velocity>(0.5),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const fixByFunction = Emrys::measurementModel(
+        [arm]<typename T>(auto const & in, auto const & x) {
+            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<WorldAttitude>(in, x))};
+            return Eigen::Matrix<T, 3, 1>{
+                block<Position>(in, x) + T(0.5) * block<Velocity>(in, x) + q * arm.template cast<T>()
+            };
+        },
+        Emrys::reads(path<WorldAttitude>, path<Velocity>, path<Position>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(noise())
+    );
+    auto const prior = GaussianParams<WorldState>{priorMean(), priorCovariance()};
+    auto const expectSame = [](auto const & a, auto const & b) {
+        ASSERT_TRUE(a.has_value() && b.has_value());
+        EXPECT_LT(
+            Emrys::minus<WorldState>(a->branches[0].posterior.mean(), b->branches[0].posterior.mean()).norm(),
+            1e-11
+        );
+        EXPECT_LT((full(a->branches[0].posterior) - full(b->branches[0].posterior)).norm(), 1e-11);
+    };
+    Eigen::Vector3d const z{1.0, 2.5, -3.0};
+    // Under the reset, and under the carry that suits each measurement, which it takes when none is named.
+    expectSame(
+        Emrys::update(prior, Emrys::observe(sight, z, carries::reset())),
+        Emrys::update(prior, Emrys::observe(methods::linearized(), sightByFunction, z, carries::reset()))
+    );
+    expectSame(
+        Emrys::update(prior, Emrys::observe(sight, z)),
+        Emrys::update(prior, Emrys::observe(methods::linearized(), sightByFunction, z, carries::parent()))
+    );
+    expectSame(
+        Emrys::update(prior, Emrys::observe(fix, z, carries::reset())),
+        Emrys::update(prior, Emrys::observe(methods::linearized(), fixByFunction, z, carries::reset()))
+    );
+    expectSame(
+        Emrys::update(prior, Emrys::observe(fix, z)),
+        Emrys::update(prior, Emrys::observe(methods::linearized(), fixByFunction, z, carries::local()))
+    );
 }
 
 TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)

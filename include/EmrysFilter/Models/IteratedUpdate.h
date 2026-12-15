@@ -738,7 +738,7 @@ sidedMethod(R const & resolved, Method const & method)
     using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
     using Axes = std::remove_cvref_t<decltype(axesOf(method))>;
     constexpr bool parentCarry = std::is_same_v<Carry, carries::Parent>;
-    if constexpr (carriesNothing<carries::Parent, typename Reads::JointSpace>)
+    if constexpr (!carriesSomeBlock<carries::Parent, typename Reads::JointSpace>())
     {
         // The two frames are one where the adjoint is the identity.
         return method;

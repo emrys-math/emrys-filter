@@ -582,7 +582,7 @@ public:
                 stacked.leftCols(t) = m_root(Eigen::placeholders::all, target.differences);
                 stacked.col(t) =
                     m_whitenedOffset - internal::multiply(m_root(Eigen::placeholders::all, given.differences), offset);
-                adjust(stacked);
+                adjust(stacked, reference);
                 triangularize(stacked);
                 root = stacked.topLeftCorner(t, t);
                 whitened = stacked.col(t).head(t);
@@ -606,15 +606,17 @@ public:
                     auto const & pose,
                     Eigen::Index valueStart,
                     Eigen::Index differenceStart) {
-                    // About the reference, a vector's difference is rho and its own coordinates step * rho, so the
-                    // root's columns there become R step^-1, and the whitened offset is unchanged.
+                    // About the reference, moved with the rotation in the parent frame, a vector's difference is rho
+                    // and its own coordinates step * rho, so the root's columns there become R step^-1, and the
+                    // whitened offset is unchanged.
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                     constexpr int Size = PoseSpace::VectorDimension;
-                    auto const step =
-                        internal::poseVectorStepAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
-                    Eigen::Matrix<Scalar, Size, Size> const inverse = step.partialPivLu().inverse();
+                    auto const move =
+                        internal::poseVectorMoveAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
+                    Eigen::Matrix<Scalar, Size, Size> const inverse = move.step.partialPivLu().inverse();
                     Eigen::Index const count = pose.vectorCount();
-                    auto const adjust = [&](auto & stacked) {
+                    auto const adjust = [&](auto & stacked, auto & reference) {
+                        internal::movePoseVectorReference(pose, move, valueStart, reference);
                         for (Eigen::Index i = 0; i < count; ++i)
                         {
                             Eigen::Index const column = differenceStart + i * Size;
@@ -630,7 +632,7 @@ public:
             return internal::tagConditional<GivenPath>(
                 m_space,
                 [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &) {});
+                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &, auto &) {});
                 }
             );
         }

@@ -446,7 +446,7 @@ marginalOverPoseParts(Space const & space, Make make)
     using Rotation = std::tuple_element_t<0, CompositeBlocks<PoseSpace>>;
     auto const [poseStart, poseDifferenceStart] = poseStarts<UnitPath>(space);
     return [&]<typename... Vectors>(std::type_identity<std::tuple<Vectors...>>) {
-        using Sub = PoseGroup<Rotation, PathTag<Vectors>...>;
+        using Sub = PoseGroupIn<typename FrameOf<PoseSpace>::type, Rotation, PathTag<Vectors>...>;
         auto const sub = Sub{pose.rotation(), pathBlock<Vectors>(space)...};
         auto values = IndexVector<valueDimensionAtCompileTime<Sub>, maxValueDimensionAtCompileTime<Sub>>{};
         values.resize(valueDimension(sub));

@@ -166,7 +166,9 @@ insertionPoint(State const & state)
 /** Inserts into the block of \a state named by \a Path, before its element \a element, the new entries that
  * \a linearization, a MeasurementLinearization at insertionPoint(), gives: its predicted measurement, Jacobian,
  * and \f$ S_0 \f$, by the form's insert() of an affine function of the state. Among the vectors of a PoseGroup the
- * Jacobian and \f$ S_0 \f$ are first turned to differences on the pose's right side by the rotation at that point.
+ * Jacobian and \f$ S_0 \f$ are first taken to the pose's differences at that point (turnRows()): turned by the rotation
+ * in the pose's local frame, and in its parent frame the Jacobian less the rotation's actionJacobian() at the new
+ * vector in the rotation's columns.
  */
 template <typename Path, typename State, typename Linearization>
 void
@@ -203,9 +205,31 @@ insertLinearized(State & state, Eigen::Index element, Linearization const & line
         }();
         using PoseSpace = std::remove_cvref_t<decltype(pose)>;
         auto const rotation = insertionPoint(state).template middleRows<PoseSpace::RotationValueDimension>(start);
-        turnRowsBack(pose, rotation, jacobian);
-        turnRowsBack(pose, rotation, residual);
-        turnColumns(pose, rotation, residual);
+        auto const & predicted = linearization.predicted;
+        if constexpr (isParentFrame<PoseSpace>)
+        {
+            // In the parent frame the new vector's difference is its coordinates' less the rotation's step turning
+            // it, and its own noise is the same in either.
+            Eigen::Index const rotationColumn = [&] {
+                if constexpr (std::is_same_v<typename Location::UnitPath, WholeSpace>)
+                {
+                    return Eigen::Index{0};
+                }
+                else
+                {
+                    return differenceBlockRows<typename Location::UnitPath>(space).start;
+                }
+            }();
+            Dynamic identity = Dynamic::Zero(PoseSpace::RotationDifferenceDimension, jacobian.cols());
+            identity.middleCols(rotationColumn, PoseSpace::RotationDifferenceDimension).setIdentity();
+            turnRows<true>(pose, rotation, predicted, identity, jacobian);
+        }
+        else
+        {
+            turnRows<true>(pose, rotation, predicted, jacobian.topRows(0), jacobian);
+            turnRows<true>(pose, rotation, predicted, residual.topRows(0), residual);
+            turnColumns(pose, rotation, predicted, residual.leftCols(0), residual);
+        }
     }
     state.template insert<Path>(element, linearization.predicted, jacobian, residual);
 }

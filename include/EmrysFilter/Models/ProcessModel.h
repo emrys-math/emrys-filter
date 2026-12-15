@@ -3403,6 +3403,52 @@ touchesPoseParts()
     }
 }
 
+/** \returns whether the step of \a Model over the state space \a Space turns a PoseGroup in its parent frame whole
+ * (ResolvedProcess::turnParentPoses()): when the space holds such a pose and the model reads or writes a part of any
+ * pose. A model that reads and writes its poses whole has its Jacobian over their differences already.
+ */
+template <typename Model, typename Space>
+[[nodiscard]] consteval bool
+turnsParentPoses()
+{
+    if constexpr (!containsParentPose<Space>())
+    {
+        return false;
+    }
+    else
+    {
+        constexpr bool reads = [] {
+            if constexpr (readsWholeState<Model>)
+            {
+                return false;
+            }
+            else
+            {
+                return
+                    []<typename... Items>(std::tuple<Items...> *) {
+                        return ((itemPosePart<Space, Items>() != PosePart::none) || ... || false);
+                    }(static_cast<
+                        typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type *>(
+                        nullptr
+                    ));
+            }
+        }();
+        constexpr bool writes = [] {
+            if constexpr (writesWholeState<Model>)
+            {
+                return false;
+            }
+            else
+            {
+                return []<typename... Paths>(std::tuple<Paths...> *) {
+                    return ((posePartOf<Space, Paths> != PosePart::none) || ... || false);
+                }(static_cast<typename PathsOf<typename Model::WritePaths>::type *>(nullptr));
+            }
+        }();
+        return reads || writes;
+    }
+}
+
 /** The difference coordinates of a state in \a Space that a model writes, in the order of its
  * output's differences, for a model whose writes() selects a list of repetitions (writesRuns).
  */
@@ -3568,6 +3614,9 @@ public:
 
     /// whether the function returns its Jacobian with its value
     static constexpr bool ReturnsJacobian = returnsStepJacobianIn<Model, Space, double>;
+
+    /// whether the step turns each PoseGroup in its parent frame whole (turnParentPoses())
+    static constexpr bool TurnsParentPoses = turnsParentPoses<Model, Space>();
 
     /// whether the rows of the state each item of writes() names are one run (writesRuns), so that
     /// they are written by block; a model that writes a list of repetitions writes through indices
@@ -4265,9 +4314,10 @@ private:
     }
 
     /** Turns the columns of \a jacobian that are block \a I's of the state read, when the block is among the vectors
-     * of a PoseGroup, from the block's own differences to its differences in the pose, by the pose's rotation at
-     * \a state; nothing for any other block. A member function, as turnWrittenRows() is, since GCC 14 does not find
-     * the class's members from a lambda that a pack expansion repeats.
+     * of a PoseGroup whose differences are in its local frame, from the block's own differences to its differences in
+     * the pose, by the pose's rotation at \a state; nothing for any other block. A pose in its parent frame is turned
+     * whole, by turnParentPoses(). A member function, as turnWrittenRows() is, since GCC 14 does not find the class's
+     * members from a lambda that a pack expansion repeats.
      */
     template <std::size_t I, typename State, typename Jacobian>
     void
@@ -4277,18 +4327,168 @@ private:
         {
             m_reads.template withPoseOf<I>([&](auto const & pose) {
                 using PoseSpace = std::remove_cvref_t<decltype(pose)>;
-                turnColumns(
-                    pose,
-                    state.template middleRows<PoseSpace::RotationValueDimension>(m_reads.rotationStart(I)),
-                    jacobian.middleCols(m_differenceRows[stateItems(I)].start, m_differenceRows[stateItems(I)].size)
-                );
+                if constexpr (!isParentFrame<PoseSpace>)
+                {
+                    BlockRows const & columns = this->m_differenceRows[Base::stateItems(I)];
+                    turnColumns(
+                        pose,
+                        state.template middleRows<PoseSpace::RotationValueDimension>(this->m_reads.rotationStart(I)),
+                        state.middleRows(this->m_reads.rows(I).start, columns.size),
+                        jacobian.middleCols(columns.start, 0),
+                        jacobian.middleCols(columns.start, columns.size)
+                    );
+                }
             });
         }
     }
 
-    /** Turns the rows of \a jacobian that are written block \a K's, when the block is among the vectors of an
-     * PoseGroup of the state space \a space, from the block's own differences to its differences in the pose, by the
-     * pose's rotation at the next state \a next; nothing for any other block.
+    /** Takes \a m, a matrix with a row per difference of the state space \a space, and with \a Columns a column per
+     * one too, from the coordinates of each PoseGroup in it whose differences are in its parent frame to its
+     * differences: its columns by \f$ C \f$ at \a state and its rows by \f$ C^{-1} \f$ at \a next (turnColumns(),
+     * turnRows()). A step of such a pose's rotation turns every vector of it, so its columns and rows are turned whole
+     * rather than block by block.
+     */
+    template <bool Columns, typename State, typename Next, typename M>
+    static void
+    turnParentPoses(
+        [[maybe_unused]] Space const & space,
+        [[maybe_unused]] State const & state,
+        [[maybe_unused]] Next const & next,
+        [[maybe_unused]] M & m
+    )
+    {
+        if constexpr (TurnsParentPoses)
+        {
+            forEachPose(space, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
+                using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                if constexpr (isParentFrame<PoseSpace>)
+                {
+                    constexpr int Rv = PoseSpace::RotationValueDimension;
+                    constexpr int Rd = PoseSpace::RotationDifferenceDimension;
+                    Eigen::Index const size = pose.vectorCount() * PoseSpace::VectorDimension;
+                    if constexpr (Columns)
+                    {
+                        turnColumns(
+                            pose,
+                            state.template middleRows<Rv>(values),
+                            state.middleRows(values + Rv, size),
+                            m.template middleCols<Rd>(differences),
+                            m.middleCols(differences + Rd, size)
+                        );
+                    }
+                    turnRows<true>(
+                        pose,
+                        next.template middleRows<Rv>(values),
+                        next.middleRows(values + Rv, size),
+                        m.template middleRows<Rd>(differences),
+                        m.middleRows(differences + Rd, size)
+                    );
+                }
+            });
+        }
+    }
+
+    /** Takes the columns of \a jacobian over a block read whole, and its rows over a block written whole, from the
+     * differences of each PoseGroup in its parent frame within the block to the coordinates of the pose's blocks
+     * (turnColumns() and turnRows() with \f$ C^{-1} \f$ and \f$ C \f$), at \a state and at \a next, so that
+     * turnParentPoses() takes the whole Jacobian back. Only when TurnsParentPoses: a model that touches no part of a
+     * pose leaves its Jacobian over the differences.
+     */
+    template <typename State, typename Next, typename Jacobian>
+    void
+    ownParentPoses(
+        [[maybe_unused]] Space const & space,
+        [[maybe_unused]] State const & state,
+        [[maybe_unused]] Next const & next,
+        [[maybe_unused]] Jacobian & jacobian
+    ) const
+    {
+        if constexpr (TurnsParentPoses)
+        {
+            auto const columnsOf = [&](auto const & block, Eigen::Index valueStart, Eigen::Index columnStart) {
+                forEachPose(block, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
+                    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                    if constexpr (isParentFrame<PoseSpace>)
+                    {
+                        constexpr int Rv = PoseSpace::RotationValueDimension;
+                        constexpr int Rd = PoseSpace::RotationDifferenceDimension;
+                        Eigen::Index const size = pose.vectorCount() * PoseSpace::VectorDimension;
+                        turnColumns<true>(
+                            pose,
+                            state.template middleRows<Rv>(valueStart + values),
+                            state.middleRows(valueStart + values + Rv, size),
+                            jacobian.template middleCols<Rd>(columnStart + differences),
+                            jacobian.middleCols(columnStart + differences + Rd, size)
+                        );
+                    }
+                });
+            };
+            if constexpr (readsWholeState<Model>)
+            {
+                columnsOf(space, 0, 0);
+            }
+            else
+            {
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    (
+                        [&] {
+                            if constexpr (Reads::template Part<I> == PosePart::none)
+                            {
+                                columnsOf(
+                                    m_reads.template blockSpace<I>(),
+                                    m_reads.rows(I).start,
+                                    m_differenceRows[stateItems(I)].start
+                                );
+                            }
+                        }(),
+                        ...
+                    );
+                }(std::make_index_sequence<StateCount>{});
+            }
+            auto const rowsOf = [&](auto const & block, Eigen::Index valueStart, Eigen::Index rowStart) {
+                forEachPose(block, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
+                    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                    if constexpr (isParentFrame<PoseSpace>)
+                    {
+                        constexpr int Rv = PoseSpace::RotationValueDimension;
+                        constexpr int Rd = PoseSpace::RotationDifferenceDimension;
+                        Eigen::Index const size = pose.vectorCount() * PoseSpace::VectorDimension;
+                        turnRows(
+                            pose,
+                            next.template middleRows<Rv>(valueStart + values),
+                            next.middleRows(valueStart + values + Rv, size),
+                            jacobian.template middleRows<Rd>(rowStart + differences),
+                            jacobian.middleRows(rowStart + differences + Rd, size)
+                        );
+                    }
+                });
+            };
+            if constexpr (Whole)
+            {
+                rowsOf(space, 0, 0);
+            }
+            else
+            {
+                [&]<std::size_t... K>(std::index_sequence<K...>) {
+                    (
+                        [&] {
+                            using WritePath = std::tuple_element_t<K, typename PathsOf<WritePaths>::type>;
+                            if constexpr (posePartOf<Space, WritePath> == PosePart::none)
+                            {
+                                rowsOf(pathBlock<WritePath>(space), m_writeRows[K].start, m_outDifferenceRows[K].start);
+                            }
+                        }(),
+                        ...
+                    );
+                }(std::make_index_sequence<WriteCount>{});
+            }
+        }
+    }
+
+    /** Turns the rows of \a jacobian that are written block \a K's, when the block is among the vectors of a
+     * PoseGroup of the state space \a space whose differences are in its local frame, from the block's own differences
+     * to its differences in the pose, by the pose's rotation at the next state \a next; nothing for any other block,
+     * and a pose in its parent frame is turned whole, by turnParentPoses().
      */
     template <std::size_t K, typename Next, typename Jacobian>
     void
@@ -4323,11 +4523,17 @@ private:
                 }
             }();
             using PoseSpace = std::remove_cvref_t<decltype(pose)>;
-            turnRowsBack(
-                pose,
-                next.template middleRows<PoseSpace::RotationValueDimension>(unit.start),
-                jacobian.middleRows(m_outDifferenceRows[K].start, m_outDifferenceRows[K].size)
-            );
+            if constexpr (!isParentFrame<PoseSpace>)
+            {
+                auto rows = jacobian.middleRows(m_outDifferenceRows[K].start, m_outDifferenceRows[K].size);
+                turnRows<true>(
+                    pose,
+                    next.template middleRows<PoseSpace::RotationValueDimension>(unit.start),
+                    next.middleRows(m_writeRows[K].start, m_outDifferenceRows[K].size),
+                    rows.topRows(0),
+                    rows
+                );
+            }
         }
     }
 
@@ -4368,21 +4574,25 @@ private:
             if constexpr (containsPose<Space>())
             {
                 Space const & space = *this->m_stateSpace;
+                ownParentPoses(space, state, next, jacobian);
                 // A vector the step leaves where it was in the world: its difference at the new rotation is the
                 // old one turned by R'^T R. Rows the function writes are overwritten below.
                 forEachPose(space, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;
-                    constexpr int N = PoseSpace::VectorDimension;
-                    constexpr int Rv = PoseSpace::RotationValueDimension;
-                    Eigen::Matrix<Scalar, N, N> before;
-                    Eigen::Matrix<Scalar, N, N> after;
-                    pose.turn(state.template middleRows<Rv>(values), before);
-                    pose.turn(next.template middleRows<Rv>(values), after);
-                    Eigen::Matrix<Scalar, N, N> const turned = after.transpose() * before;
-                    Eigen::Index const first = differences + PoseSpace::RotationDifferenceDimension;
-                    for (Eigen::Index i = 0; i < pose.vectorCount(); ++i)
+                    if constexpr (!isParentFrame<PoseSpace>)
                     {
-                        f.template block<N, N>(first + i * N, first + i * N) = turned;
+                        constexpr int N = PoseSpace::VectorDimension;
+                        constexpr int Rv = PoseSpace::RotationValueDimension;
+                        Eigen::Matrix<Scalar, N, N> before;
+                        Eigen::Matrix<Scalar, N, N> after;
+                        pose.turn(state.template middleRows<Rv>(values), before);
+                        pose.turn(next.template middleRows<Rv>(values), after);
+                        Eigen::Matrix<Scalar, N, N> const turned = after.transpose() * before;
+                        Eigen::Index const first = differences + PoseSpace::RotationDifferenceDimension;
+                        for (Eigen::Index i = 0; i < pose.vectorCount(); ++i)
+                        {
+                            f.template block<N, N>(first + i * N, first + i * N) = turned;
+                        }
                     }
                 });
                 // The function's own columns and rows, for the blocks among a pose's vectors.
@@ -4396,6 +4606,7 @@ private:
             [&]<std::size_t... K>(std::index_sequence<K...>) {
                 (expandRows<K>(f, jacobian), ...);
             }(std::make_index_sequence<WriteCount>{});
+            turnParentPoses<true>(*this->m_stateSpace, state, next, f);
         }
         else
         {
@@ -4431,7 +4642,12 @@ private:
         else
         {
             return [&]<std::size_t... P>(std::index_sequence<P...>) {
-                return std::tuple{std::move(f), inputBlock<P>(jacobian)...};
+                auto blocks = std::tuple{inputBlock<P>(jacobian)...};
+                if constexpr (Runs && TurnsParentPoses)
+                {
+                    (turnParentPoses<false>(*this->m_stateSpace, state, next, std::get<P>(blocks)), ...);
+                }
+                return std::tuple{std::move(f), std::move(std::get<P>(blocks))...};
             }(std::make_index_sequence<InputCount>{});
         }
     }
