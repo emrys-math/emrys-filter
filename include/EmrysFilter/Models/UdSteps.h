@@ -207,8 +207,9 @@ private:
  * of the mean accumulates as \f$ \delta \leftarrow \delta + \bar K_i e_i / \alpha_i \f$ with
  * \f$ e_i = (U_R^{-1} r)_i - h_i \delta \f$, the scalar's innovation given those before it. No covariance is
  * formed, no square root is taken, and no entry of \f$ D \f$ becomes negative. The mean then moves by
- * \f$ \delta \f$ and the factors are carried to the tangent space at the new mean by the reset Jacobian \f$ G \f$
- * [covariance-reset], as modifiedWeightedGramSchmidt() of \f$ G U \f$ with the weights \f$ D \f$. \f$ H \f$ and
+ * \f$ \delta \f$ and the factors are carried to the new mean by the carry \a Carry's \f$ G \f$ (carryJacobian(),
+ * Emrys::carries), by default the reset Jacobian [covariance-reset], as modifiedWeightedGramSchmidt() of
+ * \f$ G U \f$ with the weights \f$ D \f$, which gives the covariance form's carried \f$ G P^+ G^T \f$. \f$ H \f$ and
  * \f$ S_0 \f$ are the statistical linearization of whatever method made them [covariance-update-forms].
  *
  * The scalars' innovations are independent, so the update's NIS is \f$ \sum_i e_i^2 / \alpha_i \f$ and the
@@ -238,6 +239,7 @@ private:
  *          semidefinite, and a singular one must have its zero pivots exact, as a noiseless scalar has
  */
 template <
+    typename Carry = carries::Reset,
     typename Space,
     typename Scalar,
     typename MeasurementSpace,
@@ -411,9 +413,9 @@ foldIntoUd(
 
     // setMean() records the change of the factors too, as UdAccess asks.
     typename Form::VectorType const start = state.mean();
-    if constexpr (!hasIdentityReset<Space>)
+    if constexpr (!carriesNothing<Carry, Space>)
     {
-        auto const g = resetJacobian(space, start, step);
+        auto const g = carryJacobian<Carry>(space, start, step);
         typename Form::MatrixType carried = multiply(g, asTriangular<Eigen::Upper>(factors.unitUpper));
         state.setUd(modifiedWeightedGramSchmidt(carried, factors.diagonal));
     }
@@ -458,10 +460,18 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(
+        carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
+        "the U-D form takes carries::local() and carries::parent() under a method that is not iterated, and "
+        "carries::local() alone under a sigma-point method (#110): an iterated update with an invariant carry takes "
+        "the covariance form's prior Jacobian, and a sigma-point method under carries::parent() its spread in the "
+        "parent frame, which only the covariance form has. Use carries::reset(), or filter in a Gaussian"
+    );
+    static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
     using Method = typename M::MethodType;
+    using Carry = typename M::CarryType;
     using Matrix = typename UdGaussianParams<Space, Scalar>::MatrixType;
     auto const & space = state.space();
     auto const resolved = resolveMeasurement(measurement, space);
@@ -472,7 +482,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoUd(state, linearization, accept, considered);
+                return foldIntoUd<Carry>(state, linearization, accept, considered);
             }
         );
     }
@@ -482,16 +492,16 @@ updateInPlace(
         Matrix const upper = *state.covarianceRoot();
         auto const spread = std::optional<TriangularRoot<Matrix, Eigen::Upper>>{std::in_place, upper};
         auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
-        using Result = decltype(foldIntoUd(state, iterated->linearization, accept, considered));
+        using Result = decltype(foldIntoUd<Carry>(state, iterated->linearization, accept, considered));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoUd(state, iterated->linearization, accept, considered), *iterated);
+        return withIterations(foldIntoUd<Carry>(state, iterated->linearization, accept, considered), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoUd(
+        return foldIntoUd<Carry>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
             accept,
@@ -510,7 +520,7 @@ updateInPlace(
                 resolved
             ),
             [&](auto const & linearization) {
-                return foldIntoUd(state, linearization, accept, considered);
+                return foldIntoUd<Carry>(state, linearization, accept, considered);
             }
         );
     }

@@ -325,8 +325,11 @@ covariance after an update. That is why the side is a policy of the update (§5)
 >   that names the carry of the space's own frame.
 > - A fixed step caches $F$ over the space's differences; noise given in the other frame is turned
 >   at each step and not cached.
-> - The square-root, U-D, and information forms take the carry of the space's own frame, the
->   identity, so the matched invariant filter runs in every form; #110 keeps the other carries.
+> - The square-root and U-D forms take the carry of the space's own frame, the identity, so the
+>   matched invariant filter runs in each covariance form; #110 gives them the other carries. The
+>   information forms refuse every carry but the reset, as #110 decided: even the identity carry
+>   needs the reference moved to the posterior mean, which those forms do not solve for in an
+>   update and cannot where the precision is singular.
 > - `localVelocity()`, `observedInParent()`, and `observedInLocal()` return their Jacobians in
 >   either frame, in closed form.
 > - [lie-groups], [covariance-carries], [pose-parts], [group-models], [sigma-point-axes], and
@@ -753,21 +756,25 @@ carries a covariance by a group's adjoint, and this block of the state is not a 
 space has a plus() of its own and no group members (see LieGroup). Use carries::reset()
 ```
 
-The carries are in the covariance form alone. The square-root and information forms refuse any
-carry but the reset on a space where the carry does something:
+The square-root and U-D forms take the carries by carrying their factors, $G S$ triangularized
+again and $G U$ with $D$ by modified weighted Gram-Schmidt, and agree with the covariance form
+(#110). They refuse at compile time, for now, an iterated update with an invariant carry and
+`carries::parent()` under a sigma-point method, the two that Q14 reshapes. The information forms
+take the reset alone, since a carry moves their reference to a posterior mean that their update
+does not solve for:
 
 ```cpp
-auto rootFilter = Emrys::SqrtKalmanFilter{hold, Emrys::toSqrt(prior).value()};
-rootFilter.update(Emrys::observe(methods::linearized(), sightings, z, carries::adjoint()));
+auto infoFilter = Emrys::InfoFilter{hold, Emrys::toInfo(prior).value()};
+infoFilter.update(Emrys::observe(methods::linearized(), sightings, z, carries::parent()));
 ```
 
 ```
-error: static assertion failed due to requirement 'std::is_same_v<Emrys::carries::Adjoint,
-Emrys::carries::Reset> || hasIdentityReset<Pose>': a carry other than carries::reset() is the
-covariance form's so far (docs/guide/groups.md): filter in a Gaussian
+error: static assertion failed due to requirement 'std::is_same_v<Emrys::carries::Parent,
+Emrys::carries::Reset> || hasIdentityReset<Pose>': an information form takes carries::reset()
+alone (#110): its update adds information about its reference and never solves for the posterior
+mean, which a carry moves the reference to and a singular precision has none of. Filter in a
+Gaussian, a SqrtGaussian, or a UdGaussian to name another carry
 ```
-
-That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a `GaussianParams`".
 
 > **Q4.** Where does the carry apply? Every Kalman-family update, presumably; the smoother, a
 > Gaussian's conditional, and the information forms' reference are undecided.
@@ -808,6 +815,8 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 >   \hat{X})$; their covariances are not. The paper does not say which a smoother over a filter that
 >   used both carries takes; the caller names one.
 > - *The other forms' updates* take the carries in #110; this step writes the covariance form's.
+>   *Built 2026-12-14 in #110* for the square-root and U-D forms; the information forms refuse
+>   every carry but the reset (Q14).
 
 > **Q5, continued.** *Proposed for the carry.* `carries::reset()`, `carries::none()`, and
 > `carries::adjoint()`, named for what each does to the covariance. These are the weakest names

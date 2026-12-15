@@ -166,7 +166,7 @@ insertionPoint(State const & state)
 /** Inserts into the block of \a state named by \a Path, before its element \a element, the new entries that
  * \a linearization, a MeasurementLinearization at insertionPoint(), gives: its predicted measurement, Jacobian,
  * and \f$ S_0 \f$, by the form's insert() of an affine function of the state. Among the vectors of a PoseGroup the
- * Jacobian's rows and \f$ S_0 \f$ are first turned to steps on the pose's right side by the rotation at that point.
+ * Jacobian and \f$ S_0 \f$ are first turned to differences on the pose's right side by the rotation at that point.
  */
 template <typename Path, typename State, typename Linearization>
 void
@@ -228,7 +228,7 @@ insertLinearized(State & state, Eigen::Index element, Linearization const & line
  * statistical linearization, and its \f$ e \f$ holds the linearization's error.
  *
  * Where the block is among the vectors of a PoseGroup, the model computes the new vector in the world frame, as
- * it would a measurement, and the new rows of the covariance are turned to differences on the pose's right side by the
+ * it would a measurement, and its differences, in the world frame, are turned to the pose's right side by the
  * rotation at the state's mean, as every vector's differences in that pose are. Where the block is a Repeated of a
  * pose's children, the model computes the new child's pose in its parent's frame, and its differences are the method's,
  * by the child's own minus(), with no turn by the parent's rotation.

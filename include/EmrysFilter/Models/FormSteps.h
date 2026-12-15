@@ -1178,6 +1178,34 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
     }
 }
 
+/** Whether a form that carries a factor of its covariance, the square-root and U-D forms, carries its update by the
+ * carry \a Carry under the method \a Method on \a Space as the covariance form does (#110): any carry where the
+ * reset is the identity; otherwise the reset, and an invariant carry under a method that is not iterated, but for
+ * carries::parent() under a sigma-point method, which the covariance form spreads in the parent frame. An iterated
+ * update with an invariant carry takes the covariance form's prior Jacobian (keepsPriorJacobian), which the factor
+ * forms do not fold.
+ */
+template <typename Carry, typename Space, typename Method>
+inline constexpr bool carriesAsTheCovarianceForm = [] {
+    if constexpr (std::is_same_v<Carry, carries::Reset> || hasIdentityReset<Space> || std::is_same_v<Method, NoMethod>)
+    {
+        // With no method, the update's own assertion says so.
+        return true;
+    }
+    else if constexpr (isIterated<Method>)
+    {
+        return false;
+    }
+    else if constexpr (isLinearMethod<Method>)
+    {
+        return true;
+    }
+    else
+    {
+        return !std::is_same_v<Carry, carries::Parent> || carriesNothing<carries::Parent, Space>;
+    }
+}();
+
 /** Folds the linearization \a linearization of a measurement into the square-root form \a state
  * (decisions.md [gaussian-forms]): the joint of the innovation and the state has the rectangular root
  * \f[ W = \begin{bmatrix} H S & S_0^{1/2} \\ S & 0 \end{bmatrix}, \qquad
@@ -1186,8 +1214,10 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
  * through \f$ K = L_{xy} L_{yy}^{-1} \f$, and the posterior factor \f$ L_{xx} \f$, since
  * \f$ L_{xx} L_{xx}^T = P - K (H P H^T + S_0) K^T \f$. No covariance is formed, and the posterior
  * factor is positive semidefinite by construction. The mean moves by \f$ K r \f$ and the factor is
- * carried to the tangent space at the new mean by the reset Jacobian [covariance-reset], applied to the factor
- * and triangularized again. This is the array form of the Kalman update of
+ * carried to the new mean by the carry \a Carry's \f$ G \f$ (carryJacobian(), Emrys::carries), by default the
+ * reset Jacobian [covariance-reset], applied to the factor and triangularized again, so that
+ * \f$ (G L_{xx})(G L_{xx})^T = G P^+ G^T \f$ is the covariance form's carried posterior. This is the array form of the
+ * Kalman update of
  * \ref Kaminski1971 "Kaminski, Bryson, and Schmidt (1971)", with \f$ H \f$ and \f$ S_0 \f$ the
  * statistical linearization of whatever method made them.
  *
@@ -1222,6 +1252,7 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
  *          [innovation-cholesky])
  */
 template <
+    typename Carry = carries::Reset,
     typename Space,
     typename Scalar,
     typename MeasurementSpace,
@@ -1305,7 +1336,7 @@ foldIntoSqrt(
     typename Form::DifferenceVectorType const step = multiply(gainFactor, whitened);
     typename Form::VectorType const start = state.mean();
     // What the reflections left of the state columns, below the rows they zeroed, is a root of the
-    // posterior covariance; carried to the new mean's tangent space, if the space has a reset, and
+    // posterior covariance; carried to the new mean by the carry, where it changes anything, and
     // triangularized once.
     typename Form::MatrixType posterior = [&] {
         if constexpr (Considers)
@@ -1327,9 +1358,9 @@ foldIntoSqrt(
             return typename Form::MatrixType{blockOf<N, N>(columns, m, 0, n, n)};
         }
     }();
-    if constexpr (!hasIdentityReset<Space>)
+    if constexpr (!carriesNothing<Carry, Space>)
     {
-        auto const g = resetJacobian(space, start, step);
+        auto const g = carryJacobian<Carry>(space, start, step);
         posterior = lowerTriangularRoot(typename Form::MatrixType{multiply(g, posterior)});
     }
     else
@@ -1423,15 +1454,18 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(
-        std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
-        "a carry other than carries::reset() is the covariance form's so far (docs/guide/groups.md): filter in a "
-        "Gaussian"
+        carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
+        "the square-root form takes carries::local() and carries::parent() under a method that is not iterated, "
+        "and carries::local() alone under a sigma-point method (#110): an iterated update with an invariant carry "
+        "takes the covariance form's prior Jacobian, and a sigma-point method under carries::parent() its spread "
+        "in the parent frame, which only the covariance form has. Use carries::reset(), or filter in a Gaussian"
     );
     static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
     );
     using Method = typename M::MethodType;
+    using Carry = typename M::CarryType;
     auto const & space = state.space();
     auto const resolved = resolveMeasurement(measurement, space);
     // The blocks considered, which the fold keeps as the prior has them [consider-states].
@@ -1441,14 +1475,14 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt(state, linearization, accept, considered);
+                return foldIntoSqrt<Carry>(state, linearization, accept, considered);
             }
         );
     }
     else if constexpr (isGivenEvaluation<Reference>)
     {
         using Given = GivenLinearization<std::remove_cvref_t<decltype(resolved)>, Reference>;
-        return foldIntoSqrt(
+        return foldIntoSqrt<Carry>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved, Given{resolved, reference}),
             accept,
@@ -1458,7 +1492,7 @@ updateInPlace(
     else if constexpr (isGivenPoints<Reference>)
     {
         auto const & reads = resolved.reads();
-        return foldIntoSqrt(
+        return foldIntoSqrt<Carry>(
             state,
             linearizeMeasurementGiven<Scalar>(space, reads, readRoot(reads, state), resolved, reference),
             accept,
@@ -1481,16 +1515,16 @@ updateInPlace(
                 return iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
             }
         }();
-        using Result = decltype(foldIntoSqrt(state, iterated->linearization, accept, considered));
+        using Result = decltype(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoSqrt(state, iterated->linearization, accept, considered), *iterated);
+        return withIterations(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoSqrt(
+        return foldIntoSqrt<Carry>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
             accept,
@@ -1503,7 +1537,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAtRoot<Scalar>(space, reads, readRoot(reads, state), resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt(state, linearization, accept, considered);
+                return foldIntoSqrt<Carry>(state, linearization, accept, considered);
             }
         );
     }
@@ -1610,8 +1644,9 @@ updateInPlace(
     );
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
-        "a carry other than carries::reset() is the covariance form's so far (docs/guide/groups.md): filter in a "
-        "Gaussian"
+        "an information form takes carries::reset() alone (#110): its update adds information about its reference "
+        "and never solves for the posterior mean, which a carry moves the reference to and a singular precision "
+        "has none of. Filter in a Gaussian, a SqrtGaussian, or a UdGaussian to name another carry"
     );
     static_assert(
         !hasConsider<M>,
@@ -1823,8 +1858,9 @@ updateInPlace(
     );
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
-        "a carry other than carries::reset() is the covariance form's so far (docs/guide/groups.md): filter in a "
-        "Gaussian"
+        "an information form takes carries::reset() alone (#110): its update adds information about its reference "
+        "and never solves for the posterior mean, which a carry moves the reference to and a singular precision "
+        "has none of. Filter in a Gaussian, a SqrtGaussian, or a UdGaussian to name another carry"
     );
     static_assert(
         !hasConsider<M>,

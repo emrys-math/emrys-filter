@@ -551,6 +551,21 @@ resetCovariance(
  * spreads one set over the state and the uncertain inputs together, and adds additive noise to the covariance. UKF-M
  * leaves the transport after an update to the user; the library carries by the update's carry, which under a matched
  * pair keeps the error of UKF-M's frame, as UKF-M's update without a transport does.
+ *
+ * The forms of the Gaussian take the carries as follows (#110):
+ *
+ * | Form                         | reset() | local()                  | parent()                               |
+ * |------------------------------|---------|--------------------------|----------------------------------------|
+ * | GaussianParams               | yes     | yes                      | yes                                    |
+ * | SqrtGaussianParams, U-D form | yes     | yes, but not iterated    | yes, but not iterated or sigma-point   |
+ * | the information forms        | yes     | no                       | no                                     |
+ *
+ * The square-root and U-D forms carry their factor, \f$ G S \f$ triangularized or \f$ G U \f$ with \f$ D \f$
+ * by modifiedWeightedGramSchmidt(), and agree with the covariance form. They do not yet take an iterated update with
+ * an invariant carry, whose covariance is the prior's linearization, nor parent() under a sigma-point method, which
+ * spreads in the parent frame. An information form adds information about its reference and never solves for the
+ * posterior mean that a carry would move the reference to, and a singular precision has none. Each refusal is a
+ * compile error on a space where the carry does something.
  */
 namespace carries
 {
@@ -622,6 +637,29 @@ concept CovarianceCarry =
 namespace internal
 {
 
+/** \returns the parent carry's block \f$ \mathrm{Ad}_{\mathrm{Exp}(-d_b)} \f$ of the group \a block, whose step
+ * \f$ d_b \f$ is the rows of \a d at \a differences, or \f$ \mathrm{Ad}_{\mathrm{Exp}(d_b)} \f$ with \a Inverse.
+ */
+template <bool Inverse, typename Scalar, typename Block, typename D>
+[[nodiscard]] auto
+adjointCarryBlock(Block const & block, Eigen::MatrixBase<D> const & d, Eigen::Index differences)
+{
+    constexpr int K = valueDimensionAtCompileTime<DifferenceSpace<Block>>;
+    constexpr int V = valueDimensionAtCompileTime<Block>;
+    constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
+    constexpr int VMax = maxValueDimensionAtCompileTime<Block>;
+    Eigen::Index const k = differenceDimension(block);
+    Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1> const back =
+        Inverse ? Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{middleRowsOf<K>(d, differences, k)}
+                : Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{-middleRowsOf<K>(d, differences, k)};
+    auto step = Eigen::Matrix<Scalar, V, 1, Eigen::ColMajor, VMax, 1>{};
+    step.resize(valueDimension(block));
+    expInto(block, back, step);
+    MatrixOf<Scalar, K, K, KMax, KMax> g = MatrixOf<Scalar, K, K, KMax, KMax>::Zero(k, k);
+    adjointInto(block, step, g);
+    return g;
+}
+
 /** Carries \a cov, read and written whole, by the carry \a Carry of \a space after its mean moved from \a x by the
  * step \a d to \a moved: the reset (resetCovarianceAt()), nothing, or the congruence by
  * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ of each block whose adjoint is not the identity. With \a Inverse it carries
@@ -645,22 +683,7 @@ carryCovarianceAt(
     else if constexpr (std::is_same_v<Carry, carries::Parent>)
     {
         forEachAdjointBlock(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
-            using Block = std::remove_cvref_t<decltype(block)>;
-            using Scalar = typename Cov::Scalar;
-            constexpr int K = valueDimensionAtCompileTime<DifferenceSpace<Block>>;
-            constexpr int V = valueDimensionAtCompileTime<Block>;
-            constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
-            constexpr int VMax = maxValueDimensionAtCompileTime<Block>;
-            Eigen::Index const k = differenceDimension(block);
-            Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1> const back =
-                Inverse ? Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{middleRowsOf<K>(d, differences, k)}
-                        : Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{-middleRowsOf<K>(d, differences, k)};
-            auto step = Eigen::Matrix<Scalar, V, 1, Eigen::ColMajor, VMax, 1>{};
-            step.resize(valueDimension(block));
-            expInto(block, back, step);
-            MatrixOf<Scalar, K, K, KMax, KMax> g = MatrixOf<Scalar, K, K, KMax, KMax>::Zero(k, k);
-            adjointInto(block, step, g);
-            congruence(cov, differences, g);
+            congruence(cov, differences, adjointCarryBlock<Inverse, typename Cov::Scalar>(block, d, differences));
         });
     }
 }
@@ -670,6 +693,39 @@ template <typename Carry, typename S>
 inline constexpr bool carriesNothing =
     std::is_same_v<Carry, carries::Local> || (std::is_same_v<Carry, carries::Reset> && hasIdentityReset<S>)
     || (std::is_same_v<Carry, carries::Parent> && isLieGroup<S>() && isAbelianGroup<S>());
+
+/** \returns the matrix \f$ G \f$ of the carry \a Carry of \a space after its mean moved from \a x by the step \a d
+ * (see Emrys::carries), for a form that carries a factor of its covariance rather than the covariance, as
+ * \f$ G S \f$ or \f$ G U \f$: the reset Jacobian (resetJacobian()), the identity, or the identity but for
+ * \f$ \mathrm{Ad}_{\mathrm{Exp}(-d)} \f$ at each block whose adjoint is not the identity. A form whose carry
+ * changes nothing (carriesNothing) need not form it.
+ */
+template <typename Carry, typename S, typename X, typename D>
+[[nodiscard]] auto
+carryJacobian(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d)
+{
+    if constexpr (std::is_same_v<Carry, carries::Reset>)
+    {
+        return resetJacobian(space, x, d);
+    }
+    else
+    {
+        using Scalar = typename X::Scalar;
+        constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<S>>;
+        constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<S>>;
+        Eigen::Index const n = differenceDimension(space);
+        auto result = MatrixOf<Scalar, N, N, NMax, NMax>{};
+        result.setIdentity(n, n);
+        if constexpr (std::is_same_v<Carry, carries::Parent>)
+        {
+            forEachAdjointBlock(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
+                auto const g = adjointCarryBlock<false, Scalar>(block, d, differences);
+                result.block(differences, differences, g.rows(), g.cols()) = g;
+            });
+        }
+        return result;
+    }
+}
 
 }  // namespace internal
 

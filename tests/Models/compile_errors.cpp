@@ -1,9 +1,10 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h): each case below is a
-// misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake. Without a
-// case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile tests, and
-// for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
+// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h): each case
+// below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
+// Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
+// tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
+// [consider-states].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -3147,13 +3148,51 @@ planarSqrtFilter()
     };
 }
 
-#if defined(CARRY_IN_A_SQUARE_ROOT_FORM)  // static_assert: FormSteps.h: is the covariance form's so far
+#if defined(ITERATED_CARRY_IN_A_SQUARE_ROOT_FORM)  // static_assert: FormSteps.h: the square-root form takes
 [[maybe_unused]] void
-carryInASquareRootForm()
+iteratedCarryInASquareRootForm()
 {
     auto filter = planarSqrtFilter();
     [[maybe_unused]] auto const updated = filter.update(
-        Emrys::observe(Emrys::methods::linearized(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::local())
+        Emrys::observe(
+            Emrys::methods::iterated(methods::linearized()),
+            headingSeen(),
+            Eigen::Vector2d::Zero(),
+            Emrys::carries::local()
+        )
+    );
+}
+#endif
+
+#if defined(PARENT_CARRY_UNDER_SIGMA_POINTS_IN_A_UD_FORM)  // static_assert: UdSteps.h: the U-D form takes
+[[maybe_unused]] void
+parentCarryUnderSigmaPointsInAUdForm()
+{
+    auto filter = Emrys::UdKalmanFilter{planarSqrtFilter().model(), *Emrys::toUd(planarPrior())};
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(Emrys::methods::unscented(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::parent())
+    );
+}
+#endif
+
+#if defined(CARRY_IN_AN_INFORMATION_FORM)  // static_assert: FormSteps.h: an information form takes
+[[maybe_unused]] void
+carryInAnInformationForm()
+{
+    auto filter = Emrys::InfoFilter{planarSqrtFilter().model(), *Emrys::toInfo(planarPrior())};
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(methods::linearized(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::local())
+    );
+}
+#endif
+
+#if defined(CARRY_IN_A_SQUARE_ROOT_INFORMATION_FORM)  // static_assert: FormSteps.h: an information form takes
+[[maybe_unused]] void
+carryInASquareRootInformationForm()
+{
+    auto filter = Emrys::SqrtInfoFilter{planarSqrtFilter().model(), *Emrys::toSqrtInfo(planarPrior())};
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(methods::linearized(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::parent())
     );
 }
 #endif
