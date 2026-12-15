@@ -186,8 +186,10 @@ updateGivenShared(
 {
     using Scalar = typename Store::Scalar;
     static_assert(Store::Shared);
-    auto const f =
-        PinnedMeasurement<typename Points::SpaceType, typename Points::PathType, M>{points.space(), measurement};
+    auto const f = PinnedMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+        points.space(),
+        measurement
+    };
     auto const & resolved = f.resolved();
     using R = std::remove_cvref_t<decltype(resolved)>;
     static_assert(
@@ -400,11 +402,13 @@ updateGivenEach(
     // Every point starts rejected; the first point's update gives the innovation's size.
     result.reject(points.size(), 0);
     // The measurement over the rest and a point, resolved once for every point.
-    auto const f =
-        PinnedMeasurement<typename Points::SpaceType, typename Points::PathType, M>{points.space(), measurement};
     using Scalar = typename ConditionalType::Scalar;
-    constexpr bool staged = stagesUpdate<typename Points::SpaceType, M>;
-    constexpr bool stagedPoints = !staged && stagesPointsUpdate<typename Points::SpaceType, M>;
+    auto const f = PinnedMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+        points.space(),
+        measurement
+    };
+    constexpr bool staged = stagesUpdate<Scalar, typename Points::SpaceType, M>;
+    constexpr bool stagedPoints = !staged && stagesPointsUpdate<Scalar, typename Points::SpaceType, M>;
     auto const evaluations = [&] {
         if constexpr (stagedPoints)
         {
@@ -552,7 +556,7 @@ updateGivenLikelihood(
 {
     using Scalar = typename Store::Scalar;
     using Pinned = typename Points::PathType;
-    auto const resolved = resolveMeasurement(measurement, points.space());
+    auto const resolved = resolveMeasurement<Scalar>(measurement, points.space());
     using R = std::remove_cvref_t<decltype(resolved)>;
     static_assert(R::HasLogLikelihood, "a measurement weighted by its likelihood alone has logLikelihood(g)");
     static_assert(

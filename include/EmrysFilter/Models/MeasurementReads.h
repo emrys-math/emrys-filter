@@ -65,8 +65,12 @@ struct NoNoise
  *
  * \a M may also wrap an observation with noise of its own (WithNoiseComponent), marked by \c OwnNoise,
  * whose noise() is then read in place of the model's named argument.
+ *
+ * A model that names no output space has it found by calling its function in \a StateScalar, the
+ * scalar of the state it is resolved for, the scalar the function is called in at a point, so that a
+ * function written for that scalar alone is called in it.
  */
-template <typename M, typename Space>
+template <typename StateScalar, typename M, typename Space>
 class ResolvedMeasurement : public ResolvedReads<typename M::ModelType, typename M::ArgumentsType, Space>
 {
     /** The reads() resolved, which this builds on. */
@@ -149,8 +153,8 @@ private:
     using Base::stateIndexOf;
     using Base::stateItems;
 
-    /** The scalar the output space is probed with. */
-    using ProbeScalar = double;
+    /** The scalar the output space is probed with: the state's. */
+    using ProbeScalar = StateScalar;
 
     /// whether the output space is the space of the model's one unplaced additive noise
     static constexpr bool OutputFromNoise = [] {
@@ -1168,12 +1172,14 @@ private:
     R const & m_resolved;  ///< the resolved measurement
 };
 
-/** \returns \a measurement resolved against the state space \a space (see ResolvedMeasurement) */
-template <typename Space, typename M>
-[[nodiscard]] ResolvedMeasurement<M, Space>
+/** \returns \a measurement resolved against the state space \a space, for a state in \a Scalar
+ * (see ResolvedMeasurement)
+ */
+template <typename Scalar, typename Space, typename M>
+[[nodiscard]] ResolvedMeasurement<Scalar, M, Space>
 resolveMeasurement(M const & measurement, Space const & space)
 {
-    return ResolvedMeasurement<M, Space>{measurement, space};
+    return ResolvedMeasurement<Scalar, M, Space>{measurement, space};
 }
 
 /** \returns the observed value of \a resolved in \a space, its measurement space, in the scalar

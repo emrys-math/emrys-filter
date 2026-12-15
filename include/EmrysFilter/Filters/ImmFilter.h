@@ -259,7 +259,7 @@ withThresholdsFor(Policy const & policy, M const & measurement, Space const & sp
     if constexpr (isGate<Policy> && Measurement<M> && !dependsOnMode<M>)
     {
         return withThresholds<Scalar>(policy, [&] {
-            return Emrys::differenceDimension(resolveMeasurement(measurement, space).space());
+            return Emrys::differenceDimension(resolveMeasurement<Scalar>(measurement, space).space());
         });
     }
     else
@@ -365,7 +365,7 @@ choosesEachAxisOnce()
  * with the mode's noise component, and the model over the rest and the block resolved against it,
  * which refers to it and to the space held here, so a copy resolves its own.
  */
-template <typename Space, typename P, typename One, typename Value, typename Selection = NoSelection>
+template <typename Scalar, typename Space, typename P, typename One, typename Value, typename Selection = NoSelection>
 struct GivenComponent
 {
     // NOLINTBEGIN(clang-analyzer-optin.cplusplus.UninitializedObject): the analyzer reports every
@@ -389,11 +389,11 @@ struct GivenComponent
      */
     GivenComponent(GivenComponent const &) = delete;
 
-    One measurement;                                     ///< the measurement with the mode's noise component
-    Space space;                                         ///< the whole state space
-    Selection selection;                                 ///< the repetitions given
-    PinnedMeasurement<Space, P, One, Selection> pinned;  ///< the measurement, over the rest and the given block
-    Value const & value;                                 ///< the given block's value
+    One measurement;                                             ///< the measurement with the mode's noise component
+    Space space;                                                 ///< the whole state space
+    Selection selection;                                         ///< the repetitions given
+    PinnedMeasurement<Scalar, Space, P, One, Selection> pinned;  ///< the measurement, over the rest and the given block
+    Value const & value;                                         ///< the given block's value
 };
 
 }  // namespace internal
@@ -517,7 +517,7 @@ public:
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
     using GivenMeasuredType = typename decltype(internal::updateBranchesWith<true>(
         std::declval<ComponentType const &>(),
-        std::declval<internal::PinnedMeasurement<Space, P, internal::ModeResolved<M>, Selection> const &>(),
+        std::declval<internal::PinnedMeasurement<Scalar, Space, P, internal::ModeResolved<M>, Selection> const &>(),
         std::declval<
             typename Moments<typename internal::GivenSpaceOf<Space, P, Selection>::type, Scalar>::VectorType const &>()
     ))::value_type;
@@ -870,7 +870,7 @@ public:
                     {
                         // The mode's measurement holds its own noise component, so it resolves its own.
                         return updateMode(
-                            internal::GivenComponent<Space, P, R, Value, Selection>{
+                            internal::GivenComponent<Scalar, Space, P, R, Value, Selection>{
                                 resolved,
                                 pinned.space,
                                 pinned.value,
@@ -881,7 +881,7 @@ public:
                     }
                     else
                     {
-                        using Pinned = internal::PinnedMeasurement<Space, P, R, Selection>;
+                        using Pinned = internal::PinnedMeasurement<Scalar, Space, P, R, Selection>;
                         auto const f = Pinned{pinned.space, resolved, internal::givenSelection(pinned)};
                         return updateMode(
                             internal::GivenMeasurement<Pinned const &, Value>{f, pinned.value},
@@ -893,7 +893,7 @@ public:
         }
         else
         {
-            auto const f = internal::PinnedMeasurement<Space, P, M, Selection>{
+            auto const f = internal::PinnedMeasurement<Scalar, Space, P, M, Selection>{
                 pinned.space,
                 measurement,
                 internal::givenSelection(pinned)
@@ -921,13 +921,14 @@ public:
     [[nodiscard]] std::expected<void, NumericError>
     updateGiven(
         StateType & state,
-        internal::PinnedMeasurement<Space, P, M, Selection> const & f,
+        internal::PinnedMeasurement<Scalar, Space, P, M, Selection> const & f,
         Value const & value,
         Policy const & policy,
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
-        using Given = internal::GivenMeasurement<internal::PinnedMeasurement<Space, P, M, Selection> const &, Value>;
+        using Given =
+            internal::GivenMeasurement<internal::PinnedMeasurement<Scalar, Space, P, M, Selection> const &, Value>;
         return updateModes(state, policy, result, [&](Eigen::Index, auto const & updateMode) {
             return updateMode(Given{f, value}, Eigen::Index{-1});
         });

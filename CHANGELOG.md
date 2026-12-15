@@ -117,6 +117,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- A measurement model whose function is written for `float` alone, with `float` constants, and which names no output space compiles in a `float` filter, where it did not: the library found the output space by calling the function in `double`, and now calls it in the scalar of the state it updates ([#116](https://github.com/emrys-math/emrys-filter/issues/116)).
 - A diagonal covariance placed by `on<Path>()` in `additiveNoise()` on an output whose differences have other sizes than its values, such as one with a `UnitQuaternion`, compiles, where it did not.
 - A Rao-Blackwellized particle filter with covariances per particle propagates by `Linearized` through the Jacobian a process model gives, written with `writesJacobians()` or returned, where it differentiated the model, so a model whose function takes plain `double`s alone no longer fails to compile there, and the Jacobian is the one a Kalman filter takes.
 - The sigma-point transforms, the factored transform, and the iterated posterior linearization filter call a batched function in calls of at most the size `batched(n)` gives, where they gave it all of a transform's points in one call however many there were.

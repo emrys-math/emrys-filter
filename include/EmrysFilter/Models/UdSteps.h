@@ -474,7 +474,7 @@ updateInPlace(
     using Carry = typename M::CarryType;
     using Matrix = typename UdGaussianParams<Space, Scalar>::MatrixType;
     auto const & space = state.space();
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     // The blocks considered, which the fold keeps as the prior has them [consider-states].
     auto const considered = consideredRows(resolved, space);
     if constexpr (isLinearizedAbout<Reference>)

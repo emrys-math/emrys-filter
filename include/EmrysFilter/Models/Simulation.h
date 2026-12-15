@@ -237,7 +237,7 @@ simulate(Space_ const & space, Eigen::MatrixBase<Derived> const & x, M const & m
     using Scalar = typename Derived::Scalar;
     EMRYS_FILTER_ASSERT(x.size() == valueDimension(space) && "the state does not fit the space");
     auto const observed = internal::modelWith(std::cref(model), args...);
-    auto const resolved = internal::resolveMeasurement(observed, space);
+    auto const resolved = internal::resolveMeasurement<Scalar>(observed, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     static_assert(
         R::HasFunction || R::HasSample,

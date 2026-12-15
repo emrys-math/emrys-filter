@@ -1005,7 +1005,7 @@ public:
         }
         else if constexpr (Switching)
         {
-            auto const f = internal::PinnedMeasurement<Space_, Path_, M>{m_state.space(), measurement};
+            auto const f = internal::PinnedMeasurement<Scalar_, Space_, Path_, M>{m_state.space(), measurement};
             return updateParticles(
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),

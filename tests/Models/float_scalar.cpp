@@ -3,7 +3,8 @@
 // EmissionTable accepts a row that sums to one within the scalar's dummy_precision() (Models/Emission.h). The other
 // operations of Models/ take their scalar from their inputs and branch on no property of it, which the float tests of
 // the model's step, of the sigma-point transforms, and of the monitors show for their own code. Expected values are
-// the double results, to float rounding, and the values the double table gives.
+// the double results, to float rounding, and the values the double table gives. A measurement model's output space,
+// found by calling its function, is found in the scalar of the state it updates.
 
 #include <EmrysFilter/Models/CramerRao.h>
 #include <EmrysFilter/Models/Emission.h>
@@ -16,6 +17,7 @@
 
 using Emrys::additiveNoise;
 using Emrys::affine;
+using Emrys::block;
 using Emrys::Composite;
 using Emrys::ConstantVelocity;
 using Emrys::EmissionTable;
@@ -24,8 +26,12 @@ using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::measurementModel;
 using Emrys::Named;
+using Emrys::observe;
 using Emrys::on;
+using Emrys::path;
 using Emrys::PosteriorCramerRaoBound;
+using Emrys::reads;
+using Emrys::update;
 
 namespace
 {
@@ -105,6 +111,31 @@ TEST(FloatScalar, ACramerRaoBoundTellsRoundingFromInformation)
     auto const expected = exact.covariance();
     ASSERT_TRUE(expected.has_value());
     EXPECT_LT((covariance->cast<double>() - *expected).norm() / expected->norm(), 3e-5);
+}
+
+// A measurement function written for float alone, whose model names no output space, gives the output space by
+// what it returns, and updates a float Gaussian, with additive noise and without: the space is found by calling the
+// function in the state's scalar, not in double, where its float constants would mix scalars.
+TEST(FloatScalar, AFunctionWrittenForFloatAloneGivesItsOutputSpace)
+{
+    Eigen::Vector2f const left{-10.0f, 0.0f};
+    Eigen::Vector2f const right{10.0f, 0.0f};
+    auto const ranges = [left, right](auto const & inSpace, auto const &, auto const & x) {
+        auto const position = block<Position>(inSpace, x);
+        return Eigen::Vector2f{(position - left).norm(), (position - right).norm()};
+    };
+    auto const noisy =
+        measurementModel(ranges, reads(path<Position>), additiveNoise(Eigen::Matrix2f::Identity().eval()));
+    auto const exact = measurementModel(ranges, reads(path<Position>));
+    auto const prior =
+        GaussianParams<State, float>{Eigen::Vector4f{1.0f, 2.0f, 0.0f, 0.0f}, Eigen::Matrix4f::Identity().eval()};
+    Eigen::Vector2f const z{11.0f, 9.0f};
+    auto const byNoisy = update(prior, observe(Emrys::methods::unscented(), noisy, z));
+    auto const byExact = update(prior, observe(Emrys::methods::unscented(), exact, z));
+    ASSERT_TRUE(byNoisy.has_value());
+    ASSERT_TRUE(byExact.has_value());
+    EXPECT_EQ(byNoisy->branches.front().innovation.residual().size(), 2);
+    EXPECT_EQ(byExact->branches.front().innovation.residual().size(), 2);
 }
 
 // A table of float probabilities takes rows whose sums are one to float's precision, and gives the logarithms of

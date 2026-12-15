@@ -801,7 +801,7 @@ public:
         }
         else if constexpr (Switching)
         {
-            auto const f = internal::PinnedMeasurement<SpaceType, typename Grid_::PathType, M>{
+            auto const f = internal::PinnedMeasurement<Scalar, SpaceType, typename Grid_::PathType, M>{
                 m_state.grid().space(),
                 measurement
             };

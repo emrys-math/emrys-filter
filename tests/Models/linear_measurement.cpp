@@ -257,8 +257,10 @@ TEST(LinearMeasurement, WrapsAPeriodicResidual)
     );
     auto const columns =
         measurementModel(affine(on<Heading>(Vector1{1.0})), outputSpace(RadiansPi<1>{}), additiveNoise(noise));
-    using Resolved =
-        decltype(Emrys::internal::resolveMeasurement(observe(methods::linearized(), columns, Vector1{}), Pose{}));
+    using Resolved = decltype(Emrys::internal::resolveMeasurement<double>(
+        observe(methods::linearized(), columns, Vector1{}),
+        Pose{}
+    ));
     static_assert(std::is_same_v<typename Resolved::Out, RadiansPi<1>>);
     auto const a = Emrys::update(prior, observe(methods::linearized(), compass, Vector1{-3.1}));
     auto const b = Emrys::update(prior, observe(methods::linearized(), function, Vector1{-3.1}));

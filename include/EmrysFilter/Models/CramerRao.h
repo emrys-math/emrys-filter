@@ -360,7 +360,7 @@ public:
         );
         assertTruths(truths);
         auto const observed = internal::modelWith(std::cref(model), args...);
-        auto const resolved = internal::resolveMeasurement(observed, m_space);
+        auto const resolved = internal::resolveMeasurement<Scalar_>(observed, m_space);
         using R = std::remove_cvref_t<decltype(resolved)>;
         static_assert(
             R::HasAdditiveNoise && !R::MixtureNoise,

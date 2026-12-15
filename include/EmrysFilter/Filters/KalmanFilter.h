@@ -460,7 +460,7 @@ public:
     static constexpr bool StagesUpdate = [] {
         if constexpr (isGaussian<Params<Component_>> || IsSqrtGaussian)
         {
-            return internal::stagesAnyUpdate<SpaceType, M>;
+            return internal::stagesAnyUpdate<Scalar, SpaceType, M>;
         }
         else
         {

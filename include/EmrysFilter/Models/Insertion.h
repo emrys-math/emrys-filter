@@ -262,7 +262,7 @@ insert(State & state, Eigen::Index element, Method const & method, Model const &
     using Scalar = typename State::Scalar;
     using Call = Observed<Method, Model const &, internal::NoObservation, Inputs...>;
     auto const call = Call{method, model, internal::NoObservation{}, inputs...};
-    auto const resolved = internal::resolveMeasurement(call, state.space());
+    auto const resolved = internal::resolveMeasurement<Scalar>(call, state.space());
     auto const linearization = internal::insertionLinearization<Scalar, Method>(state, resolved);
     if constexpr (internal::isExpected<std::remove_cvref_t<decltype(linearization)>>)
     {

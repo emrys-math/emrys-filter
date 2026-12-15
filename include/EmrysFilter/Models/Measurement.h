@@ -392,7 +392,7 @@ template <bool Statistics, UncertainInput Prior, Measurement M, typename Sink, t
 [[nodiscard]] decltype(auto)
 updateInto(Prior const & prior, M const & measurement, Sink sink, Reference const & reference = {})
 {
-    auto const resolved = resolveMeasurement(measurement, prior.space());
+    auto const resolved = resolveMeasurement<typename Prior::Scalar>(measurement, prior.space());
     return updateResolved<Statistics>(prior, resolved, std::move(sink), reference);
 }
 
@@ -446,9 +446,9 @@ updateBranchesInto(
  * stages it, one call of the model's function per batch of their means: Linearized, no uncertain input
  * of the call, and a batched function that writes its Jacobians (decisions.md [batched-functions]).
  */
-template <typename Space, typename M>
+template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesUpdate = [] {
-    using R = ResolvedMeasurement<M, Space>;
+    using R = ResolvedMeasurement<Scalar, M, Space>;
     if constexpr (R::HasMethod && R::HasFunction)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
@@ -465,9 +465,9 @@ inline constexpr bool stagesUpdate = [] {
  * an inner method that evaluateEachForUpdate() or evaluatePointsForUpdate() stages (decisions.md
  * [batched-functions], [iterated-update]).
  */
-template <typename Space, typename M>
+template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesIteratedUpdate = [] {
-    using R = ResolvedMeasurement<M, Space>;
+    using R = ResolvedMeasurement<Scalar, M, Space>;
     if constexpr (R::HasMethod && R::HasFunction)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
@@ -504,7 +504,7 @@ inline constexpr bool stagesIteratedUpdate = [] {
  * may read the first \a kept scalars of \a scratch, through \a scratch, whose storage may move.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename Put, typename Scratch>
-    requires(stagesUpdate<Space, M> || stagesIteratedUpdate<Space, M>)
+    requires(stagesUpdate<Scalar, Space, M> || stagesIteratedUpdate<Scalar, Space, M>)
 [[nodiscard]] StagedEvaluations<Scalar>
 evaluateEachForUpdateBy(
     P && policy,
@@ -516,7 +516,7 @@ evaluateEachForUpdateBy(
     Eigen::Index kept = 0
 )
 {
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     using X = typename R::template InMatrix<Scalar>;
     using Y = typename R::template OutMatrix<Scalar>;
@@ -556,7 +556,7 @@ evaluateEachForUpdateBy(
  * there itself.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename MeanAt, typename Scratch>
-    requires stagesUpdate<Space, M>
+    requires stagesUpdate<Scalar, Space, M>
 [[nodiscard]] StagedEvaluations<Scalar>
 evaluateEachForUpdate(
     P && policy,
@@ -586,9 +586,9 @@ evaluateEachForUpdate(
  * whose transform runs in stages (stagesPoints) and a batched function, with any coordinates that
  * affine() names factored out as transformMeasurement() factors them (decisions.md [batched-functions]).
  */
-template <typename Space, typename M>
+template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesPointsUpdate = [] {
-    using R = ResolvedMeasurement<M, Space>;
+    using R = ResolvedMeasurement<Scalar, M, Space>;
     if constexpr (R::HasMethod && R::HasFunction)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
@@ -785,7 +785,7 @@ struct PointsProblem<F, OutputSpace, Read, std::tuple<Inputs...>>
  * for the square-root form, and a RespreadInput at an Iterated update's iterate (iterateEachForUpdate()).
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename ReadAt, typename Scratch>
-    requires(stagesPointsUpdate<Space, M> || stagesIteratedUpdate<Space, M>)
+    requires(stagesPointsUpdate<Scalar, Space, M> || stagesIteratedUpdate<Scalar, Space, M>)
 [[nodiscard]] StagedPoints<Scalar>
 evaluatePointsForUpdateOf(
     P && policy,
@@ -797,7 +797,7 @@ evaluatePointsForUpdateOf(
     Eigen::Index kept = 0
 )
 {
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     auto const & reads = resolved.reads();
     // The function and the blocks read as the update makes them, so that each state's transform is its own, with
@@ -850,7 +850,7 @@ evaluatePointsForUpdateOf(
  * a GaussianMarginal of the blocks the model reads, as updateResolved() reads them.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
-    requires stagesPointsUpdate<Space, M>
+    requires stagesPointsUpdate<Scalar, Space, M>
 [[nodiscard]] StagedPoints<Scalar>
 evaluatePointsForUpdate(
     P && policy,
@@ -886,7 +886,7 @@ evaluatePointsForUpdate(
  * state \a i's update takes in place of a reference, and is, bitwise, the update that iterates itself.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
-    requires stagesIteratedUpdate<Space, M>
+    requires stagesIteratedUpdate<Scalar, Space, M>
 [[nodiscard]] auto
 iterateEachForUpdate(
     P && policy,
@@ -897,7 +897,7 @@ iterateEachForUpdate(
     Scratch & scratch
 )
 {
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     using Reads = typename R::Reads;
     using Prior = std::remove_cvref_t<decltype(stateAt(Eigen::Index{0}))>;
@@ -1113,9 +1113,9 @@ iterateEachForUpdate(
 /** Whether an update by \a M of several %Gaussians in \a Space is staged, by evaluateEachForUpdate(), by
  * evaluatePointsForUpdate(), or by iterateEachForUpdate() (decisions.md [batched-functions]).
  */
-template <typename Space, typename M>
+template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesAnyUpdate =
-    stagesUpdate<Space, M> || stagesPointsUpdate<Space, M> || stagesIteratedUpdate<Space, M>;
+    stagesUpdate<Scalar, Space, M> || stagesPointsUpdate<Scalar, Space, M> || stagesIteratedUpdate<Scalar, Space, M>;
 
 /** The first stages of an update by \a measurement of \a count %Gaussians in \a space, \a stateAt(i) state
  * \a i: evaluateEachForUpdate() at their means where stagesUpdate says so, evaluatePointsForUpdate() where
@@ -1123,7 +1123,7 @@ inline constexpr bool stagesAnyUpdate =
  * given(i) each state's update takes in place of a reference.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
-    requires stagesAnyUpdate<Space, M>
+    requires stagesAnyUpdate<Scalar, Space, M>
 [[nodiscard]] auto
 evaluateForUpdate(
     P && policy,
@@ -1134,7 +1134,7 @@ evaluateForUpdate(
     Scratch & scratch
 )
 {
-    if constexpr (stagesUpdate<Space, M>)
+    if constexpr (stagesUpdate<Scalar, Space, M>)
     {
         return evaluateEachForUpdate<Scalar>(
             std::forward<P>(policy),
@@ -1147,7 +1147,7 @@ evaluateForUpdate(
             scratch
         );
     }
-    else if constexpr (stagesPointsUpdate<Space, M>)
+    else if constexpr (stagesPointsUpdate<Scalar, Space, M>)
     {
         return evaluatePointsForUpdate<Scalar>(std::forward<P>(policy), measurement, space, count, stateAt, scratch);
     }
@@ -1597,15 +1597,15 @@ struct GivenSpaceOf<Space, P, NoSelection>
 /** A measurement's model as a function of the rest of the state and the block named by the path
  * \a P, or the repetitions \a Selection selects of the repeated block it runs through, which together
  * make up a state in \a Space: <tt>(x, p, inputs...)</tt>, with the call's uncertain inputs after
- * them. Holds the measurement \a M resolved against \a Space.
+ * them. Holds the measurement \a M resolved against \a Space, for a state in \a StateScalar.
  */
-template <typename Space, typename P, typename M, typename Selection = NoSelection>
+template <typename StateScalar, typename Space, typename P, typename M, typename Selection = NoSelection>
 class PinnedMeasurement
 {
 public:
 
     /** The measurement, resolved against the whole state's space. */
-    using ResolvedType = ResolvedMeasurement<M, Space>;
+    using ResolvedType = ResolvedMeasurement<StateScalar, M, Space>;
 
 private:
 
@@ -2161,6 +2161,7 @@ namespace internal
 template <
     bool Statistics,
     UncertainInput Prior,
+    typename StateScalar,
     typename Space,
     typename P,
     typename M,
@@ -2170,7 +2171,7 @@ template <
 [[nodiscard]] auto
 updateBranchesWith(
     Prior const & prior,
-    PinnedMeasurement<Space, P, M, Selection> const & f,
+    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value,
     Given const & given = {}
 )
@@ -2255,6 +2256,7 @@ updateBranchesWith(
  */
 template <
     UncertainInput Prior,
+    typename StateScalar,
     typename Space,
     typename P,
     typename M,
@@ -2264,7 +2266,7 @@ template <
 void
 pinnedProblemFor(
     Prior const & prior,
-    PinnedMeasurement<Space, P, M, Selection> const & f,
+    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value,
     std::remove_cvref_t<decltype(f.resolved().space())> const & outputSpace,
     Use const & use
@@ -2275,7 +2277,7 @@ pinnedProblemFor(
     std::apply(
         [&](auto const &... inputs) {
             using Problem = Transform<
-                PinnedMeasurement<Space, P, M, Selection> const,
+                PinnedMeasurement<StateScalar, Space, P, M, Selection> const,
                 OutputSpace,
                 std::remove_cvref_t<decltype(marked)>,
                 Value,
@@ -2289,17 +2291,28 @@ pinnedProblemFor(
 /** \returns the measurement space that pinnedProblemFor(prior, f, value, outputSpace, use) takes,
  * sized as a transform over \a prior and \a value sizes it (sizedOutputSpace())
  */
-template <UncertainInput Prior, typename Space, typename P, typename M, typename Selection, typename Value>
+template <
+    UncertainInput Prior,
+    typename StateScalar,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value>
 [[nodiscard]] std::remove_cvref_t<
-    decltype(std::declval<PinnedMeasurement<Space, P, M, Selection> const &>().resolved().space())>
-pinnedOutputSpace(Prior const & prior, PinnedMeasurement<Space, P, M, Selection> const & f, Value const & value)
+    decltype(std::declval<PinnedMeasurement<StateScalar, Space, P, M, Selection> const &>().resolved().space())>
+pinnedOutputSpace(
+    Prior const & prior,
+    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    Value const & value
+)
 {
     auto const marked = withCross(prior);
     using OutputSpace = std::remove_cvref_t<decltype(f.resolved().space())>;
     return std::apply(
         [&](auto const &... inputs) {
             using Problem = Transform<
-                PinnedMeasurement<Space, P, M, Selection> const,
+                PinnedMeasurement<StateScalar, Space, P, M, Selection> const,
                 OutputSpace,
                 std::remove_cvref_t<decltype(marked)>,
                 Value,
@@ -2367,7 +2380,11 @@ template <
 [[nodiscard]] auto
 updateBranches(Prior const & prior, M const & measurement, GivenBlock<Space, P, Value, Selection> const & pinned)
 {
-    auto const f = PinnedMeasurement<Space, P, M, Selection>{pinned.space, measurement, givenSelection(pinned)};
+    auto const f = PinnedMeasurement<typename Prior::Scalar, Space, P, M, Selection>{
+        pinned.space,
+        measurement,
+        givenSelection(pinned)
+    };
     return updateBranchesWith<Statistics>(prior, f, pinned.value);
 }
 

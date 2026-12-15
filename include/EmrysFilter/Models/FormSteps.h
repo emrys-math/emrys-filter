@@ -1071,7 +1071,7 @@ linearizeMeasurementAtRoot(Space const & space, Reads const & reads, Read const 
  * method: in the measurement space the measurement resolves to there.
  */
 template <typename Scalar, typename Space, typename M>
-using LinearizationOf = MeasurementLinearization<Space, typename ResolvedMeasurement<M, Space>::Out, Scalar>;
+using LinearizationOf = MeasurementLinearization<Space, typename ResolvedMeasurement<Scalar, M, Space>::Out, Scalar>;
 
 /** \returns the covariance of an innovation under a prior with no information in some direction:
  * infinite on the diagonal, so that the log-likelihood it gives is \f$ -\infty \f$ and the NIS zero
@@ -1467,7 +1467,7 @@ updateInPlace(
     using Method = typename M::MethodType;
     using Carry = typename M::CarryType;
     auto const & space = state.space();
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     // The blocks considered, which the fold keeps as the prior has them [consider-states].
     auto const considered = consideredRows(resolved, space);
     if constexpr (isLinearizedAbout<Reference>)
@@ -1663,7 +1663,7 @@ updateInPlace(
     using Lin = LinearizationOf<Scalar, Space, M>;
     using Result = std::expected<FilterUpdate<typename Lin::MeasurementSpaceType, 1, Scalar>, GaussianError>;
     auto const & space = state.space();
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
 
     auto const mean = state.mean();
     if (!mean && mean.error() != GaussianError::Singular)
@@ -1877,7 +1877,7 @@ updateInPlace(
     using Lin = LinearizationOf<Scalar, Space, M>;
     using Result = std::expected<FilterUpdate<typename Lin::MeasurementSpaceType, 1, Scalar>, GaussianError>;
     auto const & space = state.space();
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
 
     auto const mean = state.mean();
     if (!mean && mean.error() != GaussianError::Singular)
@@ -2887,7 +2887,7 @@ propagateRootsEach(
  * whose given(i) state \a i's updateInPlace() takes in place of a reference.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
-    requires stagesIteratedUpdate<Space, M>
+    requires stagesIteratedUpdate<Scalar, Space, M>
 [[nodiscard]] auto
 iterateRootsForUpdate(
     P && policy,
@@ -2898,7 +2898,7 @@ iterateRootsForUpdate(
     Scratch & scratch
 )
 {
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     using Matrix = typename SqrtGaussianParams<Space, Scalar>::MatrixType;
     using Spread = TriangularRoot<Matrix, Eigen::Lower>;
@@ -3048,7 +3048,7 @@ iterateRootsForUpdate(
  * state's updateInPlace() takes in place of a reference.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
-    requires stagesAnyUpdate<Space, M>
+    requires stagesAnyUpdate<Scalar, Space, M>
 [[nodiscard]] auto
 evaluateRootsForUpdate(
     P && policy,
@@ -3059,7 +3059,7 @@ evaluateRootsForUpdate(
     Scratch & scratch
 )
 {
-    if constexpr (stagesUpdate<Space, M>)
+    if constexpr (stagesUpdate<Scalar, Space, M>)
     {
         return evaluateEachForUpdate<Scalar>(
             std::forward<P>(policy),
@@ -3072,7 +3072,7 @@ evaluateRootsForUpdate(
             scratch
         );
     }
-    else if constexpr (stagesPointsUpdate<Space, M>)
+    else if constexpr (stagesPointsUpdate<Scalar, Space, M>)
     {
         return evaluatePointsForUpdateOf<Scalar>(
             std::forward<P>(policy),

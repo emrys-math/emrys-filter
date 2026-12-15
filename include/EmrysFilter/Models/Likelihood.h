@@ -181,7 +181,7 @@ fillLogLikelihoods(
         "consider() is a Kalman update's; a filter that weights points moves no block it does not condition "
         "(decisions.md [consider-states])"
     );
-    auto const resolved = resolveMeasurement(measurement, space);
+    auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     using R = std::remove_cvref_t<decltype(resolved)>;
     if constexpr (R::BatchedLikelihood)
     {

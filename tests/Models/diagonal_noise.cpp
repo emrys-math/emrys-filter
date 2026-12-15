@@ -337,7 +337,7 @@ TEST(DiagonalNoise, ALinearizationHoldsTheDiagonalNoise)
     auto const linearize = [](auto const & model) {
         // The resolved measurement refers to the observed one, which must outlive it.
         auto const observed = observe(Emrys::methods::linearized(), model, fixAt(1));
-        auto const resolved = Emrys::internal::resolveMeasurement(observed, State{});
+        auto const resolved = Emrys::internal::resolveMeasurement<double>(observed, State{});
         return Emrys::internal::linearizeMeasurementAtPoint<double>(
             State{},
             awayFromTheOrigin,

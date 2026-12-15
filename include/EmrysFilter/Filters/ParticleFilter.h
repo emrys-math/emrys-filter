@@ -702,7 +702,7 @@ public:
             m_recordedGuided == Guided && "a Metropolis move is given the measurement of the step it follows"
         );
         auto const & space = m_state.space();
-        auto const sensor = internal::resolveMeasurement(measurement, space);
+        auto const sensor = internal::resolveMeasurement<Scalar_>(measurement, space);
         Eigen::Index const count = m_state.size();
         Eigen::Index const rows = valueDimension(space);
         Eigen::Index const noiseRows = differenceDimension(space);
@@ -1006,7 +1006,7 @@ private:
         Scalar_ const infinity = Eigen::NumTraits<Scalar_>::infinity();
         m_recorded = false;
         auto const & space = m_state.space();
-        auto const sensor = internal::resolveMeasurement(measurement, space);
+        auto const sensor = internal::resolveMeasurement<Scalar_>(measurement, space);
         Eigen::Index const rows = valueDimension(space);
         Eigen::Index const noiseRows = differenceDimension(space);
         // The state moved without noise, normalized: the center of a particle's proposal.
