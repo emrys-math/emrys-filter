@@ -628,12 +628,13 @@ resetCovariance(
  * | Form                         | reset() | local()                  | parent()                 |
  * |------------------------------|---------|--------------------------|--------------------------|
  * | GaussianParams               | yes     | yes                      | yes                      |
- * | SqrtGaussianParams, U-D form | yes     | yes, but not iterated    | yes, but not iterated    |
+ * | SqrtGaussianParams, U-D form | yes     | yes                      | yes                      |
  * | the information forms        | yes     | no                       | no                       |
  *
  * The square-root and U-D forms carry their factor, \f$ G S \f$ triangularized or \f$ G U \f$ with \f$ D \f$
- * by modifiedWeightedGramSchmidt(), and agree with the covariance form. They do not yet take an iterated update with
- * an invariant carry, whose covariance is the prior's linearization. An information form adds information about its
+ * by modifiedWeightedGramSchmidt(), and agree with the covariance form. Under an iterated update whose covariance is
+ * the linearization's at the prior they fold that linearization into their factor and carry it once over the whole
+ * step. An information form adds information about its
  * reference and never solves for the posterior mean that a carry would move the reference to, and a singular precision
  * has none. Each refusal is a compile error on a space where the carry does something.
  */

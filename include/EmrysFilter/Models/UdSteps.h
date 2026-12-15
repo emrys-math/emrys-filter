@@ -210,7 +210,10 @@ private:
  * \f$ \delta \f$ and the factors are carried to the new mean by the carry \a Carry's \f$ G \f$ (carryJacobian(),
  * Emrys::carries), by default the reset Jacobian [covariance-reset], as modifiedWeightedGramSchmidt() of
  * \f$ G U \f$ with the weights \f$ D \f$, which gives the covariance form's carried \f$ G P^+ G^T \f$. \f$ H \f$ and
- * \f$ S_0 \f$ are the statistical linearization of whatever method made them [covariance-update-forms].
+ * \f$ S_0 \f$ are the statistical linearization of whatever method made them [covariance-update-forms]. With
+ * \a kept, optional factors, the posterior's factors are those where it holds them, before the carry: the factors
+ * of the linearization at the prior that an Iterated update under keepsPriorJacobian carries over the whole step
+ * (foldedAtPrior()), while the mean moves by \f$ \delta \f$ of this linearization.
  *
  * The scalars' innovations are independent, so the update's NIS is \f$ \sum_i e_i^2 / \alpha_i \f$ and the
  * log-determinant of the innovation's covariance \f$ \sum_i \log \alpha_i \f$, \f$ U_R \f$ having determinant one.
@@ -245,13 +248,15 @@ template <
     typename MeasurementSpace,
     typename Noise,
     typename Accept = AcceptEvery,
-    std::size_t K = 0>
+    std::size_t K = 0,
+    typename Kept = std::monostate>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoUd(
     UdGaussianParams<Space, Scalar> & state,
     MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     Accept const & accept = {},
-    ConsideredRows<K> const & considered = {}
+    ConsideredRows<K> const & considered = {},
+    Kept const & kept = {}
 )
 {
     using Form = UdGaussianParams<Space, Scalar>;
@@ -413,7 +418,14 @@ foldIntoUd(
 
     // setMean() records the change of the factors too, as UdAccess asks.
     typename Form::VectorType const start = state.mean();
-    if constexpr (!carriesNothing<Carry, Space>)
+    if constexpr (!std::is_same_v<Kept, std::monostate>)
+    {
+        if (kept)
+        {
+            factors = *kept;
+        }
+    }
+    if constexpr (foldCarries<Carry, Space>)
     {
         auto const g = carryJacobian<Carry>(space, start, step);
         typename Form::MatrixType carried = multiply(g, asTriangular<Eigen::Upper>(factors.unitUpper));
@@ -433,7 +445,8 @@ foldIntoUd(
  * reference, the measurement is linearized about it instead, in the mean's chart (linearizeMeasurementAbout(),
  * [linearization-reference]). A measurement that considers blocks is folded by the Joseph form with the whole
  * gain's rows there zeroed, and an Iterated method's iterates keep them at the prior (foldIntoUd(), RootIteration,
- * decisions.md [consider-states]).
+ * decisions.md [consider-states]). An Iterated update under keepsPriorJacobian takes the factors of the
+ * linearization at the prior, carried once over the whole step, as the covariance form does (foldedAtPrior(), #110).
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written (decisions.md
  * [update-outcomes]).
  *
@@ -458,12 +471,6 @@ updateInPlace(
     static_assert(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
-    );
-    static_assert(
-        carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
-        "the U-D form takes carries::local() and carries::parent() under a method that is not iterated (#110): an "
-        "iterated update with an invariant carry takes the covariance form's prior Jacobian, which only the "
-        "covariance form has. Use carries::reset(), or filter in a Gaussian"
     );
     static_assert(
         M::HasMethod,
@@ -491,12 +498,32 @@ updateInPlace(
         Matrix const upper = *state.covarianceRoot();
         auto const spread = std::optional<TriangularRoot<Matrix, Eigen::Upper>>{std::in_place, upper};
         auto const iterated = iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
-        using Result = decltype(foldIntoUd<Carry>(state, iterated->linearization, accept, considered));
+        // Under keepsPriorJacobian the factors are the linearization's at the prior, carried over the whole step.
+        auto const kept = [&] {
+            if constexpr (keepsPriorJacobian<std::remove_cvref_t<decltype(resolved)>>)
+            {
+                return foldedAtPrior<Scalar>(
+                    state,
+                    resolved,
+                    [&](auto & copy, auto const & linearization) {
+                        return foldIntoUd<Uncarried>(copy, linearization, AcceptEvery{}, considered);
+                    },
+                    [](auto const & copy) {
+                        return typename UdGaussianParams<Space, Scalar>::UdType{copy.ud()};
+                    }
+                );
+            }
+            else
+            {
+                return std::monostate{};
+            }
+        }();
+        using Result = decltype(foldIntoUd<Carry>(state, iterated->linearization, accept, considered, kept));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoUd<Carry>(state, iterated->linearization, accept, considered), *iterated);
+        return withIterations(foldIntoUd<Carry>(state, iterated->linearization, accept, considered, kept), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {

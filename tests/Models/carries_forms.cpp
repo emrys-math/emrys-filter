@@ -4,14 +4,14 @@
 // invariant filters written out in plain Eigen. The state puts a pose between two linear blocks, so that the carry's
 // matrix is the identity but at the pose's differences, and the landmarks are seen from the body with a bias of their
 // own, far from the prior mean, so that the step is large and the three carries give three covariances. The
-// information forms refuse every carry but the reset, and the square-root and U-D forms an iterated update with an
-// invariant carry: those are compile errors (Models/compile_errors.cpp).
+// information forms refuse every carry but the reset: that is a compile error (Models/compile_errors.cpp).
 
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Filters/UdKalmanFilter.h>
+#include <EmrysFilter/Models/GroupModels.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
@@ -52,6 +52,9 @@ struct State : Composite<Lead, Pose, SightingBias>
 {};
 
 struct Sightings : Linear<6>
+{};
+
+struct Seen : Linear<3>
 {};
 
 using Vector6 = Eigen::Matrix<double, 6, 1>;
@@ -150,16 +153,16 @@ struct ToUd
     }
 };
 
-// The form's update by \a method and \a carry agrees with the covariance form's by \a expectedMethod, in the mean by
-// the space's minus() and in the covariance relative to its norm.
-template <typename To, typename ExpectedMethod, typename Method, typename Carry>
+// The form's update by \a measurement agrees with the covariance form's by \a expectedMeasurement, in the mean by the
+// space's minus() and in the covariance relative to its norm.
+template <typename To, typename ExpectedMeasurement, typename Measurement>
 void
-expectAgrees(ExpectedMethod const & expectedMethod, Method const & method, Carry const & carry)
+expectSamePosterior(ExpectedMeasurement const & expectedMeasurement, Measurement const & measurement)
 {
     auto expected = Emrys::KalmanFilter{hold(), prior()};
-    ASSERT_TRUE(expected.update(Emrys::observe(expectedMethod, sightings(), observed(), carry)).has_value());
+    ASSERT_TRUE(expected.update(expectedMeasurement).has_value());
     auto form = To::filter();
-    ASSERT_TRUE(form.update(Emrys::observe(method, sightings(), observed(), carry)).has_value());
+    ASSERT_TRUE(form.update(measurement).has_value());
     auto const actual = Emrys::toGaussian(form.state());
     ASSERT_TRUE(actual.has_value());
     State const space{};
@@ -167,6 +170,17 @@ expectAgrees(ExpectedMethod const & expectedMethod, Method const & method, Carry
     Matrix14 const actualCov = actual->covarianceLower().template selfadjointView<Eigen::Lower>();
     Matrix14 const expectedCov = expected.state().covarianceLower().template selfadjointView<Eigen::Lower>();
     EXPECT_LT((actualCov - expectedCov).norm(), 1e-10 * expectedCov.norm());
+}
+
+// The form's update of sightings() by \a method and \a carry agrees with the covariance form's by \a expectedMethod.
+template <typename To, typename ExpectedMethod, typename Method, typename Carry>
+void
+expectAgrees(ExpectedMethod const & expectedMethod, Method const & method, Carry const & carry)
+{
+    expectSamePosterior<To>(
+        Emrys::observe(expectedMethod, sightings(), observed(), carry),
+        Emrys::observe(method, sightings(), observed(), carry)
+    );
 }
 
 template <typename To>
@@ -194,6 +208,57 @@ TYPED_TEST(CarriesForms, SigmaPointsAgreeUnderEachCarry)
     expectAgrees<TypeParam>(spread, methods::cubature(), carries::local());
     expectAgrees<TypeParam>(spread, methods::cubature(), carries::parent());
     expectAgrees<TypeParam>(spread, methods::cubature(), carries::reset());
+}
+
+// Under iterated(linearized()) a measurement whose form matches its carry, observedInLocal() under parent() and
+// observedInParent() under local(), takes the covariance of the linearization at the prior, carried once over the
+// whole step, while the mean iterates: the iterated invariant EKF of Goffin et al. (2024). Any other carry takes the
+// last iterate's. Each form agrees with the covariance form under every carry, and with none named, which is the
+// model's. The noise is not isotropic, so the last iterate's linearization would give another covariance than the
+// prior's.
+TYPED_TEST(CarriesForms, IteratedAgreesUnderEachCarry)
+{
+    using Matrix3 = Eigen::Matrix3d;
+    Matrix3 const noise = Eigen::Vector3d{0.04, 0.09, 0.02}.asDiagonal();
+    auto const sight = Emrys::observedInLocal<Pose>(
+        landmarkA,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Seen{}),
+        Emrys::additiveNoise(noise)
+    );
+    Eigen::Vector3d const lever{0.3, -0.1, 0.2};
+    auto const fix = Emrys::observedInParent<Pose>(
+        lever,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Seen{}),
+        Emrys::additiveNoise(noise)
+    );
+    // Both from a pose well away from the prior mean, so that the iterates move.
+    Vector7 const truth = Emrys::plus<Pose>(poseMean(), Vector6{0.5, -0.4, 0.6, 1.0, 0.8, -1.2});
+    Eigen::Quaterniond const q{truth(3), truth(0), truth(1), truth(2)};
+    Eigen::Vector3d const seen = q.conjugate() * (landmarkA - truth.tail<3>());
+    Eigen::Vector3d const fixed = q * lever + truth.tail<3>();
+    auto const iterated = methods::iterated(methods::linearized());
+    auto const expectEach = [&](auto const & model, Eigen::Vector3d const & z) {
+        expectSamePosterior<TypeParam>(Emrys::observe(iterated, model, z), Emrys::observe(iterated, model, z));
+        expectSamePosterior<TypeParam>(
+            Emrys::observe(iterated, model, z, carries::local()),
+            Emrys::observe(iterated, model, z, carries::local())
+        );
+        expectSamePosterior<TypeParam>(
+            Emrys::observe(iterated, model, z, carries::parent()),
+            Emrys::observe(iterated, model, z, carries::parent())
+        );
+        expectSamePosterior<TypeParam>(
+            Emrys::observe(iterated, model, z, carries::reset()),
+            Emrys::observe(iterated, model, z, carries::reset())
+        );
+    };
+    expectEach(sight, seen);
+    expectEach(fix, fixed);
+    // A plain model states no carry, so the iterated update under each takes the last iterate's linearization.
+    expectAgrees<TypeParam>(iterated, iterated, carries::local());
+    expectAgrees<TypeParam>(iterated, iterated, carries::parent());
 }
 
 // The three carries give three covariances here, so the agreement above is not that of one covariance.

@@ -3177,38 +3177,6 @@ planarSqrtFilter()
     };
 }
 
-#if defined(ITERATED_CARRY_IN_A_SQUARE_ROOT_FORM)  // static_assert: FormSteps.h: the square-root form takes
-[[maybe_unused]] void
-iteratedCarryInASquareRootForm()
-{
-    auto filter = planarSqrtFilter();
-    [[maybe_unused]] auto const updated = filter.update(
-        Emrys::observe(
-            Emrys::methods::iterated(methods::linearized()),
-            headingSeen(),
-            Eigen::Vector2d::Zero(),
-            Emrys::carries::local()
-        )
-    );
-}
-#endif
-
-#if defined(ITERATED_CARRY_IN_A_UD_FORM)  // static_assert: UdSteps.h: the U-D form takes
-[[maybe_unused]] void
-iteratedCarryInAUdForm()
-{
-    auto filter = Emrys::UdKalmanFilter{planarSqrtFilter().model(), *Emrys::toUd(planarPrior())};
-    [[maybe_unused]] auto const updated = filter.update(
-        Emrys::observe(
-            Emrys::methods::iterated(Emrys::methods::unscented()),
-            headingSeen(),
-            Eigen::Vector2d::Zero(),
-            Emrys::carries::parent()
-        )
-    );
-}
-#endif
-
 #if defined(CARRY_IN_AN_INFORMATION_FORM)  // static_assert: FormSteps.h: an information form takes
 [[maybe_unused]] void
 carryInAnInformationForm()

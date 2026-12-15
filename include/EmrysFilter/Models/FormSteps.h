@@ -1178,24 +1178,46 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
     }
 }
 
-/** Whether a form that carries a factor of its covariance, the square-root and U-D forms, carries its update by the
- * carry \a Carry under the method \a Method on \a Space as the covariance form does (#110): any carry where the
- * reset is the identity; otherwise the reset, and an invariant carry under a method that is not iterated. An iterated
- * update with an invariant carry takes the covariance form's prior Jacobian (keepsPriorJacobian), which the factor
- * forms do not fold.
+/** The carry of a fold of the square-root or U-D form that carries its factor by nothing: the fold of an Iterated
+ * update's linearization at the prior, whose factor the update carries once over the whole step (#110,
+ * keepsPriorJacobian).
  */
-template <typename Carry, typename Space, typename Method>
-inline constexpr bool carriesAsTheCovarianceForm = [] {
-    if constexpr (std::is_same_v<Carry, carries::Reset> || hasIdentityReset<Space> || std::is_same_v<Method, NoMethod>)
+struct Uncarried
+{};
+
+/** Whether a fold of the square-root or U-D form carries its factor by the carry \a Carry on \a Space: not for
+ * Uncarried, nor for a carry whose matrix is the identity there (carriesNothing).
+ */
+template <typename Carry, typename Space>
+inline constexpr bool foldCarries = [] {
+    if constexpr (std::is_same_v<Carry, Uncarried>)
     {
-        // With no method, the update's own assertion says so.
-        return true;
+        return false;
     }
     else
     {
-        return !isIterated<Method>;
+        return !carriesNothing<Carry, Space>;
     }
 }();
+
+/** \returns the root of the square-root or U-D form \a state's posterior by \a fold, a call that folds a linearization
+ * into a copy of the form by Uncarried, of the linearization of \a resolved at the prior mean, before any carry: the
+ * factor that an Iterated update under keepsPriorJacobian carries once over the whole step, as the covariance form's
+ * iteratedUpdate() carries its covariance (#110, Goffin et al. 2024). \a get reads the factor from the folded copy.
+ * Nothing where the fold fails, and the update then keeps the last iterate's, as the covariance form does.
+ */
+template <typename Scalar, typename Form, typename R, typename Fold, typename Get>
+[[nodiscard]] auto
+foldedAtPrior(Form const & state, R const & resolved, Fold const & fold, Get const & get)
+{
+    auto atPrior = state;
+    auto const folded = fold(
+        atPrior,
+        linearizeMeasurementAtPoint<Scalar>(state.space(), state.mean(), resolved, resolved.method().method)
+    );
+    using Factor = std::remove_cvref_t<decltype(get(atPrior))>;
+    return folded ? std::optional<Factor>{get(atPrior)} : std::optional<Factor>{};
+}
 
 /** Folds the linearization \a linearization of a measurement into the square-root form \a state
  * (decisions.md [gaussian-forms]): the joint of the innovation and the state has the rectangular root
@@ -1223,6 +1245,10 @@ inline constexpr bool carriesAsTheCovarianceForm = [] {
  * triangularized. At 3D with 24 anchors this took the square-root EKF's step from 1.08 times
  * mherb/kalman's to 0.62 [benchmarks].
  *
+ * With \a kept, an optional root, the posterior's root is it where it holds one, before the carry: the root of the
+ * linearization at the prior that an Iterated update under keepsPriorJacobian carries over the whole step
+ * (foldedAtPrior()), while the mean moves by this linearization's step.
+ *
  * With blocks \a considered, the consider update [consider-states]: the gain \f$ \tilde K \f$ is
  * \f$ K \f$ with its rows there zeroed, so the mean moves by \f$ \tilde K r \f$, and since
  * \f$ \tilde K \f$ is not optimal, the posterior is the Joseph form's,
@@ -1249,13 +1275,15 @@ template <
     typename MeasurementSpace,
     typename Noise,
     typename Accept = AcceptEvery,
-    std::size_t K = 0>
+    std::size_t K = 0,
+    typename Kept = std::monostate>
 [[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
 foldIntoSqrt(
     SqrtGaussianParams<Space, Scalar> & state,
     MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
     Accept const & accept = {},
-    ConsideredRows<K> const & considered = {}
+    ConsideredRows<K> const & considered = {},
+    Kept const & kept = {}
 )
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
@@ -1349,7 +1377,14 @@ foldIntoSqrt(
             return typename Form::MatrixType{blockOf<N, N>(columns, m, 0, n, n)};
         }
     }();
-    if constexpr (!carriesNothing<Carry, Space>)
+    if constexpr (!std::is_same_v<Kept, std::monostate>)
+    {
+        if (kept)
+        {
+            posterior = *kept;
+        }
+    }
+    if constexpr (foldCarries<Carry, Space>)
     {
         auto const g = carryJacobian<Carry>(space, start, step);
         posterior = lowerTriangularRoot(typename Form::MatrixType{multiply(g, posterior)});
@@ -1417,7 +1452,9 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
  * points (evaluateRootsForUpdate(), decisions.md [batched-functions]), the update takes it in place of
  * calling the function, and is the same, bitwise. A measurement that considers blocks is folded by
  * the Joseph form with the gain's rows there zeroed, and an Iterated method's iterates keep them at
- * the prior (foldIntoSqrt(), RootIteration, decisions.md [consider-states]).
+ * the prior (foldIntoSqrt(), RootIteration, decisions.md [consider-states]). An Iterated update under
+ * keepsPriorJacobian takes the root of the linearization at the prior, carried once over the whole step, as the
+ * covariance form does (foldedAtPrior(), #110).
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1443,12 +1480,6 @@ updateInPlace(
     static_assert(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
-    );
-    static_assert(
-        carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
-        "the square-root form takes carries::local() and carries::parent() under a method that is not iterated "
-        "(#110): an iterated update with an invariant carry takes the covariance form's prior Jacobian, which only "
-        "the covariance form has. Use carries::reset(), or filter in a Gaussian"
     );
     static_assert(
         M::HasMethod,
@@ -1505,12 +1536,34 @@ updateInPlace(
                 return iterateMeasurementLinearization<Scalar>(space, state.mean(), spread, resolved);
             }
         }();
-        using Result = decltype(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered));
+        // Under keepsPriorJacobian the root is the linearization's at the prior, carried over the whole step.
+        using Resolved = std::remove_cvref_t<decltype(resolved)>;
+        static_assert(!(keepsPriorJacobian<Resolved> && isGivenIterate<Reference>));
+        auto const kept = [&] {
+            if constexpr (keepsPriorJacobian<Resolved>)
+            {
+                return foldedAtPrior<Scalar>(
+                    state,
+                    resolved,
+                    [&](auto & copy, auto const & linearization) {
+                        return foldIntoSqrt<Uncarried>(copy, linearization, AcceptEvery{}, considered);
+                    },
+                    [](auto const & copy) {
+                        return Matrix{copy.root()};
+                    }
+                );
+            }
+            else
+            {
+                return std::monostate{};
+            }
+        }();
+        using Result = decltype(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered, kept));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered), *iterated);
+        return withIterations(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered, kept), *iterated);
     }
     else if constexpr (isLinearMethod<Method>)
     {

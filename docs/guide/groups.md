@@ -834,9 +834,9 @@ space has a plus() of its own and no group members (see LieGroup). Use carries::
 
 The square-root and U-D forms take the carries by carrying their factors, $G S$ triangularized
 again and $G U$ with $D$ by modified weighted Gram-Schmidt, and agree with the covariance form
-(#110). They refuse at compile time, for now, an iterated update with an invariant carry. The
-information forms
-take the reset alone, since a carry moves their reference to a posterior mean that their update
+(#110), the iterated update with the carry that matches its measurement included, which folds the
+linearization at the prior into the factor and carries it once over the whole step. The information
+forms take the reset alone, since a carry moves their reference to a posterior mean that their update
 does not solve for:
 
 ```cpp
