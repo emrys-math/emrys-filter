@@ -46,10 +46,10 @@ agree(EmrysInvariant const & emrys, Reference const & eigen)
 {
     auto const & mean = emrys.state().mean();
     double const poseError = Emrys::minus(EmrysInvariant::State{}, mean, eigen.mean()).norm();
-    Invariant::Scenario::DifferenceMatrix const bodyCov = eigen.bodyCovariance();
+    Invariant::Scenario::DifferenceMatrix const & cov = eigen.covariance();
     Invariant::Scenario::DifferenceMatrix const difference =
-        (emrys.state().covarianceLower() - bodyCov).template triangularView<::Eigen::Lower>();
-    double const covError = difference.norm() / bodyCov.norm();
+        (emrys.state().covarianceLower() - cov).template triangularView<::Eigen::Lower>();
+    double const covError = difference.norm() / cov.norm();
     Benchmark::consume(mean.sum() + eigen.mean().sum());
     if (poseError < 1e-9 && covError < 1e-9)
     {

@@ -38,20 +38,19 @@ expectAgreement()
         eigen.propagate(run.twist[k]);
         emrys.update(run.sightings[k]);
         eigen.update(run.sightings[k]);
-        Scenario::DifferenceMatrix const bodyCov = eigen.bodyCovariance();
+        Scenario::DifferenceMatrix const & cov = eigen.covariance();
         Scenario::DifferenceMatrix const covError =
-            (emrys.state().covarianceLower() - bodyCov).template triangularView<Eigen::Lower>();
+            (emrys.state().covarianceLower() - cov).template triangularView<Eigen::Lower>();
         ASSERT_LT(Emrys::minus(space, emrys.state().mean(), eigen.mean()).norm(), 1e-9) << "at step " << k;
-        ASSERT_LT(covError.norm(), 1e-9 * bodyCov.norm()) << "at step " << k;
+        ASSERT_LT(covError.norm(), 1e-9 * cov.norm()) << "at step " << k;
     }
 }
 
 // Both implementations, driven through the same simulated run, agree at every step. They compute the same
-// quantities over different differences, the library's over right-side ones and the hand-rolled filter's over
-// left-side ones, which the adjoint of the pose relates exactly, so they differ by rounding; 1e-9, in the pose's
-// differences and relative to the size of the covariance, leaves room for rounding accumulated over 1000 steps and
-// nothing more, since a modeling difference, such as a wrong sign, a transposed rotation, or a missed carry, is of
-// the order of the quantity. The covariance is compared on its lower triangle, the part the library guarantees.
+// quantities over the same differences, in the world frame, by different arithmetic, so they differ by rounding; 1e-9,
+// in the pose's differences and relative to the size of the covariance, leaves room for rounding accumulated over 1000
+// steps and nothing more, since a modeling difference, such as a wrong sign, a transposed rotation, or a missed carry,
+// is of the order of the quantity. The covariance is compared on its lower triangle, the part the library guarantees.
 TEST(InvariantTest, ImplementationsAgree)
 {
     expectAgreement<Invariant::Factorization::WrittenOut>();

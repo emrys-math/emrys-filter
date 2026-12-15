@@ -461,10 +461,9 @@ updateInPlace(
     );
     static_assert(
         carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
-        "the U-D form takes carries::local() and carries::parent() under a method that is not iterated, and "
-        "carries::local() alone under a sigma-point method (#110): an iterated update with an invariant carry takes "
-        "the covariance form's prior Jacobian, and a sigma-point method under carries::parent() its spread in the "
-        "parent frame, which only the covariance form has. Use carries::reset(), or filter in a Gaussian"
+        "the U-D form takes carries::local() and carries::parent() under a method that is not iterated (#110): an "
+        "iterated update with an invariant carry takes the covariance form's prior Jacobian, which only the "
+        "covariance form has. Use carries::reset(), or filter in a Gaussian"
     );
     static_assert(
         M::HasMethod,

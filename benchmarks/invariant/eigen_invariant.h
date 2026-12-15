@@ -9,8 +9,8 @@
 // to the world frame, where its noise is the same. It takes the library's covariance update form and factorization (P -
 // K Pxy^T, with a Cholesky factorization of S without square roots and the gain by substitution); with
 // Factorization::EigenLlt it factorizes S by Eigen's LLT and solves for the gain by its solve() instead, as a user
-// of Eigen writes it. Compare emrys_invariant.h, whose covariance is over right-side differences: the two agree
-// after a change of differences by the adjoint of the pose.
+// of Eigen writes it. Compare emrys_invariant.h, whose pose is in the parent frame, so that its covariance is over
+// the same differences.
 
 #include "scenario.h"
 
@@ -92,13 +92,6 @@ public:
         return m_cov;
     }
 
-    /// The current covariance over right-side differences, in the body frame, as the library holds it.
-    [[nodiscard]] DifferenceMatrix
-    bodyCovariance() const
-    {
-        DifferenceMatrix const toBody = adjoint().inverse();
-        return toBody * m_cov * toBody.transpose();
-    }
 
 private:
 

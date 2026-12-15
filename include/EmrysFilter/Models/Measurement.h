@@ -328,8 +328,6 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         // (decisions.md [linearization-forms]).
         // A spread by axes that can fail gives the update its error when their root does (decisions.md
         // [sigma-point-axes]).
-        // A measurement carried by carries::parent() spreads its points in the parent frame (sidedMethod()).
-        auto const sided = sidedMethod<Reads>(resolved, method);
         // A staged update evaluated the function at the points already, in a batch (decisions.md
         // [batched-functions]).
         auto const transformed = [&] {
@@ -338,7 +336,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                 return std::apply(
                     [&](auto const &... inputs) {
                         return transformGivenPoints(
-                            factoringAffine<false>(sided, resolved),
+                            factoringAffine<false>(method, resolved),
                             reference,
                             f,
                             resolved.space(),
@@ -351,7 +349,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             }
             else
             {
-                return internal::transformMeasurement(resolved, sided, f, read);
+                return internal::transformMeasurement(resolved, method, f, read);
             }
         };
         return internal::withValue(transformed(), [&](auto const & predicted) -> decltype(auto) {
@@ -825,10 +823,7 @@ evaluatePointsForUpdateOf(
             }();
             return evaluatePointsForEach<Scalar>(
                 std::forward<P>(policy),
-                factoringAffine<false>(
-                    sidedMethod<std::remove_cvref_t<decltype(reads)>>(resolved, pointsMethodOf(resolved.method())),
-                    resolved
-                ),
+                factoringAffine<false>(pointsMethodOf(resolved.method()), resolved),
                 count,
                 [&](Eigen::Index i, auto const & use) {
                     readAt(i, reads, [&](auto const & read) {

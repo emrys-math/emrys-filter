@@ -56,7 +56,7 @@ change, when the questions below are closed.
   [lie-groups] says each pose space has "the side its increment is applied on".
 - **The sides are named right and left**, for where $\mathrm{Exp}(\delta)$ sits in the product
   (§2), wherever the text means a side: "right-side differences". *Amended 2026-12-13 by Q9:* the API's
-  names say the frame instead, local or parent, as `roots::parent()` and `carries::parent()` do.
+  names say the frame instead, local or parent, as `frames::Parent` and `carries::parent()` do.
   Body and world fit only a pose from body to world coordinates, and say only what a side means
   for one, or what a sensor measures (decided 2026-11-19, recorded 2026-11-27).
 - **The side belongs to the update, as a policy** (§5). [covariance-reset] has the reset alone.
@@ -197,9 +197,9 @@ identity. For `Composite<Attitude, Bias>` at `a` with any bias:
  0.000  0.000  0.000  0.000  0.000  1.000
 ```
 
-`hasIdentityAdjoint<S>` is true of a space whose adjoint is the identity at every value, a group
-under addition or a `Composite` or `Repeated` of such, and the adjoint carry (§5) does nothing
-there.
+`isAbelian<S>` is true of a space whose product commutes, so that its adjoint is the identity at
+every value: a group under addition, or a `Composite` or `Repeated` of such. The adjoint carry
+(§5) does nothing there, and such a group takes no frame (Q14).
 
 `Checks/GroupChecks.h` checks a group's members against each other, for the author of a group written from
 scratch to run in a test. No umbrella header includes it, and its functions are in `Emrys::checks`.
@@ -399,6 +399,18 @@ covariance after an update. That is why the side is a policy of the update (§5)
 > - [lie-groups], [covariance-carries], [pose-parts], [group-models], [sigma-point-axes], and
 >   [fixed-step-models] are rewritten with the code, and the benchmark's EmrysFilter side becomes a
 >   pose in the parent frame.
+>
+> *Spelled 2026-12-15:* the frame is a template parameter of each group whose product does not
+> commute, the types `frames::Local`, the default, and `frames::Parent`, in place of
+> `InParentFrame<G>`: `struct WorldAttitude : UnitQuaternion<frames::Parent> {};` and
+> `PoseGroup<WorldAttitude, Position, frames::Parent>`, the pose's frame last. A group that commutes
+> takes none, and one written from scratch that declares both `abelian` and a `Frame` is a compile
+> error. `hasIdentityAdjoint<S>` is renamed `isAbelian<S>`. The conversion is `asSpace<Target>(g)`,
+> exact, refusing any target but the same group in the other frame. An iterated sigma-point method
+> moves each iterate's spread by the reset and carries the last linearization's posterior once, over
+> the whole step; no source gives it, and one iteration is the update without iterating. A particle
+> filter and the Cramér-Rao bound refuse noise in the other frame, which would turn with each
+> particle or true state.
 
 Sigma-point methods are the exception to "changes no estimate". Under `Unscented` and `Cubature`
 the two sides differ, by up to 0.9 rad in the first step at a prior of 1.2 rad standard deviation
@@ -822,8 +834,8 @@ space has a plus() of its own and no group members (see LieGroup). Use carries::
 
 The square-root and U-D forms take the carries by carrying their factors, $G S$ triangularized
 again and $G U$ with $D$ by modified weighted Gram-Schmidt, and agree with the covariance form
-(#110). They refuse at compile time, for now, an iterated update with an invariant carry and
-`carries::parent()` under a sigma-point method, the two that Q14 reshapes. The information forms
+(#110). They refuse at compile time, for now, an iterated update with an invariant carry. The
+information forms
 take the reset alone, since a carry moves their reference to a posterior mean that their update
 does not solve for:
 
@@ -1651,9 +1663,12 @@ raised, and the decision follows it.
 13. *Decided and built 2026-12-14:* a sigma-point method factors a group block out, carrying each
     point's Jacobian to the charts at the block's mean and the output's mean; not exact, its error
     of fourth order in the spread. (§7)
-14. *Decided 2026-12-14, not built:* a group space says which frame its differences are in,
-    `InParentFrame<G>` for the parent frame; the carries stay the update's, each the identity
-    in its own frame; a sigma-point method spreads in the space's frame. (§2)
+14. *Decided 2026-12-14, spelled 2026-12-15, built but `asSpace<>()` and the benchmark:* a group
+    whose product does not commute takes the frame of its differences as a template parameter,
+    `frames::Local` or `frames::Parent`; `isAbelian<S>`; the carries stay the update's, each the
+    identity in its own frame; a sigma-point method spreads in the space's frame and defaults to
+    the reset; noise names its frame, `localFrame(Q)` or `parentFrame(Q)`, and is turned at the
+    step's mean. (§2)
 15. *Decided 2026-12-15, not built, the first family's name open:* a rotation's chart is a
     template parameter, a generating function as in Barfoot et al. (2021), with two families
     of one parameter, the Gibbs vector and the modified Rodrigues parameters as aliases, and

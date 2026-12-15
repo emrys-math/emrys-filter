@@ -3068,38 +3068,6 @@ plainMatrixOnAPoseVector()
 }
 #endif
 
-#if defined(FRAME_NAMED_WITHOUT_ITS_CARRY)  // static_assert: IteratedUpdate.h: the frame this method spreads in is not
-[[maybe_unused]] void
-frameNamedWithoutItsCarry()
-{
-    auto const heading = Emrys::measurementModel(
-        [](auto const & x) {
-            return x.template segment<2>(1).eval();
-        },
-        Emrys::outputSpace(Offset{}),
-        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
-    );
-    auto const prior =
-        Emrys::GaussianParams<Planar>{Emrys::ValueVector<Planar>::Zero(), Emrys::DifferenceMatrix<Planar>::Identity()};
-    [[maybe_unused]] auto const posterior = Emrys::update(
-        prior,
-        Emrys::observe(
-            Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()),
-            heading,
-            Eigen::Vector2d::Zero()
-        )
-    );
-}
-#endif
-
-#if defined(FRAME_ROOT_THAT_CAN_FAIL)  // static_assert: Roots.h: a spread in a frame, roots::local() or
-[[maybe_unused]] void
-frameRootThatCanFail()
-{
-    [[maybe_unused]] auto const axes = Emrys::roots::local(Emrys::roots::triangular<Eigen::Lower>());
-}
-#endif
-
 #if defined(LOCAL_FRAME_ON_A_COMPOSITE)  // static_assert: NamedArguments.h: localFrame(Q) and parentFrame(Q) place
 [[maybe_unused]] void
 localFrameOnAComposite()
@@ -3225,13 +3193,18 @@ iteratedCarryInASquareRootForm()
 }
 #endif
 
-#if defined(PARENT_CARRY_UNDER_SIGMA_POINTS_IN_A_UD_FORM)  // static_assert: UdSteps.h: the U-D form takes
+#if defined(ITERATED_CARRY_IN_A_UD_FORM)  // static_assert: UdSteps.h: the U-D form takes
 [[maybe_unused]] void
-parentCarryUnderSigmaPointsInAUdForm()
+iteratedCarryInAUdForm()
 {
     auto filter = Emrys::UdKalmanFilter{planarSqrtFilter().model(), *Emrys::toUd(planarPrior())};
     [[maybe_unused]] auto const updated = filter.update(
-        Emrys::observe(Emrys::methods::unscented(), headingSeen(), Eigen::Vector2d::Zero(), Emrys::carries::parent())
+        Emrys::observe(
+            Emrys::methods::iterated(Emrys::methods::unscented()),
+            headingSeen(),
+            Eigen::Vector2d::Zero(),
+            Emrys::carries::parent()
+        )
     );
 }
 #endif
@@ -3387,47 +3360,6 @@ parentCarryOnANonGroup()
         prior,
         Emrys::observe(Emrys::methods::linearized(), seen, Eigen::Vector2d::Zero(), Emrys::carries::parent())
     );
-}
-#endif
-
-#if defined(PARENT_ROOT_ON_A_NON_GROUP)  // static_assert: Roots.h: and this input's space is not one
-[[maybe_unused]] void
-parentRootOnANonGroup()
-{
-    auto const prior =
-        Emrys::GaussianParams<Odd>{Emrys::ValueVector<Odd>::Zero(), Emrys::DifferenceMatrix<Odd>::Identity()};
-    auto const hold = Emrys::processModel(
-        [](auto const & x, double) {
-            return x.eval();
-        },
-        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>::Identity())
-    );
-    [[maybe_unused]] auto const predicted = Emrys::propagate(
-        prior,
-        Emrys::fixedStep(hold, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))
-    );
-}
-#endif
-
-#if defined(PARENT_ROOT_FROM_A_FACTOR)  // static_assert: TransformArgs.h: not from a square-root form's factor
-[[maybe_unused]] void
-parentRootFromAFactor()
-{
-    auto const hold = Emrys::processModel(
-        [](auto const & x, double) {
-            return x.eval();
-        },
-        Emrys::additiveNoise(Emrys::DifferenceMatrix<Planar>::Identity())
-    );
-    auto filter = Emrys::SqrtKalmanFilter{
-        Emrys::fixedStep(hold, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent())),
-        Emrys::SqrtGaussianParams<Planar>{
-            Planar{},
-            Emrys::ValueVector<Planar>::Zero(),
-            Emrys::DifferenceMatrix<Planar>::Identity()
-        }
-    };
-    [[maybe_unused]] auto const propagated = filter.propagate();
 }
 #endif
 

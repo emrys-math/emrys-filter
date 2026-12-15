@@ -589,9 +589,10 @@ resetCovariance(
  * Composite takes the carry in its own frame. A carry is a policy of a filter's update alone: every other operation
  * that moves a mean keeps the distribution, by the reset.
  *
- * Under a sigma-point method the update spreads its points from the space's differences, and the carry of the space's
- * own frame keeps the error the points were spread in, which is UKF-M of \ref Brossard2020 in that frame. These pairs
- * have a source:
+ * Under a sigma-point method the update spreads its points from the space's differences whatever its carry, and the
+ * carry of the space's own frame keeps the error the points were spread in, which is UKF-M of \ref Brossard2020 in
+ * that frame. A model of a known form names the carry its form matches as its default under Linearized
+ * (observedInParent(), observedInLocal()); under any other method the default is the reset. These pairs have a source:
  *
  * | Carry    | Linearized                           | A sigma-point method                                 |
  * |----------|--------------------------------------|------------------------------------------------------|
@@ -606,12 +607,13 @@ resetCovariance(
  * prior, carried once over the whole step, a case the paper derives for local() and states for parent(); under
  * reset(), and on any other measurement, it is the last iterate's, as decisions.md [iterated-update] says, which is
  * the paper's iterated EKF on the group under reset(). An iterated sigma-point method, the iterated posterior
- * linearization filter, spreads each iterate's points in its carry's frame, by the posterior covariance carried to the
- * iterate by the carry, so that under parent() it is that filter of the parent frame's error.
+ * linearization filter, spreads each iterate's points from the space's differences by the posterior covariance moved
+ * to the iterate by the reset, which keeps the distribution, and carries the last linearization's posterior once,
+ * over the whole step, by its carry; one iteration is the update without iterating. No source gives this filter under
+ * an invariant carry.
  *
- * A default is always a pair with a source. A pair without one keeps neither frame's error from the spread through
- * the carry, and loses what its sources show for the matched pairs, though each step is correct; it compiles only
- * when the update names both its frame and its carry.
+ * A carry other than the one of the space's frame under a sigma-point method keeps an error the points were not spread
+ * in, which no source describes; each step is still correct to first order.
  *
  * Under a matched pair the library's sigma-point filter is UKF-M in its frame, and departs from \ref Brossard2020
  * "Brossard, Barrau, and Bonnabel (2020)" step for step in three places. UKF-M propagates the mean through the model
@@ -623,18 +625,17 @@ resetCovariance(
  *
  * The forms of the Gaussian take the carries as follows (#110):
  *
- * | Form                         | reset() | local()                  | parent()                               |
- * |------------------------------|---------|--------------------------|----------------------------------------|
- * | GaussianParams               | yes     | yes                      | yes                                    |
- * | SqrtGaussianParams, U-D form | yes     | yes, but not iterated    | yes, but not iterated or sigma-point   |
- * | the information forms        | yes     | no                       | no                                     |
+ * | Form                         | reset() | local()                  | parent()                 |
+ * |------------------------------|---------|--------------------------|--------------------------|
+ * | GaussianParams               | yes     | yes                      | yes                      |
+ * | SqrtGaussianParams, U-D form | yes     | yes, but not iterated    | yes, but not iterated    |
+ * | the information forms        | yes     | no                       | no                       |
  *
  * The square-root and U-D forms carry their factor, \f$ G S \f$ triangularized or \f$ G U \f$ with \f$ D \f$
  * by modifiedWeightedGramSchmidt(), and agree with the covariance form. They do not yet take an iterated update with
- * an invariant carry, whose covariance is the prior's linearization, nor parent() under a sigma-point method, which
- * spreads in the parent frame. An information form adds information about its reference and never solves for the
- * posterior mean that a carry would move the reference to, and a singular precision has none. Each refusal is a
- * compile error on a space where the carry does something.
+ * an invariant carry, whose covariance is the prior's linearization. An information form adds information about its
+ * reference and never solves for the posterior mean that a carry would move the reference to, and a singular precision
+ * has none. Each refusal is a compile error on a space where the carry does something.
  */
 namespace carries
 {

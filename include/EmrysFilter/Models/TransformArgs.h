@@ -928,29 +928,7 @@ public:
             using Input = std::remove_cvref_t<decltype(input)>;
             Index const d = input.differenceDimension();
             auto const take = [&](auto const & entry) {
-                using Entry = std::remove_cvref_t<decltype(entry)>;
-                if constexpr (internal::isParentRoot<Entry>)
-                {
-                    // Axes that need the mean: the root of the covariance in left-side differences, brought back.
-                    if constexpr (requires { input.root(); })
-                    {
-                        // False here. MSVC takes this requires-expression as the condition above and not inside
-                        // the static_assert, where it reports a missing member.
-                        static_assert(
-                            !internal::isParentRoot<Entry>,
-                            "roots::parent() spreads from a covariance so far, not from a square-root form's "
-                            "factor (docs/guide/groups.md): filter in a Gaussian"
-                        );
-                    }
-                    using Root = std::remove_cvref_t<decltype(symmetricCov(input))>;
-                    typename Moments<std::remove_cvref_t<decltype(input.space())>, Scalar>::VectorType const mean =
-                        input.mean();
-                    return typename Root::PlainObject{entry.rootAt(input.space(), mean, symmetricCov(input))};
-                }
-                else
-                {
-                    return internal::rootValue(internal::inputRoot(entry, input));
-                }
+                return internal::rootValue(internal::inputRoot(entry, input));
             };
             if constexpr (I == ArgInfo::spreadPosition && !internal::isOwnAxes<A>)
             {
@@ -959,29 +937,6 @@ public:
             else
             {
                 result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) = take(internal::InputAxes<Input>{});
-            }
-        });
-        return result;
-    }
-
-    /** \returns the adjoint by which the roots::Parent axes \a axes bring the joint input's local frame to its
-     * parent frame: the identity, with the input that root() spreads by \a axes at its mean
-     * (roots::Parent::adjointAt()), for a transform that roots some of the input's coordinates alone (decisions.md
-     * [affine-coordinates]).
-     */
-    template <typename A>
-    [[nodiscard]] InputMatrix
-    spreadAdjoint(A const & axes) const
-    {
-        InputMatrix result = InputMatrix::Identity(m_inputDifferenceSize, m_inputDifferenceSize);
-        forEachUncertain([&]<std::size_t I>(auto const & input) {
-            if constexpr (I == ArgInfo::spreadPosition)
-            {
-                Index const d = input.differenceDimension();
-                typename Moments<std::remove_cvref_t<decltype(input.space())>, Scalar>::VectorType const mean =
-                    input.mean();
-                result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) =
-                    axes.adjointAt(input.space(), mean);
             }
         });
         return result;

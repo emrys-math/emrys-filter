@@ -3546,7 +3546,15 @@ struct FramedNoisePart
     Eigen::Index values;       ///< the group's first value coordinate in the state
     Eigen::Index differences;  ///< the group's first difference coordinate in the state
     Eigen::Index start;        ///< the part's first difference coordinate within the group
-    Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic> q;  ///< the part's block of \f$ Q \f$, as placed
+    /// the part's block of \f$ Q \f$, as placed, held within the group's difference dimension
+    Eigen::Matrix<
+        Scalar,
+        Eigen::Dynamic,
+        Eigen::Dynamic,
+        Eigen::ColMajor,
+        maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>,
+        maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>>
+        q;
 
     /** Takes the part's block in \a m, a covariance over the state's differences in which it was added as placed,
      * into the group's differences at \a next, the state's values: \f$ m \mathrel{+}= A q A^T \f$ over the group's
@@ -3566,7 +3574,16 @@ struct FramedNoisePart
         Eigen::Index const d = differenceDimension(unit);
         Eigen::Index const n = q.rows();
         auto const a = adjoint.middleCols(start, n);
-        m.block(differences, differences, d, d) += a * q * a.transpose();
+        Eigen::Matrix<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            Eigen::ColMajor,
+            maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>,
+            maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>>
+            aq(d, n);
+        aq.noalias() = a * q;
+        m.block(differences, differences, d, d).noalias() += aq * a.transpose();
         m.block(differences + start, differences + start, n, n) -= q;
     }
 };
@@ -3758,7 +3775,7 @@ framedNoisePart([[maybe_unused]] Space const & space, [[maybe_unused]] Part cons
             BlockRows const values = rowsOf.template operator()<UnitPath, false>();
             BlockRows const differences = rowsOf.template operator()<UnitPath, true>();
             BlockRows const rows = rowsOf.template operator()<Path, true>();
-            using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+            using Dense = decltype(FramedNoisePart<Unit, Scalar, false>::q);
             Dense q = Dense::Zero(rows.size, rows.size);
             addSpectralDensity(q, BlockRows{0, rows.size}, NoisePartPlacement<Part>::value(part), scale);
             return std::tuple{FramedNoisePart<Unit, Scalar, std::is_same_v<Frame, frames::Parent>>{

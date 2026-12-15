@@ -17,7 +17,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `offset()` | | `on()` | | |
 | `additiveNoise()` | | `on()`, `onEach()`, `std::cref()` | | |
 | `continuousNoise()` | | `on()` | | |
-| `on()` | | `localFrame()` | | |
+| `on()` | | `localFrame()`, `parentFrame()` | | |
 | `byMode()` | | `when()`, `otherwise()` | | |
 | `observe()` | `consider()`, `linearizedAbout()` | `sure()` | `methods::`, `updates::`, `roots::` | |
 | `propagate()` | `linearizedAbout()` | `sure()` | `methods::`, `execution::` | |
@@ -77,6 +77,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `on()` | `reads()`, `affine()`, `offset()`, `additiveNoise()`, `continuousNoise()`, `Product{}` |
 | `onEach()` | `affine()`, `additiveNoise()`, `Product{}` |
 | `otherwise()` | `byMode()` |
+| `parentFrame()` | `on()` |
 | `shared()` | `affine()` |
 | `std::cref()` | `additiveNoise()` |
 | `sure()` | `transform()`, `observe()`, `propagate()` |

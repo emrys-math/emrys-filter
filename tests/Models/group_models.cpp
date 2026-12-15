@@ -300,6 +300,48 @@ TEST(GroupModels, NoiseInTheBodysFrameIsTurnedIntoTheParentFrame)
     );
 }
 
+// Noise given in the parent frame, parentFrame(Q), on a pose in its local frame: it is turned by the inverse adjoint at
+// the step's mean, so that the filter's covariance stays related by the adjoint to that of a filter in the parent frame
+// given the same matrices in its own frame.
+TEST(GroupModels, NoiseInTheParentFrameIsTurnedIntoTheLocalFrame)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    Eigen::Matrix<double, 9, 9> const twistNoise = 0.01 * Eigen::Matrix<double, 9, 9>::Identity();
+    Eigen::Matrix3d const turning = Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal();
+    Eigen::Matrix3d const pushing = Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal();
+    auto const local = Emrys::blockwise(
+        Emrys::localVelocity<Body, Twist>(Emrys::continuousNoise(
+            Emrys::on<Attitude>(Emrys::parentFrame(turning)),
+            Emrys::on<Velocity>(Emrys::parentFrame(pushing))
+        )),
+        Emrys::RandomWalk<Bias>{0.001}
+    );
+    auto const world = Emrys::blockwise(
+        Emrys::localVelocity<WorldBody, Twist>(
+            Emrys::continuousNoise(Emrys::on<WorldAttitude>(turning), Emrys::on<Velocity>(Emrys::parentFrame(pushing)))
+        ),
+        Emrys::RandomWalk<Bias>{0.001}
+    );
+    double const dt = 0.5;
+    StateVector const mean = priorMean();
+    StateMatrix const localCov = priorCovariance();
+    auto const toWorld = [](StateVector const & x) {
+        StateMatrix a = StateMatrix::Identity();
+        a.topLeftCorner<9, 9>() = Emrys::adjoint<Body>(x.head<10>().eval());
+        return a;
+    };
+    StateMatrix const worldCov = toWorld(mean) * localCov * toWorld(mean).transpose();
+    auto const input = GaussianParams<Twist>{twist, twistNoise};
+    auto const fromLocal =
+        Emrys::propagate(methods::linearized(), GaussianParams<State>{mean, localCov}, local, dt, input);
+    auto const fromWorld =
+        Emrys::propagate(methods::linearized(), GaussianParams<WorldState>{mean, worldCov}, world, dt, input);
+    EXPECT_LT(Emrys::minus<WorldState>(fromWorld.mean(), fromLocal.mean()).norm(), 1e-12);
+    StateMatrix const a = toWorld(fromLocal.mean());
+    EXPECT_LT((full(fromWorld) - a * full(fromLocal) * a.transpose()).norm(), 1e-11);
+}
+
 // Every form of the Gaussian turns noise given in the other frame than the pose's as the covariance form does, with
 // the model and with a fixed step of it.
 TEST(GroupModels, EveryFormTurnsNoiseInTheOtherFrame)
@@ -526,9 +568,11 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
 }
 
 // The body falling under gravity with no other force, over its whole pose: X' = (R, v + g dt, p + v dt + g dt^2 / 2).
-// The dynamics are group-affine, so over the pose's local differences the Jacobian is the same at every estimate, and
-// the function writes it. It counts its calls in \a calls, and in \a differentiated those made in a scalar other than
-// double, which a method that differentiated it would make.
+// The dynamics are group-affine, so over the pose's differences in either frame the Jacobian is the same at every
+// estimate, and the function writes it: in the local frame the identity with dt I from velocity to position, and in
+// the parent frame also g^ dt and g^ dt^2 / 2 from attitude to velocity and position. It counts its calls in \a calls,
+// and in \a differentiated those made in a scalar other than double, which a method that differentiated it would make.
+template <typename Pose = Body>
 auto
 fallingStep(int & calls, int & differentiated)
 {
@@ -541,8 +585,8 @@ fallingStep(int & calls, int & differentiated)
         }
         Eigen::Matrix<T, 3, 1> const gravity{T(0), T(0), T(-9.81)};
         auto y = Emrys::zeros<T>(out);
-        auto pose = block<Body>(out, y);
-        pose = block<Body>(in, x);
+        auto pose = block<Pose>(out, y);
+        pose = block<Pose>(in, x);
         Eigen::Matrix<T, 3, 1> const velocity = pose.template segment<3>(4);
         pose.template segment<3>(4) += T(dt) * gravity;
         pose.template segment<3>(7) += T(dt) * velocity + T(0.5 * dt * dt) * gravity;
@@ -552,35 +596,46 @@ fallingStep(int & calls, int & differentiated)
             auto && j = Emrys::jacobian(output);
             j.setIdentity();
             j.block(6, 3, 3, 3) = T(dt) * Eigen::Matrix<T, 3, 3>::Identity();
+            if constexpr (std::is_same_v<typename Pose::Frame, frames::Parent>)
+            {
+                Eigen::Matrix<T, 3, 3> turn;
+                turn << T(0), -gravity(2), gravity(1), gravity(2), T(0), -gravity(0), -gravity(1), gravity(0), T(0);
+                j.block(3, 0, 3, 3) = T(dt) * turn;
+                j.block(6, 0, 3, 3) = T(0.5 * dt * dt) * turn;
+            }
         }
     };
 }
 
 // The falling body's model, declared affine() in its pose: f(X boxplus d) boxminus f(X) = F d at every X
 // (decisions.md [affine-coordinates]).
+template <typename Pose = Body>
 auto
 falling(int & calls, int & differentiated)
 {
+    using Rotation = std::conditional_t<std::is_same_v<Pose, Body>, Attitude, WorldAttitude>;
     return Emrys::processModel(
-        fallingStep(calls, differentiated),
+        fallingStep<Pose>(calls, differentiated),
         Emrys::writesJacobians(),
-        Emrys::reads(path<Body>),
-        Emrys::writes(path<Body>),
-        Emrys::affine(path<Body>),
-        Emrys::continuousNoise(Emrys::on<Attitude>(1e-4), Emrys::on<Velocity>(1e-3))
+        Emrys::reads(path<Pose>),
+        Emrys::writes(path<Pose>),
+        Emrys::affine(path<Pose>),
+        Emrys::continuousNoise(Emrys::on<Rotation>(1e-4), Emrys::on<Velocity>(1e-3))
     );
 }
 
 // The same model with no affine() named, whose Jacobian is taken at each step's mean.
+template <typename Pose = Body>
 auto
 fallingEachStep(int & calls, int & differentiated)
 {
+    using Rotation = std::conditional_t<std::is_same_v<Pose, Body>, Attitude, WorldAttitude>;
     return Emrys::processModel(
-        fallingStep(calls, differentiated),
+        fallingStep<Pose>(calls, differentiated),
         Emrys::writesJacobians(),
-        Emrys::reads(path<Body>),
-        Emrys::writes(path<Body>),
-        Emrys::continuousNoise(Emrys::on<Attitude>(1e-4), Emrys::on<Velocity>(1e-3))
+        Emrys::reads(path<Pose>),
+        Emrys::writes(path<Pose>),
+        Emrys::continuousNoise(Emrys::on<Rotation>(1e-4), Emrys::on<Velocity>(1e-3))
     );
 }
 
@@ -723,6 +778,40 @@ TEST(GroupModels, AFixedStepCachesTheTransitionOfAGroupAffineBlock)
     EXPECT_LT((full(cached) - full(eachStep)).norm(), 1e-13);
     // The cached step evaluates the function once, for the mean, and the step at the mean once more.
     EXPECT_EQ(calls - callsBefore, 2);
+    EXPECT_EQ(differentiated, 0);
+}
+
+// The same in the parent frame: the cache holds F over the parent frame's differences, gravity's turn included.
+TEST(GroupModels, AFixedStepCachesTheTransitionOfAGroupAffineBlockInTheParentFrame)
+{
+    int calls = 0;
+    int differentiated = 0;
+    double const dt = 0.1;
+    auto const fixed = Emrys::FixedStepModel{
+        Emrys::blockwise(falling<WorldBody>(calls, differentiated), Emrys::RandomWalk<Bias>{1e-6}),
+        WorldState{},
+        dt,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
+    static_assert(decltype(fixed)::FixesTransition);
+    Eigen::Matrix3d gravityTurn;
+    gravityTurn << 0.0, 9.81, 0.0, -9.81, 0.0, 0.0, 0.0, 0.0, 0.0;
+    Eigen::Matrix<double, 9, 9> f = Eigen::Matrix<double, 9, 9>::Identity();
+    f.block<3, 3>(6, 3) = dt * Eigen::Matrix3d::Identity();
+    f.block<3, 3>(3, 0) = dt * gravityTurn;
+    f.block<3, 3>(6, 0) = 0.5 * dt * dt * gravityTurn;
+    EXPECT_LT((fixed.transition().topLeftCorner<9, 9>() - f).norm(), 1e-14);
+
+    auto const prior = GaussianParams<WorldState>{priorMean(2.0), priorCovariance()};
+    auto const cached = Emrys::propagate(prior, fixed);
+    auto const eachStep = Emrys::propagate(
+        methods::linearized(),
+        prior,
+        Emrys::blockwise(fallingEachStep<WorldBody>(calls, differentiated), Emrys::RandomWalk<Bias>{1e-6}),
+        dt
+    );
+    EXPECT_LT(Emrys::minus<WorldState>(cached.mean(), eachStep.mean()).norm(), 1e-13);
+    EXPECT_LT((full(cached) - full(eachStep)).norm(), 1e-13);
     EXPECT_EQ(differentiated, 0);
 }
 

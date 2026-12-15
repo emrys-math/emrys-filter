@@ -5,8 +5,7 @@
 // matrix is the identity but at the pose's differences, and the landmarks are seen from the body with a bias of their
 // own, far from the prior mean, so that the step is large and the three carries give three covariances. The
 // information forms refuse every carry but the reset, and the square-root and U-D forms an iterated update with an
-// invariant carry and carries::parent() under a sigma-point method: those are compile errors
-// (Models/compile_errors.cpp).
+// invariant carry: those are compile errors (Models/compile_errors.cpp).
 
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/UdGaussian.h>
@@ -184,15 +183,16 @@ TYPED_TEST(CarriesForms, LinearizedAgreesUnderEachCarry)
     expectAgrees<TypeParam>(methods::linearized(), methods::linearized(), carries::reset());
 }
 
-// Under a sigma-point method the covariance form spreads in the local frame under local() and reset(), and the factor
-// forms from their own factor, whose triangle the covariance form is given (decisions.md [sigma-point-axes]).
-TYPED_TEST(CarriesForms, SigmaPointsAgreeUnderTheLocalCarryAndTheReset)
+// Under a sigma-point method every form spreads from the space's differences whatever the carry, the factor forms from
+// their own factor, whose triangle the covariance form is given (decisions.md [sigma-point-axes]).
+TYPED_TEST(CarriesForms, SigmaPointsAgreeUnderEachCarry)
 {
     auto const spread = methods::spread(
         methods::cubature(),
         Emrys::roots::triangular<TypeParam::RootTriangle>(Emrys::roots::pivoted())
     );
     expectAgrees<TypeParam>(spread, methods::cubature(), carries::local());
+    expectAgrees<TypeParam>(spread, methods::cubature(), carries::parent());
     expectAgrees<TypeParam>(spread, methods::cubature(), carries::reset());
 }
 

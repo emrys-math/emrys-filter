@@ -1104,30 +1104,6 @@ axesOf(Method const & method)
     }
 }
 
-/** \returns the sigma-point method \a method with its points spread in the parent frame of a Lie group: its rule
- * by roots::Parent over its own axes, or itself if it is spread so already (docs/guide/groups.md)
- */
-template <typename Method>
-[[nodiscard]] constexpr auto
-atParentRoot(Method const & method)
-{
-    if constexpr (isSpread<Method>)
-    {
-        if constexpr (isParentRoot<std::remove_cvref_t<decltype(method.axes)>>)
-        {
-            return method;
-        }
-        else
-        {
-            return methods::spread(method.rule, roots::parent(method.axes));
-        }
-    }
-    else
-    {
-        return methods::spread(method, roots::parent());
-    }
-}
-
 /** The rule of the sigma-point method \a Method (ruleOf()). */
 template <typename Method>
 using RuleOf = std::remove_cvref_t<decltype(ruleOf(std::declval<Method const &>()))>;

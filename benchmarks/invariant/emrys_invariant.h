@@ -1,10 +1,12 @@
 #pragma once
 
-// The invariant filter's problem solved with EmrysFilter: an extended Kalman filter over a PoseGroup, SE(3),
-// propagated by the library's localVelocity() and updated by its observedInLocal() for each landmark in turn. Both
-// models return their Jacobians in closed form, so neither step differentiates anything, and the sighting names
-// carries::parent(), so the update is the right-invariant extended Kalman filter's. Compare eigen_invariant.h, the
-// same filter written from scratch.
+// The invariant filter's problem solved with EmrysFilter: an extended Kalman filter over a PoseGroup, SE(3), whose
+// differences are in the parent frame, the world, propagated by the library's localVelocity() and updated by its
+// observedInLocal() for each landmark in turn. Both models return their Jacobians in closed form, so neither step
+// differentiates anything, and the sighting's default carry is carries::parent(), the identity in the parent frame,
+// so the update is the right-invariant extended Kalman filter's. The process noise is given in the body frame,
+// localFrame(Q), and turned to the world frame at each step. Compare eigen_invariant.h, the same filter written from
+// scratch over the same differences.
 
 #include "scenario.h"
 
@@ -23,15 +25,15 @@ namespace Invariant
 {
 
 /// The pose's parts: the attitude, which takes body-frame vectors to the world frame, and the position in the
-/// world.
-struct Attitude : Emrys::UnitQuaternion<>
+/// world, each with its differences in the world frame.
+struct Attitude : Emrys::UnitQuaternion<Emrys::frames::Parent>
 {};
 
 struct Position : Emrys::Linear<3>
 {};
 
-/// The pose, SE(3): a rotation and a vector that turns with it.
-struct Body : Emrys::PoseGroup<Attitude, Position>
+/// The pose, SE(3): a rotation and a vector that turns with it, with its differences in the world frame.
+struct Body : Emrys::PoseGroup<Attitude, Position, Emrys::frames::Parent>
 {};
 
 /// The known twist in the body frame, the rate then the velocity, a sure input of each propagation.
@@ -48,8 +50,10 @@ struct Sighting : Emrys::Linear<3>
 makeModel(Scenario const & scenario)
 {
     return Emrys::localVelocity<Body, Twist>(Emrys::continuousNoise(
-        Emrys::on<Attitude>(scenario.turnDensity),
-        Emrys::on<Position>(scenario.translationDensity)
+        Emrys::on<Attitude>(Emrys::localFrame(Eigen::Matrix3d{scenario.turnDensity * Eigen::Matrix3d::Identity()})),
+        Emrys::on<Position>(
+            Emrys::localFrame(Eigen::Matrix3d{scenario.translationDensity * Eigen::Matrix3d::Identity()})
+        )
     ));
 }
 
@@ -76,13 +80,13 @@ public:
         : m_sightings{sightingsOf(scenario)}
         , m_filter{
               Model{makeModel(scenario), State{}, scenario.timeStep},
-              Emrys::GaussianParams<State>{State{}, scenario.initialMean, scenario.initialCov}
+              Emrys::GaussianParams<State>{State{}, scenario.initialMean, worldCovariance(scenario)}
           }
     {}
 
     /// Moves the estimate forward by the scenario's time step through the twist \a twist, a sure input. The step
-    /// is fixed, so the model holds the process noise from construction; the transition depends on the twist, so
-    /// it is not cached.
+    /// is fixed, so the model holds the process noise from construction and turns it to the world frame at the new
+    /// pose; the transition depends on the twist, so it is not cached.
     void
     propagate(Scenario::DifferenceVector const & twist)
     {
@@ -120,6 +124,15 @@ private:
         Emrys::StepCaches::Noise>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Model>;
     using SightingModel = decltype(sightingOf(std::declval<Eigen::Vector3d>(), std::declval<Eigen::Matrix3d>()));
+
+    /// \a scenario's initial covariance, given over differences in the body frame, over the world frame's: turned by
+    /// the adjoint of the initial pose.
+    [[nodiscard]] static Scenario::DifferenceMatrix
+    worldCovariance(Scenario const & scenario)
+    {
+        Scenario::DifferenceMatrix const toWorld = Emrys::adjoint<Body>(scenario.initialMean);
+        return toWorld * scenario.initialCov * toWorld.transpose();
+    }
 
     /// The measurement model of each of \a scenario's landmarks.
     [[nodiscard]] static std::array<SightingModel, LandmarkCount>

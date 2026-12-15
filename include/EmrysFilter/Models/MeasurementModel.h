@@ -1470,19 +1470,33 @@ argumentOfKind(std::tuple<Args...> const & args, Default const & fallback)
 struct NoCarryNamed
 {};
 
-/** The carry of a measurement by the model \a Model that names none: the one its function declares as
- * \c DefaultCarry, as the models of a known form do (GroupModels.h), and otherwise carries::Reset.
+/** Whether a measurement by the method \a Method takes its model's \c DefaultCarry where it names no carry:
+ * Linearized, alone or iterated, the method of the invariant filters whose carry a model of a known form names. A
+ * sigma-point method's points are spread in the space's frame, and its default is the reset.
  */
-template <typename Model>
+template <typename Method>
+inline constexpr bool takesDefaultCarry = isLinearMethod<Method>;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Method, typename Scalar>
+inline constexpr bool takesDefaultCarry<methods::Iterated<Method, Scalar>> = isLinearMethod<Method>;
+
+/// \endcond
+
+/** The carry of a measurement by the model \a Model under the method \a Method that names none: the one its function
+ * declares as \c DefaultCarry, as the models of a known form do (GroupModels.h), under a method that takes it
+ * (takesDefaultCarry), and otherwise carries::Reset.
+ */
+template <typename Model, typename Method>
 struct DefaultCarryOf
 {
     using type = carries::Reset;  ///< the reset
 };
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename Model>
-    requires requires { typename Model::FunctionType::DefaultCarry; }
-struct DefaultCarryOf<Model>
+template <typename Model, typename Method>
+    requires requires { typename Model::FunctionType::DefaultCarry; } && takesDefaultCarry<Method>
+struct DefaultCarryOf<Model, Method>
 {
     using type = typename Model::FunctionType::DefaultCarry;
 };
@@ -1523,12 +1537,12 @@ public:
     /** The covariance update form given, or updates::Standard. */
     using FormType = internal::ArgumentOfKind<internal::ArgumentKind::form, updates::Standard, Args...>;
 
-    /** What carries the covariance when the update moves the mean: the carry given, or the model's own, or
-     * carries::Reset (docs/guide/groups.md).
+    /** What carries the covariance when the update moves the mean: the carry given, or the model's own under
+     * Linearized, or carries::Reset (Emrys::carries).
      */
     using CarryType = internal::ArgumentOfKind<
         internal::ArgumentKind::carry,
-        typename internal::DefaultCarryOf<std::remove_cvref_t<Model>>::type,
+        typename internal::DefaultCarryOf<std::remove_cvref_t<Model>, Method>::type,
         Args...>;
 
     /// whether the call names its carry, rather than taking the model's own or the reset
@@ -1596,8 +1610,8 @@ public:
         return internal::argumentOfKind<internal::ArgumentKind::form>(m_arguments, m_standard);
     }
 
-    /** \returns what carries the covariance when the update moves the mean: the carry given, or the model's own,
-     * or carries::Reset
+    /** \returns what carries the covariance when the update moves the mean: the carry given, or the model's own
+     * under Linearized, or carries::Reset
      */
     [[nodiscard]] CarryType
     covarianceCarry() const

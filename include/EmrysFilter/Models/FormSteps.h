@@ -1180,8 +1180,7 @@ reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
 
 /** Whether a form that carries a factor of its covariance, the square-root and U-D forms, carries its update by the
  * carry \a Carry under the method \a Method on \a Space as the covariance form does (#110): any carry where the
- * reset is the identity; otherwise the reset, and an invariant carry under a method that is not iterated, but for
- * carries::parent() under a sigma-point method, which the covariance form spreads in the parent frame. An iterated
+ * reset is the identity; otherwise the reset, and an invariant carry under a method that is not iterated. An iterated
  * update with an invariant carry takes the covariance form's prior Jacobian (keepsPriorJacobian), which the factor
  * forms do not fold.
  */
@@ -1192,17 +1191,9 @@ inline constexpr bool carriesAsTheCovarianceForm = [] {
         // With no method, the update's own assertion says so.
         return true;
     }
-    else if constexpr (isIterated<Method>)
-    {
-        return false;
-    }
-    else if constexpr (isLinearMethod<Method>)
-    {
-        return true;
-    }
     else
     {
-        return !std::is_same_v<Carry, carries::Parent> || !carriesSomeBlock<carries::Parent, Space>();
+        return !isIterated<Method>;
     }
 }();
 
@@ -1455,10 +1446,9 @@ updateInPlace(
     );
     static_assert(
         carriesAsTheCovarianceForm<typename M::CarryType, Space, typename M::MethodType>,
-        "the square-root form takes carries::local() and carries::parent() under a method that is not iterated, "
-        "and carries::local() alone under a sigma-point method (#110): an iterated update with an invariant carry "
-        "takes the covariance form's prior Jacobian, and a sigma-point method under carries::parent() its spread "
-        "in the parent frame, which only the covariance form has. Use carries::reset(), or filter in a Gaussian"
+        "the square-root form takes carries::local() and carries::parent() under a method that is not iterated "
+        "(#110): an iterated update with an invariant carry takes the covariance form's prior Jacobian, which only "
+        "the covariance form has. Use carries::reset(), or filter in a Gaussian"
     );
     static_assert(
         M::HasMethod,

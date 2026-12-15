@@ -1825,18 +1825,7 @@ withFactoredPoints(
             conditional.noalias() -= multiply(gain, restAffine);
             refuseFailingAxes<AxesOf<Points>>();
             auto const spreadAxes = Problem::spreadAxes(axesOf(method.points));
-            if constexpr (isParentRoot<std::remove_cvref_t<decltype(spreadAxes)>>)
-            {
-                // In the parent frame: a group block is affine whole or not at all, so the adjoint's rows at the
-                // rest are its columns there.
-                typename Problem::InputMatrix const adjoint = problem.spreadAdjoint(spreadAxes);
-                RestMatrix const restAdjoint = adjoint(rest, rest);
-                restRoot = spreadAxes.rootBy(restAdjoint, RestMatrix{lowerSymmetricBlock(cov, rest, rest)});
-            }
-            else
-            {
-                restRoot = rootValue(spreadAxes.root(lowerSymmetricBlock(cov, rest, rest)));
-            }
+            restRoot = rootValue(spreadAxes.root(lowerSymmetricBlock(cov, rest, rest)));
         }
     }
     internal::symmetrize(conditional);
