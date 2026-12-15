@@ -58,10 +58,10 @@ namespace Emrys
  * Emrys::carries): carries::reset(), the default, by the reset above; carries::local() by none, which is the
  * left-invariant smoother (L-IRTS) of \ref VanDerLaan2020 "van der Laan et al. (2020)", eqs. (10), (12), (33), and
  * (34); and carries::parent() by \f$ \mathrm{Ad}_{\mathrm{Exp}(\pm\delta)} \f$, which is its right-invariant smoother
- * (R-IRTS), eqs. (38) and (39), with its covariance held in the local frame's rows. The two invariant smoothers' means
- * are the same, since \f$ \log(\hat{X} \check{X}^{-1}) = \mathrm{Ad}_{\check{X}} \log(\check{X}^{-1} \hat{X}) \f$;
- * their covariances differ. The paper's smoother follows the filter that produced its inputs, so the carry to pass is
- * the one that filter's updates used.
+ * (R-IRTS), eqs. (38) and (39), with its covariance over differences in the local frame. The two invariant smoothers'
+ * means are the same, since \f$ \log(\hat{X} \check{X}^{-1}) = \mathrm{Ad}_{\check{X}} \log(\check{X}^{-1} \hat{X})
+ * \f$; their covariances differ. The paper's smoother follows the filter that produced its inputs, so the carry to pass
+ * is the one that filter's updates used.
  *
  * \sa GaussianHistory, PropagatedJoint, \ref Smoothers
  */

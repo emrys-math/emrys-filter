@@ -53,7 +53,7 @@ change, when the questions below are closed.
   $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, so every difference is a step on the right side (§2).
   [lie-groups] says each pose space has "the side its increment is applied on".
 - **The sides are named right and left**, for where $\mathrm{Exp}(\delta)$ sits in the product
-  (§2), wherever the text means a side: "right-side rows". *Amended 2026-12-13 by Q9:* the API's
+  (§2), wherever the text means a side: "right-side differences". *Amended 2026-12-13 by Q9:* the API's
   names say the frame instead, local or parent, as `roots::parent()` and `carries::parent()` do.
   Body and world fit only a pose from body to world coordinates, and say only what a side means
   for one, or what a sensor measures (decided 2026-11-19, recorded 2026-11-27).
@@ -62,7 +62,7 @@ change, when the questions below are closed.
   $SE(3)$ and $SE_2(3)$.
 - **`Linear` and `Periodic` are Lie groups**, under addition (§1).
 - **The adjoint carry on a space that is not a group is a compile error** (§5).
-- **A part's rows of a difference are steps on the pose's right side, everywhere in the API** (§4).
+- **A part's differences are steps on the pose's right side, everywhere in the API** (§4).
 - **Separate models write parts of one pose, and a read of its vectors takes the smaller pose** of
   the rotation and the vectors read, not the whole pose (§6, Q1; decided 2026-12-13).
 - **A pose is a rotation and the vectors that share it, and its children** (§3, decided
@@ -352,7 +352,7 @@ the space's.
 > likeliest to write, and under `using namespace Emrys` a user's `struct Pose` is ambiguous with the
 > library's. `bodyVelocity()` became `localVelocity()` with it. The carries are named for
 > the frame whose error they keep across the step: **`carries::local()`** (was `none()`), since the
-> rows are the local-frame error $\log(\hat{X}^{-1} X)$, and **`carries::parent()`** (was
+> differences are the local-frame error $\log(\hat{X}^{-1} X)$, and **`carries::parent()`** (was
 > `adjoint()`), since keeping the parent-frame error $X \hat{X}^{-1}$ across
 > $\hat{X}^+ = \hat{X} \, \mathrm{Exp}(\delta)$ gives $\xi^+ = \mathrm{Ad}(\mathrm{Exp}(-\delta)) \, \xi$;
 > **`carries::reset()`** keeps neither and stays. The frame is the side, so `carries::parent()` also
@@ -460,24 +460,24 @@ homomorphism, since the product $v + R v'$ needs $R$.
 > no one makes a space the first member of a `Pose` by accident; the documentation of `Rotation`
 > says what heads one. A `Join`'s inputs' rotations are of one type (Q2).
 
-## 4. Right-side rows
+## 4. Right-side differences
 
-Each part owns rows of a difference, as a block of a `Composite` does. A step in one vector's rows
+Each part owns its part of a difference, as a block of a `Composite` does. A step in one vector's part
 alone moves only that vector, by the step turned to the world:
 
 $$\hat{X} \cdot \mathrm{Exp}(0, \dots, \rho_i, \dots, 0) =
   (\hat{R}, \dots, \hat{v}_i + \hat{R} \rho_i, \dots).$$
 
-So a vector's rows are steps of that vector on the pose's right side at the mean, which for a
+So a vector's differences are steps of that vector on the pose's right side at the mean, which for a
 body's pose are steps in the body frame, and they mean that everywhere in the API:
 
 - `covariance<Position>()` is the covariance of the right-side step. To first order the covariance
   of the position's own error is $\hat{R} P_{\rho\rho} \hat{R}^T$.
-- A prior over a pose gives its vectors' variances in these rows.
-- Noise placed on a part is in these rows, which for a body's pose is body-frame noise, what an
+- A prior over a pose gives its vectors' variances over these differences.
+- Noise placed on a part is over these differences, which for a body's pose is body-frame noise, what an
   accelerometer's and a gyro's is (§6).
 - Erasing a vector drops its rows, which is exact. Inserting one takes its covariance and
-  cross-covariance in these rows (§9).
+  cross-covariance over these differences (§9).
 
 ```cpp
 // The body of §3's example, with its position known to 2 along the body's first axis and to 0.5 across it.
@@ -491,11 +491,11 @@ Eigen::Matrix3d const worldFrame = turn * bodyFrame * turn.transpose();   // dia
 ```
 
 Three 3 by 3 matrices can be called "the position's covariance", and they differ. The library
-returns the first: $P_{\rho\rho}$, in the pose's rows. The second, $\hat{R} P_{\rho\rho}
+returns the first: $P_{\rho\rho}$, over the pose's differences. The second, $\hat{R} P_{\rho\rho}
 \hat{R}^T$, is the covariance of $p - \hat{p}$ to first order, which is what a plot or a gate in
 the world frame wants; the caller forms it, as above. The third is the position's block of
 $\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T$, the covariance in left-side differences of the
-pose, whose position rows are $\delta p + \hat{p} \times \phi_w$ and so include the attitude's
+pose, whose position part is $\delta p + \hat{p} \times \phi_w$ and so include the attitude's
 uncertainty times the distance from the origin.
 
 A Gaussian over a part's own space, in the vector's own coordinates, is not what a marginal
@@ -507,13 +507,13 @@ is a compile error:
 auto const marginal = state.marginal<Attitude, Position>();
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Position>>);
 marginal.mean();              // 7 values: 0.000 0.000 0.707 0.707 10.000 0.000 0.000
-marginal.covarianceLower();   // 6 rows: the attitude's and the position's, and their cross-covariance
+marginal.covarianceLower();   // 6 by 6: the attitude's and the position's, and their cross-covariance
 
-auto const attitude = state.marginal<Attitude>();   // 4 values, 3 rows: the rotation's marginal is its own
+auto const attitude = state.marginal<Attitude>();   // 4 values, differences of size 3: the rotation's marginal is its own
 ```
 
 It is exact, not first order: dropping the other vectors is a homomorphism of the group, so a
-state moved by a difference has the smaller pose moved by that difference's rows, which a test
+state moved by a difference has the smaller pose moved by that difference's part, which a test
 checks at a large step. A conditional given the rotation returns the vectors and the other blocks
 in their own coordinates, exactly, and one given a vector does not compile:
 
@@ -525,7 +525,7 @@ auto const given = state.conditional<Position>(Eigen::Vector3d{10.0, 0.5, 0.0});
 ```
 error: static assertion failed due to requirement 'posePartOf<Navigation, Position> ==
 PosePart::none': a conditional given a part of a PoseGroup is given its rotation, and of a
-GaussianParams or a Gaussian (docs/guide/groups.md, question 2): a vector's rows are in the pose's
+GaussianParams or a Gaussian (docs/guide/groups.md, question 2): a vector's differences are in the pose's
 local frame, so its value alone gives no residual in them. Condition on the rotation, or on the pose
 whole, or update by a measurement of the part
 ```
@@ -554,7 +554,7 @@ whole, or update by a measurement of the part
 >   ([Dawid and Lauritzen (1993)](https://doi.org/10.1214/aos/1176349260)). It takes the rotation's
 >   marginal from `a`, which is the composition $a \triangleright b$ of
 >   [Jiroušek (2011)](https://doi.org/10.1080/03081079.2011.562627) when the two disagree. It is
->   exact when the rotations' means are equal; otherwise `b`'s vectors' rows are expanded again
+>   exact when the rotations' means are equal; otherwise `b`'s vectors' differences are expanded again
 >   about `a`'s mean, to first order. A `join` of poses whose rotations differ in type, or whose
 >   vectors overlap, is a compile error; separate names, not one inferred from the inputs, keep that
 >   check at compile time.
@@ -565,19 +565,19 @@ whole, or update by a measurement of the part
 > linear space, since a conditional is given one value.
 >
 > *The `on<>()` factor, decided 2026-12-13, not built.* A `Product` is a density of values, with no
-> mean and no rows, so a factor on a pose's part is a density of the part's values: the rotation's,
+> mean and no differences, so a factor on a pose's part is a density of the part's values: the rotation's,
 > and each vector's in its own coordinates, the parent frame; a factor in the local frame has no
 > mean to be local to. It is exact: rotating a vector keeps its volume, so the pose's Haar measure
 > is the product of its parts', and the `Product` over a pose is the same function as over the
 > `Composite` of the same blocks. Gaussian factors are not a Gaussian over the pose, whose prior is
 > built by `independent()` and `asPose<>()` (Q10), which `Product`'s documentation says. The rule
-> for marginals is therefore: a distribution in rows, any Gaussian form, keeps the rotation; a
+> for marginals is therefore: a distribution over differences, any Gaussian form, keeps the rotation; a
 > distribution of values may drop it, and a `Product`'s marginal of a vector is its factor. It
 > waits on #111, a `Product` on a space whose values and differences differ in size, which today
 > it refuses.
 
-> **Q10.** Should the library turn a vector's covariance between the pose's right-side rows and the
-> vector's own coordinates? A prior goes in as variances in the rows and a covariance comes out in
+> **Q10.** Should the library turn a vector's covariance between the pose's right-side differences and the
+> vector's own coordinates? A prior goes in as variances over the differences and a covariance comes out in
 > them, and for equal variances on the three axes the two agree, which is why the example's prior is
 > the same numbers on both spaces. For anything else the caller multiplies by $\hat{R}$ on each
 > side, in each direction, and nothing in a type says which coordinates a 3 by 3 matrix is in. A
@@ -586,7 +586,7 @@ whole, or update by a measurement of the part
 >
 > *Decided 2026-12-13, not built.* One pair of conversions, between a pose and the `Composite` of
 > the same blocks: `asComposite(state)` and `asPose<Pose>(gaussian)`. The values are the same; the
-> rows are the rotation's, the same right-side steps in both, and each vector's own coordinates in
+> differences are the rotation's, the same right-side steps in both, and each vector's own coordinates in
 > the `Composite`, so the covariance is $T P T^T$ with $T = \mathrm{blockdiag}(I, \hat{R}, \dots,
 > \hat{R})$, cross-covariances between the vectors and with the rotation included. A round trip at
 > one mean is exact, since $T$ is invertible. The conversion is first order as a statement about the
@@ -717,10 +717,10 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 > operation that moves a mean keeps the distribution, by the reset:
 >
 > - *A prediction* needs none: under linearization the local-frame and parent-frame errors'
->   Jacobians differ by $\mathrm{Ad}$ at each end, an exact change of rows, and under a sigma-point
+>   Jacobians differ by $\mathrm{Ad}$ at each end, an exact change of differences, and under a sigma-point
 >   method the root chooses (Q9).
 > - *A conditional* (Q2) resets: given a pose's rotation its vectors are linear, and a child of a
->   given node, whose rows' mean conditioning moves, is re-expressed about its new mean to first
+>   given node, whose mean conditioning moves, is re-expressed about its new mean to first
 >   order, which the conditional's documentation says.
 > - *`join()` with rotation means that differ, `asPose<>()`, and the information forms' reference*
 >   reset, being operations on a distribution.
@@ -732,9 +732,9 @@ That message ends badly: "filter in a Gaussian" means "use `KalmanFilter` over a
 >   documentation says that a reset is not the paper's.
 >
 >   *Built 2026-12-14, once the paper was read.* Its left-invariant smoother, eqs. (10), (12), (33),
->   and (34), is the Rauch-Tung-Striebel step in the local frame's rows with no move of either
+>   and (34), is the Rauch-Tung-Striebel step over differences in the local frame with no move of either
 >   covariance between means, and its right-invariant one, eqs. (38) and (39), the same step in the
->   parent frame's rows, which in the local rows moves each covariance by
+>   parent frame's differences, which in the local ones moves each covariance by
 >   $\mathrm{Ad}_{\mathrm{Exp}(\pm\delta)}$. These are the carries' moves, so the smoother takes a
 >   carry: `smoothStep(joint, next, carries::local())` and
 >   `history.smooth(filter.state(), carries::parent())`, the reset by default. The two smoothers'
@@ -786,7 +786,7 @@ The filter the roadmap names as the main use is `blockwise(imu, RandomWalk<Feet>
 writes the attitude, velocity, and position, and another the feet. So separate models must be able
 to write parts of one group, and a measurement to read some of them. A model that names a part
 sees the part's own values and differences, as it would in a `Composite`, and the library turns
-between those and the part's rows. No model is written for a pose, and one model object serves a
+between those and the part's differences in the pose. No model is written for a pose, and one model object serves a
 pose and a `Composite` of the same blocks:
 
 ```cpp
@@ -822,12 +822,12 @@ auto const motion = Emrys::blockwise(
     Emrys::RandomWalk<Bias>{0.001}
 );
 
-// The prior covariance is the identity but for the foot's rows, which are diag(1, 2, 3).
+// The prior covariance is the identity but for the foot's block, which is diag(1, 2, 3).
 auto const onPose = Emrys::propagate(methods::linearized(), GaussianParams<State>{mean, covariance}, motion, dt);
 auto const onSeparate = Emrys::propagate(methods::linearized(), GaussianParams<Separate>{mean, covariance}, motion, dt);
 apart(onPose.mean(), onSeparate.mean());   // 0.0e+00: the same values
 
-// The foot did not move in the world, and its rows are right-side steps, which turned.
+// The foot did not move in the world, and its differences are right-side steps, which turned.
 onPose.covariance<Emrys::TagPath<Body, Foot>>();
 //   1.2013 0.3190 0.3715
 //   0.3190 1.9226 0.0261
@@ -838,7 +838,7 @@ onSeparate.covariance<Foot>();
 //   0.0000 0.0000 3.0200
 ```
 
-A foot's rows are right-side steps at the *new* attitude, which another model writes, so a random
+A foot's differences are right-side steps at the *new* attitude, which another model writes, so a random
 walk on a foot has the Jacobian $\hat{R}'^T \hat{R}$ in the foot's rows, not the identity that
 `RandomWalk` returns. What the library does to make that so:
 
@@ -852,10 +852,10 @@ walk on a foot has the Jacobian $\hat{R}'^T \hat{R}$ in the foot's rows, not the
 - **A read of a pose's vectors takes the smaller pose** of the rotation and the vectors read into
   the joint space it is pushed through, once however many of them are read, and no other vector of
   the pose. Differences and sigma points are then the smaller pose's, which is exact by §4's
-  homomorphism. A rotation read with none of its vectors is its own block, since its rows in the
-  pose are its own steps. A Jacobian or a matrix the model gives over a vector has its columns
+  homomorphism. A rotation read with none of its vectors is its own block, since its differences in the
+  pose are its own. A Jacobian or a matrix the model gives over a vector has its columns
   turned by $\hat{R}$.
-- **Such a model's Jacobian over the state's rows depends on the rotation** even where the function
+- **Such a model's Jacobian over the state's differences depends on the rotation** even where the function
   is affine. So `affine()` does not factor a part out, and `FixedStepModel` does not cache the
   transition of a model that touches a part.
 
@@ -880,7 +880,7 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 >
 > *Decided 2026-12-13.* As above, and a read takes only the smaller pose of the rotation and the
 > vectors read. That is exact, by §4's homomorphism, and cheaper: a position fix on a body with a
-> velocity, a position, and $n$ feet differentiates, or spreads points, over the 6 rows of the
+> velocity, a position, and $n$ feet differentiates, or spreads points, over the 6 differences of the
 > attitude and the position, where the prototype took all $9 + 3n$ of the body's. Under sigma
 > points the smaller pose changes the points, so an unscented update of a part agrees with the same
 > update written over the whole state to the order the points capture, not to rounding; a
@@ -896,7 +896,7 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 
 ### Noise
 
-- **Noise in the pose's right-side rows is additive**, by `continuousNoise()` or
+- **Noise over the pose's right-side differences is additive**, by `continuousNoise()` or
   `additiveNoise()` [continuous-time-noise], placed on the pose or on a part.
 - **Noise in another frame is an uncertain input** that the dynamics read. Noise on the left side,
   read as $X' = \mathrm{Exp}(w) \cdot f(X)$, gave the estimate-dependent
@@ -908,7 +908,7 @@ writes the pose as one block and is differentiated through the pose's own `plus(
 
 A model that names a part therefore has two frames. Its function, and any Jacobian it returns, are
 in the part's own differences, which for a vector are in the coordinates it is stored in. Noise it
-places on the part is in the part's rows, which are on the pose's right side. For a scalar density
+places on the part is over the part's differences, which are on the pose's right side. For a scalar density
 the two are the same, which is why `RandomWalk<Foot>{0.05}` above and the example's mechanization
 mean the same on both spaces. For a matrix they are not:
 
@@ -936,22 +936,22 @@ On the pose the drift is along the body's first axis, which points along the wor
 
 > **Q11.** Should a matrix of noise placed on a vector of a pose be refused, or turned, or left as
 > it is? As built, the same model object puts the same matrix in the vector's own coordinates on a
-> `Composite` and in the pose's right-side rows on a pose, and nothing warns. The decisions cover
-> each half: a part's rows are right-side rows everywhere, and noise in another frame is an
+> `Composite` and over the pose's right-side differences on a pose, and nothing warns. The decisions cover
+> each half: a part's differences are right-side differences everywhere, and noise in another frame is an
 > uncertain input. What they do not cover is that a model written for a `Composite` changes meaning
 > when the state's space changes, which the "one model object serves both" of Q1 invites. Three
 > choices: leave it and document it; turn a matrix placed on a vector by $\hat{R}$, so that a model
-> means the same on both spaces and noise in the pose's rows is placed on the pose or needs a
+> means the same on both spaces and noise over the pose's differences is placed on the pose or needs a
 > spelling of its own; or refuse a matrix that is not a multiple of the identity there unless the
 > placement names its frame.
 >
 > *Decided 2026-12-13, not built.* The third, with the frames named in general terms: a pose's
-> **local** frame is its own, where its right-side rows are, and its **parent** frame is the one it
+> **local** frame is its own, where its right-side differences are, and its **parent** frame is the one it
 > is expressed in, where its vectors are written; a root's parent is whatever the root is expressed
 > in. Body and world name them for one application only, and `reference()` already means the
 > information forms' linearization point. A scalar density is placed on either space as it is. A
 > matrix on a `Composite` is placed plain, in the vector's coordinates; on a pose it is placed as
-> `on<Position>(localFrame(Q))`, in the pose's rows. Every other placement is a compile error: a
+> `on<Position>(localFrame(Q))`, over the pose's differences. Every other placement is a compile error: a
 > plain matrix on a pose, whose message names `localFrame()` and, for noise in the parent frame, an
 > uncertain input that the dynamics read; and `localFrame()` on a `Composite`, where a vector has no
 > frame but its coordinates. A model whose noise is a matrix therefore serves only one of the two
@@ -970,7 +970,7 @@ differentiate at each step. Before this step it would have: a function that does
 Jacobian is differentiated automatically at every call [returned-jacobians]. That gave the right
 numbers in §11 and costs what the published filters avoid.
 
-The Jacobians are in the library's right-side rows, with $c_i$ the weight of vector $i$ in $b$ and
+The Jacobians are over the library's right-side differences, with $c_i$ the weight of vector $i$ in $b$ and
 $b_0$ its part that only rotates:
 
 | Case | The Jacobian depends on | The library |
@@ -1063,8 +1063,8 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > - *The mechanism:* the built-in models and `writesJacobians()`, as built, and `affine()` extended
 >   to a group block, with [affine-coordinates] amended to define it by $\boxplus$:
 >   $f(x \boxplus \delta) \boxminus f(x) = F \delta$ exactly, which on a linear space is the affine
->   map it is now. Group-affine dynamics, $f(ab) = f(a) \, f(I)^{-1} f(b)$, satisfy it in the local
->   rows for any $\delta$ and any mean, since $g(X) = f(I)^{-1} f(X)$ is a homomorphism and so
+>   map it is now. Group-affine dynamics, $f(ab) = f(a) \, f(I)^{-1} f(b)$, satisfy it over the local
+>   differences for any $\delta$ and any mean, since $g(X) = f(I)^{-1} f(X)$ is a homomorphism and so
 >   $f(\hat{X} \, \mathrm{Exp}(\xi)) = f(\hat{X}) \, \mathrm{Exp}(dg \, \xi)$. `FixedStepModel` then
 >   caches $F$, and a sigma-point method factors the block out exactly, an exact composition
 >   [published-compositions]. Dynamics that read a bias are not group-affine, as
@@ -1088,7 +1088,7 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > *Built 2026-12-14, but the factoring.* `affine()` on a group block needed no new code for
 > `Linearized`: a fixed step's `FixesTransition` asks only that the model name what it reads in
 > `affine()`, read no input, and return its Jacobian, and a test finds that a fixed step caches a
-> falling body's $F$ in the pose's local rows and steps with it as a step linearized at each mean
+> falling body's $F$ over the pose's local differences and steps with it as a step linearized at each mean
 > does, to $10^{-13}$, at a mean far from where it was cached. A second test runs five steps of the
 > invariant filter, an iterated update among them, and finds no call of the model in another scalar.
 > [affine-coordinates] defines `affine()` on a group block by $\boxplus$, and `affine()`'s
@@ -1098,14 +1098,14 @@ Group-affine dynamics satisfy that property exactly, for a $\delta$ of any size,
 > **Q13.** How should a sigma-point method factor a group block that `affine()` names? The factored
 > transform puts its points over $x_n$, gives $x_a$ at each point the conditional mean
 > $\mu_a \boxplus G \delta_n$ with $G = P_{an} P_{nn}^{-1}$, evaluates there, and adds
-> $H P_{a|n} H^T$ in that point's rows. On a linear block that is exact. On a group the conditional is
-> a Gaussian in the rows at $\mu_a$, $\mu_a \boxplus (G \delta_n + \epsilon)$, and in the rows at
+> $H P_{a|n} H^T$ over that point's differences. On a linear block that is exact. On a group the conditional is
+> a Gaussian over the differences at $\mu_a$, $\mu_a \boxplus (G \delta_n + \epsilon)$, and over the differences at
 > $\mu_a \boxplus G \delta_n$ it is not a Gaussian; the per-point term errs at the order of
 > $|G \delta_n| \, P_{a|n}$. Group-affinity gives an exact form instead:
 > $f(x_n, \mu_a \boxplus \delta_a) = f(x_n, \mu_a) \boxplus F \delta_a$, so each point's output is
-> $f(x_n, \mu_a) \boxplus (F G \delta_n + F \epsilon)$, a Gaussian in the rows of the output at
+> $f(x_n, \mu_a) \boxplus (F G \delta_n + F \epsilon)$, a Gaussian over the output's differences at
 > $\mu_a$ with its mean moved. The transform would then evaluate at $\mu_a$ and carry each point's
-> output moments from those rows to the output's mean, which is the step every sigma-point method on
+> output moments from those differences to the output's mean, which is the step every sigma-point method on
 > a group already takes for its points, first order in the spread. Whether that is worth building, and
 > under which name it is exact, is open. (§7)
 >
@@ -1128,7 +1128,7 @@ UKF-M's default uncertainty, $\chi = \hat\chi \exp(\xi)$, is the library's right
 - **The side matters again, and the carry does not cover it.** With the reset, the two sides give
   the same filter under `Linearized` and different ones under a sigma-point method (§2). Since
   $\mathrm{Exp}(\zeta) \hat{X} = \hat{X} \, \mathrm{Exp}(\mathrm{Ad}_{\hat{X}}^{-1} \zeta)$, the
-  left-side filter is, in right-side rows, the same filter with its points spread by another
+  left-side filter is, over right-side differences, the same filter with its points spread by another
   square root of the same covariance, $\mathrm{Ad}_{\hat{X}}^{-1} \,
   \mathrm{chol}(\mathrm{Ad}_{\hat{X}} P \mathrm{Ad}_{\hat{X}}^T)$, and with the adjoint carry. So
   the left side needs the root as well as the carry, in a prediction as well as an update. UKF-M
@@ -1202,7 +1202,7 @@ transform that factors out `affine()` coordinates.
 > **Q9.** How does a sigma-point method get the left side? That it does is decided. Undecided:
 > whether the policy of the update is the side and not only the carry; how a prediction chooses,
 > with no measurement to carry a policy; who builds the axes, which need the mean; what a model
-> that reads some parts of a group spreads over, since the adjoint mixes the rotation's rows into
+> that reads some parts of a group spreads over, since the adjoint mixes the rotation's differences into
 > every vector's; and which pairs of root and carry compile. UKF-M has the body root with no carry
 > and the world root with the adjoint carry; the library before this step had the body root with
 > the reset; the body root with the adjoint carry is a filter no paper describes
@@ -1259,7 +1259,7 @@ struct State : Composite<Body, Bias> { using Composite::Composite; };
 // No foot in contact yet.
 auto const space = State{Body{Attitude{}, Position{}, Feet{Foot{}, 0}}, Bias{}};
 auto state = GaussianParams<State>{space, mean, Eigen::MatrixXd{0.3 * Eigen::MatrixXd::Identity(9, 9)}};
-// no feet: 10 values, 9 rows
+// no feet: 10 values, differences of size 9
 
 // A foot touches down at the end of a leg: the position plus the leg's vector, measured in the body frame.
 auto const touchdown = Emrys::measurementModel(
@@ -1278,7 +1278,7 @@ for (Eigen::Vector3d const & leg : {Eigen::Vector3d{0.2, -0.1, -0.6}, Eigen::Vec
         state, count, methods::linearized(), touchdown, GaussianParams<Leg>{leg, legNoise}
     );
 }
-// two feet: 16 values, 15 rows
+// two feet: 16 values, differences of size 15
 // the second foot: 1.5624 -1.7046 -0.0647
 // the first foot's rows against the attitude's: minus the leg's cross-product matrix, times 0.3
 //    0.0000 -0.1800  0.0300
@@ -1289,7 +1289,7 @@ Emrys::adjoint(state.space(), state.mean());   // 15 by 15
 
 `insert<Path>(state, element, method, model, inputs...)` in `Models/Insertion.h` inserts into any
 form of the Gaussian what the measurement model `model` would measure at the state, with the covariance and cross-covariance the
-method gives. Among a pose's vectors the new rows are turned to the pose's right side: in them the
+method gives. Among a pose's vectors the new differences are turned to the pose's right side: in them the
 foot's step is $-l^\wedge \phi + \rho_p$ plus the leg's own error, with no rotation in it, which is
 the block printed above. A model placed on each foot predicts beside the body's, a measurement reads
 the run of feet, and a foot is erased:
@@ -1310,13 +1310,13 @@ auto updated =
 // trace of the covariance before and after the legs' reading: 5.137, 5.039
 
 updated->branches[0].posterior.erase<Emrys::TagPath<Body, Feet>>(0);   // the first foot lifts
-// one foot: 13 values, 12 rows
+// one foot: 13 values, differences of size 12
 ```
 
 The run-time size needed no change to the design that the fixed size had not already needed: the
 members belong to the instance, the parts are the user's tags, and `insert()` and `erase()` work on
 a `Repeated` among the vectors as they do in a `Composite`. A test checks that erasing an inserted
-foot restores the covariance, and that each foot's rows turn by $\hat{R}'^T \hat{R}$ in the
+foot restores the covariance, and that each foot's differences turn by $\hat{R}'^T \hat{R}$ in the
 prediction.
 
 The expression for the count of feet, `state.space().template block<0>().vectorCount() - 1`, is
@@ -1334,9 +1334,9 @@ the scratch program's: the pose's `vectorCount()` counts the position too.
 > `insert(element, mean, jacobian, residual)` takes the new entries as an affine function of the
 > state, which it folds into the parameters it stores, and the free function linearizes the model as
 > the form's update does (#109). On a pose it inserts
-> a vector that shares a node's rotation, whose model returns it in the parent frame and whose rows
+> a vector that shares a node's rotation, whose model returns it in the parent frame and whose differences
 > are turned into the local frame with their cross-covariance against the rotation, or a child,
-> whose model returns its pose in its parent's frame and whose rows the method takes by
+> whose model returns its pose in its parent's frame and whose differences the method takes by
 > $\boxminus$. Inserting by a model is the one way to put parts together that forms their
 > cross-covariance, so the documentation of `join()` and `independent()` points to it for parts
 > that are not independent.
@@ -1351,7 +1351,7 @@ each sighting by `observedInBody()`, so by the adjoint carry. The other has them
 `Composite`, with the same process model object and the same prior values, and takes each sighting
 by the same measurement written as a function, which the library differentiates. The
 mechanization writes its Jacobian over the blocks' own differences, `writesJacobians()`, which the
-library turns into the group's rows, so neither filter differentiates it (Q8, built); a run in
+library turns into the group's differences, so neither filter differentiates it (Q8, built); a run in
 dual numbers of the same function agrees with it to $10^{-15}$ in a propagated mean and
 covariance, on both spaces, with the inputs uncertain.
 

@@ -264,7 +264,7 @@ TEST(Group, PoseMatchesHomogeneousMatrices)
     EXPECT_TRUE(hat(turned).isApprox(homogeneous(a) * hat(d) * homogeneous(a).inverse(), 1e-12));
     EXPECT_LT(checkGroup(Pose{}, a, b, d).largestResidual(), 1e-11);
 
-    // A position's rows are a step on the right side: a step in them alone moves the position by R times it.
+    // A position's difference is a step on the right side: a step in it alone moves the position by R times it.
     Eigen::Matrix<double, 6, 1> alone = Eigen::Matrix<double, 6, 1>::Zero();
     alone.tail<3>() << 0.1, 0.2, 0.3;
     Eigen::Matrix<double, 7, 1> const moved = Emrys::plus<Pose>(a, alone);
@@ -400,7 +400,7 @@ TEST(Group, RunTimeSizedGroup)
     Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(15, -0.5, 0.6);
     EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
 
-    // The second foot by its path, and its rows of a difference.
+    // The second foot by its path, and its part of a difference.
     EXPECT_TRUE(block<Feet>(space, a, 1).isApprox(Eigen::Vector3d{4, 5, 6}));
     EXPECT_EQ(Emrys::diffIdx<Feet>(space, 1).first(), 12);
 

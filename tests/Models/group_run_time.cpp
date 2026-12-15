@@ -3,8 +3,8 @@
 // function of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...)
 // (Models/Insertion.h), a model placed on each foot predicts beside the body's, a measurement reads the feet, and a
 // foot is erased; a child is inserted as a function of the state. Expected values are written out in plain Eigen from
-// the pose's rows: a foot's rows are its step on the right side. The square-root, U-D, information, and square-root
-// information forms insert a foot and a child as GaussianParams does, and erase them (#109).
+// the pose's differences: a foot's difference is its step on the right side. The square-root, U-D, information, and
+// square-root information forms insert a foot and a child as GaussianParams does, and erase them (#109).
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -200,7 +200,8 @@ TEST(GroupRunTime, InsertAFootFromThePoseAndErase)
     ASSERT_EQ(state.differenceDimension(), 12);
     EXPECT_TRUE(block<Feet>(state.space(), state.mean(), 0).isApprox(position + q * leg));
 
-    // In the pose's rows the foot's step is -leg^ phi + rho_p + l with l the leg's own error: no rotation in it.
+    // Over the pose's differences the foot's step is -leg^ phi + rho_p + l with l the leg's own error: no rotation in
+    // it.
     Eigen::MatrixXd h = Eigen::MatrixXd::Zero(3, 9);
     h.leftCols<3>() = -skew(leg);
     h.middleCols<3>(3) = Eigen::Matrix3d::Identity();
@@ -263,7 +264,8 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     Eigen::MatrixXd const before = state.covarianceLower().selfadjointView<Eigen::Lower>();
     auto const predicted = Emrys::propagate(methods::linearized(), state, motion, dt);
     Eigen::MatrixXd const after = predicted.covarianceLower().template selfadjointView<Eigen::Lower>();
-    // Each foot stays where it was in the world, so its rows turn from those at the old attitude to those at the new.
+    // Each foot stays where it was in the world, so its differences turn from those at the old attitude to those at the
+    // new.
     Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
     for (int foot = 0; foot < 2; ++foot)
     {
@@ -335,8 +337,8 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
     EXPECT_LT((weightedCovariance - differentiatedCovariance).norm(), 1e-11);
 }
 
-// A child is inserted by a model that returns its pose in its parent's frame, and its rows are the method's, by the
-// child's own minus(): no turn by the parent's rotation, which the child's rows do not hold.
+// A child is inserted by a model that returns its pose in its parent's frame, and its differences are the method's, by
+// the child's own minus(): no turn by the parent's rotation, which the child's differences do not hold.
 TEST(GroupRunTime, InsertAChildPoseFromTheState)
 {
     auto const placed = placedLimb();
@@ -356,7 +358,8 @@ TEST(GroupRunTime, InsertAChildPoseFromTheState)
     ASSERT_EQ(state.valueDimension(), 17);
     ASSERT_EQ(state.differenceDimension(), 15);
 
-    // The limb's mean and the Jacobian of g(bias, angles) minus g at the mean, in the limb's own rows, by differences.
+    // The limb's mean and the Jacobian of g(bias, angles) minus g at the mean, over the limb's own differences, by
+    // finite differences.
     auto const g = [](Eigen::Vector3d const & biasAt, Eigen::Vector3d const & anglesAt) {
         Eigen::Quaterniond const q = UnitQuaternion::exp(Eigen::Vector3d{anglesAt - biasAt});
         Eigen::Matrix<double, 7, 1> limb;

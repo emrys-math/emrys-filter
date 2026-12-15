@@ -1088,7 +1088,8 @@ splitAlongRootNotUnivariate()
 }
 #endif
 
-#if defined(POSE_VECTOR_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a vector of a PoseGroup has rows
+#if defined(POSE_VECTOR_MARGINAL_WITHOUT_ROTATION)  // static_assert: Indexing.h: a vector of a PoseGroup has
+                                                    // differences
 [[maybe_unused]] void
 poseVectorMarginalWithoutRotation(Emrys::GaussianParams<Rig> const & rig)
 {

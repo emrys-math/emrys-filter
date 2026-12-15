@@ -2,15 +2,15 @@
 
 // The invariant filter's problem solved from scratch in plain Eigen, as a careful user would write it [benchmarks]:
 // the right-invariant extended Kalman filter of Barrau and Bonnabel (2017), with a quaternion and a position for
-// the mean and a 6×6 covariance over the right-invariant error, whose rows are differences on the left side, in
-// the world frame. In those rows the motion's transition is the identity and a sighting's Jacobian is constant, so
-// the propagation only adds the process noise, carried to the world frame by the adjoint of the new pose, which for
-// noise equal on each axis needs no product of the rotation, and the update rotates each sighting's residual to the
-// world frame, where its noise is the same. It takes the library's covariance update form and factorization
-// (P - K Pxy^T, with a Cholesky factorization of S without square roots and the gain by substitution); with
+// the mean and a 6×6 covariance over the right-invariant error, differences on the left side, in
+// the world frame. Over those differences the motion's transition is the identity and a sighting's Jacobian is
+// constant, so the propagation only adds the process noise, carried to the world frame by the adjoint of the new pose,
+// which for noise equal on each axis needs no product of the rotation, and the update rotates each sighting's residual
+// to the world frame, where its noise is the same. It takes the library's covariance update form and factorization (P -
+// K Pxy^T, with a Cholesky factorization of S without square roots and the gain by substitution); with
 // Factorization::EigenLlt it factorizes S by Eigen's LLT and solves for the gain by its solve() instead, as a user
 // of Eigen writes it. Compare emrys_invariant.h, whose covariance is over right-side differences: the two agree
-// after a change of rows by the adjoint of the pose.
+// after a change of differences by the adjoint of the pose.
 
 #include "scenario.h"
 
@@ -41,7 +41,7 @@ public:
         , m_attitude{Eigen::Vector4d{scenario.initialMean.head<4>()}}
         , m_position{scenario.initialMean.tail<3>()}
     {
-        // The initial covariance is over right-side differences; the filter's rows are left-side ones.
+        // The initial covariance is over right-side differences; the filter's are over left-side ones.
         DifferenceMatrix const toWorld = adjoint();
         m_cov = toWorld * scenario.initialCov * toWorld.transpose();
     }

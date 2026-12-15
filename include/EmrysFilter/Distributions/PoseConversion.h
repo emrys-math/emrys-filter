@@ -233,11 +233,11 @@ turnVectorRows(Posed const & posed, Mean const & mean, Cov & cov)
 
 /** \ingroup Distributions
  * \returns \a gaussian over the space with each PoseGroup in it turned into the Composite of the pose's blocks: the
- * same mean, and the covariance with each vector's rows turned from the pose's local frame into the vector's own
+ * same mean, and the covariance with each vector's differences turned from the pose's local frame into the vector's own
  * coordinates, the parent frame (docs/guide/groups.md, question 10).
  *
- * The rotation's rows are the same right-side steps in both spaces, so with \f$ \hat{R} \f$ the rotation at the mean
- * the covariance is \f$ T P T^T \f$ for \f$ T = \mathrm{blockdiag}(I, \hat{R}, \dots, \hat{R}) \f$, the
+ * The rotation's differences are the same right-side steps in both spaces, so with \f$ \hat{R} \f$ the rotation at the
+ * mean the covariance is \f$ T P T^T \f$ for \f$ T = \mathrm{blockdiag}(I, \hat{R}, \dots, \hat{R}) \f$, the
  * cross-covariances between the vectors and with the rotation included. That is first order as a statement about the
  * distribution: a vector moves by \f$ \hat{R} \, V(\phi) \, \rho \f$, and \f$ V(\phi) = I \f$ only at \f$ \phi = 0
  * \f$. The exact Gaussian over the vectors in their own coordinates is the conditional given the rotation,
@@ -262,8 +262,8 @@ asComposite(Source const & gaussian)
 
 /** \ingroup Distributions
  * \returns \a gaussian with the one block of its space that is the Composite of the blocks of \a Pose turned into
- * \a Pose, the inverse of asComposite(): the same mean, and the covariance with each vector's rows turned from its
- * own coordinates into the pose's local frame by \f$ \hat{R}^T \f$ (docs/guide/groups.md, question 10).
+ * \a Pose, the inverse of asComposite(): the same mean, and the covariance with each vector's differences turned from
+ * its own coordinates into the pose's local frame by \f$ \hat{R}^T \f$ (docs/guide/groups.md, question 10).
  *
  * It is how a prior over a pose is given in each vector's own coordinates: a Gaussian over the Composite, by
  * independent() or with cross-covariances, then asPose<Pose>(). It is first order, as asComposite() says.
@@ -329,9 +329,9 @@ independent(Parts const &... parts)
  * \f$ a \triangleright b \f$ of \ref Jirousek2011 "Jiroušek (2011)" when the two disagree on the rotation
  * (docs/guide/groups.md, question 2).
  *
- * In rows, with \f$ \phi \f$ the rotation's and \f$ \rho_a \f$, \f$ \rho_b \f$ the others', \f$ b \f$'s are
- * regressed on its rotation, \f$ \rho_b = B \phi + e \f$, and that regression is taken with \f$ a \f$'s \f$ \phi \f$.
- * It is exact when the two rotation means are equal. Otherwise \f$ b \f$ is first expressed about \f$ a \f$'s
+ * Over the differences, with \f$ \phi \f$ the rotation's and \f$ \rho_a \f$, \f$ \rho_b \f$ the others', \f$ b \f$'s
+ * are regressed on its rotation, \f$ \rho_b = B \phi + e \f$, and that regression is taken with \f$ a \f$'s \f$ \phi
+ * \f$. It is exact when the two rotation means are equal. Otherwise \f$ b \f$ is first expressed about \f$ a \f$'s
  * rotation mean, \f$ \delta^* = \hat{R}_a \boxminus \hat{R}_b \f$, by its reset Jacobian, to first order, and its
  * other blocks' mean moves by its regression on the rotation, \f$ B \delta^* \f$. Taking apart and putting back is not
  * lossless: the join of two marginals has no covariance between the inputs' blocks given the rotation. Inserting by
@@ -361,7 +361,7 @@ join(A const & a, B const & b)
     PB const & pb = b.space();
 
     // b expressed about a's rotation mean: its mean moved by delta*, and its covariance by the reset Jacobian, with
-    // the mean of its rows then -delta*.
+    // the mean of its differences then -delta*.
     ValueVector<PB, Scalar> const bMean = b.mean().template cast<Scalar>();
     Eigen::Matrix<Scalar, Rv, 1> const aRotation = a.mean().template head<Rv>().template cast<Scalar>();
     Eigen::Matrix<Scalar, Rv, 1> const bRotation = bMean.template head<Rv>();
@@ -373,7 +373,7 @@ join(A const & a, B const & b)
         b.covarianceLower().template cast<Scalar>().template selfadjointView<Eigen::Lower>();
     Matrix const s = reset * bCov * reset.transpose();
 
-    // b's other rows given its rotation's: rho_b = c + B phi + e, with c = B delta*.
+    // b's other differences given its rotation's: rho_b = c + B phi + e, with c = B delta*.
     Eigen::Index const nb = s.rows() - Rd;
     Matrix const sRotation = s.topLeftCorner(Rd, Rd);
     Matrix const sCross = s.bottomLeftCorner(nb, Rd);

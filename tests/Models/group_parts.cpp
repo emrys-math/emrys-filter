@@ -1,6 +1,6 @@
 // Models that read or write a part of a PoseGroup (docs/guide/groups.md, open question 1; a prototype): a
 // measurement that reads the position alone, as a function and as a matrix; and process models side by side that
-// each write some parts of one pose, one of them returning its Jacobian. A part's rows of the covariance are steps
+// each write some parts of one pose, one of them returning its Jacobian. A part's differences are steps
 // on the pose's right side, so a model that names a part sees the part's own values and differences, and the
 // library turns between the two. Expected values come from the same models written over the whole state, which
 // reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
@@ -180,7 +180,7 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
     expectSame(part->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     expectSame(matrix->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     // The posterior moved, and not as a Composite of the same blocks would move it: the fix corrects the attitude
-    // through the position's right-side rows.
+    // through the position's right-side differences.
     EXPECT_GT(Emrys::minus<State>(part->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 
     // Under sigma points the part's read spreads over the smaller pose of the attitude and the position, and the
@@ -211,8 +211,8 @@ static_assert(std::is_same_v<
               PoseGroup<Attitude, Position>>);
 
 // A measurement of the foot from the position, corrected by the bias, reads two vectors of the pose out of their
-// order in it, with a block between them that is not a part of the pose. The smaller pose's rows are not one run of
-// the state's.
+// order in it, with a block between them that is not a part of the pose. The smaller pose's differences are not one run
+// of the state's.
 TEST(GroupParts, MeasurementOfTwoPartsReadsTheSmallerPose)
 {
     auto const byParts = Emrys::measurementModel(
@@ -284,7 +284,7 @@ wholeStateMotion()
 }
 
 // Separate models write the attitude, the velocity and position, the foot, and the bias. Each sees its own blocks:
-// the foot's random walk has the identity as its Jacobian, and in the pose's rows it is R'^T R.
+// the foot's random walk has the identity as its Jacobian, and over the pose's differences it is R'^T R.
 TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
 {
     auto const sideBySide = Emrys::blockwise(
@@ -302,14 +302,14 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     EXPECT_LT(Emrys::minus<State>(predicted.mean(), expected.mean()).norm(), 1e-12);
     StateMatrix const a = predicted.covarianceLower().selfadjointView<Eigen::Lower>();
     StateMatrix b = expected.covarianceLower().selfadjointView<Eigen::Lower>();
-    // Q of a constant-velocity model over dt, in the pose's rows: the same on the right side, being isotropic.
+    // Q of a constant-velocity model over dt, over the pose's differences: the same on the right side, being isotropic.
     b.block<3, 3>(3, 3) += Eigen::Matrix3d::Zero();
     b.block<3, 3>(6, 6) += 0.2 * dt * dt * dt / 3 * Eigen::Matrix3d::Identity();
     b.block<3, 3>(3, 6) += 0.2 * dt * dt / 2 * Eigen::Matrix3d::Identity();
     b.block<3, 3>(6, 3) += 0.2 * dt * dt / 2 * Eigen::Matrix3d::Identity();
     EXPECT_LT((a - b).norm(), 1e-11);
 
-    // The foot's rows against the attitude's: the turn from the rows at the old attitude to those at the new.
+    // The foot's rows against the attitude's: the turn from its differences at the old attitude to those at the new.
     StateMatrix const p = priorCovariance();
     Eigen::Matrix3d const turn = UnitQuaternion::exp((dt * rate).eval()).toRotationMatrix();
     Eigen::Matrix3d const footCov = a.block<3, 3>(9, 9);
@@ -335,7 +335,7 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
     EXPECT_LT((cov.bottomRightCorner<3, 3>() - p.block<3, 3>(6, 6)).norm(), 1e-15);
     EXPECT_LT((cov.bottomLeftCorner<3, 3>() - p.block<3, 3>(6, 0)).norm(), 1e-15);
 
-    // Exact, not first order: a state moved by a difference has the smaller pose moved by that difference's rows.
+    // Exact, not first order: a state moved by a difference has the smaller pose moved by that difference's part.
     Emrys::DifferenceVector<State> step = Emrys::DifferenceVector<State>::LinSpaced(15, -0.8, 0.9);
     StateVector const moved = Emrys::plus<State>(prior.mean(), step);
     Eigen::Matrix<double, 6, 1> subStep;
@@ -371,10 +371,10 @@ TEST(GroupParts, MarginalOfTwoVectorsTakesThemInTheOrderNamed)
     }
 }
 
-// The conditional given the attitude returns the pose's vectors in their own coordinates, with the bias: the rows'
-// Gaussian conditioned on the attitude's step phi, each vector's rows then carried by the matrix A that plus() applies
-// to them at that step, v = v-hat + A rho, which is affine in rho and so exact (docs/guide/groups.md, question 2). A
-// is found here from plus() itself, column by column.
+// The conditional given the attitude returns the pose's vectors in their own coordinates, with the bias: the
+// differences' Gaussian conditioned on the attitude's step phi, each vector's difference then carried by the matrix A
+// that plus() applies to them at that step, v = v-hat + A rho, which is affine in rho and so exact
+// (docs/guide/groups.md, question 2). A is found here from plus() itself, column by column.
 TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinates)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
@@ -386,7 +386,7 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
     auto const given = prior.conditional<Emrys::TagPath<Body, Attitude>>(attitude);
     static_assert(Emrys::valueDimensionAtCompileTime<std::remove_cvref_t<decltype(given.space())>> == 12);
 
-    // The rows' conditional given the attitude's step.
+    // The differences' conditional given the attitude's step.
     Eigen::Matrix<double, 12, 3> const cross = p.bottomLeftCorner<12, 3>();
     Eigen::Matrix3d const attitudeCov = p.topLeftCorner<3, 3>();
     Eigen::Matrix<double, 12, 3> const gain = cross * attitudeCov.inverse();
@@ -417,7 +417,7 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
     EXPECT_LT((mean - expectedMean).norm(), 1e-12);
     EXPECT_LT((cov - expectedCov).norm(), 1e-12);
 
-    // The evidence is the density of the attitude's step in its rows.
+    // The evidence is the density of the attitude's step.
     auto const withEvidence = prior.conditionalWithEvidence<Emrys::TagPath<Body, Attitude>>(attitude);
     ASSERT_TRUE(withEvidence.has_value());
     double const expectedLog = -0.5 * phi.dot(attitudeCov.inverse() * phi) - 0.5 * std::log(attitudeCov.determinant())
@@ -427,8 +427,8 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
 }
 
 // The information forms and a Gaussian mixture condition on a pose's rotation as the covariance form does: each
-// vector's rows taken to its own coordinates, about the information forms' reference, here the mean, whose chart is
-// the covariance form's, and at each component's mean.
+// vector's differences taken to its own coordinates, about the information forms' reference, here the mean, whose chart
+// is the covariance form's, and at each component's mean.
 TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDoes)
 {
     using GivenAttitude = Emrys::TagPath<Body, Attitude>;
@@ -473,10 +473,10 @@ TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDo
     }
 }
 
-// asComposite() turns each vector's rows into its own coordinates by the rotation at the mean, T P T^T with
+// asComposite() turns each vector's differences into its own coordinates by the rotation at the mean, T P T^T with
 // T = blockdiag(I, R, R, R, I), and asPose<>() turns them back (docs/guide/groups.md, question 10). A vector's own
 // covariance then comes out of a marginal of the Composite, R P R^T.
-TEST(GroupParts, AsCompositeTurnsTheVectorsRowsIntoTheirOwnCoordinates)
+TEST(GroupParts, AsCompositeTurnsTheVectorsDifferencesIntoTheirOwnCoordinates)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
     auto const separate = Emrys::asComposite(prior);
@@ -516,16 +516,16 @@ TEST(GroupParts, AsCompositeTurnsTheVectorsRowsIntoTheirOwnCoordinates)
     EXPECT_LT((bodyCov - p.topLeftCorner<12, 12>()).norm(), 1e-14);
 }
 
-// A tree's conversions, marginals, and conditional: a node's marginal without its parent is exact, its vector's rows
-// are turned by its own rotation, and given the parent's rotation the child remains a pose, as in the Composite of the
-// nodes.
+// A tree's conversions, marginals, and conditional: a node's marginal without its parent is exact, its vector's
+// differences are turned by its own rotation, and given the parent's rotation the child remains a pose, as in the
+// Composite of the nodes.
 TEST(GroupParts, APoseWithAChildIsTakenApartAsTheCompositeOfItsNodes)
 {
     auto const tree = GaussianParams<Tree>{treeMean(), priorCovariance()};
     auto const nodes = GaussianParams<Nodes>{treeMean(), priorCovariance()};
     StateMatrix const p = priorCovariance();
 
-    // A child alone, without its parent, and the child's rotation with its vector, by the child's own rows.
+    // A child alone, without its parent, and the child's rotation with its vector, by the child's own differences.
     auto const shin = tree.marginal<Shin>();
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(shin.space())>, Shin>);
     Eigen::Matrix<double, 6, 6> const shinCov = shin.covarianceLower().template selfadjointView<Eigen::Lower>();
@@ -699,7 +699,8 @@ TEST(GroupParts, IndependentPutsSiblingsSideBySide)
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
 // rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's
-// local frame, as its rows are, and says so by localFrame(), here of a diagonal (docs/guide/groups.md, question 11).
+// local frame, as its differences are, and says so by localFrame(), here of a diagonal (docs/guide/groups.md, question
+// 11).
 TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
 {
     Eigen::Matrix<double, 12, 12> const bodyNoise =

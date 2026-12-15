@@ -53,9 +53,9 @@ Eigen::Vector3d const gravity{0.0, 0.0, -9.81};
 // The inertial mechanization: the attitude turns by the gyroscope's reading less its bias, and the velocity and
 // position move under the accelerometer's reading turned to the world, plus gravity. The function reads and writes
 // the blocks by tag, so the same model serves the group and the Composite. It writes its Jacobian over the blocks'
-// own differences, the attitude's on the right side, and the library turns it into the group's rows, so neither
+// own differences, the attitude's on the right side, and the library turns it into the group's differences, so neither
 // filter differentiates it. Its noise is the gyroscope's and the accelerometer's, both in the body frame, which is
-// the frame of the group's right-side rows.
+// the frame of the group's right-side differences.
 [[nodiscard]] auto
 mechanization(double gyroDensity, double accelDensity)
 {

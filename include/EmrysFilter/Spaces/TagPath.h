@@ -697,8 +697,8 @@ struct HeldOf<LocalFrame<M>>
 /** \ingroup Marks
  * \returns \a q, a matrix of noise, dense or diagonal, marked as in the local frame of a pose: the noise of a vector
  * of a PoseGroup, placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or continuousNoise(). A vector's
- * rows are steps in the pose's local frame, so a matrix placed on one is in that frame, and a plain matrix placed on
- * one is a compile error, as is this mark on any other block: on a Composite a vector has no frame but its
+ * differences are steps in the pose's local frame, so a matrix placed on one is in that frame, and a plain matrix
+ * placed on one is a compile error, as is this mark on any other block: on a Composite a vector has no frame but its
  * coordinates, and a matrix placed on it is plain. A scalar is placed on either as it is. Noise in the parent frame
  * is an uncertain input that the dynamics read (docs/guide/groups.md, question 11).
  */

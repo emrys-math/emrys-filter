@@ -2176,7 +2176,8 @@ checkNoiseFrame()
         {
             static_assert(
                 !onVector,
-                "a matrix of noise on a vector of a PoseGroup is in the pose's local frame, where the vector's rows "
+                "a matrix of noise on a vector of a PoseGroup is in the pose's local frame, where the vector's "
+                "differences "
                 "are: place it as on<Path>(localFrame(Q)); noise in the parent frame is an uncertain input that the "
                 "dynamics read (docs/guide/groups.md, question 11)"
             );

@@ -331,7 +331,8 @@ tagConditional(Space const & space, Condition condition)
     static_assert(
         posePartOf<Space, GivenPath> == PosePart::none,
         "a conditional given a part of a PoseGroup is given its rotation, and of a Gaussian or a Gaussian mixture "
-        "(docs/guide/groups.md, question 2): a vector's rows are in the pose's local frame, so its value alone gives "
+        "(docs/guide/groups.md, question 2): a vector's differences are in the pose's local frame, so its value alone "
+        "gives "
         "no residual in them. Condition on the rotation, or on the pose whole, or update by a measurement of the part"
     );
     auto const given = pathCoordinates<GivenPath>(space);
@@ -564,7 +565,7 @@ marginalOverJoinInput(Space const & space, Make make)
  *
  * \returns \a make(target, targetSpace): with one path, the Coordinates of the subspace it names and that subspace;
  * with several, those of parts of one pose and its smaller pose (marginalOverPoseParts()). A vector of a pose named
- * without the pose's rotation fails to compile: its rows are steps in the pose's local frame, which mean nothing
+ * without the pose's rotation fails to compile: its differences are steps in the pose's local frame, which mean nothing
  * without the rotation (docs/guide/groups.md, question 2).
  */
 template <typename Path, typename... Paths, typename Space, typename Make>
@@ -583,7 +584,8 @@ marginalOverPath(Space const & space, Make make)
     {
         static_assert(
             posePartOf<Space, Path> != PosePart::vectors,
-            "a vector of a PoseGroup has rows in the pose's local frame, which mean nothing without its rotation: "
+            "a vector of a PoseGroup has differences in the pose's local frame, which mean nothing without its "
+            "rotation: "
             "name the rotation too, marginal<Attitude, Position>(), or convert the pose first, "
             "asComposite(state).marginal<Position>() (docs/guide/groups.md, question 2)"
         );

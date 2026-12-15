@@ -3375,7 +3375,7 @@ readsOnlyState()
 }
 
 /** \returns whether \a Model reads from the state space \a Space, or writes, a block that is a part of an
- * PoseGroup and not the pose whole. Such a block's rows are steps on the pose's right side, so the Jacobian of
+ * PoseGroup and not the pose whole. Such a block's differences are steps on the pose's right side, so the Jacobian of
  * the model's step over the state's differences depends on the pose's rotation even where the function is affine
  * (docs/guide/groups.md).
  */
@@ -4265,7 +4265,7 @@ private:
     }
 
     /** Turns the columns of \a jacobian that are block \a I's of the state read, when the block is among the vectors
-     * of a PoseGroup, from the block's own differences to its rows in the pose, by the pose's rotation at
+     * of a PoseGroup, from the block's own differences to its differences in the pose, by the pose's rotation at
      * \a state; nothing for any other block. A member function, as turnWrittenRows() is, since GCC 14 does not find
      * the class's members from a lambda that a pack expansion repeats.
      */
@@ -4287,7 +4287,7 @@ private:
     }
 
     /** Turns the rows of \a jacobian that are written block \a K's, when the block is among the vectors of an
-     * PoseGroup of the state space \a space, from the block's own differences to its rows in the pose, by the
+     * PoseGroup of the state space \a space, from the block's own differences to its differences in the pose, by the
      * pose's rotation at the next state \a next; nothing for any other block.
      */
     template <std::size_t K, typename Next, typename Jacobian>
@@ -4336,9 +4336,9 @@ private:
      * the function's rows on the blocks written, in the columns of the blocks read; and with
      * uncertain inputs a tuple of that and one block per input. Where the state has a PoseGroup, a block
      * among its vectors that the function reads or writes has its columns or rows turned from the block's own
-     * differences to its rows in the pose, by the pose's rotation at \a state for a block read and at \a next,
+     * differences to its differences in the pose, by the pose's rotation at \a state for a block read and at \a next,
      * the next state, for a block written; and a vector the step does not write, which stays where it was in the
-     * world, gets the turn from the rows at the old rotation to those at the new in place of the identity
+     * world, gets the turn from its differences at the old rotation to those at the new in place of the identity
      * (docs/guide/groups.md).
      */
     template <typename Returned, typename State, typename Next>
@@ -4368,7 +4368,7 @@ private:
             if constexpr (containsPose<Space>())
             {
                 Space const & space = *this->m_stateSpace;
-                // A vector the step leaves where it was in the world: its step in the rows at the new rotation is the
+                // A vector the step leaves where it was in the world: its difference at the new rotation is the
                 // old one turned by R'^T R. Rows the function writes are overwritten below.
                 forEachPose(space, [&](auto const & pose, Eigen::Index values, Eigen::Index differences) {
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;

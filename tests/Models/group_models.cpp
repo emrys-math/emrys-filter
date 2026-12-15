@@ -3,7 +3,7 @@
 // the same model written as a plain function and differentiated automatically, and each measurement's carry against
 // the one named by hand. The error Jacobian of localVelocity() is the same at every estimate. The smoother's step
 // with carries::local() and carries::parent() is the invariant RTS smoother of van der Laan et al. (2020), written
-// out from the paper's equations, the right-invariant one in the parent frame's rows.
+// out from the paper's equations, the right-invariant one over differences in the parent frame.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/GroupModels.h>
@@ -155,8 +155,8 @@ TEST(GroupModels, ObservedInBodyMatchesTheFunctionAndCarriesByTheAdjoint)
 }
 
 // The body falling under gravity with no other force, over its whole pose: X' = (R, v + g dt, p + v dt + g dt^2 / 2).
-// The dynamics are group-affine, so in the pose's local rows the Jacobian is the same at every estimate, and the
-// function writes it. It counts its calls in \a calls, and in \a differentiated those made in a scalar other than
+// The dynamics are group-affine, so over the pose's local differences the Jacobian is the same at every estimate, and
+// the function writes it. It counts its calls in \a calls, and in \a differentiated those made in a scalar other than
 // double, which a method that differentiated it would make.
 auto
 fallingStep(int & calls, int & differentiated)
@@ -320,9 +320,9 @@ TEST(GroupModels, IteratedInvariantUpdateKeepsTheLinearizationAtThePrior)
     EXPECT_LT((full(last) - expected).norm(), 1e-11);
 }
 
-// affine() on a group block: a fixed step caches the model's F in the pose's local rows, once, and its steps agree
-// with a step that takes the Jacobian at each mean, at a mean far from where the cache was formed
-// (decisions.md [affine-coordinates], [fixed-step-models]).
+// affine() on a group block: a fixed step caches the model's F over the pose's local differences, once, and its steps
+// agree with a step that takes the Jacobian at each mean, at a mean far from where the cache was formed (decisions.md
+// [affine-coordinates], [fixed-step-models]).
 TEST(GroupModels, AFixedStepCachesTheTransitionOfAGroupAffineBlock)
 {
     int calls = 0;
@@ -390,9 +390,9 @@ TEST(GroupModels, TheInvariantFilterDifferentiatesNothing)
 }
 
 // The Rauch-Tung-Striebel step on a group under each carry, against van der Laan et al. (2020) written out by hand:
-// the left-invariant smoother in the local frame's rows, eqs. (10), (12), (33), (34), and the right-invariant one in
-// the parent frame's rows, P^R = Ad P Ad^T at each estimate, eqs. (10), (12), (38), (39), taken back to the local rows
-// at the smoothed mean.
+// the left-invariant smoother over differences in the local frame, eqs. (10), (12), (33), (34), and the right-invariant
+// one over differences in the parent frame, P^R = Ad P Ad^T at each estimate, eqs. (10), (12), (38), (39), taken back
+// to the local ones at the smoothed mean.
 TEST(GroupModels, TheSmootherUnderACarryIsTheInvariantRtsSmoother)
 {
     auto const space = State{};
@@ -421,7 +421,7 @@ TEST(GroupModels, TheSmootherUnderACarryIsTheInvariantRtsSmoother)
         return StateMatrix{g.covarianceLower().selfadjointView<Eigen::Lower>()};
     };
 
-    // L-IRTS: the gain, the correction in the local rows, and no move of either covariance.
+    // L-IRTS: the gain, the correction in the local differences, and no move of either covariance.
     StateMatrix const gain = cross * propagatedCov.inverse();
     Emrys::DifferenceVector<State> const correction = Emrys::minus(space, next, propagated);
     StateVector const leftMean = Emrys::plus(space, filtered, gain * correction);
@@ -430,7 +430,8 @@ TEST(GroupModels, TheSmootherUnderACarryIsTheInvariantRtsSmoother)
     EXPECT_LT((local.mean() - leftMean).norm(), 1e-12);
     EXPECT_LT((covarianceOf(local) - leftCov).norm(), 1e-12);
 
-    // R-IRTS: every covariance in the parent frame's rows, the correction log(X_s X^-1), and the step on the left.
+    // R-IRTS: every covariance over differences in the parent frame, the correction log(X_s X^-1), and the step on the
+    // left.
     StateMatrix const adFiltered = Emrys::adjoint(space, filtered);
     StateMatrix const adPropagated = Emrys::adjoint(space, propagated);
     StateMatrix const adNext = Emrys::adjoint(space, next);

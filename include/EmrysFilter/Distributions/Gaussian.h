@@ -205,9 +205,9 @@ conditionalGaussianIn(
     }
 }
 
-/** \returns \f$ \hat{R} \, V(\phi) \f$, the matrix that takes the rows of each vector of the PoseGroup \a pose to the
- * vector's own coordinates once its rotation is given as \a values: \f$ \hat{R} \f$ is the rotation of \a mean, a
- * value of the space the pose is a block of, whose rotation starts at \a valueStart, and \f$ \phi \f$ the step to
+/** \returns \f$ \hat{R} \, V(\phi) \f$, the matrix that takes the differences of each vector of the PoseGroup \a pose
+ * to the vector's own coordinates once its rotation is given as \a values: \f$ \hat{R} \f$ is the rotation of \a mean,
+ * a value of the space the pose is a block of, whose rotation starts at \a valueStart, and \f$ \phi \f$ the step to
  * \a values in \a givenSpace, the rotation's space.
  */
 template <typename Scalar, typename Pose, typename Mean, typename Values, typename GivenSpace>
@@ -231,8 +231,9 @@ poseVectorStepAt(
 }
 
 /** Moves the moments \a targetMean and \a targetCov of a conditional given the rotation of the PoseGroup \a pose,
- * conditioned in rows, to its vectors' own coordinates, by poseVectorStepAt() at \a mean, the source's value: each
- * vector's mean by \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$ and its rows and columns of the covariance by
+ * conditioned over the differences, to its vectors' own coordinates, by poseVectorStepAt() at \a mean, the source's
+ * value: each vector's mean by \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$ and its rows and columns of the
+ * covariance by
  * \f$ \hat{R} \, V(\phi) \f$. The pose starts at \a valueStart and \a differenceStart in the source, which is
  * where its vectors start in the target.
  */
@@ -273,12 +274,12 @@ movePoseVectorsGivenRotation(
 /** Shared implementation of conditional<GivenPath>() and conditionalWithEvidence<GivenPath>() given the rotation of
  * a PoseGroup, exact (docs/guide/groups.md, question 2).
  *
- * Conditioning in rows gives the Gaussian of the other rows given the rotation's step
+ * Conditioning over the differences gives the Gaussian of the other blocks' differences given the rotation's step
  * \f$ \phi = \hat{R}^{-1} R \f$ from the mean, which is fixed by the value given. A vector of the pose is
- * \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$, affine in its rows \f$ \rho \f$ for that fixed \f$ \phi \f$, so the
- * Gaussian of its rows maps exactly to one of the vector in its own coordinates: the mean by that map, and the
- * covariance's rows and columns of each vector by \f$ \hat{R} \, V(\phi) \f$. The other blocks are conditioned
- * as on any space.
+ * \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$, affine in its difference \f$ \rho \f$ for that fixed \f$ \phi \f$,
+ * so the Gaussian of its difference maps exactly to one of the vector in its own coordinates: the mean by that map, and
+ * the covariance's rows and columns of each vector by \f$ \hat{R} \, V(\phi) \f$. The other blocks are conditioned as
+ * on any space.
  */
 template <bool WithEvidence, typename GivenPath, typename Source, typename Derived>
 [[nodiscard]] auto
@@ -941,7 +942,7 @@ public:
      * Several paths name parts of one PoseGroup: its rotation and any of its vectors,
      * <tt>marginal<Attitude, Position>()</tt>, whose view is over the smaller pose of those parts, exactly, since
      * dropping vectors is a homomorphism of the group. A vector named without its pose's rotation fails to compile:
-     * its rows are steps in the pose's local frame (docs/guide/groups.md, question 2).
+     * its differences are steps in the pose's local frame (docs/guide/groups.md, question 2).
      *
      * \sa class GaussianMarginal
      */

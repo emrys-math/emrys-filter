@@ -47,7 +47,7 @@ expectAgreement()
 }
 
 // Both implementations, driven through the same simulated run, agree at every step. They compute the same
-// quantities in different rows, the library's over right-side differences and the hand-rolled filter's over
+// quantities over different differences, the library's over right-side ones and the hand-rolled filter's over
 // left-side ones, which the adjoint of the pose relates exactly, so they differ by rounding; 1e-9, in the pose's
 // differences and relative to the size of the covariance, leaves room for rounding accumulated over 1000 steps and
 // nothing more, since a modeling difference, such as a wrong sign, a transposed rotation, or a missed carry, is of

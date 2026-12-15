@@ -593,9 +593,9 @@ local()
 /** \ingroup Spaces
  * The parent frame's error kept fixed: \f$ G = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$, block by block, since
  * \f$ \mathrm{Ad}_{\hat{X}^+}^{-1} \mathrm{Ad}_{\hat{X}} = \mathrm{Ad}_{\mathrm{Exp}(-\delta)} \f$. This is the
- * right-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held in
- * the local frame's rows, whose Jacobian does not depend on the estimate for a point fixed in the parent frame and
- * observed in the local frame, \f$ y = X^{-1} \cdot b \f$ (observedInLocal()): a landmark, a magnetic field, a
+ * right-invariant extended Kalman filter of \ref Barrau2017 "Barrau and Bonnabel (2017)" with its covariance held over
+ * differences in the local frame, whose Jacobian does not depend on the estimate for a point fixed in the parent frame
+ * and observed in the local frame, \f$ y = X^{-1} \cdot b \f$ (observedInLocal()): a landmark, a magnetic field, a
  * gravity direction. Every block of the space must be a LieGroup; a block that is not fails to compile.
  */
 struct Parent

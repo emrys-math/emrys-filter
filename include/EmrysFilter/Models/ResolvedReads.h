@@ -134,7 +134,7 @@ writeItemRows(
 
 /** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the smaller
  * pose of the rotation and the vectors read, at the paths \a VectorPaths, of the PoseGroup at the path \a Taken
- * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since its rows are steps on
+ * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since a step of it is a step on
  * the pose's right side, so the read takes the rotation with it. It takes no other vector: dropping them is a
  * homomorphism of the group, so the smaller pose is exact (docs/guide/groups.md, §4 and Q1).
  */
@@ -178,8 +178,8 @@ using PoseVectorsRead =
 
 /** \returns the ReadUnit of the item \a Item in \a Space, among the items \a Items a model reads, in a
  * std::type_identity. A selected item is never a part of a pose, since a selection runs through a repeated block,
- * and no part of a pose is one. A rotation read with none of its pose's vectors is its own unit: its rows in the
- * pose are its own steps.
+ * and no part of a pose is one. A rotation read with none of its pose's vectors is its own unit: its differences in the
+ * pose are its own.
  */
 template <typename Space, typename Item, typename... Items>
 [[nodiscard]] consteval auto
@@ -1453,7 +1453,7 @@ public:
     /** \returns whether item \a I is one the method factors out: named in the model's affine(), and a block of the
      * state or an uncertain input, since a sure input has no spread, in a linear space or one that is not, such as a
      * group (decisions.md [affine-coordinates]). A part of
-     * a PoseGroup is not factored out: its rows are steps on the pose's right side, in which a function
+     * a PoseGroup is not factored out: its differences are steps on the pose's right side, in which a function
      * affine in the part is affine only given the rotation (docs/guide/groups.md).
      */
     template <std::size_t I>

@@ -544,8 +544,9 @@ public:
     [[nodiscard]] auto
     conditional(Eigen::MatrixBase<Derived> const & values) const
     {
-        // The conditional in rows; given a pose's rotation, \a adjust(stacked) first takes the columns of its vectors'
-        // rows to their own coordinates, as GaussianParams::conditional() does (movePoseVectorsGivenRotation()).
+        // The conditional over the differences; given a pose's rotation, \a adjust(stacked) first takes the columns of
+        // its vectors' differences to their own coordinates, as GaussianParams::conditional() does
+        // (movePoseVectorsGivenRotation()).
         auto const conditionIn = [&](auto const & target,
                                      auto const & given,
                                      auto const & targetSpace,
@@ -605,8 +606,8 @@ public:
                     auto const & pose,
                     Eigen::Index valueStart,
                     Eigen::Index differenceStart) {
-                    // About the reference, a vector's rows are rho and its own coordinates step * rho, so the root's
-                    // columns there become R step^-1, and the whitened offset is unchanged.
+                    // About the reference, a vector's difference is rho and its own coordinates step * rho, so the
+                    // root's columns there become R step^-1, and the whitened offset is unchanged.
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                     constexpr int Size = PoseSpace::VectorDimension;
                     auto const step =

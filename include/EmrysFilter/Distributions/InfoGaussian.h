@@ -658,8 +658,8 @@ public:
     [[nodiscard]] auto
     conditional(Eigen::MatrixBase<Derived> const & values, Repetitions const &... repetitions) const
     {
-        // The conditional in rows; given a pose's rotation, \a adjust(vector) then takes the rows of its vectors to
-        // their own coordinates, as GaussianParams::conditional() does (movePoseVectorsGivenRotation()).
+        // The conditional over the differences; given a pose's rotation, \a adjust(vector) then takes its vectors'
+        // differences to their own coordinates, as GaussianParams::conditional() does (movePoseVectorsGivenRotation()).
         auto const conditionIn = [&](auto const & target,
                                      auto const & given,
                                      auto const & targetSpace,
@@ -703,7 +703,7 @@ public:
                     auto const & pose,
                     Eigen::Index valueStart,
                     Eigen::Index differenceStart) {
-                    // About the reference, a vector's rows are rho and its own coordinates step * rho, so the
+                    // About the reference, a vector's difference is rho and its own coordinates step * rho, so the
                     // precision becomes step^-T Lambda step^-1 and the information vector step^-T eta.
                     using PoseSpace = std::remove_cvref_t<decltype(pose)>;
                     constexpr int Size = PoseSpace::VectorDimension;
