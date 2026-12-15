@@ -251,7 +251,7 @@ using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>>;
 
 TYPED_TEST_SUITE(ModelMethodTest, Methods);
 
-// A composition of a constant-acceleration model and an Ornstein-Uhlenbeck bias steps by the
+// A blockwise model of a constant-acceleration model and an Ornstein-Uhlenbeck bias steps by the
 // closed-form transition and has the closed-form discretized noise, and its parts write the whole
 // state.
 TEST(ProcessModel, PartsComposeTheTransitionAndNoise)
@@ -326,8 +326,8 @@ TEST(ProcessModel, PartitionKnownFromTheTypes)
     EXPECT_TRUE(allConstant.partitions(Resizable{}));
 }
 
-// A composition's scalar is the one its parts state, through a nested composition too; a part that
-// states none, such as Constant, joins any, and a composition of parts that state none has double.
+// A blockwise model's scalar is the one its parts state, through a nested blockwise model too; a part that
+// states none, such as Constant, joins any, and a blockwise model of parts that state none has double.
 TEST(ProcessModel, ACompositionHasItsPartsScalar)
 {
     using Single = decltype(blockwise(

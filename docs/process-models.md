@@ -25,7 +25,7 @@ auto const propagated =
     Emrys::propagate(Emrys::methods::linearized(), state, model, dt);
 ```
 
-Whether every coordinate is written exactly once is checked at compile time where the space is fixed-size. The composition's noise is block-diagonal. The exact discretization of the continuous-time kinematic models is that of [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001).
+Whether every coordinate is written exactly once is checked at compile time where the space is fixed-size. The blockwise model's noise is block-diagonal. The exact discretization of the continuous-time kinematic models is that of [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001).
 
 ## Writing a process model
 

@@ -14,7 +14,7 @@
  * distribution with the methods of Methods.h, over the arguments of TransformArgs.h, into the
  * results of Linearization.h, which Condition.h conditions on an observation; ProcessModel.h and
  * Measurement.h, with the measurement models of MeasurementModel.h, the named arguments of NamedArguments.h, and the
- * placements and compositions of Placement.h, are the models [model-arguments], [model-placement],
+ * placements and blockwise models of Placement.h, are the models [model-arguments], [model-placement],
  * [affine-coordinates], [templated-measurements], [method-per-measurement], [additive-noise], [sensors],
  * [continuous-time-noise], [weighted-branches], and [propagation-inputs]; SwitchingModel.h adds a mode chain
  * [switching-models], [imm], and ByMode.h a part per value of a mode axis [by-mode]; Emission.h measures a discrete

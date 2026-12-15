@@ -5,7 +5,10 @@
 // library turns between the two. Expected values come from the same models written over the whole state, which
 // reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
 
+#include <EmrysFilter/Distributions/InfoGaussian.h>
+#include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/PoseConversion.h>
+#include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
@@ -421,6 +424,53 @@ TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinate
                              - 1.5 * std::log(2.0 * std::numbers::pi);
     EXPECT_NEAR(withEvidence->logEvidence, expectedLog, 1e-12);
     EXPECT_LT((Eigen::Matrix<double, 12, 1>{withEvidence->conditional.mean()} - expectedMean).norm(), 1e-12);
+}
+
+// The information forms and a Gaussian mixture condition on a pose's rotation as the covariance form does: each
+// vector's rows taken to its own coordinates, about the information forms' reference, here the mean, whose chart is
+// the covariance form's, and at each component's mean.
+TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDoes)
+{
+    using GivenAttitude = Emrys::TagPath<Body, Attitude>;
+    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
+    StateVector const x = priorMean();
+    Eigen::Vector4d const attitude =
+        Emrys::plus(UnitQuaternion{}, Eigen::Vector4d{x.head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
+    auto const expected = prior.conditional<GivenAttitude>(attitude);
+    Eigen::Matrix<double, 12, 12> const expectedCov = expected.covarianceLower().selfadjointView<Eigen::Lower>();
+
+    Emrys::DifferenceVector<State> away = Emrys::DifferenceVector<State>::Zero();
+    away.head<9>() << 0.2, 0.1, -0.3, 0.5, -0.4, 0.2, 1.0, -0.5, 0.3;
+    StateVector const reference = Emrys::plus<State>(x, away);
+    auto const info = Emrys::toInfo(prior);
+    auto const rootInfo = Emrys::toSqrtInfo(prior);
+    ASSERT_TRUE(info && rootInfo);
+    auto const check = [&](auto const & given) {
+        auto const mean = given.mean();
+        auto const cov = given.covariance();
+        ASSERT_TRUE(mean && cov);
+        EXPECT_LT((*mean - expected.mean()).norm(), 1e-10);
+        EXPECT_LT(
+            (Eigen::Matrix<double, 12, 12>{cov->template selfadjointView<Eigen::Lower>()} - expectedCov).norm(),
+            1e-10
+        );
+    };
+    check(info->conditional<GivenAttitude>(attitude));
+    check(rootInfo->conditional<GivenAttitude>(attitude));
+
+    auto mixture = Emrys::GaussianMixtureParams<State>{};
+    mixture.add(std::log(0.5), x, priorCovariance());
+    mixture.add(std::log(2.0), reference, (2.0 * priorCovariance()).eval());
+    auto const conditional = mixture.conditional<GivenAttitude>(attitude);
+    ASSERT_TRUE(conditional);
+    ASSERT_EQ(conditional->size(), 2);
+    for (Eigen::Index i = 0; i < 2; ++i)
+    {
+        auto const one = mixture[i].component.conditional<GivenAttitude>(attitude);
+        auto const & result = (*conditional)[i].component;
+        EXPECT_LT((result.mean() - one.mean()).norm(), 1e-12);
+        EXPECT_LT((result.covarianceLower() - one.covarianceLower()).norm(), 1e-12);
+    }
 }
 
 // asComposite() turns each vector's rows into its own coordinates by the rotation at the mean, T P T^T with

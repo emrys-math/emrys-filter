@@ -1,13 +1,13 @@
-// Selections of repetitions through compositions and placements (decisions.md
+// Selections of repetitions through blockwise models and placements (decisions.md
 // [composed-selections], [selected-reads]): blockwise() of measurement models and of process models whose
 // reads() select repetitions of a repeated block, and on<Path>() of such a model. As in
 // selected_reads.cpp, a state written with one tag per repetition, Composite<Position, Heading, First,
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,
 // in the same order, so an update or a propagation through a selection must equal the one through the
 // tagged blocks; the two differ only in the sizes Eigen fixes at compile time, hence the tolerance.
-// Also covered: the selections a composition and a placement hold, parts that spell one selection in
+// Also covered: the selections a blockwise model and a placement hold, parts that spell one selection in
 // two ways, and the assertion on parts that read different repetitions under one name, in a
-// composition and in a composition that is placed.
+// blockwise model and in a blockwise model that is placed.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -76,7 +76,7 @@ struct Third : Linear<2>
 /// the coordinates of Map with three landmarks, a tag per landmark
 using Tagged = Composite<Position, Heading, First, Second, Third>;
 
-/// the names two parts of a composition read two landmarks under
+/// the names two parts of a blockwise model read two landmarks under
 struct Near : Linear<2>
 {};
 
@@ -91,7 +91,7 @@ struct Bearing : RadiansPi<>
 
 using RangeBearing = Composite<Range, Bearing>;
 
-/// the sightings two parts of a composition write
+/// the sightings two parts of a blockwise model write
 struct NearSight : Composite<Range, Bearing>
 {};
 
@@ -395,7 +395,7 @@ expectComposedSightingsAreTheirBlocks(Method const & method)
 
 }  // namespace
 
-// A composition's reads() is the union of its parts' and holds each selection: the items two
+// A blockwise model's reads() is the union of its parts' and holds each selection: the items two
 // sightings share once, then each sighting's landmark with its repetition.
 TEST(SelectedPlacement, ACompositionHoldsItsPartsSelections)
 {
@@ -410,7 +410,7 @@ TEST(SelectedPlacement, ACompositionHoldsItsPartsSelections)
     EXPECT_EQ(reads.selection<2>(), 0);
     EXPECT_EQ(reads.selection<3>(), 2);
 
-    // A composition of process models holds them too, and one whose parts select nothing holds nothing.
+    // A blockwise model of process models holds them too, and one whose parts select nothing holds nothing.
     auto const process = mapProcess(std::array{2, 0, 1}, std::array{2, 0, 1});
     auto const & processReads = process.namedArgument<Emrys::internal::NamedArgumentKind::reads>();
     EXPECT_EQ(processReads.selection<1>(), (Eigen::Matrix<Eigen::Index, 3, 1>{2, 0, 1}));
@@ -489,7 +489,7 @@ TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
 
 // A measurement model placed on a block selects the repetitions it selected in that block: a
 // sighting of repetition 1 placed on the map updates the larger state as the sighting of the block
-// Second placed on the map with a tag per landmark, and so does a composition that is placed.
+// Second placed on the map with a tag per landmark, and so does a blockwise model that is placed.
 TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
 {
     auto const selected = measurementModel(
@@ -528,8 +528,8 @@ TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
     );
 }
 
-// A composition of process models whose parts read a list of repetitions under one name, in an
-// order that is not the state's, propagates as the composition that reads the tagged blocks in that
+// A blockwise model of process models whose parts read a list of repetitions under one name, in an
+// order that is not the state's, propagates as the blockwise model that reads the tagged blocks in that
 // order, by linearization and by sigma points.
 TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
 {
@@ -548,7 +548,7 @@ TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
     );
 }
 
-// A composition of process models placed on a block selects in that block: the map's model placed
+// A blockwise model of process models placed on a block selects in that block: the map's model placed
 // on the map of a larger state propagates as the tagged model placed on the tagged map.
 TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
 {
@@ -567,9 +567,9 @@ TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
     );
 }
 
-// Parts that read different repetitions under one name are refused when the composition meets the
+// Parts that read different repetitions under one name are refused when the blockwise model meets the
 // state: two integers, two lists of the same repetitions in another order, and the parts of a
-// composition that is placed, of measurement models and of process models.
+// blockwise model that is placed, of measurement models and of process models.
 TEST(SelectedPlacement, PartsThatDisagreeAssert)
 {
     Eigen::Vector2d const observed{7.0, 1.7};
@@ -597,7 +597,7 @@ TEST(SelectedPlacement, PartsThatDisagreeAssert)
     );
 }
 
-// A composition reads no coordinate twice, as a model does not: a part that reads one repetition
+// A blockwise model reads no coordinate twice, as a model does not: a part that reads one repetition
 // beside a part that reads the whole block under the block's name is refused when it meets the state.
 TEST(SelectedPlacement, APartBesideOneThatReadsTheWholeBlockAsserts)
 {

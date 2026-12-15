@@ -404,7 +404,7 @@ TEST(PlacementJacobians, AMeasurementModelWithAnOutputSpaceIsPlacedOnABlock)
     check(methods::unscented());
 }
 
-// A part of a composition that is batched is called once over the columns a sigma-point method gives it, with the
+// A part of a blockwise model that is batched is called once over the columns a sigma-point method gives it, with the
 // other parts called at each column, and the update is the composition of per-point parts': the range reads the
 // position, two coordinates, so five points.
 TEST(PlacementJacobians, ACompositionOfMeasurementModelsCallsItsBatchedPartOnce)
@@ -430,8 +430,8 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsCallsItsBatchedPartOnce)
     check(methods::cubature());
 }
 
-// A composition of measurement models whose functions write their Jacobians, the parts' placed in the whole's, updates
-// as the composition of differentiated parts does, under Linearized and under a sigma-point method.
+// A blockwise model of measurement models whose functions write their Jacobians, the parts' placed in the whole's,
+// updates as the blockwise model of differentiated parts does, under Linearized and under a sigma-point method.
 TEST(PlacementJacobians, ACompositionOfMeasurementModelsAssemblesTheJacobiansItsPartsWrite)
 {
     auto const prior = makePlane();
@@ -450,9 +450,9 @@ TEST(PlacementJacobians, ACompositionOfMeasurementModelsAssemblesTheJacobiansIts
     check(methods::unscented());
 }
 
-// A composition of measurement models that each have a log-likelihood has the sum of theirs, each at its own input and
-// its block of the observation, whether it weighs one point or a matrix of them, and has no noise, since no part has
-// any.
+// A blockwise model of measurement models that each have a log-likelihood has the sum of theirs, each at its own input
+// and its block of the observation, whether it weighs one point or a matrix of them, and has no noise, since no part
+// has any.
 TEST(PlacementJacobians, ACompositionOfMeasurementModelsSumsTheLikelihoodsOfItsParts)
 {
     double const rangeDeviation = 0.3;

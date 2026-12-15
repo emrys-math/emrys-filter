@@ -658,35 +658,87 @@ public:
     [[nodiscard]] auto
     conditional(Eigen::MatrixBase<Derived> const & values, Repetitions const &... repetitions) const
     {
-        return internal::tagConditional<GivenPath>(
-            m_space,
-            [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-                using GivenSpace = std::remove_cvref_t<decltype(givenSpace)>;
-                using Result = InfoGaussianParams<std::remove_cvref_t<decltype(targetSpace)>, Scalar>;
-                constexpr int GivenSize = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
-                constexpr int GivenMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
-                constexpr int TargetSize = Result::DifferenceDimensionAtCompileTime;
-                constexpr int TargetMaxSize = Result::MaxDifferenceDimensionAtCompileTime;
-                using GivenVector = Eigen::Matrix<Scalar, GivenSize, 1, Eigen::ColMajor, GivenMaxSize, 1>;
-                using CrossMatrix = internal::MatrixOf<Scalar, TargetSize, GivenSize, TargetMaxSize, GivenMaxSize>;
-                EMRYS_FILTER_ASSERT(values.size() == given.values.size());
+        // The conditional in rows; given a pose's rotation, \a adjust(vector) then takes the rows of its vectors to
+        // their own coordinates, as GaussianParams::conditional() does (movePoseVectorsGivenRotation()).
+        auto const conditionIn = [&](auto const & target,
+                                     auto const & given,
+                                     auto const & targetSpace,
+                                     auto const & givenSpace,
+                                     auto const & adjust) {
+            using GivenSpace = std::remove_cvref_t<decltype(givenSpace)>;
+            using Result = InfoGaussianParams<std::remove_cvref_t<decltype(targetSpace)>, Scalar>;
+            constexpr int GivenSize = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+            constexpr int GivenMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+            constexpr int TargetSize = Result::DifferenceDimensionAtCompileTime;
+            constexpr int TargetMaxSize = Result::MaxDifferenceDimensionAtCompileTime;
+            using GivenVector = Eigen::Matrix<Scalar, GivenSize, 1, Eigen::ColMajor, GivenMaxSize, 1>;
+            using CrossMatrix = internal::MatrixOf<Scalar, TargetSize, GivenSize, TargetMaxSize, GivenMaxSize>;
+            EMRYS_FILTER_ASSERT(values.size() == given.values.size());
 
-                typename Result::VectorType reference = m_reference(target.values);
-                typename Result::MatrixType matrix =
-                    internal::lowerSymmetricBlock(m_infoMatrix, target.differences, target.differences);
-                typename Result::DifferenceVectorType vector = m_infoVector(target.differences);
-                // MSVC can't form the empty products of a conditional on everything or on nothing.
-                if constexpr (TargetSize != 0 && GivenSize != 0)
-                {
-                    GivenVector const offset = Emrys::minus(givenSpace, values, m_reference(given.values));
-                    CrossMatrix const cross =
-                        internal::lowerSymmetricBlock(m_infoMatrix, target.differences, given.differences);
-                    vector.noalias() -= internal::multiply(cross, offset);
+            typename Result::VectorType reference = m_reference(target.values);
+            typename Result::MatrixType matrix =
+                internal::lowerSymmetricBlock(m_infoMatrix, target.differences, target.differences);
+            typename Result::DifferenceVectorType vector = m_infoVector(target.differences);
+            // MSVC can't form the empty products of a conditional on everything or on nothing.
+            if constexpr (TargetSize != 0 && GivenSize != 0)
+            {
+                GivenVector const offset = Emrys::minus(givenSpace, values, m_reference(given.values));
+                CrossMatrix const cross =
+                    internal::lowerSymmetricBlock(m_infoMatrix, target.differences, given.differences);
+                vector.noalias() -= internal::multiply(cross, offset);
+            }
+            adjust(matrix, vector);
+            return Result{targetSpace, std::move(reference), std::move(matrix), std::move(vector)};
+        };
+        using Space = std::remove_cvref_t<decltype(m_space)>;
+        if constexpr (sizeof...(Repetitions) == 0
+                      && internal::posePartOf<Space, GivenPath> == internal::PosePart::rotation)
+        {
+            return internal::poseRotationConditional<GivenPath>(
+                m_space,
+                [&](auto const & target,
+                    auto const & given,
+                    auto const & targetSpace,
+                    auto const & givenSpace,
+                    auto const & pose,
+                    Eigen::Index valueStart,
+                    Eigen::Index differenceStart) {
+                    // About the reference, a vector's rows are rho and its own coordinates step * rho, so the
+                    // precision becomes step^-T Lambda step^-1 and the information vector step^-T eta.
+                    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                    constexpr int Size = PoseSpace::VectorDimension;
+                    auto const step =
+                        internal::poseVectorStepAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
+                    Eigen::Matrix<Scalar, Size, Size> const inverse = step.partialPivLu().inverse();
+                    Eigen::Index const count = pose.vectorCount();
+                    auto const adjust = [&](auto & matrix, auto & vector) {
+                        for (Eigen::Index i = 0; i < count; ++i)
+                        {
+                            Eigen::Index const row = differenceStart + i * Size;
+                            matrix.middleRows(row, Size) = (inverse.transpose() * matrix.middleRows(row, Size)).eval();
+                            vector.template segment<Size>(row) =
+                                (inverse.transpose() * vector.template segment<Size>(row)).eval();
+                        }
+                        for (Eigen::Index i = 0; i < count; ++i)
+                        {
+                            Eigen::Index const row = differenceStart + i * Size;
+                            matrix.middleCols(row, Size) = (matrix.middleCols(row, Size) * inverse).eval();
+                        }
+                    };
+                    return conditionIn(target, given, targetSpace, givenSpace, adjust);
                 }
-                return Result{targetSpace, std::move(reference), std::move(matrix), std::move(vector)};
-            },
-            repetitions...
-        );
+            );
+        }
+        else
+        {
+            return internal::tagConditional<GivenPath>(
+                m_space,
+                [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
+                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &, auto &) {});
+                },
+                repetitions...
+            );
+        }
     }
 
 private:

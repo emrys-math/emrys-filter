@@ -235,7 +235,7 @@ inline constexpr bool isMeasurementFunction<MeasurementFunction<F, NamedArgument
 }  // namespace internal
 
 /** \ingroup Models
- * \brief A measurement model: what measurementModel() returns, or a composition of such models
+ * \brief A measurement model: what measurementModel() returns, or a blockwise model of such models
  * (decisions.md [model-arguments]). observe() makes the Measurement a filter takes from one, an
  * observation, and a method.
  */
@@ -1006,7 +1006,7 @@ checkMeasurementFunction()
  * and each at most once (decisions.md [model-arguments]). The function takes <tt>h(x)</tt>,
  * <tt>h(inSpace, x)</tt>, or <tt>h(inSpace, outSpace, x)</tt>, told apart by the count of its arguments. A model
  * reads what reads() names; a model without reads() reads the whole state of the filter it is given
- * to, its input space the state's (decisions.md [whole-state-models]), and is not composed or placed.
+ * to, its input space the state's (decisions.md [whole-state-models]), and is neither placed nor put side by side.
  * The output space is outputSpace()'s, else the Composite of writes(), else the space of the one
  * unplaced additive noise, else a Linear sized by what the function returns (decisions.md [sensors]).
  *

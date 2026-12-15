@@ -948,9 +948,9 @@ spreadPrior(S const & space)
 
 }  // namespace
 
-// A composition calls a batched part once over its rows of the unscented transform's points and its
+// A blockwise model calls a batched part once over its rows of the unscented transform's points and its
 // other part at each point: the formation has eight coordinates, so 2 * 8 + 1 points, and propagates as
-// the composition of per-point parts does.
+// the blockwise model of per-point parts does.
 TEST(Batched, ACompositionCallsItsBatchedPartOncePerTransform)
 {
     auto const prior = spreadPrior(Formation{});
@@ -965,9 +965,9 @@ TEST(Batched, ACompositionCallsItsBatchedPartOncePerTransform)
     expectSameGaussian(propagated, expected);
 }
 
-// A composition of batched parts that write their Jacobians forwards them ([batched-functions]): it is
+// A blockwise model of batched parts that write their Jacobians forwards them ([batched-functions]): it is
 // never differentiated, under Linearized or the factored unscented transform, and propagates as the
-// composition of per-point parts does, whether its parts write each block once, shared, or at each
+// blockwise model of per-point parts does, whether its parts write each block once, shared, or at each
 // column.
 TEST(Batched, ACompositionForwardsItsPartsJacobians)
 {
@@ -1198,7 +1198,7 @@ TEST(Batched, ParticleFilterCallsBatchedModelsOncePerBatchOfTheirSize)
 }
 
 // A batched function's size is a run-time value, batched(n), 65536 by default; a placed model
-// keeps its model's, and a composition takes the smallest of its batched parts'.
+// keeps its model's, and a blockwise model takes the smallest of its batched parts'.
 TEST(Batched, BatchSizeIsKeptThroughPlacementAndComposition)
 {
     EXPECT_EQ(Emrys::batched(8).size, 8);

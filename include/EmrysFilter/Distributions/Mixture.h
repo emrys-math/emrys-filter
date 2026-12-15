@@ -472,10 +472,28 @@ struct MixtureLineageAccess
     }
 };
 
+/** The adjustment of conditionalMixtureIn() that does nothing. */
+struct NoAdjustment
+{
+    /** Does nothing. */
+    template <typename... Args>
+    void
+    operator()(Args &&...) const
+    {}
+};
+
 /** Shared implementation of MixtureParams::conditional() and Mixture::conditional(), with
- * resolved indices and the spaces of the target and the given entries.
+ * resolved indices and the spaces of the target and the given entries. \a adjust(componentMean, mean, cov) moves each
+ * component's conditional moments, as the conditional given a pose's rotation does, and the default does nothing.
  */
-template <typename Source, typename Target, typename Given, typename Derived, typename TargetSpace, typename GivenSpace>
+template <
+    typename Source,
+    typename Target,
+    typename Given,
+    typename Derived,
+    typename TargetSpace,
+    typename GivenSpace,
+    typename Adjust = NoAdjustment>
 [[nodiscard]] auto
 conditionalMixtureIn(
     Source const & source,
@@ -483,7 +501,8 @@ conditionalMixtureIn(
     Given const & given,
     Eigen::MatrixBase<Derived> const & values,
     TargetSpace const & targetSpace,
-    GivenSpace const & givenSpace
+    GivenSpace const & givenSpace,
+    Adjust const & adjust = {}
 )
 {
     EMRYS_FILTER_ASSERT(distinctIndices(target.values, given.values) && "target and given indices must be distinct");
@@ -506,6 +525,7 @@ conditionalMixtureIn(
         {
             return Result{std::unexpect, GaussianError::NotPositiveDefinite};
         }
+        adjust(entry.component.mean(), conditioned->moments.mean, conditioned->moments.cov);
         result.add(
             entry.logWeight + conditioned->logLikelihood,
             std::move(conditioned->moments.mean),
@@ -524,13 +544,45 @@ tagConditionalMixture(
     Repetitions const &... repetitions
 )
 {
-    return tagConditional<GivenPath>(
-        source.space(),
-        [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-            return conditionalMixtureIn(source, target, given, values, targetSpace, givenSpace);
-        },
-        repetitions...
-    );
+    using Space = std::remove_cvref_t<decltype(source.space())>;
+    if constexpr (sizeof...(Repetitions) == 0 && posePartOf<Space, GivenPath> == PosePart::rotation)
+    {
+        // Each component's vectors to their own coordinates at its own mean (movePoseVectorsGivenRotation()).
+        return poseRotationConditional<GivenPath>(
+            source.space(),
+            [&](auto const & target,
+                auto const & given,
+                auto const & targetSpace,
+                auto const & givenSpace,
+                auto const & pose,
+                Eigen::Index valueStart,
+                Eigen::Index differenceStart) {
+                auto const adjust = [&](auto const & componentMean, auto & mean, auto & cov) {
+                    movePoseVectorsGivenRotation(
+                        pose,
+                        componentMean,
+                        values,
+                        givenSpace,
+                        valueStart,
+                        differenceStart,
+                        mean,
+                        cov
+                    );
+                };
+                return conditionalMixtureIn(source, target, given, values, targetSpace, givenSpace, adjust);
+            }
+        );
+    }
+    else
+    {
+        return tagConditional<GivenPath>(
+            source.space(),
+            [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
+                return conditionalMixtureIn(source, target, given, values, targetSpace, givenSpace);
+            },
+            repetitions...
+        );
+    }
 }
 
 }  // namespace internal

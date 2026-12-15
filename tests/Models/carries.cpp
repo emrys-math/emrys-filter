@@ -5,7 +5,8 @@
 // left-side differences with no carry there, its covariance then brought to right-side differences by the adjoint
 // at the posterior mean. Also a prediction on the pose, whose Jacobian under a twist on the right is the adjoint of
 // the twist's step at every estimate. Under a sigma-point method carries::parent() also spreads the points in the
-// parent frame (roots::parent()), checked against a cubature filter written out in left-side differences.
+// parent frame (roots::parent()), checked against a cubature filter written out in left-side differences, and so
+// does each iterate's under Iterated.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -315,6 +316,153 @@ TEST(Carries, AdjointCarryUnderSigmaPointsIsTheLeftSideFilter)
         Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), observed(), carries::local()));
     ASSERT_TRUE(body.has_value());
     EXPECT_GT(Emrys::minus<Pose>(body->branches[0].posterior.mean(), mean).norm(), 1e-3);
+}
+
+// Iterated, carries::parent() is the iterated posterior linearization filter of the parent frame's error: each
+// iterate's points spread in the parent frame by the posterior covariance carried there by the adjoint, each
+// linearization brought to the prior's chart, and the last one's update carried by the adjoint. Written out here in
+// plain Eigen, with three linearizations, as the iteration cap and a zero tolerance fix them.
+TEST(Carries, IteratedAdjointCarryUnderSigmaPointsSpreadsEachIterateInTheParentFrame)
+{
+    Vector7 const x0 = priorMean();
+    Matrix6 const p = priorCovariance();
+    Vector6 const z = observed();
+    // The statistical linearization at x0 + delta, spread by spread, in the prior's chart: y ~ a d + b, with omega.
+    auto const linearizeAt =
+        [&](Vector6 const & delta, Matrix6 const & spread, Matrix6 & a, Vector6 & b, Matrix6 & omega) {
+            Vector7 const xi = Emrys::plus<Pose>(x0, delta);
+            Matrix6 const ad = Emrys::adjoint<Pose>(xi);
+            Matrix6 const parentLower = (ad * spread * ad.transpose()).llt().matrixL();
+            Matrix6 const root = ad.inverse() * parentLower;
+            Eigen::Matrix<double, 6, 12> offsets;
+            Eigen::Matrix<double, 6, 12> outputs;
+            for (int j = 0; j < 6; ++j)
+            {
+                offsets.col(2 * j) = std::sqrt(6.0) * root.col(j);
+                offsets.col(2 * j + 1) = -offsets.col(2 * j);
+            }
+            for (int k = 0; k < 12; ++k)
+            {
+                outputs.col(k) = sightingsAt(Emrys::plus<Pose>(xi, offsets.col(k).eval()));
+            }
+            Vector6 const mean = outputs.rowwise().mean();
+            Eigen::Matrix<double, 6, 12> const deviations = outputs.colwise() - mean;
+            Matrix6 const outputCov = deviations * deviations.transpose() / 12.0;
+            Matrix6 const cross = offsets * deviations.transpose() / 12.0;
+            Matrix6 const atIterate = cross.transpose() * spread.inverse();
+            omega = outputCov - atIterate * spread * atIterate.transpose();
+            a = atIterate * Emrys::resetJacobian(Pose{}, x0, delta);
+            b = mean - a * delta;
+        };
+    Vector6 delta = Vector6::Zero();
+    Matrix6 spread = p;
+    Matrix6 a;
+    Vector6 b;
+    Matrix6 omega;
+    Matrix6 gain;
+    Matrix6 s;
+    for (int i = 0; i < 3; ++i)
+    {
+        linearizeAt(delta, spread, a, b, omega);
+        s = a * p * a.transpose() + omega + sightingNoise();
+        gain = p * a.transpose() * s.inverse();
+        delta = gain * (z - b);
+        Matrix6 const g = Emrys::adjoint<Pose>(Emrys::exp<Pose>((-delta).eval()));
+        spread = g * (p - gain * s * gain.transpose()) * g.transpose();
+    }
+    Vector7 const mean = Emrys::plus<Pose>(x0, delta);
+
+    auto const prior = GaussianParams<Pose>{x0, p};
+    auto const iterated = [&](std::size_t linearizations) {
+        return Emrys::update(
+            prior,
+            Emrys::observe(
+                methods::iterated(methods::cubature(), {.tolerance = 0.0, .maxIterations = linearizations}),
+                sightings(),
+                z,
+                carries::parent()
+            )
+        );
+    };
+    auto const updated = iterated(3);
+    ASSERT_TRUE(updated.has_value());
+    auto const & posterior = updated->branches[0].posterior;
+    EXPECT_EQ(updated->branches[0].iterations, 3U);
+    Matrix6 const cov = Matrix6{posterior.covarianceLower().selfadjointView<Eigen::Lower>()};
+    EXPECT_LT(Emrys::minus<Pose>(posterior.mean(), mean).norm(), 1e-10);
+    EXPECT_LT((cov - spread).norm(), 1e-9);
+
+    // One linearization is the cubature update in the parent frame.
+    auto const once = iterated(1);
+    auto const plain = Emrys::update(prior, Emrys::observe(methods::cubature(), sightings(), z, carries::parent()));
+    ASSERT_TRUE(once.has_value() && plain.has_value());
+    EXPECT_LT(
+        Emrys::minus<Pose>(once->branches[0].posterior.mean(), plain->branches[0].posterior.mean()).norm(),
+        1e-12
+    );
+}
+
+// A spread in the parent frame by a transform that factors out affine() coordinates spreads the rest in the parent
+// frame. Sightings with a bias of their own, declared affine and independent of the pose, are the sightings of the
+// pose alone with the bias's covariance added to their noise.
+struct SightingBias : Linear<6>
+{};
+
+struct BiasedPose : Composite<Pose, SightingBias>
+{};
+
+TEST(Carries, AParentSpreadFactorsOutAnAffineBlock)
+{
+    Matrix6 const biasCov = 0.05 * Matrix6::Identity();
+    auto const biased = Emrys::measurementModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Eigen::Matrix<T, 7, 1> const pose = Emrys::block<Pose>(inSpace, x);
+            Eigen::Quaternion<T> const q{pose(3), pose(0), pose(1), pose(2)};
+            Eigen::Matrix<T, 3, 1> const p = pose.template tail<3>();
+            Eigen::Matrix<T, 6, 1> y;
+            y.template head<3>() = q.conjugate() * (landmarkA - p).eval();
+            y.template tail<3>() = q.conjugate() * (landmarkB - p).eval();
+            return (y + Emrys::block<SightingBias>(inSpace, x)).eval();
+        },
+        Emrys::reads(Emrys::path<Pose>, Emrys::path<SightingBias>),
+        Emrys::affine(Emrys::path<SightingBias>),
+        Emrys::outputSpace(Sightings{}),
+        Emrys::additiveNoise(sightingNoise())
+    );
+    auto const alone = Emrys::measurementModel(
+        []<typename T>(auto const & x) {
+            Eigen::Quaternion<T> const q{x(3), x(0), x(1), x(2)};
+            Eigen::Matrix<T, 3, 1> const p = x.template tail<3>();
+            Eigen::Matrix<T, 6, 1> y;
+            y.template head<3>() = q.conjugate() * (landmarkA - p).eval();
+            y.template tail<3>() = q.conjugate() * (landmarkB - p).eval();
+            return y;
+        },
+        Emrys::outputSpace(Sightings{}),
+        Emrys::additiveNoise((sightingNoise() + biasCov).eval())
+    );
+    Eigen::Matrix<double, 13, 1> mean;
+    mean << priorMean(), Vector6::Zero();
+    Eigen::Matrix<double, 12, 12> cov = Eigen::Matrix<double, 12, 12>::Zero();
+    cov.topLeftCorner<6, 6>() = priorCovariance();
+    cov.bottomRightCorner<6, 6>() = biasCov;
+    auto const method = methods::spread(methods::cubature(), Emrys::roots::parent());
+    auto const joint = Emrys::update(
+        GaussianParams<BiasedPose>{mean, cov},
+        Emrys::observe(method, biased, observed(), carries::parent())
+    );
+    auto const single = Emrys::update(
+        GaussianParams<Pose>{priorMean(), priorCovariance()},
+        Emrys::observe(method, alone, observed(), carries::parent())
+    );
+    ASSERT_TRUE(joint.has_value() && single.has_value());
+    auto const & posterior = joint->branches[0].posterior;
+    auto const & expected = single->branches[0].posterior;
+    Vector7 const poseMean = posterior.mean().head<7>();
+    Matrix6 const poseCov = Eigen::Matrix<double, 12, 12>{posterior.covarianceLower().selfadjointView<Eigen::Lower>()}
+                                .topLeftCorner<6, 6>();
+    EXPECT_LT(Emrys::minus<Pose>(poseMean, expected.mean()).norm(), 1e-10);
+    EXPECT_LT((poseCov - Matrix6{expected.covarianceLower().selfadjointView<Eigen::Lower>()}).norm(), 1e-9);
 }
 
 // A frame named beside the carry it defaults with spreads the same points; a frame that is not the carry's, a pair

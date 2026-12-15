@@ -910,8 +910,8 @@ private:
  * additiveNoise(), batched(), writesJacobians(), or returnsIncrement(), in any order and each at most once
  * (decisions.md [model-arguments]). A model reads what reads() names and writes the blocks of the state that writes()
  * names; a model with neither reads and writes the whole state of the filter it is given to, its noise over the whole
- * state, and takes no inputs of the call, nor is it composed or placed (decisions.md [whole-state-models]). A model
- * with no noise named argument adds no noise, as one driven by a measured input does.
+ * state, and takes no inputs of the call, nor is it placed or put side by side (decisions.md [whole-state-models]). A
+ * model with no noise named argument adds no noise, as one driven by a measured input does.
  *
  * \code
  * // Constant velocity on a Linear<4> state of position and velocity, as a whole-state model.
@@ -1930,7 +1930,7 @@ struct ReadUnion<Reads<Kept...>, First, Rest...>
         ((!std::is_same_v<typename Kept::NameType, typename First::NameType>
           || std::is_same_v<typename Kept::PathType, typename First::PathType>)
          && ...),
-        "two parts of a composition read different blocks under one name; read one under another name with "
+        "two parts of a blockwise model read different blocks under one name; read one under another name with "
         "on<Name>(path) in its reads()"
     );
     static_assert(
@@ -1938,7 +1938,7 @@ struct ReadUnion<Reads<Kept...>, First, Rest...>
           || (Kept::Selected == First::Selected
               && RepetitionIndex<typename Kept::SelectionType> == RepetitionIndex<typename First::SelectionType>))
          && ...),
-        "two parts of a composition read a block and repetitions selected of it, or one repetition and several, "
+        "two parts of a blockwise model read a block and repetitions selected of it, or one repetition and several, "
         "under one name; read one under another name with on<Name>(path) in its reads()"
     );
 
@@ -1960,7 +1960,7 @@ struct ReadUnionOf<std::tuple<Items...>>
 
 /// \endcond
 
-/** The writes of a composition: the paths in the tuple type \a Paths under the names in the tuple
+/** The writes of a blockwise model: the paths in the tuple type \a Paths under the names in the tuple
  * type \a Names, the parts' own, as a WritesAs.
  */
 template <typename Paths, typename Names>
@@ -1970,10 +1970,10 @@ struct WritesOfTuple;
 template <typename... Paths, typename... Names>
 struct WritesOfTuple<std::tuple<Paths...>, std::tuple<Names...>>
 {
-    static_assert(distinctTypes<Paths...>(), "two parts of a composition write the same block");
+    static_assert(distinctTypes<Paths...>(), "two parts of a blockwise model write the same block");
     static_assert(
         distinctTypes<Names...>(),
-        "two parts of a composition write blocks under one name, their paths' last tag; place each model on its "
+        "two parts of a blockwise model write blocks under one name, their paths' last tag; place each model on its "
         "block with on<Path>(model)"
     );
     using type = WritesAs<TagPaths<Paths...>, Composite<Names...>>;
@@ -1981,7 +1981,7 @@ struct WritesOfTuple<std::tuple<Paths...>, std::tuple<Names...>>
 
 /// \endcond
 
-/** The writes of a composition whose parts' writes are the items in the tuple type \a Items, the
+/** The writes of a blockwise model whose parts' writes are the items in the tuple type \a Items, the
  * paths in \a Paths, and the names in \a Names: a WritesAs where no item selects repetitions, and
  * otherwise a WritesItems of the items, which holds their selections. Two items may then name one
  * repeated block, each of its own repetitions, which the partition check asserts are distinct.
@@ -1996,10 +1996,10 @@ struct CompositionWritesOf
 template <typename Paths, typename Names, typename... Items>
 struct CompositionWritesOf<true, Paths, Names, std::tuple<Items...>>
 {
-    static_assert(wholeBlocksDistinct<Items...>(), "two parts of a composition write the same block");
+    static_assert(wholeBlocksDistinct<Items...>(), "two parts of a blockwise model write the same block");
     static_assert(
         distinctTypes<typename Items::NameType...>(),
-        "two parts of a composition write blocks under one name, their paths' last tag; place each model on its "
+        "two parts of a blockwise model write blocks under one name, their paths' last tag; place each model on its "
         "block with on<Path>(model)"
     );
     using type = WritesItems<Items...>;
@@ -2018,7 +2018,7 @@ writeSelectionsOf(Model const & model)
     }(std::make_index_sequence<writeCount<Model>>{});
 }
 
-/** \returns the writes() named argument \a W of a composition of \a parts: one that holds nothing, or the
+/** \returns the writes() named argument \a W of a blockwise model of \a parts: one that holds nothing, or the
  * WritesItems of the parts' items with their selections in order
  */
 template <typename W, typename... Parts>
@@ -2064,7 +2064,7 @@ inline constexpr bool modelAffineIn =
     || affineNames<typename Model::template NamedArgumentType<NamedArgumentKind::affine>, Name>;
 
 /** The names among \a Names that every one of \a Models reading them declares affine, as an
- * Affine: the affine set of a composition (decisions.md [affine-coordinates]).
+ * Affine: the affine set of a blockwise model (decisions.md [affine-coordinates]).
  */
 template <typename Acc, typename Models, typename... Names>
 struct AffineUnion
@@ -2093,7 +2093,7 @@ inline constexpr bool modelShares =
     || sharedNames<typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>, Name>;
 
 /** The names among \a Names whose Jacobian every one of \a Models reading them shares, as a
- * SharedJacobians: the shared set of a composition (decisions.md [affine-coordinates]).
+ * SharedJacobians: the shared set of a blockwise model (decisions.md [affine-coordinates]).
  */
 template <typename Acc, typename Models, typename... Names>
 struct SharedUnion
@@ -2236,7 +2236,7 @@ selectionReadAs(First const & first, [[maybe_unused]] Rest const &... rest)
     }
 }
 
-/** \returns the reads() named argument \a Union of a composition of \a parts, the union of theirs
+/** \returns the reads() named argument \a Union of a blockwise model of \a parts, the union of theirs
  * (ReadUnion): each item holds the selection of the first part that reads its name
  */
 template <typename Union, typename... Parts>
@@ -2255,7 +2255,7 @@ unionReads([[maybe_unused]] Parts const &... parts)
     }
 }
 
-/** \returns whether the models \a a and \a b, parts of a composition, hold the same repetitions of
+/** \returns whether the models \a a and \a b, parts of a blockwise model, hold the same repetitions of
  * the block of \a space that \a a reads at position \a I of its reads(), where that item selects
  * repetitions and \a b reads under its name
  */
@@ -2309,7 +2309,7 @@ pairSelectionsAgree([[maybe_unused]] Space const & space, [[maybe_unused]] std::
 
 /** \returns whether part \a P of \a parts selects the same repetitions as each part after it, of
  * the blocks of \a space that both read under one name, and whether its own parts agree, where it
- * is a composition or places one (selectionsAgree())
+ * is a blockwise model or places one (selectionsAgree())
  */
 template <std::size_t P, typename Space, typename... Parts>
 [[nodiscard]] bool
@@ -2320,9 +2320,9 @@ partSelectionsAgree(Space const & space, std::tuple<Parts...> const & parts)
     }(std::index_sequence_for<Parts...>{});
 }
 
-/** \returns whether the models \a parts of a composition that read repetitions of a block of
+/** \returns whether the models \a parts of a blockwise model that read repetitions of a block of
  * \a space under one name select the same ones, and whether each part's own parts do: the
- * composition's reads() holds the first part's selection for each name, and every part's function
+ * blockwise model's reads() holds the first part's selection for each name, and every part's function
  * reads the block gathered with it
  */
 template <typename Space, typename... Parts>
@@ -2334,7 +2334,7 @@ partsSelectionsAgree(Space const & space, std::tuple<Parts...> const & parts)
     }(std::index_sequence_for<Parts...>{});
 }
 
-/** \returns the input space instance of \a Part, a part of a composition: its names' blocks of the
+/** \returns the input space instance of \a Part, a part of a blockwise model: its names' blocks of the
  * whole's input \a inSpace
  */
 template <typename Part, typename In>
@@ -2361,7 +2361,7 @@ partVector(In const & inSpace, PartIn const & pin, X const & x)
     return px;
 }
 
-/** \returns the output space instance of \a Part, a part of a composition: its names' blocks of
+/** \returns the output space instance of \a Part, a part of a blockwise model: its names' blocks of
  * the whole's output \a outSpace
  */
 template <typename Part, typename Out>
@@ -2574,7 +2574,7 @@ inline constexpr bool anyTakesBatches =
     (takesBatches<std::remove_cvref_t<decltype(std::declval<Models const &>().function())>> || ...);
 
 /** Whether the part \a Model gives its Jacobian in a batch, called with \a Extra after its input: a
- * batched function marked to write it, or a function at a point that returns it, which a composition
+ * batched function marked to write it, or a function at a point that returns it, which a blockwise model
  * then forwards (decisions.md [batched-functions]).
  */
 template <typename Model, typename... Extra>
@@ -2590,7 +2590,7 @@ inline constexpr bool givesBatchJacobians = [] {
     }
 }();
 
-/** The mark of the Jacobians a composition of \a Models writes in a batch, called with \a Extra after
+/** The mark of the Jacobians a blockwise model of \a Models writes in a batch, called with \a Extra after
  * each input: PerColumn when every part gives its own, forwarded, and NoJacobians otherwise.
  */
 template <typename Extra, typename... Models>
@@ -2648,7 +2648,7 @@ zeroWantedJacobians(Y & y, Eigen::Index count)
     }(static_cast<Blocks *>(nullptr));
 }
 
-/** Steps the part \a Part of a composition at the batch \a px, a column per point in its input space
+/** Steps the part \a Part of a blockwise model at the batch \a px, a column per point in its input space
  * \a pin, into its values \a py over its output \a pout, and writes its Jacobian in the blocks the
  * whole's output \a y wants into \a y's rows of the part's output: a batched part asked for those
  * blocks in one call (callBatchedWithJacobians()), and any other at each column (decisions.md
@@ -2876,7 +2876,7 @@ struct DeclaredScalars
 };
 
 /// \cond INTERNAL_SPECIALIZATIONS
-/** A model with a \c Scalar, other than a composition, states that one. */
+/** A model with a \c Scalar, other than a blockwise model, states that one. */
 template <typename Model>
     requires(!isBlockwise<Model> && requires { typename Model::Scalar; })
 struct DeclaredScalars<Model>
@@ -2884,7 +2884,7 @@ struct DeclaredScalars<Model>
     using type = std::tuple<typename Model::Scalar>;  ///< the model's scalar
 };
 
-/** A composition states its parts' scalars, not the \c double it takes when they state none. */
+/** A blockwise model states its parts' scalars, not the \c double it takes when they state none. */
 template <typename... Models>
 struct DeclaredScalars<Blockwise<Models...>>
 {
@@ -2941,7 +2941,7 @@ struct FirstScalarOr<std::tuple<First, Rest...>>
  * block-diagonal, and whose affine set is the names every part reading them declares affine.
  *
  * Each part's function is called on its own input, gathered from the whole's by name, and its result
- * is written into the whole's output by block. When every part returns its Jacobian the composition
+ * is written into the whole's output by block. When every part returns its Jacobian the blockwise model
  * does too, assembled from theirs; otherwise the whole is differentiated. Where parts select
  * repetitions of a repeated block, the whole reads each name with the selection of the first part
  * that reads it, and the parts that read it must select the same ones (decisions.md
@@ -2956,7 +2956,7 @@ struct FirstScalarOr<std::tuple<First, Rest...>>
 template <typename... Models>
 class Blockwise
 {
-    static_assert(sizeof...(Models) > 0, "a composition needs a process model");
+    static_assert(sizeof...(Models) > 0, "a blockwise model needs a process model");
 
 public:
 
@@ -2967,7 +2967,7 @@ private:
 
     static_assert(
         internal::oneDeclaredScalar<Models...>(),
-        "the parts of a composition must have one scalar: give every built-in model the same Scalar"
+        "the parts of a blockwise model must have one scalar: give every built-in model the same Scalar"
     );
 
     /** The parts' reads(), concatenated. */
@@ -3043,7 +3043,7 @@ public:
     /** The output space: the Composite of the blocks written, in order. */
     using OutputSpace = typename WritesArgument::OutputSpace;
 
-    /** The composition of \a models, each moved in or copied once [moved-models]. */
+    /** The blockwise model of \a models, each moved in or copied once [moved-models]. */
     template <typename... Parts>
         requires(internal::constructsEach<std::tuple<Models...>, Parts...>)
     explicit Blockwise(Parts &&... models)
@@ -3062,7 +3062,7 @@ public:
           )}
     {}
 
-    /** \returns the function: the composition itself */
+    /** \returns the function: the blockwise model itself */
     [[nodiscard]] Blockwise const &
     function() const
     {
@@ -3077,7 +3077,7 @@ public:
     [[nodiscard]] NamedArgumentType<K> const &
     namedArgument() const
     {
-        static_assert(has<K>, "the composition was not given this named argument");
+        static_assert(has<K>, "the blockwise model was not given this named argument");
         if constexpr (K == internal::NamedArgumentKind::reads)
         {
             return m_reads;
@@ -3289,7 +3289,7 @@ compositionBase(void const *);
 }  // namespace internal
 
 /** \ingroup Models
- * \brief A process model: what processModel() returns, a built-in model, or a composition of
+ * \brief A process model: what processModel() returns, a built-in model, or a blockwise model of
  * process models (decisions.md [model-arguments]). A filter owns one, and propagate() moves a
  * %Gaussian through one.
  */

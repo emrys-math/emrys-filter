@@ -1,7 +1,7 @@
 // Affine coordinates declared with a model ([affine-coordinates]): a sigma-point method spreads its
 // points over the coordinates the model's affine() does not name and carries the named ones exactly by their
-// Gaussian given the rest, with the function's Jacobian in them from what it returns, from a composition's parts, or
-// by automatic differentiation, which agree at the same number of calls. A bilinear model and noise scaled by the
+// Gaussian given the rest, with the function's Jacobian in them from what it returns, from a blockwise model's parts,
+// or by automatic differentiation, which agree at the same number of calls. A bilinear model and noise scaled by the
 // state get Isserlis' moments from every sigma-point method; a sure input is not factored; Linearized ignores the
 // declaration. Constant items of affine(), on<Name>(H) and offset(), give the same result under every method as the
 // model written as one function, in a measurement model, a process model, and transform(), with the function called as
@@ -274,7 +274,7 @@ positionJacobian(Eigen::Vector2d const & v, double theta, double dt)
 
 }  // namespace
 
-// The function's Jacobian in the affine coordinates comes from what it returns, from a composition's parts' blocks,
+// The function's Jacobian in the affine coordinates comes from what it returns, from a blockwise model's parts' blocks,
 // or by automatic differentiation, and the three give one propagation to 1e-12 with the function called once per
 // point: three points over the heading, the one coordinate not declared affine.
 TEST(AffineCoordinates, TheThreeRoutesToTheJacobianAgreeAtTheSameCalls)
@@ -1131,7 +1131,7 @@ TEST(AffineCoordinates, AConstantItemBesideAFunctionIsReadInClosedForm)
     EXPECT_LT((constant.covarianceLower() - whole.covarianceLower()).norm(), 1e-12);
 }
 
-// A composition at a point asks a part marked writesJacobians() for the blocks the factored transform
+// A blockwise model at a point asks a part marked writesJacobians() for the blocks the factored transform
 // reads alone, as a batch does: the product's part is asked for the value's Jacobian at each point and
 // never for the scale's, and the propagation keeps Isserlis' moments.
 TEST(AffineCoordinates, ACompositionAsksItsPartsForTheFactoredBlocks)

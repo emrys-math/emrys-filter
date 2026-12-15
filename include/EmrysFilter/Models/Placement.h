@@ -38,7 +38,7 @@ namespace internal
 
 /** The name a placed model gives the block \a Name it reads or writes in the state, under the
  * prefix \a Prefix, a TagPath: a tag of its own with \a Name's leaf beneath it, so that two
- * placements of one model read and write blocks a composition tells apart.
+ * placements of one model read and write blocks a blockwise model tells apart.
  */
 template <typename Prefix, typename Name>
 struct PlacedName : Name
@@ -468,7 +468,7 @@ public:
         return m_model.template noiseOver<Scalar>(renamedInstance<InnerOut>(outSpace), dt);
     }
 
-    /** \returns whether the parts of the model placed, where it is a composition, select the same
+    /** \returns whether the parts of the model placed, where it is a blockwise model, select the same
      * repetitions under one name in its block of the state's \a space (internal::selectionsAgree())
      */
     template <typename Space>
@@ -1533,7 +1533,7 @@ public:
         return m_function.outputRows();
     }
 
-    /** \returns whether the parts of the function, where it is a composition's, select the same
+    /** \returns whether the parts of the function, where it is a blockwise model's, select the same
      * repetitions under one name in its block of the state's \a space (internal::selectionsAgree())
      */
     template <typename Space>
@@ -1779,7 +1779,7 @@ struct SumOfLikelihoods
         decltype(std::declval<typename Model::template NamedArgumentType<NamedArgumentKind::logLikelihood> const &>()
                      .function)>;
 
-    /// each model's log-likelihood function, all the sum reads of the models, which the composition holds
+    /// each model's log-likelihood function, all the sum reads of the models, which the blockwise model holds
     std::tuple<FunctionOf<Models>...> functions;
 
     /** \returns \f$ \sum_i \log p(z_i \mid x) \f$ at \a x, a vector in the whole's input \a inSpace */
@@ -1813,7 +1813,7 @@ private:
     }
 };
 
-/** \returns the additive noise parts of the measurement model \a model, a part of a composition,
+/** \returns the additive noise parts of the measurement model \a model, a part of a blockwise model,
  * as a tuple of parts placed by tag path: its own placed parts, one unplaced distribution placed on
  * the one block it writes, or none
  */
@@ -1836,7 +1836,8 @@ placedNoiseParts(Model const & model)
         {
             static_assert(
                 writeCount<Model> == 1,
-                "a part of a composition whose additiveNoise() covers its whole output writes one block; place each "
+                "a part of a blockwise model whose additiveNoise() covers its whole output writes one block; place "
+                "each "
                 "part of its noise with on<Path>() to write several"
             );
             return std::tuple{on<WritePathAt<Model, 0>>(typename Noise::Distribution{
@@ -1999,7 +2000,7 @@ on(Model && model, Renames const &... renames)
  * on<Path>(model) places it, each path into the state it reads and writes running through the
  * repetition. Its items in that block select no repetitions; one outside it is kept, as on<Path>(model)
  * keeps it, so the model may read another repetition, <tt>path<Fleet>[j]</tt>. Two placements of models
- * that read or write blocks under one name do so under one name here too, so a composition of them
+ * that read or write blocks under one name do so under one name here too, so a blockwise model of them
  * reads one repetition under it; onEach(path<Fleet>[repetitions], model) places a model on several.
  *
  * \code
@@ -2052,7 +2053,7 @@ on(SelectedPath<Path, Selection> const & where, Model && model, Renames const &.
 {
     static_assert(
         internal::RepetitionIndex<Selection>,
-        "on(path<Block>[k], model) places a model on one repetition; a measurement of several is a composition of "
+        "on(path<Block>[k], model) places a model on one repetition; a measurement of several is a blockwise model of "
         "placements, or a model whose reads() selects them"
     );
     return internal::placeMeasurement<Path>(where.selection, std::forward<Model>(model), renames...);
@@ -2089,7 +2090,7 @@ onEach(Model && model, Renames const &... renames)
  * [model-placement], [placed-repetitions]): as onEach<Path>(model) places it on every repetition,
  * the repetitions read and written as a repeated block of their count under the block's tag, so that
  * an input renamed to a Repeated tag has a value per repetition selected, in their order. The
- * repetitions not selected are left to other parts of a composition.
+ * repetitions not selected are left to other parts of a blockwise model.
  *
  * \code
  * auto const fleet = blockwise(on(path<Fleet>[k], steered), onEach(path<Fleet>[others], cruising));
@@ -2140,7 +2141,7 @@ composeMeasurements(Given &&... models)
     constexpr std::size_t likelihoods = (std::size_t{Models::template has<NamedArgumentKind::logLikelihood>} + ...);
     static_assert(
         likelihoods == 0 || likelihoods == sizeof...(Models),
-        "in a composition of measurement models, every model gives logLikelihood() or none does"
+        "in a blockwise model of measurement models, every model gives logLikelihood() or none does"
     );
     using AllItems = decltype(std::tuple_cat(std::declval<ReadItemsOf<Models>>()...));
     using ReadsArgument = typename ReadUnionOf<AllItems>::type;

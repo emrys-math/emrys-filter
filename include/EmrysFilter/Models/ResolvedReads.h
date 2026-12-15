@@ -940,7 +940,7 @@ struct ReadsWhole
 template <typename Model>
 inline constexpr bool readsWholeState = !Model::template has<NamedArgumentKind::reads>;
 
-/** Refuses the whole-state model \a Model where models are placed or composed, by on(), onEach(),
+/** Refuses the whole-state model \a Model where models are placed or put side by side, by on(), onEach(),
  * and blockwise(), which work through the paths of reads() and writes() (decisions.md
  * [whole-state-models]). The assertion is a class's, which fires where wholeStateRefused is read,
  * before the caller's own assertions: a consteval function's waits for its body, and MSVC 19.51
@@ -952,22 +952,22 @@ struct WholeStateRefusal
     static_assert(
         !readsWholeState<Model>,
         "a model without reads() and writes() reads and writes the whole state, so it is not placed by on() or "
-        "onEach() or composed by blockwise(): give it reads() and writes() to name its blocks"
+        "onEach() or put side by side by blockwise(): give it reads() and writes() to name its blocks"
     );
 
     static constexpr bool value = true;  ///< read to make the assertion
 };
 
 /** True once WholeStateRefusal has refused a whole-state \a Model: assert it where models are placed
- * or composed.
+ * or put side by side.
  */
 template <typename Model>
 inline constexpr bool wholeStateRefused = WholeStateRefusal<Model>::value;
 
 /** \returns whether the parts of \a model that read repetitions of a block of \a space under one name
- * select the same ones (decisions.md [composed-selections]): a composition holds the selection of the
+ * select the same ones (decisions.md [composed-selections]): a blockwise model holds the selection of the
  * first part that reads a name, and every part's function reads its input by that name. A
- * composition's function and a placed model's answer for their parts, with \c selectionsAgree(space);
+ * blockwise model's function and a placed model's answer for their parts, with \c selectionsAgree(space);
  * any other model has no parts, and one whose reads() selects nothing has nothing to compare.
  */
 template <typename Model, typename Space>
@@ -1359,7 +1359,7 @@ public:
             static_assert(checkReadNames<ReadsArgument, Space>());
             EMRYS_FILTER_ASSERT(
                 selectionsAgree(model, space)
-                && "parts of a composition that read repetitions of a block under one name select the same ones"
+                && "parts of a blockwise model that read repetitions of a block under one name select the same ones"
             );
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 ((m_valueRows[I] = blockRows<typename Item<I>::NameType>(m_in),

@@ -167,7 +167,7 @@ inline constexpr bool isBatched<BatchedFunction<F, Mark, Increment>>{true};
 /// \endcond
 
 /** Whether the function \a F takes a batch of points in one call (decisions.md [batched-functions]):
- * a BatchedFunction, or the library's function of models placed or composed (Placement.h, Blockwise),
+ * a BatchedFunction, or the library's function of models placed or put in blockwise() (Placement.h, Blockwise),
  * which says so with \c TakesBatches where a model it holds is batched, and takes the batch as a
  * Batched's function does, its output last.
  */
@@ -175,7 +175,7 @@ template <typename F>
 inline constexpr bool takesBatches = isBatched<F> || requires { requires F::TakesBatches; };
 
 /** The mark of the Jacobians the function \a F that takes batches writes: a Batched's own, or the
- * \c MarkType of a function of placed or composed models.
+ * \c MarkType of a function of placed or blockwise models.
  */
 template <typename F>
 struct BatchMarkOf
@@ -251,7 +251,7 @@ template <typename F>
 using BatchBody = std::remove_cvref_t<decltype(batchBody(std::declval<F const &>()))>;
 
 /** \returns the most points \a f, a function that takes batches, is given in one call: a Batched's
- * batchSize, or what a function of placed or composed models says by its batchSize(), the
+ * batchSize, or what a function of placed or blockwise models says by its batchSize(), the
  * smallest of its batched parts'
  */
 template <typename F>
@@ -339,7 +339,7 @@ struct EveryBlock
 
 /** \returns the blocks of the input \a PIn of a function that reads some of the blocks of the input
  * \a In, by name, whose Jacobian \a wanted, one flag per block of \a In, says: a part of a
- * composition's, or the function a model with constant items wraps
+ * blockwise model's, or the function a model with constant items wraps
  */
 template <typename PIn, typename In, typename Wanted>
 [[nodiscard]] auto

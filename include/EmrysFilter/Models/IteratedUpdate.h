@@ -604,7 +604,8 @@ linearizeReadsAt(
  * difference coordinates. For a sigma-point method it also sets \a spreadCov to the posterior covariance of the
  * blocks read \a reads under that linearization, \f$ P_{SS} - C_S S^{-1} C_S^T \f$ from their prior covariance
  * \a priorReadCov, with \f$ C_S \f$ the rows of the cross-covariance at them, carried to the next iterate's chart
- * from the prior mean of the blocks \a readMean; a linear method's \a spreadCov is a \c std::monostate. The rows of
+ * from the prior mean of the blocks \a readMean by the measurement's carry, as the update's posterior will be
+ * (Emrys::carries); a linear method's \a spreadCov is a \c std::monostate. The rows of
  * the blocks the measurement considers, \a considered, are not stepped, and keep their covariance with each other.
  * An \f$ S \f$ that is not positive definite is repaired as the measurement says, and one that stays so gives its
  * error (decisions.md [innovation-cholesky]).
@@ -689,11 +690,12 @@ iterateFrom(
             // The considered blocks the model reads keep their covariance with each other.
             keepConsideredReadCovariance(spreadCov, priorReadCov, reads.differenceIndices(), considered);
         }
-        if constexpr (!hasIdentityReset<typename Reads::JointSpace>)
+        using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
+        if constexpr (!carriesNothing<Carry, typename Reads::JointSpace>)
         {
             ReadDifference const nextReadStep = next(reads.differenceIndices());
-            auto const reset = resetJacobian(reads.space(), readMean, nextReadStep);
-            spreadCov = multiply(multiply(reset, spreadCov), reset.transpose()).eval();
+            auto const moved = Emrys::plus(reads.space(), readMean, nextReadStep);
+            carryCovarianceAt<Carry>(reads.space(), readMean, nextReadStep, moved, spreadCov);
         }
     }
     return next;
@@ -721,6 +723,48 @@ inline constexpr bool keepsPriorJacobian = [] {
         return false;
     }
 }();
+
+/** \returns the sigma-point \a method by which \a resolved, a ResolvedMeasurement whose blocks read are \a Reads,
+ * spreads its points (docs/guide/groups.md, question 9). A method that names no frame spreads in its carry's: in the
+ * parent frame under carries::parent(), the right-invariant filter's, and in the local frame, \a method itself,
+ * otherwise. A method that names its frame, by roots::local() or roots::parent(), spreads in it; one whose frame is
+ * not its carry's is a pair no paper describes, which compiles only when the call names its carry too. The update
+ * and a staged update's points both take it, so that the two spread the same points.
+ */
+template <typename Reads, typename R, typename Method>
+[[nodiscard]] constexpr auto
+sidedMethod(R const & resolved, Method const & method)
+{
+    using Carry = std::remove_cvref_t<decltype(resolved.covarianceCarry())>;
+    using Axes = std::remove_cvref_t<decltype(axesOf(method))>;
+    constexpr bool parentCarry = std::is_same_v<Carry, carries::Parent>;
+    if constexpr (carriesNothing<carries::Parent, typename Reads::JointSpace>)
+    {
+        // The two frames are one where the adjoint is the identity.
+        return method;
+    }
+    else if constexpr (!isParentRoot<Axes> && !isLocalRoot<Axes>)
+    {
+        if constexpr (parentCarry)
+        {
+            return atParentRoot(method);
+        }
+        else
+        {
+            return method;
+        }
+    }
+    else
+    {
+        static_assert(
+            isParentRoot<Axes> == parentCarry || R::ObservedType::NamesCarry,
+            "the frame this method spreads in is not its carry's, a pair of root and carry that no paper describes: "
+            "name the carry too, carries::local(), carries::parent(), or carries::reset(), to use it, or name no "
+            "frame and the update spreads in its carry's (docs/guide/groups.md, question 9)"
+        );
+        return method;
+    }
+}
 
 /** The update of \a prior by \a resolved, a measurement resolved against the prior's space whose
  * method is Iterated and whose noise has one component, with the posterior put where \a sink says
@@ -792,8 +836,8 @@ iteratedUpdate(
     auto const considered = consideredRows(resolved, prior.space());
 
     // A sigma-point method spreads its points by the posterior covariance of the blocks read at the
-    // iterate, in the iterate's chart, the prior's at first [sigma-point-sets]. A linear method reads no
-    // covariance, so it keeps none.
+    // iterate, in the iterate's chart, the prior's at first [sigma-point-sets], carried there by the carry. A linear
+    // method reads no covariance, so it keeps none.
     using Inner = std::remove_cvref_t<decltype(method.method)>;
     constexpr bool Spreads = !isLinearMethod<Inner>;
     using ReadMatrix = MatrixOf<
@@ -829,8 +873,20 @@ iteratedUpdate(
             use
         );
     };
+    // A sigma-point method spreads each iterate's points in its carry's frame, as the update without iterating does
+    // (sidedMethod()).
+    auto const inner = [&] {
+        if constexpr (Spreads)
+        {
+            return sidedMethod<Reads>(resolved, method.method);
+        }
+        else
+        {
+            return method.method;
+        }
+    }();
     auto const atIterate = [&](auto const & use) -> decltype(auto) {
-        return atIterateBy(method.method, use);
+        return atIterateBy(inner, use);
     };
 
     // The Kalman step from the prior under one linearization (iterateFrom()).
@@ -925,7 +981,7 @@ iteratedUpdate(
         iteration = given.iteration;
         converged = given.converged;
         failure = given.failure;
-        return atIterateBy(givenInner(resolved, method.method, given.evaluation), finish);
+        return atIterateBy(givenInner(resolved, inner, given.evaluation), finish);
     }
     else
     {

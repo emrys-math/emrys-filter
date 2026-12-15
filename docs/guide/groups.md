@@ -1468,32 +1468,8 @@ Doxygen build, and the policy check over its XML pass.
 found three constructs those compilers reject, so expect more. The `clang` workflow has not run,
 nor the negative compile tests, the sanitizers, or libc++.
 
-**Missing**, beside what each question says:
-
-- What Q2 decided: the conditional
-  given a pose's rotation in the forms other than `GaussianParams` and `Gaussian`, and in a
-  `Mixture`. Built: the marginal, over the rotation and the vectors named, in the order named, with a
-  compile error for vectors without the rotation; and the conditional given the rotation of
-  `GaussianParams` and `Gaussian`, with a compile error for one given a vector; and `asComposite()`
-  and `asPose<>()` (Q10) of a Gaussian in moments, in `Distributions/PoseConversion.h`; and
-  `localFrame()` with its two compile errors (Q11), checked where additive or continuous noise is
-  placed in the output space.
-- The carries in the square-root and information forms (§5), the left side from a square-root
-  form's factor and with `affine()` factoring (§8), and both under an iterated sigma-point
-  method.
-- A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
-- The benchmark of the invariant filter's step (§7).
-- The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
-  and `roots::local()` and `parent()` (Q9).
-- The carry in the other smoothers, over a mixture's or a hybrid's history and the fixed-point
-  smoother (Q4), #110.
-- The table of Q9 in the documentation of `roots::` and `carries::`, and the defaults that keep
-  every unnamed pair a published one.
-- The messages and comments that still say "composition" for what `blockwise()` makes.
-- The reference documentation's account of where the sigma-point filter departs from UKF-M (§8).
-- The decisions: [lie-groups] loses the side and gains the family; [covariance-reset] gains the
-  carry; [model-placement] and [unit-quaternion] take the new names; [affine-coordinates]
-  defines `affine()` by $\boxplus$ and [fixed-step-models] caches a group block's $F$ (Q8).
+**Missing**: the benchmark of the invariant filter's step (§7). The carries in the other forms and
+smoothers, with a spread in the parent frame from a square-root form's factor, are #110.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
 `land` checks, with GCC and MSVC first, since they have not seen the tests.

@@ -1,7 +1,7 @@
 // Process models whose function returns the increment of the blocks it writes, returnsIncrement() (decisions.md
 // [increment-models]), in Models/Increments.h, Models/NamedArguments.h, and Models/ProcessModel.h: each model is
 // written twice, once returning the new values of its blocks and once their increment, and the two must propagate
-// alike under every method, on a unit quaternion, an angle, and linear blocks, in a composition, over the whole
+// alike under every method, on a unit quaternion, an angle, and linear blocks, in a blockwise model, over the whole
 // state, and over a selected repetition; a written Jacobian of the increment is carried through plus() as automatic
 // differentiation carries it, which the Linearized propagation compares; and Hessians written on linear blocks give
 // the second-order method's propagation. The expected values are the value forms', which the other tests check;

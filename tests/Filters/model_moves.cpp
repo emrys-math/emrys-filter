@@ -355,7 +355,7 @@ TEST(ModelMoves, EachHolderMovesTheModelOnce)
         }),
         2
     );
-    // Each of two models: the composition's function and the composed model.
+    // Each of two models: the blockwise model's function and the blockwise model.
     expectMoves(
         "blockwise() of measurement models",
         measurementCountsOf(

@@ -544,51 +544,95 @@ public:
     [[nodiscard]] auto
     conditional(Eigen::MatrixBase<Derived> const & values) const
     {
-        return internal::tagConditional<GivenPath>(
-            m_space,
-            [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
-                using GivenSpace = std::remove_cvref_t<decltype(givenSpace)>;
-                using Result = SqrtInfoGaussianParams<std::remove_cvref_t<decltype(targetSpace)>, Scalar>;
-                constexpr int GivenSize = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
-                constexpr int GivenMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
-                constexpr int TargetSize = Result::DifferenceDimensionAtCompileTime;
-                constexpr int TargetMaxSize = Result::MaxDifferenceDimensionAtCompileTime;
-                using GivenVector = Eigen::Matrix<Scalar, GivenSize, 1, Eigen::ColMajor, GivenMaxSize, 1>;
-                using Stacked = internal::MatrixOf<
-                    Scalar,
-                    DifferenceDimensionAtCompileTime,
-                    TargetSize == Eigen::Dynamic ? Eigen::Dynamic : TargetSize + 1,
-                    MaxDifferenceDimensionAtCompileTime,
-                    TargetMaxSize == Eigen::Dynamic ? Eigen::Dynamic : TargetMaxSize + 1>;
-                EMRYS_FILTER_ASSERT(values.size() == given.values.size());
+        // The conditional in rows; given a pose's rotation, \a adjust(stacked) first takes the columns of its vectors'
+        // rows to their own coordinates, as GaussianParams::conditional() does (movePoseVectorsGivenRotation()).
+        auto const conditionIn = [&](auto const & target,
+                                     auto const & given,
+                                     auto const & targetSpace,
+                                     auto const & givenSpace,
+                                     auto const & adjust) {
+            using GivenSpace = std::remove_cvref_t<decltype(givenSpace)>;
+            using Result = SqrtInfoGaussianParams<std::remove_cvref_t<decltype(targetSpace)>, Scalar>;
+            constexpr int GivenSize = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+            constexpr int GivenMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+            constexpr int TargetSize = Result::DifferenceDimensionAtCompileTime;
+            constexpr int TargetMaxSize = Result::MaxDifferenceDimensionAtCompileTime;
+            using GivenVector = Eigen::Matrix<Scalar, GivenSize, 1, Eigen::ColMajor, GivenMaxSize, 1>;
+            using Stacked = internal::MatrixOf<
+                Scalar,
+                DifferenceDimensionAtCompileTime,
+                TargetSize == Eigen::Dynamic ? Eigen::Dynamic : TargetSize + 1,
+                MaxDifferenceDimensionAtCompileTime,
+                TargetMaxSize == Eigen::Dynamic ? Eigen::Dynamic : TargetMaxSize + 1>;
+            EMRYS_FILTER_ASSERT(values.size() == given.values.size());
 
-                Eigen::Index const n = differenceDimension();
-                Eigen::Index const t = target.differences.size();
-                typename Result::VectorType reference = m_reference(target.values);
-                auto root = typename Result::MatrixType{};
-                root.resize(t, t);
-                auto whitened = typename Result::DifferenceVectorType{};
-                whitened.resize(t);
-                // MSVC can't form the empty products of a conditional on everything or on nothing.
-                if constexpr (TargetSize != 0 && GivenSize != 0)
-                {
-                    GivenVector const offset = Emrys::minus(givenSpace, values, m_reference(given.values));
-                    Stacked stacked(n, t + 1);
-                    stacked.leftCols(t) = m_root(Eigen::placeholders::all, target.differences);
-                    stacked.col(t) = m_whitenedOffset
-                                   - internal::multiply(m_root(Eigen::placeholders::all, given.differences), offset);
-                    triangularize(stacked);
-                    root = stacked.topLeftCorner(t, t);
-                    whitened = stacked.col(t).head(t);
-                }
-                else
-                {
-                    root = m_root(target.differences, target.differences);
-                    whitened = m_whitenedOffset(target.differences);
-                }
-                return Result{targetSpace, std::move(reference), std::move(root), std::move(whitened)};
+            Eigen::Index const n = differenceDimension();
+            Eigen::Index const t = target.differences.size();
+            typename Result::VectorType reference = m_reference(target.values);
+            auto root = typename Result::MatrixType{};
+            root.resize(t, t);
+            auto whitened = typename Result::DifferenceVectorType{};
+            whitened.resize(t);
+            // MSVC can't form the empty products of a conditional on everything or on nothing.
+            if constexpr (TargetSize != 0 && GivenSize != 0)
+            {
+                GivenVector const offset = Emrys::minus(givenSpace, values, m_reference(given.values));
+                Stacked stacked(n, t + 1);
+                stacked.leftCols(t) = m_root(Eigen::placeholders::all, target.differences);
+                stacked.col(t) =
+                    m_whitenedOffset - internal::multiply(m_root(Eigen::placeholders::all, given.differences), offset);
+                adjust(stacked);
+                triangularize(stacked);
+                root = stacked.topLeftCorner(t, t);
+                whitened = stacked.col(t).head(t);
             }
-        );
+            else
+            {
+                root = m_root(target.differences, target.differences);
+                whitened = m_whitenedOffset(target.differences);
+            }
+            return Result{targetSpace, std::move(reference), std::move(root), std::move(whitened)};
+        };
+        using Space = std::remove_cvref_t<decltype(m_space)>;
+        if constexpr (internal::posePartOf<Space, GivenPath> == internal::PosePart::rotation)
+        {
+            return internal::poseRotationConditional<GivenPath>(
+                m_space,
+                [&](auto const & target,
+                    auto const & given,
+                    auto const & targetSpace,
+                    auto const & givenSpace,
+                    auto const & pose,
+                    Eigen::Index valueStart,
+                    Eigen::Index differenceStart) {
+                    // About the reference, a vector's rows are rho and its own coordinates step * rho, so the root's
+                    // columns there become R step^-1, and the whitened offset is unchanged.
+                    using PoseSpace = std::remove_cvref_t<decltype(pose)>;
+                    constexpr int Size = PoseSpace::VectorDimension;
+                    auto const step =
+                        internal::poseVectorStepAt<Scalar>(pose, m_reference, values, givenSpace, valueStart);
+                    Eigen::Matrix<Scalar, Size, Size> const inverse = step.partialPivLu().inverse();
+                    Eigen::Index const count = pose.vectorCount();
+                    auto const adjust = [&](auto & stacked) {
+                        for (Eigen::Index i = 0; i < count; ++i)
+                        {
+                            Eigen::Index const column = differenceStart + i * Size;
+                            stacked.middleCols(column, Size) = (stacked.middleCols(column, Size) * inverse).eval();
+                        }
+                    };
+                    return conditionIn(target, given, targetSpace, givenSpace, adjust);
+                }
+            );
+        }
+        else
+        {
+            return internal::tagConditional<GivenPath>(
+                m_space,
+                [&](auto const & target, auto const & given, auto const & targetSpace, auto const & givenSpace) {
+                    return conditionIn(target, given, targetSpace, givenSpace, [](auto &) {});
+                }
+            );
+        }
     }
 
 private:

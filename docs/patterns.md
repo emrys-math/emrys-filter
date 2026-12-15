@@ -135,7 +135,7 @@ Only the call a mark is given to reads its result: `on<Range>(R)` is not a matri
 
 ## Combinators
 
-A combinator takes values of one kind and returns a value of that kind, which goes wherever the kind goes. `blockwise(range, bearing)` is a measurement model, and is observed, placed, and composed again as one.
+A combinator takes values of one kind and returns a value of that kind, which goes wherever the kind goes. `blockwise(range, bearing)` is a measurement model, and is observed, placed, and given to `blockwise()` again as one.
 
 | Kind | Combinators |
 |---|---|

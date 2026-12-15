@@ -1824,12 +1824,19 @@ withFactoredPoints(
             gain = transposedSolve<AffineRest>(ldlt, restAffine);
             conditional.noalias() -= multiply(gain, restAffine);
             refuseFailingAxes<AxesOf<Points>>();
-            static_assert(
-                !isParentRoot<AxesOf<Points>>,
-                "roots::parent() is not yet taken by a transform that factors out affine() coordinates "
-                "(docs/guide/groups.md)"
-            );
-            restRoot = rootValue(Problem::spreadAxes(axesOf(method.points)).root(lowerSymmetricBlock(cov, rest, rest)));
+            auto const spreadAxes = Problem::spreadAxes(axesOf(method.points));
+            if constexpr (isParentRoot<std::remove_cvref_t<decltype(spreadAxes)>>)
+            {
+                // In the parent frame: a group block is affine whole or not at all, so the adjoint's rows at the
+                // rest are its columns there.
+                typename Problem::InputMatrix const adjoint = problem.spreadAdjoint(spreadAxes);
+                RestMatrix const restAdjoint = adjoint(rest, rest);
+                restRoot = spreadAxes.rootBy(restAdjoint, RestMatrix{lowerSymmetricBlock(cov, rest, rest)});
+            }
+            else
+            {
+                restRoot = rootValue(spreadAxes.root(lowerSymmetricBlock(cov, rest, rest)));
+            }
         }
     }
     internal::symmetrize(conditional);

@@ -536,11 +536,21 @@ resetCovariance(
  * the form that matches it, observedInParent() or observedInLocal(), the covariance is the linearization's at the
  * prior, carried once over the whole step, a case the paper derives for local() and states for parent(); under
  * reset(), and on any other measurement, it is the last iterate's, as decisions.md [iterated-update] says, which is
- * the paper's iterated EKF on the group under reset().
+ * the paper's iterated EKF on the group under reset(). An iterated sigma-point method, the iterated posterior
+ * linearization filter, spreads each iterate's points in its carry's frame, by the posterior covariance carried to the
+ * iterate by the carry, so that under parent() it is that filter of the parent frame's error.
  *
  * A default is always a pair with a source. A pair without one keeps neither frame's error from the spread through
  * the carry, and loses what its sources show for the matched pairs, though each step is correct; it compiles only
  * when the update names both its frame and its carry.
+ *
+ * Under a matched pair the library's sigma-point filter is UKF-M in its frame, and departs from \ref Brossard2020
+ * "Brossard, Barrau, and Bonnabel (2020)" step for step in three places. UKF-M propagates the mean through the model
+ * without noise and takes only the covariance from the points; the library takes the points' weighted tangent-space
+ * mean about the center point. UKF-M spreads one set of points over the state and another over the noise; the library
+ * spreads one set over the state and the uncertain inputs together, and adds additive noise to the covariance. UKF-M
+ * leaves the transport after an update to the user; the library carries by the update's carry, which under a matched
+ * pair keeps the error of UKF-M's frame, as UKF-M's update without a transport does.
  */
 namespace carries
 {

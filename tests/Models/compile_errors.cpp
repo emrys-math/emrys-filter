@@ -868,7 +868,7 @@ updatedBy(Model const & model)
     Emrys::update(makeInitial(), Emrys::observe(Emrys::methods::linearized(), makeFixOfOne(), Eigen::Vector2d::Zero()));
 #endif
 
-#if defined(COMPOSE_A_BLOCK_AND_A_SELECTION_OF_IT)  // static_assert: ProcessModel.h: two parts of a composition read a
+#if defined(COMPOSE_A_BLOCK_AND_A_SELECTION_OF_IT)  // static_assert: ProcessModel.h: model read a block and
 [[maybe_unused]] auto const composed = Emrys::blockwise(
     makeStepFromFixes<Offset>(Emrys::path<Fixes>),
     makeStepFromFixes<Position>(Emrys::path<Fixes>[Eigen::seqN(0, 2)])
@@ -964,27 +964,28 @@ updatedBy(Model const & model)
 );
 #endif
 
-#if defined(COMPOSE_NOTHING)  // static_assert: ProcessModel.h: a composition needs a process model
+#if defined(COMPOSE_NOTHING)  // static_assert: ProcessModel.h: a blockwise model needs a process model
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::Blockwise<>);
 #endif
 
-#if defined(COMPOSE_WRITES_TWICE)  // static_assert: ProcessModel.h: two parts of a composition write the same block
+#if defined(COMPOSE_WRITES_TWICE)  // static_assert: ProcessModel.h: two parts of a blockwise model write the same block
 [[maybe_unused]] auto const model = Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Position>{});
 #endif
 
-#if defined(COMPOSE_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a composition must have one scalar
+#if defined(COMPOSE_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a blockwise model must have one scalar
 [[maybe_unused]] auto const model =
     Emrys::blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::RandomWalk<Velocity, float>{0.1f});
 #endif
 
-#if defined(COMPOSE_NESTED_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a composition must have one
+#if defined(COMPOSE_NESTED_TWO_SCALARS)  // static_assert: ProcessModel.h: the parts of a blockwise model must have one
 [[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::RandomWalk<Velocity, float>{0.1f}),
     Emrys::RandomWalk<Speed>{0.1}
 );
 #endif
 
-#if defined(COMPOSITION_ARGUMENT_MISSING)  // static_assert: ProcessModel.h: the composition was not given this named
+#if defined(COMPOSITION_ARGUMENT_MISSING)  // static_assert: ProcessModel.h: the blockwise model was not given this
+                                           // named
 [[maybe_unused]] auto const & noise = Emrys::blockwise(Emrys::Constant<Position>{}, Emrys::Constant<Velocity>{})
                                           .namedArgument<Emrys::internal::NamedArgumentKind::continuousNoise>();
 #endif
@@ -2139,7 +2140,7 @@ struct Ownship : Emrys::Composite<Position, Velocity>
 struct Target : Emrys::Composite<Position, Velocity>
 {};
 
-#if defined(COMPOSE_SHARED_NAME)  // static_assert: ProcessModel.h: two parts of a composition read different blocks
+#if defined(COMPOSE_SHARED_NAME)  // static_assert: ProcessModel.h: two parts of a blockwise model read different blocks
 [[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::RandomWalk<Emrys::TagPath<Ownship, Position>>{0.1},
     Emrys::RandomWalk<Emrys::TagPath<Target, Position>>{0.1}
@@ -2262,7 +2263,7 @@ struct Bare : Emrys::Repeated<Emrys::Linear<2>, 4>
 [[maybe_unused]] auto const g = Emrys::sure<Position>(Eigen::Vector3d::Zero());
 #endif
 
-// Placement and composition (Placement.h).
+// Placement and blockwise model (Placement.h).
 struct Vehicle : Emrys::Composite<Position, Velocity>
 {};
 
@@ -2454,7 +2455,8 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 );
 #endif
 
-#if defined(COMPOSE_WRITES_ONE_NAME)  // static_assert: ProcessModel.h: two parts of a composition write blocks under
+#if defined(COMPOSE_WRITES_ONE_NAME)  // static_assert: ProcessModel.h: two parts of a blockwise model write blocks
+                                      // under
 [[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::processModel(
         [](auto const &, auto const &, auto const & x, double) {
@@ -2498,7 +2500,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
     Emrys::blockwise(scalarOf<Range>(Emrys::outputSpace(Emrys::Composite<Range>{})), scalarOf<Bearing>());
 #endif
 
-#if defined(COMPOSE_SOME_LIKELIHOODS)  // static_assert: Placement.h: in a composition of measurement models, every
+#if defined(COMPOSE_SOME_LIKELIHOODS)  // static_assert: Placement.h: in a blockwise model of measurement models, every
 [[maybe_unused]] auto const model = Emrys::blockwise(
     scalarOf<Range>(Emrys::logLikelihood([](auto const &, auto const &, auto const &) {
         return 0.0;
@@ -2507,7 +2509,8 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
 );
 #endif
 
-#if defined(COMPOSE_WHOLE_NOISE)  // static_assert: Placement.h: a part of a composition whose additiveNoise() covers
+#if defined(COMPOSE_WHOLE_NOISE)  // static_assert: Placement.h: a part of a blockwise model whose additiveNoise()
+                                  // covers
 [[maybe_unused]] auto const model = Emrys::blockwise(
     Emrys::measurementModel(
         [](auto const & inSpace, auto const &, auto const & x) {
@@ -3064,7 +3067,7 @@ plainMatrixOnAPoseVector()
 }
 #endif
 
-#if defined(FRAME_NAMED_WITHOUT_ITS_CARRY)  // static_assert: Measurement.h: the frame this method spreads in is not
+#if defined(FRAME_NAMED_WITHOUT_ITS_CARRY)  // static_assert: IteratedUpdate.h: the frame this method spreads in is not
 [[maybe_unused]] void
 frameNamedWithoutItsCarry()
 {
@@ -3165,22 +3168,6 @@ observedInAVector()
         Emrys::additiveNoise(Eigen::Matrix2d::Identity())
     );
     [[maybe_unused]] auto const posterior = Emrys::update(planarPrior(), Emrys::observe(seen, Eigen::Vector2d::Zero()));
-}
-#endif
-
-#if defined(PARENT_CARRY_ITERATED_SIGMA_POINTS)  // static_assert: Measurement.h: is not yet taken by an iterated
-[[maybe_unused]] void
-parentCarryIteratedSigmaPoints()
-{
-    [[maybe_unused]] auto const posterior = Emrys::update(
-        planarPrior(),
-        Emrys::observe(
-            Emrys::methods::iterated(Emrys::methods::cubature()),
-            headingSeen(),
-            Eigen::Vector2d::Zero(),
-            Emrys::carries::parent()
-        )
-    );
 }
 #endif
 
@@ -3318,40 +3305,6 @@ parentRootOnANonGroup()
     [[maybe_unused]] auto const predicted = Emrys::propagate(
         prior,
         Emrys::fixedStep(hold, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))
-    );
-}
-#endif
-
-#if defined(PARENT_ROOT_WITH_AFFINE)  // static_assert: Transform.h: by a transform that factors out affine()
-[[maybe_unused]] void
-parentRootWithAffine()
-{
-    using Moving = Emrys::Composite<Planar, Speed>;
-    auto const prior =
-        Emrys::GaussianParams<Moving>{Emrys::ValueVector<Moving>::Zero(), Emrys::DifferenceMatrix<Moving>::Identity()};
-    auto const drift = Emrys::processModel(
-        []<typename T>(auto const & in, auto const & x, double) {
-            return Eigen::Matrix<T, 1, 1>{Emrys::block<Speed>(in, x)};
-        },
-        Emrys::reads(Emrys::path<Speed>),
-        Emrys::writes(Emrys::path<Speed>),
-        Emrys::affine(Emrys::path<Speed>),
-        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>::Identity())
-    );
-    // The pose is held by a function that names no affine(), so the transform spreads points over it: a random
-    // walk on it would be affine, and leave nothing to spread.
-    auto const hold = Emrys::processModel(
-        [](auto const & in, auto const & x, double) {
-            return Emrys::block<Planar>(in, x).eval();
-        },
-        Emrys::reads(Emrys::path<Planar>),
-        Emrys::writes(Emrys::path<Planar>),
-        Emrys::additiveNoise(Emrys::DifferenceMatrix<Planar>::Identity())
-    );
-    auto const model = Emrys::blockwise(hold, drift);
-    [[maybe_unused]] auto const predicted = Emrys::propagate(
-        prior,
-        Emrys::fixedStep(model, 1.0, Emrys::methods::spread(Emrys::methods::cubature(), Emrys::roots::parent()))
     );
 }
 #endif

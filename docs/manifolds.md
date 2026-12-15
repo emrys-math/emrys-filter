@@ -107,7 +107,7 @@ auto referenceModel(Eigen::Vector3d const & reference) {
 
 ## Running the filter
 
-The filter is a `KalmanFilter` like any other, with the bias's random walk composed beside the attitude's model:
+The filter is a `KalmanFilter` like any other, with the bias's random walk beside the attitude's model in `blockwise()`:
 
 <!-- snippet: tests/pages/manifolds.cpp attitude-filter -->
 ```cpp

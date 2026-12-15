@@ -1,10 +1,10 @@
 // Process models whose writes() select repetitions of a repeated block (decisions.md
 // [selected-writes], [composed-selections]): one repetition, a sequence, and a list written by parts of a
-// composition. A state written with one tag per repetition, Composite<First, Second, Third>, has the
+// blockwise model. A state written with one tag per repetition, Composite<First, Second, Third>, has the
 // coordinates of a Fleet of three vehicles, in the same order, so a propagation whose model writes a
 // selection must equal the propagation whose model writes the tagged blocks, under every method; the two
 // differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: a returned
-// Jacobian whose rows reach a written list, a composition placed on a block, the named argument's names and
+// Jacobian whose rows reach a written list, a blockwise model placed on a block, the named argument's names and
 // selections, and the assertion on writes that do not partition the state.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
@@ -164,7 +164,7 @@ auto const hold = []<typename T>(auto const & x, double) {
     return Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, 20, 1>{x};
 };
 
-// A part of a composition that reads and writes \a items by \a function, with spectral density
+// A part of a blockwise model that reads and writes \a items by \a function, with spectral density
 // \a density on each coordinate it writes.
 template <typename Function, typename... Items>
 auto
@@ -240,7 +240,7 @@ TEST(SelectedWrites, ItemsNamesAndSelections)
     static_assert(!Renamed::Selected && decltype(several)::Selected);
 }
 
-// One part writes the vehicle at repetition 1 and another the list of the rest: the composition
+// One part writes the vehicle at repetition 1 and another the list of the rest: the blockwise model
 // propagates as the parts that write the tagged blocks.
 TEST(SelectedWrites, OneRepetitionAndAListAreTheirTaggedBlocks)
 {
@@ -252,7 +252,7 @@ TEST(SelectedWrites, OneRepetitionAndAListAreTheirTaggedBlocks)
 }
 
 // One part writes a sequence of two vehicles, as one run of rows, and another the first: the
-// composition propagates as the parts that write the tagged blocks, whether the sequence's bounds are
+// blockwise model propagates as the parts that write the tagged blocks, whether the sequence's bounds are
 // integers or count from the block's end.
 TEST(SelectedWrites, ASequenceIsItsTaggedBlocks)
 {
@@ -368,8 +368,8 @@ TEST(SelectedWrites, NoiseIsPlacedOnSelectedRepetitions)
     );
 }
 
-// A composition that writes selections, placed on a block of a larger state, propagates as the
-// tagged composition placed on the tagged block.
+// A blockwise model that writes selections, placed on a block of a larger state, propagates as the
+// tagged blockwise model placed on the tagged block.
 TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
 {
     auto const fleetModel =

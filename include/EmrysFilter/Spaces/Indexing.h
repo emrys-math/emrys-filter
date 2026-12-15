@@ -330,7 +330,7 @@ tagConditional(Space const & space, Condition condition)
     Eigen::Index const d = differenceDimension(space);
     static_assert(
         posePartOf<Space, GivenPath> == PosePart::none,
-        "a conditional given a part of a PoseGroup is given its rotation, and of a GaussianParams or a Gaussian "
+        "a conditional given a part of a PoseGroup is given its rotation, and of a Gaussian or a Gaussian mixture "
         "(docs/guide/groups.md, question 2): a vector's rows are in the pose's local frame, so its value alone gives "
         "no residual in them. Condition on the rotation, or on the pose whole, or update by a measurement of the part"
     );

@@ -399,7 +399,7 @@ struct Writes
 namespace internal
 {
 
-/** What a composition or a placed model writes: the paths \a Paths_, a TagPaths, into the state,
+/** What a blockwise model or a placed model writes: the paths \a Paths_, a TagPaths, into the state,
  * under the names of the output space \a Out_, a Composite with a block per path in order. A block's
  * name is its path's last tag, as in writes(), except where a placement gives it one of its own,
  * so that two placements of one model write blocks the output tells apart.

@@ -964,6 +964,29 @@ public:
         return result;
     }
 
+    /** \returns the adjoint by which the roots::Parent axes \a axes bring the joint input's local frame to its
+     * parent frame: the identity, with the input that root() spreads by \a axes at its mean
+     * (roots::Parent::adjointAt()), for a transform that roots some of the input's coordinates alone (decisions.md
+     * [affine-coordinates]).
+     */
+    template <typename A>
+    [[nodiscard]] InputMatrix
+    spreadAdjoint(A const & axes) const
+    {
+        InputMatrix result = InputMatrix::Identity(m_inputDifferenceSize, m_inputDifferenceSize);
+        forEachUncertain([&]<std::size_t I>(auto const & input) {
+            if constexpr (I == ArgInfo::spreadPosition)
+            {
+                Index const d = input.differenceDimension();
+                typename Moments<std::remove_cvref_t<decltype(input.space())>, Scalar>::VectorType const mean =
+                    input.mean();
+                result.block(m_differenceOffsets[I], m_differenceOffsets[I], d, d) =
+                    axes.adjointAt(input.space(), mean);
+            }
+        });
+        return result;
+    }
+
     /** \returns the axes the input that root() spreads by \a axes is spread from: \a axes, or, where they are
      * internal::OwnAxes, that input's own (InputAxes).
      */

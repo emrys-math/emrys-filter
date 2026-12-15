@@ -1518,11 +1518,37 @@ struct Parent
         }
         else
         {
-            Matrix const adjoint = Emrys::adjoint(space, mean);
-            Matrix const parent = adjoint * cov * adjoint.transpose();
-            Matrix const parentRoot = inner.root(Matrix{typename Matrix::Scalar(0.5) * (parent + parent.transpose())});
-            return Matrix{adjoint.partialPivLu().solve(parentRoot)};
+            return rootBy(Matrix{adjointAt(space, mean)}, cov);
         }
+    }
+
+    /** \returns \f$ \mathrm{Ad} \f$, the adjoint of the group \a space at \a mean, which brings the local frame's
+     * error to the parent frame's
+     */
+    template <typename S, typename Mean>
+    [[nodiscard]] static auto
+    adjointAt(S const & space, Eigen::MatrixBase<Mean> const & mean)
+    {
+        static_assert(
+            LieGroup<S>,
+            "roots::parent() spreads sigma points in the parent frame of a Lie group, and this input's space is "
+            "not one"
+        );
+        return Emrys::adjoint(space, mean);
+    }
+
+    /** \returns \f$ \mathrm{Ad}^{-1} S_p \f$, with \f$ S_p \f$ the root by the axes within of
+     * \f$ \mathrm{Ad} \, \mathrm{cov} \, \mathrm{Ad}^T \f$, for \a adjoint the \f$ \mathrm{Ad} \f$ of the
+     * coordinates \a cov is over; \a cov is read whole and must be symmetric
+     */
+    template <typename A, typename Derived>
+    [[nodiscard]] internal::SquareMatrixOf<Derived>
+    rootBy(Eigen::MatrixBase<A> const & adjoint, Eigen::MatrixBase<Derived> const & cov) const
+    {
+        using Matrix = internal::SquareMatrixOf<Derived>;
+        Matrix const parent = adjoint * cov * adjoint.transpose();
+        Matrix const parentRoot = inner.root(Matrix{typename Matrix::Scalar(0.5) * (parent + parent.transpose())});
+        return Matrix{adjoint.partialPivLu().solve(parentRoot)};
     }
 };
 

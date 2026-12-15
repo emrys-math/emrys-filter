@@ -205,6 +205,71 @@ conditionalGaussianIn(
     }
 }
 
+/** \returns \f$ \hat{R} \, V(\phi) \f$, the matrix that takes the rows of each vector of the PoseGroup \a pose to the
+ * vector's own coordinates once its rotation is given as \a values: \f$ \hat{R} \f$ is the rotation of \a mean, a
+ * value of the space the pose is a block of, whose rotation starts at \a valueStart, and \f$ \phi \f$ the step to
+ * \a values in \a givenSpace, the rotation's space.
+ */
+template <typename Scalar, typename Pose, typename Mean, typename Values, typename GivenSpace>
+[[nodiscard]] Eigen::Matrix<Scalar, Pose::VectorDimension, Pose::VectorDimension>
+poseVectorStepAt(
+    Pose const & pose,
+    Mean const & mean,
+    Eigen::MatrixBase<Values> const & values,
+    GivenSpace const & givenSpace,
+    Eigen::Index valueStart
+)
+{
+    constexpr int Size = Pose::VectorDimension;
+    constexpr int Rv = Pose::RotationValueDimension;
+    constexpr int Rd = Pose::RotationDifferenceDimension;
+    Eigen::Matrix<Scalar, Rv, 1> const rotation = mean.template segment<Rv>(valueStart);
+    Eigen::Matrix<Scalar, Rd, 1> const phi = Emrys::minus(givenSpace, values, rotation);
+    Eigen::Matrix<Scalar, Size, Size> step;
+    pose.vectorStep(rotation, phi, step);
+    return step;
+}
+
+/** Moves the moments \a targetMean and \a targetCov of a conditional given the rotation of the PoseGroup \a pose,
+ * conditioned in rows, to its vectors' own coordinates, by poseVectorStepAt() at \a mean, the source's value: each
+ * vector's mean by \f$ v = \hat{v} + \hat{R} \, V(\phi) \, \rho \f$ and its rows and columns of the covariance by
+ * \f$ \hat{R} \, V(\phi) \f$. The pose starts at \a valueStart and \a differenceStart in the source, which is
+ * where its vectors start in the target.
+ */
+template <typename Pose, typename Mean, typename Values, typename GivenSpace, typename TargetMean, typename TargetCov>
+void
+movePoseVectorsGivenRotation(
+    Pose const & pose,
+    Mean const & mean,
+    Eigen::MatrixBase<Values> const & values,
+    GivenSpace const & givenSpace,
+    Eigen::Index valueStart,
+    Eigen::Index differenceStart,
+    TargetMean & targetMean,
+    TargetCov & targetCov
+)
+{
+    using Scalar = typename TargetCov::Scalar;
+    constexpr int Size = Pose::VectorDimension;
+    constexpr int Rv = Pose::RotationValueDimension;
+    auto const step = poseVectorStepAt<Scalar>(pose, mean, values, givenSpace, valueStart);
+    Eigen::Index const count = pose.vectorCount();
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        Eigen::Index const value = valueStart + i * Size;
+        Eigen::Index const row = differenceStart + i * Size;
+        Eigen::Matrix<Scalar, Size, 1> const own = mean.template segment<Size>(value + Rv);
+        Eigen::Matrix<Scalar, Size, 1> const rows = targetMean.template segment<Size>(value) - own;
+        targetMean.template segment<Size>(value) = own + step * rows;
+        targetCov.middleRows(row, Size) = (step * targetCov.middleRows(row, Size)).eval();
+    }
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        Eigen::Index const row = differenceStart + i * Size;
+        targetCov.middleCols(row, Size) = (targetCov.middleCols(row, Size) * step.transpose()).eval();
+    }
+}
+
 /** Shared implementation of conditional<GivenPath>() and conditionalWithEvidence<GivenPath>() given the rotation of
  * a PoseGroup, exact (docs/guide/groups.md, question 2).
  *
@@ -228,32 +293,17 @@ poseRotationConditionalGaussian(Source const & source, Eigen::MatrixBase<Derived
             auto const & pose,
             Eigen::Index valueStart,
             Eigen::Index differenceStart) {
-            using PoseSpace = std::remove_cvref_t<decltype(pose)>;
-            using Scalar = typename Source::Scalar;
-            constexpr int Size = PoseSpace::VectorDimension;
-            constexpr int Rv = PoseSpace::RotationValueDimension;
-            constexpr int Rd = PoseSpace::RotationDifferenceDimension;
-            auto const & mean = source.mean();
-            Eigen::Matrix<Scalar, Rv, 1> const rotationMean = mean.template segment<Rv>(valueStart);
-            Eigen::Matrix<Scalar, Rd, 1> const phi = Emrys::minus(givenSpace, values, rotationMean);
-            Eigen::Matrix<Scalar, Size, Size> step;
-            pose.vectorStep(rotationMean, phi, step);
-            Eigen::Index const count = pose.vectorCount();
             auto const adjust = [&](auto & targetMean, auto & targetCov) {
-                for (Eigen::Index i = 0; i < count; ++i)
-                {
-                    Eigen::Index const value = valueStart + i * Size;
-                    Eigen::Index const row = differenceStart + i * Size;
-                    Eigen::Matrix<Scalar, Size, 1> const own = mean.template segment<Size>(value + Rv);
-                    Eigen::Matrix<Scalar, Size, 1> const rows = targetMean.template segment<Size>(value) - own;
-                    targetMean.template segment<Size>(value) = own + step * rows;
-                    targetCov.middleRows(row, Size) = (step * targetCov.middleRows(row, Size)).eval();
-                }
-                for (Eigen::Index i = 0; i < count; ++i)
-                {
-                    Eigen::Index const row = differenceStart + i * Size;
-                    targetCov.middleCols(row, Size) = (targetCov.middleCols(row, Size) * step.transpose()).eval();
-                }
+                movePoseVectorsGivenRotation(
+                    pose,
+                    source.mean(),
+                    values,
+                    givenSpace,
+                    valueStart,
+                    differenceStart,
+                    targetMean,
+                    targetCov
+                );
             };
             return conditionalGaussianIn<WithEvidence>(source, target, given, values, targetSpace, givenSpace, adjust);
         }
