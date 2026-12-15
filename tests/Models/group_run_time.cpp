@@ -3,8 +3,13 @@
 // function of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...)
 // (Models/Insertion.h), a model placed on each foot predicts beside the body's, a measurement reads the feet, and a
 // foot is erased; a child is inserted as a function of the state. Expected values are written out in plain Eigen from
-// the pose's rows: a foot's rows are its step on the right side.
+// the pose's rows: a foot's rows are its step on the right side. The square-root, U-D, information, and square-root
+// information forms insert a foot and a child as GaussianParams does, and erase them (#109).
 
+#include <EmrysFilter/Distributions/InfoGaussian.h>
+#include <EmrysFilter/Distributions/SqrtGaussian.h>
+#include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Insertion.h>
 #include <EmrysFilter/Models/GroupModels.h>
@@ -135,6 +140,43 @@ placedFoot()
         Emrys::reads(path<Attitude>, path<Position>, path<Leg>),
         Emrys::outputSpace(Foot{})
     );
+}
+
+// The limb's joint is the measured angles less the bias, and its tip a fixed arm turned by the joint.
+auto
+placedLimb()
+{
+    return Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            Eigen::Matrix<T, 3, 1> const angles = block<Angles>(in, x) - block<Bias>(in, x);
+            Eigen::Quaternion<T> const q = UnitQuaternion::exp(angles);
+            Eigen::Matrix<T, 7, 1> limb;
+            limb << q.coeffs(), q * Eigen::Matrix<T, 3, 1>{T(0.1), T(-0.05), T(-0.4)};
+            return limb;
+        },
+        Emrys::reads(path<Bias>, path<Angles>),
+        Emrys::outputSpace(Limb{})
+    );
+}
+
+GaussianParams<Rig>
+rigPrior()
+{
+    Eigen::VectorXd mean(10);
+    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
+    Eigen::MatrixXd a = Eigen::MatrixXd::Identity(9, 9);
+    for (int i = 0; i < 9; ++i)
+    {
+        for (int j = 0; j < 9; ++j)
+        {
+            a(i, j) += 0.05 * std::sin(2.0 + 5.0 * i + 3.0 * j);
+        }
+    }
+    return GaussianParams<Rig>{
+        Rig{Crawler{Attitude{}, Position{}, Limbs{Limb{}, 0}}, Bias{}},
+        mean,
+        Eigen::MatrixXd{0.3 * a * a.transpose()}
+    };
 }
 
 TEST(GroupRunTime, InsertAFootFromThePoseAndErase)
@@ -297,30 +339,10 @@ TEST(GroupRunTime, PredictAndUpdateWithFeet)
 // child's own minus(): no turn by the parent's rotation, which the child's rows do not hold.
 TEST(GroupRunTime, InsertAChildPoseFromTheState)
 {
-    // The limb's joint is the measured angles less the bias, and its tip a fixed arm turned by the joint.
-    auto const placed = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
-            Eigen::Matrix<T, 3, 1> const angles = block<Angles>(in, x) - block<Bias>(in, x);
-            Eigen::Quaternion<T> const q = UnitQuaternion::exp(angles);
-            Eigen::Matrix<T, 7, 1> limb;
-            limb << q.coeffs(), q * Eigen::Matrix<T, 3, 1>{T(0.1), T(-0.05), T(-0.4)};
-            return limb;
-        },
-        Emrys::reads(path<Bias>, path<Angles>),
-        Emrys::outputSpace(Limb{})
-    );
-    Eigen::VectorXd mean(10);
-    mean << UnitQuaternion::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.01, -0.02, 0.03;
-    Eigen::MatrixXd a = Eigen::MatrixXd::Identity(9, 9);
-    for (int i = 0; i < 9; ++i)
-    {
-        for (int j = 0; j < 9; ++j)
-        {
-            a(i, j) += 0.05 * std::sin(2.0 + 5.0 * i + 3.0 * j);
-        }
-    }
-    Eigen::MatrixXd const p = 0.3 * a * a.transpose();
-    auto state = GaussianParams<Rig>{Rig{Crawler{Attitude{}, Position{}, Limbs{Limb{}, 0}}, Bias{}}, mean, p};
+    auto const placed = placedLimb();
+    auto state = rigPrior();
+    Eigen::VectorXd const mean = state.mean();
+    Eigen::MatrixXd const p = state.covarianceLower().selfadjointView<Eigen::Lower>();
     Eigen::Vector3d const angles{0.3, 0.2, -0.5};
     Eigen::Matrix3d const angleNoise = Eigen::Vector3d{0.001, 0.002, 0.003}.asDiagonal();
 
@@ -374,6 +396,136 @@ TEST(GroupRunTime, InsertAChildPoseFromTheState)
     EXPECT_EQ(Emrys::adjoint(state.space(), state.mean()).rows(), 15);
     state.erase<Emrys::TagPath<Crawler, Limbs>>(0);
     EXPECT_EQ(state.valueDimension(), 10);
+}
+
+// Each form other than GaussianParams, given by the conversion from it.
+struct ToSqrt
+{
+    template <typename S>
+    static auto
+    from(GaussianParams<S> const & g)
+    {
+        return *Emrys::toSqrt(g);
+    }
+};
+
+struct ToUd
+{
+    template <typename S>
+    static auto
+    from(GaussianParams<S> const & g)
+    {
+        return *Emrys::toUd(g);
+    }
+};
+
+struct ToInfo
+{
+    template <typename S>
+    static auto
+    from(GaussianParams<S> const & g)
+    {
+        return *Emrys::toInfo(g);
+    }
+};
+
+struct ToSqrtInfo
+{
+    template <typename S>
+    static auto
+    from(GaussianParams<S> const & g)
+    {
+        return *Emrys::toSqrtInfo(g);
+    }
+};
+
+// The form, as a GaussianParams, has the expected mean, by the space's minus(), and covariance, to tol relative to
+// the covariance's norm.
+template <typename S, typename Form>
+void
+expectAgrees(GaussianParams<S> const & expected, Form const & form, double tol)
+{
+    auto const actual = Emrys::toGaussian(form);
+    ASSERT_TRUE(actual.has_value());
+    ASSERT_EQ(actual->valueDimension(), expected.valueDimension());
+    EXPECT_LT(Emrys::minus(expected.space(), actual->mean(), expected.mean()).norm(), tol);
+    Eigen::MatrixXd const actualCov = actual->covarianceLower().template selfadjointView<Eigen::Lower>();
+    Eigen::MatrixXd const expectedCov = expected.covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((actualCov - expectedCov).norm(), tol * expectedCov.norm());
+}
+
+template <typename To>
+class GroupRunTimeForms : public testing::Test
+{};
+
+using Forms = testing::Types<ToSqrt, ToUd, ToInfo, ToSqrtInfo>;
+TYPED_TEST_SUITE(GroupRunTimeForms, Forms);
+
+// A foot among the body's vectors, placed by the leg, is inserted into each form as into GaussianParams: the same
+// linearization at the mean, its rows turned by the rotation there, folded into the form's own parameters; erasing it
+// restores the prior. The bound is rounding in a 12-coordinate factorization.
+TYPED_TEST(GroupRunTimeForms, InsertAFootFromThePoseAndErase)
+{
+    Eigen::Vector3d const leg{0.2, -0.1, -0.6};
+    Eigen::Matrix3d const legNoise = Eigen::Vector3d{0.001, 0.002, 0.004}.asDiagonal();
+    auto expected = prior();
+    auto form = TypeParam::from(expected);
+    Emrys::insert<Emrys::TagPath<Body, Feet>>(
+        expected,
+        0,
+        methods::linearized(),
+        placedFoot(),
+        GaussianParams<Leg>{leg, legNoise}
+    );
+    Emrys::insert<Emrys::TagPath<Body, Feet>>(
+        form,
+        0,
+        methods::linearized(),
+        placedFoot(),
+        GaussianParams<Leg>{leg, legNoise}
+    );
+    expectAgrees(expected, form, 1e-10);
+    form.template erase<Emrys::TagPath<Body, Feet>>(0);
+    expectAgrees(prior(), form, 1e-10);
+}
+
+// A child pose, placed from the bias and measured angles, is inserted into each covariance form as into
+// GaussianParams, by the child's own minus() with no turn, and erasing it restores the prior. The information forms
+// cannot hold its singular noise.
+TYPED_TEST(GroupRunTimeForms, InsertAChildPoseFromTheStateAndErase)
+{
+    Eigen::Vector3d const angles{0.3, 0.2, -0.5};
+    Eigen::Matrix3d const angleNoise = Eigen::Vector3d{0.001, 0.002, 0.003}.asDiagonal();
+    auto expected = rigPrior();
+    auto form = TypeParam::from(expected);
+    Emrys::insert<Emrys::TagPath<Crawler, Limbs>>(
+        expected,
+        0,
+        methods::linearized(),
+        placedLimb(),
+        GaussianParams<Angles>{angles, angleNoise}
+    );
+    Emrys::insert<Emrys::TagPath<Crawler, Limbs>>(
+        form,
+        0,
+        methods::linearized(),
+        placedLimb(),
+        GaussianParams<Angles>{angles, angleNoise}
+    );
+    if constexpr (decltype(form)::IsInfoForm)
+    {
+        // Six coordinates of the limb are placed by three angles, so its noise is singular and the joint has no
+        // precision: an information form holds a non-finite one rather than failing silently.
+        auto const actual = Emrys::toGaussian(form);
+        ASSERT_FALSE(actual.has_value());
+        EXPECT_EQ(actual.error(), Emrys::GaussianError::NonFinite);
+    }
+    else
+    {
+        expectAgrees(expected, form, 1e-10);
+        form.template erase<Emrys::TagPath<Crawler, Limbs>>(0);
+        expectAgrees(rigPrior(), form, 1e-10);
+    }
 }
 
 }  // namespace

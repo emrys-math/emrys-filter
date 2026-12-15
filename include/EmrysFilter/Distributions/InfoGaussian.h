@@ -9,10 +9,12 @@
  */
 
 #include <expected>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
 #include <Eigen/Cholesky>
+#include <Eigen/QR>
 
 #include <EmrysFilter/Core/Cholesky.h>
 #include <EmrysFilter/Core/Forwarding.h>
@@ -64,7 +66,8 @@ namespace Emrys
  * checks a GaussianParams.
  * marginal<Path>() and conditional<Path>() return parameters, since their matrices are computed
  * rather than selected. The density's marginal<Path>() cannot fail, as this one's can
- * (decisions.md [form-densities]).
+ * (decisions.md [form-densities]). insert() and erase() change the precision and the information vector
+ * themselves.
  *
  * \tparam Space_   space of the coordinates (see \ref Spaces)
  * \tparam Scalar_  scalar type, \c double by default
@@ -340,6 +343,125 @@ public:
         );
         m_infoMatrix.template triangularView<Eigen::Lower>() += infoMatrix;
         m_infoVector += infoVector;
+        m_factorValid = false;
+    }
+
+    /** Inserts into the resizable block named by the tag path \a Path, before its element \a element, entries
+     * that are an affine function of the existing ones with noise independent of them, stated about the
+     * reference:
+     * \f[ y = y_0 \boxplus \bigl( H (x \boxminus x_0) + e \bigr), \qquad e \sim N(0, Q), \f]
+     * where \f$ y_0 \f$ is \a reference, the new entries' value at the state's reference \f$ x_0 \f$, which
+     * becomes their reference, \f$ H \f$ is \a jacobian, a row per difference coordinate of the new entries
+     * and a column per existing one, and \f$ Q \f$ is \a residual, of which only the lower triangle is read.
+     * It is GaussianParams::insert() with the relation taken at the reference rather than at the mean; at a
+     * reference that is the mean the two agree. The space's block grows to match.
+     *
+     * The precision of the joint is the existing one with \f$ H^T Q^{-1} H \f$ added, and the new rows
+     * \f$ [\,-Q^{-1} H \;\; Q^{-1}\,] \f$; the information vector gains zeros at the new entries and is
+     * otherwise unchanged. Nothing of the existing state is inverted. A \f$ Q \f$ that is not positive
+     * definite, as entries with no noise of their own give, has no precision: the precision is then left not
+     * finite, which factorize() reports as GaussianError::NonFinite.
+     */
+    template <typename Path, typename ReferenceDerived, typename JacobianDerived, typename ResidualDerived>
+    void
+    insert(
+        Index element,
+        Eigen::MatrixBase<ReferenceDerived> const & reference,
+        Eigen::MatrixBase<JacobianDerived> const & jacobian,
+        Eigen::MatrixBase<ResidualDerived> const & residual
+    )
+    {
+        m_stamp.touchShape();
+        Index const n = differenceDimension();
+        Index const m = jacobian.rows();
+        EMRYS_FILTER_ASSERT(jacobian.cols() == n && residual.rows() == m && residual.cols() == m);
+        using Weight = internal::SquareMatrixOf<JacobianDerived>;
+        using Weighted = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        // Q^-1 and Q^-1 H, by Q's Cholesky factorization.
+        auto const cholesky = CholeskyFactorization<Weight>{Weight{residual}};
+        Weight weight = Weight::Identity(m, m);
+        Weighted weighted = jacobian;
+        if (cholesky.isPositiveDefinite())
+        {
+            cholesky.solveInPlace(weight);
+            cholesky.solveInPlace(weighted);
+        }
+        else
+        {
+            weight.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+            weighted.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+        }
+        m_infoMatrix.template triangularView<Eigen::Lower>() += internal::multiply(jacobian.transpose(), weighted);
+        auto const rows = internal::growBlock<Path>(m_space, element, reference.size());
+        EMRYS_FILTER_ASSERT(rows.differenceCount == m);
+        internal::insertSymmetric(m_infoMatrix, rows.differenceStart, weight, -weighted);
+        internal::insertRows(m_infoVector, rows.differenceStart, DifferenceVectorType::Zero(m));
+        internal::insertRows(m_reference, rows.start, reference);
+        normalizeValues(m_space, m_reference);
+        m_factorValid = false;
+    }
+
+    /** insert() of entries independent of the existing ones, with mean \a mean, which becomes their
+     * reference, and covariance \a cov, of which only the lower triangle is read.
+     */
+    template <typename Path, typename MeanDerived, typename CovDerived>
+    void
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    {
+        using Jacobian = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            CovDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
+    }
+
+    /** Removes the elements \a elements of the resizable block named by the tag path \a Path, as
+     * GaussianParams::erase() does: the marginal of the rest, the Schur complement of the removed entries
+     * \f$ r \f$ in the precision, \f$ \Lambda_{kk} - \Lambda_{kr} \Lambda_{rr}^{-1} \Lambda_{rk} \f$, with
+     * \f$ \eta_k - \Lambda_{kr} \Lambda_{rr}^{-1} \eta_r \f$, as marginal<Path>() takes it. Where
+     * \f$ \Lambda_{rr} \f$ is singular, some direction of the removed entries holding no information, its
+     * pseudo-inverse stands for its inverse, which is the marginal of a precision that is positive
+     * semidefinite; so it never fails.
+     */
+    template <typename Path, internal::RepetitionChoice Choice>
+    void
+    erase(Choice const & elements)
+    {
+        m_stamp.touchShape();
+        internal::forEachErasedRun<Path>(m_space, elements, [&](Index element, Index count) {
+            auto const rows = internal::shrinkBlock<Path>(m_space, element, count);
+            internal::eraseRows(m_reference, rows.start, rows.count);
+            Index const k = rows.differenceStart;
+            Index const m = rows.differenceCount;
+            Index const n = m_infoMatrix.rows();
+            MatrixType info = internal::symmetricFromLower<MatrixType>(m_infoMatrix);
+            MatrixType const removed = info.block(k, k, m, m);
+            AugmentedType coupled(m, n + 1);
+            coupled.leftCols(n) = info.middleRows(k, m);
+            coupled.col(n) = m_infoVector.segment(k, m);
+            auto const cholesky = CholeskyFactorization<MatrixType>{removed};
+            AugmentedType solved = coupled;
+            if (cholesky.isPositiveDefinite())
+            {
+                cholesky.solveInPlace(solved);
+            }
+            else
+            {
+                solved = Eigen::CompleteOrthogonalDecomposition<MatrixType>{removed}.solve(coupled);
+            }
+            m_infoVector.noalias() -= internal::multiply(info.middleCols(k, m), solved.col(n));
+            info -= internal::multiply(info.middleCols(k, m), solved.leftCols(n));
+            internal::eraseSymmetric(info, k, m);
+            internal::eraseRows(m_infoVector, k, m);
+            m_infoMatrix = std::move(info);
+        });
         m_factorValid = false;
     }
 

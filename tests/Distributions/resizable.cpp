@@ -128,7 +128,7 @@ TEST(ResizableSpace, RuntimeIndices)
     EXPECT_EQ(Eigen::VectorXd{x(Emrys::idx<Map, Landmarks>())}, Eigen::VectorXd{x(idx<Landmarks>(map))});
 }
 
-// insert<Landmarks>(i, mean, cov, cross) grows the Gaussian by one element at position i, placing
+// insertWithCross<Landmarks>(i, mean, cov, cross) grows the Gaussian by one element at position i, placing
 // its mean (wrapped), covariance, and cross-covariance and shifting the rest; erase() restores the
 // original exactly and dropping the first element keeps the other's blocks.
 TEST(ResizableSpace, GaussianInsertAndErase)
@@ -141,7 +141,7 @@ TEST(ResizableSpace, GaussianInsertAndErase)
     auto const landmarkCov = Eigen::Matrix3d{{0.5, 0.1, 0.0}, {0.1, 0.4, 0.0}, {0.0, 0.0, 0.2}};
     Eigen::MatrixXd cross = Eigen::MatrixXd::Zero(3, 9);
     cross(0, 0) = 0.2;
-    g.insert<Landmarks>(1, makeLandmark(), landmarkCov, cross);
+    g.insertWithCross<Landmarks>(1, makeLandmark(), landmarkCov, cross);
     EXPECT_EQ(g.valueDimension(), 12);
     EXPECT_EQ(g.space().block<1>().count(), 3);
     EXPECT_EQ(g.mean().segment<2>(6), makeLandmark().head<2>());

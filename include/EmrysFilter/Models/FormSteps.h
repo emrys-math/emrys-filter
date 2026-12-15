@@ -1099,19 +1099,15 @@ oneBranch(Innovation<MeasurementSpace, Scalar> innovation, bool accepted = true)
     };
 }
 
-/** \returns a lower-triangular root of the measurement noise \a noise, \f$ S_0 \f$: its Cholesky
- * factor, or, for a noise that is not positive definite, the pivoted root of defaultRoot()
- * triangularized, which has a zero on its diagonal where \f$ S_0 \f$ is singular
+/** \returns a lower-triangular root of the measurement noise \a noise, \f$ S_0 \f$: lowerRootOfCovariance(), its
+ * Cholesky factor, or, for a noise that is not positive definite, the pivoted root triangularized, which has a zero
+ * on its diagonal where \f$ S_0 \f$ is singular
  */
 template <typename NoiseMatrix>
 [[nodiscard]] NoiseMatrix
 lowerNoiseRoot(NoiseMatrix const & noise)
 {
-    if (auto const root = roots::Cholesky{}.root(noise))
-    {
-        return NoiseMatrix{*root};
-    }
-    return NoiseMatrix{lowerTriangularRoot(roots::Pivoted{}.root(noise))};
+    return NoiseMatrix{lowerRootOfCovariance(noise)};
 }
 
 /** \returns the root of the diagonal measurement noise \a noise, \f$ S_0 \f$: the diagonal of its standard

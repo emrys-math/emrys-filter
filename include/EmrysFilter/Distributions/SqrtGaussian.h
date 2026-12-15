@@ -40,6 +40,21 @@ namespace internal
 template <typename Source, typename Selection, typename SubSpace>
 class SqrtComponentMarginal;
 
+/** \returns the lower-triangular root of the covariance \a cov, of which only the lower triangle is read: its
+ * Cholesky factor, or, where that fails, the triangularized pivoted root of its positive semidefinite part
+ * (roots::Pivoted), as a noise with a noiseless direction can need. It never fails.
+ */
+template <typename Derived>
+[[nodiscard]] SquareMatrixOf<Derived>
+lowerRootOfCovariance(Eigen::MatrixBase<Derived> const & cov)
+{
+    if (auto root = roots::Cholesky{}.root(cov))
+    {
+        return std::move(*root);
+    }
+    return lowerTriangularRoot(roots::Pivoted{}.root(cov));
+}
+
 }  // namespace internal
 
 /** \ingroup Distributions
@@ -64,8 +79,8 @@ class SqrtComponentMarginal;
  * valueDimension() coordinates, normalized whenever it is set, and the root is square over its
  * differences. toDensity() returns a FormGaussian, which checks this object for changes as
  * Gaussian checks a GaussianParams. marginal<Path>() returns parameters, since its
- * root is computed rather than selected; a conditional, insert(), and erase() go through
- * toGaussian() and back.
+ * root is computed rather than selected; a conditional goes through toGaussian() and back.
+ * insert() and erase() change the root itself, by triangularization.
  *
  * It is a Component (decisions.md [component-first]), so a MixtureParams or a Hybrid holds it as it
  * holds GaussianParams: factorize() checks the root and caches its log-determinant, and the
@@ -219,6 +234,105 @@ public:
         EMRYS_FILTER_ASSERT(root.rows() == differenceDimension() && root.cols() == differenceDimension());
         m_root = std::forward<Root>(root);
         m_root.template triangularView<Eigen::StrictlyUpper>().setZero();
+    }
+
+    /** Inserts into the resizable block named by the tag path \a Path, before its element \a element, entries
+     * that are an affine function of the existing ones with noise independent of them, as
+     * GaussianParams::insert() takes them: their mean \a mean, \f$ H \f$ \a jacobian, and \f$ Q \f$
+     * \a residual, of which only the lower triangle is read. The space's block grows to match.
+     *
+     * The root gains the new entries' rows \f$ [\,H S \;\; L_Q\,] \f$, \f$ L_Q \f$ the lower-triangular
+     * root of \f$ Q \f$ (its Cholesky factor, or the pivoted root of its positive semidefinite part, as an
+     * update roots its noise), so nothing is inverted and no covariance is formed. Where entries follow the new
+     * ones and \f$ H \f$ reads them, the rows from the new entries on are triangularized again, which costs
+     * more the earlier the new entries go; appended at the end, or independent of what follows, they need no
+     * triangularization.
+     */
+    template <typename Path, typename MeanDerived, typename JacobianDerived, typename ResidualDerived>
+    void
+    insert(
+        Index element,
+        Eigen::MatrixBase<MeanDerived> const & mean,
+        Eigen::MatrixBase<JacobianDerived> const & jacobian,
+        Eigen::MatrixBase<ResidualDerived> const & residual
+    )
+    {
+        m_stamp.touchShape();
+        Index const n = differenceDimension();
+        EMRYS_FILTER_ASSERT(
+            jacobian.cols() == n && residual.rows() == jacobian.rows() && residual.cols() == jacobian.rows()
+        );
+        using Spread = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        Spread const spread = internal::multiply(jacobian, internal::asTriangular<Eigen::Lower>(m_root));
+        auto const noiseRoot = internal::lowerRootOfCovariance(residual);
+        auto const rows = internal::growBlock<Path>(m_space, element, mean.size());
+        Index const k = rows.differenceStart;
+        Index const m = rows.differenceCount;
+        Index const after = n - k;
+        EMRYS_FILTER_ASSERT(jacobian.rows() == m);
+        MatrixType root = MatrixType::Zero(n + m, n + m);
+        root.topLeftCorner(k, k) = m_root.topLeftCorner(k, k);
+        root.bottomLeftCorner(after, k) = m_root.bottomLeftCorner(after, k);
+        root.bottomRightCorner(after, after) = m_root.bottomRightCorner(after, after);
+        root.block(k, 0, m, k) = spread.leftCols(k);
+        root.block(k, k, m, m) = noiseRoot;
+        root.block(k, k + m, m, after) = spread.rightCols(after);
+        if (after > 0 && !spread.rightCols(after).isZero(Scalar(0)))
+        {
+            root.bottomRightCorner(after + m, after + m) =
+                internal::lowerTriangularRoot(root.bottomRightCorner(after + m, after + m));
+        }
+        m_root = std::move(root);
+        internal::insertRows(m_mean, rows.start, mean);
+        normalizeValues(m_space, m_mean);
+    }
+
+    /** insert() of entries independent of the existing ones, with covariance \a cov, of which only the lower
+     * triangle is read.
+     */
+    template <typename Path, typename MeanDerived, typename CovDerived>
+    void
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    {
+        using Jacobian = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            CovDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
+    }
+
+    /** Removes the elements \a elements of the resizable block named by the tag path \a Path, as
+     * GaussianParams::erase() does: the marginal of the rest. The rows of the root after the removed ones are
+     * triangularized again without the removed columns, so the cost grows with the entries that follow.
+     */
+    template <typename Path, internal::RepetitionChoice Choice>
+    void
+    erase(Choice const & elements)
+    {
+        m_stamp.touchShape();
+        internal::forEachErasedRun<Path>(m_space, elements, [&](Index element, Index count) {
+            auto const rows = internal::shrinkBlock<Path>(m_space, element, count);
+            internal::eraseRows(m_mean, rows.start, rows.count);
+            Index const k = rows.differenceStart;
+            Index const m = rows.differenceCount;
+            Index const after = m_root.rows() - k - m;
+            MatrixType root = MatrixType::Zero(k + after, k + after);
+            root.topLeftCorner(k, k) = m_root.topLeftCorner(k, k);
+            root.bottomLeftCorner(after, k) = m_root.bottomLeftCorner(after, k);
+            if (after > 0)
+            {
+                root.bottomRightCorner(after, after) =
+                    internal::lowerTriangularRoot(m_root.bottomRightCorner(after, after + m));
+            }
+            m_root = std::move(root);
+        });
     }
 
     /** \returns the covariance \f$ S S^T \f$, formed on request. Never fails. */

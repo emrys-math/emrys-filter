@@ -213,7 +213,7 @@ TEST(UnequalDimensions, InsertAndEraseAResizableBlock)
 
     Eigen::Matrix<double, 3, 2> cross = Eigen::Matrix<double, 3, 2>::Zero();
     cross(0, 0) = 0.1;
-    g.insert<Landmarks>(0, turned, 0.5 * Eigen::Matrix3d::Identity(), cross);
+    g.insertWithCross<Landmarks>(0, turned, 0.5 * Eigen::Matrix3d::Identity(), cross);
     g.insert<Landmarks>(1, Quaternion<double>::UnitW(), 0.2 * Eigen::Matrix3d::Identity());
     EXPECT_EQ(g.valueDimension(), 10);
     EXPECT_EQ(g.differenceDimension(), 8);

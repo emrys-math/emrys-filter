@@ -3,13 +3,14 @@
 /** \file
  * The square-root information form of the %Gaussian (decisions.md [gaussian-forms]): its parameters
  * SqrtInfoGaussianParams, which holds an upper-triangular root of the precision and the
- * whitened offset of the mean from a reference value; multiply(), marginal<Path>(), and
- * conditional<Path>(), each a triangularization of a stacked data array; and
+ * whitened offset of the mean from a reference value; multiply(), marginal<Path>(),
+ * conditional<Path>(), insert(), and erase(), each a triangularization of a stacked data array; and
  * toSqrtInfo(), which converts any form to it. Its density is a SqrtInfoGaussian, a FormGaussian.
  * Read Uniform.h next.
  */
 
 #include <expected>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -58,7 +59,8 @@ namespace Emrys
  * reference; moments() and the conversions to a covariance form carry the covariance to the
  * differences at the mean [covariance-reset]. toDensity() returns a FormGaussian, which checks this object for
  * changes as Gaussian checks a GaussianParams. marginal<Path>() and conditional<Path>() return
- * parameters, since their roots are computed rather than selected.
+ * parameters, since their roots are computed rather than selected. insert() and erase() change the data array
+ * itself.
  *
  * \tparam Space_   space of the coordinates (see \ref Spaces)
  * \tparam Scalar_  scalar type, \c double by default
@@ -256,6 +258,144 @@ public:
         m_root = std::forward<Root>(root);
         m_root.template triangularView<Eigen::StrictlyLower>().setZero();
         m_whitenedOffset = std::forward<Offset>(whitenedOffset);
+    }
+
+    /** Inserts into the resizable block named by the tag path \a Path, before its element \a element, entries
+     * that are an affine function of the existing ones with noise independent of them, stated about the
+     * reference as InfoGaussianParams::insert() takes them: \a reference, the new entries' value at the
+     * state's reference, which becomes their reference, \f$ H \f$ \a jacobian, and \f$ Q \f$ \a residual, of
+     * which only the lower triangle is read. The space's block grows to match.
+     *
+     * With \f$ L L^T = Q \f$, the new entries add the whitened rows \f$ [\,-L^{-1} H \;\; L^{-1} \;|\; 0\,] \f$
+     * to the data array, the equation \f$ L^{-1}(y \boxminus y_0 - H (x \boxminus x_0)) = L^{-1} e \f$, whose
+     * offset is zero; the rows of the entries before the new ones and the new rows are triangularized
+     * together, so nothing of the existing state is inverted and the cost grows with the entries before the
+     * new ones. A \f$ Q \f$ that is not positive definite, as entries with no noise of their own give, cannot
+     * be whitened: the root is then left not finite, which mean() and toDensity() report as
+     * GaussianError::NonFinite.
+     */
+    template <typename Path, typename ReferenceDerived, typename JacobianDerived, typename ResidualDerived>
+    void
+    insert(
+        Index element,
+        Eigen::MatrixBase<ReferenceDerived> const & reference,
+        Eigen::MatrixBase<JacobianDerived> const & jacobian,
+        Eigen::MatrixBase<ResidualDerived> const & residual
+    )
+    {
+        m_stamp.touchShape();
+        Index const n = differenceDimension();
+        Index const m = jacobian.rows();
+        EMRYS_FILTER_ASSERT(jacobian.cols() == n && residual.rows() == m && residual.cols() == m);
+        using Whitening = internal::SquareMatrixOf<JacobianDerived>;
+        using Whitened = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        // L^-1 and L^-1 H, by Q's Cholesky factorization.
+        auto const cholesky = CholeskyFactorization<Whitening>{Whitening{residual}};
+        Whitening whitening = Whitening::Identity(m, m);
+        Whitened whitened = jacobian;
+        if (cholesky.isPositiveDefinite())
+        {
+            cholesky.whitenInPlace(whitening);
+            cholesky.whitenInPlace(whitened);
+        }
+        else
+        {
+            whitening.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+            whitened.setConstant(std::numeric_limits<Scalar>::quiet_NaN());
+        }
+        auto const rows = internal::growBlock<Path>(m_space, element, reference.size());
+        Index const k = rows.differenceStart;
+        Index const after = n - k;
+        Index const total = n + m;
+        EMRYS_FILTER_ASSERT(rows.differenceCount == m);
+        AugmentedType stacked = AugmentedType::Zero(total, total + 1);
+        stacked.topLeftCorner(k, k) = m_root.topLeftCorner(k, k);
+        stacked.block(0, k + m, k, after) = m_root.topRightCorner(k, after);
+        stacked.col(total).head(k) = m_whitenedOffset.head(k);
+        stacked.block(k, 0, m, k) = -whitened.leftCols(k);
+        stacked.block(k, k, m, m) = whitening;
+        stacked.block(k, k + m, m, after) = -whitened.rightCols(after);
+        stacked.block(k + m, k + m, after, after) = m_root.bottomRightCorner(after, after);
+        stacked.col(total).tail(after) = m_whitenedOffset.tail(after);
+        if (whitened.leftCols(k).isZero(Scalar(0)))
+        {
+            // Independent of the entries before them, the new rows triangularize alone.
+            triangularize(stacked.block(k, k, m, total + 1 - k));
+        }
+        else
+        {
+            triangularize(stacked.topRows(k + m));
+        }
+        m_root = stacked.leftCols(total);
+        m_root.template triangularView<Eigen::StrictlyLower>().setZero();
+        m_whitenedOffset = stacked.col(total);
+        internal::insertRows(m_reference, rows.start, reference);
+        normalizeValues(m_space, m_reference);
+    }
+
+    /** insert() of entries independent of the existing ones, with mean \a mean, which becomes their
+     * reference, and covariance \a cov, of which only the lower triangle is read.
+     */
+    template <typename Path, typename MeanDerived, typename CovDerived>
+    void
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    {
+        using Jacobian = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            CovDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
+    }
+
+    /** Removes the elements \a elements of the resizable block named by the tag path \a Path, as
+     * GaussianParams::erase() does: the marginal of the rest, by the orthogonal elimination of marginal<Path>().
+     * The rows of the entries before the removed ones and the removed ones' rows are triangularized with the
+     * removed columns first, and the rows that then do not involve them are kept; the rows after are kept as
+     * they are. Where the removed columns of those rows are rank-deficient, as for entries with no information,
+     * that would drop rows that hold information on the rest, so the whole array is triangularized instead, the
+     * removed columns eliminated with column pivoting. Nothing is inverted, so it never fails, and the cost grows
+     * with the entries before the removed ones.
+     */
+    template <typename Path, internal::RepetitionChoice Choice>
+    void
+    erase(Choice const & elements)
+    {
+        m_stamp.touchShape();
+        internal::forEachErasedRun<Path>(m_space, elements, [&](Index element, Index count) {
+            auto const rows = internal::shrinkBlock<Path>(m_space, element, count);
+            internal::eraseRows(m_reference, rows.start, rows.count);
+            Index const k = rows.differenceStart;
+            Index const m = rows.differenceCount;
+            Index const n = m_root.rows();
+            Index const after = n - k - m;
+            AugmentedType stacked(k + m, n + 1);
+            stacked.leftCols(m) = m_root.block(0, k, k + m, m);
+            stacked.middleCols(m, k) = m_root.topLeftCorner(k + m, k);
+            stacked.middleCols(k + m, after) = m_root.topRightCorner(k + m, after);
+            stacked.col(n) = m_whitenedOffset.head(k + m);
+            triangularize(stacked);
+            auto const lead = stacked.diagonal().head(m).cwiseAbs();
+            if (lead.minCoeff() <= std::numeric_limits<Scalar>::epsilon() * Scalar(n) * lead.maxCoeff())
+            {
+                eraseRankDeficient(k, m);
+                return;
+            }
+            MatrixType root = MatrixType::Zero(k + after, k + after);
+            root.topRows(k) = stacked.block(m, m, k, k + after);
+            root.bottomRightCorner(after, after) = m_root.bottomRightCorner(after, after);
+            DifferenceVectorType offset(k + after);
+            offset.head(k) = stacked.col(n).segment(m, k);
+            offset.tail(after) = m_whitenedOffset.tail(after);
+            m_root = std::move(root);
+            m_whitenedOffset = std::move(offset);
+        });
     }
 
     /** \returns the mean \f$ x_0 \boxplus R^{-1} r \f$, or GaussianError::Singular if \f$ R \f$ has a
@@ -467,6 +607,54 @@ private:
         MaxDifferenceDimensionAtCompileTime,
         MaxDifferenceDimensionAtCompileTime == Eigen::Dynamic ? Eigen::Dynamic
                                                               : MaxDifferenceDimensionAtCompileTime + 1>;
+
+    /** erase() of the \a m entries at \a k when their columns of the data array are rank-deficient, so that
+     * the triangularization of the rows before them and theirs alone would drop rows that hold information
+     * on the rest. The whole array is stacked with the removed columns first, and they are eliminated by
+     * Householder reflections with column pivoting, stopping where the columns left are zero relative to the
+     * largest; the rows below then do not involve the removed entries and are triangularized over the rest.
+     * The reference has already lost the removed entries.
+     */
+    void
+    eraseRankDeficient(Index k, Index m)
+    {
+        Index const n = m_root.rows();
+        Index const after = n - k - m;
+        Index const kept = k + after;
+        AugmentedType stacked(n, n + 1);
+        stacked.leftCols(m) = m_root.middleCols(k, m);
+        stacked.middleCols(m, k) = m_root.leftCols(k);
+        stacked.middleCols(k + m, after) = m_root.rightCols(after);
+        stacked.col(n) = m_whitenedOffset;
+        Scalar const largest = stacked.leftCols(m).colwise().norm().maxCoeff();
+        Scalar const tolerance = std::numeric_limits<Scalar>::epsilon() * Scalar(n) * largest;
+        Eigen::Matrix<Scalar, 1, Eigen::Dynamic, Eigen::RowMajor, 1, AugmentedType::MaxColsAtCompileTime> workspace(
+            n + 1
+        );
+        Index rank = 0;
+        for (; rank < m; ++rank)
+        {
+            Index pivot = rank;
+            Scalar const pivotNorm = stacked.block(rank, rank, n - rank, m - rank).colwise().norm().maxCoeff(&pivot);
+            if (!(pivotNorm > tolerance))
+            {
+                break;
+            }
+            stacked.col(rank).tail(n - rank).swap(stacked.col(rank + pivot).tail(n - rank));
+            Index const below = n - rank - 1;
+            if (below > 0)
+            {
+                auto tau = Scalar{};
+                auto beta = Scalar{};
+                stacked.col(rank).tail(below + 1).makeHouseholderInPlace(tau, beta);
+                stacked.bottomRightCorner(below + 1, n - rank)
+                    .applyHouseholderOnTheLeft(stacked.col(rank).tail(below), tau, workspace.data());
+            }
+        }
+        triangularize(stacked.block(rank, m, n - rank, kept + 1));
+        m_root = stacked.block(rank, m, kept, kept);
+        m_whitenedOffset = stacked.col(n).segment(rank, kept);
+    }
 
     /** \returns nothing if the root is finite with no zero on its diagonal, otherwise the
      *           GaussianError that says which

@@ -557,7 +557,7 @@ tagConditionalMixture(
  *
  * What only a %Gaussian has is offered for %Gaussian components alone, and a mixture of other
  * components says so at the call: the members that take or give a component's moments (add() of
- * moments, setMoments(), setMean(), setCovariance(), merge() with moments, insert(), erase(), and
+ * moments, setMoments(), setMean(), setCovariance(), merge() with moments, insert(), insertWithCross(), erase(), and
  * resizeComponents()), the marginal() and conditional() views, and sampling. Every mixture adds
  * and replaces whole components, collapses a pair with merge(keep, absorb), and reweights,
  * truncates, and removes.
@@ -1030,12 +1030,12 @@ public:
     /** Inserts the entries \a mean into the resizable block named by the tag path \a Path of
      * every component, before its element \a element, with covariance \a cov and
      * cross-covariance \a cross with each component's existing entries. See
-     * GaussianParams::insert().
+     * GaussianParams::insertWithCross().
      */
     template <typename Path, typename MeanDerived, typename CovDerived, typename CrossDerived>
         requires(isGaussian<ComponentType>)
     void
-    insert(
+    insertWithCross(
         Index element,
         Eigen::MatrixBase<MeanDerived> const & mean,
         Eigen::MatrixBase<CovDerived> const & cov,
@@ -1046,11 +1046,11 @@ public:
         static_cast<void>(internal::growBlock<Path>(m_space, element, mean.size()));
         for (auto & entry : m_entries)
         {
-            entry.component.template insert<Path>(element, mean, cov, cross);
+            entry.component.template insertWithCross<Path>(element, mean, cov, cross);
         }
     }
 
-    /** insert() of entries independent of the existing ones. */
+    /** insertWithCross() of entries independent of the existing ones, with covariance \a cov. */
     template <typename Path, typename MeanDerived, typename CovDerived>
         requires(isGaussian<ComponentType>)
     void
@@ -1062,7 +1062,7 @@ public:
             Eigen::Dynamic,
             CovDerived::MaxRowsAtCompileTime,
             MomentsType::MatrixType::MaxColsAtCompileTime>;
-        insert<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
+        insertWithCross<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
     }
 
     /** Removes the elements \a elements of the resizable block named by the tag path \a Path from

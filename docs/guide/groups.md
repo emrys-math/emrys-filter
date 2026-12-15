@@ -1287,8 +1287,8 @@ for (Eigen::Vector3d const & leg : {Eigen::Vector3d{0.2, -0.1, -0.6}, Eigen::Vec
 Emrys::adjoint(state.space(), state.mean());   // 15 by 15
 ```
 
-`insert<Path>(state, element, method, model, inputs...)` in `Models/Insertion.h` inserts what the
-measurement model `model` would measure at the state, with the covariance and cross-covariance the
+`insert<Path>(state, element, method, model, inputs...)` in `Models/Insertion.h` inserts into any
+form of the Gaussian what the measurement model `model` would measure at the state, with the covariance and cross-covariance the
 method gives. Among a pose's vectors the new rows are turned to the pose's right side: in them the
 foot's step is $-l^\wedge \phi + \rho_p$ plus the leg's own error, with no rotation in it, which is
 the block printed above. A model placed on each foot predicts beside the body's, a measurement reads
@@ -1330,12 +1330,14 @@ the scratch program's: the pose's `vectorCount()` counts the position too.
 > filter's own member are not written, so a `KalmanFilter` in contact-aided use has no way yet to
 > gain a foot.
 >
-> *Decided 2026-12-13, built 2026-12-14 for `GaussianParams`.* Every Gaussian form inserts by a model; this step writes it for
-> `GaussianParams`, which a filter's `state()` reaches, and #109 the other forms. On a pose it inserts
+> *Decided 2026-12-13, built 2026-12-14.* Every Gaussian form inserts by a model. Each form's
+> `insert(element, mean, jacobian, residual)` takes the new entries as an affine function of the
+> state, which it folds into the parameters it stores, and the free function linearizes the model as
+> the form's update does (#109). On a pose it inserts
 > a vector that shares a node's rotation, whose model returns it in the parent frame and whose rows
 > are turned into the local frame with their cross-covariance against the rotation, or a child,
 > whose model returns its pose in its parent's frame and whose rows the method takes by
-> $oxminus$. Inserting by a model is the one way to put parts together that forms their
+> $\boxminus$. Inserting by a model is the one way to put parts together that forms their
 > cross-covariance, so the documentation of `join()` and `independent()` points to it for parts
 > that are not independent.
 
@@ -1481,7 +1483,6 @@ nor the negative compile tests, the sanitizers, or libc++.
   method.
 - A negative compile test for each new compile error, which `tools/check_compile_errors.py` lists.
 - The benchmark of the invariant filter's step (§7).
-- `insert()` by a model on the Gaussian forms other than `GaussianParams` (§9, Q3), #109.
 - The names of Q5 in the code, the tests, and this review, whose examples use `Pose` as a tag,
   and `roots::local()` and `parent()` (Q9).
 - The carry in the other smoothers, over a mixture's or a hybrid's history and the fixed-point
@@ -1507,8 +1508,8 @@ raised, and the decision follows it.
 2. *Decided 2026-12-13, built 2026-12-14 for a `GaussianParams` and a `Gaussian`:* a marginal keeps a pose's rotation, a conditional is given it
    and returns its vectors in their own coordinates, and `independent()` and `join()` put parts
    together; an `on<>()` factor of a part is a density of its values (#111). (§3, §4)
-3. *Decided 2026-12-13, built 2026-12-14:* insertion by a model on every form, here on `GaussianParams`
-   (#109 has the others), of a pose's vectors and of its children. (§9)
+3. *Decided 2026-12-13, built 2026-12-14:* insertion by a model on every form, of a pose's vectors
+   and of its children. (§9)
 4. *Decided 2026-12-13, built 2026-12-14 for the covariance form:* on a filter's update, and the reset wherever else a mean moves;
    the smoother follows the invariant RTS smoother, and #110 has the other forms. (§5)
 5. *Decided and built 2026-12-13:* `PoseGroup` and `localVelocity()`; `carries::local()`,

@@ -551,14 +551,17 @@ public:
     /** Inserts the entries \a mean into the resizable block named by the tag path \a Path,
      * before its element \a element, with covariance \a cov and cross-covariance \a cross
      * with the existing entries (a row per difference coordinate of the new entries and a
-     * column per existing one, in order). The space's block grows to match.
+     * column per existing one, in order). The space's block grows to match. Only this form
+     * takes a cross-covariance, which the others could fold in only through the inverse of
+     * the existing state's; insert() given the new entries as an affine function of the state
+     * is every form's.
      *
      * An element is one repetition of a Repeated block, or one coordinate of a resizable
      * Linear or Periodic block; \a mean holds one or more whole elements.
      */
     template <typename Path, typename MeanDerived, typename CovDerived, typename CrossDerived>
     void
-    insert(
+    insertWithCross(
         Index element,
         Eigen::MatrixBase<MeanDerived> const & mean,
         Eigen::MatrixBase<CovDerived> const & cov,
@@ -578,7 +581,51 @@ public:
         m_factorValid = false;
     }
 
-    /** insert() of entries independent of the existing ones. */
+    /** Inserts into the resizable block named by the tag path \a Path, before its element
+     * \a element, entries that are an affine function of the existing ones \f$ x \f$ with
+     * noise independent of them:
+     * \f[ y = \bar y \boxplus \bigl( H (x \boxminus \bar x) + e \bigr), \qquad e \sim N(0, Q), \f]
+     * where \f$ \bar y \f$ is \a mean, \f$ \bar x \f$ the existing mean, \f$ H \f$ \a jacobian, a row
+     * per difference coordinate of the new entries and a column per existing one, and \f$ Q \f$
+     * \a residual, of which only the lower triangle is read. Here that is insertWithCross() with
+     * the cross-covariance \f$ H P \f$ and the covariance \f$ H P H^T + Q \f$; every form has this
+     * insert(), and folds it into what it stores. A measurement model gives \f$ H \f$ and
+     * \f$ Q \f$ by a method, which the free insert() by a model computes (Models/Insertion.h).
+     *
+     * An element is as insertWithCross() takes it.
+     */
+    template <typename Path, typename MeanDerived, typename JacobianDerived, typename ResidualDerived>
+    void
+    insert(
+        Index element,
+        Eigen::MatrixBase<MeanDerived> const & mean,
+        Eigen::MatrixBase<JacobianDerived> const & jacobian,
+        Eigen::MatrixBase<ResidualDerived> const & residual
+    )
+    {
+        EMRYS_FILTER_ASSERT(
+            jacobian.cols() == differenceDimension() && residual.rows() == jacobian.rows()
+            && residual.cols() == jacobian.rows()
+        );
+        using Cross = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            MomentsType::MatrixType::MaxColsAtCompileTime>;
+        using Block = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            JacobianDerived::MaxRowsAtCompileTime>;
+        Cross const cross = jacobian * m_moments.covarianceLower().template selfadjointView<Eigen::Lower>();
+        Block cov = residual.template selfadjointView<Eigen::Lower>();
+        cov.noalias() += cross * jacobian.transpose();
+        insertWithCross<Path>(element, mean, cov, cross);
+    }
+
+    /** insert() of entries independent of the existing ones, with covariance \a cov. */
     template <typename Path, typename MeanDerived, typename CovDerived>
     void
     insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
@@ -589,7 +636,7 @@ public:
             Eigen::Dynamic,
             CovDerived::MaxRowsAtCompileTime,
             MomentsType::MatrixType::MaxColsAtCompileTime>;
-        insert<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
+        insertWithCross<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
     }
 
     /** Removes the elements \a elements of the resizable block named by the tag path \a Path: the

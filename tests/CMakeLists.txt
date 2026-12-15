@@ -93,6 +93,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/info_gaussian.cpp
     Distributions/splitting.cpp
     Distributions/ud_gaussian.cpp
+    Distributions/form_insertion.cpp
   )
 endif()
 
@@ -189,6 +190,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/carries.cpp
     Models/group_parts.cpp
     Models/group_run_time.cpp
+    Models/form_insertion.cpp
     Models/group_models.cpp
   )
 endif()

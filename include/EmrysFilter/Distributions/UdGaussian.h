@@ -64,8 +64,8 @@ struct UdAccess;
  * The space and dimension contract is Gaussian's [sizes-and-dimensions]: the mean is a value with valueDimension()
  * coordinates, normalized whenever it is set, and the factors are over its differences. toDensity() returns a
  * FormGaussian, which checks this object for changes as Gaussian checks a GaussianParams. marginal<Path>() returns
- * parameters, since its factors are computed rather than selected; a conditional, insert(), and erase() go through
- * toGaussian() and back.
+ * parameters, since its factors are computed rather than selected; a conditional goes through toGaussian() and back.
+ * insert() and erase() change the factors themselves, by modifiedWeightedGramSchmidt().
  *
  * covarianceRoot() and precisionRoot() are the roots the factors give without a factorization,
  * \f$ U D^{1/2} \f$ and \f$ D^{-1/2} U^{-1} \f$, both upper triangular (RootTriangle), where the covariance
@@ -265,6 +265,137 @@ public:
         EMRYS_FILTER_ASSERT(ud.diagonal.size() == differenceDimension());
         m_ud = std::move(ud);
         cleanFactors();
+    }
+
+    /** Inserts into the resizable block named by the tag path \a Path, before its element \a element, entries
+     * that are an affine function of the existing ones with noise independent of them, as
+     * GaussianParams::insert() takes them: their mean \a mean, \f$ H \f$ \a jacobian, and \f$ Q \f$
+     * \a residual, of which only the lower triangle is read. The space's block grows to match.
+     *
+     * With the existing entries split at the new ones into \f$ a \f$ before and \f$ b \f$ after, and
+     * \f$ Q = U_Q D_Q U_Q^T \f$ by udFactorize() (or its pivoted root with unit weights where a pivot is
+     * negative, as a step factors its noise), the new entries are \f$ H U v + U_Q v_Q \f$ in the independent
+     * \f$ v \f$ of \f$ U \f$ and \f$ D \f$. So the rows of \f$ U \f$ at \f$ b \f$ and its columns there are
+     * kept, with \f$ H U \f$'s columns at \f$ b \f$ as the new entries' rows there, and the rest, the
+     * rows of \f$ a \f$ and the new entries over \f$ v_a \f$ and \f$ v_Q \f$, is factored again by
+     * modifiedWeightedGramSchmidt(): nothing is inverted, no covariance is formed, and the cost grows with
+     * the entries before the new ones. Entries independent of those before them need no factoring.
+     */
+    template <typename Path, typename MeanDerived, typename JacobianDerived, typename ResidualDerived>
+    void
+    insert(
+        Index element,
+        Eigen::MatrixBase<MeanDerived> const & mean,
+        Eigen::MatrixBase<JacobianDerived> const & jacobian,
+        Eigen::MatrixBase<ResidualDerived> const & residual
+    )
+    {
+        m_stamp.touchShape();
+        Index const n = differenceDimension();
+        EMRYS_FILTER_ASSERT(
+            jacobian.cols() == n && residual.rows() == jacobian.rows() && residual.cols() == jacobian.rows()
+        );
+        using Spread = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            JacobianDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        using Noise = internal::SquareMatrixOf<ResidualDerived>;
+        using NoiseWeights = typename UdFactors<Noise>::DiagonalType;
+        Spread const spread = internal::multiply(jacobian, internal::asTriangular<Eigen::Upper>(m_ud.unitUpper));
+        Noise const noise = residual;
+        auto noiseFactors = udFactorize(noise);
+        bool const factored = noiseFactors.has_value();
+        Noise const noiseColumns = factored ? Noise{noiseFactors->unitUpper} : Noise{roots::Pivoted{}.root(noise)};
+        NoiseWeights const noiseWeights =
+            factored ? NoiseWeights{noiseFactors->diagonal} : NoiseWeights{NoiseWeights::Ones(noise.rows())};
+        auto const rows = internal::growBlock<Path>(m_space, element, mean.size());
+        Index const k = rows.differenceStart;
+        Index const m = rows.differenceCount;
+        Index const after = n - k;
+        Index const top = k + m;
+        EMRYS_FILTER_ASSERT(jacobian.rows() == m);
+        auto ud = UdType{};
+        ud.unitUpper = MatrixType::Zero(n + m, n + m);
+        ud.diagonal.resize(n + m);
+        if (factored && spread.leftCols(k).isZero(Scalar(0)))
+        {
+            ud.unitUpper.topLeftCorner(k, k) = m_ud.unitUpper.topLeftCorner(k, k);
+            ud.unitUpper.block(k, k, m, m) = noiseColumns;
+            ud.diagonal.head(k) = m_ud.diagonal.head(k);
+            ud.diagonal.segment(k, m) = noiseWeights;
+        }
+        else
+        {
+            MatrixType columns = MatrixType::Zero(top, top);
+            columns.topLeftCorner(k, k) = m_ud.unitUpper.topLeftCorner(k, k);
+            columns.bottomLeftCorner(m, k) = spread.leftCols(k);
+            columns.bottomRightCorner(m, m) = noiseColumns;
+            DifferenceVectorType weights(top);
+            weights.head(k) = m_ud.diagonal.head(k);
+            weights.tail(m) = noiseWeights;
+            auto const factors = modifiedWeightedGramSchmidt(columns, weights);
+            ud.unitUpper.topLeftCorner(top, top) = factors.unitUpper;
+            ud.diagonal.head(top) = factors.diagonal;
+        }
+        ud.unitUpper.topRightCorner(k, after) = m_ud.unitUpper.topRightCorner(k, after);
+        ud.unitUpper.block(k, top, m, after) = spread.rightCols(after);
+        ud.unitUpper.bottomRightCorner(after, after) = m_ud.unitUpper.bottomRightCorner(after, after);
+        ud.diagonal.tail(after) = m_ud.diagonal.tail(after);
+        m_ud = std::move(ud);
+        internal::insertRows(m_mean, rows.start, mean);
+        normalizeValues(m_space, m_mean);
+    }
+
+    /** insert() of entries independent of the existing ones, with covariance \a cov, of which only the lower
+     * triangle is read.
+     */
+    template <typename Path, typename MeanDerived, typename CovDerived>
+    void
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    {
+        using Jacobian = internal::MatrixOf<
+            Scalar,
+            Eigen::Dynamic,
+            Eigen::Dynamic,
+            CovDerived::MaxRowsAtCompileTime,
+            MaxDifferenceDimensionAtCompileTime>;
+        insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
+    }
+
+    /** Removes the elements \a elements of the resizable block named by the tag path \a Path, as
+     * GaussianParams::erase() does: the marginal of the rest. The rows of \f$ U \f$ before the removed entries
+     * are factored again over their columns and the removed ones' by modifiedWeightedGramSchmidt(), so the cost
+     * grows with the entries before them; the rows after are kept.
+     */
+    template <typename Path, internal::RepetitionChoice Choice>
+    void
+    erase(Choice const & elements)
+    {
+        m_stamp.touchShape();
+        internal::forEachErasedRun<Path>(m_space, elements, [&](Index element, Index count) {
+            auto const rows = internal::shrinkBlock<Path>(m_space, element, count);
+            internal::eraseRows(m_mean, rows.start, rows.count);
+            Index const k = rows.differenceStart;
+            Index const m = rows.differenceCount;
+            Index const after = m_ud.unitUpper.rows() - k - m;
+            auto ud = UdType{};
+            ud.unitUpper = MatrixType::Zero(k + after, k + after);
+            ud.diagonal.resize(k + after);
+            if (k > 0)
+            {
+                MatrixType columns = m_ud.unitUpper.topLeftCorner(k, k + m);
+                DifferenceVectorType const weights = m_ud.diagonal.head(k + m);
+                auto const factors = modifiedWeightedGramSchmidt(columns, weights);
+                ud.unitUpper.topLeftCorner(k, k) = factors.unitUpper;
+                ud.diagonal.head(k) = factors.diagonal;
+            }
+            ud.unitUpper.topRightCorner(k, after) = m_ud.unitUpper.topRightCorner(k, after);
+            ud.unitUpper.bottomRightCorner(after, after) = m_ud.unitUpper.bottomRightCorner(after, after);
+            ud.diagonal.tail(after) = m_ud.diagonal.tail(after);
+            m_ud = std::move(ud);
+        });
     }
 
     /** \returns the covariance \f$ U D U^T \f$, formed on request. Never fails. */

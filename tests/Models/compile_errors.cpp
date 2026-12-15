@@ -1,9 +1,9 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h): each case below is a misuse that must
-// fail to compile with the static_assert it names, checked by tests/compile_errors.cmake. Without a case the file
-// compiles, which checks what the cases share. The evidence for [coverage]'s negative compile tests, and for the method
-// parameters of [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
+// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h): each case below is a
+// misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake. Without a
+// case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile tests, and
+// for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of [consider-states].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -3375,6 +3375,22 @@ parentRootFromAFactor()
         }
     };
     [[maybe_unused]] auto const propagated = filter.propagate();
+}
+#endif
+
+#if defined(INSERT_BY_ITERATED)  // static_assert: Insertion.h: insert() by a model observes nothing
+[[maybe_unused]] void
+insertByIterated()
+{
+    auto state = makeMap();
+    auto const placed = Emrys::measurementModel(
+        []<typename T>(auto const & in, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(in, x)};
+        },
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Landmark{})
+    );
+    Emrys::insert<Landmarks>(state, 0, methods::iterated(), placed);
 }
 #endif
 
