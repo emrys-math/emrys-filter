@@ -261,6 +261,11 @@ productGrid(
         "uniformComponents() of a Product takes Uniform factors placed with on<Path>() and GaussianParams factors"
     );
     static_assert((isUniform<Factors> || ...), "uniformComponents() of a Product needs a Uniform factor to grid");
+    static_assert(
+        hasEqualSizes<S>,
+        "uniformComponents() of a Product grids its space coordinate by coordinate, so the space's values and "
+        "differences must have the same coordinates"
+    );
     using Grid = UniformGrid<S, Scalar>;
     using Index = Eigen::Index;
     Index const n = product.valueDimension();

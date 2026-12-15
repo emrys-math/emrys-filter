@@ -3,8 +3,9 @@
 /** \file
  * Product: the product of independent densities, each on its own block of a space, built
  * with on<Path>() or onEach<Path>() or from Factors (decisions.md [product-factors]), with marginals
- * and conditionals that work factor by factor, and its draws; EachRepetition; the HasLogDensity and
- * ProductFactor concepts. Read Categorical.h next.
+ * and conditionals that work factor by factor, and its draws, on any space, one whose values and
+ * differences differ in size included; EachRepetition; the HasLogDensity and ProductFactor concepts.
+ * Read Categorical.h next.
  */
 
 #include <algorithm>
@@ -93,7 +94,8 @@ inline constexpr bool factorFits = std::is_same_v<Own, Block> || std::derived_fr
 
 /** How a Product places a factor given as \a Placed: on() or onEach() of a factor, or a FactorAt.
  * Each says the factor's type in a product over a space, the factor as the product holds it, the
- * coordinates it covers, and whether it fits them. Anything else has none of these.
+ * coordinates it covers, in the values and in the differences, and whether it fits them. Anything
+ * else has none of these.
  */
 template <typename Placed>
 struct PlacedFactor
@@ -115,12 +117,12 @@ struct PlacedFactor<OnPath<F, Path>>
         return std::move(placed.value);
     }
 
-    /** \returns the coordinates of \a space that \a Path names, as an index set */
+    /** \returns the coordinates of \a space that \a Path names, as index sets */
     template <typename Space>
     [[nodiscard]] static auto
-    indicesIn(OnPath<F, Path> const &, Space const & space)
+    coordinatesIn(OnPath<F, Path> const &, Space const & space)
     {
-        return asIndexSet(idx<Path>(space));
+        return Coordinates{asIndexSet(idx<Path>(space)), asIndexSet(diffIdx<Path>(space))};
     }
 
     /** Whether the factor's space is the space of the block \a Path names in \a Space. */
@@ -146,12 +148,15 @@ struct PlacedFactor<OnPath<F, Path, Selection>>
         return std::move(placed.value);
     }
 
-    /** \returns the coordinates of \a space of the repetitions \a placed selects, as an index set */
+    /** \returns the coordinates of \a space of the repetitions \a placed selects, as index sets */
     template <typename Space>
     [[nodiscard]] static auto
-    indicesIn(OnPath<F, Path, Selection> const & placed, Space const & space)
+    coordinatesIn(OnPath<F, Path, Selection> const & placed, Space const & space)
     {
-        return asIndexSet(marginalIdx<false, Path>(space, placed.selection));
+        return Coordinates{
+            asIndexSet(marginalIdx<false, Path>(space, placed.selection)),
+            asIndexSet(marginalIdx<true, Path>(space, placed.selection))
+        };
     }
 
     /** Whether the factor's space is the space of the repetitions selected in \a Space. */
@@ -161,19 +166,20 @@ struct PlacedFactor<OnPath<F, Path, Selection>>
         decltype(pathChoiceSubspace<Path>(std::declval<Space const &>(), std::declval<Selection const &>()))>;
 };
 
-/** A factor for a Product on the coordinates \a indices, which it is known to fit: a
- * product places its own factors this way when it builds a marginal or conditional.
+/** A factor for a Product on the coordinates \a coordinates, a Coordinates of its values and its
+ * differences, which it is known to fit: a product places its own factors this way when it builds a
+ * marginal or conditional.
  */
-template <ProductFactor F, typename Indices>
+template <ProductFactor F, typename Place>
 struct FactorAt
 {
-    F factor;         ///< the factor
-    Indices indices;  ///< the coordinates it covers
+    F factor;           ///< the factor
+    Place coordinates;  ///< the coordinates it covers, in the values and in the differences
 };
 
 /** A factor on coordinates it is known to fit. */
-template <ProductFactor F, typename Indices>
-struct PlacedFactor<FactorAt<F, Indices>>
+template <ProductFactor F, typename Place>
+struct PlacedFactor<FactorAt<F, Place>>
 {
     /** The factor's type in a product over \a Space: the factor's own. */
     template <typename Space>
@@ -182,17 +188,17 @@ struct PlacedFactor<FactorAt<F, Indices>>
     /** \returns the factor of \a placed, as a product over \a Space holds it */
     template <typename Space>
     [[nodiscard]] static F
-    factorIn(FactorAt<F, Indices> && placed, Space const &)
+    factorIn(FactorAt<F, Place> && placed, Space const &)
     {
         return std::move(placed.factor);
     }
 
-    /** \returns the stored coordinates, as an index set */
+    /** \returns the stored coordinates, as index sets */
     template <typename Space>
     [[nodiscard]] static auto
-    indicesIn(FactorAt<F, Indices> const & placed, Space const &)
+    coordinatesIn(FactorAt<F, Place> const & placed, Space const &)
     {
-        return asIndexSet(placed.indices);
+        return Coordinates{asIndexSet(placed.coordinates.values), asIndexSet(placed.coordinates.differences)};
     }
 
     /** Always true: the product placed it on coordinates it fits. */
@@ -200,13 +206,23 @@ struct PlacedFactor<FactorAt<F, Indices>>
     static constexpr bool fitsIn = true;
 };
 
-/** \returns \a factor on the coordinates \a indices, which it is known to fit. */
-template <typename Indices, ProductFactor F>
-[[nodiscard]] FactorAt<F, Indices>
-placedAt(Indices indices, F factor)
+/** \returns \a factor on the coordinates \a coordinates, which it is known to fit. */
+template <typename Place, ProductFactor F>
+[[nodiscard]] FactorAt<F, Place>
+placedAt(Place coordinates, F factor)
 {
-    return {std::move(factor), std::move(indices)};
+    return {std::move(factor), std::move(coordinates)};
 }
+
+/** The coordinates a factor of type \a F covers in a Product, in its values and in its differences,
+ * resolved to index vectors sized by the factor's space.
+ */
+template <typename F>
+using FactorCoordinates = Coordinates<
+    IndexVector<F::ValueDimensionAtCompileTime, F::MaxValueDimensionAtCompileTime>,
+    IndexVector<
+        valueDimensionAtCompileTime<DifferenceSpace<typename F::SpaceType>>,
+        maxValueDimensionAtCompileTime<DifferenceSpace<typename F::SpaceType>>>>;
 
 /** \returns the density of \a factor: itself, or a view of checked parameters */
 template <typename F>
@@ -395,8 +411,11 @@ class EachRepetition
         "onEach<Path>() places a factor on a repeated block"
     );
 
-    /// the coordinates of one repetition
+    /// the coordinates of one repetition's value
     static constexpr int Step = BlockSpace::ValueDimensionStep;
+
+    /// the coordinates of one repetition's difference
+    static constexpr int DifferenceStep = valueDimensionAtCompileTime<DifferenceSpace<typename BlockSpace::BlockType>>;
 
     /// whether the factor's moments() returns a std::expected, so this one's does too
     static constexpr bool MomentsMayFail = internal::momentsMayFail<F>;
@@ -451,11 +470,18 @@ public:
         return m_space.count();
     }
 
-    /** \returns the number of coordinates of the block */
+    /** \returns the number of coordinates of the block's values */
     [[nodiscard]] Index
     valueDimension() const
     {
         return Emrys::valueDimension(m_space);
+    }
+
+    /** \returns the number of coordinates of the block's differences */
+    [[nodiscard]] Index
+    differenceDimension() const
+    {
+        return Emrys::differenceDimension(m_space);
     }
 
     /** \returns the log of the density at \a x: the sum of the factor's log-densities at the
@@ -485,14 +511,16 @@ public:
         decltype(auto) density = internal::densityOf(m_factor);
         auto const & one = density.moments();
         auto const place = [&](auto const & moments) {
-            auto result = MomentsType{valueDimension(), valueDimension()};
+            auto result = MomentsType{valueDimension(), differenceDimension()};
             result.mean().setZero();
             result.covarianceLower().setZero();
             for (Index k = 0; k < count(); ++k)
             {
                 result.mean().template segment<Step>(k * Step) = moments.mean();
-                result.covarianceLower().template block<Step, Step>(k * Step, k * Step) =
-                    moments.covarianceLower().template selfadjointView<Eigen::Lower>();
+                result.covarianceLower().template block<DifferenceStep, DifferenceStep>(
+                    k * DifferenceStep,
+                    k * DifferenceStep
+                ) = moments.covarianceLower().template selfadjointView<Eigen::Lower>();
             }
             return result;
         };
@@ -616,11 +644,11 @@ struct EachBlockOf
         return pathSubspace<Path>(space);
     }
 
-    /** \returns its coordinates in \a space, as an index set */
+    /** \returns its coordinates in \a space, as index sets */
     [[nodiscard]] static auto
-    indicesIn(Space const & space)
+    coordinatesIn(Space const & space)
     {
-        return asIndexSet(idx<Path>(space));
+        return Coordinates{asIndexSet(idx<Path>(space)), asIndexSet(diffIdx<Path>(space))};
     }
 };
 
@@ -639,11 +667,14 @@ struct EachBlockOf<Space, WholeSpace>
         return space;
     }
 
-    /** \returns every coordinate of \a space, as an index set */
+    /** \returns every coordinate of \a space, as index sets */
     [[nodiscard]] static auto
-    indicesIn(Space const & space)
+    coordinatesIn(Space const & space)
     {
-        return asIndexSet(Eigen::seqN(Eigen::Index{0}, valueDimension(space)));
+        return Coordinates{
+            asIndexSet(Eigen::seqN(Eigen::Index{0}, valueDimension(space))),
+            asIndexSet(Eigen::seqN(Eigen::Index{0}, differenceDimension(space)))
+        };
     }
 };
 
@@ -665,12 +696,12 @@ struct PlacedFactor<OnEach<F, Path>>
         return {std::move(placed.value), EachBlockOf<Space, Path>::in(space)};
     }
 
-    /** \returns the coordinates of \a space that \a Path names, as an index set */
+    /** \returns the coordinates of \a space that \a Path names, as index sets */
     template <typename Space>
     [[nodiscard]] static auto
-    indicesIn(OnEach<F, Path> const &, Space const & space)
+    coordinatesIn(OnEach<F, Path> const &, Space const & space)
     {
-        return EachBlockOf<Space, Path>::indicesIn(space);
+        return EachBlockOf<Space, Path>::coordinatesIn(space);
     }
 
     /** Whether \a Path names a repeated block in \a Space whose one repetition's space is the
@@ -714,12 +745,15 @@ struct PlacedFactor<OnEach<F, Path, Selection>>
         return {std::move(placed.value), pathRepetitionsSubspace<Path>(space, count)};
     }
 
-    /** \returns the coordinates of \a space of the repetitions \a placed selects, as an index set */
+    /** \returns the coordinates of \a space of the repetitions \a placed selects, as index sets */
     template <typename Space>
     [[nodiscard]] static auto
-    indicesIn(OnEach<F, Path, Selection> const & placed, Space const & space)
+    coordinatesIn(OnEach<F, Path, Selection> const & placed, Space const & space)
     {
-        return asIndexSet(marginalIdx<false, Path>(space, placed.selection));
+        return Coordinates{
+            asIndexSet(marginalIdx<false, Path>(space, placed.selection)),
+            asIndexSet(marginalIdx<true, Path>(space, placed.selection))
+        };
     }
 
     /** Whether one repetition's space is the factor's. */
@@ -805,8 +839,8 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
 /** \ingroup Distributions
  * \brief The product of independent densities, each on its own coordinates of a space.
  *
- * Represents \f$ p(x) = \prod_k p_k(x_{S_k}) \f$, where the index sets \f$ S_k \f$ partition
- * the coordinates: the joint density of
+ * Represents \f$ p(x) = \prod_k p_k(x_{S_k}) \f$, where the blocks \f$ S_k \f$ partition
+ * the space: the joint density of
  * [independent](https://en.wikipedia.org/wiki/Independence_(probability_theory)) blocks. A prior that is %Gaussian in
  * position, uniform in heading, and Gamma in speed is one product:
  * \code
@@ -817,6 +851,17 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
  * Each factor's space must be the space of the block it covers: a factor placed by
  * on<Path>() is built in that block's space, a tag derived from it, or with both linear.
  * Sampling fills each factor's rows; log-densities add.
+ *
+ * A factor covers its block's coordinates in the values, and in the differences where moments()
+ * needs them, so a block whose values and differences differ in size, such as a UnitQuaternion,
+ * takes a factor like any other. The product is a density of values, each factor in its block's
+ * own coordinates. On a PoseGroup that is exact: a factor on a vector is a density of the vector in
+ * the pose's parent frame, and since a rotation keeps volumes, the product over a pose is the same
+ * function as over the Composite of the same blocks. But the product has no moments() there: a
+ * pose's covariance is over steps on its right side at its mean, which the factors do not have, and
+ * %Gaussian factors over a pose's parts are not a %Gaussian over the pose. A filter's prior over a
+ * pose is built by independent() over the Composite of its blocks, then asPose<>(). A marginal over
+ * a pose's vector is its factor, without the rotation (docs/guide/groups.md, question 2).
  *
  * A factor is a density or parameters (see ProductFactor), held by value. The product checks
  * parameters with toDensity() when it is built, and asserts that this succeeds; call their
@@ -837,7 +882,7 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
  * \tparam Scalar_   scalar type, shared by every factor
  * \tparam Factors_  the factors' types, in order
  *
- * \sa on(), drawSamples(Product const &, Eigen::Index, G &)
+ * \sa on(), drawSamples(Product const &, Eigen::Index, G &), independent(), asPose()
  */
 template <Space Space_, RealScalar Scalar_, ProductFactor... Factors_>
 class Product
@@ -874,12 +919,6 @@ public:
 
     static constexpr std::size_t FactorCount = sizeof...(Factors_);  ///< the number of factors
 
-    static_assert(
-        internal::hasEqualSizes<Space_>,
-        "a product places its factors by coordinate, so its space's values and differences must have the "
-        "same coordinates"
-    );
-
     /** The type of factor \a K. */
     template <std::size_t K>
     using FactorType = std::tuple_element_t<K, std::tuple<Factors_...>>;
@@ -892,7 +931,7 @@ public:
                  && (std::is_same_v<typename internal::PlacedFactor<Placed>::template TypeIn<Space_>, Factors_> && ...))
     explicit Product(Space_ space, Placed... placed)
         : m_space{std::move(space)}
-        , m_indices{resolve<Factors_>(placed)...}
+        , m_coordinates{resolve<Factors_>(placed)...}
         , m_factors{internal::PlacedFactor<Placed>::factorIn(std::move(placed), m_space)...}
     {
         static_assert(
@@ -900,7 +939,7 @@ public:
             "a factor's space must be the space of the block it covers"
         );
         EMRYS_FILTER_ASSERT(sizesMatch() && "a factor's dimension must match the number of coordinates it covers");
-        EMRYS_FILTER_ASSERT(partitionsSpace() && "the factors' indices must partition the space");
+        EMRYS_FILTER_ASSERT(partitionsSpace() && "the factors' coordinates must partition the space");
         std::apply(
             [](auto const &... factors) {
                 (checkParams(factors), ...);
@@ -915,14 +954,14 @@ public:
         : Product{std::move(space), factors, std::index_sequence_for<Placed...>{}}
     {}
 
-    /** \returns the number of coordinates of the space */
+    /** \returns the number of coordinates of the space's values */
     [[nodiscard]] Index
     valueDimension() const
     {
         return Emrys::valueDimension(m_space);
     }
 
-    /** \returns the same: a product's space has plain differences */
+    /** \returns the number of coordinates of the space's differences */
     [[nodiscard]] Index
     differenceDimension() const
     {
@@ -944,23 +983,33 @@ public:
         return std::get<K>(m_factors);
     }
 
-    /** \returns the coordinates factor \a K covers */
+    /** \returns the coordinates of a value that factor \a K covers */
     template <std::size_t K>
     [[nodiscard]] auto const &
     indices() const
     {
-        return std::get<K>(m_indices);
+        return std::get<K>(m_coordinates).values;
+    }
+
+    /** \returns the coordinates of a difference that factor \a K covers, which are its indices()
+     * where the space's values and differences have the same coordinates
+     */
+    template <std::size_t K>
+    [[nodiscard]] auto const &
+    differenceIndices() const
+    {
+        return std::get<K>(m_coordinates).differences;
     }
 
     /** Calls \a fn(density, indices) for each factor in order, with its density (a view, for
-     * parameters) and the coordinates it covers.
+     * parameters) and the coordinates of a value it covers.
      */
     template <typename Fn>
     void
     forEachFactor(Fn && fn) const
     {
         [&]<std::size_t... K>(std::index_sequence<K...>) {
-            (fn(internal::densityOf(std::get<K>(m_factors)), std::get<K>(m_indices)), ...);
+            (fn(internal::densityOf(std::get<K>(m_factors)), std::get<K>(m_coordinates).values), ...);
         }(std::index_sequence_for<Factors_...>{});
     }
 
@@ -989,28 +1038,36 @@ public:
         return Eigen::numext::exp(logDensity(x));
     }
 
-    /** \returns the mean and covariance: each factor's moments in its coordinates, and zero
-     * covariance between factors. If any factor's moments() can fail, so can this, with the
-     * first factor's error.
+    /** \returns the mean and covariance: each factor's moments in its coordinates, its mean in
+     * the values and its covariance in the differences, and zero covariance between factors. If
+     * any factor's moments() can fail, so can this, with the first factor's error. A space with a
+     * PoseGroup has none (see the class's description).
      */
     [[nodiscard]] auto
     moments() const -> std::conditional_t<MomentsMayFail, std::expected<MomentsType, MomentsError>, MomentsType>
     {
+        static_assert(
+            !internal::containsPose<Space_>(),
+            "a product over a PoseGroup is a density of values and has no moments: a pose's covariance is over steps "
+            "on its right side, which its parts' factors do not give. Build a Gaussian over the Composite of its "
+            "blocks with independent(), then asPose<>() (docs/guide/groups.md, question 2)"
+        );
         auto result = MomentsType{valueDimension(), differenceDimension()};
         result.mean().setZero();
         result.covarianceLower().setZero();
         auto error = std::optional<MomentsError>{};
-        auto const place = [&](auto const & moments, auto const & indices) {
+        auto const place = [&](auto const & moments, auto const & coordinates) {
             using FactorMatrix = std::remove_cvref_t<decltype(moments.covarianceLower())>;
-            result.mean()(indices) = moments.mean();
-            result.covarianceLower()(indices, indices) =
+            result.mean()(coordinates.values) = moments.mean();
+            result.covarianceLower()(coordinates.differences, coordinates.differences) =
                 FactorMatrix{moments.covarianceLower().template selfadjointView<Eigen::Lower>()};
         };
-        forEachFactor([&](auto const & density, auto const & indices) {
+        forEachStored([&](auto const & factor, auto const & coordinates) {
             if (error)
             {
                 return;
             }
+            decltype(auto) density = internal::densityOf(factor);
             auto const & factorMoments = density.moments();
             if constexpr (internal::isExpected<std::remove_cvref_t<decltype(factorMoments)>>)
             {
@@ -1020,12 +1077,12 @@ public:
                 }
                 else
                 {
-                    place(*factorMoments, indices);
+                    place(*factorMoments, coordinates);
                 }
             }
             else
             {
-                place(factorMoments, indices);
+                place(factorMoments, coordinates);
             }
         });
         if constexpr (MomentsMayFail)
@@ -1045,6 +1102,9 @@ public:
      *    one, such as a GaussianParams, and a value for one that gives a value;
      *  - for a block made of several whole factors, the product of those factors in that
      *    subspace, which copies them.
+     *
+     * A factor on a vector of a PoseGroup is its marginal, without the pose's rotation: the factor
+     * is a density of the vector's values (docs/guide/groups.md, question 2).
      */
     template <typename Path>
     [[nodiscard]] decltype(auto)
@@ -1131,12 +1191,9 @@ private:
                 std::ranges::count(withinOf<Path...>(), true) > 0,
                 "the path neither reaches into a factor nor contains one"
             );
-            auto const target = internal::resolveIndices<ValueDimensionAtCompileTime, MaxValueDimensionAtCompileTime>(
-                valueDimension(),
-                internal::asIndexSet(idx<TagPath<Path...>>(m_space))
-            );
+            auto const target = internal::pathCoordinates<TagPath<Path...>>(m_space);
             EMRYS_FILTER_ASSERT(
-                coversExactly(withinOf<Path...>(), target) && "the path's block must be made of whole factors"
+                coversExactly(withinOf<Path...>(), target.values) && "the path's block must be made of whole factors"
             );
             return keepOnly<withinOf<Path...>()>(target, internal::subspace<Space_, Path...>(m_space));
         }
@@ -1147,13 +1204,10 @@ private:
     [[nodiscard]] auto
     conditionalAlong(Eigen::MatrixBase<Derived> const & values) const
     {
-        return internal::tagConditional<TagPath<GivenPath...>>(
+        return internal::tagConditional<TagPath<GivenPath...>, true>(
             m_space,
-            [&](auto const & targetCoordinates, auto const & givenCoordinates, auto targetSpace, auto const &) {
-                // The values and the differences have the same coordinates.
-                auto const & target = targetCoordinates.values;
-                auto const & given = givenCoordinates.values;
-                EMRYS_FILTER_ASSERT(values.size() == given.size());
+            [&](auto const & target, auto const & given, auto targetSpace, auto const &) {
+                EMRYS_FILTER_ASSERT(values.size() == given.values.size());
                 using Match = MatchType<GivenPath...>;
                 if constexpr (Match::value.factor != None && !Match::value.whole)
                 {
@@ -1177,7 +1231,7 @@ private:
                         "conditioning on every factor leaves nothing"
                     );
                     EMRYS_FILTER_ASSERT(
-                        coversExactly(droppedOf<GivenPath...>(), given)
+                        coversExactly(droppedOf<GivenPath...>(), given.values)
                         && "the given block must be made of whole factors"
                     );
                     return keepOnly<complement(droppedOf<GivenPath...>())>(target, std::move(targetSpace));
@@ -1345,57 +1399,75 @@ private:
         }
     }
 
-    /** \returns the coordinates that \a placed covers in the space, resolved to an index vector
-     * with \a Factor's size
+    /** \returns the coordinates that \a placed covers in the space, in its values and its
+     * differences, resolved to index vectors with \a Factor's sizes
      */
     template <typename Factor, typename Placed>
-    [[nodiscard]] internal::IndexVector<Factor::ValueDimensionAtCompileTime, Factor::MaxValueDimensionAtCompileTime>
+    [[nodiscard]] internal::FactorCoordinates<Factor>
     resolve(Placed const & placed) const
     {
-        return internal::IndexVector<Factor::ValueDimensionAtCompileTime, Factor::MaxValueDimensionAtCompileTime>{
-            internal::resolveIndices<ValueDimensionAtCompileTime, MaxValueDimensionAtCompileTime>(
-                valueDimension(),
-                internal::PlacedFactor<Placed>::indicesIn(placed, m_space)
-            )
+        using Resolved = internal::FactorCoordinates<Factor>;
+        auto const coordinates = internal::PlacedFactor<Placed>::coordinatesIn(placed, m_space);
+        return Resolved{
+            decltype(Resolved::values){
+                internal::resolveIndices<ValueDimensionAtCompileTime, MaxValueDimensionAtCompileTime>(
+                    valueDimension(),
+                    coordinates.values
+                )
+            },
+            decltype(Resolved::differences){
+                internal::resolveIndices<DifferenceDimensionAtCompileTime, MaxDifferenceDimensionAtCompileTime>(
+                    differenceDimension(),
+                    coordinates.differences
+                )
+            }
         };
     }
 
-    /** Calls \a fn(factor, indices) for each stored factor, parameters or density. */
+    /** Calls \a fn(factor, coordinates) for each stored factor, parameters or density, with the
+     * Coordinates it covers.
+     */
     template <typename Fn>
     void
     forEachStored(Fn && fn) const
     {
         [&]<std::size_t... K>(std::index_sequence<K...>) {
-            (fn(std::get<K>(m_factors), std::get<K>(m_indices)), ...);
+            (fn(std::get<K>(m_factors), std::get<K>(m_coordinates)), ...);
         }(std::index_sequence_for<Factors_...>{});
     }
 
-    /** \returns whether each factor's dimension equals the number of coordinates it covers */
+    /** \returns whether each factor's dimensions equal the numbers of coordinates it covers */
     [[nodiscard]] bool
     sizesMatch() const
     {
         bool result = true;
-        forEachStored([&](auto const & factor, auto const & indices) {
-            result = result && Emrys::valueDimension(factor.space()) == indices.size();
+        forEachStored([&](auto const & factor, auto const & coordinates) {
+            result = result && Emrys::valueDimension(factor.space()) == coordinates.values.size()
+                  && Emrys::differenceDimension(factor.space()) == coordinates.differences.size();
         });
         return result;
     }
 
-    /** \returns whether the factors' coordinates are distinct and cover the whole space */
+    /** \returns whether the factors' coordinates are distinct and cover the whole space, in its
+     * values and in its differences
+     */
     [[nodiscard]] bool
     partitionsSpace() const
     {
-        Index total = 0;
-        forEachStored([&](auto const &, auto const & indices) {
-            total += indices.size();
+        Index values = 0;
+        Index differences = 0;
+        forEachStored([&](auto const &, auto const & coordinates) {
+            values += coordinates.values.size();
+            differences += coordinates.differences.size();
         });
         bool const distinct = std::apply(
-            [](auto const &... indices) {
-                return internal::distinctIndices(indices...);
+            [](auto const &... coordinates) {
+                return internal::distinctIndices(coordinates.values...)
+                    && internal::distinctIndices(coordinates.differences...);
             },
-            m_indices
+            m_coordinates
         );
-        return total == valueDimension() && distinct;
+        return values == valueDimension() && differences == differenceDimension() && distinct;
     }
 
     /** Asserts that factor \a K covers the block named by \a Path, in order, as a factor placed
@@ -1411,7 +1483,12 @@ private:
                 internal::asIndexSet(idx<TagPath<Path...>>(m_space))
             );
         EMRYS_FILTER_ASSERT(
-            std::equal(block.begin(), block.end(), std::get<K>(m_indices).begin(), std::get<K>(m_indices).end())
+            std::equal(
+                block.begin(),
+                block.end(),
+                std::get<K>(m_coordinates).values.begin(),
+                std::get<K>(m_coordinates).values.end()
+            )
             && "a factor reached by a tag path must be placed on that tag's block"
         );
     }
@@ -1426,11 +1503,11 @@ private:
         std::size_t k = 0;
         std::size_t covered = 0;
         bool inBlock = true;
-        forEachStored([&](auto const &, auto const & indices) {
+        forEachStored([&](auto const &, auto const & coordinates) {
             if (mask[k++])
             {
-                covered += std::size_t(indices.size());
-                for (Index const i : indices)
+                covered += std::size_t(coordinates.values.size());
+                for (Index const i : coordinates.values)
                 {
                     inBlock = inBlock && std::ranges::find(block, i) != std::ranges::end(block);
                 }
@@ -1453,8 +1530,9 @@ private:
         return factor.template marginal<TagPath<Path...>>();
     }
 
-    /** \returns the factors in \a Keep, on their coordinates' positions within \a target, which
-     * form \a space: their product, or a reference to the one factor alone
+    /** \returns the factors in \a Keep, on their coordinates' positions within \a target, a
+     * Coordinates whose values and differences form \a space: their product, or a reference to the
+     * one factor alone
      */
     template <std::array<bool, FactorCount> Keep, typename Target, typename SubSpace>
     [[nodiscard]] decltype(auto)
@@ -1476,20 +1554,41 @@ private:
         }
     }
 
-    /** \returns the positions within \a target of factor \a K's coordinates */
+    /** \returns the positions within \a target, a Coordinates, of factor \a K's coordinates, in
+     * the values and in the differences
+     */
     template <std::size_t K, typename Target>
-    [[nodiscard]] auto
+    [[nodiscard]] internal::FactorCoordinates<FactorType<K>>
     positionsOf(Target const & target) const
     {
-        using Factor = FactorType<K>;
-        return internal::positionsIn<Factor::ValueDimensionAtCompileTime, Factor::MaxValueDimensionAtCompileTime>(
-            std::get<K>(m_indices),
-            target
-        );
+        return positionsWithin<FactorType<K>>(std::get<K>(m_coordinates), target);
+    }
+
+    /** \returns the positions within \a target of \a coordinates, both Coordinates, as a
+     * factor of type \a Factor covers them
+     */
+    template <typename Factor, typename Own, typename Target>
+    [[nodiscard]] static internal::FactorCoordinates<Factor>
+    positionsWithin(Own const & coordinates, Target const & target)
+    {
+        using Resolved = internal::FactorCoordinates<Factor>;
+        using Values = decltype(Resolved::values);
+        using Differences = decltype(Resolved::differences);
+        return Resolved{
+            internal::positionsIn<Values::RowsAtCompileTime, Values::MaxRowsAtCompileTime>(
+                coordinates.values,
+                target.values
+            ),
+            internal::positionsIn<Differences::RowsAtCompileTime, Differences::MaxRowsAtCompileTime>(
+                coordinates.differences,
+                target.differences
+            )
+        };
     }
 
     /** \returns this product with factor \a K replaced by its conditional on the relative path
-     * \a Path equal to \a values, in \a space, the space of the coordinates \a target
+     * \a Path equal to \a values, in \a space, the space of the coordinates \a target; \a target
+     * and \a given are Coordinates
      */
     template <std::size_t K, typename Target, typename Given, typename SubSpace, typename... Path, typename Derived>
     [[nodiscard]] auto
@@ -1520,25 +1619,11 @@ private:
 
             auto const build = [&](Replacement replacement) {
                 // The replacement covers factor K's coordinates that were not given, in order.
-                auto const & own = std::get<K>(m_indices);
-                auto const isRemaining = [&](Index i) {
-                    return std::ranges::find(given, i) == std::ranges::end(given);
-                };
-                auto remaining = internal::IndexVector<
-                    Replacement::ValueDimensionAtCompileTime,
-                    Replacement::MaxValueDimensionAtCompileTime>{};
-                remaining.resize(Index(std::ranges::count_if(own, isRemaining)));
-                Index r = 0;
-                for (Index const i : own)
-                {
-                    if (isRemaining(i))
-                    {
-                        remaining(r++) = i;
-                    }
-                }
-                auto positions = internal::positionsIn<
-                    Replacement::ValueDimensionAtCompileTime,
-                    Replacement::MaxValueDimensionAtCompileTime>(remaining, target);
+                auto const & own = std::get<K>(m_coordinates);
+                auto remaining = internal::FactorCoordinates<Replacement>{};
+                remainingOf(own.values, given.values, remaining.values);
+                remainingOf(own.differences, given.differences, remaining.differences);
+                auto positions = positionsWithin<Replacement>(remaining, target);
                 return [&]<std::size_t... J>(std::index_sequence<J...>) {
                     return Result{std::move(space), placeFactor<J, K>(target, positions, replacement)...};
                 }(std::index_sequence_for<Factors_...>{});
@@ -1572,6 +1657,25 @@ private:
         }
     }
 
+    /** Sets \a remaining to the entries of \a own not in \a given, in order. */
+    template <typename Own, typename Given, typename Remaining>
+    static void
+    remainingOf(Own const & own, Given const & given, Remaining & remaining)
+    {
+        auto const isRemaining = [&](Index i) {
+            return std::ranges::find(given, i) == std::ranges::end(given);
+        };
+        remaining.resize(Index(std::ranges::count_if(own, isRemaining)));
+        Index r = 0;
+        for (Index const i : own)
+        {
+            if (isRemaining(i))
+            {
+                remaining(r++) = i;
+            }
+        }
+    }
+
     /** \returns factor \a J placed on its positions within \a target, or for \a J equal to \a K,
      * \a replacement placed on \a positions
      */
@@ -1591,10 +1695,8 @@ private:
 
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;  ///< the space of the whole vector
 
-    /// the coordinates each factor covers
-    std::tuple<
-        internal::IndexVector<Factors_::ValueDimensionAtCompileTime, Factors_::MaxValueDimensionAtCompileTime>...>
-        m_indices;
+    /// the coordinates each factor covers, in the values and in the differences
+    std::tuple<internal::FactorCoordinates<Factors_>...> m_coordinates;
 
     std::tuple<Factors_...> m_factors;  ///< the factors, parameters or densities, in order
 };

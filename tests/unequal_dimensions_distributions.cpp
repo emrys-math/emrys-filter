@@ -1,14 +1,16 @@
 // A space whose values have more coordinates than its differences, the unit quaternion of
 // tests/unequal_dimensions.h, through spaces, Gaussians, their marginals and conditionals, whose
 // covariances are carried to the tangent space at the moved mean ([covariance-reset]), samples, particle
-// sets, kernel densities, mixtures, and a resizable block of quaternions. The quaternion is the
-// library's ([unit-quaternion]). The filters are in unequal_dimensions_filters.cpp and the transforms
-// and a user-written space in unequal_dimensions_transforms.cpp.
+// sets, kernel densities, mixtures, a resizable block of quaternions, and products of independent
+// factors over them and over a pose. The quaternion is the library's ([unit-quaternion]). The filters are in
+// unequal_dimensions_filters.cpp and the transforms and a user-written space in unequal_dimensions_transforms.cpp.
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
+#include <EmrysFilter/Distributions/Product.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Spaces/Composite.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
@@ -26,7 +28,11 @@
 using namespace EmrysTest::UnequalDimensions;
 
 using Emrys::GaussianMixtureParams;
+using Emrys::on;
+using Emrys::onEach;
 using Emrys::ParticleSet;
+using Emrys::PoseGroup;
+using Emrys::Product;
 using Emrys::Repeated;
 
 namespace
@@ -228,6 +234,172 @@ TEST(UnequalDimensions, InsertAndEraseAResizableBlock)
     EXPECT_EQ(g.differenceDimension(), 5);
     EXPECT_TRUE((g.covarianceLower().bottomRightCorner<3, 3>().isApprox(0.2 * Eigen::Matrix3d::Identity())));
     EXPECT_DOUBLE_EQ(g.covarianceLower()(2, 0), 0.0);
+}
+
+// The full covariance of \a moments, from its lower triangle.
+template <typename M>
+Eigen::MatrixXd
+fullCovariance(M const & moments)
+{
+    return moments.covarianceLower().template selfadjointView<Eigen::Lower>();
+}
+
+// A product over the motion places the quaternion's factor on four values and three differences, and
+// the position's and the velocity's after it at other value and difference offsets: its
+// log-density is the factors' sum, its moments put each mean in the values and each covariance in
+// the differences, a block's marginal is its factor, and given the position the other two factors
+// form a product over the attitude and the velocity, at their offsets there.
+TEST(UnequalDimensions, ProductPlacesFactorsByBlock)
+{
+    auto const attitude = GaussianParams<Orientation>{turned, poseCov().topLeftCorner<3, 3>()};
+    auto const place = GaussianParams<Position>{Eigen::Vector2d{10.0, -5.0}, poseCov().bottomRightCorner<2, 2>()};
+    auto const velocity = GaussianParams<Velocity>{Eigen::Vector2d{1.0, 0.5}, 0.1 * Eigen::Matrix2d::Identity()};
+    auto const product = Product{Motion{}, on<Orientation>(attitude), on<Position>(place), on<Velocity>(velocity)};
+    EXPECT_EQ(product.valueDimension(), 8);
+    EXPECT_EQ(product.differenceDimension(), 7);
+    EXPECT_EQ(Eigen::VectorX<Eigen::Index>{product.indices<1>()}, (Eigen::Matrix<Eigen::Index, 2, 1>{4, 5}));
+    EXPECT_EQ(Eigen::VectorX<Eigen::Index>{product.differenceIndices<1>()}, (Eigen::Matrix<Eigen::Index, 2, 1>{3, 4}));
+
+    auto x = Eigen::Matrix<double, 8, 1>{};
+    x << multiply(turned, exponential(Eigen::Vector3d{0.05, -0.1, 0.02})), Eigen::Vector2d{10.5, -6.0},
+        Eigen::Vector2d{0.8, 0.7};
+    double const sum = attitude.toDensity()->logDensity(x.head<4>()) + place.toDensity()->logDensity(x.segment<2>(4))
+                     + velocity.toDensity()->logDensity(x.tail<2>());
+    EXPECT_NEAR(product.logDensity(x), sum, 1e-12);
+
+    auto const moments = product.moments();
+    auto mean = Eigen::Matrix<double, 8, 1>{};
+    mean << turned, Eigen::Vector2d{10.0, -5.0}, Eigen::Vector2d{1.0, 0.5};
+    EXPECT_TRUE(moments.mean().isApprox(mean));
+    Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(7, 7);
+    expected.topLeftCorner<3, 3>() = poseCov().topLeftCorner<3, 3>();
+    expected.block<2, 2>(3, 3) = poseCov().bottomRightCorner<2, 2>();
+    expected.bottomRightCorner<2, 2>() = 0.1 * Eigen::Matrix2d::Identity();
+    EXPECT_TRUE(fullCovariance(moments).isApprox(expected));
+
+    EXPECT_TRUE(product.marginal<Orientation>().mean().isApprox(turned));
+
+    auto const rest = product.conditional<Position>(Eigen::Vector2d{11.0, -4.0});
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(rest.space())>, Composite<Orientation, Velocity>>);
+    EXPECT_EQ(Eigen::VectorX<Eigen::Index>{rest.differenceIndices<1>()}, (Eigen::Matrix<Eigen::Index, 2, 1>{3, 4}));
+    Eigen::MatrixXd kept = Eigen::MatrixXd::Zero(5, 5);
+    kept.topLeftCorner<3, 3>() = poseCov().topLeftCorner<3, 3>();
+    kept.bottomRightCorner<2, 2>() = 0.1 * Eigen::Matrix2d::Identity();
+    EXPECT_TRUE(fullCovariance(rest.moments()).isApprox(kept));
+}
+
+struct Body : Composite<Orientation, Position>
+{};
+
+using Moving = Composite<Body, Velocity>;
+
+// Given a block inside a factor over the quaternion and the position, a product replaces that
+// factor by its conditional, the attitude, which keeps the quaternion's four values and three
+// differences ahead of the velocity's.
+TEST(UnequalDimensions, ProductConditionsInsideAFactor)
+{
+    GaussianParams<Pose> const joint = pose();
+    auto const body = GaussianParams<Body>{joint.mean(), poseCov()};
+    auto const velocity = GaussianParams<Velocity>{Eigen::Vector2d{1.0, 0.5}, 0.1 * Eigen::Matrix2d::Identity()};
+    auto const product = Product{Moving{}, on<Body>(body), on<Velocity>(velocity)};
+    EXPECT_TRUE(product.marginal<Orientation>().copy().covarianceLower().isApprox(
+        joint.marginal<Orientation>().copy().covarianceLower()
+    ));
+
+    auto const at = Eigen::Vector2d{11.0, -4.0};
+    auto const given = product.conditional<Position>(at);
+    ASSERT_TRUE(given);
+    GaussianParams<Orientation> const attitude = joint.conditional<Position>(at);
+    auto const moments = given->moments();
+    ASSERT_EQ(moments.mean().size(), 6);
+    EXPECT_TRUE(moments.mean().head<4>().isApprox(attitude.mean(), 1e-12));
+    EXPECT_TRUE(moments.mean().tail<2>().isApprox(velocity.mean()));
+    Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(5, 5);
+    expected.topLeftCorner<3, 3>() = fullCovariance(attitude);
+    expected.bottomRightCorner<2, 2>() = 0.1 * Eigen::Matrix2d::Identity();
+    EXPECT_TRUE(fullCovariance(moments).isApprox(expected, 1e-12));
+}
+
+// onEach() places one factor on every quaternion of a repeated block, four values and three
+// differences apart, and its draws are unit quaternions whose log-density is the product's.
+TEST(UnequalDimensions, ProductOnEachQuaternion)
+{
+    auto const landmark = GaussianParams<Landmark>{turned, 0.2 * Eigen::Matrix3d::Identity()};
+    auto const place = GaussianParams<Position>{Eigen::Vector2d{1.0, 2.0}, Eigen::Matrix2d::Identity()};
+    auto const product =
+        Product{Map{Position{}, Landmarks{Landmark{}, 3}}, on<Position>(place), onEach<Landmarks>(landmark)};
+    EXPECT_EQ(product.valueDimension(), 14);
+    EXPECT_EQ(product.differenceDimension(), 11);
+
+    auto const moments = product.moments();
+    Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(11, 11);
+    expected.topLeftCorner<2, 2>().setIdentity();
+    for (Eigen::Index k = 0; k < 3; ++k)
+    {
+        EXPECT_TRUE(moments.mean().segment<4>(2 + 4 * k).isApprox(turned));
+        expected.block<3, 3>(2 + 3 * k, 2 + 3 * k) = 0.2 * Eigen::Matrix3d::Identity();
+    }
+    EXPECT_TRUE(fullCovariance(moments).isApprox(expected));
+
+    double const peak = place.toDensity()->logDensity(place.mean()) + 3 * landmark.toDensity()->logDensity(turned);
+    EXPECT_NEAR(product.logDensity(moments.mean()), peak, 1e-12);
+
+    auto rng = std::mt19937_64{5};
+    for (int i = 0; i < 4; ++i)
+    {
+        auto const draw = Emrys::drawSampleWithLogDensity(product, rng);
+        for (Eigen::Index k = 0; k < 3; ++k)
+        {
+            EXPECT_NEAR(draw.sample.segment<4>(2 + 4 * k).norm(), 1.0, 1e-12);
+        }
+        EXPECT_NEAR(draw.logDensity, product.logDensity(draw.sample), 1e-10);
+    }
+}
+
+struct Lever : Linear<3>
+{};
+
+struct Offset : Linear<3>
+{};
+
+struct Arm : PoseGroup<Orientation, Lever, Offset>
+{};
+
+// A product over a pose is a density of its parts' values, each vector in the pose's parent frame:
+// the same function as the product over the Composite of the same blocks, since a rotation keeps
+// volumes (docs/guide/groups.md, question 2). A vector's marginal is its factor, without the
+// rotation, and given the rotation the vectors' factors are left, over the Composite of them.
+TEST(UnequalDimensions, ProductOverAPose)
+{
+    auto const attitude = GaussianParams<Orientation>{turned, poseCov().topLeftCorner<3, 3>()};
+    auto const lever = GaussianParams<Lever>{Eigen::Vector3d{1.0, 0.0, 0.5}, 0.3 * Eigen::Matrix3d::Identity()};
+    auto const offset = GaussianParams<Offset>{Eigen::Vector3d{-1.0, 2.0, 0.0}, 0.5 * Eigen::Matrix3d::Identity()};
+    auto const onPose = Product{Arm{}, on<Orientation>(attitude), on<Lever>(lever), on<Offset>(offset)};
+    auto const onBlocks = Product{
+        Composite<Orientation, Lever, Offset>{},
+        on<Orientation>(attitude),
+        on<Lever>(lever),
+        on<Offset>(offset)
+    };
+    EXPECT_EQ(onPose.valueDimension(), 10);
+    EXPECT_EQ(onPose.differenceDimension(), 9);
+
+    auto rng = std::mt19937_64{11};
+    for (int i = 0; i < 4; ++i)
+    {
+        auto const draw = Emrys::drawSampleWithLogDensity(onPose, rng);
+        EXPECT_NEAR(draw.sample.head<4>().norm(), 1.0, 1e-12);
+        EXPECT_NEAR(draw.logDensity, onPose.logDensity(draw.sample), 1e-10);
+        EXPECT_NEAR(onPose.logDensity(draw.sample), onBlocks.logDensity(draw.sample), 1e-12);
+    }
+
+    EXPECT_TRUE(onPose.marginal<Offset>().mean().isApprox(offset.mean()));
+
+    auto const vectors = onPose.conditional<Orientation>(turned);
+    auto x = Eigen::Matrix<double, 6, 1>{};
+    x << 1.2, 0.1, 0.4, -0.8, 2.1, 0.3;
+    double const sum = lever.toDensity()->logDensity(x.head<3>()) + offset.toDensity()->logDensity(x.tail<3>());
+    EXPECT_NEAR(vectors.logDensity(x), sum, 1e-12);
 }
 
 }  // namespace

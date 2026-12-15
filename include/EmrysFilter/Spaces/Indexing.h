@@ -300,10 +300,13 @@ private:
  * blocks (see complementSubspace()), so a joint conditioned on one block returns the rest in
  * their own spaces.
  *
+ * A distribution in rows refuses a part of a PoseGroup, whose vectors' differences are in the pose's local
+ * frame; one of values, \a OfValues, such as a Product, takes it.
+ *
  * \returns \a condition(target, given, targetSpace, givenSpace), with target and given resolved
  * Coordinates
  */
-template <typename GivenPath, typename Space, typename Condition>
+template <typename GivenPath, bool OfValues = false, typename Space, typename Condition>
 [[nodiscard]] auto
 tagConditional(Space const & space, Condition condition)
 {
@@ -329,7 +332,7 @@ tagConditional(Space const & space, Condition condition)
     Eigen::Index const n = valueDimension(space);
     Eigen::Index const d = differenceDimension(space);
     static_assert(
-        posePartOf<Space, GivenPath> == PosePart::none,
+        OfValues || posePartOf<Space, GivenPath> == PosePart::none,
         "a conditional given a part of a PoseGroup is given its rotation, and of a Gaussian or a Gaussian mixture "
         "(docs/guide/groups.md, question 2): a vector's differences are in the pose's local frame, so its value alone "
         "gives "

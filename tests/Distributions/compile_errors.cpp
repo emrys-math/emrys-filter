@@ -500,6 +500,17 @@ kernelOfMatrix()
 [[maybe_unused]] auto const gridded = Emrys::uniformComponents(makeProduct(), 12);
 #endif
 
+#if defined(UNIFORM_MIXTURE_PRODUCT_ON_QUATERNION)  // static_assert: UniformMixture.h: grids its space coordinate
+[[maybe_unused]] auto const gridded = Emrys::uniformComponents(
+    Emrys::Product{
+        Emrys::Composite<Attitude, Heading>{},
+        Emrys::on<Attitude>(Emrys::GaussianParams<Attitude>{Eigen::Vector4d::UnitW(), Eigen::Matrix3d::Identity()}),
+        Emrys::on<Heading>(Emrys::Uniform<Heading>{})
+    },
+    12
+);
+#endif
+
 #if defined(UNIFORM_MIXTURE_NO_UNIFORM)  // static_assert: UniformMixture.h: uniformComponents() of a Product needs
                                          // a Uniform factor to grid
 [[maybe_unused]] auto const gridded = Emrys::uniformComponents(
@@ -545,8 +556,18 @@ kernelOfMatrix()
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::Product<Heading, double, Emrys::Uniform<Heading, float>>);
 #endif
 
-#if defined(PRODUCT_ON_QUATERNION)  // static_assert: Product.h: a product places its factors by coordinate
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::Product<Attitude, double, Emrys::Gaussian<Attitude>>);
+#if defined(PRODUCT_MOMENTS_ON_POSE)  // static_assert: Product.h: a product over a PoseGroup is a density of values
+[[maybe_unused]] void
+productMomentsOnPose()
+{
+    auto const product = Emrys::Product{
+        Rig{},
+        Emrys::on<Attitude>(Emrys::GaussianParams<Attitude>{Eigen::Vector4d::UnitW(), Eigen::Matrix3d::Identity()}),
+        Emrys::on<Drift>(Emrys::GaussianParams<Drift>{Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity()}),
+        Emrys::on<Offset>(Emrys::GaussianParams<Offset>{Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity()})
+    };
+    [[maybe_unused]] auto const moments = product.moments();
+}
 #endif
 
 #if defined(PRODUCT_FACTOR_ON_ANOTHER_SPACE)  // static_assert: Product.h: a factor's space must be the space of the

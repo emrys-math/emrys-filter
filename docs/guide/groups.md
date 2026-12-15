@@ -633,7 +633,7 @@ whole, or update by a measurement of the part
 > product density. A marginal and a conditional do not put a state back together, here or on a
 > linear space, since a conditional is given one value.
 >
-> *The `on<>()` factor, decided 2026-12-13, not built.* A `Product` is a density of values, with no
+> *The `on<>()` factor, decided 2026-12-13, built 2026-12-14 (#111).* A `Product` is a density of values, with no
 > mean and no differences, so a factor on a pose's part is a density of the part's values: the rotation's,
 > and each vector's in its own coordinates, the parent frame; a factor in the local frame has no
 > mean to be local to. It is exact: rotating a vector keeps its volume, so the pose's Haar measure
@@ -641,9 +641,9 @@ whole, or update by a measurement of the part
 > `Composite` of the same blocks. Gaussian factors are not a Gaussian over the pose, whose prior is
 > built by `independent()` and `asPose<>()` (Q10), which `Product`'s documentation says. The rule
 > for marginals is therefore: a distribution over differences, any Gaussian form, keeps the rotation; a
-> distribution of values may drop it, and a `Product`'s marginal of a vector is its factor. It
-> waits on #111, a `Product` on a space whose values and differences differ in size, which today
-> it refuses.
+> distribution of values may drop it, and a `Product`'s marginal of a vector is its factor. A
+> `Product` over a pose has no `moments()`, which is a compile error: its factors give no
+> covariance over the pose's differences.
 
 > **Q10.** Should the library turn a vector's covariance between the pose's right-side differences and the
 > vector's own coordinates? A prior goes in as variances over the differences and a covariance comes out in
