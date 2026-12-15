@@ -7,7 +7,7 @@
 // decorrelates the ranges by their noise, which a diagonal noise leaves as they are: given by its
 // variances, as the benchmark gives it, EmrysFilter knows the noise diagonal by its type.
 // The EmrysFilter EKF's consistency carries to KFCore's through the agreement; agreement.cpp tests
-// it. Issue #35.
+// it.
 
 #include "cases.h"
 #include "distance.h"

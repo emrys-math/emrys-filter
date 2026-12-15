@@ -3,7 +3,7 @@
 // timings contain no allocator. The target is built with EIGEN_RUNTIME_NO_MALLOC, so Eigen asserts
 // on any heap allocation while it is forbidden, and heap_counter.cpp's operator new counts what
 // anything else asks of the heap; KFCore is C, which allocates through malloc() if at all, and its
-// steps use arrays on the stack alone. Issue #35.
+// steps use arrays on the stack alone.
 
 #include "../heap_counter.h"
 #include "cases.h"

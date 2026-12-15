@@ -13,7 +13,6 @@ Two implementations are timed only after tests show that they compute the same e
 | TinyEKF | Ranging EKF | 0.36–0.85 |
 | TinyEKF, on Cortex-M at `-O3` | Ranging EKF | 0.54–0.86 |
 | TinyEKF, on Cortex-M at `-Os` | Ranging EKF | 1.71–2.16 |
-| OpenCV's `cv::KalmanFilter` | Ranging EKF | 0.03–0.04 |
 | Eigen as its users write it | Ranging EKF | 0.35–0.80 |
 | Eigen as its users write it | Attitude EKF | 1.08–1.15 |
 | The fastest hand code we know how to write | Ranging EKF | 1.07–1.64 |
@@ -43,10 +42,6 @@ Each pair is checked before it is timed, and most agree to 1e-9 in `double` and 
 | TinyEKF, `double`, time | 0.78 | 0.85 | 0.38 | 0.54 | 0.50 | 0.36 |
 | TinyEKF, `float` \*, instructions | 0.43 | 0.53 | 0.30 | 0.32 | 0.35 | 0.26 |
 | TinyEKF, `float` \*, time | 0.60 | 0.58 | 0.35 | 0.58 | 0.46 | 0.30 |
-| FrancoisCarouge/Kalman, `double`, instructions | 0.11 | 0.11 | 0.15 | 0.19 | 0.16 | 0.19 |
-| FrancoisCarouge/Kalman, `double`, time | 0.27 | 0.17 | 0.15 | 0.27 | 0.17 | 0.19 |
-| FrancoisCarouge/Kalman, `float`, instructions | 0.12 | 0.08 | 0.13 | 0.15 | 0.11 | 0.13 |
-| FrancoisCarouge/Kalman, `float`, time | 0.18 | 0.11 | 0.13 | 0.25 | 0.14 | 0.13 |
 
 | Against mherb/kalman | 2D, 4 | 2D, 8 | 2D, 16 | 3D, 6 | 3D, 12 | 3D, 24 |
 |---|---|---|---|---|---|---|
@@ -68,18 +63,15 @@ Each pair is checked before it is timed, and most agree to 1e-9 in `double` and 
 | EmrysFilter, `double` | 73 ns | 141 ns | 393 ns | 170 ns | 350 ns | 1,082 ns |
 | mherb/kalman, `double` | 72 ns | 788 ns | 2,598 ns | 494 ns | 1,685 ns | 5,938 ns |
 | TinyEKF, `double` | 94 ns | 163 ns | 971 ns | 312 ns | 684 ns | 2,937 ns |
-| FrancoisCarouge/Kalman, `double` | 279 ns | 841 ns | 2,517 ns | 623 ns | 2,002 ns | 5,730 ns |
 | EmrysFilter, `float` | 51 ns | 98 ns | 332 ns | 188 ns | 287 ns | 770 ns |
 | mherb/kalman, `float` \* | 67 ns | 768 ns | 2,345 ns | 506 ns | 1,699 ns | 5,483 ns |
 | TinyEKF, `float` \* | 86 ns | 160 ns | 908 ns | 308 ns | 600 ns | 2,480 ns |
-| FrancoisCarouge/Kalman, `float` | 282 ns | 855 ns | 2,402 ns | 711 ns | 2,063 ns | 5,566 ns |
 
 EmrysFilter's times are those of its runs against mherb/kalman; they differ by up to 8% between runners, so times from different runners compare only to about that.
 
 - **Against TinyEKF** EmrysFilter's EKF is faster at every size: 0.36 to 0.85 of TinyEKF's time in `double`, 0.30 to 0.60 in `float`.
 - **Against mherb/kalman** EmrysFilter's EKF is level at 2D with 4 anchors in `double` (73 ns against 72 ns) and faster everywhere else, at 0.13 to 0.77. EmrysFilter's square-root EKF, square-root UKF, and UKF are faster at every size.
-- **Against FrancoisCarouge/Kalman** EmrysFilter's EKF takes 0.11 to 0.27 of FrancoisCarouge/Kalman's time at every size.
-- **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 4% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables.
+- **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 4% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables, and of the summary.
 
 ## Against hand-written Eigen
 
@@ -248,7 +240,7 @@ Peak memory is 1.5 to 2 times the hand-written program's, at most 2 GB (the atti
 
 ## With MSVC
 
-Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agrees as it does with Clang, but for `float` at 2D with 8 anchors. There MSVC 19.50 at `/O2` miscompiles the benchmark's own measurement function, on both sides: it computes one of each four of the eight ranges and copies it over the other three ([#27](https://github.com/emrys-math/emrys-filter/issues/27)), and the estimate is lost from the first step; the same code at `/Od`, and MSVC 19.52 at `/O2`, compute them correctly. So the pairs against mherb/kalman and FrancoisCarouge/Kalman are not timed there. Times on Windows, at high priority on one core:
+Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agrees as it does with Clang, but for `float` at 2D with 8 anchors. There MSVC 19.50 at `/O2` miscompiles the benchmark's own measurement function, on both sides: it computes one of each four of the eight ranges and copies it over the other three ([#27](https://github.com/emrys-math/emrys-filter/issues/27)), and the estimate is lost from the first step; the same code at `/Od`, and MSVC 19.52 at `/O2`, compute them correctly. So the pair against mherb/kalman is not timed there. Times on Windows, at high priority on one core:
 
 | Time per step, MSVC | Against hand code | Against hand code with Eigen's LLT |
 |---|---|---|
@@ -262,7 +254,7 @@ Every pair also builds with MSVC 19.50 (the `msvc-bench` preset, `/O2`) and agre
 
 The ratios below 1, in `float` at 3D, are MSVC's code for the hand code, not the library's. With 6, 12, and 24 anchors the hand code's step takes 443, 1,461, and 5,534 ns, against 173, 448, and 1,631 ns in `double`, while the library's takes 259, 419, and 1,178 ns. At 12 and 24 anchors MSVC compiles the hand code's lazy products in `float`, and at 24 its written-out factorization and substitution, to code several times slower than the library's for the same operations.
 
-MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 4 anchors takes 132 ns against 83, in `double` with analytic Jacobians. Built by MSVC at `68d4cfd`, before `19019da`, `c679b0a`, and `ab1b0b9`, which the Clang numbers above include, EmrysFilter's EKF took 1.24 times mherb/kalman's time at 2D with 4 anchors in `double` and 1.60 in `float`, and EmrysFilter's UKF 1.38 and 1.27 times; at every other size, and against TinyEKF (0.26 to 0.90) and FrancoisCarouge/Kalman (0.14 to 0.39), EmrysFilter took less.
+MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 4 anchors takes 132 ns against 83, in `double` with analytic Jacobians. Built by MSVC at `68d4cfd`, before `19019da`, `c679b0a`, and `ab1b0b9`, which the Clang numbers above include, EmrysFilter's EKF took 1.24 times mherb/kalman's time at 2D with 4 anchors in `double` and 1.60 in `float`, and EmrysFilter's UKF 1.38 and 1.27 times; at every other size, and against TinyEKF (0.26 to 0.90), EmrysFilter took less.
 
 ## The marked pairs
 
@@ -287,7 +279,6 @@ A pair of [Against other libraries](#against-other-libraries) marked \* does not
   - *In `double`* it never makes its covariance symmetric again, and the asymmetry grows until the filter diverges, somewhere between steps 400 and 504. So it is timed over runs of 300 steps that start over, untimed, at their end.
   - *In `float`*, its default, it strays within those 300 steps: it solves for the gain by a singular value decomposition of an innovation covariance the unmirrored covariance has left asymmetric. Solving by Cholesky instead keeps it within 1e-5 of the `double` estimate, and mirroring `errorCovPost` by `cv::completeSymm()` after each `correct()` within 4e-5.
   - With 8 anchors or more in `double`, and 12 or more in `float`, it allocates once per step.
-- **FrancoisCarouge/Kalman** (`cdd8a93`, 2026-11-23; its last release, 0.5.3, has no extended filter with a fixed transition) runs with the Eigen backend of its `support/eigen`. Its EKF solves for the gain by a fully pivoted Householder QR of $S$ and updates the covariance by the Joseph form, its default. The pair agrees in both scalars, to 9e-14 in `double`. Its filter is compiled in a translation unit of its own, since its backend's `operator/` for any two Eigen objects takes over Eigen's division of one array by another; the two calls per step this costs are not measurable.
 
 ## Not measured yet
 

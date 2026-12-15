@@ -387,8 +387,8 @@ jobs:
           arch: x64
 
       # The runner has 4 logical processors and 16 GB, so Ninja runs 6 compiles at once. Six of the
-      # heavy test and benchmark translation units ran MSVC out of heap space (C1060 on
-      # carouge_ranging.cpp, 2026-11-25), so three run at once here. The workflow's own configure
+      # heavy test and benchmark translation units ran MSVC out of heap space (C1060, 2026-11-25),
+      # so three run at once here. The workflow's own configure
       # keeps the cached values, the limit and the shard.
       - name: Build and test
         env:

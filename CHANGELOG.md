@@ -116,6 +116,10 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 - The README, [CONTRIBUTING.md](CONTRIBUTING.md), [docs/porting.md](docs/porting.md), the reference's page about itself, and the headers' opening comments no longer send a reader to the maintainer's design reviews in `docs/guide/`.
 - **Breaking:** `UnitQuaternion::exponential()` and `UnitQuaternion::logarithm()` are `UnitQuaternion::exp()` and `UnitQuaternion::log()`, the names of a Lie group's members. Write `Emrys::UnitQuaternion::exp(omega * dt)`.
 
+### Removed
+
+- The ranging EKF benchmarked against FrancoisCarouge/Kalman's (`emrys_filter_carouge_benchmark`), with its agreement and allocation tests. Building the tests or the benchmarks no longer fetches FrancoisCarouge/Kalman, and `-DEMRYS_FILTER_BENCHMARK_CAROUGE` has no effect; mherb/kalman's pair is the comparison for a user who writes C++ on Eigen (docs/design/benchmarks.md, section 9).
+
 ### Fixed
 
 - A measurement model whose function is written for `float` alone, with `float` constants, and which names no output space compiles in a `float` filter, where it did not: the library found the output space by calling the function in `double`, and now calls it in the scalar of the state it updates ([#116](https://github.com/emrys-math/emrys-filter/issues/116)).
