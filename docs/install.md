@@ -52,17 +52,22 @@ set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS -O2)
 
 ## Compilers
 
-CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs, Clang with both libstdc++ and libc++. The floor is GCC 14 and Clang 20, with libstdc++ 13 or later, and MSVC 19.52, as [Known issues](usage.md#known-issues) says. The table gives what the compilers below or beside those that CI tests did when they were tried on Linux on 2026-12-14, building the examples and the library's tests in Debug and running them. It names only what was tried: no MSVC before Visual Studio 2026, no older Apple Clang, and no libc++ before 21.
+CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs, Clang with both libstdc++ and libc++. The floor is GCC 14, Clang 20, and MSVC 19.52, with libstdc++ 13, libc++ 20, or MSVC's library. The table gives what the compilers and standard libraries below or beside those that CI tests did when they were tried on Linux on 2026-12-14, building the examples and the library's tests in Debug and running them, or less where it says so. Each libc++ was Ubuntu's package of it, linked statically. It names only what was tried: no MSVC before Visual Studio 2026 and no older Apple Clang.
 
 | Compiler | Standard library | Result |
 |---|---|---|
 | Clang 21 | libstdc++ 13 | Builds, and the tests pass |
 | Clang 20 | libstdc++ 13 and 14 | Builds, and the tests pass |
+| Clang 20 | libc++ 20 | Builds, and the tests pass |
+| Clang 20 | libc++ 17 | Builds the examples, which pass, and all but two of the test files, whose tests pass. The two fail in `Models/Transform.h`, where libc++'s `std::tuple_cat` of a one-element tuple of an Eigen matrix does not convert to its result |
+| Clang 20 | libc++ 18 and 19 | Builds the examples, which pass, and fails on the same two test files as libc++ 17; the other test files were not built |
+| Clang 20 | libc++ 16 | Stops at the check of `std::expected`, whose monadic operations libc++ 16 lacks |
 | Clang 19 | libstdc++ 14 | Crashes on a type alias inside a lambda expanded over a pack, in three of the examples and some of the tests |
 | Clang 18 | libstdc++ 13 and 14 | Fails at the first `std::expected`, which libstdc++ hides from a compiler whose concepts are older than C++20's |
 | GCC 13 | libstdc++ 13 | Fails in the headers, where it rejects a lambda inside `decltype` in an alias template |
+| MSVC 19.50 | MSVC's | Miscompiles the column norms of a `float` matrix, as [Known issues](usage.md#known-issues) says; tried on Windows |
 
-`Core/Version.h` stops GCC before 14 and Clang before 20, and any build without `std::expected`, such as one below C++23, with a message that names the floor and before any other error. It stops no Apple Clang or MSVC, since no older one has been tried. The Conan recipe refuses a profile below the floor before anything compiles.
+`Core/Version.h` stops GCC before 14, Clang before 20, MSVC before 19.52, libc++ before 20, and any build without the `std::expected` of C++23, such as one below C++23, with a message that names the floor and before any other error. It stops no Apple Clang or Apple libc++, since no older one has been tried, nor Clang targeting Windows, which brings MSVC's library but not its optimizer. The Conan recipe refuses a profile below the floor before anything compiles, MSVC 19.50 and 19.51 among them when the profile gives `compiler.update`.
 
 ## Skills for a coding agent
 

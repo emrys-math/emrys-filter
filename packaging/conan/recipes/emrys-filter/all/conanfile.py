@@ -29,8 +29,9 @@ class EmrysFilterConan(ConanFile):
         return 23
 
     # The floor that docs/install.md gives: the oldest of each compiler that was tried and builds
-    # the library's tests. Core/Version.h stops an older GCC or Clang with a message too. "msvc"
-    # 195 is Visual Studio 2026, whose 19.50 miscompiles one pattern (docs/usage.md, Known issues).
+    # the library's tests. Core/Version.h stops an older GCC, Clang, or MSVC with a message too.
+    # "msvc" 195 is 19.5x, Visual Studio 2026, and validate() reads 19.52 as its update 2: 19.50
+    # miscompiles one pattern (docs/usage.md, Known issues).
     @property
     def _compilers_minimum_version(self):
         return {
@@ -57,6 +58,18 @@ class EmrysFilterConan(ConanFile):
             raise ConanInvalidConfiguration(
                 f"{self.ref} requires {self.settings.compiler} {minimum} or later for C++23, "
                 f"and this profile has {self.settings.compiler.version}."
+            )
+        # A profile that leaves compiler.update unset names no minor version, and is accepted.
+        update = self.settings.get_safe("compiler.update")
+        if (
+            str(self.settings.compiler) == "msvc"
+            and str(self.settings.compiler.version) == "195"
+            and update is not None
+            and int(str(update)) < 2
+        ):
+            raise ConanInvalidConfiguration(
+                f"{self.ref} requires MSVC 19.52 or later, msvc 195 with compiler.update=2, "
+                f"and this profile has compiler.update={update}."
             )
 
     def source(self):
