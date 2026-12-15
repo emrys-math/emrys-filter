@@ -242,6 +242,70 @@ because Eigen has no type for one.
 > returning coefficients, and the question waits on users' feedback
 > ([user-questions.md](../design/user-questions.md)).
 
+> **Q15.** Should the chart in which a filter steps and spreads a rotation's differences be a choice
+> apart from `exp()` and `log()`? *Raised 2026-12-15* by the attitude benchmark's pair against
+> sfwa/ukf (#17), which follows USQUE,
+> [Crassidis and Markley (2003)](https://doi.org/10.2514/2.5102): its attitude error is a vector of
+> generalized Rodrigues parameters, where `UnitQuaternion`'s is a rotation vector.
+>
+> A chart here is a map $R$ from a 3-vector to a rotation with $q \boxplus \delta = q \otimes
+> R(\delta)$, $R(0) = I$, $R(-\delta) = R(\delta)^{-1}$, and the identity as its derivative at zero,
+> so `less()` undoes `plus()` exactly in every chart and every chart agrees with the rotation vector
+> to first order. An extended filter's estimate depends on the chart only at second order, since a
+> model's Jacobian at the mean is the same in all of them. An unscented filter's depends on it at its
+> sigma points: at an angle $\theta$ from the mean, the modified Rodrigues parameters differ from the
+> rotation vector by about $\theta^3/48$ and the Gibbs vector by about $\theta^3/12$, and two
+> unscented filters that differ only in their chart give different estimates with neither wrong.
+>
+> [Barfoot, Forbes, and D'Eleuterio (2021)](https://arxiv.org/abs/2103.07309) write each such chart
+> by a generating function: the chart's vector of a rotation by $\theta$ about the unit axis $a$ is
+> $\phi(\theta)\, a$, with $\phi(\theta)/\theta \to 1$ (eq. 16), and the rotation and its Jacobian
+> follow from $\phi$ (eqs. 19 and 22). Two families of one parameter hold the charts in use:
+>
+> | Family | $\phi(\theta)$ | Members |
+> | --- | --- | --- |
+> | Barfoot et al., eq. 44 | $2m \tan(\theta / 2m)$ | $m = 1$ the Gibbs vector, $m = 2$ the modified Rodrigues parameters, $m \to \infty$ the rotation vector |
+> | Crassidis and Markley | $2(a + 1) \sin(\theta/2) / (a + \cos(\theta/2))$ | $a = 0$ the Gibbs vector, $a = 1$ the modified Rodrigues parameters |
+>
+> The Gibbs vector and the modified Rodrigues parameters are rational in the quaternion both ways
+> but for a square root in the Gibbs vector's inverse; the modified Rodrigues parameters of a
+> quaternion with $w \ge 0$, which the space keeps, are $4 q_v / (1 + w)$ and never reach their
+> singularity.
+>
+> A pose's step is not block by block, $\mathrm{Exp}(\rho, \phi) = (\mathrm{Exp}(\phi), V(\phi)
+> \rho)$, so a rotation's chart does not say how a pose moves its vectors. Barfoot et al. extend
+> each chart to SE(3) as $(C(\phi), J(\phi)\, \rho)$, with $J$ the chart's SO(3) Jacobian (eqs. 34
+> and 39); with the rotation vector it is $\mathrm{Exp}$. A scratch program checked on 2026-12-15,
+> for the rotation vector, the Gibbs vector, the modified Rodrigues parameters, and $a = 0.5$, that
+> it satisfies $T(-\xi) = T(\xi)^{-1}$ to $10^{-15}$ and has the identity as its derivative at zero,
+> and that $J$ has the closed forms $(I + \phi^\wedge/2)/(1 + t^2)$, $t^2 = |\phi|^2/4$, for the
+> Gibbs vector and $I/(1 + t^2) + \phi^\wedge/(2(1 + t^2)^2) + \phi^{\wedge 2}/(8(1 + t^2)^2)$,
+> $t^2 = |\phi|^2/16$, for the modified Rodrigues parameters. No source found uses a chart other
+> than the rotation vector for a pose in a filter.
+>
+> *Decided 2026-12-15, not built:*
+> - The chart is a template parameter of the space, beside the frame that Q14 adds, and
+>   `charts::rotationVector` by default. `plus()`, `minus()`, and the reset Jacobian follow the
+>   chart; `exp()`, `log()`, `compose()`, the inverse, and the adjoint stay the group's.
+> - A chart is a concept that a user's chart satisfies by giving $\phi$, $d\phi/d\theta$, and
+>   $\theta(\phi)$. The rotation, its Jacobian, a pose's step, and the carries are written once from
+>   these, and are the definition; a built-in chart specializes them in closed form, and a test
+>   checks each specialization against the generic path. The reset Jacobian is to be derived from
+>   $\phi$ alone and checked the same way.
+> - Both families are types with a floating-point template parameter, the second
+>   `generalizedRodrigues<a>`. The Gibbs vector ($m = 1$) and the modified Rodrigues parameters
+>   ($m = 2$) are aliases of the first with closed forms, and the second family's $a = 0$ and
+>   $a = 1$ resolve to the same two types, so that two spaces with the same chart are one space. The
+>   rotation vector is a type of its own, by today's `exp()` and `log()`, and the reference says it
+>   is the first family's limit.
+> - A `PoseGroup` takes its rotation's chart, and steps as Barfoot et al.'s
+>   $(C(\phi), J(\phi)\, \rho)$, each vector of an extended pose by $J(\phi)$ times its own part. A
+>   pose that overrode its rotation's chart would put the marginal of its rotation (Q2) in another
+>   chart than the rotation's space says. The rotation block of the step does not depend on $\rho$,
+>   so the marginal is in the rotation's chart.
+> - Still open: the C++ name of the first family, which takes no name the literature does not use;
+>   section 3.4 of Barfoot et al. is to be read for one.
+
 ## 2. One side
 
 Every group puts its increment on the right, $X = \hat{X} \cdot \mathrm{Exp}(\xi)$, as
@@ -1543,7 +1607,7 @@ Doxygen build, and the policy check over its XML pass.
 found three constructs those compilers reject, so expect more. The `clang` workflow has not run,
 nor the negative compile tests, the sanitizers, or libc++.
 
-**Missing**: the benchmark of the invariant filter's step (§7). The carries in the other forms and
+**Missing**: the benchmark of the invariant filter's step (§7), and Q15's charts (§1). The carries in the other forms and
 smoothers, with a spread in the parent frame from a square-root form's factor, are #110.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
@@ -1551,7 +1615,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-All are decided. The prototype implements the answer marked *Proposed* where the question is
+All but Q15's name of a family are decided. The prototype implements the answer marked *Proposed* where the question is
 raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a
@@ -1590,3 +1654,8 @@ raised, and the decision follows it.
 14. *Decided 2026-12-14, not built:* a group space says which frame its differences are in,
     `InParentFrame<G>` for the parent frame; the carries stay the update's, each the identity
     in its own frame; a sigma-point method spreads in the space's frame. (§2)
+15. *Decided 2026-12-15, not built, the first family's name open:* a rotation's chart is a
+    template parameter, a generating function as in Barfoot et al. (2021), with two families
+    of one parameter, the Gibbs vector and the modified Rodrigues parameters as aliases, and
+    the rotation vector by default; a pose takes its rotation's chart, with $J(\phi)$ on its
+    vectors. (§1)
