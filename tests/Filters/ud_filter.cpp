@@ -337,13 +337,15 @@ TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
 
 // Two noiseless readings of the same coordinate: the first scalar folds into the factors, which the update changes
 // where the state holds them, and the second then has no variance. The update fails with NotPositiveDefinite, and
-// the factors and the mean are the ones before, bit for bit.
+// the factors and the mean are the ones before, bit for bit. The coordinate is the last: its row of U is a unit row,
+// so the first scalar sets its pivot to zero exactly and the second's variance is zero exactly, contracted to fused
+// multiply-adds or not, where a reading of the first coordinate would sum over a column of U and keep a rounding.
 TEST(UdFilter, AnUpdateThatFailsAfterItsFirstScalarLeavesTheState)
 {
     using Readings = Linear<2>;
     auto const twice = measurementModel(
         []<typename T>(auto const &, auto const &, auto const & x) {
-            Eigen::Matrix<T, 2, 1> y{x(0), x(0)};
+            Eigen::Matrix<T, 2, 1> y{x(3), x(3)};
             return y;
         },
         outputSpace(Readings{}),
@@ -351,7 +353,7 @@ TEST(UdFilter, AnUpdateThatFailsAfterItsFirstScalarLeavesTheState)
     );
     auto filter = UdKalmanFilter{makeModel(), toUd(makeInitial()).value()};
     ASSERT_TRUE(filter.propagate(timeStep));
-    ASSERT_GT(filter.state().covariance().value()(0, 0), 0.0);
+    ASSERT_GT(filter.state().covariance().value()(3, 3), 0.0);
     auto const before = filter.state();
 
     EXPECT_EQ(
