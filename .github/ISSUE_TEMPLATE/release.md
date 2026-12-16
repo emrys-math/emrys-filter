@@ -11,7 +11,7 @@ The steps of release X.Y.Z, in order. Replace X.Y.Z with the version and P.Q.R w
 
 - [ ] Open the three sweeps from their templates, put each in the milestone, and add each to this issue as a sub-issue: documentation, efficiency, and benchmarks. Each covers what changed since `vP.Q.R` (`git diff vP.Q.R..dev`) and what the previous release's sweep deferred.
 - [ ] Every other issue in the milestone is closed, or moved to a later one by the user.
-- [ ] The three sweeps are closed. The documentation sweep goes last, after every change it describes.
+- [ ] The three sweeps are closed, in this order: efficiency, so that the benchmarks measure the library at its best; benchmarks, whose results may need documenting; and documentation last, after every change it describes.
 
 ## The release
 
