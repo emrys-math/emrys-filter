@@ -1,4 +1,4 @@
-// The charts of a rotation's differences of Spaces/RotationCharts.h (docs/guide/groups.md, question 15): the
+// The charts of a rotation's differences of Spaces/RotationCharts.h ([rotation-charts]): the
 // generating functions of each family and the aliases that make two spellings of one chart one type; a
 // UnitQuaternion's chart maps, whose closed forms for Cayley<1>, Cayley<2>, and the rotation vector match the generic
 // path that a chart written from scratch takes; plus() and minus() in a chart, the reset Jacobian against central

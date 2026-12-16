@@ -3453,9 +3453,9 @@ readsOnlyState()
 }
 
 /** \returns whether \a Model reads from the state space \a Space, or writes, a block that is a part of an
- * PoseGroup and not the pose whole. Such a block's differences are steps on the pose's right side, so the Jacobian of
+ * PoseGroup and not the pose whole. Such a block's differences are steps in the pose's frame, so the Jacobian of
  * the model's step over the state's differences depends on the pose's rotation even where the function is affine
- * (docs/guide/groups.md).
+ * ([pose-parts]).
  */
 template <typename Model, typename Space>
 [[nodiscard]] consteval bool
@@ -3711,8 +3711,8 @@ isPoseWithoutChildren()
  * \f$ leaves the rotation's block and each vector's as placed, \f$ R (a I) R^T = a I \f$, and adds only how the
  * rotation's noise moves the vectors, \f$ -a G_i \f$ between the vector \f$ v_i \f$ and the rotation and
  * \f$ a G_i G_j^T \f$ between the vectors, where \f$ G_i \f$ is the rotation's actionJacobian() at \f$ v_i \f$ in
- * the pose's value, or in its inverse when \a Inverse, as poseCongruenceInto() has them (docs/guide/groups.md,
- * question 14). It needs no rotation matrix, and costs what a filter written for this noise does.
+ * the pose's value, or in its inverse when \a Inverse, as poseCongruenceInto() has them
+ * ([lie-groups]). It needs no rotation matrix, and costs what a filter written for this noise does.
  */
 template <typename Pose, typename Scalar, bool Inverse>
 struct IsotropicRotationNoise
@@ -3769,7 +3769,7 @@ struct IsotropicRotationNoise
 /** A part of a process noise placed by a mark in the other frame than its group's, localFrame() on a group whose
  * differences are in its parent frame or parentFrame() on one in its local frame: the group \a Unit, the pose the
  * part is of or the group it is placed on, where it sits in the state, and the part's block of \f$ Q \f$ as placed,
- * which turn() takes into the group's differences at the step's mean (docs/guide/groups.md, question 14).
+ * which turn() takes into the group's differences at the step's mean ([lie-groups]).
  * \a Inverse when the mark names the parent frame, so that the turn is by \f$ \mathrm{Ad}^{-1} \f$.
  */
 template <typename Unit, typename Scalar, bool Inverse>
@@ -5360,7 +5360,7 @@ private:
      * differences to its differences in the pose, by the pose's rotation at \a state for a block read and at \a next,
      * the next state, for a block written; and a vector the step does not write, which stays where it was in the
      * world, gets the turn from its differences at the old rotation to those at the new in place of the identity
-     * (docs/guide/groups.md).
+     * ([pose-parts]).
      */
     template <typename Returned, typename State, typename Next>
     [[nodiscard]] auto

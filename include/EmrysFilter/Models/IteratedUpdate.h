@@ -704,7 +704,7 @@ iterateFrom(
 }
 
 /** Whether an Iterated update by the resolved measurement \a R takes its covariance from the linearization at the
- * prior, as the iterated invariant EKF of Goffin et al. (2024) does (docs/guide/groups.md, question 12): its inner
+ * prior, as the iterated invariant EKF of Goffin et al. (2024) does ([covariance-carries]): its inner
  * method is Linearized and its carry an invariant one, carries::local() or carries::parent(), that matches the form of
  * its model, whose Jacobian in that carry's error then does not depend on the estimate (observedInParent(),
  * observedInLocal()).
@@ -739,7 +739,7 @@ inline constexpr bool keepsPriorJacobian = [] {
  *
  * Where keepsPriorJacobian holds, the covariance is the one the linearization at the prior gives, \f$ (I - K_0 H_0) P
  * \f$, carried once over the whole step from the prior mean to the last iterate's: the iterated invariant EKF of
- * Goffin et al. (2024), which states that one iteration is the invariant EKF (docs/guide/groups.md, question 12).
+ * Goffin et al. (2024), which states that one iteration is the invariant EKF ([covariance-carries]).
  * Otherwise it is the last linearization's, as [iterated-update] says.
  */
 template <

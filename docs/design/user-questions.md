@@ -12,8 +12,7 @@ entry is deleted.
 
 ## Free group functions on a unit quaternion
 
-*From the groups review (docs/guide/groups.md, Q7), 2026-11-27. On the branch
-`groups-prototype`, not yet landed.*
+*From the design review of the groups, 2026-11-27 [lie-groups].*
 
 **Now.** The free functions return coefficients for every group: `exp(UnitQuaternion<>{}, d)` and
 `exp<UnitQuaternion<>>(d)` are an `Eigen::Matrix<T, 4, 1>`, and `log(UnitQuaternion<>{}, a)` takes

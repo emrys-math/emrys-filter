@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * Lie groups as spaces (docs/guide/groups.md; a prototype, not yet a decision): the LieGroup concept, which refines
+ * Lie groups as spaces ([lie-groups]): the LieGroup concept, which refines
  * Space, and the free functions that reach a group's members, as plus() and minus() reach a space's: compose(),
  * inverse(), identity(), exp(), log(), adjoint(), rightJacobian(), and leftJacobian(). Linear and Periodic are groups
  * under addition, and a Composite or Repeated of groups is one block by block, each without a member of its own. Read
@@ -25,7 +25,7 @@ namespace Emrys
 
 /** \ingroup Spaces
  * \brief The frame of a group's differences, a template argument of a group whose product does not commute:
- * Local, the default, and Parent (docs/guide/groups.md, question 14).
+ * Local, the default, and Parent ([lie-groups]).
  *
  * A group has two ways to apply a difference to a value: on the right, \f$ x \cdot \mathrm{Exp}(\xi) \f$, and on the
  * left, \f$ \mathrm{Exp}(\zeta) \cdot x \f$, the right \f$ \oplus \f$ and the left \f$ \oplus \f$ of
@@ -207,7 +207,7 @@ isAbelianGroup()
 
 /** \ingroup Spaces
  * \brief A Space that is a Lie group: two values combine into a third, every value has an inverse, and one value is
- * the identity (docs/guide/groups.md).
+ * the identity ([lie-groups]).
  *
  * In a group the product determines the space's operations, by the frame of its differences (Emrys::frames): in the
  * local frame, the default,

@@ -645,7 +645,7 @@ public:
 
     /// whether the function is batched and writes its Jacobians, writesJacobians() (decisions.md
     /// [returned-jacobians]), so that a stage evaluates it with them in a batch: not where it reads a vector of a
-    /// pose, whose columns turn at the point read (docs/guide/groups.md)
+    /// pose, whose columns turn at the point read ([pose-parts])
     static constexpr bool BatchedWithJacobians = [] {
         if constexpr (BatchedFunction)
         {
@@ -966,7 +966,7 @@ private:
      * whole state's differences, zero outside them. The columns of a block that is among the vectors of an
      * PoseGroup, which the function returned over the block's own differences, are turned to the block's differences
      * in the pose by the pose's rotation at \a point, the joint vector the function was called at, or when
-     * \a Whole the state (docs/guide/groups.md).
+     * \a Whole the state ([pose-parts]).
      */
     template <bool Whole, typename R, typename Point>
     [[nodiscard]] auto

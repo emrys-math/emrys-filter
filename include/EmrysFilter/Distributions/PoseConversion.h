@@ -2,8 +2,8 @@
 
 /** \file
  * asComposite() and asPose<>(), which turn a Gaussian over a space with a PoseGroup into one over the Composite of
- * the pose's blocks and back (docs/guide/groups.md, question 10), and asSpace<>(), which turns one into the same
- * space with its groups' differences in the other frame (question 14). Read Gaussian.h first.
+ * the pose's blocks and back ([pose-parts]), and asSpace<>(), which turns one into the same
+ * space with its groups' differences in the other frame ([lie-groups]). Read Gaussian.h first.
  */
 
 #include <cstddef>
@@ -365,7 +365,7 @@ frameTurnInto(
  * \returns \a gaussian over \a target, the space of \a gaussian with the differences of some of its groups in the
  * other frame: the same mean, and the covariance \f$ T P T^T \f$, with \f$ T \f$ the identity but for each group
  * whose frame changes, where it is \f$ \mathrm{Ad}_{\hat{X}} \f$ from the local frame to the parent and
- * \f$ \mathrm{Ad}_{\hat{X}^{-1}} \f$ back, at the group's mean \f$ \hat{X} \f$ (docs/guide/groups.md, question 14).
+ * \f$ \mathrm{Ad}_{\hat{X}^{-1}} \f$ back, at the group's mean \f$ \hat{X} \f$ ([lie-groups]).
  *
  * It is exact: the two frames' differences at the mean are related by \f$ \hat{X} \cdot \mathrm{Exp}(\xi) =
  * \mathrm{Exp}(\mathrm{Ad}_{\hat{X}} \xi) \cdot \hat{X} \f$, which is linear, so the Gaussian over one is the
@@ -420,7 +420,7 @@ asSpace(Source const & gaussian, Target const & target = Target{})
 /** \ingroup Distributions
  * \returns \a gaussian over the space with each PoseGroup in it turned into the Composite of the pose's blocks: the
  * same mean, and the covariance with each vector's differences turned from the pose's differences into the vector's
- * own coordinates (docs/guide/groups.md, question 10).
+ * own coordinates ([pose-parts]).
  *
  * The rotation's differences are the same steps in both spaces, so the covariance is \f$ C P C^T \f$ for \f$ C \f$ the
  * derivative of the blocks' coordinates in the pose's differences at the mean, the cross-covariances between the
@@ -454,7 +454,7 @@ asComposite(Source const & gaussian)
  * \returns \a gaussian with the one block of its space that is the Composite of the blocks of \a Pose turned into
  * \a Pose, the inverse of asComposite(): the same mean, and the covariance with each vector's differences turned from
  * its own coordinates into the pose's differences by \f$ C^{-1} \f$, \f$ \hat{R}^T \f$ in the local frame
- * (docs/guide/groups.md, question 10).
+ * ([pose-parts]).
  *
  * It is how a prior over a pose is given in each vector's own coordinates: a Gaussian over the Composite, by
  * independent() or with cross-covariances, then asPose<Pose>(). It is first order, as asComposite() says.
@@ -480,7 +480,7 @@ asPose(Source const & gaussian)
 
 /** \ingroup Distributions
  * \returns the product density of \a parts, Gaussians over siblings, as one over the Composite of their spaces: the
- * means side by side and the covariances block-diagonal (docs/guide/groups.md, question 2). The name is
+ * means side by side and the covariances block-diagonal ([pose-parts]). The name is
  * CategoricalParams::independent()'s. Parts that are not independent are put together by inserting one into the
  * other by a model, insert(), which forms their cross-covariance.
  */
@@ -518,7 +518,7 @@ independent(Parts const &... parts)
  * Join: the rotation's marginal from \a a, and each input's other blocks conditionally independent of the other's
  * given the rotation (\ref Dawid1993 "Dawid and Lauritzen (1993)"), which is the composition
  * \f$ a \triangleright b \f$ of \ref Jirousek2011 "Jiroušek (2011)" when the two disagree on the rotation
- * (docs/guide/groups.md, question 2).
+ * ([pose-parts]).
  *
  * Over the differences, with \f$ \phi \f$ the rotation's and \f$ \rho_a \f$, \f$ \rho_b \f$ the others', \f$ b \f$'s
  * are regressed on its rotation, \f$ \rho_b = B \phi + e \f$, and that regression is taken with \f$ a \f$'s \f$ \phi

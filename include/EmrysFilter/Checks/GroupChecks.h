@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * Checks of a Lie group's members against each other (docs/guide/groups.md; a prototype), for the author of a group
+ * Checks of a Lie group's members against each other ([lie-groups]), for the author of a group
  * written from scratch to run in a test: one function per relation, each returning its residual, and checkGroup(),
  * which runs them all and returns a GroupCheck.
  */

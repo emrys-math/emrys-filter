@@ -38,6 +38,75 @@ static_assert(Emrys::LieGroup<Body> && Emrys::Space<State>);
 
 }  // namespace pose
 
+// A robot on the ground, its attitude and position one group kept in the
+// world's frame, estimated from odometry, landmarks, and satellite fixes.
+namespace robot {
+
+using pose::Position;
+
+// snippet: robot-state
+// The attitude and position as one group, SE(3), with its differences in
+// the parent frame, the world's: X [+] d = Exp(d) X.
+struct WorldAttitude : Emrys::UnitQuaternion<Emrys::frames::Parent> {};
+struct Robot
+    : Emrys::PoseGroup<WorldAttitude, Position, Emrys::frames::Parent> {};
+using State = Emrys::Composite<Robot>;
+
+// Odometry's reading: the turn rate and the velocity in the robot's frame.
+struct Twist : Emrys::Linear<6> {};
+// A point's three coordinates, as a sensor reads them.
+struct Point : Emrys::Linear<3> {};
+// end snippet: robot-state
+
+// snippet: robot-models
+// The robot moves by the twist over the step, X Exp(u dt). Odometry's
+// noise is in the robot's frame, which localFrame() says, and the library
+// turns it into the world's at each step; noise equal on every axis is the
+// same in either frame and is given as a number.
+auto motion() {
+    Eigen::Matrix3d const slip = Eigen::Vector3d{1e-4, 1e-4, 1e-3}.asDiagonal();
+    return Emrys::localVelocity<Robot, Twist>(Emrys::continuousNoise(
+        Emrys::on<WorldAttitude>(1e-5),
+        Emrys::on<Position>(Emrys::localFrame(slip))));
+}
+
+// A landmark fixed in the world, seen from the robot: X^-1 b.
+auto sighting(Eigen::Vector3d const & landmark) {
+    return Emrys::observedInLocal<Robot>(
+        landmark,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Point{}),
+        Emrys::additiveNoise(0.01 * Eigen::Matrix3d::Identity()));
+}
+
+// A satellite fix of an antenna fixed on the robot, at `antenna` in the
+// robot's frame, seen in the world: X b.
+auto fix(Eigen::Vector3d const & antenna) {
+    return Emrys::observedInParent<Robot>(
+        antenna,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Point{}),
+        Emrys::additiveNoise(0.25 * Eigen::Matrix3d::Identity()));
+}
+// end snippet: robot-models
+
+// snippet: robot-local
+// The same group with its differences in its local frame, the robot's.
+struct Attitude : Emrys::UnitQuaternion<> {};
+struct LocalRobot : Emrys::PoseGroup<Attitude, Position> {};
+// end snippet: robot-local
+
+// snippet: rotation-chart
+// An attitude whose differences are modified Rodrigues parameters, as some
+// unscented attitude filters spread them, in place of a rotation vector.
+struct RodriguesAttitude
+    : Emrys::UnitQuaternion<Emrys::frames::Local, Emrys::charts::Cayley<2>> {};
+// end snippet: rotation-chart
+
+static_assert(Emrys::LieGroup<Robot> && Emrys::LieGroup<RodriguesAttitude>);
+
+}  // namespace robot
+
 // A reading of a reference vector in the body frame.
 using Reading = Emrys::Linear<3>;
 
@@ -279,6 +348,86 @@ TEST(PagesManifolds, ASpaceOfYourOwn) {
     // A reading of 6.6 is a gain of 2.2, which the prior put at 2.
     EXPECT_NEAR(filter.state().mean()(0), 2.2, 0.02);
     EXPECT_LT(filter.state().covarianceLower()(0, 0), 0.001);
+}
+
+TEST(PagesManifolds, ARobotInTheWorldFrame) {
+    // The robot's State, not the attitude's above.
+    using robot::State;
+    using namespace robot;
+    // snippet: robot-filter
+    // At the origin facing along x, the heading known to 0.5 rad and the
+    // position to 1 m, both in the world's frame.
+    Emrys::ValueVector<State> mean;
+    mean << Emrys::UnitQuaternion<>::identity(), 0.0, 0.0, 0.0;
+    Emrys::DifferenceVector<State> const
+        variances{0.01, 0.01, 0.25, 1.0, 1.0, 1.0};
+    auto const prior =
+        Emrys::GaussianParams<State>{mean, variances.asDiagonal()};
+    auto filter = Emrys::KalmanFilter{motion(), prior};
+    // end snippet: robot-filter
+
+    std::mt19937_64 rng{7};
+    double const dt = 0.1;
+    Eigen::Vector3d const landmark{8.0, 3.0, 1.0};
+    Eigen::Vector3d const antenna{0.2, 0.0, 0.5};
+    Emrys::ValueVector<State> truth = mean;
+    for (int k = 0; k < 200; ++k) {
+        Emrys::ValueVector<Twist> const twist{0.0, 0.0, 0.2, 1.0, 0.0, 0.0};
+        truth = Emrys::simulate<State>(
+            truth,
+            motion(),
+            dt,
+            rng,
+            Emrys::sure<Twist>(twist));
+        auto const seen =
+            Emrys::simulate<State>(truth, sighting(landmark), rng);
+        auto const fixed = Emrys::simulate<State>(truth, fix(antenna), rng);
+        // snippet: robot-step
+        filter.propagate(dt, Emrys::sure<Twist>(twist));
+        // Each model names its form, so it needs no method and no carry: the
+        // sighting keeps the world frame's error, the fix the robot's.
+        if (!filter.update(Emrys::observe(sighting(landmark), seen))
+            || !filter.update(Emrys::observe(fix(antenna), fixed))) {
+            break;
+        }
+        // end snippet: robot-step
+    }
+    Emrys::DifferenceVector<State> const error =
+        Emrys::minus<State>(truth, filter.state().mean());
+    EXPECT_LT(error.norm(), 0.5);
+
+    Emrys::ValueVector<Point> const seen{3.0, 1.0, 1.0};
+    // snippet: robot-carry
+    // A sigma-point method spreads its points in the space's frame, and
+    // its update carries the covariance by the reset unless it names a
+    // carry, here the one that keeps the world frame's error.
+    auto const spread = Emrys::update(
+        filter.state(),
+        Emrys::observe(
+            Emrys::methods::unscented(),
+            sighting(landmark),
+            seen,
+            Emrys::carries::parent()));
+    // end snippet: robot-carry
+    EXPECT_TRUE(spread);
+
+    // snippet: robot-parts
+    auto const & state = filter.state();
+    // The position's covariance in the world's coordinates, its lower
+    // triangle: asComposite() turns each vector's differences into its own
+    // coordinates at the mean.
+    auto const blocks = Emrys::asComposite(state);
+    Eigen::Matrix3d const where = blocks.marginal<Position>().covarianceLower();
+    // Given the attitude, the position is a Gaussian in its coordinates.
+    Eigen::Vector4d const attitude = state.mean().head<4>();
+    auto const given =
+        state.conditional<Emrys::TagPath<Robot, WorldAttitude>>(attitude);
+    // The same estimate in the robot's frame, exact at the mean.
+    auto const local = Emrys::asSpace<Emrys::Composite<LocalRobot>>(state);
+    // end snippet: robot-parts
+    EXPECT_GT(where.trace(), 0.0);
+    EXPECT_EQ(given.mean().size(), 3);
+    EXPECT_TRUE(local.mean().isApprox(state.mean(), 1e-12));
 }
 
 }  // namespace

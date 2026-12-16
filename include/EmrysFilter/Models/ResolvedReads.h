@@ -135,9 +135,9 @@ writeItemRows(
 
 /** What a model's read of an item takes from the state: the item \a Taken itself, or when \a Pose the smaller
  * pose of the rotation and the vectors read, at the paths \a VectorPaths, of the PoseGroup at the path \a Taken
- * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since a step of it is a step on
- * the pose's right side, so the read takes the rotation with it. It takes no other vector: dropping them is a
- * homomorphism of the group, so the smaller pose is exact (docs/guide/groups.md, §4 and Q1).
+ * (WholeSpace for the state itself). A vector of a pose has no difference of its own, since a step of it is a step of
+ * the pose, in the pose's frame, so the read takes the rotation with it. It takes no other vector: dropping them is a
+ * homomorphism of the group, so the smaller pose is exact ([pose-parts]).
  */
 template <typename Taken, bool Pose, typename VectorPaths = std::tuple<>>
 struct ReadUnit
@@ -1843,8 +1843,8 @@ public:
     /** \returns whether item \a I is one the method factors out: named in the model's affine(), and a block of the
      * state or an uncertain input, since a sure input has no spread, in a linear space or one that is not, such as a
      * group (decisions.md [affine-coordinates]). A part of
-     * a PoseGroup is not factored out: its differences are steps on the pose's right side, in which a function
-     * affine in the part is affine only given the rotation (docs/guide/groups.md).
+     * a PoseGroup is not factored out: its differences are steps in the pose's frame, in which a function
+     * affine in the part is affine only given the rotation ([pose-parts]).
      */
     template <std::size_t I>
     [[nodiscard]] static consteval bool

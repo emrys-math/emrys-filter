@@ -1,7 +1,7 @@
-// Models that read or write a part of a PoseGroup (docs/guide/groups.md, open question 1; a prototype): a
+// Models that read or write a part of a PoseGroup ([pose-parts]): a
 // measurement that reads the position alone, as a function and as a matrix; and process models side by side that
 // each write some parts of one pose, one of them returning its Jacobian. A part's differences are steps
-// on the pose's right side, so a model that names a part sees the part's own values and differences, and the
+// in the pose's frame, so a model that names a part sees the part's own values and differences, and the
 // library turns between the two. Expected values come from the same models written over the whole state, which
 // reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
 
@@ -112,7 +112,7 @@ static_assert(Emrys::internal::posePartOf<State, Bias> == Emrys::internal::PoseP
 static_assert(Emrys::internal::posePartOf<Body, Foot> == Emrys::internal::PosePart::vectors);
 
 // A pose with a child, and the same blocks as a Composite of the parent's pose and the child: the tree's group is the
-// product of its nodes' (docs/guide/groups.md, §3).
+// product of its nodes' ([pose-groups]).
 struct Knee : UnitQuaternion<>
 {};
 
@@ -180,7 +180,7 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
     expectSame(part->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     expectSame(matrix->branches[0].posterior, expected->branches[0].posterior, 1e-11);
     // The posterior moved, and not as a Composite of the same blocks would move it: the fix corrects the attitude
-    // through the position's right-side differences.
+    // through the position's local-frame differences.
     EXPECT_GT(Emrys::minus<State>(part->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 
     // Under sigma points the part's read spreads over the smaller pose of the attitude and the position, and the
@@ -196,7 +196,7 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
 }
 
 // A read of vectors of a pose takes the smaller pose of the rotation and the vectors read, in the order read, and
-// no other vector; a rotation read alone is its own block (docs/guide/groups.md, Q1).
+// no other vector; a rotation read alone is its own block ([pose-parts]).
 template <typename... Paths>
 using ReadsOf = Emrys::internal::
     ReadBlocks<State, std::tuple<Emrys::internal::ReadItem<Paths, Emrys::internal::PathTag<Paths>>...>>;
@@ -355,7 +355,8 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     EXPECT_LT(Emrys::minus<State>(predicted.mean(), expected.mean()).norm(), 1e-12);
     StateMatrix const a = predicted.covarianceLower().selfadjointView<Eigen::Lower>();
     StateMatrix b = expected.covarianceLower().selfadjointView<Eigen::Lower>();
-    // Q of a constant-velocity model over dt, over the pose's differences: the same on the right side, being isotropic.
+    // Q of a constant-velocity model over dt, over the pose's differences: the same in the local frame, being
+    // isotropic.
     b.block<3, 3>(3, 3) += Eigen::Matrix3d::Zero();
     b.block<3, 3>(6, 6) += 0.2 * dt * dt * dt / 3 * Eigen::Matrix3d::Identity();
     b.block<3, 3>(3, 6) += 0.2 * dt * dt / 2 * Eigen::Matrix3d::Identity();
@@ -372,7 +373,7 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
 }
 
 // The marginal over a pose's rotation and one of its vectors is over the smaller pose of the two, with the rotation's
-// rows and the vector's (docs/guide/groups.md, question 2). The rotation's marginal is its own. A vector's marginal
+// rows and the vector's ([pose-parts]). The rotation's marginal is its own. A vector's marginal
 // without the rotation is a compile error (tests/Distributions/compile_errors.cpp).
 TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
 {
@@ -427,7 +428,7 @@ TEST(GroupParts, MarginalOfTwoVectorsTakesThemInTheOrderNamed)
 // The conditional given the attitude returns the pose's vectors in their own coordinates, with the bias: the
 // differences' Gaussian conditioned on the attitude's step phi, each vector's difference then carried by the matrix A
 // that plus() applies to them at that step, v = v-hat + A rho, which is affine in rho and so exact
-// (docs/guide/groups.md, question 2). A is found here from plus() itself, column by column.
+// ([pose-parts]). A is found here from plus() itself, column by column.
 TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinates)
 {
     auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
@@ -527,7 +528,7 @@ TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDo
 }
 
 // asComposite() turns each vector's differences into its own coordinates by the rotation at the mean, T P T^T with
-// T = blockdiag(I, R, R, R, I), and asPose<>() turns them back (docs/guide/groups.md, question 10). A vector's own
+// T = blockdiag(I, R, R, R, I), and asPose<>() turns them back ([pose-parts]). A vector's own
 // covariance then comes out of a marginal of the Composite, R P R^T.
 TEST(GroupParts, AsCompositeTurnsTheVectorsDifferencesIntoTheirOwnCoordinates)
 {
@@ -741,7 +742,7 @@ walking()
 }
 
 // marginal<>() of a Join's input is a Gaussian over the input, and join() of the two puts them back, exactly at equal
-// rotation means (docs/guide/groups.md, question 2).
+// rotation means ([pose-parts]).
 TEST(GroupParts, JoinPutsTheMarginalsOfAJoinsInputsBackTogether)
 {
     auto const whole = walking();
@@ -805,8 +806,7 @@ TEST(GroupParts, IndependentPutsSiblingsSideBySide)
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
 // rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's
-// local frame, as its differences are, and says so by localFrame(), here of a diagonal (docs/guide/groups.md, question
-// 11).
+// local frame, as its differences are, and says so by localFrame(), here of a diagonal ([pose-parts]).
 TEST(GroupParts, AdditiveNoisePlacedOnAPoseAndOnAPart)
 {
     Eigen::Matrix<double, 12, 12> const bodyNoise =

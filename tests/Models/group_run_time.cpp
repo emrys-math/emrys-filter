@@ -1,9 +1,9 @@
-// A PoseGroup whose size is known at run time (docs/guide/groups.md, section 9 and question 3): a body with a
+// A PoseGroup whose size is known at run time ([pose-groups]): a body with a
 // Repeated block of feet among its vectors, and one with a Repeated block of child poses. A foot is inserted as a
 // function of the pose and a leg's kinematics by insert<Path>(state, element, method, model, inputs...)
 // (Models/Insertion.h), a model placed on each foot predicts beside the body's, a measurement reads the feet, and a
 // foot is erased; a child is inserted as a function of the state. Expected values are written out in plain Eigen from
-// the pose's differences: a foot's difference is its step on the right side. The square-root, U-D, information, and
+// the pose's differences: a foot's difference is its step in the local frame. The square-root, U-D, information, and
 // square-root information forms insert a foot and a child as GaussianParams does, and erase them (#109).
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>

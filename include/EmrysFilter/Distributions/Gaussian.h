@@ -307,7 +307,7 @@ movePoseVectorsGivenRotation(
 }
 
 /** Shared implementation of conditional<GivenPath>() and conditionalWithEvidence<GivenPath>() given the rotation of
- * a PoseGroup, exact (docs/guide/groups.md, question 2).
+ * a PoseGroup, exact ([pose-parts]).
  *
  * Conditioning over the differences gives the Gaussian of the other blocks' differences given the rotation's step
  * \f$ \phi \f$ from the mean, which is fixed by the value given. A vector of the pose is
@@ -978,7 +978,7 @@ public:
      * Several paths name parts of one PoseGroup: its rotation and any of its vectors,
      * <tt>marginal<Attitude, Position>()</tt>, whose view is over the smaller pose of those parts, exactly, since
      * dropping vectors is a homomorphism of the group. A vector named without its pose's rotation fails to compile:
-     * its differences are steps in the pose's local frame (docs/guide/groups.md, question 2).
+     * its differences are steps in the pose's local frame ([pose-parts]).
      *
      * \sa class GaussianMarginal
      */

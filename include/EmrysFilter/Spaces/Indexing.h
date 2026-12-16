@@ -495,9 +495,8 @@ tagConditional(Space const & space, Condition condition)
     static_assert(
         OfValues || posePartOf<Space, GivenPath> == PosePart::none,
         "a conditional given a part of a PoseGroup is given its rotation, and of a Gaussian or a Gaussian mixture "
-        "(docs/guide/groups.md, question 2): a vector's differences are in the pose's local frame, so its value alone "
-        "gives "
-        "no residual in them. Condition on the rotation, or on the pose whole, or update by a measurement of the part"
+        "([pose-parts]): a vector's differences are in the pose's frame, so its value alone gives no residual in them. "
+        "Condition on the rotation, or on the pose whole, or update by a measurement of the part"
     );
     auto const given = pathCoordinates<GivenPath>(space);
     auto const target =
@@ -590,7 +589,7 @@ poseStarts(Space const & space)
  *
  * \returns \a make(target, smaller): the Coordinates of the rotation and the vectors \a Paths names, in that order,
  * and the smaller pose of the two, a PoseGroup of the rotation and those vectors. It is exact: dropping vectors is
- * a homomorphism of the group (docs/guide/groups.md, question 2).
+ * a homomorphism of the group ([pose-parts]).
  */
 template <typename Space, typename Make, typename First, typename... Paths>
 [[nodiscard]] auto
@@ -599,7 +598,7 @@ marginalOverPoseParts(Space const & space, Make make)
     static_assert(
         namesOnePoseWithItsRotation<Space, First, Paths...>,
         "a marginal over several paths is over parts of one PoseGroup, and names its rotation once: the rotation "
-        "with any of its vectors, marginal<Attitude, Position>() (docs/guide/groups.md, question 2)"
+        "with any of its vectors, marginal<Attitude, Position>() ([pose-parts])"
     );
     using UnitPath = typename PoseLocationOf<Space, First>::type::UnitPath;
     auto const & pose = poseAt<UnitPath>(space);
@@ -731,7 +730,7 @@ marginalOverJoinInput(Space const & space, Make make)
  * \returns \a make(target, targetSpace): with one path, the Coordinates of the subspace it names and that subspace;
  * with several, those of parts of one pose and its smaller pose (marginalOverPoseParts()). A vector of a pose named
  * without the pose's rotation fails to compile: its differences are steps in the pose's local frame, which mean nothing
- * without the rotation (docs/guide/groups.md, question 2).
+ * without the rotation ([pose-parts]).
  */
 template <typename Path, typename... Paths, typename Space, typename Make>
 [[nodiscard]] auto
@@ -752,7 +751,7 @@ marginalOverPath(Space const & space, Make make)
             "a vector of a PoseGroup has differences in the pose's local frame, which mean nothing without its "
             "rotation: "
             "name the rotation too, marginal<Attitude, Position>(), or convert the pose first, "
-            "asComposite(state).marginal<Position>() (docs/guide/groups.md, question 2)"
+            "asComposite(state).marginal<Position>() ([pose-parts])"
         );
         return make(pathCoordinates<Path>(space), pathSubspace<Path>(space));
     }
@@ -760,7 +759,7 @@ marginalOverPath(Space const & space, Make make)
 
 /** Shared implementation of marginal<Path>() for distributions of values, such as a particle set: the Coordinates
  * of the subspace \a Path names and that subspace, a vector of a pose included, whose values are in its own
- * coordinates (docs/guide/groups.md, question 2).
+ * coordinates ([pose-parts]).
  */
 template <typename Path, typename Space, typename Make>
 [[nodiscard]] auto

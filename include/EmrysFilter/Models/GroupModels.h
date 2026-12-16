@@ -1,12 +1,11 @@
 #pragma once
 
 /** \file
- * Models on a Lie group whose Jacobians are formed, not differentiated (docs/guide/groups.md, "Jacobians that do
- * not depend on the estimate" and open question 8; a prototype): localVelocity(), the motion of a group by a velocity
- * in its local frame, and observedInParent() and observedInLocal(), the two measurements of a PoseGroup that the
- * invariant extended Kalman filters are built on. Each returns its Jacobian in closed form [returned-jacobians], and
- * each measurement names the carry that suits it, so that a measurement by one of them needs neither a method nor a
- * carry: <tt>observe(sight, z)</tt>.
+ * Models on a Lie group whose Jacobians are formed, not differentiated ([group-models]): localVelocity(), the motion of
+ * a group by a velocity in its local frame, and observedInParent() and observedInLocal(), the two measurements of a
+ * PoseGroup that the invariant extended Kalman filters are built on. Each returns its Jacobian in closed form
+ * [returned-jacobians], and each measurement names the carry that suits it, so that a measurement by one of them needs
+ * neither a method nor a carry: <tt>observe(sight, z)</tt>.
  */
 
 #include <tuple>

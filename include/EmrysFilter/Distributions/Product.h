@@ -859,10 +859,10 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
  * own coordinates. On a PoseGroup that is exact: a factor on a vector is a density of the vector in
  * the pose's parent frame, and since a rotation keeps volumes, the product over a pose is the same
  * function as over the Composite of the same blocks. But the product has no moments() there: a
- * pose's covariance is over steps on its right side at its mean, which the factors do not have, and
+ * pose's covariance is over steps in its frame at its mean, which the factors do not have, and
  * %Gaussian factors over a pose's parts are not a %Gaussian over the pose. A filter's prior over a
  * pose is built by independent() over the Composite of its blocks, then asPose<>(). A marginal over
- * a pose's vector is its factor, without the rotation (docs/guide/groups.md, question 2).
+ * a pose's vector is its factor, without the rotation ([pose-parts]).
  *
  * A factor is a density or parameters (see ProductFactor), held by value. The product checks
  * parameters with toDensity() when it is built, and asserts that this succeeds; call their
@@ -1050,8 +1050,8 @@ public:
         static_assert(
             !internal::containsPose<Space_>(),
             "a product over a PoseGroup is a density of values and has no moments: a pose's covariance is over steps "
-            "on its right side, which its parts' factors do not give. Build a Gaussian over the Composite of its "
-            "blocks with independent(), then asPose<>() (docs/guide/groups.md, question 2)"
+            "in its frame, which its parts' factors do not give. Build a Gaussian over the Composite of its "
+            "blocks with independent(), then asPose<>() ([pose-parts])"
         );
         auto result = MomentsType{valueDimension(), differenceDimension()};
         result.mean().setZero();
@@ -1105,7 +1105,7 @@ public:
      *    subspace, which copies them.
      *
      * A factor on a vector of a PoseGroup is its marginal, without the pose's rotation: the factor
-     * is a density of the vector's values (docs/guide/groups.md, question 2).
+     * is a density of the vector's values ([pose-parts]).
      */
     template <typename Path>
     [[nodiscard]] decltype(auto)

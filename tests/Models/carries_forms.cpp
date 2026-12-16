@@ -1,4 +1,4 @@
-// The carries in the square-root and U-D forms' updates (#110, docs/guide/groups.md §5): carries::local(),
+// The carries in the square-root and U-D forms' updates ([covariance-carries]): carries::local(),
 // carries::parent(), and carries::reset() as an argument of observe() in a SqrtKalmanFilter and a UdKalmanFilter,
 // each compared with a KalmanFilter over the covariance form, which Models/carries.cpp checks against the published
 // invariant filters written out in plain Eigen. The state puts a pose between two linear blocks, so that the carry's

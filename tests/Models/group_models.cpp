@@ -1,5 +1,5 @@
-// The models on a Lie group whose Jacobians are formed in closed form (docs/guide/groups.md, open question 8; a
-// prototype; Models/GroupModels.h): localVelocity(), observedInParent(), and observedInLocal(). Each is checked against
+// The models on a Lie group whose Jacobians are formed in closed form ([group-models];
+// Models/GroupModels.h): localVelocity(), observedInParent(), and observedInLocal(). Each is checked against
 // the same model written as a plain function and differentiated automatically, and each measurement's carry against
 // the one named by hand. The error Jacobian of localVelocity() is the same at every estimate. The smoother's step
 // with carries::local() and carries::parent() is the invariant RTS smoother of van der Laan et al. (2020), written
@@ -815,7 +815,7 @@ TEST(GroupModels, ObservedInWorldMatchesTheFunctionAndCarriesNothing)
 
 // Under Iterated an invariant carry that matches its measurement's form takes the covariance of the linearization at
 // the prior, carried once over the whole step, while the mean iterates: the iterated invariant EKF of Goffin et al.
-// (2024), whose one iteration is the invariant EKF (docs/guide/groups.md, question 12). The noise is not isotropic, so
+// (2024), whose one iteration is the invariant EKF ([covariance-carries]). The noise is not isotropic, so
 // the last iterate's linearization would give another covariance.
 TEST(GroupModels, IteratedInvariantUpdateKeepsTheLinearizationAtThePrior)
 {
@@ -944,7 +944,7 @@ TEST(GroupModels, AFixedStepCachesTheTransitionOfAGroupAffineBlockInTheParentFra
 }
 
 // The invariant filter's steps, by a model that writes its Jacobian and the built-in measurements, differentiate
-// nothing: no call of the model's function is made in another scalar (docs/guide/groups.md, question 8).
+// nothing: no call of the model's function is made in another scalar ([group-models]).
 TEST(GroupModels, TheInvariantFilterDifferentiatesNothing)
 {
     int calls = 0;

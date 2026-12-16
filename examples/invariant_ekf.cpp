@@ -1,9 +1,9 @@
 // A body's attitude, velocity, and position estimated from an inertial unit and landmarks seen from the body,
 // started with its heading known only to 0.6 rad, by two extended Kalman filters that differ only in the state's space.
-// In the first the three are one Lie group, a PoseGroup, whose differences are steps on the right side: the
-// invariant extended Kalman filter. In the second they are three blocks of a Composite: the conventional filter.
-// The process model and the prior are the same objects for both, since a model names blocks by tag and each space
-// has them. The program simulates the body and the readings, runs both filters, and reports each one's errors and
+// In the first the three are one Lie group, a PoseGroup, whose differences are steps in its local frame, the
+// body's: the invariant extended Kalman filter. In the second they are three blocks of a Composite: the conventional
+// filter. The process model and the prior are the same objects for both, since a model names blocks by tag and each
+// space has them. The program simulates the body and the readings, runs both filters, and reports each one's errors and
 // the consistency of its covariance with them. It returns nonzero if the invariant filter's estimates are not
 // consistent with their covariances.
 
@@ -53,9 +53,9 @@ Eigen::Vector3d const gravity{0.0, 0.0, -9.81};
 // The inertial mechanization: the attitude turns by the gyroscope's reading less its bias, and the velocity and
 // position move under the accelerometer's reading turned to the world, plus gravity. The function reads and writes
 // the blocks by tag, so the same model serves the group and the Composite. It writes its Jacobian over the blocks'
-// own differences, the attitude's on the right side, and the library turns it into the group's differences, so neither
+// own differences, the attitude's in the body frame, and the library turns it into the group's differences, so neither
 // filter differentiates it. Its noise is the gyroscope's and the accelerometer's, both in the body frame, which is
-// the frame of the group's right-side differences.
+// the frame of the group's differences.
 [[nodiscard]] auto
 mechanization(double gyroDensity, double accelDensity)
 {
@@ -145,7 +145,7 @@ main()
 
     // The prior: the heading known to 0.6 rad, the tilt to 0.2 rad, the velocity to 1 m/s, and the position to
     // 2 m. The same thirteen values and twelve variances serve both spaces; in the group the velocity's and the
-    // position's are of steps on the right side, in the body frame, which for equal variances on the three axes is the
+    // position's are of steps in the body frame, which for equal variances on the three axes is the
     // same. The heading is no wider because each run's truth is drawn from the prior: at 1 rad a run in a few dozen
     // starts facing nearly backward, and from there the invariant filter's covariance does not match its error either.
     Emrys::ValueVector<GroupState> mean = Emrys::ValueVector<GroupState>::Zero();

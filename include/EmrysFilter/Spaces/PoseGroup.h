@@ -1,10 +1,10 @@
 #pragma once
 
 /** \file
- * The family of groups of a rotation and the vectors it turns (docs/guide/groups.md; a prototype, not yet a
- * decision): PoseGroup, which is \f$ SE(3) \f$ with one vector, \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with
- * a Repeated block among them, whose count is known at run time; and the Rotation concept, which says what a space
- * provides to head one. UnitQuaternion heads the groups of space, and a Periodic heading those of the plane,
+ * The family of groups of a rotation and the vectors it turns ([pose-groups]): PoseGroup, which is \f$ SE(3) \f$ with
+ * one vector, \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with a Repeated block among them, whose count is known at
+ * run time; and the Rotation concept, which says what a space provides to head one. UnitQuaternion heads the groups of
+ * space, and a Periodic heading those of the plane,
  * \f$ SE_k(2) \f$. Read Reset.h next.
  */
 
@@ -427,7 +427,7 @@ childrenFollowVectors(std::array<bool, Count> const & child)
 
 /** \ingroup Spaces
  * \brief A rotation followed by vectors that turn with it, as one Lie group: \f$ SE(3) \f$ with one vector,
- * \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with any number (docs/guide/groups.md).
+ * \f$ SE_2(3) \f$ with two, and \f$ SE_k(3) \f$ with any number ([pose-groups]).
  *
  * The blocks are the user's tags, as in a Composite, and a Repeated may be among the vectors, so that the group's
  * size is known only at run time:
@@ -445,7 +445,7 @@ childrenFollowVectors(std::array<bool, Count> const & child)
  * applied to every vector alike, and so in its \f$ \boxplus \f$ and \f$ \boxminus \f$: with \f$ V \f$ the rotation's
  * integratedRotation(), which for a UnitQuaternion is the left Jacobian of SO(3),
  * \f[ (R, v_i) \boxplus (\phi, \rho_i) = (R \, \mathrm{Exp}(\phi), \; v_i + R \, V(\phi) \, \rho_i). \f]
- * A vector's difference is then a step of that vector on the right side at the value: to first order
+ * A vector's difference is then a step of that vector in the local frame at the value: to first order
  * \f$ v_i + R \rho_i \f$. The extended Kalman filter on this space is the invariant extended Kalman filter of
  * \ref Barrau2017 "Barrau and Bonnabel (2017)", with the error they call left-invariant.
  *
@@ -542,7 +542,7 @@ public:
     static constexpr int RotationDifferenceDimension = Rd;  ///< the rotation's differences, which come first
 
     /** Writes through \a out, a square matrix of the vectors' size, the matrix by which the value \a x turns its
-     * vectors' right-side steps into left-side steps: the rotation matrix of its rotation.
+     * vectors' steps in the local frame into steps in the parent frame: the rotation matrix of its rotation.
      */
     template <typename X, typename Out>
     void
@@ -1284,7 +1284,7 @@ struct JoinedPose<std::tuple<First, Rest...>>
     static_assert(
         (std::is_same_v<R, std::tuple_element_t<0, PoseTupleOf<Rest>>> && ...),
         "a Join's inputs share one rotation, the same tag in each: Join<P1, P2> is the pose of poses that share a "
-        "rotation (docs/guide/groups.md, §3)"
+        "rotation ([pose-groups])"
     );
     using Vectors = decltype(std::tuple_cat(
         std::declval<typename PoseMembersOf<First, false>::type>(),
@@ -1322,7 +1322,7 @@ using JoinBaseOf = std::remove_pointer_t<typename JoinedPose<FlatJoinInputs<Pose
 
 /** \ingroup Spaces
  * \brief The pose of poses that share a rotation, the fiber product \f$ P_1 \times_{SO(3)} P_2 \f$
- * (docs/guide/groups.md, §3): one PoseGroup of their rotation, then every input's vectors in order, then every
+ * ([pose-groups]): one PoseGroup of their rotation, then every input's vectors in order, then every
  * input's children.
  *
  * \code
@@ -1363,7 +1363,7 @@ enum class PosePart
 {
     none,      ///< in no pose, or a pose whole
     rotation,  ///< the rotation of a pose, whose differences are its own
-    vectors    ///< among the vectors of a pose, whose differences are steps on the pose's right side
+    vectors    ///< among the vectors of a pose, whose differences are steps in the pose's frame
 };
 
 /** The pose that the block a path names is a part of: \a Unit is the path of the pose from the space the path was

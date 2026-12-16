@@ -2175,7 +2175,7 @@ takesFrameMark()
 /** Refuses at compile time the noise \a Part, a part of additiveNoise() or continuousNoise(), in the output space
  * \a Out where its frame is not said or has no meaning: a matrix on a vector of a PoseGroup names its frame,
  * localFrame(Q) or parentFrame(Q), and a mark of a frame goes on a part of a pose or on a Lie group whose product does
- * not commute, and on no other block (docs/guide/groups.md, questions 11 and 14).
+ * not commute, and on no other block ([pose-parts], [lie-groups]).
  */
 template <typename Out, typename Part>
 constexpr void
@@ -2197,7 +2197,7 @@ checkNoiseFrame()
                 takesFrameMark<Out, Path>(),
                 "localFrame(Q) and parentFrame(Q) place noise in a frame of a Lie group whose product does not "
                 "commute, on such a group or on a part of a PoseGroup; on a Composite a vector has no frame but its "
-                "coordinates, and Q is placed plain, on<Path>(Q) (docs/guide/groups.md, questions 11 and 14)"
+                "coordinates, and Q is placed plain, on<Path>(Q) ([pose-parts], [lie-groups])"
             );
         }
         else if constexpr (CovarianceExpression<X>)
@@ -2206,7 +2206,7 @@ checkNoiseFrame()
                 !onVector,
                 "a matrix of noise on a vector of a PoseGroup names its frame: place it as on<Path>(localFrame(Q)) "
                 "for noise in the body's frame, or on<Path>(parentFrame(Q)) for noise in the frame the pose is "
-                "expressed in (docs/guide/groups.md, questions 11 and 14)"
+                "expressed in ([pose-parts], [lie-groups])"
             );
         }
     }

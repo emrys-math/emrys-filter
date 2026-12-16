@@ -164,7 +164,162 @@ struct Body : Emrys::PoseGroup<Attitude, Velocity, Position> {};
 using State = Emrys::Composite<Body, Bias>;
 ```
 
-It holds the same values as `Composite<Attitude, Velocity, Position>` and names them by the same tags, so a model that reads or writes `Position` is written the same for both. What differs is the covariance: a vector's differences are steps on the pose's right side, which for this pose are steps in the body frame at the mean, not in the world frame, so `Emrys::plus<Body>(x, delta)` moves the position by the attitude's rotation of `delta`'s position part. A prior's variances for a vector, the covariance read back for one, and a matrix of noise placed on one are all in that frame. The Kalman filter on this space is the invariant extended Kalman filter, which converges from a large initial attitude error where the filter on the `Composite` grows overconfident, though not from one near a half turn. A measurement of a point fixed in the world and seen from the body, such as a landmark or a magnetic field, is `Emrys::observedInLocal<Body>(point, Emrys::on<Position>(1.0), noise)`, each vector the point is weighted by an `on()` among the arguments and one element of a `Repeated` vector `on(path<Feet>[k], c)`, and one of a point fixed in the body and seen in the world, such as a position fix, is `Emrys::observedInParent<Body>(...)`; each is observed with no method, `observe(model, z)`, as in [invariant_ekf.cpp](../examples/invariant_ekf.cpp). A process model that names the whole pose in `affine(path<Body>)` says that its dynamics are group-affine, $f(X \boxplus \delta) \boxminus f(X) = F \delta$ at every $X$, as an inertial unit's are with its readings known and a bias's are not; under `methods::linearized()` a fixed step then caches $F$, which the model's function writes (`writesJacobians()`), and a sigma-point method still spreads its points over the pose. This part of the library is a prototype (docs/guide/groups.md), and its names may change.
+It holds the same values as `Composite<Attitude, Velocity, Position>` and names them by the same tags, so a model that reads or writes `Position` is written the same for both. What differs is the product of two values, a rigid motion after another, and so its steps: a vector's differences are steps of the pose, and for this pose a step of the position is a step in the body frame at the mean, so `Emrys::plus<Body>(x, delta)` moves the position by the attitude's rotation of `delta`'s position part. A prior's variances for a vector, the covariance read back for one, and a matrix of noise placed on one are all in that frame. The Kalman filter on this space is the invariant extended Kalman filter of [Barrau and Bonnabel (2017)](reference/bibliography.md#Barrau2017), which converges from a large initial attitude error where the filter on the `Composite` grows overconfident, though not from one near a half turn, as [invariant_ekf.cpp](../examples/invariant_ekf.cpp) shows.
+
+### The family of poses
+
+`PoseGroup<R, Members...>` is a rotation `R` followed by the vectors it turns, then the poses that hang from it:
+
+- **The rotation** is a `UnitQuaternion`, which makes the group of space: $SE(3)$ with one vector, $SE_2(3)$ with two, and more for more. A `Periodic` heading in any unit makes the groups of the plane, one period being one turn. A rotation of your own heads a pose when it gives the three members that the `Rotation` concept lists.
+- **The vectors** are linear blocks of the size the rotation turns, `Linear<3>` or a `Repeated` of it, whose count is known at run time, as the contact points of [Hartley et al. (2020)](reference/bibliography.md#Hartley2020) or a map's landmarks are. They share the pose's rotation: a vector is the only way to share one.
+- **A child** is a `PoseGroup`, or a `Repeated` of them, whose rotation and vectors are in its parent's frame, the transform from the parent to the child, as a leg's joint is. Its steps are its own, so a pose with children is the product of its nodes' groups. Two bodies estimated each in the world are not parent and child but siblings, blocks of a `Composite`.
+- **`Join<P...>`** is the pose of poses that share a rotation: `Join<Body, Legs>` with the same attitude in both is one pose of the body's vectors and the legs'.
+
+Every member of another kind is a compile error.
+
+### The local frame and the parent frame
+
+A group whose product does not commute takes the frame of its differences as its last template parameter. `frames::Local`, the default, steps a value on its right, $X \boxplus \delta = X \, \mathrm{Exp}(\delta)$, so a pose's differences are in its own frame, a body's. `frames::Parent` steps it on its left, $\mathrm{Exp}(\delta) \, X$, so they are in the frame its value is written in, the world's. A pose's rotation is in the pose's frame, and so is each child:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-state -->
+```cpp
+// The attitude and position as one group, SE(3), with its differences in
+// the parent frame, the world's: X [+] d = Exp(d) X.
+struct WorldAttitude : Emrys::UnitQuaternion<Emrys::frames::Parent> {};
+struct Robot
+    : Emrys::PoseGroup<WorldAttitude, Position, Emrys::frames::Parent> {};
+using State = Emrys::Composite<Robot>;
+
+// Odometry's reading: the turn rate and the velocity in the robot's frame.
+struct Twist : Emrys::Linear<6> {};
+// A point's three coordinates, as a sensor reads them.
+struct Point : Emrys::Linear<3> {};
+```
+
+The frame changes no extended filter's estimate: the two frames' differences at a mean are related exactly by the group's adjoint, and `Emrys::asSpace<Target>(gaussian)` turns a Gaussian from one to the other, refusing any target but the same space with its frames changed. What the frame decides is the cost of each update, below: the update that keeps the error of the space's own frame carries its covariance by the identity. A filter whose updates are mostly landmarks seen from the body is cheapest in the parent frame, and one whose updates are mostly position fixes in the local frame. A group whose product commutes, such as a `Linear` or a `Periodic` block, has one frame and takes none (`isAbelian<S>`).
+
+### Models on a pose
+
+A model reads and writes a pose's parts by their tags, as it does a `Composite`'s, with the Jacobian over each block's own differences, and the library turns it into the pose's; models side by side in `blockwise()` may each write some parts of one pose. A matrix of noise placed on a pose's part names the frame it is in, `localFrame(Q)` or `parentFrame(Q)`, and the library turns it into the space's frame at each step; a number, noise equal on every axis, is the same in either frame and needs none. A process model that names the whole pose in `affine(path<Body>)` says that its dynamics are group-affine, $f(X \boxplus \delta) \boxminus f(X) = F \delta$ at every $X$, as an inertial unit's are with its readings known and a bias's are not; under `methods::linearized()` a fixed step then caches $F$, which the model's function writes (`writesJacobians()`).
+
+Three models are built in, each with its Jacobian in closed form, so nothing is differentiated at each step. `localVelocity<Group, Velocity>()` moves a group by a velocity in its local frame, such as odometry's, $X \, \mathrm{Exp}(u \, \Delta t)$. `observedInLocal<Pose>(b, ...)` measures a point fixed in the parent frame, such as a landmark, from the pose, $X^{-1} b$; `observedInParent<Pose>(b, ...)` measures a point fixed on the pose, such as an antenna, in the parent frame, $X b$. Each `on()` among their arguments weights a vector the point moves with, and one element of a `Repeated` vector is `on(path<Feet>[k], c)`:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-models -->
+```cpp
+// The robot moves by the twist over the step, X Exp(u dt). Odometry's
+// noise is in the robot's frame, which localFrame() says, and the library
+// turns it into the world's at each step; noise equal on every axis is the
+// same in either frame and is given as a number.
+auto motion() {
+    Eigen::Matrix3d const slip = Eigen::Vector3d{1e-4, 1e-4, 1e-3}.asDiagonal();
+    return Emrys::localVelocity<Robot, Twist>(Emrys::continuousNoise(
+        Emrys::on<WorldAttitude>(1e-5),
+        Emrys::on<Position>(Emrys::localFrame(slip))));
+}
+
+// A landmark fixed in the world, seen from the robot: X^-1 b.
+auto sighting(Eigen::Vector3d const & landmark) {
+    return Emrys::observedInLocal<Robot>(
+        landmark,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Point{}),
+        Emrys::additiveNoise(0.01 * Eigen::Matrix3d::Identity()));
+}
+
+// A satellite fix of an antenna fixed on the robot, at `antenna` in the
+// robot's frame, seen in the world: X b.
+auto fix(Eigen::Vector3d const & antenna) {
+    return Emrys::observedInParent<Robot>(
+        antenna,
+        Emrys::on<Position>(1.0),
+        Emrys::outputSpace(Point{}),
+        Emrys::additiveNoise(0.25 * Eigen::Matrix3d::Identity()));
+}
+```
+
+### The filter on a pose
+
+The filter is a `KalmanFilter` like any other:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-filter -->
+```cpp
+// At the origin facing along x, the heading known to 0.5 rad and the
+// position to 1 m, both in the world's frame.
+Emrys::ValueVector<State> mean;
+mean << Emrys::UnitQuaternion<>::identity(), 0.0, 0.0, 0.0;
+Emrys::DifferenceVector<State> const
+    variances{0.01, 0.01, 0.25, 1.0, 1.0, 1.0};
+auto const prior =
+    Emrys::GaussianParams<State>{mean, variances.asDiagonal()};
+auto filter = Emrys::KalmanFilter{motion(), prior};
+```
+
+An update computes its covariance at the prior mean and then moves the mean, and on a group what carries the covariance to the new mean is the update's choice, an argument of `observe()`: `carries::reset()`, the reset Jacobian, as on every other space; `carries::local()`, which keeps the local frame's error, the update of the left-invariant extended Kalman filter; or `carries::parent()`, which keeps the parent frame's, the right-invariant one's. A measurement whose Jacobian does not depend on the estimate under one of them is of a form that matches it, and `observedInParent()` and `observedInLocal()` name theirs, `local()` and `parent()`, so one filter mixes the two forms and each update needs neither a method nor a carry:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-step -->
+```cpp
+filter.propagate(dt, Emrys::sure<Twist>(twist));
+// Each model names its form, so it needs no method and no carry: the
+// sighting keeps the world frame's error, the fix the robot's.
+if (!filter.update(Emrys::observe(sighting(landmark), seen))
+    || !filter.update(Emrys::observe(fix(antenna), fixed))) {
+    break;
+}
+```
+
+Under `methods::iterated(methods::linearized())` the mean iterates and the covariance follows the carry, after the iterated invariant filter of [Goffin et al. (2024)](reference/bibliography.md#Goffin2024). A sigma-point method spreads its points in the space's frame, and its update carries by the reset unless it names a carry; under the carry of the space's own frame it is the unscented filter on Lie groups of [Brossard, Barrau, and Bonnabel (2020)](reference/bibliography.md#Brossard2020), and the reference of `carries` says where it departs from theirs:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-carry -->
+```cpp
+// A sigma-point method spreads its points in the space's frame, and
+// its update carries the covariance by the reset unless it names a
+// carry, here the one that keeps the world frame's error.
+auto const spread = Emrys::update(
+    filter.state(),
+    Emrys::observe(
+        Emrys::methods::unscented(),
+        sighting(landmark),
+        seen,
+        Emrys::carries::parent()));
+```
+
+The square-root and U-D forms take every carry by carrying their factors; the information forms take only the reset, since even the identity carry moves their reference to the posterior mean, which they do not solve for. A smoother takes a carry too, the reset by default, and under `local()` or `parent()` its step is the invariant Rauch-Tung-Striebel smoother of [van der Laan et al. (2020)](reference/bibliography.md#VanDerLaan2020) ([smoothers.md](smoothers.md)); every other step that moves a mean resets.
+
+### Parts of a pose as distributions
+
+A part of a pose is its rotation alone, or its rotation with any of its vectors, or any node of its tree: `marginal<Position>()` of a state over `Body` is a Gaussian over the pose of its attitude and position, in the pose's frame, and is exact. A pose's vectors without its rotation are not a part, since a step of a vector is a step of the pose, and so are not a marginal; a conditional given the rotation is the Gaussian of the vectors in their own coordinates, and `asComposite()` turns a Gaussian over a pose into one over the `Composite` of its blocks, each vector's differences turned into its own coordinates at the mean, which `asPose<P>()` undoes; both are first order. `independent()` and `join()` put parts together whose errors are independent, and `insert<Path>(state, element, method, model, inputs...)` grows a `Repeated` block by what a model computes from the state, such as a new landmark seen from the pose, with its correlation with the pose:
+
+<!-- snippet: tests/pages/manifolds.cpp robot-local robot-parts -->
+```cpp
+// The same group with its differences in its local frame, the robot's.
+struct Attitude : Emrys::UnitQuaternion<> {};
+struct LocalRobot : Emrys::PoseGroup<Attitude, Position> {};
+
+auto const & state = filter.state();
+// The position's covariance in the world's coordinates, its lower
+// triangle: asComposite() turns each vector's differences into its own
+// coordinates at the mean.
+auto const blocks = Emrys::asComposite(state);
+Eigen::Matrix3d const where = blocks.marginal<Position>().covarianceLower();
+// Given the attitude, the position is a Gaussian in its coordinates.
+Eigen::Vector4d const attitude = state.mean().head<4>();
+auto const given =
+    state.conditional<Emrys::TagPath<Robot, WorldAttitude>>(attitude);
+// The same estimate in the robot's frame, exact at the mean.
+auto const local = Emrys::asSpace<Emrys::Composite<LocalRobot>>(state);
+```
+
+### A rotation's chart
+
+A `UnitQuaternion`'s differences are rotation vectors by default, and its second template parameter names another chart, a vectorial parameterization of rotation in the sense of [Bauchau and Trainelli (2003)](reference/bibliography.md#Bauchau2003), written as [Barfoot, Forbes, and D'Eleuterio (2021)](reference/bibliography.md#Barfoot2021) write them: `charts::Cayley<m>`, the higher-order Cayley transforms, of which `Cayley<1>` is the Gibbs vector and `Cayley<2>` the modified Rodrigues parameters, and `charts::GeneralizedRodrigues<a>`, the attitude error of the unscented filter of [Crassidis and Markley (2003)](reference/bibliography.md#Crassidis2003). Every chart agrees with the rotation vector to first order, so it changes no extended filter's estimate, but it changes where a sigma-point method puts its points. A pose takes its rotation's chart:
+
+<!-- snippet: tests/pages/manifolds.cpp rotation-chart -->
+```cpp
+// An attitude whose differences are modified Rodrigues parameters, as some
+// unscented attitude filters spread them, in place of a rotation vector.
+struct RodriguesAttitude
+    : Emrys::UnitQuaternion<Emrys::frames::Local, Emrys::charts::Cayley<2>> {};
+```
 
 ## The other curved coordinates
 
@@ -255,6 +410,8 @@ auto const updated = filter.update(
 
 A space written from scratch is one block: a path can name it, as `path<Gain>` does, but not reach inside it.
 
+A space of your own is a Lie group, and serves where the library needs one, such as in `localVelocity()`, when it also gives the members the `LieGroup` concept lists: the product, the inverse, the identity, the exponential and the logarithm, the adjoint, and the right Jacobian, each writing through `out` as `plus()` does, and a frame if its product does not commute. `Checks/GroupChecks.h`, which no umbrella header includes, checks those members against each other and against `plus()` and `minus()`; `Emrys::checks::checkGroup(space, a, b, d)` runs every relation at two values and a step, for a test of your own to call.
+
 ## Sources
 
-The $\boxplus$ and $\boxminus$ operators over a state space are those of [Hertzberg, Wagner, Frese, and Schröder (2013)](reference/bibliography.md#Hertzberg2013), and the attitude's are the right-hand ones of [Solà, Deray, and Atchuthan (2018)](reference/bibliography.md#Sola2018) on SO(3), whose right Jacobian is its reset Jacobian.
+The $\boxplus$ and $\boxminus$ operators over a state space are those of [Hertzberg, Wagner, Frese, and Schröder (2013)](reference/bibliography.md#Hertzberg2013), and a group's in its local frame are the right-hand ones of [Solà, Deray, and Atchuthan (2018)](reference/bibliography.md#Sola2018), whose right Jacobian is the attitude's reset Jacobian. The groups of a rotation and its vectors, the invariant filters on them, and the two frames' errors are those of [Barrau and Bonnabel (2017)](reference/bibliography.md#Barrau2017).

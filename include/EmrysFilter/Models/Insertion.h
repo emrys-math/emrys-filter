@@ -1,7 +1,7 @@
 #pragma once
 
 /** \file
- * Growing a state by what a model computes from it (docs/guide/groups.md, question 3):
+ * Growing a state by what a model computes from it:
  * insert<Path>(state, element, method, model, inputs...), which inserts into a resizable block of a %Gaussian state,
  * in any of its forms, the output of a measurement model at the state, with the covariance and the cross-covariance
  * that the method gives it. A new landmark seen from a pose, or a foot placed through a leg's kinematics, is
@@ -252,8 +252,9 @@ insertLinearized(State & state, Eigen::Index element, Linearization const & line
  * statistical linearization, and its \f$ e \f$ holds the linearization's error.
  *
  * Where the block is among the vectors of a PoseGroup, the model computes the new vector in the world frame, as
- * it would a measurement, and its differences, in the world frame, are turned to the pose's right side by the
- * rotation at the state's mean, as every vector's differences in that pose are. Where the block is a Repeated of a
+ * it would a measurement, and its differences, in the world frame, are taken to the pose's differences at the state's
+ * mean as every vector's in that pose are: turned by the rotation in the local frame, and less the rotation's step
+ * turning the vector in the parent frame. Where the block is a Repeated of a
  * pose's children, the model computes the new child's pose in its parent's frame, and its differences are the method's,
  * by the child's own minus(), with no turn by the parent's rotation.
  *

@@ -367,7 +367,7 @@ struct Arm : PoseGroup<Orientation, Lever, Offset>
 
 // A product over a pose is a density of its parts' values, each vector in the pose's parent frame:
 // the same function as the product over the Composite of the same blocks, since a rotation keeps
-// volumes (docs/guide/groups.md, question 2). A vector's marginal is its factor, without the
+// volumes ([pose-parts]). A vector's marginal is its factor, without the
 // rotation, and given the rotation the vectors' factors are left, over the Composite of them.
 TEST(UnequalDimensions, ProductOverAPose)
 {

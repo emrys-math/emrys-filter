@@ -766,7 +766,7 @@ struct HeldOf<InFrame<Frame, M>>
  * it is plain. A scalar is placed on any block as it is, in the frame of the block's differences, and marked it says
  * its frame where that matters: on a pose's rotation, \f$ R (s I) R^T = s I \f$ keeps its own block, and the turn adds
  * only how the rotation's noise moves the vectors, with no rotation matrix; on a vector it means the same in either
- * frame (docs/guide/groups.md, questions 11 and 14).
+ * frame ([pose-parts], [lie-groups]).
  */
 template <typename X>
     requires CovarianceExpression<X> || std::is_arithmetic_v<X>
