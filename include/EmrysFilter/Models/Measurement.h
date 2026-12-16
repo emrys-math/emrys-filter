@@ -53,6 +53,47 @@ namespace Emrys
 namespace internal
 {
 
+/** \returns \f$ P_{xS} \f$, the covariance of the whole state with the coordinates \a reads reads, as a \a Result, from
+ * \a lower, the lower triangle of the state's covariance: where the coordinates read are one run, its columns of the
+ * symmetric matrix, copied by blocks, and otherwise coefficient by coefficient through the indices.
+ */
+template <typename Result, typename Reads, typename Lower>
+[[nodiscard]] Result
+stateReadCovariance(Eigen::MatrixBase<Lower> const & lower, Reads const & reads)
+{
+    auto const & indices = reads.differenceIndices();
+    Eigen::Index const n = lower.rows();
+    Eigen::Index const size = indices.size();
+    bool run = size > 0;
+    for (Eigen::Index i = 1; run && i < size; ++i)
+    {
+        run = indices(i) == indices(0) + i;
+    }
+    if (!run)
+    {
+        auto const all = consecutiveIndices<Result::RowsAtCompileTime, Result::MaxRowsAtCompileTime>(0, n);
+        return Result{lowerSymmetricBlock(lower, all, indices)};
+    }
+    Eigen::Index const start = indices(0);
+    Eigen::Index const after = n - start - size;
+    Result result(n, size);
+    if constexpr (Result::RowsAtCompileTime != Eigen::Dynamic && Result::RowsAtCompileTime == Result::ColsAtCompileTime)
+    {
+        // The whole state: the symmetric matrix itself.
+        result.template triangularView<Eigen::Lower>() = lower;
+        result.template triangularView<Eigen::StrictlyUpper>() = lower.transpose();
+    }
+    else
+    {
+        result.topRows(start) = lower.block(start, 0, size, start).transpose();
+        auto own = result.middleRows(start, size);
+        own.template triangularView<Eigen::Lower>() = lower.block(start, start, size, size);
+        own.template triangularView<Eigen::StrictlyUpper>() = lower.block(start, start, size, size).transpose();
+        result.bottomRows(after) = lower.block(start + size, start, after, size);
+    }
+    return result;
+}
+
 /** The body of updateInto(): the update of \a prior by \a resolved, its measurement resolved against
  * the prior's space (ResolvedMeasurement), with the posteriors put where \a sink says, each branch's
  * NIS and log-likelihood computed with the gain when \a Statistics (decisions.md
@@ -87,11 +128,9 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
     auto const f = ResolvedFunction{resolved};
     auto const & method = resolved.method();
     using Method = std::remove_cvref_t<decltype(method)>;
-    auto const all = internal::consecutiveIndices<N, NMax>(0, prior.differenceDimension());
     // The covariance of the whole state with the blocks read, P_xS.
     using StateReadMatrix = internal::MatrixOf<Scalar, N, Reads::DifferenceSize, NMax, Reads::DifferenceMaxSize>;
-    StateReadMatrix const stateRead =
-        internal::lowerSymmetricBlock(covarianceLowerOf(prior), all, reads.differenceIndices());
+    StateReadMatrix const stateRead = stateReadCovariance<StateReadMatrix>(covarianceLowerOf(prior), reads);
 
     if constexpr (isLinearizedAbout<Reference>)
     {
@@ -1012,8 +1051,7 @@ iterateEachForUpdate(
         Prior const & prior = stateAt(i);
         Scalar * const r = record(i);
         auto const read = readOf(i);
-        auto const all = consecutiveIndices<N, NMax>(0, prior.differenceDimension());
-        StateReadMatrix const stateRead = lowerSymmetricBlock(covarianceLowerOf(prior), all, reads.differenceIndices());
+        StateReadMatrix const stateRead = stateReadCovariance<StateReadMatrix>(covarianceLowerOf(prior), reads);
         ReadVector const readMean = read.mean();
         auto const scale = iterationScale(covarianceLowerOf(prior), Scalar(method.tolerance));
         auto const considered = consideredRows(resolved, prior.space());

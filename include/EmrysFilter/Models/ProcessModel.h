@@ -3556,6 +3556,40 @@ struct FramedNoisePart
         maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>>
         q;
 
+    /// the group's difference dimension, where it is fixed
+    static constexpr int Dimension = valueDimensionAtCompileTime<DifferenceSpace<Unit>>;
+
+    /// whether the group's difference dimension is fixed, so that parts of one group are turned together (turnAll())
+    static constexpr bool Fixed = Dimension != Eigen::Dynamic;
+
+    /// a square over the group's differences, where they are fixed
+    using Square = Eigen::Matrix<Scalar, Dimension, Dimension>;
+
+    /** Adds the part's block, as placed, into \a placed. */
+    void
+    place(Square & placed) const
+    {
+        Eigen::Index const n = q.rows();
+        placed.block(start, start, n, n) += q;
+    }
+
+    /** Takes \a placed, the blocks of one or more parts of the group as placed, which were added so to \a m, a
+     * covariance over the state's differences, into the group's differences at \a next, the state's values:
+     * \f$ m \mathrel{+}= \mathrm{Ad} \, Q_p \, \mathrm{Ad}^T - Q_p \f$ over the group's differences, with
+     * \f$ \mathrm{Ad} \f$ that of \f$ X \f$, or of \f$ X^{-1} \f$ when \a Inverse, in the group's fixed size, so the
+     * products unroll.
+     */
+    template <typename M, typename Next>
+    void
+    turnPlaced(M & m, Next const & next, Square const & placed) const
+    {
+        auto const adjoint = adjointAt(next);
+        Square aq;
+        aq.noalias() = adjoint * placed;
+        m.template block<Dimension, Dimension>(differences, differences).noalias() += aq * adjoint.transpose();
+        m.template block<Dimension, Dimension>(differences, differences) -= placed;
+    }
+
     /** Takes the part's block in \a m, a covariance over the state's differences in which it was added as placed,
      * into the group's differences at \a next, the state's values: \f$ m \mathrel{+}= A q A^T \f$ over the group's
      * differences, with \f$ A \f$ the part's columns of \f$ \mathrm{Ad}_X \f$, or of \f$ \mathrm{Ad}_X^{-1} \f$ when
@@ -3565,27 +3599,16 @@ struct FramedNoisePart
     void
     turn(M & m, Next const & next) const
     {
-        ValueVector<Unit, Scalar> at = next.segment(values, valueDimension(unit)).template cast<Scalar>();
-        if constexpr (Inverse)
+        if constexpr (Fixed)
         {
-            at = Emrys::inverse(unit, at);
-        }
-        auto const adjoint = Emrys::adjoint(unit, at);
-        Eigen::Index const n = q.rows();
-        constexpr int D = valueDimensionAtCompileTime<DifferenceSpace<Unit>>;
-        if constexpr (D != Eigen::Dynamic)
-        {
-            // In the group's fixed size, the part's block placed among zeros, so the products unroll.
-            using Square = Eigen::Matrix<Scalar, D, D>;
             Square placed = Square::Zero();
-            placed.block(start, start, n, n) = q;
-            Square aq;
-            aq.noalias() = adjoint * placed;
-            m.template block<D, D>(differences, differences).noalias() += aq * adjoint.transpose();
-            m.template block<D, D>(differences, differences) -= placed;
+            place(placed);
+            turnPlaced(m, next, placed);
         }
         else
         {
+            auto const adjoint = adjointAt(next);
+            Eigen::Index const n = q.rows();
             Eigen::Index const d = differenceDimension(unit);
             auto const a = adjoint.middleCols(start, n);
             Eigen::Matrix<
@@ -3601,7 +3624,83 @@ struct FramedNoisePart
             m.block(differences + start, differences + start, n, n) -= q;
         }
     }
+
+private:
+
+    /** \returns the adjoint of the group's value in \a next, or of its inverse when \a Inverse */
+    template <typename Next>
+    [[nodiscard]] auto
+    adjointAt(Next const & next) const
+    {
+        ValueVector<Unit, Scalar> at = next.segment(values, valueDimension(unit)).template cast<Scalar>();
+        if constexpr (Inverse)
+        {
+            at = Emrys::inverse(unit, at);
+        }
+        return Emrys::adjoint(unit, at);
+    }
 };
+
+/** Turns the parts \a parts, FramedNoisePart, in \a m at \a next, as FramedNoisePart::turn() does, each run of parts of
+ * one group in a fixed size placed in one square and turned once, by one adjoint.
+ */
+template <typename M, typename Next>
+void
+turnAll(M &, Next const &)
+{}
+
+/** turnAll() with \a head's group's square \a placed open: the parts \a rest that follow of the same group are placed
+ * in it, and it is turned before the rest.
+ */
+template <typename M, typename Next, typename Part>
+void
+turnRun(M & m, Next const & next, Part const & head, typename Part::Square & placed)
+{
+    head.turnPlaced(m, next, placed);
+}
+
+/// \overload
+template <typename M, typename Next, typename Part, typename First, typename... Rest>
+void
+turnRun(
+    M & m,
+    Next const & next,
+    Part const & head,
+    typename Part::Square & placed,
+    First const & first,
+    Rest const &... rest
+)
+{
+    if constexpr (std::is_same_v<First, Part>)
+    {
+        if (first.values == head.values)
+        {
+            first.place(placed);
+            turnRun(m, next, head, placed, rest...);
+            return;
+        }
+    }
+    head.turnPlaced(m, next, placed);
+    turnAll(m, next, first, rest...);
+}
+
+/// \overload
+template <typename M, typename Next, typename Part, typename... Rest>
+void
+turnAll(M & m, Next const & next, Part const & part, Rest const &... rest)
+{
+    if constexpr (Part::Fixed)
+    {
+        typename Part::Square placed = Part::Square::Zero();
+        part.place(placed);
+        turnRun(m, next, part, placed, rest...);
+    }
+    else
+    {
+        part.turn(m, next);
+        turnAll(m, next, rest...);
+    }
+}
 
 /** A process noise \f$ Q \f$ with parts placed in the other frame than their group's: \a raw, every part placed as
  * given, and \a parts, a tuple of FramedNoisePart, which noiseAt() turns at the step's mean. \a Raw and \a Parts may
@@ -3656,7 +3755,7 @@ noiseAt(Noise const & noise, [[maybe_unused]] Next const & next)
         Matrix m = denseCovariance<Matrix>(noise.raw);
         std::apply(
             [&](auto const &... part) {
-                (part.turn(m, next), ...);
+                turnAll(m, next, part...);
             },
             noise.parts
         );
