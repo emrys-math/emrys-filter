@@ -292,7 +292,9 @@ TEST(UdFilter, AGateDecidesBeforeTheStateIsWritten)
     auto const direct = plain.update(near);
     ASSERT_TRUE(passed && direct);
     EXPECT_TRUE(passed->accepted);
-    EXPECT_EQ(passed->branches[0].nis(), direct->branches[0].nis());
+    // The gate's NIS is summed over the update's scalars; the plain update keeps none, so its Innovation computes
+    // the NIS from S when asked (#123). The two agree to rounding.
+    EXPECT_NEAR(passed->branches[0].nis(), direct->branches[0].nis(), 1e-12 * direct->branches[0].nis());
     EXPECT_TRUE(filter.state().unitUpper() == plain.state().unitUpper());
     EXPECT_TRUE(filter.state().diagonal() == plain.state().diagonal());
 }

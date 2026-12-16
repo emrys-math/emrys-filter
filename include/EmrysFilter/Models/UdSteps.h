@@ -243,6 +243,7 @@ private:
  */
 template <
     typename Carry = carries::Reset,
+    bool Statistics = true,
     typename Space,
     typename Scalar,
     typename MeasurementSpace,
@@ -265,6 +266,9 @@ foldIntoUd(
     using Jacobian = typename Linearization::JacobianMatrix;
     using Difference = typename Form::DifferenceVectorType;
     constexpr bool Considers = K > 0;
+    // The NIS and log-determinant, where the caller reads them or an acceptor asks for the NIS; otherwise the
+    // Innovation computes them from S if they are asked for, as the covariance form's does.
+    constexpr bool KeepsStatistics = Statistics || acceptsByNis<Accept>;
     constexpr int N = Form::DifferenceDimensionAtCompileTime;
     constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
     constexpr int M = Jacobian::RowsAtCompileTime;
@@ -357,8 +361,11 @@ foldIntoUd(
             factors = prior;
             return std::unexpected{GaussianError::NotPositiveDefinite};
         }
-        statistics.nis += innovation * innovation / variance;
-        statistics.logDeterminant += Eigen::numext::log(variance);
+        if constexpr (KeepsStatistics)
+        {
+            statistics.nis += innovation * innovation / variance;
+            statistics.logDeterminant += Eigen::numext::log(variance);
+        }
         step += gain * (innovation / variance);
         if constexpr (Considers)
         {
@@ -432,9 +439,17 @@ foldIntoUd(
         state.setUd(modifiedWeightedGramSchmidt(carried, factors.diagonal));
     }
     state.setMean(Emrys::plus(space, start, step));
-    return oneBranch(
-        Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
-    );
+    auto const reported = [&]() -> std::optional<InnovationStatistics<Scalar>> {
+        if constexpr (KeepsStatistics)
+        {
+            return statistics;
+        }
+        else
+        {
+            return std::nullopt;
+        }
+    }();
+    return oneBranch(Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), reported});
 }
 
 /** \a state, a U-D form, conditioned in place on \a measurement, whose noise has one component, by the
@@ -488,7 +503,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoUd<Carry>(state, linearization, accept, considered);
+                return foldIntoUd<Carry, Statistics>(state, linearization, accept, considered);
             }
         );
     }
@@ -506,7 +521,7 @@ updateInPlace(
                     state,
                     resolved,
                     [&](auto & copy, auto const & linearization) {
-                        return foldIntoUd<Uncarried>(copy, linearization, AcceptEvery{}, considered);
+                        return foldIntoUd<Uncarried, false>(copy, linearization, AcceptEvery{}, considered);
                     },
                     [](auto const & copy) {
                         return typename UdGaussianParams<Space, Scalar>::UdType{copy.ud()};
@@ -518,16 +533,20 @@ updateInPlace(
                 return std::monostate{};
             }
         }();
-        using Result = decltype(foldIntoUd<Carry>(state, iterated->linearization, accept, considered, kept));
+        using Result =
+            decltype(foldIntoUd<Carry, Statistics>(state, iterated->linearization, accept, considered, kept));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoUd<Carry>(state, iterated->linearization, accept, considered, kept), *iterated);
+        return withIterations(
+            foldIntoUd<Carry, Statistics>(state, iterated->linearization, accept, considered, kept),
+            *iterated
+        );
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoUd<Carry>(
+        return foldIntoUd<Carry, Statistics>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
             accept,
@@ -546,7 +565,7 @@ updateInPlace(
                 resolved
             ),
             [&](auto const & linearization) {
-                return foldIntoUd<Carry>(state, linearization, accept, considered);
+                return foldIntoUd<Carry, Statistics>(state, linearization, accept, considered);
             }
         );
     }
@@ -571,7 +590,8 @@ propagateUd(
     using Form = UdGaussianParams<Space, Scalar>;
     constexpr int N = Form::DifferenceDimensionAtCompileTime;
     constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
-    using Stacked = MatrixOf<Scalar, N, sizeSum<N, N>, NMax, sizeSum<NMax, NMax>>;
+    // Row-major, so that the Gram-Schmidt's operations on whole rows read contiguous coefficients (#123).
+    using Stacked = Eigen::Matrix<Scalar, N, sizeSum<N, N>, Eigen::RowMajor, NMax, sizeSum<NMax, NMax>>;
     using StackedWeights = MatrixOf<Scalar, sizeSum<N, N>, 1, sizeSum<NMax, NMax>, 1>;
     Eigen::Index const n = state.differenceDimension();
     Stacked stacked(n, 2 * n);
