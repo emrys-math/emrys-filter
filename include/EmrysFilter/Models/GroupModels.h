@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/NamedArguments.h>
@@ -35,7 +36,8 @@ namespace internal
  * \f$ w = u \, \Delta t \f$ the step \a step and \a moved the value \f$ X' \f$, over the differences of the group
  * \a group and of the velocity, in the frame of each block of the group: \f$ \mathrm{Ad}_{\mathrm{Exp}(-w)} \f$ and
  * \f$ \Delta t \, J_r(w) \f$ in the local frame, and the identity and \f$ \Delta t \, \mathrm{Ad}_{X'} J_r(w) \f$ in
- * the parent frame, where the step on the right is moved to the left.
+ * the parent frame, where the step on the right is moved to the left. The velocity's block is left as it is unless
+ * \a velocity.
  */
 template <typename T, typename G, typename Moved, typename Step, typename GroupBlock, typename VelocityBlock>
 void
@@ -45,7 +47,8 @@ localVelocityJacobians(
     Step const & step,
     T dt,
     GroupBlock && groupBlock,
-    VelocityBlock && velocityBlock
+    VelocityBlock && velocityBlock,
+    bool velocity
 )
 {
     if constexpr (IsBlockwiseGroup<G>)
@@ -59,7 +62,8 @@ localVelocityJacobians(
                     step.segment(dv, dn),
                     dt,
                     groupBlock.block(dv, dv, dn, dn),
-                    velocityBlock.block(dv, dv, dn, dn)
+                    velocityBlock.block(dv, dv, dn, dn),
+                    velocity
                 );
             }
         );
@@ -67,12 +71,18 @@ localVelocityJacobians(
     else if constexpr (isParentFrame<G>)
     {
         groupBlock.setIdentity();
-        velocityBlock = dt * (Emrys::adjoint(group, moved) * Emrys::rightJacobian(group, step));
+        if (velocity)
+        {
+            velocityBlock = dt * (Emrys::adjoint(group, moved) * Emrys::rightJacobian(group, step));
+        }
     }
     else
     {
         groupBlock = Emrys::adjoint(group, Emrys::exp(group, (-step).eval()));
-        velocityBlock = dt * Emrys::rightJacobian(group, step);
+        if (velocity)
+        {
+            velocityBlock = dt * Emrys::rightJacobian(group, step);
+        }
     }
 }
 
@@ -89,11 +99,39 @@ struct LocalVelocityStep
     [[nodiscard]] auto
     operator()(In const & in, Out const & out, X const & x, TimeScalar dt) const
     {
+        return step(in, out, x, dt, true);
+    }
+
+    /** \returns the call's step with the velocity's columns zero unless \a wanted, one flag per block read in the
+     * order of reads(), the group's then the velocity's, or EveryBlock, asks for them: a sure velocity's are never
+     * read
+     */
+    template <typename Wanted, typename In, typename Out, typename X, typename TimeScalar>
+    [[nodiscard]] auto
+    withWanted(Wanted const & wanted, In const & in, Out const & out, X const & x, TimeScalar dt) const
+    {
+        if constexpr (std::is_same_v<Wanted, EveryBlock>)
+        {
+            return step(in, out, x, dt, true);
+        }
+        else
+        {
+            return step(in, out, x, dt, wanted[1]);
+        }
+    }
+
+private:
+
+    /** \returns the step, with the velocity's columns when \a velocity */
+    template <typename In, typename Out, typename X, typename TimeScalar>
+    [[nodiscard]] static auto
+    step(In const & in, Out const & out, X const & x, TimeScalar dt, bool velocity)
+    {
         using T = ScalarOf<X>;
         auto const & group = pathBlock<Group>(in);
         using G = std::remove_cvref_t<decltype(group)>;
         ValueVector<G, T> const value = block<Group>(in, x);
-        DifferenceVector<G, T> const step = T(dt) * block<Velocity>(in, x);
+        DifferenceVector<G, T> const turn = T(dt) * block<Velocity>(in, x);
         using JacobianMatrix = MatrixOf<
             T,
             valueDimensionAtCompileTime<DifferenceSpace<Out>>,
@@ -102,14 +140,15 @@ struct LocalVelocityStep
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
         JacobianMatrix jacobian = JacobianMatrix::Zero(differenceDimension(out), differenceDimension(in));
         // The step is on the right in either frame: plus() steps on the left in the parent frame.
-        ValueVector<G, T> const moved = Emrys::compose(group, value, Emrys::exp(group, step));
+        ValueVector<G, T> const moved = Emrys::compose(group, value, Emrys::exp(group, turn));
         localVelocityJacobians(
             group,
             moved,
-            step,
+            turn,
             T(dt),
             diffBlock<Group, Group>(out, in, jacobian),
-            diffBlock<Group, Velocity>(out, in, jacobian)
+            diffBlock<Group, Velocity>(out, in, jacobian),
+            velocity
         );
         auto y = zeros<T>(out);
         block<Group>(out, y) = moved;

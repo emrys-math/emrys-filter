@@ -3571,20 +3571,35 @@ struct FramedNoisePart
             at = Emrys::inverse(unit, at);
         }
         auto const adjoint = Emrys::adjoint(unit, at);
-        Eigen::Index const d = differenceDimension(unit);
         Eigen::Index const n = q.rows();
-        auto const a = adjoint.middleCols(start, n);
-        Eigen::Matrix<
-            Scalar,
-            Eigen::Dynamic,
-            Eigen::Dynamic,
-            Eigen::ColMajor,
-            maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>,
-            maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>>
-            aq(d, n);
-        aq.noalias() = a * q;
-        m.block(differences, differences, d, d).noalias() += aq * a.transpose();
-        m.block(differences + start, differences + start, n, n) -= q;
+        constexpr int D = valueDimensionAtCompileTime<DifferenceSpace<Unit>>;
+        if constexpr (D != Eigen::Dynamic)
+        {
+            // In the group's fixed size, the part's block placed among zeros, so the products unroll.
+            using Square = Eigen::Matrix<Scalar, D, D>;
+            Square placed = Square::Zero();
+            placed.block(start, start, n, n) = q;
+            Square aq;
+            aq.noalias() = adjoint * placed;
+            m.template block<D, D>(differences, differences).noalias() += aq * adjoint.transpose();
+            m.template block<D, D>(differences, differences) -= placed;
+        }
+        else
+        {
+            Eigen::Index const d = differenceDimension(unit);
+            auto const a = adjoint.middleCols(start, n);
+            Eigen::Matrix<
+                Scalar,
+                Eigen::Dynamic,
+                Eigen::Dynamic,
+                Eigen::ColMajor,
+                maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>,
+                maxValueDimensionAtCompileTime<DifferenceSpace<Unit>>>
+                aq(d, n);
+            aq.noalias() = a * q;
+            m.block(differences, differences, d, d).noalias() += aq * a.transpose();
+            m.block(differences + start, differences + start, n, n) -= q;
+        }
     }
 };
 
@@ -4619,7 +4634,17 @@ private:
             Eigen::Index{0},
             std::tuple<Inputs const &...>{inputs...}
         );
-        return vectorReturned(callForm(model().function(), m_in, m_out, x, dt));
+        // A function that takes the blocks wanted is not asked for a sure input's columns, which no step reads.
+        constexpr std::size_t Blocks = std::tuple_size_v<InputBlocks<In>>;
+        if constexpr (Base::template everyBlockSpread<Blocks>())
+        {
+            return vectorReturned(callForm(model().function(), m_in, m_out, x, dt));
+        }
+        else
+        {
+            constexpr auto wanted = Base::template spreadBlocks<Blocks>();
+            return vectorReturned(callWantedForm(model().function(), wanted, m_in, m_out, x, dt));
+        }
     }
 
     /** Writes the function's result \a value, a vector in the output space, into the written blocks

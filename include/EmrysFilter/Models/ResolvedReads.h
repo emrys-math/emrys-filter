@@ -1534,6 +1534,43 @@ public:
         return wanted;
     }
 
+    /** \returns which blocks of the function's input have a spread, so that a step needs their Jacobian, one flag
+     * per block in order: the blocks of the state and the uncertain inputs, and not a sure input; every block of a
+     * whole-state model's input, which is its one block
+     */
+    template <std::size_t Blocks>
+    [[nodiscard]] static constexpr std::array<bool, Blocks>
+    spreadBlocks()
+    {
+        std::array<bool, Blocks> wanted{};
+        if constexpr (Blocks == ItemCount)
+        {
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                ((wanted[I] = inState(I) || argumentIsUncertain(I)), ...);
+            }(std::make_index_sequence<ItemCount>{});
+        }
+        else
+        {
+            wanted.fill(true);
+        }
+        return wanted;
+    }
+
+    /** \returns whether every block of the function's input has a spread (spreadBlocks()) */
+    template <std::size_t Blocks>
+    [[nodiscard]] static consteval bool
+    everyBlockSpread()
+    {
+        for (bool const spread : spreadBlocks<Blocks>())
+        {
+            if (!spread)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** \returns which blocks of the function's input the model shares the Jacobian of, the same at
      * every point of one call, one flag per block in order: the items its affine() names
      * shared(path<Name>); none of a whole-state model's input
