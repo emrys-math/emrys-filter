@@ -292,7 +292,7 @@ A pair of [Against other libraries](#against-other-libraries) marked \* does not
 cmake --workflow --preset clang-bench   # or gcc-bench, msvc-bench
 ```
 
-This builds the runners in Release and runs them; each prints its table. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. To count instructions, on Linux:
+This builds the runners in Release and runs them; each prints its table. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. Every number on this page is at the compiler's default inlining limits. With Clang, adding `-mllvm -inline-threshold=3000` to those flags inlines the library's larger step functions as well, which lowers EmrysFilter's counts and times far more than the hand code's ([installing](install.md) says why). To count instructions, on Linux:
 
 ```sh
 valgrind --tool=callgrind --toggle-collect='*runSteps*' \

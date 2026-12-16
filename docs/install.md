@@ -50,6 +50,12 @@ Compile the code that steps a filter with `-O2` or `-O3`, not `-Os`, even where 
 set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS -O2)
 ```
 
+With Clang, at `-O2` or `-O3`, raising the inliner's threshold on the same files makes a small filter's step cheaper still. A step passes through a few large functions of the library, such as the linearization of a measurement and the Kalman update, and Clang keeps each out of line as too large by its default threshold, and with it the many small calls inside that it would otherwise inline and fold together. Hand code written as one function has no such layers. `-mllvm -inline-threshold=3000` lets Clang inline them all: on the ranging and invariant EKFs the library's instructions per step fell far more than the hand code's ([#132](https://github.com/emrys-math/emrys-filter/issues/132) gives the counts). Marking the library's functions for inlining recovers little of it, so the option is the build's to set, not the library's. Check its compile time and code size in your own build. GCC's and MSVC's counterparts have not been measured.
+
+```cmake
+set_source_files_properties(estimator.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mllvm;-inline-threshold=3000")
+```
+
 ## Compilers
 
 CI tests GCC, Clang, Apple Clang, and MSVC, each at the version that [the CI workflow](https://github.com/emrys-math/emrys-filter/blob/dev/.github/workflows/ci.yml) installs, Clang with both libstdc++ and libc++. The floor is GCC 14, Clang 20, and MSVC 19.52, with libstdc++ 13, libc++ 20, or MSVC's library. The table gives what the compilers and standard libraries below or beside those that CI tests did when they were tried on Linux on 2026-12-14, building the examples and the library's tests in Debug and running them, or less where it says so. Each libc++ was Ubuntu's package of it, linked statically. It names only what was tried: no MSVC before Visual Studio 2026 and no older Apple Clang.
