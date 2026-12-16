@@ -678,11 +678,26 @@ public:
             Eigen::Matrix<T, Rv, 1> const q = x.col(j).template head<Rv>().template cast<T>();
             Eigen::Matrix<T, Rd, 1> const phi = d.col(j).template head<Rd>().template cast<T>();
             Eigen::Matrix<T, Rv, 1> moved;
-            internal::plusInto(rotation(), q, phi, moved);
-            o.col(j).template head<Rv>() = moved;
             Turn<T> before;
             Turn<T> step;
-            vectorMove(q, phi, before, step);
+            if constexpr (InParent)
+            {
+                // The rotation's step from its identity, computed once: it moves the rotation, Exp(phi) q, and turns
+                // the vectors, where vectorMove() would compute it again.
+                Eigen::Matrix<T, Rv, 1> origin;
+                internal::identityInto(rotation(), origin);
+                Eigen::Matrix<T, Rv, 1> turn;
+                internal::plusInto(rotation(), origin, phi, turn);
+                internal::composeInto(rotation(), turn, q, moved);
+                internal::rotationMatrixInto(rotation(), turn, before);
+                internal::chartLeftJacobianInto(rotation(), phi, step);
+            }
+            else
+            {
+                internal::plusInto(rotation(), q, phi, moved);
+                vectorMove(q, phi, before, step);
+            }
+            o.col(j).template head<Rv>() = moved;
             for (Eigen::Index i = 0; i < m; ++i)
             {
                 o.col(j).template segment<N>(Rv + i * N) =
