@@ -5,7 +5,7 @@
 // observedInLocal() for each landmark in turn. Both models return their Jacobians in closed form, so neither step
 // differentiates anything, and the sighting's default carry is carries::parent(), the identity in the parent frame,
 // so the update is the right-invariant extended Kalman filter's. The process noise is given in the body frame,
-// localFrame(Q), and turned to the world frame at each step. Compare eigen_invariant.h, the same filter written from
+// localFrame(s), and turned to the world frame at each step. Compare eigen_invariant.h, the same filter written from
 // scratch over the same differences.
 
 #include "scenario.h"
@@ -45,15 +45,14 @@ struct Sighting : Emrys::Linear<3>
 {};
 
 /// The process model of \a scenario: the pose moved by the twist over each step, with white noise in the body
-/// frame on its rotation and its translation.
+/// frame on its rotation and its translation, equal on every axis, as the hand code takes it: a scalar, which on the
+/// translation means the same in either frame.
 [[nodiscard]] inline auto
 makeModel(Scenario const & scenario)
 {
     return Emrys::localVelocity<Body, Twist>(Emrys::continuousNoise(
-        Emrys::on<Attitude>(Emrys::localFrame(Eigen::Matrix3d{scenario.turnDensity * Eigen::Matrix3d::Identity()})),
-        Emrys::on<Position>(
-            Emrys::localFrame(Eigen::Matrix3d{scenario.translationDensity * Eigen::Matrix3d::Identity()})
-        )
+        Emrys::on<Attitude>(Emrys::localFrame(scenario.turnDensity)),
+        Emrys::on<Position>(scenario.translationDensity)
     ));
 }
 

@@ -676,7 +676,49 @@ struct InFrame : M
     {}
 };
 
-/** Whether \a T is a matrix marked by localFrame() or parentFrame(). */
+/** A scalar of noise marked by localFrame() or parentFrame(): noise equal on every axis, \a S times the identity,
+ * held as the scalar so that what turns it knows from the type that a rotation leaves it as it is,
+ * \f$ R (s I) R^T = s I \f$.
+ */
+template <GroupFrame Frame, typename S>
+    requires std::is_arithmetic_v<S>
+struct InFrame<Frame, S>
+{
+    S value;  ///< the noise on every axis
+
+    /** \a s, marked. */
+    explicit InFrame(S s)
+        : value{s}
+    {}
+};
+
+/** Whether \a T is a scalar marked by localFrame() or parentFrame(). */
+template <typename T>
+inline constexpr bool isScalarMark = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Frame, typename S>
+    requires std::is_arithmetic_v<S>
+inline constexpr bool isScalarMark<InFrame<Frame, S>>{true};
+
+/// \endcond
+
+/** \returns \a x, a scalar of noise, or the scalar a mark of a frame holds */
+template <typename X>
+[[nodiscard]] auto
+noiseScalar(X const & x)
+{
+    if constexpr (isScalarMark<X>)
+    {
+        return x.value;
+    }
+    else
+    {
+        return x;
+    }
+}
+
+/** Whether \a T is a matrix or a scalar marked by localFrame() or parentFrame(). */
 template <typename T>
 inline constexpr bool isFrameMark = false;
 
@@ -712,18 +754,21 @@ struct HeldOf<InFrame<Frame, M>>
 }  // namespace internal
 
 /** \ingroup Marks
- * \returns \a q, a matrix of noise, dense or diagonal, marked as in the local frame of a group that does not
- * commute: placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or continuousNoise() on a vector of a
- * PoseGroup, its rotation, or the group whole, it is noise in the body's frame, the frame of the group's value. On a
- * group whose differences are in its local frame (frames::Local) it is placed as it is; on one in its parent frame it
- * is turned into the group's differences by the adjoint at the step's mean, \f$ \mathrm{Ad} Q \mathrm{Ad}^T \f$
- * over the group's differences, so noise on the rotation moves its vectors as well. A plain matrix on a vector of a
- * pose is a compile error, since the vector's frame is not said, as is a mark on any block that is no such group or
- * part: on a Composite a vector has no frame but its coordinates, and a matrix placed on it is plain. A scalar is
- * placed on any block as it is (docs/guide/groups.md, questions 11 and 14).
+ * \returns \a q, a matrix of noise, dense or diagonal, or a scalar, noise equal on every axis, marked as in the
+ * local frame of a group that does not commute: placed as <tt>on<Velocity>(localFrame(Q))</tt> in additiveNoise() or
+ * continuousNoise() on a vector of a PoseGroup, its rotation, or the group whole, it is noise in the body's frame, the
+ * frame of the group's value. On a group whose differences are in its local frame (frames::Local) it is placed as it
+ * is; on one in its parent frame it is turned into the group's differences by the adjoint at the step's mean, \f$
+ * \mathrm{Ad} Q \mathrm{Ad}^T \f$ over the group's differences, so noise on the rotation moves its vectors as well. A
+ * plain matrix on a vector of a pose is a compile error, since the vector's frame is not said, as is a mark on any
+ * block that is no such group or part: on a Composite a vector has no frame but its coordinates, and a matrix placed on
+ * it is plain. A scalar is placed on any block as it is, in the frame of the block's differences, and marked it says
+ * its frame where that matters: on a pose's rotation, \f$ R (s I) R^T = s I \f$ keeps its own block, and the turn adds
+ * only how the rotation's noise moves the vectors, with no rotation matrix; on a vector it means the same in either
+ * frame (docs/guide/groups.md, questions 11 and 14).
  */
 template <typename X>
-    requires CovarianceExpression<X>
+    requires CovarianceExpression<X> || std::is_arithmetic_v<X>
 [[nodiscard]] internal::InFrame<frames::Local, typename internal::HeldOf<X>::type>
 localFrame(X q)
 {
@@ -733,13 +778,13 @@ localFrame(X q)
 }
 
 /** \ingroup Marks
- * \returns \a q, a matrix of noise, dense or diagonal, marked as in the parent frame of a group that does not
- * commute, the frame the group's value is expressed in, as localFrame() marks one in its local frame: placed as it is
- * on a group whose differences are in its parent frame (frames::Parent), and turned by the inverse adjoint at the
+ * \returns \a q, a matrix of noise, dense or diagonal, or a scalar, marked as in the parent frame of a group that does
+ * not commute, the frame the group's value is expressed in, as localFrame() marks one in its local frame: placed as it
+ * is on a group whose differences are in its parent frame (frames::Parent), and turned by the inverse adjoint at the
  * step's mean on one in its local frame.
  */
 template <typename X>
-    requires CovarianceExpression<X>
+    requires CovarianceExpression<X> || std::is_arithmetic_v<X>
 [[nodiscard]] internal::InFrame<frames::Parent, typename internal::HeldOf<X>::type>
 parentFrame(X q)
 {

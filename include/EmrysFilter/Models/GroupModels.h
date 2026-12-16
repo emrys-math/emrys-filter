@@ -90,6 +90,25 @@ localVelocityJacobians(
 template <typename Group, typename Velocity>
 struct LocalVelocityStep
 {
+    /** \returns whether the Jacobian's columns of the input's block \a Name are the identity onto the output's block of
+     * that name (identityColumnsOf()): the group's, where its differences are in its parent frame or it commutes, so
+     * that the step on the right moves to the left unchanged; not a Blockwise group's, whose parts may differ
+     */
+    template <typename Name, typename In>
+    [[nodiscard]] static consteval bool
+    identityColumns()
+    {
+        if constexpr (std::is_same_v<Name, Group>)
+        {
+            using G = std::remove_cvref_t<decltype(pathBlock<Group>(std::declval<In const &>()))>;
+            return !IsBlockwiseGroup<G> && (isParentFrame<G> || isAbelian<G>);
+        }
+        else
+        {
+            return false;
+        }
+    }
+
     /** \returns \f$ X \cdot \mathrm{Exp}(u \, \Delta t) \f$ with its Jacobian over the differences of \a in
      * (localVelocityJacobians()): in the local frame \f$ \mathrm{Ad}_{\mathrm{Exp}(-u \Delta t)} \f$ in the group's
      * columns and \f$ \Delta t \, J_r(u \Delta t) \f$ in the velocity's, neither of which depends on \f$ X \f$; in the

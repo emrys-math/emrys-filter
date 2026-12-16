@@ -40,6 +40,8 @@
 #include <EmrysFilter/Models/ResolvedReads.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Spaces/Composite.h>
+#include <EmrysFilter/Spaces/Group.h>
+#include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -461,7 +463,7 @@ addSpectralDensity(Matrix & q, BlockRows const & rows, Value const & value, Scal
     }
     else
     {
-        q.block(rows.start, rows.start, rows.size, rows.size).diagonal().array() += dt * Scalar(value);
+        q.block(rows.start, rows.start, rows.size, rows.size).diagonal().array() += dt * Scalar(noiseScalar(value));
     }
 }
 
@@ -512,7 +514,7 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
                 {
                     for (Eigen::Index i = 0; i < rows.size(); ++i)
                     {
-                        q(rows(i), rows(i)) += dt * Scalar(placed.value);
+                        q(rows(i), rows(i)) += dt * Scalar(noiseScalar(placed.value));
                     }
                 }
             }
@@ -1116,11 +1118,41 @@ using ReadsOf = Reads<ReadItem<AsTagPath<Paths>, PathTag<Paths>>...>;
 template <typename... Paths>
 using WritesOf = Writes<AsTagPath<Paths>...>;
 
+/** \returns whether the Jacobian that the function \a F returns for the input space \a In has, in the columns of the
+ * input's block \a Name, the identity onto the output's block of that name and zeros in its other rows, whatever the
+ * point: a function says so by a static member <tt>identityColumns<Name, In>()</tt>, and one that has none does not.
+ * A step whose every block of the state read is so is the identity in the state's differences, which the propagation
+ * then skips (ResolvedProcess::identityTransition()).
+ */
+template <typename F, typename Name, typename In>
+[[nodiscard]] consteval bool
+identityColumnsOf()
+{
+    if constexpr (requires { F::template identityColumns<Name, In>(); })
+    {
+        return F::template identityColumns<Name, In>();
+    }
+    else
+    {
+        return false;
+    }
+}
+
 /** The function of a model that leaves its blocks as they are, \f$ y = x \f$, with the identity as
  * its Jacobian: RandomWalk's and Constant's.
  */
 struct IdentityStep
 {
+    /** \returns whether the Jacobian's columns of the input's block \a Name are the identity onto the output's block of
+     * that name and zero in its other rows (identityColumnsOf()): every block's are
+     */
+    template <typename Name, typename In>
+    [[nodiscard]] static consteval bool
+    identityColumns()
+    {
+        return true;
+    }
+
     /** \returns \a x in \a outSpace, with the identity Jacobian over its differences */
     template <typename In, typename Out, typename X, typename TimeScalar>
     [[nodiscard]] auto
@@ -3146,6 +3178,25 @@ public:
     /// whether the whole takes a batch: a part's function does (decisions.md [batched-functions])
     static constexpr bool TakesBatches = internal::anyTakesBatches<Models...>;
 
+    /** \returns whether the whole's Jacobian columns of the input's block \a Name are the identity onto the output's
+     * block of that name (internal::identityColumnsOf()): one part alone reads the block, so the other parts' rows
+     * are zero in its columns, and that part's function says so of its own input
+     */
+    template <typename Name, typename In>
+    [[nodiscard]] static consteval bool
+    identityColumns()
+    {
+        constexpr std::size_t readers = (std::size_t{readsName<Models, Name>()} + ...);
+        if constexpr (readers != 1)
+        {
+            return false;
+        }
+        else
+        {
+            return (identityPart<Models, Name>() || ...);
+        }
+    }
+
     /** The Jacobians the whole writes in a batch: the parts', forwarded, where every part gives its
      * own, and otherwise none, so that a method differentiates it (decisions.md [batched-functions]).
      */
@@ -3267,6 +3318,33 @@ private:
     noiseRow(Out const & outSpace, Q & q, POut const & pout, PQ const & partNoise, std::tuple<Columns...> *)
     {
         ((diffBlock<Row, Columns>(outSpace, outSpace, q) = diffBlock<Row, Columns>(pout, pout, partNoise)), ...);
+    }
+
+    /** \returns whether the part \a Part reads the block \a Name */
+    template <typename Part, typename Name>
+    [[nodiscard]] static consteval bool
+    readsName()
+    {
+        using Items = internal::ReadItemsOf<Part>;
+        return internal::itemNamed<Items, Name>() < std::tuple_size_v<Items>;
+    }
+
+    /** \returns whether the part \a Part reads the block \a Name and its function returns the identity in its
+     * columns
+     */
+    template <typename Part, typename Name>
+    [[nodiscard]] static consteval bool
+    identityPart()
+    {
+        if constexpr (!readsName<Part, Name>())
+        {
+            return false;
+        }
+        else
+        {
+            using PartIn = typename Part::template NamedArgumentType<internal::NamedArgumentKind::reads>::InputSpace;
+            return internal::identityColumnsOf<typename Part::FunctionType, Name, PartIn>();
+        }
     }
 
     std::tuple<Models...> m_parts;                           ///< the parts, in order
@@ -3533,6 +3611,161 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
     return q;
 }
 
+/** Writes through \a out \f$ \mathrm{Ad}_a M \mathrm{Ad}_a^T \f$ for the PoseGroup \a pose at its value \a a, \a m a
+ * symmetric square over the pose's differences that is zero off the blocks of the rotation and of each vector, as a
+ * noise placed on those blocks is, by blocks: with \f$ S = \mathrm{Ad}_R M_R \mathrm{Ad}_R^T \f$, the rotation's
+ * block is \f$ S \f$, its block with the vector \f$ v_i \f$ \f$ -S G_i^T \f$, and the vectors' blocks
+ * \f$ G_i S G_j^T \f$, plus \f$ R M_i R^T \f$ on the diagonal, where \f$ G_i \f$ is the rotation's actionJacobian() at
+ * \f$ v_i \f$ and \f$ R \f$ its rotation matrix, as PoseGroup::adjoint() has them. Noise equal on every axis is
+ * given as a scalar and turned by IsotropicRotationNoise instead. \returns false, writing nothing, where \a m has a
+ * block off those or the pose has children.
+ */
+template <typename Pose, typename A, typename M, typename Out>
+[[nodiscard]] bool
+poseCongruenceInto(Pose const & pose, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<M> const & m, Out & out)
+{
+    using T = typename M::Scalar;
+    constexpr int D = M::RowsAtCompileTime;
+    constexpr int Rd = Pose::RotationDifferenceDimension;
+    constexpr int Rv = Pose::RotationValueDimension;
+    constexpr int N = Pose::VectorDimension;
+    if constexpr (D == Eigen::Dynamic || (D - Rd) % N != 0)
+    {
+        return false;
+    }
+    else
+    {
+        constexpr int K = (D - Rd) / N;
+        if (pose.vectorCount() != K)
+        {
+            return false;
+        }
+        for (int i = 0; i < K; ++i)
+        {
+            if (!m.template block<N, Rd>(Rd + i * N, 0).isZero(0))
+            {
+                return false;
+            }
+            for (int j = 0; j < i; ++j)
+            {
+                if (!m.template block<N, N>(Rd + i * N, Rd + j * N).isZero(0))
+                {
+                    return false;
+                }
+            }
+        }
+        Eigen::Matrix<T, Rv, 1> const q = a.template head<Rv>();
+        Eigen::Matrix<T, Rd, Rd> const mr = m.template topLeftCorner<Rd, Rd>();
+        Eigen::Matrix<T, Rd, Rd> own;
+        adjointInto(pose.rotation(), q, own);
+        Eigen::Matrix<T, Rd, Rd> const sr = own * mr * own.transpose();
+        out.template topLeftCorner<Rd, Rd>() = sr;
+        std::array<Eigen::Matrix<T, N, Rd>, std::size_t(K)> gs{};
+        for (int i = 0; i < K; ++i)
+        {
+            Eigen::Matrix<T, N, 1> const v = a.template segment<N>(Rv + i * N);
+            Eigen::Matrix<T, N, Rd> g;
+            actionJacobianInto(pose.rotation(), v, g);
+            gs[std::size_t(i)] = g * sr;
+            out.template block<N, Rd>(Rd + i * N, 0) = -gs[std::size_t(i)];
+            out.template block<Rd, N>(0, Rd + i * N) = -gs[std::size_t(i)].transpose();
+            for (int j = 0; j <= i; ++j)
+            {
+                Eigen::Matrix<T, N, Rd> gj;
+                actionJacobianInto(pose.rotation(), a.template segment<N>(Rv + j * N).eval(), gj);
+                Eigen::Matrix<T, N, N> const cross = gs[std::size_t(i)] * gj.transpose();
+                out.template block<N, N>(Rd + i * N, Rd + j * N) = cross;
+                out.template block<N, N>(Rd + j * N, Rd + i * N) = cross.transpose();
+            }
+        }
+        Eigen::Matrix<T, N, N> r;
+        rotationMatrixInto(pose.rotation(), q, r);
+        for (int i = 0; i < K; ++i)
+        {
+            Eigen::Matrix<T, N, N> const mi = m.template block<N, N>(Rd + i * N, Rd + i * N);
+            out.template block<N, N>(Rd + i * N, Rd + i * N) += r * mi * r.transpose();
+        }
+        return true;
+    }
+}
+
+/** \returns whether \a Unit is a PoseGroup with no children, whose noise equal on every axis turns by
+ * IsotropicRotationNoise
+ */
+template <typename Unit>
+[[nodiscard]] consteval bool
+isPoseWithoutChildren()
+{
+    if constexpr (IsPoseGroup<Unit>)
+    {
+        return !Unit::hasChildren();
+    }
+    else
+    {
+        return false;
+    }
+}
+
+/** Noise equal on every axis, \f$ a I \f$, placed by a mark as a scalar on the rotation of a PoseGroup with no
+ * children, or on the whole pose, in the other frame than the pose's: the turn \f$ \mathrm{Ad} \, Q \, \mathrm{Ad}^T
+ * \f$ leaves the rotation's block and each vector's as placed, \f$ R (a I) R^T = a I \f$, and adds only how the
+ * rotation's noise moves the vectors, \f$ -a G_i \f$ between the vector \f$ v_i \f$ and the rotation and
+ * \f$ a G_i G_j^T \f$ between the vectors, where \f$ G_i \f$ is the rotation's actionJacobian() at \f$ v_i \f$ in
+ * the pose's value, or in its inverse when \a Inverse, as poseCongruenceInto() has them (docs/guide/groups.md,
+ * question 14). It needs no rotation matrix, and costs what a filter written for this noise does.
+ */
+template <typename Pose, typename Scalar, bool Inverse>
+struct IsotropicRotationNoise
+{
+    Pose pose;                 ///< the pose
+    Eigen::Index values;       ///< the pose's first value coordinate in the state
+    Eigen::Index differences;  ///< the pose's first difference coordinate in the state
+    Scalar density;            ///< \f$ a \f$, the noise on each axis of the rotation, scaled by the step
+
+    /// turned alone, not with the pose's other parts (turnAll())
+    static constexpr bool Fixed = false;
+
+    /** Adds to \a m, a covariance over the state's differences in which the noise was added as placed, what the
+     * turn at \a next, the state's values, adds to it.
+     */
+    template <typename M, typename Next>
+    void
+    turn(M & m, Next const & next) const
+    {
+        constexpr int Rv = Pose::RotationValueDimension;
+        constexpr int Rd = Pose::RotationDifferenceDimension;
+        constexpr int N = Pose::VectorDimension;
+        ValueVector<Pose, Scalar> at = next.segment(values, valueDimension(pose)).template cast<Scalar>();
+        if constexpr (Inverse)
+        {
+            at = Emrys::inverse(pose, at);
+        }
+        auto const jacobianAt = [&](Eigen::Index i) {
+            Eigen::Matrix<Scalar, N, 1> const v = at.template segment<N>(Rv + i * N);
+            Eigen::Matrix<Scalar, N, Rd> g;
+            actionJacobianInto(pose.rotation(), v, g);
+            return g;
+        };
+        Eigen::Index const k = pose.vectorCount();
+        for (Eigen::Index i = 0; i < k; ++i)
+        {
+            Eigen::Matrix<Scalar, N, Rd> const g = jacobianAt(i);
+            Eigen::Matrix<Scalar, N, Rd> const ag = density * g;
+            Eigen::Index const row = differences + Rd + i * N;
+            m.template block<N, Rd>(row, differences) -= ag;
+            m.template block<Rd, N>(differences, row) -= ag.transpose();
+            m.template block<N, N>(row, row).noalias() += ag * g.transpose();
+            for (Eigen::Index j = 0; j < i; ++j)
+            {
+                Eigen::Matrix<Scalar, N, N> const cross = ag * jacobianAt(j).transpose();
+                Eigen::Index const column = differences + Rd + j * N;
+                m.template block<N, N>(row, column) += cross;
+                m.template block<N, N>(column, row) += cross.transpose();
+            }
+        }
+    }
+};
+
 /** A part of a process noise placed by a mark in the other frame than its group's, localFrame() on a group whose
  * differences are in its parent frame or parentFrame() on one in its local frame: the group \a Unit, the pose the
  * part is of or the group it is placed on, where it sits in the state, and the part's block of \f$ Q \f$ as placed,
@@ -3577,12 +3810,22 @@ struct FramedNoisePart
      * covariance over the state's differences, into the group's differences at \a next, the state's values:
      * \f$ m \mathrel{+}= \mathrm{Ad} \, Q_p \, \mathrm{Ad}^T - Q_p \f$ over the group's differences, with
      * \f$ \mathrm{Ad} \f$ that of \f$ X \f$, or of \f$ X^{-1} \f$ when \a Inverse, in the group's fixed size, so the
-     * products unroll.
+     * products unroll; for a PoseGroup whose parts are placed on its own blocks, by those blocks
+     * (poseCongruenceInto()).
      */
     template <typename M, typename Next>
     void
     turnPlaced(M & m, Next const & next, Square const & placed) const
     {
+        if constexpr (IsPoseGroup<Unit>)
+        {
+            Square turned;
+            if (poseCongruenceInto(unit, valueAt(next), placed, turned))
+            {
+                m.template block<Dimension, Dimension>(differences, differences) += turned - placed;
+                return;
+            }
+        }
         auto const adjoint = adjointAt(next);
         Square aq;
         aq.noalias() = adjoint * placed;
@@ -3627,17 +3870,25 @@ struct FramedNoisePart
 
 private:
 
-    /** \returns the adjoint of the group's value in \a next, or of its inverse when \a Inverse */
+    /** \returns the group's value in \a next, or its inverse when \a Inverse: where the noise is turned */
     template <typename Next>
-    [[nodiscard]] auto
-    adjointAt(Next const & next) const
+    [[nodiscard]] ValueVector<Unit, Scalar>
+    valueAt(Next const & next) const
     {
         ValueVector<Unit, Scalar> at = next.segment(values, valueDimension(unit)).template cast<Scalar>();
         if constexpr (Inverse)
         {
             at = Emrys::inverse(unit, at);
         }
-        return Emrys::adjoint(unit, at);
+        return at;
+    }
+
+    /** \returns the adjoint at valueAt() */
+    template <typename Next>
+    [[nodiscard]] auto
+    adjointAt(Next const & next) const
+    {
+        return Emrys::adjoint(unit, valueAt(next));
     }
 };
 
@@ -3866,26 +4117,41 @@ framedNoisePart([[maybe_unused]] Space const & space, [[maybe_unused]] Part cons
         }();
         using Unit = std::remove_cvref_t<decltype(unit)>;
         using Frame = typename MarkFrame<X>::type;
-        if constexpr (std::is_same_v<Frame, typename FrameOf<Unit>::type>)
+        constexpr bool Isotropic = isScalarMark<X>;
+        auto const rowsOf = [&]<typename P, bool Differences>() {
+            if constexpr (std::is_same_v<P, WholeSpace>)
+            {
+                return BlockRows{0, Differences ? differenceDimension(space) : valueDimension(space)};
+            }
+            else if constexpr (Differences)
+            {
+                return differenceBlockRows<P>(space);
+            }
+            else
+            {
+                return blockRows<P>(space);
+            }
+        };
+        if constexpr (std::is_same_v<Frame, typename FrameOf<Unit>::type>
+                      || (Isotropic && InPose && Location::part == PosePart::vectors))
         {
+            // Noise equal on every axis of a pose's vector is the same in either frame.
             return std::tuple<>{};
+        }
+        else if constexpr (Isotropic && isPoseWithoutChildren<Unit>()
+                           && (!InPose || Location::part == PosePart::rotation))
+        {
+            BlockRows const values = rowsOf.template operator()<UnitPath, false>();
+            BlockRows const differences = rowsOf.template operator()<UnitPath, true>();
+            return std::tuple{IsotropicRotationNoise<Unit, Scalar, std::is_same_v<Frame, frames::Parent>>{
+                unit,
+                values.start,
+                differences.start,
+                scale * Scalar(NoisePartPlacement<Part>::value(part).value)
+            }};
         }
         else
         {
-            auto const rowsOf = [&]<typename P, bool Differences>() {
-                if constexpr (std::is_same_v<P, WholeSpace>)
-                {
-                    return BlockRows{0, Differences ? differenceDimension(space) : valueDimension(space)};
-                }
-                else if constexpr (Differences)
-                {
-                    return differenceBlockRows<P>(space);
-                }
-                else
-                {
-                    return blockRows<P>(space);
-                }
-            };
             BlockRows const values = rowsOf.template operator()<UnitPath, false>();
             BlockRows const differences = rowsOf.template operator()<UnitPath, true>();
             BlockRows const rows = rowsOf.template operator()<Path, true>();
@@ -4049,6 +4315,75 @@ public:
     using WritePaths = typename Model::WritePaths;
 
     static constexpr std::size_t WriteCount = std::tuple_size_v<typename PathsOf<WritePaths>::type>;  ///< how many
+
+    /** \returns whether the step's Jacobian over the state's differences, \f$ F \f$, is the identity whatever the
+     * state, so that a propagation skips \f$ F P F^T \f$: a model that reads blocks of the state by name, none of them
+     * selected or a part of a pose, writes each block of the state it reads and reads each it writes, and whose
+     * function returns the identity in each one's columns (identityColumnsOf()). A localVelocity() in the parent
+     * frame with a velocity that is an input of the call is one, and a RandomWalk.
+     */
+    [[nodiscard]] static consteval bool
+    identityTransition()
+    {
+        if constexpr (Whole)
+        {
+            return false;
+        }
+        else
+        {
+            using Paths = typename PathsOf<WritePaths>::type;
+            constexpr bool everyWrittenRead = []<std::size_t... K>(std::index_sequence<K...>) {
+                return (writtenIsRead<std::tuple_element_t<K, Paths>>() && ...);
+            }(std::make_index_sequence<WriteCount>{});
+            constexpr bool everyItemIdentity = []<std::size_t... I>(std::index_sequence<I...>) {
+                return (identityItem<I, Paths>() && ...);
+            }(std::make_index_sequence<ItemCount>{});
+            return everyWrittenRead && everyItemIdentity;
+        }
+    }
+
+private:
+
+    /** \returns whether the block written at \a Path is read from the state, as identityTransition() needs */
+    template <typename Path>
+    [[nodiscard]] static consteval bool
+    writtenIsRead()
+    {
+        return []<std::size_t... I>(std::index_sequence<I...>) {
+            return (
+                (Base::template itemInState<I>() && std::is_same_v<typename Base::template Item<I>::PathType, Path>)
+                || ...
+            );
+        }(std::make_index_sequence<ItemCount>{});
+    }
+
+    /** \returns whether item \a I keeps identityTransition(): an input of the call, or a block of the state, not
+     * selected or a part of a pose, that is among the blocks written, \a Paths, and in whose columns the function
+     * returns the identity
+     */
+    template <std::size_t I, typename Paths>
+    [[nodiscard]] static consteval bool
+    identityItem()
+    {
+        using Item = typename Base::template Item<I>;
+        if constexpr (!Base::template itemInState<I>())
+        {
+            return true;
+        }
+        else if constexpr (Item::Selected || Base::template itemPart<I>() != PosePart::none)
+        {
+            return false;
+        }
+        else
+        {
+            constexpr bool written = []<std::size_t... K>(std::index_sequence<K...>) {
+                return (std::is_same_v<typename Item::PathType, std::tuple_element_t<K, Paths>> || ...);
+            }(std::make_index_sequence<std::tuple_size_v<Paths>>{});
+            return written && identityColumnsOf<Function, typename Item::NameType, In>();
+        }
+    }
+
+public:
 
     /// whether the model reads and writes the whole state (decisions.md [whole-state-models])
     static constexpr bool Whole = writesWholeState<Model>;
@@ -5036,7 +5371,7 @@ private:
             && "a returned Jacobian has a row per difference coordinate of the output and a column per one of the input"
         );
         using Scalar = typename Returned::Scalar;
-        using StateMatrix = typename Moments<Space, Scalar>::MatrixType;
+        using TransitionMatrix = typename Moments<Space, Scalar>::MatrixType;
         using J = std::conditional_t<
             containsPose<Space>(),
             MatrixOf<
@@ -5047,7 +5382,7 @@ private:
                 Returned::MaxColsAtCompileTime>,
             Returned const &>;
         J jacobian = returned;
-        StateMatrix f = StateMatrix::Identity(m_stateDifferenceSize, m_stateDifferenceSize);
+        TransitionMatrix f = TransitionMatrix::Identity(m_stateDifferenceSize, m_stateDifferenceSize);
         if constexpr (Runs)
         {
             // A part of a pose is never a selection, so its turns are only here.
@@ -5726,6 +6061,23 @@ jointOf(
     return {gaussianOf(prior), std::move(step).output(), std::move(cross)};
 }
 
+/** \returns whether the step of the resolved model \a R is the identity in the state's differences whatever the
+ * state (ResolvedProcess::identityTransition()), and false for one that does not say
+ */
+template <typename R>
+[[nodiscard]] consteval bool
+identityTransitionOf()
+{
+    if constexpr (requires { R::identityTransition(); })
+    {
+        return R::identityTransition();
+    }
+    else
+    {
+        return false;
+    }
+}
+
 /** \returns the step of the resolved model \a resolved over \a dt at \a x with its Jacobian at
  * \a x over the state's differences, as a WithJacobian, where propagatesByJacobian says the function
  * gives it
@@ -5752,16 +6104,18 @@ propagateInPlaceByJacobianWithNoise(
     AddNoise const & addNoise
 )
 {
-    applyStepByJacobian(state, stepWithJacobian(resolved, state.mean(), dt), addNoise);
+    applyStepByJacobian<identityTransitionOf<R>()>(state, stepWithJacobian(resolved, state.mean(), dt), addNoise);
 }
 
 /** Moves \a state by \a step, the step at its mean with its Jacobian \f$ F \f$ over the state's
  * differences, a WithJacobian: \f$ x' \f$ the step's value, normalized, and \f$ P' = F P F^T + Q \f$,
  * with the covariance's lower triangle mirrored first and \f$ Q \f$ added by \a addNoise, called with
- * \f$ F P F^T \f$. The end of propagateInPlaceByJacobianWithNoise(), and of a batch's propagation
- * by the Jacobians the function writes (propagateEachByJacobian()).
+ * \f$ F P F^T \f$. With \a Identity, which the model's identityTransition() gives, \f$ F \f$ is the identity, and
+ * \f$ P \f$ is left as it is, its lower triangle, before \f$ Q \f$ is added. The end of
+ * propagateInPlaceByJacobianWithNoise(), and of a batch's propagation by the Jacobians the function writes
+ * (propagateEachByJacobian()).
  */
-template <typename Space, typename Scalar, typename Step, typename AddNoise>
+template <bool Identity = false, typename Space, typename Scalar, typename Step, typename AddNoise>
 void
 applyStepByJacobian(GaussianParams<Space, Scalar> & state, Step step, AddNoise const & addNoise)
 {
@@ -5769,10 +6123,13 @@ applyStepByJacobian(GaussianParams<Space, Scalar> & state, Step step, AddNoise c
     auto const & space = state.space();
     auto & moments = GaussianAccess::moments(state);
     Matrix & cov = moments.covarianceLower();
-    cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
-    auto propagated = Matrix{};
-    propagated.noalias() = multiply(step.jacobian, cov);
-    cov.noalias() = multiply(propagated, step.jacobian.transpose());
+    if constexpr (!Identity)
+    {
+        cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
+        auto propagated = Matrix{};
+        propagated.noalias() = multiply(step.jacobian, cov);
+        cov.noalias() = multiply(propagated, step.jacobian.transpose());
+    }
     addNoise(cov, step.value);
     moments.mean() = std::move(step.value);
     normalizeValues(space, moments.mean());
@@ -5873,7 +6230,11 @@ propagateEachByJacobian(
     auto const evaluations = evaluateEachForStep<Scalar>(policy, resolved, dt, count, meanAt, scratch, kept);
     forEachState(std::forward<P>(policy), [&](Eigen::Index i, auto & state) {
         auto const given = evaluations.given(i);
-        applyStepByJacobian(state, resolved.stepFrom(state.mean(), given.value, given.jacobian), addNoise);
+        applyStepByJacobian<identityTransitionOf<R>()>(
+            state,
+            resolved.stepFrom(state.mean(), given.value, given.jacobian),
+            addNoise
+        );
     });
 }
 

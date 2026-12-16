@@ -159,6 +159,134 @@ TEST(GroupModels, LocalVelocityInTheParentFrameHasTheIdentityInThePoseColumns)
     EXPECT_LT((full(predicted) - expected).norm(), 1e-12);
 }
 
+// localVelocity() in the parent frame steps the pose's differences by the identity, so with a sure twist the
+// propagation skips F P F^T: the covariance is the prior's plus the body-frame noise turned at the new pose, alone, as
+// a fixed step, and beside a RandomWalk.
+TEST(GroupModels, LocalVelocityInTheParentFrameWithASureTwistAddsOnlyTheNoise)
+{
+    using Emrys::internal::identityColumnsOf;
+    using WorldStep = Emrys::internal::LocalVelocityStep<WorldBody, Twist>;
+    using LocalStep = Emrys::internal::LocalVelocityStep<Body, Twist>;
+    static_assert(identityColumnsOf<WorldStep, WorldBody, Composite<WorldBody, Twist>>());
+    static_assert(!identityColumnsOf<WorldStep, Twist, Composite<WorldBody, Twist>>());
+    static_assert(!identityColumnsOf<LocalStep, Body, Composite<Body, Twist>>());
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    Eigen::Matrix3d const turning = Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal();
+    Eigen::Matrix3d const pushing = Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal();
+    auto const motion = Emrys::localVelocity<WorldBody, Twist>(Emrys::continuousNoise(
+        Emrys::on<WorldAttitude>(Emrys::localFrame(turning)),
+        Emrys::on<Velocity>(Emrys::localFrame(pushing))
+    ));
+    double const dt = 0.5;
+    using Pose = Composite<WorldBody>;
+    Eigen::Matrix<double, 9, 9> const cov = priorCovariance().topLeftCorner<9, 9>();
+    auto const prior = GaussianParams<Pose>{priorMean().head<10>().eval(), cov};
+    Emrys::ValueVector<WorldBody> const moved =
+        Emrys::compose<WorldBody>(priorMean().head<10>().eval(), Emrys::exp<WorldBody>((dt * twist).eval()));
+    Eigen::Matrix<double, 9, 9> body = Eigen::Matrix<double, 9, 9>::Zero();
+    body.topLeftCorner<3, 3>() = dt * turning;
+    body.block<3, 3>(3, 3) = dt * pushing;
+    Eigen::Matrix<double, 9, 9> const ad = Emrys::adjoint<WorldBody>(moved);
+    Eigen::Matrix<double, 9, 9> const expected = cov + ad * body * ad.transpose();
+    auto const expectStep = [&](auto filter, auto const &... step) {
+        filter.propagate(step..., Emrys::sure<Twist>(twist));
+        EXPECT_LT((filter.state().mean() - moved).norm(), 1e-12);
+        Eigen::Matrix<double, 9, 9> const covariance =
+            filter.state().covarianceLower().template selfadjointView<Eigen::Lower>();
+        EXPECT_LT((covariance - expected).norm(), 1e-12);
+    };
+    expectStep(Emrys::KalmanFilter{motion, prior}, dt);
+    expectStep(Emrys::KalmanFilter{Emrys::fixedStep(motion, dt), prior});
+
+    // Beside a RandomWalk, in a blockwise model: each block is read by one part alone, whose columns are the identity.
+    auto const both = Emrys::blockwise(motion, Emrys::RandomWalk<Bias>{0.001});
+    using Whole = std::remove_cvref_t<decltype(both.function())>;
+    static_assert(identityColumnsOf<Whole, WorldBody, Composite<WorldBody, Twist, Bias>>());
+    static_assert(identityColumnsOf<Whole, Bias, Composite<WorldBody, Twist, Bias>>());
+    StateMatrix wholeExpected = priorCovariance();
+    wholeExpected.topLeftCorner<9, 9>() += ad * body * ad.transpose();
+    wholeExpected.bottomRightCorner<3, 3>() += 0.001 * dt * Eigen::Matrix3d::Identity();
+    auto filter = Emrys::KalmanFilter{both, GaussianParams<WorldState>{priorMean(), priorCovariance()}};
+    filter.propagate(dt, Emrys::sure<Twist>(twist));
+    EXPECT_LT((filter.state().mean().head<10>() - moved).norm(), 1e-12);
+    EXPECT_LT((full(filter.state()) - wholeExpected).norm(), 1e-12);
+}
+
+// Noise in the other frame than a pose's is turned as by the whole adjoint, Ad Q Ad^T at the new pose, whether it is
+// placed on the pose's blocks or on the pose whole, and given as a matrix, turned block by block, or as a scalar, noise
+// equal on every axis, of which only the rotation's moves the vectors: on a pose in the parent frame by localFrame(),
+// and on one in the local frame by parentFrame(), with the inverse adjoint.
+TEST(GroupModels, NoiseOnAPosesBlocksTurnsAsByTheWholeAdjoint)
+{
+    Eigen::Matrix<double, 9, 1> twist;
+    twist << 0.3, -0.2, 0.5, 1.0, 0.5, -0.4, 0.2, 0.1, -0.3;
+    double const dt = 0.5;
+    Eigen::Matrix<double, 9, 9> const cov = priorCovariance().topLeftCorner<9, 9>();
+    Eigen::Matrix<double, 10, 1> const mean = priorMean().head<10>();
+    Emrys::ValueVector<WorldBody> const moved =
+        Emrys::compose<WorldBody>(mean, Emrys::exp<WorldBody>((dt * twist).eval()));
+    Eigen::Matrix<double, 9, 9> const ad = Emrys::adjoint<WorldBody>(moved);
+    Eigen::Matrix<double, 9, 9> const adInverse = Emrys::adjoint<Body>(moved).inverse();
+    Eigen::Matrix3d const turning{Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal()};
+    Eigen::Matrix3d const pushing{Eigen::Vector3d{0.2, 0.1, 0.3}.asDiagonal()};
+    auto const blocks = [&](Eigen::Matrix3d const & attitude, Eigen::Matrix3d const & position) {
+        Eigen::Matrix<double, 9, 9> q = Eigen::Matrix<double, 9, 9>::Zero();
+        q.topLeftCorner<3, 3>() = dt * attitude;
+        q.bottomRightCorner<3, 3>() = dt * position;
+        return q;
+    };
+    // On a pose in its local frame the step also carries the prior by the transition, the inverse adjoint of the step.
+    Eigen::Matrix<double, 9, 9> const transition =
+        Emrys::adjoint<Body>(Emrys::exp<Body>((dt * twist).eval())).inverse();
+    auto const expectTurned = [&]<typename Pose>(
+                                  auto const & noise,
+                                  Eigen::Matrix<double, 9, 9> const & a,
+                                  Eigen::Matrix<double, 9, 9> const & q
+                              ) {
+        auto filter =
+            Emrys::KalmanFilter{Emrys::localVelocity<Pose, Twist>(noise), GaussianParams<Composite<Pose>>{mean, cov}};
+        filter.propagate(dt, Emrys::sure<Twist>(twist));
+        Eigen::Matrix<double, 9, 9> const covariance =
+            filter.state().covarianceLower().template selfadjointView<Eigen::Lower>();
+        Eigen::Matrix<double, 9, 9> const carried =
+            std::is_same_v<Pose, Body> ? Eigen::Matrix<double, 9, 9>{transition * cov * transition.transpose()} : cov;
+        EXPECT_LT((covariance - (carried + a * q * a.transpose())).norm(), 1e-12);
+    };
+    Eigen::Matrix3d const i3 = Eigen::Matrix3d::Identity();
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(
+            Emrys::on<WorldAttitude>(Emrys::localFrame(turning)),
+            Emrys::on<Position>(Emrys::localFrame(pushing))
+        ),
+        ad,
+        blocks(turning, pushing)
+    );
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(Emrys::on<WorldAttitude>(Emrys::localFrame(0.03)), Emrys::on<Position>(0.2)),
+        ad,
+        blocks(0.03 * i3, 0.2 * i3)
+    );
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(
+            Emrys::on<WorldAttitude>(Emrys::localFrame(turning)),
+            Emrys::on<Position>(Emrys::localFrame(0.2))
+        ),
+        ad,
+        blocks(turning, 0.2 * i3)
+    );
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(Emrys::on<WorldBody>(Emrys::localFrame(0.05))),
+        ad,
+        0.05 * dt * Eigen::Matrix<double, 9, 9>::Identity()
+    );
+    expectTurned.operator()<Body>(
+        Emrys::continuousNoise(Emrys::on<Attitude>(Emrys::parentFrame(0.03)), Emrys::on<Position>(0.2)),
+        adInverse,
+        blocks(0.03 * i3, 0.2 * i3)
+    );
+}
+
 // A process model on a pose in the parent frame predicts the same whether it reads and writes the pose whole, its
 // parts, or the pose whole and writes its parts: the body falling under gravity, differentiated automatically.
 TEST(GroupModels, AProcessModelOnParentFramePartsMatchesTheWholePose)
