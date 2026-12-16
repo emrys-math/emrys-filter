@@ -53,16 +53,63 @@ namespace Emrys
 namespace internal
 {
 
+template <typename Result, typename Lower, typename Indices>
+[[nodiscard]] Result
+stateReadCovarianceAt(Eigen::MatrixBase<Lower> const & lower, Indices const & indices, Eigen::Index n);
+
 /** \returns \f$ P_{xS} \f$, the covariance of the whole state with the coordinates \a reads reads, as a \a Result, from
  * \a lower, the lower triangle of the state's covariance: where the coordinates read are one run, its columns of the
- * symmetric matrix, copied by blocks, and otherwise coefficient by coefficient through the indices.
+ * symmetric matrix, copied by blocks, of fixed sizes at a fixed place where the run is known when the code is compiled
+ * (IndexRun), and otherwise coefficient by coefficient through the indices.
  */
 template <typename Result, typename Reads, typename Lower>
 [[nodiscard]] Result
 stateReadCovariance(Eigen::MatrixBase<Lower> const & lower, Reads const & reads)
 {
     auto const & indices = reads.differenceIndices();
+    using Indices = std::remove_cvref_t<decltype(indices)>;
     Eigen::Index const n = lower.rows();
+    if constexpr (IndexRunOf<Indices>::value)
+    {
+        constexpr int Start = IndexRunOf<Indices>::start;
+        constexpr int Size = IndexRunOf<Indices>::size;
+        Result result(n, Size);
+        if constexpr (Result::RowsAtCompileTime == Size)
+        {
+            // The whole state: the symmetric matrix itself.
+            result.template triangularView<Eigen::Lower>() = lower;
+            result.template triangularView<Eigen::StrictlyUpper>() = lower.transpose();
+        }
+        else
+        {
+            Eigen::Index const after = n - Start - Size;
+            result.template topRows<Start>() = lower.template block<Size, Start>(Start, 0).transpose();
+            auto own = result.template middleRows<Size>(Start);
+            own.template triangularView<Eigen::Lower>() = lower.template block<Size, Size>(Start, Start);
+            own.template triangularView<Eigen::StrictlyUpper>() =
+                lower.template block<Size, Size>(Start, Start).transpose();
+            result.bottomRows(after) = lower.template middleCols<Size>(Start).bottomRows(after);
+        }
+        return result;
+    }
+    else if constexpr (isStaticIndexSet<Indices>)
+    {
+        auto const all = consecutiveIndices<Result::RowsAtCompileTime, Result::MaxRowsAtCompileTime>(0, n);
+        return Result{lowerSymmetricBlock(lower, all, indices)};
+    }
+    else
+    {
+        return stateReadCovarianceAt<Result>(lower, indices, n);
+    }
+}
+
+/** stateReadCovariance() at \a indices, an IndexVector of the coordinates read, from \a lower, of a state of \a n
+ * coordinates.
+ */
+template <typename Result, typename Lower, typename Indices>
+[[nodiscard]] Result
+stateReadCovarianceAt(Eigen::MatrixBase<Lower> const & lower, Indices const & indices, Eigen::Index n)
+{
     Eigen::Index const size = indices.size();
     bool run = size > 0;
     for (Eigen::Index i = 1; run && i < size; ++i)

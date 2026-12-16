@@ -458,10 +458,10 @@ readBlockCovariance(Eigen::MatrixBase<Cov> const & cov, Indices const & indices)
 {
     using Result = MatrixOf<
         typename Cov::Scalar,
-        Indices::SizeAtCompileTime,
-        Indices::SizeAtCompileTime,
-        Indices::MaxRowsAtCompileTime,
-        Indices::MaxRowsAtCompileTime>;
+        IndexSetSize<Indices>::size,
+        IndexSetSize<Indices>::size,
+        IndexSetSize<Indices>::maxSize,
+        IndexSetSize<Indices>::maxSize>;
     Result result = lowerSymmetricBlock(cov, indices, indices);
     return result;
 }
@@ -475,10 +475,10 @@ readBlockCovariance(TriangularRoot<Root, Mode> const & spread, Indices const & i
 {
     using Result = MatrixOf<
         typename Root::Scalar,
-        Indices::SizeAtCompileTime,
-        Indices::SizeAtCompileTime,
-        Indices::MaxRowsAtCompileTime,
-        Indices::MaxRowsAtCompileTime>;
+        IndexSetSize<Indices>::size,
+        IndexSetSize<Indices>::size,
+        IndexSetSize<Indices>::maxSize,
+        IndexSetSize<Indices>::maxSize>;
     auto const rows = spread.root(indices, Eigen::placeholders::all);
     auto result = Result{};
     result.resize(indices.size(), indices.size());

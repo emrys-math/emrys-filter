@@ -64,6 +64,114 @@ public:
 template <typename Indices, int SourceSize, int SourceMaxSize>
 using IndexedSize = typename IndexedSizeOf<Indices, SourceSize, SourceMaxSize>::type;
 
+/** Indices known when the code is compiled, \a Values, an \c std::array of Eigen::Index, as an index set that Eigen
+ * takes, of a fixed size: it holds nothing, and an expression it indexes reads constants (#132). A run of consecutive
+ * indices is an IndexRun instead, which Eigen makes a block.
+ */
+template <auto Values>
+struct StaticIndices
+{
+    static constexpr Eigen::Index SizeAtCompileTime = Eigen::Index(Values.size());  ///< the number of indices
+
+    /** \returns the number of indices */
+    [[nodiscard]] static constexpr Eigen::Index
+    size()
+    {
+        return SizeAtCompileTime;
+    }
+
+    /** \returns index \a i */
+    [[nodiscard]] constexpr Eigen::Index
+    operator[](Eigen::Index i) const
+    {
+        return Values[static_cast<std::size_t>(i)];
+    }
+};
+
+/** The \a Size indices from \a Start on, both known when the code is compiled: Eigen's \c seqN of \c fix values,
+ * which Eigen makes a block of a fixed size.
+ */
+template <Eigen::Index Start, Eigen::Index Size>
+using IndexRun = Eigen::ArithmeticSequence<Eigen::internal::FixedInt<int(Start)>, Eigen::internal::FixedInt<int(Size)>>;
+
+/** Where \a Indices is an IndexRun, \c value, with its \c start and \c size. */
+template <typename Indices>
+struct IndexRunOf
+{
+    static constexpr bool value = false;  ///< whether it is one
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <int Start, int Size>
+struct IndexRunOf<Eigen::ArithmeticSequence<
+    Eigen::internal::FixedInt<Start>,
+    Eigen::internal::FixedInt<Size>,
+    Eigen::internal::FixedInt<1>>>
+{
+    static constexpr bool value = true;
+    static constexpr int start = Start;
+    static constexpr int size = Size;
+};
+
+/// \endcond
+
+/** Whether the index set \a Indices is known when the code is compiled, an IndexRun or StaticIndices. */
+template <typename Indices>
+inline constexpr bool isStaticIndexSet = IndexRunOf<Indices>::value;
+
+/** StaticIndices are. */
+template <auto Values>
+inline constexpr bool isStaticIndexSet<StaticIndices<Values>> = true;
+
+/** \returns whether \a values, an \c std::array, are one or more consecutive indices */
+template <typename Values>
+[[nodiscard]] consteval bool
+areConsecutive(Values const & values)
+{
+    if (values.size() == 0)
+    {
+        return false;
+    }
+    for (std::size_t i = 1; i < values.size(); ++i)
+    {
+        if (values[i] != values[0] + Eigen::Index(i))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** The index set of \a Values, an \c std::array of Eigen::Index known when the code is compiled: an IndexRun where
+ * they are consecutive, and StaticIndices otherwise.
+ */
+template <auto Values>
+using StaticIndexSet = std::conditional_t<
+    areConsecutive(Values),
+    IndexRun<Values.size() == 0 ? 0 : Values[0], Eigen::Index(Values.size())>,
+    StaticIndices<Values>>;
+
+/** The compile-time size of the index set \a Indices, as \c size, and a bound on it, as \c maxSize: an
+ * IndexVector's, or the fixed size of one known when the code is compiled.
+ */
+template <typename Indices>
+struct IndexSetSize
+{
+    static constexpr int size = Indices::SizeAtCompileTime;        ///< the size, or Eigen::Dynamic
+    static constexpr int maxSize = Indices::MaxSizeAtCompileTime;  ///< a bound on it
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Indices>
+    requires isStaticIndexSet<Indices>
+struct IndexSetSize<Indices>
+{
+    static constexpr int size = IndexedSizeOf<Indices, Eigen::Dynamic, Eigen::Dynamic>::size;
+    static constexpr int maxSize = size;
+};
+
+/// \endcond
+
 /** \returns the concrete indices that \a indices selects from \c 0..n-1. Any index
  * type Eigen accepts works, including symbolic ones such as \c lastN(2). Eigen
  * asserts that every index is in range.
@@ -153,6 +261,56 @@ complementIndices(Eigen::Index n, IndexVector<GivenSize, GivenMaxSize> const & g
     return result;
 }
 
+/** What a marginal holds of the index set \a Indices over a source of \a SourceSize coordinates: the set itself where
+ * it is known when the code is compiled (isStaticIndexSet), which costs nothing to hold or to read, and otherwise the
+ * concrete indices it selects (IndexedSize).
+ */
+template <typename Indices, int SourceSize, int SourceMaxSize>
+using HeldIndices =
+    std::conditional_t<isStaticIndexSet<Indices>, Indices, IndexedSize<Indices, SourceSize, SourceMaxSize>>;
+
+/** \returns the HeldIndices of \a indices over a source of \a n coordinates */
+template <int SourceSize, int SourceMaxSize, typename Indices>
+[[nodiscard]] HeldIndices<Indices, SourceSize, SourceMaxSize>
+holdIndices([[maybe_unused]] Eigen::Index n, Indices const & indices)
+{
+    if constexpr (isStaticIndexSet<Indices>)
+    {
+        EMRYS_FILTER_ASSERT([&] {
+            for (Eigen::Index i = 0; i < indices.size(); ++i)
+            {
+                if (indices[i] < 0 || indices[i] >= n)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }() && "marginal indices must be in range");
+        return indices;
+    }
+    else
+    {
+        return resolveIndices<SourceSize, SourceMaxSize>(n, indices);
+    }
+}
+
+/** \returns whether the index set \a indices has no repeats: distinctIndices() of a vector, and of a set known when
+ * the code is compiled, which its maker checked, true
+ */
+template <typename Indices>
+[[nodiscard]] bool
+distinctIndexSet(Indices const & indices)
+{
+    if constexpr (isStaticIndexSet<Indices>)
+    {
+        return true;
+    }
+    else
+    {
+        return distinctIndices(indices);
+    }
+}
+
 /** Coordinates selected from a distribution: their rows in an operand of values, such as a mean
  * or a sample, and in an operand of differences, such as a covariance. The two differ where a
  * block's differences have other sizes than its values.
@@ -225,13 +383,15 @@ class SelectionHolder
 {
 public:
 
-    /** The resolved selection, its index vectors sized by the source's bounds. */
+    /** The resolved selection, its index vectors sized by the source's bounds, or each index set known when the code
+     * is compiled as it is (HeldIndices).
+     */
     using ResolvedType = ResolvedSelection<
-        IndexedSize<
+        HeldIndices<
             decltype(Selection::values),
             Source::ValueDimensionAtCompileTime,
             Source::MaxValueDimensionAtCompileTime>,
-        IndexedSize<
+        HeldIndices<
             decltype(Selection::differences),
             Source::DifferenceDimensionAtCompileTime,
             Source::MaxDifferenceDimensionAtCompileTime>,
@@ -240,11 +400,11 @@ public:
     /** Resolves \a selection against \a source; its coordinates form \a space. */
     SelectionHolder(Source const & source, Selection const & selection, SubSpace space)
         : m_resolved{
-              resolveIndices<Source::ValueDimensionAtCompileTime, Source::MaxValueDimensionAtCompileTime>(
+              holdIndices<Source::ValueDimensionAtCompileTime, Source::MaxValueDimensionAtCompileTime>(
                   source.valueDimension(),
                   selection.values
               ),
-              resolveIndices<Source::DifferenceDimensionAtCompileTime, Source::MaxDifferenceDimensionAtCompileTime>(
+              holdIndices<Source::DifferenceDimensionAtCompileTime, Source::MaxDifferenceDimensionAtCompileTime>(
                   source.differenceDimension(),
                   selection.differences
               ),
@@ -252,7 +412,7 @@ public:
           }
     {
         EMRYS_FILTER_ASSERT(
-            distinctIndices(m_resolved.indices) && distinctIndices(m_resolved.differenceIndices)
+            distinctIndexSet(m_resolved.indices) && distinctIndexSet(m_resolved.differenceIndices)
             && "marginal indices must be distinct"
         );
     }
@@ -752,6 +912,33 @@ lowerSymmetricBlock(
         [&matrix = matrix.derived(), &rows, &cols](Eigen::Index i, Eigen::Index j) {
             Eigen::Index const r = rows(i);
             Eigen::Index const c = cols(j);
+            return r >= c ? matrix(r, c) : matrix(c, r);
+        }
+    );
+}
+
+/** \returns lowerSymmetricBlock() at \a rows and \a cols where either is an index set known when the code is compiled
+ * (isStaticIndexSet), whose indices the expression reads as constants: a lazy expression that refers to its
+ * arguments and must not outlive them.
+ */
+template <typename Derived, typename Rows, typename Cols>
+    requires(isStaticIndexSet<Rows> || isStaticIndexSet<Cols>)
+[[nodiscard]] auto
+lowerSymmetricBlock(Eigen::MatrixBase<Derived> const & matrix, Rows const & rows, Cols const & cols)
+{
+    using Scalar = typename Derived::Scalar;
+    using Result = MatrixOf<
+        Scalar,
+        IndexSetSize<Rows>::size,
+        IndexSetSize<Cols>::size,
+        IndexSetSize<Rows>::maxSize,
+        IndexSetSize<Cols>::maxSize>;
+    return Result::NullaryExpr(
+        rows.size(),
+        cols.size(),
+        [&matrix = matrix.derived(), &rows, &cols](Eigen::Index i, Eigen::Index j) {
+            Eigen::Index const r = rows[i];
+            Eigen::Index const c = cols[j];
             return r >= c ? matrix(r, c) : matrix(c, r);
         }
     );

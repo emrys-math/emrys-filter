@@ -3660,7 +3660,7 @@ poseCongruenceInto(Pose const & pose, Eigen::MatrixBase<A> const & a, Eigen::Mat
         adjointInto(pose.rotation(), q, own);
         Eigen::Matrix<T, Rd, Rd> const sr = own * mr * own.transpose();
         out.template topLeftCorner<Rd, Rd>() = sr;
-        std::array<Eigen::Matrix<T, N, Rd>, std::size_t(K)> gs{};
+        std::array<Eigen::Matrix<T, N, Rd>, std::size_t(K)> gs;
         for (int i = 0; i < K; ++i)
         {
             Eigen::Matrix<T, N, 1> const v = a.template segment<N>(Rv + i * N);
@@ -4865,7 +4865,7 @@ public:
                                 {
                                     for (Eigen::Index r = 0; r < size; ++r)
                                     {
-                                        jacobians(this->m_reads.differenceIndices()(first + r), j * l + offset + r) =
+                                        jacobians(this->m_reads.differenceIndices()[first + r], j * l + offset + r) =
                                             T(1);
                                     }
                                 }
@@ -5444,7 +5444,7 @@ private:
                 {
                     for (Eigen::Index r = 0; r < m_writeDifferenceIndices.size(); ++r)
                     {
-                        f(m_writeDifferenceIndices(r), m_reads.differenceIndices()(first + c)) =
+                        f(m_writeDifferenceIndices(r), m_reads.differenceIndices()[first + c]) =
                             jacobian(r, columns.start + c);
                     }
                 }
@@ -5522,7 +5522,7 @@ private:
             Eigen::Index const first = m_reads.jointDifferenceStart(I);
             for (Eigen::Index c = 0; c < columns.size; ++c)
             {
-                blockOf<Rows, 1>(f, written.start, m_reads.differenceIndices()(first + c), written.size, 1) =
+                blockOf<Rows, 1>(f, written.start, m_reads.differenceIndices()[first + c], written.size, 1) =
                     blockOf<Rows, 1>(jacobian, returned.start, columns.start + c, returned.size, 1);
             }
         }

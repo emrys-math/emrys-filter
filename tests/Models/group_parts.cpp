@@ -210,6 +210,59 @@ static_assert(std::is_same_v<
               ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Body, Attitude>>::JointSpace,
               PoseGroup<Attitude, Position>>);
 
+// The coordinates a read takes are known when the code is compiled where the state's layout is (#132): one run of the
+// state's, as the rotation and the vectors after it in order, a rotation or a block alone, the pose whole, or the state
+// whole, is an IndexRun, which Eigen makes a block; any other, as vectors that skip one of the pose or are out of its
+// order, is StaticIndices. Both are the coordinates the reads build when they are constructed, which a Debug build
+// asserts, and the reads keep no vector of them.
+TEST(GroupParts, ReadCoordinatesKnownWhenCompiled)
+{
+    using Emrys::internal::IndexRun;
+    using Emrys::internal::StaticIndices;
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Body, Attitude>>::DifferenceIndices, IndexRun<0, 3>>);
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Body, Attitude>>::Indices, IndexRun<0, 4>>);
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Velocity>>::DifferenceIndices, IndexRun<0, 6>>);
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Velocity>>::Indices, IndexRun<0, 7>>);
+    static_assert(
+        std::is_same_v<ReadsOf<Emrys::TagPath<Velocity>, Emrys::TagPath<Position>>::DifferenceIndices, IndexRun<0, 9>>
+    );
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Body>>::DifferenceIndices, IndexRun<0, 12>>);
+    static_assert(
+        std::is_same_v<ReadsOf<Emrys::TagPath<Body>, Emrys::TagPath<Bias>>::DifferenceIndices, IndexRun<0, 15>>
+    );
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Bias>>::DifferenceIndices, IndexRun<12, 3>>);
+    static_assert(std::is_same_v<ReadsOf<Emrys::TagPath<Bias>>::Indices, IndexRun<13, 3>>);
+    static_assert(std::is_same_v<
+                  ReadsOf<Emrys::TagPath<Position>>::DifferenceIndices,
+                  StaticIndices<std::array<Eigen::Index, 6>{0, 1, 2, 6, 7, 8}>>);
+    static_assert(std::is_same_v<
+                  ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Velocity>>::DifferenceIndices,
+                  StaticIndices<std::array<Eigen::Index, 9>{0, 1, 2, 6, 7, 8, 3, 4, 5}>>);
+    static_assert(std::is_same_v<
+                  ReadsOf<Emrys::TagPath<Foot>, Emrys::TagPath<Bias>>::DifferenceIndices,
+                  StaticIndices<std::array<Eigen::Index, 9>{0, 1, 2, 9, 10, 11, 12, 13, 14}>>);
+    static_assert(std::is_empty_v<ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Velocity>>::DifferenceIndices>);
+    constexpr Emrys::internal::NoSelection none{};
+    auto const expectCoordinates = [](auto const & reads, std::initializer_list<Eigen::Index> expected) {
+        auto const & indices = reads.differenceIndices();
+        ASSERT_EQ(indices.size(), Eigen::Index(expected.size()));
+        Eigen::Index i = 0;
+        for (Eigen::Index const index : expected)
+        {
+            EXPECT_EQ(indices[i++], index);
+        }
+    };
+    expectCoordinates(ReadsOf<Emrys::TagPath<Bias>>{State{}, none}, {12, 13, 14});
+    expectCoordinates(
+        ReadsOf<Emrys::TagPath<Position>, Emrys::TagPath<Velocity>>{State{}, none, none},
+        {0, 1, 2, 6, 7, 8, 3, 4, 5}
+    );
+    expectCoordinates(
+        ReadsOf<Emrys::TagPath<Foot>, Emrys::TagPath<Bias>>{State{}, none, none},
+        {0, 1, 2, 9, 10, 11, 12, 13, 14}
+    );
+}
+
 // A measurement of the foot from the position, corrected by the bias, reads two vectors of the pose out of their
 // order in it, with a block between them that is not a part of the pose. The smaller pose's differences are not one run
 // of the state's.

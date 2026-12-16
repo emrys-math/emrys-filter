@@ -324,6 +324,227 @@ struct ReadUnitBlockOf<Space, ReadUnit<Path, true, VectorPaths>>
 template <typename Space, typename Unit>
 using ReadUnitBlock = typename ReadUnitBlockOf<Space, Unit>::type;
 
+/** The rows a path names in a state, in its values or, if \a Difference, in its differences, where they are one
+ * block of a fixed size at a fixed place when the code is compiled: \a size rows from \a start, or, with \a start
+ * negative, not known.
+ */
+struct StaticRows
+{
+    int start = -1;  ///< the first row, or negative where it is not known
+    int size = 0;    ///< the number of rows
+
+    /** \returns whether the rows are known */
+    [[nodiscard]] constexpr bool
+    known() const
+    {
+        return start >= 0;
+    }
+};
+
+/** Whether the TagPath \a Path continues inside a repeated block, past its tag: its rows are not known when the code
+ * is compiled, and the path is left to be located, or refused, where the step reads it.
+ */
+template <typename Path>
+inline constexpr bool continuesInsideRepeated = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Tags>
+inline constexpr bool continuesInsideRepeated<TagPath<Tags...>> = repeatedTagPosition<Tags...>() + 1 < sizeof...(Tags);
+
+/// \endcond
+
+/** \returns the rows that the path \a Path, WholeSpace for the state itself, names in a state in \a Space, in its
+ * values or, if \a Difference, in its differences, where they are known when the code is compiled (StaticRows)
+ */
+template <bool Difference, typename Space, typename Path>
+[[nodiscard]] consteval StaticRows
+staticRows()
+{
+    constexpr int StateSize =
+        Difference ? valueDimensionAtCompileTime<DifferenceSpace<Space>> : valueDimensionAtCompileTime<Space>;
+    if constexpr (std::is_same_v<Path, WholeSpace>)
+    {
+        return StateSize == Eigen::Dynamic ? StaticRows{} : StaticRows{0, StateSize};
+    }
+    else if constexpr (continuesInsideRepeated<Path>)
+    {
+        return {};
+    }
+    else
+    {
+        constexpr ResolvedIndex at = ResolvePath<Space, Path, Difference>::value;
+        if constexpr (!at.staticOffset || at.resizable || at.stride != 0 || at.size <= 0)
+        {
+            return {};
+        }
+        else
+        {
+            return {at.offset, at.size};
+        }
+    }
+}
+
+/** The \a Size coordinates a model reads, in the order ReadBlocks lays them out, where every one is known when the
+ * code is compiled (\a known): a state's layout of fixed sizes, and no selection of repetitions (#132).
+ */
+template <int Size>
+struct StaticLayout
+{
+    std::array<Eigen::Index, Size == Eigen::Dynamic ? 0 : std::size_t(Size)> indices{};  ///< the coordinates
+    std::size_t count = 0;                                                               ///< how many are taken
+    bool known = Size != Eigen::Dynamic;  ///< whether every coordinate is known
+
+    /** Takes \a rows after the coordinates taken, or marks the layout not known if they are not known */
+    constexpr void
+    take(StaticRows rows)
+    {
+        if (!known || !rows.known() || count + std::size_t(rows.size) > indices.size())
+        {
+            known = false;
+            return;
+        }
+        for (int j = 0; j < rows.size; ++j)
+        {
+            indices[count++] = rows.start + j;
+        }
+    }
+};
+
+/** How the items \a Items read a state in \a Space, as far as it is known when the code is compiled: compute()
+ * lays out their coordinates as ReadBlocks does, unit by unit in the order the units first appear, a pose's
+ * rotation and then its vectors in the order of the items. A class apart from ReadBlocks, so that its functions are
+ * defined where ReadBlocks reads their results (staticReadLayout).
+ */
+template <typename Space, typename Items>
+struct StaticReadLayout;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Space, typename... Items>
+struct StaticReadLayout<Space, std::tuple<Items...>>
+{
+    template <std::size_t K>
+    using Item = std::tuple_element_t<K, std::tuple<Items...>>;
+
+    template <std::size_t K>
+    using UnitOfItem = ReadUnitOf<Space, Item<K>, std::tuple<Items...>>;
+
+    template <std::size_t J, std::size_t K>
+    static constexpr bool SameUnit = std::is_same_v<UnitOfItem<J>, UnitOfItem<K>>;
+
+    /** \returns whether no item before \a K has its unit */
+    template <std::size_t K>
+    [[nodiscard]] static consteval bool
+    firstOfUnit()
+    {
+        return [&]<std::size_t... J>(std::index_sequence<J...>) {
+            return !(SameUnit<J, K> || ... || false);
+        }(std::make_index_sequence<K>{});
+    }
+
+    /** Takes into \a layout the rows of item \a Item, a block named by its path. */
+    template <bool Difference, typename It, int N>
+    static constexpr void
+    takeBlock(StaticLayout<N> & layout)
+    {
+        if constexpr (It::Selected)
+        {
+            layout.known = false;
+        }
+        else
+        {
+            constexpr StaticRows rows = staticRows<Difference, Space, typename It::PathType>();
+            layout.take(rows);
+        }
+    }
+
+    /** Takes into \a layout the rows of item \a J, if it is a vector of the pose that is item \a K's unit. */
+    template <bool Difference, std::size_t K, std::size_t J, int N>
+    static constexpr void
+    takeVector(StaticLayout<N> & layout)
+    {
+        if constexpr (SameUnit<J, K> && itemPosePart<Space, Item<J>>() == PosePart::vectors)
+        {
+            takeBlock<Difference, Item<J>>(layout);
+        }
+    }
+
+    /** Takes into \a layout the rows of item \a K's unit, where \a K is the first item of it. */
+    template <bool Difference, std::size_t K, int N>
+    static constexpr void
+    takeUnit(StaticLayout<N> & layout)
+    {
+        using Unit = UnitOfItem<K>;
+        if constexpr (!Unit::IsPose)
+        {
+            takeBlock<Difference, Item<K>>(layout);
+        }
+        else if constexpr (firstOfUnit<K>())
+        {
+            using Smaller = ReadUnitBlock<Space, Unit>;
+            constexpr StaticRows pose = staticRows<Difference, Space, typename Unit::TakenType>();
+            constexpr int rotation =
+                Difference ? Smaller::RotationDifferenceDimension : Smaller::RotationValueDimension;
+            layout.take(pose.known() ? StaticRows{pose.start, rotation} : StaticRows{});
+            [&]<std::size_t... J>(std::index_sequence<J...>) {
+                (takeVector<Difference, K, J>(layout), ...);
+            }(std::make_index_sequence<sizeof...(Items)>{});
+        }
+    }
+
+    /** \returns the layout of the \a N coordinates read, in values or, if \a Difference, in differences */
+    template <bool Difference, int N>
+    [[nodiscard]] static constexpr StaticLayout<N>
+    compute()
+    {
+        StaticLayout<N> layout;
+        if constexpr (N != Eigen::Dynamic)
+        {
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
+                (takeUnit<Difference, K>(layout), ...);
+            }(std::make_index_sequence<sizeof...(Items)>{});
+            layout.known = layout.known && layout.count == layout.indices.size();
+        }
+        return layout;
+    }
+};
+
+/// \endcond
+
+/** The StaticLayout of the \a N coordinates that the items \a Items, a tuple, read from a state in \a Space, in
+ * values or, if \a Difference, in differences.
+ */
+template <bool Difference, int N, typename Space, typename Items>
+inline constexpr StaticLayout<N> staticReadLayout = StaticReadLayout<Space, Items>::template compute<Difference, N>();
+
+/** The index set of the coordinates whose StaticLayout is \a Layout, where they are known when the code is compiled
+ * (StaticIndexSet), and otherwise \a Runtime, the vector ReadBlocks builds when it is constructed.
+ */
+template <auto Layout, typename Runtime>
+using ReadIndexSet = std::conditional_t<Layout.known, StaticIndexSet<Layout.indices>, Runtime>;
+
+/** What ReadBlocks stores of the coordinates read: nothing where they are known when the code is compiled. */
+struct NoStoredIndices
+{};
+
+/** \returns whether \a built, the coordinates ReadBlocks built, are \a known, those known when compiled */
+template <typename Built, typename Known>
+[[nodiscard]] bool
+sameReadIndices(Built const & built, Known const & known)
+{
+    if (built.size() != known.size())
+    {
+        return false;
+    }
+    for (Eigen::Index i = 0; i < built.size(); ++i)
+    {
+        if (built[i] != known[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** The joint space of the units in the tuple type \a Units: the one unit's block, or the Composite of them. */
 template <typename Space, typename Units>
 struct JointSpaceOfUnits;
@@ -448,10 +669,37 @@ public:
     static constexpr int DifferenceSize =
         valueDimensionAtCompileTime<DifferenceSpace<JointSpace>>;  ///< the joint difference dimension
     static constexpr int DifferenceMaxSize =
-        maxValueDimensionAtCompileTime<DifferenceSpace<JointSpace>>;           ///< a bound on it
-    using Indices = IndexVector<Size, MaxSize>;                                ///< the value coordinates read
-    using DifferenceIndices = IndexVector<DifferenceSize, DifferenceMaxSize>;  ///< the difference coordinates read
-    using Selection = Coordinates<Indices, DifferenceIndices>;                 ///< both, for a GaussianMarginal
+        maxValueDimensionAtCompileTime<DifferenceSpace<JointSpace>>;  ///< a bound on it
+
+private:
+
+    /** The value coordinates read, as far as they are known when the code is compiled. */
+    static constexpr StaticLayout<Size> ValueLayout = staticReadLayout<false, Size, Space, std::tuple<Items...>>;
+
+    /** The difference coordinates read, as far as they are known when the code is compiled. */
+    static constexpr StaticLayout<DifferenceSize> DifferenceLayout =
+        staticReadLayout<true, DifferenceSize, Space, std::tuple<Items...>>;
+
+    using BuiltIndices = IndexVector<Size, MaxSize>;                                ///< the value coordinates built
+    using BuiltDifferenceIndices = IndexVector<DifferenceSize, DifferenceMaxSize>;  ///< the difference ones
+
+public:
+
+    /** The value coordinates read: where they are known when the code is compiled, an IndexRun or StaticIndices,
+     * which hold nothing and which an expression reads as constants, and otherwise an IndexVector (#132).
+     */
+    using Indices = ReadIndexSet<ValueLayout, BuiltIndices>;
+
+    /** The difference coordinates read, as Indices are the value coordinates. */
+    using DifferenceIndices = ReadIndexSet<DifferenceLayout, BuiltDifferenceIndices>;
+
+    using Selection = Coordinates<Indices, DifferenceIndices>;  ///< both, for a GaussianMarginal
+
+    /** Whether the value coordinates read are known when the code is compiled. */
+    static constexpr bool StaticValues = ValueLayout.known;
+
+    /** Whether the difference coordinates read are known when the code is compiled. */
+    static constexpr bool StaticDifferences = DifferenceLayout.known;
 
     /** Whether block \a K's rows in a state are one run (readsOneRun), so that rows() and
      * differenceRows() give them.
@@ -466,8 +714,10 @@ public:
         : m_space{makeSpace(space, std::forward_as_tuple(selections...))}
     {
         auto const chosen = std::forward_as_tuple(selections...);
-        m_indices.resize(valueDimension(m_space));
-        m_differenceIndices.resize(differenceDimension(m_space));
+        auto built = internal::uninitialized<BuiltIndices>();
+        auto builtDifferences = internal::uninitialized<BuiltDifferenceIndices>();
+        built.resize(valueDimension(m_space));
+        builtDifferences.resize(differenceDimension(m_space));
         std::array<BlockRows, UnitCount> unitRows{};
         std::array<BlockRows, UnitCount> unitDifferenceRows{};
         std::array<Eigen::Index, UnitCount> unitStarts{};
@@ -489,24 +739,24 @@ public:
                             BlockRows{poseRows<true, Taken>(space).start, Smaller::RotationDifferenceDimension};
                         for (Eigen::Index j = 0; j < unitRows[U].size; ++j)
                         {
-                            m_indices(offset + j) = unitRows[U].start + j;
+                            built(offset + j) = unitRows[U].start + j;
                         }
                         for (Eigen::Index j = 0; j < unitDifferenceRows[U].size; ++j)
                         {
-                            m_differenceIndices(differenceOffset + j) = unitDifferenceRows[U].start + j;
+                            builtDifferences(differenceOffset + j) = unitDifferenceRows[U].start + j;
                         }
                         offset += unitRows[U].size;
                         differenceOffset += unitDifferenceRows[U].size;
-                        writePoseVectors<U>(space, offset, differenceOffset);
+                        writePoseVectors<U>(space, built, builtDifferences, offset, differenceOffset);
                     }
                     else
                     {
                         constexpr std::size_t k = unitItem(U);
-                        unitRows[U] = writeItemRows<Item<k>, false>(space, std::get<k>(chosen), m_indices, offset);
+                        unitRows[U] = writeItemRows<Item<k>, false>(space, std::get<k>(chosen), built, offset);
                         unitDifferenceRows[U] = writeItemRows<Item<k>, true>(
                             space,
                             std::get<k>(chosen),
-                            m_differenceIndices,
+                            builtDifferences,
                             differenceOffset
                         );
                         offset += unitRows[U].size;
@@ -516,7 +766,7 @@ public:
                 ...
             );
         }(std::make_index_sequence<UnitCount>{});
-        EMRYS_FILTER_ASSERT(offset == m_indices.size() && differenceOffset == m_differenceIndices.size());
+        EMRYS_FILTER_ASSERT(offset == built.size() && differenceOffset == builtDifferences.size());
         // A block that is its unit, or a pose's rotation, starts in the joint vector where its unit does; a pose's
         // vector was placed by writePoseVectors().
         [&]<std::size_t... K>(std::index_sequence<K...>) {
@@ -538,7 +788,24 @@ public:
                 ...
             );
         }(std::make_index_sequence<Count>{});
-        EMRYS_FILTER_ASSERT(distinctIndices(m_indices) && "a model must not read a coordinate twice");
+        EMRYS_FILTER_ASSERT(distinctIndices(built) && "a model must not read a coordinate twice");
+        // Coordinates known when the code is compiled are the ones built, which are then not kept.
+        if constexpr (StaticValues)
+        {
+            EMRYS_FILTER_ASSERT(sameReadIndices(built, StaticValueIndices));
+        }
+        else
+        {
+            m_indices = built;
+        }
+        if constexpr (StaticDifferences)
+        {
+            EMRYS_FILTER_ASSERT(sameReadIndices(builtDifferences, StaticDifferenceIndices));
+        }
+        else
+        {
+            m_differenceIndices = builtDifferences;
+        }
     }
 
     /** \returns the first row in a state's values of the rotation of the pose that block \a k is a vector of */
@@ -616,25 +883,43 @@ public:
         }
     }
 
-    /** \returns the state's value coordinates read, block after block */
+    /** \returns the state's value coordinates read, block after block, known when the code is compiled where the
+     * state's layout is (Indices)
+     */
     [[nodiscard]] Indices const &
     indices() const
     {
-        return m_indices;
+        if constexpr (StaticValues)
+        {
+            return StaticValueIndices;
+        }
+        else
+        {
+            return m_indices;
+        }
     }
 
-    /** \returns the state's difference coordinates read, block after block: rows of its covariance */
+    /** \returns the state's difference coordinates read, block after block: rows of its covariance, known when the
+     * code is compiled where the state's layout is (DifferenceIndices)
+     */
     [[nodiscard]] DifferenceIndices const &
     differenceIndices() const
     {
-        return m_differenceIndices;
+        if constexpr (StaticDifferences)
+        {
+            return StaticDifferenceIndices;
+        }
+        else
+        {
+            return m_differenceIndices;
+        }
     }
 
     /** \returns the coordinates read, for a GaussianMarginal */
     [[nodiscard]] Selection
     selection() const
     {
-        return {m_indices, m_differenceIndices};
+        return {indices(), differenceIndices()};
     }
 
     /** \returns block \a k's rows in a state's values, where they are one run (OneRun); of any other
@@ -696,10 +981,16 @@ private:
      */
     template <std::size_t U>
     void
-    writePoseVectors(Space const & space, Eigen::Index & offset, Eigen::Index & differenceOffset)
+    writePoseVectors(
+        Space const & space,
+        BuiltIndices & built,
+        BuiltDifferenceIndices & builtDifferences,
+        Eigen::Index & offset,
+        Eigen::Index & differenceOffset
+    )
     {
         [&]<std::size_t... K>(std::index_sequence<K...>) {
-            (writePoseVector<U, K>(space, offset, differenceOffset), ...);
+            (writePoseVector<U, K>(space, built, builtDifferences, offset, differenceOffset), ...);
         }(std::make_index_sequence<Count>{});
     }
 
@@ -710,6 +1001,8 @@ private:
     void
     writePoseVector(
         [[maybe_unused]] Space const & space,
+        [[maybe_unused]] BuiltIndices & built,
+        [[maybe_unused]] BuiltDifferenceIndices & builtDifferences,
         [[maybe_unused]] Eigen::Index & offset,
         [[maybe_unused]] Eigen::Index & differenceOffset
     )
@@ -723,11 +1016,11 @@ private:
             m_jointDifferenceStarts[K] = differenceOffset;
             for (Eigen::Index j = 0; j < m_rows[K].size; ++j)
             {
-                m_indices(offset + j) = m_rows[K].start + j;
+                built(offset + j) = m_rows[K].start + j;
             }
             for (Eigen::Index j = 0; j < m_differenceRows[K].size; ++j)
             {
-                m_differenceIndices(differenceOffset + j) = m_differenceRows[K].start + j;
+                builtDifferences(differenceOffset + j) = m_differenceRows[K].start + j;
             }
             offset += m_rows[K].size;
             differenceOffset += m_differenceRows[K].size;
@@ -794,8 +1087,20 @@ private:
     std::array<Eigen::Index, Count> m_jointRotationDifferenceStarts{};  ///< and its first in the joint differences
     std::array<Eigen::Index, Count> m_jointStarts{};                    ///< each block's first row in the joint values
     std::array<Eigen::Index, Count> m_jointDifferenceStarts{};  ///< each block's first row in the joint differences
-    Indices m_indices;                                          ///< the value coordinates read
-    DifferenceIndices m_differenceIndices;                      ///< the difference coordinates read
+
+    /** The value coordinates read, where they are known when the code is compiled. */
+    static constexpr std::conditional_t<StaticValues, Indices, NoStoredIndices> StaticValueIndices{};
+
+    /** The difference coordinates read, where they are known when the code is compiled. */
+    static constexpr std::conditional_t<StaticDifferences, DifferenceIndices, NoStoredIndices>
+        StaticDifferenceIndices{};
+
+    /** The value coordinates read, where they are not known when the code is compiled. */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<StaticValues, NoStoredIndices, Indices> m_indices;
+
+    /** The difference coordinates read, where they are not known when the code is compiled. */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<StaticDifferences, NoStoredIndices, DifferenceIndices>
+        m_differenceIndices;
 };
 
 /** The blocks a whole-state model reads (decisions.md [whole-state-models]): the whole state in
@@ -831,18 +1136,38 @@ public:
     static constexpr int DifferenceSize =
         valueDimensionAtCompileTime<DifferenceSpace<Space>>;  ///< the difference dimension
     static constexpr int DifferenceMaxSize = maxValueDimensionAtCompileTime<DifferenceSpace<Space>>;  ///< a bound on it
-    using Indices = IndexVector<Size, MaxSize>;                                ///< the value coordinates read
-    using DifferenceIndices = IndexVector<DifferenceSize, DifferenceMaxSize>;  ///< the difference coordinates read
-    using Selection = Coordinates<Indices, DifferenceIndices>;                 ///< both, for a GaussianMarginal
+    /** Whether the value coordinates, every one, are known when the code is compiled: where the state's size is. */
+    static constexpr bool StaticValues = Size != Eigen::Dynamic;
+
+    /** Whether the difference coordinates are known when the code is compiled, as StaticValues. */
+    static constexpr bool StaticDifferences = DifferenceSize != Eigen::Dynamic;
+
+    /** Every value coordinate: an IndexRun where the state's size is fixed, and an IndexVector otherwise (#132). */
+    using Indices = std::conditional_t<StaticValues, IndexRun<0, StaticValues ? Size : 0>, IndexVector<Size, MaxSize>>;
+
+    /** Every difference coordinate, as Indices every value coordinate. */
+    using DifferenceIndices = std::conditional_t<
+        StaticDifferences,
+        IndexRun<0, StaticDifferences ? DifferenceSize : 0>,
+        IndexVector<DifferenceSize, DifferenceMaxSize>>;
+
+    using Selection = Coordinates<Indices, DifferenceIndices>;  ///< both, for a GaussianMarginal
 
     /** The whole of \a space. */
     explicit ReadBlocks(Space const & space)
         : m_rows{0, valueDimension(space)}
         , m_differenceRows{0, differenceDimension(space)}
-        , m_indices{Indices::LinSpaced(m_rows.size, 0, m_rows.size - 1)}
-        , m_differenceIndices{DifferenceIndices::LinSpaced(m_differenceRows.size, 0, m_differenceRows.size - 1)}
         , m_space{space}
-    {}
+    {
+        if constexpr (!StaticValues)
+        {
+            m_indices = Indices::LinSpaced(m_rows.size, 0, m_rows.size - 1);
+        }
+        if constexpr (!StaticDifferences)
+        {
+            m_differenceIndices = DifferenceIndices::LinSpaced(m_differenceRows.size, 0, m_differenceRows.size - 1);
+        }
+    }
 
     /** \returns the state's space */
     [[nodiscard]] JointSpace const &
@@ -863,21 +1188,35 @@ public:
     [[nodiscard]] Indices const &
     indices() const
     {
-        return m_indices;
+        if constexpr (StaticValues)
+        {
+            return StaticValueIndices;
+        }
+        else
+        {
+            return m_indices;
+        }
     }
 
     /** \returns every difference coordinate */
     [[nodiscard]] DifferenceIndices const &
     differenceIndices() const
     {
-        return m_differenceIndices;
+        if constexpr (StaticDifferences)
+        {
+            return StaticDifferenceIndices;
+        }
+        else
+        {
+            return m_differenceIndices;
+        }
     }
 
     /** \returns the coordinates read, for a GaussianMarginal */
     [[nodiscard]] Selection
     selection() const
     {
-        return {m_indices, m_differenceIndices};
+        return {indices(), differenceIndices()};
     }
 
     /** \returns the rows of the state's values */
@@ -950,11 +1289,24 @@ public:
 
 private:
 
-    BlockRows m_rows;                       ///< every row of a state's values
-    BlockRows m_differenceRows;             ///< every row of a state's differences
-    Indices m_indices;                      ///< the value coordinates
-    DifferenceIndices m_differenceIndices;  ///< the difference coordinates
-    Space m_space;                          ///< the state's space
+    /** Every value coordinate, where the state's size is fixed. */
+    static constexpr std::conditional_t<StaticValues, Indices, NoStoredIndices> StaticValueIndices{};
+
+    /** Every difference coordinate, where the state's size is fixed. */
+    static constexpr std::conditional_t<StaticDifferences, DifferenceIndices, NoStoredIndices>
+        StaticDifferenceIndices{};
+
+    BlockRows m_rows;            ///< every row of a state's values
+    BlockRows m_differenceRows;  ///< every row of a state's differences
+
+    /** Every value coordinate, where the state's size is not fixed. */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<StaticValues, NoStoredIndices, Indices> m_indices;
+
+    /** Every difference coordinate, where the state's size is not fixed. */
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS std::conditional_t<StaticDifferences, NoStoredIndices, DifferenceIndices>
+        m_differenceIndices;
+
+    Space m_space;  ///< the state's space
 };
 
 /** What a whole-state model reads in place of reads() (decisions.md [whole-state-models]): the
@@ -1618,7 +1970,7 @@ public:
                                   Eigen::Index const start = m_reads.jointDifferenceStart(stateIndexOf(I));
                                   for (Eigen::Index r = 0; r < m_differenceRows[I].size; ++r)
                                   {
-                                      if (!given(m_reads.differenceIndices()(start + r)))
+                                      if (!given(m_reads.differenceIndices()[start + r]))
                                       {
                                           return true;
                                       }
@@ -1712,7 +2064,7 @@ public:
                             Eigen::Index const start = m_reads.jointDifferenceStart(stateIndexOf(I));
                             for (Eigen::Index r = 0; r < m_differenceRows[I].size; ++r)
                             {
-                                result(next++) = WholeState ? m_reads.differenceIndices()(start + r) : start + r;
+                                result(next++) = WholeState ? m_reads.differenceIndices()[start + r] : start + r;
                             }
                         }
                         else
@@ -1809,7 +2161,7 @@ public:
                         Eigen::Index const first = m_reads.jointDifferenceStart(stateIndexOf(I));
                         for (Eigen::Index r = 0; r < rows.size; ++r)
                         {
-                            jointOf(rows.start + r) = WholeState ? m_reads.differenceIndices()(first + r) : first + r;
+                            jointOf(rows.start + r) = WholeState ? m_reads.differenceIndices()[first + r] : first + r;
                         }
                     }
                     else if constexpr (argumentIsUncertain(I))
@@ -2057,7 +2409,7 @@ protected:
                 Eigen::Index const first = m_reads.jointStart(stateIndexOf(I));
                 for (Eigen::Index j = 0; j < m_valueRows[I].size; ++j)
                 {
-                    Eigen::Index const row = m_reads.indices()(first + j) - start;
+                    Eigen::Index const row = m_reads.indices()[first + j] - start;
                     EMRYS_FILTER_ASSERT(row >= 0 && row < rows.size() && "the rows must hold every block read");
                     target(j) = T(rows(row));
                 }

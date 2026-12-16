@@ -424,13 +424,13 @@ keepConsideredReadCovariance(
     };
     for (Eigen::Index i = 0; i < rows.size(); ++i)
     {
-        if (!isConsidered(rows(i)))
+        if (!isConsidered(rows[i]))
         {
             continue;
         }
         for (Eigen::Index j = 0; j < rows.size(); ++j)
         {
-            if (isConsidered(rows(j)))
+            if (isConsidered(rows[j]))
             {
                 cov(i, j) = prior(i, j);
             }
