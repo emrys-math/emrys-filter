@@ -1,21 +1,17 @@
 // The square-root filters (decisions.md [filters-and-recursions], [gaussian-forms]): SqrtKalmanFilter
-// and SqrtInfoFilter deduce their types and run the Kalman recursion's steps on their forms; on an affine model and on
-// a range-bearing measurement they equal KalmanFilter under Linearized, Unscented, and the sigma-point sets
-// (Cubature, SphericalSimplex, GaussHermite), spread from each form's axes ([sigma-point-axes]), with a fixed-step
-// model too, in state, log-likelihood, and NIS; on a
-// measurement far more precise than the prior they stay positive definite where the covariance
-// form's posterior variance is exactly zero; the square-root Kalman filter equals KalmanFilter on a
+// and SqrtInfoFilter deduce their types and run the Kalman recursion's steps on their forms; with a fixed-step
+// model they equal KalmanFilter; on a measurement far more precise than the prior they stay positive definite where
+// the covariance form's posterior variance is exactly zero; the square-root Kalman filter equals KalmanFilter on a
 // measurement with more outputs than the state has differences, with correlated noise and with a
 // noiseless reading; the square-root information filter propagates from no
 // information at all, where the information filter cannot, and reaches the least-squares estimate;
-// an Unscented with a negative center weight propagates through the factorized covariance; and on a
-// state with a unit quaternion both equal the Kalman filter's reset; and a model that returns its
-// Jacobian with its step propagates by it in all three forms as differentiation would
-// [returned-jacobians], and so does a fixed-step model of it with a sure input. A propagation through a
+// and an Unscented with a negative center weight propagates through the factorized covariance. A propagation through a
 // transition with no inverse fails in each form that needs the inverse or the covariance it
 // leaves, and an IMM and a mixture filter over the square-root form fail with it. Headers under
 // test: Filters/SqrtKalmanFilter.h, Filters/SqrtInfoFilter.h, Models/FormSteps.h,
-// Models/ProcessModel.h, Filters/ImmFilter.h, Filters/MixtureFilter.h.
+// Models/ProcessModel.h, Filters/ImmFilter.h, Filters/MixtureFilter.h. The filters under each method are tested in
+// sqrt_filter_methods.cpp and on an attitude in sqrt_filter_attitude.cpp, apart because the memory a test file takes
+// to compile follows the filters it instantiates.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -38,6 +34,7 @@
 #include <gtest/gtest.h>
 
 #include "Filters/form_filters.h"
+#include "Filters/sqrt_filters.h"
 #include "user_policies.h"
 
 #include <Eigen/LU>
@@ -46,6 +43,8 @@
 #include <type_traits>
 
 using namespace EmrysTest::FormFilters;
+using EmrysTest::SqrtFilters::expectBothMatchOverTheStep;
+using EmrysTest::SqrtFilters::expectBothMatchTheKalmanFilter;
 
 using Emrys::FixedStepModel;
 using Emrys::GaussianError;
@@ -61,95 +60,6 @@ using Emrys::toSqrt;
 using Emrys::toSqrtInfo;
 
 namespace methods = Emrys::methods;
-
-namespace
-{
-
-// Whether a propagation of Model in GyroState by Method with the inputs Inputs goes by the Jacobian
-// the function returns, with no differentiation, as a propagation over a step given at each call or
-// over a fixed step of Model decides.
-template <typename Method, typename Model, typename... Inputs>
-constexpr bool propagatesByReturnedJacobian = Emrys::internal::propagatesByJacobian<
-    Method,
-    Emrys::internal::ResolvedProcess<
-        decltype(Emrys::internal::
-                     modelWith(std::cref(std::declval<Model const &>()), std::declval<Inputs const &>()...)),
-        GyroState>>;
-
-}  // namespace
-
-namespace
-{
-
-template <typename Method>
-class SqrtFilterMethodTest : public ::testing::Test
-{};
-
-using Methods = ::testing::Types<
-    methods::Linearized,
-    methods::Unscented<>,
-    Emrys::methods::Cubature,
-    Emrys::methods::SphericalSimplex<>,
-    Emrys::methods::GaussHermite<3>>;
-
-// Runs steps of a position fix by method on the Kalman filter and on both square-root filters,
-// propagating each with propagate, and checks their states, log-likelihoods, and NIS against the
-// Kalman filter's at each step.
-template <typename Kalman, typename Root, typename Info, typename Method, typename Propagate>
-void
-expectBothMatchTheKalmanFilter(
-    Kalman & kalman,
-    Root & root,
-    Info & info,
-    Method const & method,
-    Propagate propagate,
-    int steps,
-    double tolerance
-)
-{
-    for (int k = 1; k <= steps; ++k)
-    {
-        propagate(kalman);
-        ASSERT_TRUE(propagate(root));
-        ASSERT_TRUE(propagate(info));
-        auto const expected = kalman.update(makeFix(fixAt(k), method));
-        auto const fromRoot = root.update(makeFix(fixAt(k), method));
-        auto const fromInfo = info.update(makeFix(fixAt(k), method));
-        ASSERT_TRUE(expected && fromRoot && fromInfo);
-        EXPECT_TRUE(fromRoot->accepted && fromInfo->accepted);
-        EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), tolerance);
-        EXPECT_NEAR(fromInfo->logLikelihood(), expected->logLikelihood(), tolerance);
-        EXPECT_NEAR(fromRoot->branches[0].nis(), expected->branches[0].nis(), tolerance);
-        EXPECT_NEAR(fromInfo->branches[0].nis(), expected->branches[0].nis(), tolerance);
-        expectSameState(root.state(), kalman.state(), tolerance);
-        expectSameState(info.state(), kalman.state(), tolerance);
-    }
-}
-
-// expectBothMatchTheKalmanFilter() over a model that takes a step, on filters propagating by method.
-template <typename Model, typename Method>
-void
-expectBothMatchOverTheStep(Model const & model, Method const & method, int steps, double tolerance)
-{
-    auto kalman = KalmanFilter{model, makeInitial(), method};
-    auto root = SqrtKalmanFilter{model, toSqrt(makeInitial()).value(), method};
-    auto info = SqrtInfoFilter{model, toSqrtInfo(makeInitial()).value(), method};
-    expectBothMatchTheKalmanFilter(
-        kalman,
-        root,
-        info,
-        method,
-        [](auto & filter) {
-            return filter.propagate(timeStep);
-        },
-        steps,
-        tolerance
-    );
-}
-
-}  // namespace
-
-TYPED_TEST_SUITE(SqrtFilterMethodTest, Methods);
 
 // The input a measurement reads from a square-root form holds the root and forms the covariance
 // S S^T only on request, which reads its lower triangle.
@@ -186,62 +96,6 @@ TEST(SqrtFilters, DeduceTheirTypesAndHoldTheirParts)
     auto fixedFilter = SqrtInfoFilter{fixed, toSqrtInfo(makeInitial()).value()};
     static_assert(std::is_same_v<decltype(fixedFilter)::MethodType, methods::Unscented<>>);
     EXPECT_TRUE(info.state().precision()->isApprox(makeInitial().covarianceLower().inverse(), 1e-12));
-}
-
-// Over five fixes, each method's propagate() and update() in both square-root filters equal the
-// Kalman filter's state, log-likelihood, and NIS to rounding: the triangularizations factor the
-// same covariances the Kalman filter forms.
-TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnAnAffineModel)
-{
-    expectBothMatchOverTheStep(makeModel(), TypeParam{}, 5, 1e-10);
-}
-
-// Alternating a fix with a range-bearing measurement, whose innovation has a periodic bearing,
-// each form filter agrees to rounding under each method with the Kalman filter spread from the form's own axes
-// ([sigma-point-axes]): the square-root filter with the Kalman filter itself, both spreading from the Cholesky factor,
-// which the covariance form factorizes and the square-root form holds; and the two information filters with the
-// Kalman filter spread from the upper-triangular root, R^-1, which they hold. The spherical simplex, whose result turns
-// with the root more than the symmetric sets' do, shows it most.
-TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnRangeBearing)
-{
-    double const kalmanTolerance = 1e-9;
-    auto const upper = spreadAsIn<SqrtInfoGaussianParams<State>>(TypeParam{});
-    auto kalman = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
-    auto upperKalman = KalmanFilter{makeModel(), makeInitial(), upper};
-    auto root = SqrtKalmanFilter{makeModel(), toSqrt(makeInitial()).value(), TypeParam{}};
-    auto rootInfo = SqrtInfoFilter{makeModel(), toSqrtInfo(makeInitial()).value(), TypeParam{}};
-    auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
-    for (int k = 1; k <= 6; ++k)
-    {
-        kalman.propagate(timeStep);
-        upperKalman.propagate(timeStep);
-        ASSERT_TRUE(root.propagate(timeStep));
-        ASSERT_TRUE(rootInfo.propagate(timeStep));
-        ASSERT_TRUE(info.propagate(timeStep));
-        if (k % 2 == 0)
-        {
-            auto const expected = kalman.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
-            auto const upperExpected = upperKalman.update(makeRangeBearing(rangeBearingAt(k), upper));
-            auto const fromRoot = root.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
-            auto const fromRootInfo = rootInfo.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
-            auto const fromInfo = info.update(makeRangeBearing(rangeBearingAt(k), TypeParam{}));
-            ASSERT_TRUE(expected && upperExpected && fromRoot && fromRootInfo && fromInfo);
-            EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), kalmanTolerance);
-            EXPECT_NEAR(fromRootInfo->logLikelihood(), upperExpected->logLikelihood(), kalmanTolerance);
-            EXPECT_NEAR(fromInfo->logLikelihood(), upperExpected->logLikelihood(), kalmanTolerance);
-        }
-        else
-        {
-            ASSERT_TRUE(kalman.update(makeFix(fixAt(k), TypeParam{})));
-            ASSERT_TRUE(upperKalman.update(makeFix(fixAt(k), upper)));
-            ASSERT_TRUE(root.update(makeFix(fixAt(k), TypeParam{})));
-            ASSERT_TRUE(rootInfo.update(makeFix(fixAt(k), TypeParam{})));
-            ASSERT_TRUE(info.update(makeFix(fixAt(k), TypeParam{})));
-        }
-        expectSameState(root.state(), kalman.state(), kalmanTolerance);
-        expectSameState(rootInfo.state(), upperKalman.state(), kalmanTolerance);
-        expectSameState(info.state(), upperKalman.state(), kalmanTolerance);
-    }
 }
 
 // With a FixedStepModel both filters take the model's method and propagate over its step, matching
@@ -499,135 +353,6 @@ TEST(SqrtFilters, ANegativeCenterWeightPropagatesThroughTheFactorizedCovariance)
     auto const weights = Emrys::internal::sigmaWeights<double, 4>(method, 4);
     ASSERT_LT(weights.centerCov, 0.0);
     expectBothMatchOverTheStep(makeModel(), method, 3, 1e-9);
-}
-
-// On a state with a unit quaternion both square-root filters equal the Kalman filter, whose update
-// resets the covariance to the tangent space at the moved mean [covariance-reset]: the square-root form resets
-// its factor, and the square-root information form moves its reference by the inverse Jacobian.
-TEST(SqrtFilters, ResetOnAnAttitude)
-{
-    auto kalman = KalmanFilter{makeAttitudeModel(), makeAttitudeInitial()};
-    auto root = SqrtKalmanFilter{makeAttitudeModel(), toSqrt(makeAttitudeInitial()).value()};
-    auto info = SqrtInfoFilter{makeAttitudeModel(), toSqrtInfo(makeAttitudeInitial()).value()};
-    for (int k = 1; k <= 4; ++k)
-    {
-        kalman.propagate(1.0);
-        ASSERT_TRUE(root.propagate(1.0));
-        ASSERT_TRUE(info.propagate(1.0));
-        auto const expected = kalman.update(makeDirection(k));
-        auto const fromRoot = root.update(makeDirection(k));
-        auto const fromInfo = info.update(makeDirection(k));
-        ASSERT_TRUE(expected && fromRoot && fromInfo);
-        EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), 1e-9);
-        EXPECT_NEAR(fromInfo->logLikelihood(), expected->logLikelihood(), 1e-9);
-        expectSameState(root.state(), kalman.state(), 1e-9);
-        expectSameState(info.state(), kalman.state(), 1e-9);
-    }
-    EXPECT_NEAR(root.state().mean().head<4>().norm(), 1.0, 1e-14);
-}
-
-// A model that returns its Jacobian with its step [returned-jacobians], a gyroscope turning an
-// attitude by a sure rate less a bias, propagates by that Jacobian under Linearized and needs no
-// differentiation: the Kalman filter equals the one that differentiates the same model without it,
-// to rounding, and both square-root filters equal the Kalman filter, over four steps of large turns
-// with a direction update after each. An uncertain rate goes through the transform, which with no
-// uncertainty in the rate gives the same propagation, and so does any method other than Linearized.
-TEST(SqrtFilters, AReturnedJacobianMatchesDifferentiation)
-{
-    using Rate = Eigen::Vector3d;
-    using SureRate = decltype(Emrys::sure<GyroRate>(Rate{}));
-    using UncertainRate = GaussianParams<GyroRate>;
-    using Model = decltype(makeGyroModel<GyroTurn>());
-    using Differentiated = decltype(makeGyroModel<DifferentiatedGyroTurn>());
-    static_assert(propagatesByReturnedJacobian<methods::Linearized, Model, SureRate>);
-    static_assert(!propagatesByReturnedJacobian<methods::Linearized, Differentiated, SureRate>);
-    static_assert(!propagatesByReturnedJacobian<methods::Linearized, Model, UncertainRate>);
-    static_assert(!propagatesByReturnedJacobian<methods::Unscented<>, Model, SureRate>);
-
-    auto const expectSame = [](GaussianParams<GyroState> const & actual, GaussianParams<GyroState> const & expected) {
-        EXPECT_LT(Emrys::minus(GyroState{}, actual.mean(), expected.mean()).norm(), 1e-12);
-        EXPECT_LT((actual.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
-    };
-    auto kalman = KalmanFilter{makeGyroModel<GyroTurn>(), makeGyroInitial()};
-    auto differentiated = KalmanFilter{makeGyroModel<DifferentiatedGyroTurn>(), makeGyroInitial()};
-    auto root = SqrtKalmanFilter{makeGyroModel<GyroTurn>(), toSqrt(makeGyroInitial()).value()};
-    auto info = SqrtInfoFilter{makeGyroModel<GyroTurn>(), toSqrtInfo(makeGyroInitial()).value()};
-    for (int k = 1; k <= 4; ++k)
-    {
-        Rate const turning = 0.4 * k * Rate{0.6, -0.3, 0.8};
-        auto const rate = Emrys::sure<GyroRate>(turning);
-        auto const uncertain = UncertainRate{turning, Eigen::Matrix3d::Zero()};
-        auto const throughTheTransform =
-            Emrys::propagate(methods::linearized(), kalman.state(), kalman.model(), 0.5, uncertain);
-        kalman.propagate(0.5, rate);
-        differentiated.propagate(0.5, rate);
-        ASSERT_TRUE(root.propagate(0.5, rate));
-        ASSERT_TRUE(info.propagate(0.5, rate));
-        expectSame(differentiated.state(), kalman.state());
-        expectSame(throughTheTransform, kalman.state());
-        expectSameState(root.state(), kalman.state(), 1e-9);
-        expectSameState(info.state(), kalman.state(), 1e-9);
-
-        auto const direction = makeDirection<methods::Linearized, Attitude>(k);
-        auto const expected = kalman.update(direction);
-        auto const fromDifferentiated = differentiated.update(direction);
-        auto const fromRoot = root.update(direction);
-        auto const fromInfo = info.update(direction);
-        ASSERT_TRUE(expected && fromDifferentiated && fromRoot && fromInfo);
-        EXPECT_NEAR(fromDifferentiated->logLikelihood(), expected->logLikelihood(), 1e-9);
-        EXPECT_NEAR(fromRoot->logLikelihood(), expected->logLikelihood(), 1e-9);
-        EXPECT_NEAR(fromInfo->logLikelihood(), expected->logLikelihood(), 1e-9);
-    }
-}
-
-// A fixed-step model whose function returns the Jacobian of its step [returned-jacobians] propagates
-// by it with a sure input, as the same model given its step at each call does: the arithmetic is
-// the same, the cached process noise being the model's own over the step, so the Kalman filter
-// equals that filter exactly in place. propagate() equals it to rounding, since the compiler may
-// fuse its multiply-adds otherwise, as GCC does on arm64, and so does the information filter.
-// The fixed step differentiates where the function returns no Jacobian, a rate is
-// uncertain, or the method is not Linearized, and differentiation gives the Jacobian to rounding.
-// Four steps of large turns, with a direction update after each.
-TEST(SqrtFilters, AFixedStepModelPropagatesByTheJacobianItsFunctionReturns)
-{
-    using Rate = Eigen::Vector3d;
-    using SureRate = decltype(Emrys::sure<GyroRate>(Rate{}));
-    using UncertainRate = GaussianParams<GyroRate>;
-    using Model = decltype(makeGyroModel<GyroTurn>());
-    using Fixed = FixedStepModel<GyroState, Model>;
-    using Differentiated = FixedStepModel<GyroState, decltype(makeGyroModel<DifferentiatedGyroTurn>())>;
-    using Unscented = FixedStepModel<GyroState, Model, methods::Unscented<>>;
-    static_assert(!Fixed::ReadsOnlyState && !Fixed::FixesTransition);
-    static_assert(propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, SureRate>);
-    static_assert(!propagatesByReturnedJacobian<Fixed::MethodType, Fixed::ModelType, UncertainRate>);
-    static_assert(!propagatesByReturnedJacobian<Differentiated::MethodType, Differentiated::ModelType, SureRate>);
-    static_assert(!propagatesByReturnedJacobian<Unscented::MethodType, Unscented::ModelType, SureRate>);
-
-    constexpr double dt = 0.5;
-    auto const fixed = Fixed{makeGyroModel<GyroTurn>(), GyroState{}, dt};
-    auto const differentiatedModel = Differentiated{makeGyroModel<DifferentiatedGyroTurn>(), GyroState{}, dt};
-    auto kalman = KalmanFilter{makeGyroModel<GyroTurn>(), makeGyroInitial()};
-    auto fixedKalman = KalmanFilter{fixed, makeGyroInitial()};
-    auto differentiated = KalmanFilter{differentiatedModel, makeGyroInitial()};
-    auto info = InfoFilter{fixed, toInfo(makeGyroInitial()).value()};
-    for (int k = 1; k <= 4; ++k)
-    {
-        auto const rate = Emrys::sure<GyroRate>(Rate{0.4 * k * Rate{0.6, -0.3, 0.8}});
-        auto const returned = Emrys::propagate(fixedKalman.state(), fixed, rate);
-        kalman.propagate(dt, rate);
-        fixedKalman.propagate(rate);
-        differentiated.propagate(rate);
-        ASSERT_TRUE(info.propagate(rate));
-        EXPECT_EQ(fixedKalman.state().mean(), kalman.state().mean());
-        EXPECT_EQ(fixedKalman.state().covarianceLower(), kalman.state().covarianceLower());
-        expectSameState(returned, kalman.state(), 1e-12);
-        expectSameState(differentiated.state(), kalman.state(), 1e-12);
-        expectSameState(info.state(), kalman.state(), 1e-9);
-
-        auto const direction = makeDirection<methods::Linearized, Attitude>(k);
-        ASSERT_TRUE(kalman.update(direction) && fixedKalman.update(direction));
-        ASSERT_TRUE(differentiated.update(direction) && info.update(direction));
-    }
 }
 
 namespace

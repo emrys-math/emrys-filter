@@ -104,6 +104,8 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
     Filters/sqrt_filters.cpp
+    Filters/sqrt_filter_methods.cpp
+    Filters/sqrt_filter_attitude.cpp
     Filters/ud_filter.cpp
     Filters/ud_filter_methods.cpp
     Filters/ud_filter_attitude.cpp

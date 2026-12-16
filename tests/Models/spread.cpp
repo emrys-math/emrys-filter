@@ -2,7 +2,7 @@
 // rule; along(d) puts the first pair of points on the line through the mean along d; the axes leave a linear
 // function's moments alone and move a nonlinear one's; the axes of the user's own in tests/user_axes.h spread a
 // transform's points; and a spread rule is a method wherever a rule is, in an update and as the method an Iterated
-// relinearizes. That each form spreads from its own axes when a rule names none is in sqrt_filters.cpp,
+// relinearizes. That each form spreads from its own axes when a rule names none is in sqrt_filter_methods.cpp,
 // info_filter.cpp, ud_filter_methods.cpp, and iterated_forms.cpp, whose Kalman tolerances are rounding.
 
 #include <EmrysFilter/Models/Measurement.h>
