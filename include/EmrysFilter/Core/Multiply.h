@@ -146,4 +146,30 @@ uninitialized()
     }
 }
 
+/** \returns a \a T holding \a expression, a dense expression or another matrix: \a expression itself where it
+ * is a \a T, else a \a T written from it without being zeroed first.
+ *
+ * Eigen's constructor from an expression value-initializes its storage before writing it, and where that
+ * storage's constructor is defaulted, as under `EIGEN_NO_DEBUG`, a fixed-size matrix is zero-filled first, as
+ * uninitialized() describes for `Matrix{}` (#124).
+ */
+template <typename T, typename Expression>
+[[nodiscard]] T
+plainFrom(Expression && expression)
+{
+    using Given = std::remove_cvref_t<Expression>;
+    if constexpr (EigenPlainObject<T> && !std::is_same_v<Given, T>
+                  && std::derived_from<Given, Eigen::MatrixBase<Given>>)
+    {
+        T result = uninitialized<T>();
+        result.resize(expression.rows(), expression.cols());
+        result.noalias() = expression;
+        return result;
+    }
+    else
+    {
+        return T(std::forward<Expression>(expression));
+    }
+}
+
 }  // namespace Emrys::internal

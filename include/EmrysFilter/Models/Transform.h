@@ -569,9 +569,12 @@ sigmaMoments(
 
     using Result = SigmaMoments<Problem, OutputDeviations>;
     OutputDeviations const residual = Scalar(0.5) * (plusDeviations + minusDeviations);
-    decltype(Result::whitened) whitened =
-        (weights.point * weights.scale) * (plusDeviations - minusDeviations).transpose();
-    typename Problem::OutputMatrix unexplained = weights.centerCov * centerDeviation * centerDeviation.transpose();
+    auto whitened = internal::plainFrom<decltype(Result::whitened)>(
+        (weights.point * weights.scale) * (plusDeviations - minusDeviations).transpose()
+    );
+    auto unexplained = internal::plainFrom<typename Problem::OutputMatrix>(
+        weights.centerCov * centerDeviation * centerDeviation.transpose()
+    );
     if constexpr (Samples::ColsAtCompileTime != 0)
     {
         // A product over no points has an inner size of zero, which MSVC's Eigen refuses to block.
@@ -3856,17 +3859,18 @@ public:
         return result;
     }
 
-    /** \returns \a result, what the positional transform returned, with the model's additive noise
+    /** \returns what \a transform, the positional transform, returns, with the model's additive noise
      * added: its covariance to the output's, as \f$ N \f$ of an OutputWithCross, and its mean moved
-     * by the noise's mean
+     * by the noise's mean. Without noise, \a transform's result is returned as it is built, not moved:
+     * a move of a fixed-size matrix copies it.
      */
-    template <typename Result>
+    template <typename Transform>
     [[nodiscard]] auto
-    withNoise(Result && result) const
+    withNoise(Transform && transform) const
     {
         if constexpr (!Model::template has<NamedArgumentKind::additiveNoise>)
         {
-            return std::forward<Result>(result);
+            return std::forward<Transform>(transform)();
         }
         else
         {
@@ -3876,7 +3880,7 @@ public:
                 !isGaussianMixture<std::remove_cvref_t<decltype(noise)>>,
                 "transform() adds one Gaussian noise; mixture noise gives a branch per component, which update() keeps"
             );
-            return plusNoise(result, noise);
+            return plusNoise(std::forward<Transform>(transform)(), noise);
         }
     }
 
@@ -4087,43 +4091,113 @@ plusNoise(GaussianParams<Space, Scalar> const & result, Noise const & noise)
     };
 }
 
-/** \returns the OutputWithCross \a result with the noise \a noise added to \f$ N \f$, the part of the
- * output covariance the other inputs explain, and its mean moved by the noise's mean
+/** \returns \a result with \a inputs as \f$ N \f$, which it then holds, and \a mean as its output's mean, the
+ * other parts kept
  */
-template <typename InputSpace, typename Space, typename Form, typename Scalar, typename Noise>
-[[nodiscard]] OutputWithCross<InputSpace, Space, Form, Scalar>
-plusNoise(OutputWithCross<InputSpace, Space, Form, Scalar> const & result, Noise const & noise)
+template <
+    typename InputSpace,
+    typename Space,
+    typename Form,
+    typename Scalar,
+    bool HoldsInputs,
+    bool HoldsUnexplained,
+    typename Matrix,
+    typename Vector>
+[[nodiscard]] OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>
+withInputs(
+    OutputWithCross<InputSpace, Space, Form, Scalar, HoldsInputs, HoldsUnexplained> const & result,
+    Matrix && inputs,
+    Vector && mean
+)
 {
-    using Result = OutputWithCross<InputSpace, Space, Form, Scalar>;
-    using Matrix = typename Result::OutputMatrix;
-    Matrix inputs = result.inputsCovariance();
-    addNoiseCovariance(inputs, noise);
+    using Result = OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>;
+    using OutputMatrix = typename Result::OutputMatrix;
+    auto unexplained = [&] {
+        if constexpr (HoldsUnexplained)
+        {
+            return OutputMatrix{result.unexplainedCovariance()};
+        }
+        else
+        {
+            return std::monostate{};
+        }
+    };
     auto const & space = result.output().space();
-    typename Result::OutputVector mean = plusNoiseMean(space, result.output().mean(), noise);
     if constexpr (std::is_same_v<Form, RootForm>)
     {
         return Result{
             space,
-            std::move(mean),
+            std::forward<Vector>(mean),
             typename Result::RootMatrix{result.root()},
             typename Result::CrossMatrix{result.whitenedCross()},
-            Matrix{result.explainedCovariance()},
-            std::move(inputs),
-            Matrix{result.unexplainedCovariance()}
+            OutputMatrix{result.explainedCovariance()},
+            std::forward<Matrix>(inputs),
+            unexplained()
         };
     }
     else
     {
         return Result{
             space,
-            std::move(mean),
+            std::forward<Vector>(mean),
             typename Result::JacobianMatrix{result.jacobian()},
             typename Result::CrossMatrix{result.crossCovariance()},
-            Matrix{result.explainedCovariance()},
-            std::move(inputs),
-            Matrix{result.unexplainedCovariance()}
+            OutputMatrix{result.explainedCovariance()},
+            std::forward<Matrix>(inputs),
+            unexplained()
         };
     }
+}
+
+/** \returns \a result as the type that holds \f$ N \f$, the part of the output covariance the other inputs
+ * explain: \a result itself if it holds it, else a copy with \f$ N \f$ zero. For a caller whose transforms
+ * may have other uncertain inputs or not, as a Rao-Blackwellized update's points with and without kernels.
+ */
+template <typename InputSpace, typename Space, typename Form, typename Scalar, bool HoldsInputs, bool HoldsUnexplained>
+[[nodiscard]] OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>
+holdingInputs(OutputWithCross<InputSpace, Space, Form, Scalar, HoldsInputs, HoldsUnexplained> const & result)
+{
+    if constexpr (HoldsInputs)
+    {
+        return result;
+    }
+    else
+    {
+        using Result = OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>;
+        Eigen::Index const m = result.output().differenceDimension();
+        return withInputs(
+            result,
+            typename Result::OutputMatrix{Result::OutputMatrix::Zero(m, m)},
+            typename Result::OutputVector{result.output().mean()}
+        );
+    }
+}
+
+/** \returns the OutputWithCross \a result with the noise \a noise added to \f$ N \f$, the part of the
+ * output covariance the other inputs explain, which it then holds, and its mean moved by the noise's mean
+ */
+template <
+    typename InputSpace,
+    typename Space,
+    typename Form,
+    typename Scalar,
+    bool HoldsInputs,
+    bool HoldsUnexplained,
+    typename Noise>
+[[nodiscard]] OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>
+plusNoise(
+    OutputWithCross<InputSpace, Space, Form, Scalar, HoldsInputs, HoldsUnexplained> const & result,
+    Noise const & noise
+)
+{
+    using Result = OutputWithCross<InputSpace, Space, Form, Scalar, true, HoldsUnexplained>;
+    typename Result::OutputMatrix inputs = result.inputsCovariance();
+    addNoiseCovariance(inputs, noise);
+    return withInputs(
+        result,
+        std::move(inputs),
+        typename Result::OutputVector{plusNoiseMean(result.output().space(), result.output().mean(), noise)}
+    );
 }
 
 /** \returns the OutputWithSecondDifferences \a result with the noise \a noise added as to its root
@@ -4200,7 +4274,9 @@ transformModelAbout(
     if constexpr (inputsMatch<G>())
     {
         auto const g = G{model, x, rest...};
-        return g.withNoise(transformBy(method, g, g.out(), about, x, rest...));
+        return g.withNoise([&] {
+            return transformBy(method, g, g.out(), about, x, rest...);
+        });
     }
 }
 
@@ -4271,11 +4347,15 @@ transformModel(Method const & method, Model const & model, Inputs const &... inp
                 g.affineCoordinates(),
                 g.affineShared()
             };
-            return g.withNoise(transformBy(factored, g, g.out(), inputs...));
+            return g.withNoise([&] {
+                return transformBy(factored, g, g.out(), inputs...);
+            });
         }
         else
         {
-            return g.withNoise(transformBy(method, g, g.out(), inputs...));
+            return g.withNoise([&] {
+                return transformBy(method, g, g.out(), inputs...);
+            });
         }
     }
 }

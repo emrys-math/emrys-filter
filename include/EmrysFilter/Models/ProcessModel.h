@@ -6033,11 +6033,17 @@ gaussianOf(Prior const & prior)
 /** \returns the PropagatedJoint of \a prior and \a step, the step's output with \a noise added to its
  * covariance, and its cross-covariance
  */
-template <UncertainInput Prior, typename Form, typename Noise>
+template <UncertainInput Prior, typename Form, bool HoldsInputs, bool HoldsUnexplained, typename Noise>
 [[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
 jointOf(
     Prior const & prior,
-    OutputWithCross<typename Prior::SpaceType, typename Prior::SpaceType, Form, typename Prior::Scalar> step,
+    OutputWithCross<
+        typename Prior::SpaceType,
+        typename Prior::SpaceType,
+        Form,
+        typename Prior::Scalar,
+        HoldsInputs,
+        HoldsUnexplained> step,
     Noise const & noise
 )
 {
@@ -6049,11 +6055,17 @@ jointOf(
 }
 
 /** \returns the PropagatedJoint of \a prior and \a step, whose output already holds the process noise */
-template <UncertainInput Prior, typename Form>
+template <UncertainInput Prior, typename Form, bool HoldsInputs, bool HoldsUnexplained>
 [[nodiscard]] PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>
 jointOf(
     Prior const & prior,
-    OutputWithCross<typename Prior::SpaceType, typename Prior::SpaceType, Form, typename Prior::Scalar> step
+    OutputWithCross<
+        typename Prior::SpaceType,
+        typename Prior::SpaceType,
+        Form,
+        typename Prior::Scalar,
+        HoldsInputs,
+        HoldsUnexplained> step
 )
 {
     using Matrix = typename PropagatedJoint<typename Prior::SpaceType, typename Prior::Scalar>::MatrixType;

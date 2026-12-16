@@ -16,6 +16,7 @@
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <Eigen/Cholesky>
 
@@ -209,6 +210,12 @@ namespace internal
 template <typename T>
 inline constexpr bool isLinearizationForm = std::is_same_v<T, JacobianForm> || std::is_same_v<T, RootForm>;
 
+/** Whether \a T can be given for a part of an OutputWithCross: a matrix where the part is \a Held, and
+ * std::monostate where it is not.
+ */
+template <typename T, bool Held>
+concept PartArgument = (Held && MatrixExpression<T>) || (!Held && std::same_as<T, std::monostate>);
+
 /** The type of a cross-covariance of an input in \a InputSpace with an output in \a OutputSpace:
  * input differences by output differences.
  */
@@ -320,17 +327,32 @@ solveWithRoot(Eigen::MatrixBase<Root> const & root, Eigen::MatrixBase<Whitened> 
  * form: one product of the input's size cubed and no solve, still a sum of two positive
  * semidefinite terms.
  *
- * \tparam InputSpace   space of the marked input
- * \tparam OutputSpace  space of the output
- * \tparam Form         JacobianForm or RootForm
+ * A part that is zero whatever the inputs, as the transform knows when it is compiled, is not held:
+ * \f$ N \f$ with no other uncertain input, and \f$ \Omega \f$ under a method that leaves none. Its accessor
+ * returns a zero matrix, and with neither held \f$ H P H^T \f$ is the output covariance itself.
+ *
+ * \tparam InputSpace        space of the marked input
+ * \tparam OutputSpace       space of the output
+ * \tparam Form              JacobianForm or RootForm
+ * \tparam HoldsInputs       whether \f$ N \f$ is held; without, it is zero
+ * \tparam HoldsUnexplained  whether \f$ \Omega \f$ is held; without, it is zero
  */
-template <typename InputSpace, typename OutputSpace, typename Form, typename Scalar = double>
+template <
+    typename InputSpace,
+    typename OutputSpace,
+    typename Form,
+    typename Scalar = double,
+    bool HoldsInputs = true,
+    bool HoldsUnexplained = true>
 class OutputWithCross
 {
     static_assert(internal::isLinearizationForm<Form>);
 
     /** Whether the form is the root form. */
     static constexpr bool IsRoot = std::is_same_v<Form, RootForm>;
+
+    /** Whether \f$ H P H^T \f$ is held apart from the output covariance, which it is unless it is the whole. */
+    static constexpr bool HoldsExplained = HoldsInputs || HoldsUnexplained;
 
 public:
 
@@ -370,19 +392,27 @@ public:
      */
     using FactorMatrix = std::conditional_t<IsRoot, RootMatrix, JacobianMatrix>;
 
+    /** What inputsCovariance() returns: the matrix held, or a zero matrix. */
+    using InputsCovarianceType = std::conditional_t<HoldsInputs, OutputMatrix const &, OutputMatrix>;
+
+    /** What unexplainedCovariance() returns: the matrix held, or a zero matrix. */
+    using UnexplainedCovarianceType = std::conditional_t<HoldsUnexplained, OutputMatrix const &, OutputMatrix>;
+
     /** The propagation in \a space with mean \a mean, normalized, and the parts of its linearization:
      * \a factor, \f$ H \f$ or \f$ S \f$ as the form says, \a cross, \f$ \Sigma_{xy} \f$ or
      * \f$ \Psi \f$, and the symmetric \a explained, \a inputs, and \a unexplained, whose sum is the
-     * output covariance. Each matrix passed as an rvalue of its stored type is moved. For the
-     * library's transforms, which every propagation comes from.
+     * output covariance; a part not held is given as std::monostate. Each matrix passed as an rvalue of its
+     * stored type is moved. For the library's transforms, which every propagation comes from.
      */
     template <
         MatrixExpression Mean,
         MatrixExpression Factor,
         MatrixExpression Cross,
         MatrixExpression Explained,
-        MatrixExpression Inputs,
-        MatrixExpression Unexplained>
+        typename Inputs,
+        typename Unexplained>
+        requires HoldsExplained && internal::PartArgument<Inputs, HoldsInputs>
+                  && internal::PartArgument<Unexplained, HoldsUnexplained>
     OutputWithCross(
         OutputSpace space,
         Mean && mean,
@@ -395,14 +425,25 @@ public:
         : m_explained{std::forward<Explained>(explained)}
         , m_inputs{std::forward<Inputs>(inputs)}
         , m_unexplained{std::forward<Unexplained>(unexplained)}
-        , m_output{std::move(space), std::forward<Mean>(mean), OutputMatrix{m_explained + m_inputs + m_unexplained}}
+        , m_output{std::move(space), std::forward<Mean>(mean), sumOfParts()}
         , m_factor{std::forward<Factor>(factor)}
         , m_cross{std::forward<Cross>(cross)}
     {
-        EMRYS_FILTER_ASSERT(
-            m_cross.cols() == m_output.differenceDimension() && m_factor.cols() == m_cross.rows()
-            && "the linearization must have a row per input coordinate and a column per output coordinate"
-        );
+        expectShapes();
+    }
+
+    /** The propagation in \a space with mean \a mean, normalized, and the parts of its linearization:
+     * \a factor and \a cross as above, and \a explained, \f$ H P H^T \f$, which with neither \f$ N \f$ nor
+     * \f$ \Omega \f$ held is the output covariance.
+     */
+    template <MatrixExpression Mean, MatrixExpression Factor, MatrixExpression Cross, MatrixExpression Explained>
+        requires(!HoldsExplained)
+    OutputWithCross(OutputSpace space, Mean && mean, Factor && factor, Cross && cross, Explained && explained)
+        : m_output{std::move(space), std::forward<Mean>(mean), std::forward<Explained>(explained)}
+        , m_factor{std::forward<Factor>(factor)}
+        , m_cross{std::forward<Cross>(cross)}
+    {
+        expectShapes();
     }
 
     /** \returns the distribution of the output, with covariance \f$ S_y = H P H^T + N + \Omega \f$ */
@@ -423,14 +464,28 @@ public:
     [[nodiscard]] OutputMatrix const &
     explainedCovariance() const
     {
-        return m_explained;
+        if constexpr (HoldsExplained)
+        {
+            return m_explained;
+        }
+        else
+        {
+            return m_output.covarianceLower();
+        }
     }
 
     /** \returns \f$ N \f$, the part of the output covariance that the other uncertain inputs explain */
-    [[nodiscard]] OutputMatrix const &
+    [[nodiscard]] InputsCovarianceType
     inputsCovariance() const
     {
-        return m_inputs;
+        if constexpr (HoldsInputs)
+        {
+            return m_inputs;
+        }
+        else
+        {
+            return zeroPart();
+        }
     }
 
     /** \returns \f$ \Omega \f$, the part of the output covariance that no input explains: the
@@ -439,10 +494,41 @@ public:
      * [second-order-methods]), and zero under Linearized. With a negative sigma-point weight it can
      * be indefinite.
      */
-    [[nodiscard]] OutputMatrix const &
+    [[nodiscard]] UnexplainedCovarianceType
     unexplainedCovariance() const
     {
-        return m_unexplained;
+        if constexpr (HoldsUnexplained)
+        {
+            return m_unexplained;
+        }
+        else
+        {
+            return zeroPart();
+        }
+    }
+
+    /** \returns \f$ N + \Omega \f$, the part of the output covariance that the marked input does not explain,
+     * from the parts held
+     */
+    [[nodiscard]] OutputMatrix
+    inputsAndUnexplainedCovariance() const
+    {
+        if constexpr (HoldsInputs && HoldsUnexplained)
+        {
+            return m_inputs + m_unexplained;
+        }
+        else if constexpr (HoldsInputs)
+        {
+            return m_inputs;
+        }
+        else if constexpr (HoldsUnexplained)
+        {
+            return m_unexplained;
+        }
+        else
+        {
+            return zeroPart();
+        }
     }
 
     /** \returns \f$ \Sigma_{xy} \f$: a row per difference coordinate of the input, a column per
@@ -501,12 +587,53 @@ public:
 
 private:
 
-    OutputMatrix m_explained;    ///< \f$ H P H^T \f$
-    OutputMatrix m_inputs;       ///< \f$ N \f$
-    OutputMatrix m_unexplained;  ///< \f$ \Omega \f$
-    OutputType m_output;         ///< the output, its covariance the sum of the three
-    FactorMatrix m_factor;       ///< \f$ H \f$ or \f$ S \f$
-    CrossMatrix m_cross;         ///< \f$ \Sigma_{xy} \f$ or \f$ \Psi \f$
+    /// a matrix held where \a Held, and nothing otherwise
+    template <bool Held>
+    using Part = std::conditional_t<Held, OutputMatrix, std::monostate>;
+
+    /// \returns the sum of the parts held, the output covariance
+    [[nodiscard]] OutputMatrix
+    sumOfParts() const
+        requires HoldsExplained
+    {
+        if constexpr (HoldsInputs && HoldsUnexplained)
+        {
+            return internal::plainFrom<OutputMatrix>(m_explained + m_inputs + m_unexplained);
+        }
+        else if constexpr (HoldsInputs)
+        {
+            return internal::plainFrom<OutputMatrix>(m_explained + m_inputs);
+        }
+        else
+        {
+            return internal::plainFrom<OutputMatrix>(m_explained + m_unexplained);
+        }
+    }
+
+    /// \returns a zero matrix over the output's differences, a part not held
+    [[nodiscard]] OutputMatrix
+    zeroPart() const
+    {
+        Eigen::Index const m = m_output.differenceDimension();
+        return OutputMatrix::Zero(m, m);
+    }
+
+    /// checks that the factor and the cross-covariance fit the output
+    void
+    expectShapes() const
+    {
+        EMRYS_FILTER_ASSERT(
+            m_cross.cols() == m_output.differenceDimension() && m_factor.cols() == m_cross.rows()
+            && "the linearization must have a row per input coordinate and a column per output coordinate"
+        );
+    }
+
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Part<HoldsExplained> m_explained;      ///< \f$ H P H^T \f$, where held apart
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Part<HoldsInputs> m_inputs;            ///< \f$ N \f$, where held
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Part<HoldsUnexplained> m_unexplained;  ///< \f$ \Omega \f$, where held
+    OutputType m_output;                                                  ///< the output, its covariance the sum
+    FactorMatrix m_factor;                                                ///< \f$ H \f$ or \f$ S \f$
+    CrossMatrix m_cross;                                                  ///< \f$ \Sigma_{xy} \f$ or \f$ \Psi \f$
 };
 
 /** \ingroup Transforms

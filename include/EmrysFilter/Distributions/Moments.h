@@ -11,6 +11,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/TagPath.h>
@@ -95,8 +96,8 @@ public:
      */
     template <MatrixExpression Mean, CovarianceExpression Cov>
     Moments(Mean && mean, Cov && cov)
-        : m_mean{std::forward<Mean>(mean)}
-        , m_cov{std::forward<Cov>(cov)}
+        : m_mean{internal::plainFrom<VectorType>(std::forward<Mean>(mean))}
+        , m_cov{internal::plainFrom<MatrixType>(std::forward<Cov>(cov))}
     {
         EMRYS_FILTER_ASSERT(m_cov.rows() == m_cov.cols() && "the covariance must be square");
         EMRYS_FILTER_ASSERT(

@@ -15,6 +15,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <unsupported/Eigen/AutoDiff>
 
@@ -1376,40 +1377,58 @@ public:
             constexpr std::size_t position = ArgInfo::crossPosition;
             using InputSpace = typename ArgTraits<ArgAt<position>>::Input::SpaceType;
             using Form = std::conditional_t<Root, RootForm, JacobianForm>;
-            using WithCrossResult = OutputWithCross<InputSpace, OutputSpace, Form, Scalar>;
+            // N and Omega are held where they can be other than zero: N with another uncertain input, and
+            // Omega under a sigma-point rule or a method that leaves a part unexplained. A result with second
+            // differences holds both.
+            constexpr bool HoldsInputs = KeepsSecondDifferences || ArgInfo::uncertainCount > 1;
+            constexpr bool HoldsUnexplained = KeepsSecondDifferences || Root || Unexplained;
+            using WithCrossResult =
+                OutputWithCross<InputSpace, OutputSpace, Form, Scalar, HoldsInputs, HoldsUnexplained>;
             Index const offset = m_differenceOffsets[position];
             Index const rows = argInput(std::get<position>(m_args)).differenceDimension();
             auto const symmetric = [](OutputMatrix & a) {
                 internal::symmetrize(a);
             };
             // N: each other input's share, from its own columns of J or rows of Psi.
-            OutputMatrix inputs = OutputMatrix::Zero(m, m);
-            forEachUncertain([&]<std::size_t I>(auto const & input) {
-                if constexpr (I != position)
+            auto inputs = [&] {
+                if constexpr (HoldsInputs)
                 {
-                    using Input = std::remove_cvref_t<decltype(input)>;
-                    using Shared = MatrixOf<
-                        Scalar,
-                        Input::DifferenceDimensionAtCompileTime,
-                        OutputDifferenceSize,
-                        Input::MaxDifferenceDimensionAtCompileTime,
-                        OutputDifferenceMaxSize>;
-                    Index const at = m_differenceOffsets[I];
-                    Index const d = input.differenceDimension();
-                    if constexpr (Root)
-                    {
-                        Shared const block = result.whitened.middleRows(at, d);
-                        inputs.noalias() += multiply(block.transpose(), block);
-                    }
-                    else
-                    {
-                        Shared const shared =
-                            multiply(symmetricCov(input), result.jacobian.middleCols(at, d).transpose());
-                        inputs.noalias() += multiply(result.jacobian.middleCols(at, d), shared);
-                    }
+                    return OutputMatrix{OutputMatrix::Zero(m, m)};
                 }
-            });
-            symmetric(inputs);
+                else
+                {
+                    return std::monostate{};
+                }
+            }();
+            if constexpr (HoldsInputs)
+            {
+                forEachUncertain([&]<std::size_t I>(auto const & input) {
+                    if constexpr (I != position)
+                    {
+                        using Input = std::remove_cvref_t<decltype(input)>;
+                        using Shared = MatrixOf<
+                            Scalar,
+                            Input::DifferenceDimensionAtCompileTime,
+                            OutputDifferenceSize,
+                            Input::MaxDifferenceDimensionAtCompileTime,
+                            OutputDifferenceMaxSize>;
+                        Index const at = m_differenceOffsets[I];
+                        Index const d = input.differenceDimension();
+                        if constexpr (Root)
+                        {
+                            Shared const block = result.whitened.middleRows(at, d);
+                            inputs.noalias() += multiply(block.transpose(), block);
+                        }
+                        else
+                        {
+                            Shared const shared =
+                                multiply(symmetricCov(input), result.jacobian.middleCols(at, d).transpose());
+                            inputs.noalias() += multiply(result.jacobian.middleCols(at, d), shared);
+                        }
+                    }
+                });
+                symmetric(inputs);
+            }
             static_assert(
                 Root || !KeepsSecondDifferences,
                 "withSecondDifferences() needs a sigma-point rule, whose points the second differences come from: "
@@ -1417,23 +1436,31 @@ public:
             );
             if constexpr (Root)
             {
-                typename WithCrossResult::CrossMatrix whitened = result.whitened.middleRows(offset, rows);
-                OutputMatrix explained = multiply(whitened.transpose(), whitened);
+                auto whitened = internal::plainFrom<typename WithCrossResult::CrossMatrix>(
+                    result.whitened.middleRows(offset, rows)
+                );
+                auto explained = internal::plainFrom<OutputMatrix>(multiply(whitened.transpose(), whitened));
                 symmetric(explained);
-                auto withCross = WithCrossResult{
-                    m_outputSpace,
-                    result.mean,
-                    typename WithCrossResult::RootMatrix{result.root.block(offset, offset, rows, rows)},
-                    std::move(whitened),
-                    std::move(explained),
-                    std::move(inputs),
-                    result.unexplained
+                // Built where it is returned: a named result is copied out where the compiler does not elide it,
+                // and a copy of fixed-size matrices is a copy of each coefficient.
+                auto const withCross = [&] {
+                    return WithCrossResult{
+                        m_outputSpace,
+                        result.mean,
+                        internal::plainFrom<typename WithCrossResult::RootMatrix>(
+                            result.root.block(offset, offset, rows, rows)
+                        ),
+                        std::move(whitened),
+                        std::move(explained),
+                        std::move(inputs),
+                        result.unexplained
+                    };
                 };
                 if constexpr (KeepsSecondDifferences)
                 {
                     using Result = OutputWithSecondDifferences<InputSpace, OutputSpace, Scalar>;
                     auto second = Result{
-                        std::move(withCross),
+                        withCross(),
                         typename Result::SecondDifferencesMatrix{result.secondDifferences.middleCols(offset, rows)}
                     };
                     if constexpr (Mixed)
@@ -1462,34 +1489,50 @@ public:
                 }
                 else
                 {
-                    return withCross;
+                    return withCross();
                 }
             }
             else
             {
-                typename WithCrossResult::JacobianMatrix jacobian = result.jacobian.middleCols(offset, rows);
-                typename WithCrossResult::CrossMatrix cross =
-                    multiply(symmetricCov(argInput(std::get<position>(m_args))), jacobian.transpose());
-                OutputMatrix explained = multiply(jacobian, cross);
+                auto jacobian = internal::plainFrom<typename WithCrossResult::JacobianMatrix>(
+                    result.jacobian.middleCols(offset, rows)
+                );
+                auto cross = internal::plainFrom<typename WithCrossResult::CrossMatrix>(
+                    multiply(symmetricCov(argInput(std::get<position>(m_args))), jacobian.transpose())
+                );
+                auto explained = internal::plainFrom<OutputMatrix>(multiply(jacobian, cross));
                 symmetric(explained);
-                return WithCrossResult{
-                    m_outputSpace,
-                    result.mean,
-                    std::move(jacobian),
-                    std::move(cross),
-                    std::move(explained),
-                    std::move(inputs),
-                    [&] {
-                        if constexpr (Unexplained)
-                        {
-                            return OutputMatrix{result.unexplained};
-                        }
-                        else
-                        {
-                            return OutputMatrix{OutputMatrix::Zero(m, m)};
-                        }
-                    }()
-                };
+                if constexpr (HoldsInputs || HoldsUnexplained)
+                {
+                    return WithCrossResult{
+                        m_outputSpace,
+                        result.mean,
+                        std::move(jacobian),
+                        std::move(cross),
+                        std::move(explained),
+                        std::move(inputs),
+                        [&] {
+                            if constexpr (Unexplained)
+                            {
+                                return OutputMatrix{result.unexplained};
+                            }
+                            else
+                            {
+                                return std::monostate{};
+                            }
+                        }()
+                    };
+                }
+                else
+                {
+                    return WithCrossResult{
+                        m_outputSpace,
+                        result.mean,
+                        std::move(jacobian),
+                        std::move(cross),
+                        std::move(explained)
+                    };
+                }
             }
         }
     }

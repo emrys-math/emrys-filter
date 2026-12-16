@@ -450,9 +450,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
             auto const readJacobian =
                 internal::ReadLinearization{solved.transpose(), reads.differenceIndices(), [&] {
                                                 using Error = typename Predicted::OutputMatrix;
-                                                return Error{
-                                                    predicted.inputsCovariance() + predicted.unexplainedCovariance()
-                                                };
+                                                return Error{predicted.inputsAndUnexplainedCovariance()};
                                             }};
             return internal::conditionOnPredictedMeasurement<Statistics>(
                 prior,
@@ -2322,7 +2320,7 @@ updateBranchesWith(
             all,
             [&] {
                 using Error = typename Predicted::OutputMatrix;
-                return Error{predicted.inputsCovariance() + predicted.unexplainedCovariance()};
+                return Error{predicted.inputsAndUnexplainedCovariance()};
             }
         },
         NewPosteriors{}

@@ -273,12 +273,13 @@ assembleLinearization(
     using NoiseMatrix = typename Result::NoiseMatrix;
     Eigen::Index const m = differenceDimension(measurementSpace);
     Eigen::Index const n = differenceDimension(space);
+    // The prediction and the noise are written below, on every path.
     auto result = Result{
         measurementSpace,
-        MeasurementVector{},
+        internal::uninitialized<MeasurementVector>(),
         InnovationVector{},
         Result::JacobianMatrix::Zero(m, n),
-        NoiseMatrix{}
+        internal::uninitialized<NoiseMatrix>()
     };
     result.jacobian(Eigen::placeholders::all, reads.differenceIndices()) = readJacobian;
     if constexpr (Diagonal)
@@ -1341,7 +1342,9 @@ foldIntoSqrt(
         whitened.squaredNorm(),
         Scalar(2) * innovationFactor.diagonal().array().abs().log().sum()
     };
-    typename InnovationGaussian::MatrixType innovationCov = multiply(innovationFactor, innovationFactor.transpose());
+    auto innovationCov = internal::plainFrom<typename InnovationGaussian::MatrixType>(
+        multiply(innovationFactor, innovationFactor.transpose())
+    );
     if constexpr (acceptsByNis<Accept>)
     {
         if (!accept(statistics.nis, m))

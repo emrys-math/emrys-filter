@@ -529,7 +529,7 @@ linearizeReadsAt(
                 InnovationGaussian::MaxDifferenceDimensionAtCompileTime,
                 Reads::DifferenceMaxSize>;
             ReadJacobianMatrix jacobian = predicted.jacobian();
-            InnovationMatrix cov = predicted.inputsCovariance() + predicted.unexplainedCovariance();
+            InnovationMatrix cov = predicted.inputsAndUnexplainedCovariance();
             InnovationMatrix const error = cov;
             typename InnovationGaussian::VectorType mean = predicted.output().mean();
             if (moved)

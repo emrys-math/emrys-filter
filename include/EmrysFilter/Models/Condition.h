@@ -672,14 +672,21 @@ template <
     typename Prior,
     typename OutputSpace,
     typename LinearizationForm,
+    bool HoldsInputs,
+    bool HoldsUnexplained,
     typename Derived,
     typename Form,
     typename Linearize>
 [[nodiscard]] std::expected<Conditioned<typename Prior::SpaceType, OutputSpace, typename Prior::Scalar>, GaussianError>
 kalmanUpdate(
     Prior const & prior,
-    OutputWithCross<typename Prior::SpaceType, OutputSpace, LinearizationForm, typename Prior::Scalar> const &
-        predicted,
+    OutputWithCross<
+        typename Prior::SpaceType,
+        OutputSpace,
+        LinearizationForm,
+        typename Prior::Scalar,
+        HoldsInputs,
+        HoldsUnexplained> const & predicted,
     Eigen::MatrixBase<Derived> const & observed,
     Form const & form,
     Linearize const & linearize
@@ -715,15 +722,25 @@ kalmanUpdate(
  * subtraction (decisions.md [linearization-forms]). A propagation in the root form gives JosephRootTerms instead, its
  * root and \f$ \Psi \f$, so that \f$ H \f$ is never solved for.
  */
-template <typename Form, typename InputSpace, typename OutputSpace, typename LinearizationForm, typename Scalar>
+template <
+    typename Form,
+    typename InputSpace,
+    typename OutputSpace,
+    typename LinearizationForm,
+    typename Scalar,
+    bool HoldsInputs,
+    bool HoldsUnexplained>
 [[nodiscard]] auto
-linearizeFor(OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar> const & predicted)
+linearizeFor(
+    OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar, HoldsInputs, HoldsUnexplained> const & predicted
+)
 {
     if constexpr (std::is_same_v<Form, updates::Joseph>)
     {
         using Linearization = StatisticalLinearization<InputSpace, OutputSpace, Scalar>;
-        using Predicted = OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar>;
-        typename Linearization::ErrorMatrix noise = predicted.inputsCovariance() + predicted.unexplainedCovariance();
+        using Predicted =
+            OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar, HoldsInputs, HoldsUnexplained>;
+        typename Linearization::ErrorMatrix noise = predicted.inputsAndUnexplainedCovariance();
         if constexpr (std::is_same_v<LinearizationForm, RootForm>)
         {
             using Terms = JosephRootTerms<
@@ -773,12 +790,20 @@ linearizeFor(OutputWithCross<InputSpace, OutputSpace, LinearizationForm, Scalar>
  * \ref Lefebvre2002 "Lefebvre, Bruyninckx, and De Schutter (2002)", who read the unscented
  * transform as one; the same formulas hold for every transform method here.
  */
-template <typename InputSpace, typename OutputSpace, typename Form, typename Scalar>
+template <
+    typename InputSpace,
+    typename OutputSpace,
+    typename Form,
+    typename Scalar,
+    bool HoldsInputs,
+    bool HoldsUnexplained>
 [[nodiscard]] StatisticalLinearization<InputSpace, OutputSpace, Scalar>
-statisticalLinearization(OutputWithCross<InputSpace, OutputSpace, Form, Scalar> const & predicted)
+statisticalLinearization(
+    OutputWithCross<InputSpace, OutputSpace, Form, Scalar, HoldsInputs, HoldsUnexplained> const & predicted
+)
 {
     using Result = StatisticalLinearization<InputSpace, OutputSpace, Scalar>;
-    typename Result::ErrorMatrix errorCov = predicted.inputsCovariance() + predicted.unexplainedCovariance();
+    typename Result::ErrorMatrix errorCov = predicted.inputsAndUnexplainedCovariance();
     return Result{typename Result::JacobianMatrix{predicted.jacobian()}, std::move(errorCov)};
 }
 
@@ -812,13 +837,20 @@ template <
     UncertainInput Prior,
     typename OutputSpace,
     typename LinearizationForm,
+    bool HoldsInputs,
+    bool HoldsUnexplained,
     typename Derived,
     CovarianceUpdate Form = updates::Standard>
 [[nodiscard]] auto
 condition(
     Prior const & prior,
-    OutputWithCross<typename Prior::SpaceType, OutputSpace, LinearizationForm, typename Prior::Scalar> const &
-        predicted,
+    OutputWithCross<
+        typename Prior::SpaceType,
+        OutputSpace,
+        LinearizationForm,
+        typename Prior::Scalar,
+        HoldsInputs,
+        HoldsUnexplained> const & predicted,
     Eigen::MatrixBase<Derived> const & observed,
     Form const & form = {}
 )

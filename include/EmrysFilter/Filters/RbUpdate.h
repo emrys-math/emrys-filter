@@ -212,8 +212,10 @@ updateGivenShared(
         && "give one Gaussian per point, and at least one point"
     );
     auto const prior = conditionals.conditional(reference);
+    // A point with a kernel is a second uncertain input, which holds the part of the output covariance it
+    // explains; one without has none, and is given it as zero, for one type.
     auto const predicted = withPoint(points, reference, [&](auto const & pinned) {
-        return transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), pinned);
+        return holdingInputs(transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), pinned));
     });
     auto const & y = predicted.output();
     auto const & cross = predicted.crossCovariance();

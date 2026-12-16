@@ -14,6 +14,7 @@
 #include <type_traits>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 
 namespace Emrys::internal
 {
@@ -175,9 +176,14 @@ public:
         if constexpr (ByColumns)
         {
             constexpr int size = Matrix::RowsAtCompileTime;
-            Matrix result = Matrix::Zero();
+            // Each coefficient is written once: zero above the diagonal, the factor on and below it.
+            auto result = internal::uninitialized<Matrix>();
             for (int j = 0; j < size; ++j)
             {
+                for (int i = 0; i < j; ++i)
+                {
+                    result(i, j) = Scalar(0);
+                }
                 Scalar const root = Eigen::numext::sqrt(m_storage.pivot(j));
                 result(j, j) = root;
                 for (int i = j + 1; i < size; ++i)
