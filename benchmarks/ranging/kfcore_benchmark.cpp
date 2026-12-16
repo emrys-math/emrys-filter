@@ -2,8 +2,8 @@
 // against KFCore's of kfcore_ranging.h, over the planar and spatial cases of benchmark.cpp, in
 // float, the only scalar KFCore has, with the analytic Jacobian, the only one it has, and reports
 // the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by its
-// variances (decisions.md [diagonal-noise]), since KFCore takes R by its diagonal, and since
-// EmrysFilter's U-D update takes less time given them than given a dense matrix (#113). KFCore is
+// variances (decisions.md [diagonal-noise]), as every benchmark gives them, and as KFCore takes R by
+// its diagonal. KFCore is
 // written for microcontrollers, where the claim it backs is measured in cycles
 // (docs/design/benchmarks.md, claim 6, benchmarks/cortex_m); this runner
 // is its desktop half (claim 9).
@@ -67,7 +67,7 @@ template <int D, int A>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
 {
-    using EmrysFilter = Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float, Ranging::RangeNoise::Variances>;
+    using EmrysFilter = Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float>;
     using KfCoreFilter = Ranging::KfCoreRanging<D, A>;
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1));

@@ -2,8 +2,8 @@
 // [embedded-builds]: the case of 3D with 6 anchors in float with the analytic Jacobian, stepped
 // over a simulated run, by the implementation FOOTPRINT_FILTER names: 1 EmrysFilter, 2 the
 // hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form 4 EmrysFilter and 5
-// KFCore, with EmrysFilter's U-D EKF given the ranges' noise by its variances and its EKF given it
-// as a dense matrix, as cycles.cpp gives them. 0 runs the simulator alone, which every
+// KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives
+// them. 0 runs the simulator alone, which every
 // program shares, so that a filter's footprint is its program's less that one's. A program passes
 // when its estimate ends within 2 m of the true position, which each filter's does.
 
@@ -44,8 +44,7 @@ using Filter = Ranging::TinyEkfRanging<Dimension, AnchorCount, float>;
 constexpr char const * Name = "TinyEKF";
 #elif FOOTPRINT_FILTER == 4
 using Ranging::FilterKind;
-using Ranging::RangeNoise;
-using Filter = Ranging::EmrysRangingKind<Dimension, AnchorCount, FilterKind::UdEkf, float, RangeNoise::Variances>;
+using Filter = Ranging::EmrysRangingKind<Dimension, AnchorCount, FilterKind::UdEkf, float>;
 constexpr char const * Name = "EmrysFilter U-D";
 #elif FOOTPRINT_FILTER == 5
 using Filter = Ranging::KfCoreRanging<Dimension, AnchorCount>;

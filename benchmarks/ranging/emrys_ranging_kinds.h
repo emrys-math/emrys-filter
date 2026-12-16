@@ -11,15 +11,13 @@
 // methods::unscented() at alpha = 1, beta = 2, kappa = 0, the defaults of both libraries, with a
 // measurement model that reads the whole state, so that the sigma points spread over the whole
 // state as mherb/kalman's do; one that read only the position would spread fewer points with
-// other weights. Each is given the ranges' noise as a dense covariance, as emrys_ranging.h is, and a
-// linearized kind may be given it by its variances instead, as the U-D EKF is against KFCore, which
-// takes R by its diagonal (#113). Compare mherb_ranging.h.
+// other weights. Each is given the ranges' noise by its variances, as emrys_ranging.h is. Compare
+// mherb_ranging.h.
 
 #include "emrys_ranging.h"
 #include "scenario.h"
 
 #include <cstdlib>
-#include <functional>
 #include <type_traits>
 
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -33,14 +31,8 @@
 namespace Ranging
 {
 
-/// The ranging filter \a Kind with EmrysFilter in \a Scalar, given the ranges' noise as \a Noise
-/// says.
-template <
-    int Dimension,
-    int AnchorCount,
-    FilterKind Kind,
-    typename Scalar = double,
-    RangeNoise Noise = RangeNoise::Dense>
+/// The ranging filter \a Kind with EmrysFilter in \a Scalar, given the ranges' noise by its variances.
+template <int Dimension, int AnchorCount, FilterKind Kind, typename Scalar = double>
 class EmrysRangingKind
 {
 public:
@@ -53,7 +45,7 @@ public:
 
     explicit EmrysRangingKind(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeNoise{makeRangeNoise<Noise, Scalar>(scenario)}
+        , m_rangeNoise{rangeVariances<Scalar>(scenario)}
         , m_filter{makeFilter(scenario)}
     {}
 
@@ -109,7 +101,12 @@ public:
                 Ranges r = (m_anchors.colwise() - p).colwise().norm().transpose();
                 return r;
             };
-            auto const model = Emrys::measurementModel(ranges, Emrys::additiveNoise(std::cref(m_rangeNoise)));
+            // Variances alone name no space, so the model names its output space.
+            auto const model = Emrys::measurementModel(
+                ranges,
+                Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
+                Emrys::additiveNoise(m_rangeNoise)
+            );
             return m_filter.update(Emrys::observe(Emrys::methods::unscented(), model, z)).has_value();
         }
         else
@@ -128,25 +125,15 @@ public:
                             (-(toAnchor.array().rowwise() / distances.transpose().array())).matrix().transpose();
                     }
                 };
-            auto const reads = Emrys::reads(Emrys::path<Position<Dimension>>);
-            auto const noise = Emrys::additiveNoise(std::cref(m_rangeNoise));
-            if constexpr (Noise == RangeNoise::Variances)
-            {
-                // Variances alone name no space, so the model names its output space.
-                auto const model = Emrys::measurementModel(
-                    withJacobian,
-                    Emrys::writesJacobians(),
-                    reads,
-                    Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
-                    noise
-                );
-                return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
-            }
-            else
-            {
-                auto const model = Emrys::measurementModel(withJacobian, Emrys::writesJacobians(), reads, noise);
-                return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
-            }
+            // Variances alone name no space, so the model names its output space.
+            auto const model = Emrys::measurementModel(
+                withJacobian,
+                Emrys::writesJacobians(),
+                Emrys::reads(Emrys::path<Position<Dimension>>),
+                Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
+                Emrys::additiveNoise(m_rangeNoise)
+            );
+            return m_filter.update(Emrys::observe(Emrys::methods::linearized(), model, z)).has_value();
         }
     }
 
@@ -221,7 +208,7 @@ private:
     }
 
     Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
-    RangeNoiseOf<Noise, AnchorCount, Scalar> m_rangeNoise;    ///< independent noise on each range
+    RangeVariances<AnchorCount, Scalar> m_rangeNoise;         ///< independent noise on each range
     Filter m_filter;                                          ///< the filter
 };
 

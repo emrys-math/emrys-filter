@@ -9,7 +9,6 @@
 #include "scenario.h"
 
 #include <cstdlib>
-#include <functional>
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -131,18 +130,19 @@ private:
         double,
         Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Model>;
-    using Noise = Emrys::GaussianParams<Emrys::Linear<3>>;
+    using Noise = Eigen::DiagonalMatrix<double, 3>;
 
-    /// Independent noise of standard deviation \a stdDev on each coordinate of a reading.
+    /// Independent noise of standard deviation \a stdDev on each coordinate of a reading, given by
+    /// its variances, which the library keeps diagonal (decisions.md [diagonal-noise]).
     [[nodiscard]] static Noise
     noiseOf(double stdDev)
     {
-        return Noise{Eigen::Vector3d::Zero(), Eigen::Matrix3d{stdDev * stdDev * Eigen::Matrix3d::Identity()}};
+        return Noise{Eigen::Vector3d::Constant(stdDev * stdDev)};
     }
 
     /// The measurement of the attitude by the reading \a z of the world-frame unit vector \a
-    /// reference in the body frame. The noise outlives the measurement, so the measurement refers
-    /// to it rather than copying its covariance.
+    /// reference in the body frame. Variances alone name no space, so the measurement names its
+    /// output space.
     [[nodiscard]] auto
     measure(Eigen::Vector3d const & z, Eigen::Vector3d const & reference, Noise const & noise) const
     {
@@ -167,7 +167,8 @@ private:
                     withJacobian,
                     Emrys::writesJacobians(),
                     Emrys::reads(Emrys::path<Attitude>),
-                    Emrys::additiveNoise(std::cref(noise))
+                    Emrys::outputSpace(Emrys::Linear<3>{}),
+                    Emrys::additiveNoise(noise)
                 ),
                 z
             );
@@ -185,7 +186,8 @@ private:
                 Emrys::measurementModel(
                     reading,
                     Emrys::reads(Emrys::path<Attitude>),
-                    Emrys::additiveNoise(std::cref(noise))
+                    Emrys::outputSpace(Emrys::Linear<3>{}),
+                    Emrys::additiveNoise(noise)
                 ),
                 z
             );

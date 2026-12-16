@@ -4,7 +4,7 @@
 // step. It does so twice: against the plain-Eigen EKF that factorizes the innovation covariance as
 // the library does, which measures the library's overhead, and then against the one that
 // factorizes it by Eigen's LLT, as a user of Eigen writes it. Each filter is given the ranges' noise
-// as a dense matrix: given by its variances, EmrysFilter's EKF takes longer (#113).
+// by its variances, as a user gives a diagonal noise (decisions.md [diagonal-noise]).
 //
 // Each case first runs the three filters through the same simulated run and checks that they
 // agree, as the agreement test does, and stops if they don't: a timing of two different filters

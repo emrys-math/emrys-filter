@@ -2,14 +2,12 @@
 
 // The ranging problem solved with EmrysFilter: an extended Kalman filter over a tagged
 // position-velocity state, with a constant-velocity process model and one measurement of every
-// anchor's range per step, in double or in float, given the ranges' noise as a dense covariance.
-// Compare eigen_ranging.h, the same filter written from scratch.
+// anchor's range per step, in double or in float, given the ranges' noise by its variances, as a
+// user gives a diagonal noise. Compare eigen_ranging.h, the same filter written from scratch.
 
 #include "scenario.h"
 
 #include <cstdlib>
-#include <functional>
-#include <type_traits>
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -28,37 +26,24 @@ template <int Dimension>
 struct Velocity : Emrys::Linear<Dimension>
 {};
 
-/// The ranges' independent noise as \a Noise gives it: a zero-mean dense Gaussian, or the diagonal
-/// matrix of its variances.
-template <RangeNoise Noise, int AnchorCount, typename Scalar>
-using RangeNoiseOf = std::conditional_t<
-    Noise == RangeNoise::Variances,
-    Eigen::DiagonalMatrix<Scalar, AnchorCount>,
-    Emrys::GaussianParams<Emrys::Linear<AnchorCount>, Scalar>>;
+/// The ranges' independent noise, by its variances, which the library keeps diagonal, so that it
+/// adds the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
+/// (decisions.md [diagonal-noise]).
+template <int AnchorCount, typename Scalar>
+using RangeVariances = Eigen::DiagonalMatrix<Scalar, AnchorCount>;
 
-/// The ranges' noise of \a scenario in \a Scalar, given as \a Noise says.
-template <RangeNoise Noise, typename Scalar, int Dimension, int AnchorCount>
-[[nodiscard]] RangeNoiseOf<Noise, AnchorCount, Scalar>
-makeRangeNoise(Scenario<Dimension, AnchorCount> const & scenario)
+/// The ranges' noise of \a scenario in \a Scalar, by its variances.
+template <typename Scalar, int Dimension, int AnchorCount>
+[[nodiscard]] RangeVariances<AnchorCount, Scalar>
+rangeVariances(Scenario<Dimension, AnchorCount> const & scenario)
 {
-    using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
-    using RangeMatrix = Eigen::Matrix<Scalar, AnchorCount, AnchorCount>;
-    auto const variance = Scalar(scenario.rangeStdDev * scenario.rangeStdDev);
-    if constexpr (Noise == RangeNoise::Variances)
-    {
-        return RangeNoiseOf<Noise, AnchorCount, Scalar>{Ranges::Constant(variance)};
-    }
-    else
-    {
-        return RangeNoiseOf<Noise, AnchorCount, Scalar>{
-            Ranges::Zero(),
-            RangeMatrix{variance * RangeMatrix::Identity()}
-        };
-    }
+    return RangeVariances<AnchorCount, Scalar>{
+        Eigen::Matrix<Scalar, AnchorCount, 1>::Constant(Scalar(scenario.rangeStdDev * scenario.rangeStdDev))
+    };
 }
 
 /// The ranging EKF with EmrysFilter in \a Scalar, linearizing the ranges as \a Kind says and given
-/// their noise as a dense matrix: given by its variances, it takes longer (#113).
+/// their noise by its variances.
 template <int Dimension, int AnchorCount, Jacobian Kind, typename Scalar = double>
 class EmrysRanging
 {
@@ -70,7 +55,7 @@ public:
 
     explicit EmrysRanging(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeNoise{makeRangeNoise<RangeNoise::Dense, Scalar>(scenario)}
+        , m_rangeNoise{rangeVariances<Scalar>(scenario)}
         , m_filter{
               StepModel{Model{Scalar(scenario.accelDensity)}, State{}, Scalar(scenario.timeStep)},
               Emrys::GaussianParams<State, Scalar>{
@@ -153,8 +138,8 @@ private:
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>;
 
     /// The measurement model of the position by the function \a function, with \a calls, how it is
-    /// called, such as writesJacobians(). The noise outlives the model, so the model refers to it
-    /// rather than copying its covariance.
+    /// called, such as writesJacobians(). The model copies the variances, one per anchor. Variances
+    /// alone name no space, so the model names its output space.
     template <typename Function, typename... Calls>
     [[nodiscard]] auto
     model(Function const & function, Calls const &... calls) const
@@ -163,13 +148,14 @@ private:
             function,
             calls...,
             Emrys::reads(Emrys::path<Position<Dimension>>),
-            Emrys::additiveNoise(std::cref(m_rangeNoise))
+            Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
+            Emrys::additiveNoise(m_rangeNoise)
         );
     }
 
-    Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;            ///< one anchor per column
-    RangeNoiseOf<RangeNoise::Dense, AnchorCount, Scalar> m_rangeNoise;  ///< independent noise on each range
-    Filter m_filter;                                                    ///< the filter
+    Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
+    RangeVariances<AnchorCount, Scalar> m_rangeNoise;         ///< independent noise on each range
+    Filter m_filter;                                          ///< the filter
 };
 
 }  // namespace Ranging

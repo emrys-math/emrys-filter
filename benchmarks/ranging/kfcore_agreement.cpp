@@ -39,7 +39,7 @@ TYPED_TEST(RangingKfCoreTest, ImplementationsAgree)
     double const tolerance = Ranging::agreementTolerance<float>;
     auto const scenario = Ranging::makeScenario<D, A>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, 500, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float, TypeParam::Noise>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>{scenario};
     auto kfcore = Ranging::KfCoreRanging<D, A>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
