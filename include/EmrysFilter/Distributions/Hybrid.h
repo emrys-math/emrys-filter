@@ -486,7 +486,7 @@ private:
         EMRYS_FILTER_ASSERT(
             Eigen::Index(m_conditionals.size()) == m_modes.cardinality() && "give one component per mode"
         );
-        for (auto const & conditional : m_conditionals)
+        for ([[maybe_unused]] auto const & conditional : m_conditionals)
         {
             EMRYS_FILTER_ASSERT(
                 conditional.space() == m_conditionals.front().space()

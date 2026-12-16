@@ -129,6 +129,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- Some of GCC's warnings from the headers in a build at `-O2` with `-Wall` are gone ([#133](https://github.com/emrys-math/emrys-filter/issues/133)): `-Wmaybe-uninitialized` on a copy of a Gaussian and on an `EmissionTable` returned by `create()`, `-Warray-bounds` on the pivoted root of a one-coordinate covariance, and, with `NDEBUG`, unused variables in `Hybrid`'s constructor and in `InfoGaussian`'s `insert()`. Others remain, and #133 lists them.
 - A measurement model whose function is written for `float` alone, with `float` constants, and which names no output space compiles in a `float` filter, where it did not: the library found the output space by calling the function in `double`, and now calls it in the scalar of the state it updates ([#116](https://github.com/emrys-math/emrys-filter/issues/116)).
 - A diagonal covariance placed by `on<Path>()` in `additiveNoise()` on an output whose differences have other sizes than its values, such as one with a `UnitQuaternion`, compiles, where it did not.
 - A Rao-Blackwellized particle filter with covariances per particle propagates by `Linearized` through the Jacobian a process model gives, written with `writesJacobians()` or returned, where it differentiated the model, so a model whose function takes plain `double`s alone no longer fails to compile there, and the Jacobian is the one a Kalman filter takes.

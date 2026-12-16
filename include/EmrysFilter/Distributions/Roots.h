@@ -518,7 +518,16 @@ struct Pivoted
         auto const d = pivots.cwiseMax(Scalar(0)).cwiseSqrt().eval();
         Matrix lowerD = ldlt.matrixL();
         lowerD *= d.asDiagonal();
-        return ldlt.transpositionsP().transpose() * lowerD;
+        if constexpr (Matrix::SizeAtCompileTime == 1)
+        {
+            // One coordinate has no pivoting to undo. GCC at -O2 reads Eigen's in-place transposition of a 1x1
+            // matrix as indexing past it (-Warray-bounds).
+            return lowerD;
+        }
+        else
+        {
+            return ldlt.transpositionsP().transpose() * lowerD;
+        }
     }
 };
 

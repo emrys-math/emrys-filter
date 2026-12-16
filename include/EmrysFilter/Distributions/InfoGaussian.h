@@ -372,7 +372,7 @@ public:
     )
     {
         m_stamp.touchShape();
-        Index const n = differenceDimension();
+        [[maybe_unused]] Index const n = differenceDimension();
         Index const m = jacobian.rows();
         EMRYS_FILTER_ASSERT(jacobian.cols() == n && residual.rows() == m && residual.cols() == m);
         using Weight = internal::SquareMatrixOf<JacobianDerived>;

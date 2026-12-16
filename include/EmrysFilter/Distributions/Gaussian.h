@@ -952,7 +952,7 @@ public:
         {
             return std::unexpected{factorized.error()};
         }
-        return m_root;
+        return *m_root;
     }
 
     /** \returns \f$ L^{-1} \f$, the triangular factor of the precision that this form gives
@@ -1211,7 +1211,11 @@ private:
         {
             return std::unexpected{GaussianError::NonFinite};
         }
-        m_root = m_cholesky->lower();
+        if (!m_root)
+        {
+            m_root.emplace();
+        }
+        *m_root = m_cholesky->lower();
         m_logDeterminant = logDet;
         m_factorValid = true;
         return {};
@@ -1257,8 +1261,10 @@ private:
     mutable std::optional<CholeskyFactorization<MatrixType>> m_cholesky;
 
     /// the lower Cholesky factor \f$ L \f$ from that factorization, which the samplers multiply by;
-    /// read only while the factorization is valid
-    mutable MatrixType m_root;
+    /// read only while the factorization is valid, and absent until the first is made, so that a copy of a
+    /// Gaussian never reads a factor that was not written (GCC's -Wmaybe-uninitialized cannot see that the copy
+    /// reads it only while the factorization is valid)
+    mutable std::optional<MatrixType> m_root;
 
     mutable Scalar m_logDeterminant{};  ///< \f$ \log|\Sigma| \f$ from the factorization
     mutable bool m_factorValid{false};  ///< whether the cache matches the covariance
@@ -1414,7 +1420,7 @@ public:
     [[nodiscard]] MatrixType const &
     covarianceRoot() const
     {
-        return source().m_root;
+        return *source().m_root;
     }
 
     /** \returns the log-determinant \f$ \log|\Sigma| \f$ of the covariance */

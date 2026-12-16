@@ -285,9 +285,9 @@ private:
         , m_matrix{std::move(matrix)}
     {}
 
-    Space_ m_space;                    ///< the discrete space of the state
-    ObservationSpace_ m_observations;  ///< the discrete space of the observation
-    MatrixType m_matrix;               ///< the emission matrix \f$ B \f$
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;                    ///< the discrete space of the state
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS ObservationSpace_ m_observations;  ///< the discrete space of the observation
+    MatrixType m_matrix;                                              ///< the emission matrix \f$ B \f$
 };
 
 /** \ingroup Models
