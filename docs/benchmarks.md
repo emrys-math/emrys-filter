@@ -279,11 +279,14 @@ A pair of [Against other libraries](#against-other-libraries) marked \* does not
   - *In `double`* it never makes its covariance symmetric again, and the asymmetry grows until the filter diverges, somewhere between steps 400 and 504. So it is timed over runs of 300 steps that start over, untimed, at their end.
   - *In `float`*, its default, it strays within those 300 steps: it solves for the gain by a singular value decomposition of an innovation covariance the unmirrored covariance has left asymmetric. Solving by Cholesky instead keeps it within 1e-5 of the `double` estimate, and mirroring `errorCovPost` by `cv::completeSymm()` after each `correct()` within 4e-5.
   - With 8 anchors or more in `double`, and 12 or more in `float`, it allocates once per step.
+- **sfwa/ukf** (`da20332`, 2026-12-09) is paired on the attitude problem with EmrysFilter's UKF in its chart, the Gibbs vector, and with its parameters. Its update does not carry the covariance to the moved mean, as EmrysFilter's does, so the pair is marked; carried by sfwa/ukf's own reset Jacobian, its covariance after an update is EmrysFilter's to rounding (`sfwa_agreement.cpp`).
+- **kalmanif** (`9a97a82`, 2023-04-13), over manif (`65166b3`, 2025-11-01), is paired on the invariant filter's problem and agrees to rounding, so it is not marked. Its README says: "kalmanif is very much a work in progress. As such, do not expect it to work out of the box, nor support your application. Do expect its API to change." Its own system model adds the noise before the step, so its side of the pair is a system model of the user's own with the problem's noise after it.
 
 ## Not measured yet
 
 - The particle filter's scaling with threads under `std::execution::par`.
 - The price of each option (update form, Gaussian form, sigma points) relative to the plain EKF.
+- The attitude UKF against sfwa/ukf's and the right-invariant EKF on SE(3) against kalmanif's (`emrys_filter_sfwa_benchmark` and `emrys_filter_kalmanif_benchmark`).
 - The U-D EKF against KFCore's, on x86-64 and on the boards, and the accuracy of each form in `float` as the measurement grows more precise than the prior (`emrys_filter_kfcore_benchmark`, and the `emrysfilter_ud` and `kfcore` programs of `benchmarks/cortex_m`).
 
 ## Running them yourself

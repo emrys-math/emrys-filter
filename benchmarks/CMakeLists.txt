@@ -72,6 +72,49 @@ if(EMRYS_FILTER_BENCHMARK_KFCORE)
   endif()
 endif()
 
+# sfwa/ukf, the unscented Kalman filter over quaternion states, another implementation of the
+# attitude problem's UKF (docs/design/benchmarks.md, section 2). It is fetched at a pinned commit, for
+# the benchmarks alone, like mherb/kalman. Its own CMakeLists.txt fetches an Eigen of its own, so
+# only its headers are used: SOURCE_SUBDIR names a directory without one, and they come in as system
+# includes. Its scalar is a macro for the whole target, double here.
+option(EMRYS_FILTER_BENCHMARK_SFWA "Build the attitude benchmark against sfwa/ukf, which is fetched" ON)
+if(EMRYS_FILTER_BENCHMARK_SFWA)
+  FetchContent_Declare(sfwa_ukf
+    URL https://github.com/sfwa/ukf/archive/da20332d63ee1ab5d7e27851f98e2a529f561602.tar.gz
+    URL_HASH SHA256=6195faf037044cbf60f6e35417c7a9406dfe6fa2f20b2073b450d43428bb8fe2
+    SOURCE_SUBDIR include
+  )
+  FetchContent_MakeAvailable(sfwa_ukf)
+  add_library(emrys_filter_sfwa_ukf INTERFACE)
+  target_include_directories(emrys_filter_sfwa_ukf SYSTEM INTERFACE "${sfwa_ukf_SOURCE_DIR}/include")
+  target_compile_definitions(emrys_filter_sfwa_ukf INTERFACE UKF_DOUBLE_PRECISION)
+  target_link_libraries(emrys_filter_sfwa_ukf INTERFACE Eigen3::Eigen)
+endif()
+
+# kalmanif, the Kalman filters on Lie groups over manif's groups, another implementation of the invariant filter's
+# problem (docs/design/benchmarks.md, section 2b). Both are fetched at a pinned commit, for the benchmarks alone, like
+# mherb/kalman, and only their headers are used, as system includes; manif's include tl::optional from its external/tl.
+# kalmanif's assertions check each covariance at every step, which its own build turns off by KALMANIF_NO_DEBUG.
+option(EMRYS_FILTER_BENCHMARK_KALMANIF "Build the invariant benchmark against kalmanif, which is fetched" ON)
+if(EMRYS_FILTER_BENCHMARK_KALMANIF)
+  FetchContent_Declare(manif
+    URL https://github.com/artivis/manif/archive/65166b3bfd15b1020c29f3eaf6888e1009c79aea.tar.gz
+    URL_HASH SHA256=c3106d309a25ef9d4d72fb83729539a8f633fda50f0d83e14c17efe50be6e1de
+    SOURCE_SUBDIR include
+  )
+  FetchContent_Declare(kalmanif
+    URL https://github.com/artivis/kalmanif/archive/9a97a822d1aaac9e95c3fcc2dfaa20a5b50645c9.tar.gz
+    URL_HASH SHA256=eee14e1b879daab4788c7170f0e1f22af452ca55b149449896c02b09e7e3f5f6
+    SOURCE_SUBDIR include
+  )
+  FetchContent_MakeAvailable(manif kalmanif)
+  add_library(emrys_filter_kalmanif INTERFACE)
+  target_include_directories(emrys_filter_kalmanif SYSTEM INTERFACE
+    "${kalmanif_SOURCE_DIR}/include" "${manif_SOURCE_DIR}/include" "${manif_SOURCE_DIR}/external/tl")
+  target_compile_definitions(emrys_filter_kalmanif INTERFACE KALMANIF_NO_DEBUG)
+  target_link_libraries(emrys_filter_kalmanif INTERFACE Eigen3::Eigen)
+endif()
+
 # OpenCV's cv::KalmanFilter, the Kalman filter of the computer-vision library, another
 # implementation of the ranging EKF (claim 9). OpenCV is too large to fetch and build for a
 # benchmark, and its users install it, so it is found rather than fetched: the option is off by
@@ -125,6 +168,20 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs)
       ranging/kfcore_allocation.cpp
     )
     target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_kfcore)
+  endif()
+  if(EMRYS_FILTER_BENCHMARK_SFWA)
+    target_sources(emrys_filter_benchmark_tests PRIVATE
+      attitude/sfwa_agreement.cpp
+      attitude/sfwa_allocation.cpp
+    )
+    target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_sfwa_ukf)
+  endif()
+  if(EMRYS_FILTER_BENCHMARK_KALMANIF)
+    target_sources(emrys_filter_benchmark_tests PRIVATE
+      invariant/kalmanif_agreement.cpp
+      invariant/kalmanif_allocation.cpp
+    )
+    target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_kalmanif)
   endif()
   if(EMRYS_FILTER_BENCHMARK_OPENCV)
     target_sources(emrys_filter_benchmark_tests PRIVATE
@@ -186,6 +243,20 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     target_compile_options(emrys_filter_kfcore_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
     list(APPEND benchmark_commands COMMAND emrys_filter_kfcore_benchmark)
   endif()
+  # The attitude UKF against sfwa/ukf's.
+  if(EMRYS_FILTER_BENCHMARK_SFWA)
+    add_executable(emrys_filter_sfwa_benchmark attitude/sfwa_benchmark.cpp)
+    target_link_libraries(emrys_filter_sfwa_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_sfwa_ukf)
+    target_compile_options(emrys_filter_sfwa_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
+    list(APPEND benchmark_commands COMMAND emrys_filter_sfwa_benchmark)
+  endif()
+  # The right-invariant EKF against kalmanif's.
+  if(EMRYS_FILTER_BENCHMARK_KALMANIF)
+    add_executable(emrys_filter_kalmanif_benchmark invariant/kalmanif_benchmark.cpp)
+    target_link_libraries(emrys_filter_kalmanif_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_kalmanif)
+    target_compile_options(emrys_filter_kalmanif_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
+    list(APPEND benchmark_commands COMMAND emrys_filter_kalmanif_benchmark)
+  endif()
   # The ranging EKF against OpenCV's.
   if(EMRYS_FILTER_BENCHMARK_OPENCV)
     add_executable(emrys_filter_opencv_benchmark ranging/opencv_benchmark.cpp)
@@ -197,7 +268,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   add_custom_target(benchmark
     ${benchmark_commands}
     USES_TERMINAL
-    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, KFCore, and OpenCV"
+    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, KFCore, sfwa/ukf, kalmanif, and OpenCV"
   )
 endif()
 
