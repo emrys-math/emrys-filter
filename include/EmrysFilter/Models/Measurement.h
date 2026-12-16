@@ -272,7 +272,7 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                     return internal::inputsCovariance<Error>(resolved, problem, jacobian);
                 }
             };
-            auto cross = typename Predicted::CrossMatrix{};
+            auto cross = internal::uninitialized<typename Predicted::CrossMatrix>();
             cross.noalias() = internal::multiply(stateRead, readJacobian.jacobian.transpose());
             if constexpr (R::InputCount > 0)
             {
@@ -977,7 +977,7 @@ iterateEachForUpdate(
         std::fill(r, r + stride, Scalar(0));
         if constexpr (Spreads)
         {
-            auto priorReadCov = SpreadMatrix{};
+            auto priorReadCov = internal::uninitialized<SpreadMatrix>();
             priorReadCov = readOf(i).covarianceLower();
             Eigen::Map<ReadMatrix>{r + spreadAt, k, k} = priorReadCov;
         }
@@ -986,7 +986,7 @@ iterateEachForUpdate(
         return ReadDifference{Eigen::Map<ReadDifference const>{r + 3, k}};
     };
     auto const spreadOf = [&]([[maybe_unused]] Scalar const * r) {
-        auto spreadCov = SpreadMatrix{};
+        auto spreadCov = internal::uninitialized<SpreadMatrix>();
         if constexpr (Spreads)
         {
             spreadCov = Eigen::Map<ReadMatrix const>{r + spreadAt, k, k};
@@ -1057,7 +1057,7 @@ iterateEachForUpdate(
         auto const considered = consideredRows(resolved, prior.space());
         Difference delta = Eigen::Map<Difference const>{r + deltaAt, n};
         ReadDifference readStep = stepOf(r);
-        auto priorReadCov = SpreadMatrix{};
+        auto priorReadCov = internal::uninitialized<SpreadMatrix>();
         if constexpr (Spreads)
         {
             priorReadCov = read.covarianceLower();
@@ -1830,7 +1830,7 @@ public:
         constexpr int MaxCols = Cols == Eigen::Dynamic ? Written::MaxColsAtCompileTime : Cols;
         Eigen::Index const rest = m_differenceSize - m_differenceRows.size;
         Eigen::Index const inputColumns = written.jacobian.cols() - m_differenceSize;
-        auto keep = IndexVector<Cols, MaxCols>{};
+        auto keep = internal::uninitialized<IndexVector<Cols, MaxCols>>();
         keep.resize(rest + inputColumns);
         if constexpr (OneRun)
         {
@@ -1993,7 +1993,7 @@ public:
             xs.rows() == m_rest.size() && p.rows() == m_rows.size && (p.cols() == 1 || p.cols() == count)
             && "the blocks do not fit the space"
         );
-        auto states = States{};
+        auto states = internal::uninitialized<States>();
         states.resize(m_size, count);
         for (Eigen::Index j = 0; j < count; ++j)
         {
@@ -2021,7 +2021,7 @@ private:
     {
         using T = ScalarOf<X>;
         EMRYS_FILTER_ASSERT(x.size() == m_rest.size() && p.size() == m_rows.size && "the blocks do not fit the space");
-        auto state = Eigen::Matrix<T, N, 1, Eigen::ColMajor, NMax, 1>{};
+        auto state = internal::uninitialized<Eigen::Matrix<T, N, 1, Eigen::ColMajor, NMax, 1>>();
         state.resize(m_size);
         state(m_rest) = x;
         if constexpr (OneRun)
@@ -2112,7 +2112,7 @@ private:
     [[nodiscard]] static IndexVector<Size, MaxSize>
     complementOf(Taken const & taken, Eigen::Index size)
     {
-        auto result = IndexVector<Size, MaxSize>{};
+        auto result = internal::uninitialized<IndexVector<Size, MaxSize>>();
         result.resize(size - taken.size());
         Eigen::Index k = 0;
         for (Eigen::Index i = 0; i < size; ++i)

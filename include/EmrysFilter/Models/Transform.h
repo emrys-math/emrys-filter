@@ -695,7 +695,7 @@ evaluateSigmaPoints(
 )
 {
     Eigen::Index const n = spread.cols();
-    auto outputs = SigmaSamples<Problem>{};
+    auto outputs = internal::uninitialized<SigmaSamples<Problem>>();
     problem.evaluateEach(
         2 * n + 1,
         [&](Eigen::Index k) {
@@ -1272,7 +1272,7 @@ evaluatePoints(Problem const & problem, Unit const & unit, Spread const & spread
     using Scalar = typename Problem::Scalar;
     using OutputSamples = typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount>;
     typename Problem::template InputVector<Scalar> const mu{problem.mean()};
-    auto outputs = OutputSamples{};
+    auto outputs = internal::uninitialized<OutputSamples>();
     problem.evaluateEach(
         unit.weights.size(),
         [&](Eigen::Index j) {
@@ -1302,7 +1302,7 @@ pointResultFrom(Problem const & problem, Unit const & unit, Root && root, Output
             "cubature() has no center and sphericalSimplex() no pairs"
         );
         Eigen::Index const n = problem.inputDifferenceSize();
-        auto second = typename Problem::JacobianMatrix{};
+        auto second = internal::uninitialized<typename Problem::JacobianMatrix>();
         second.resize(problem.outputDifferenceSize(), n);
         // Guarded, so that a refused rule's error is the message above alone.
         if constexpr (AxisPairedPointSet<Points>)
@@ -1364,7 +1364,7 @@ transformRoot(Points const & set, Problem const & problem, A const & axes = {})
         problem.inputDifferenceSize()
     );
     typename Problem::InputMatrix const inputRoot = problem.root(axes);
-    auto spread = Spread{};
+    auto spread = internal::uninitialized<Spread>();
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(inputRoot, unit.points);
     return pointRootFrom<Result>(problem, unit, inputRoot, evaluatePoints(problem, unit, spread));
@@ -1409,7 +1409,7 @@ transformResult(Points const & set, Problem const & problem, A const & axes = {}
         problem.inputDifferenceSize()
     );
     typename Problem::InputMatrix root = problem.root(axes);
-    auto spread = Spread{};
+    auto spread = internal::uninitialized<Spread>();
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(root, unit.points);
     return pointResultFrom<Points>(problem, unit, std::move(root), evaluatePoints(problem, unit, spread));
@@ -1442,7 +1442,7 @@ preparePoints(Points const & set, Problem const & problem, A const & axes, Put c
         problem.inputDifferenceSize()
     );
     typename Problem::InputMatrix root = problem.root(axes);
-    auto spread = Spread{};
+    auto spread = internal::uninitialized<Spread>();
     spread.resize(unit.points.rows(), unit.points.cols());
     spread.noalias() = multiply(root, unit.points);
     typename Problem::template InputVector<Scalar> const mu{problem.mean()};
@@ -1799,7 +1799,7 @@ withFactoredPoints(
         distinctIndices(affine) && (l == 0 || (affine.minCoeff() >= 0 && affine.maxCoeff() < total))
         && "affine coordinates must be distinct coordinates of the joint input"
     );
-    auto rest = RestIndices{};
+    auto rest = internal::uninitialized<RestIndices>();
     rest.resize(n);
     for (Index i = 0, k = 0; i < total; ++i)
     {
@@ -1872,7 +1872,7 @@ withFactoredPoints(
         else
         {
             // The columns that vary from point to point, and the others from the first point.
-            auto varying = IndexVector<Eigen::Dynamic, AffineMaxSize>{};
+            auto varying = internal::uninitialized<IndexVector<Eigen::Dynamic, AffineMaxSize>>();
             varying.resize(l - (shared.array() != 0).count());
             for (Index j = 0, v = 0; j < l; ++j)
             {
@@ -2118,13 +2118,13 @@ withFactoredPoints(
         };
         using Outputs = typename Problem::template OutputSamples<Count, MaxCount>;
         auto const finish = [&](Outputs const & outputs, Jacobians const & jacobians) {
-            auto pointWeights = PointWeights{};
+            auto pointWeights = internal::uninitialized<PointWeights>();
             pointWeights.resize(2 * n + 1);
             pointWeights(0) = weights.center;
             OutputVector const center = outputs.col(0);
             // Sized by resize(), since braces would set the coefficients of a fixed-size vector.
-            auto plus = OutputSamples{};
-            auto minus = OutputSamples{};
+            auto plus = internal::uninitialized<OutputSamples>();
+            auto minus = internal::uninitialized<OutputSamples>();
             plus.resize(center.size(), n);
             minus.resize(center.size(), n);
             // With every coordinate affine there are no plus and minus points, at compile time.
@@ -2141,8 +2141,8 @@ withFactoredPoints(
             auto sigma = sigmaMoments(problem, weights, center, plus, minus);
             decltype(auto) carried = carryJacobians(jacobians, outputs, sigma.mean, shiftAt, 2 * n + 1);
             auto [whitened, omega] = affineParts(carried, pointWeights);
-            auto second = RestSecond{};
-            auto mixed = RestMixed{};
+            auto second = internal::uninitialized<RestSecond>();
+            auto mixed = internal::uninitialized<RestMixed>();
             if constexpr (Problem::KeepsSecondDifferences)
             {
                 second = Scalar(0.5) * (sigma.plus + sigma.minus);
@@ -2178,10 +2178,10 @@ withFactoredPoints(
             sizeProduct<AffineMaxSize, Unit::MaxCount>>;
         Unit const unit = unitPoints<Scalar, RestSize, RestMaxSize>(ruleOf(method.points), n);
         Index const count = unit.weights.size();
-        auto spread = RestSpread{};
+        auto spread = internal::uninitialized<RestSpread>();
         spread.resize(n, count);
         spread.noalias() = multiply(restRoot, unit.points);
-        auto affineSpread = AffineSpread{};
+        auto affineSpread = internal::uninitialized<AffineSpread>();
         affineSpread.resize(l, count);
         affineSpread.noalias() = multiply(gain, spread);
         using Outputs = typename Problem::template OutputSamples<Unit::Count, Unit::MaxCount>;
@@ -2195,8 +2195,8 @@ withFactoredPoints(
             auto points = pointMoments(problem, unit.points, unit.weights, unit.reference, outputs, restRoot);
             decltype(auto) carried = carryJacobians(jacobians, outputs, points.mean, shiftAt, count);
             auto [whitened, omega] = affineParts(carried, unit.weights);
-            auto second = RestSecond{};
-            auto mixed = RestMixed{};
+            auto second = internal::uninitialized<RestSecond>();
+            auto mixed = internal::uninitialized<RestMixed>();
             if constexpr (Problem::KeepsSecondDifferences)
             {
                 using Rule = RuleOf<Points>;
@@ -2252,9 +2252,9 @@ transformResult(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Pr
             std::type_identity<Outputs>,
             std::type_identity<Jacobians>
         ) {
-            auto jacobians = Jacobians{};
+            auto jacobians = internal::uninitialized<Jacobians>();
             jacobians.resize(problem.outputDifferenceSize(), method.affine.size() * count);
-            auto outputs = Outputs{};
+            auto outputs = internal::uninitialized<Outputs>();
             evaluateWithAffineJacobians(problem, mu, method.affine, count, shiftAt, outputs, jacobians, method.shared);
             return finish(outputs, jacobians);
         }
@@ -2325,10 +2325,10 @@ finishPoints(
             std::type_identity<Jacobians>
         ) {
             EMRYS_FILTER_ASSERT(given.outputs.cols() == count && "the outputs of every point");
-            auto jacobians = Jacobians{};
+            auto jacobians = internal::uninitialized<Jacobians>();
             jacobians.resize(problem.outputDifferenceSize(), method.affine.size() * count);
             jacobians = given.jacobians;
-            auto outputs = Outputs{};
+            auto outputs = internal::uninitialized<Outputs>();
             outputs.resize(given.outputs.rows(), count);
             outputs = given.outputs;
             return finish(outputs, jacobians);
@@ -2469,12 +2469,12 @@ toChartOf(
     Difference const step = Emrys::minus(space, point, base);
     if constexpr (!hasIdentityReset<InputSpace>)
     {
-        auto carried = typename Linearization::JacobianMatrix{};
+        auto carried = internal::uninitialized<typename Linearization::JacobianMatrix>();
         carried.resize(linearization.jacobian.rows(), linearization.jacobian.cols());
         carried.noalias() = multiply(linearization.jacobian, resetJacobian(space, base, step));
         linearization.jacobian = std::move(carried);
     }
-    auto back = OutputDifference{};
+    auto back = internal::uninitialized<OutputDifference>();
     back.resize(linearization.jacobian.rows());
     back.noalias() = -multiply(linearization.jacobian, step);
     linearization.value = Emrys::plus(linearization.space, linearization.value, back);
@@ -3712,9 +3712,9 @@ public:
             maxValueDimensionAtCompileTime<In>,
             Y::MaxColsAtCompileTime>;
         auto const arguments = std::tuple<A const &...>{args...};
-        auto x = X{};
+        auto x = internal::uninitialized<X>();
         x.resize(valueDimension(m_in), count);
-        auto column = InVector<T>{};
+        auto column = internal::uninitialized<InVector<T>>();
         column.resize(valueDimension(m_in));
         for (Eigen::Index j = 0; j < count; ++j)
         {
@@ -3798,7 +3798,7 @@ public:
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             ((count += itemFactored<I>() ? m_differenceRows[I].size : 0), ...);
         }(std::make_index_sequence<ItemCount>{});
-        auto result = IndexVector<affineSize(), affineMaxSize()>{};
+        auto result = internal::uninitialized<IndexVector<affineSize(), affineMaxSize()>>();
         result.resize(count);
         Eigen::Index next = 0;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -3949,7 +3949,7 @@ private:
         static_assert(sizeof...(A) == InputCount);
         using T = typename FirstTypeOf<typename UncertainScalarOf<ArgTraits<Inputs>::isUncertain, A>::type...>::type;
         auto const arguments = std::tuple<A const &...>{args...};
-        auto x = InVector<T>{};
+        auto x = internal::uninitialized<InVector<T>>();
         x.resize(valueDimension(m_in));
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (gatherItem<I, T>(x, std::get<inputOfItem<I>()>(arguments)), ...);

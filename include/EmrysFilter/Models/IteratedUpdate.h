@@ -385,7 +385,7 @@ public:
     {
         Scalar const * const r = m_records + m_stride * i;
         ReadStep readStep = Eigen::Map<ReadStep const>{r + 3, m_steps};
-        auto spreadCov = SpreadMatrix{};
+        auto spreadCov = internal::uninitialized<SpreadMatrix>();
         if constexpr (Spreads)
         {
             spreadCov = Eigen::Map<SpreadMatrix const>{r + 3 + m_steps, m_k, m_k};
@@ -535,11 +535,11 @@ linearizeReadsAt(
             if (moved)
             {
                 toPriorChart(reads, jacobian, readMean, readStep);
-                auto back = typename InnovationGaussian::DifferenceVectorType{};
+                auto back = internal::uninitialized<typename InnovationGaussian::DifferenceVectorType>();
                 back.noalias() = -multiply(jacobian, readStep);
                 mean = Emrys::plus(predicted.output().space(), predicted.output().mean(), back);
             }
-            auto cross = typename Predicted::CrossMatrix{};
+            auto cross = internal::uninitialized<typename Predicted::CrossMatrix>();
             cross.noalias() = multiply(stateRead, jacobian.transpose());
             cov.noalias() +=
                 multiply(jacobian, std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all));
@@ -569,11 +569,11 @@ linearizeReadsAt(
                 if (moved)
                 {
                     toPriorChart(reads, readJacobian, readMean, readStep);
-                    auto back = typename Problem::template OutputDifferenceVector<Scalar>{};
+                    auto back = internal::uninitialized<typename Problem::template OutputDifferenceVector<Scalar>>();
                     back.noalias() = -multiply(readJacobian, readStep);
                     mean = Emrys::plus(problem.outputSpace(), linearized.mean, back);
                 }
-                auto cross = typename Predicted::CrossMatrix{};
+                auto cross = internal::uninitialized<typename Predicted::CrossMatrix>();
                 cross.noalias() = multiply(stateRead, readJacobian.transpose());
                 auto const linearization =
                     ReadLinearization{readJacobian, reads.differenceIndices(), [&] {
@@ -666,7 +666,7 @@ iterateFrom(
         return std::unexpected{factored.error()};
     }
     auto const & cholesky = *factored;
-    auto next = Difference{};
+    auto next = internal::uninitialized<Difference>();
     next.resize(n);
     next.noalias() = multiply(cross, cholesky.solve(residual));
     if constexpr (Considers)
@@ -807,8 +807,8 @@ iteratedUpdate(
         Reads::DifferenceMaxSize,
         Reads::DifferenceMaxSize>;
     using SpreadMatrix = std::conditional_t<Spreads, ReadMatrix, std::monostate>;
-    auto priorReadCov = SpreadMatrix{};
-    auto spreadCov = SpreadMatrix{};
+    auto priorReadCov = internal::uninitialized<SpreadMatrix>();
+    auto spreadCov = internal::uninitialized<SpreadMatrix>();
     if constexpr (Spreads)
     {
         priorReadCov = read.covarianceLower();

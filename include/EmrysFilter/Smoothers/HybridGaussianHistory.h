@@ -15,6 +15,7 @@
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
@@ -61,7 +62,7 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
 
     // e_i, the propagated probability of mode i at t + 1, normalizes the backward transition
     // b_ij = p_ji mu_t^j / e_i (8.11).
-    auto logPropagated = ArrayType{};
+    auto logPropagated = internal::uninitialized<ArrayType>();
     logPropagated.resize(count);
     for (Eigen::Index i = 0; i < count; ++i)
     {
@@ -73,9 +74,9 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         logPropagated(i) = total.value();
     }
 
-    auto logMixing = ArrayType{};
+    auto logMixing = internal::uninitialized<ArrayType>();
     logMixing.resize(count);
-    auto logModes = ArrayType{};
+    auto logModes = internal::uninitialized<ArrayType>();
     logModes.resize(count);
     for (Eigen::Index j = 0; j < count; ++j)
     {
@@ -120,9 +121,9 @@ smoothHybridStep(Joint const & joint, Gains const & gains, Next const & next, Sm
         return sum.value();
     };
     logModes.setConstant(minusInfinity);
-    auto logPair = ArrayType{};
+    auto logPair = internal::uninitialized<ArrayType>();
     logPair.resize(count);
-    auto logBackward = ArrayType{};
+    auto logBackward = internal::uninitialized<ArrayType>();
     logBackward.resize(count);
     for (Eigen::Index i = 0; i < count; ++i)
     {

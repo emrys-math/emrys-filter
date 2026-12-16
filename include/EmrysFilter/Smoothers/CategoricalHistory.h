@@ -18,6 +18,7 @@
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>
@@ -52,7 +53,7 @@ logSmoothingRatios(
     Scalar const minusInfinity = -Eigen::NumTraits<Scalar>::infinity();
     auto const logNext = logProbabilitiesOf(smoothedNext);
     auto const logPropagated = logProbabilitiesOf(joint.propagated);
-    auto logRatios = typename CategoricalParams<Space, Scalar>::ArrayType{};
+    auto logRatios = internal::uninitialized<typename CategoricalParams<Space, Scalar>::ArrayType>();
     logRatios.resize(logNext.size());
     for (Eigen::Index j = 0; j < logNext.size(); ++j)
     {
@@ -102,7 +103,7 @@ smoothStep(
     ArrayType const logRatios = internal::logSmoothingRatios(joint, smoothedNext);
     auto const logFiltered = internal::logProbabilitiesOf(joint.filtered);
     Eigen::Index const count = logRatios.size();
-    auto logSmoothed = ArrayType{};
+    auto logSmoothed = internal::uninitialized<ArrayType>();
     logSmoothed.resize(count);
     for (Eigen::Index i = 0; i < count; ++i)
     {
@@ -146,7 +147,7 @@ transitionPosterior(
     ArrayType const logRatios = internal::logSmoothingRatios(joint, smoothedNext);
     auto const logFiltered = internal::logProbabilitiesOf(joint.filtered);
     Eigen::Index const count = logRatios.size();
-    auto posterior = typename CategoricalPropagatedJoint<Space, Scalar>::MatrixType{};
+    auto posterior = internal::uninitialized<typename CategoricalPropagatedJoint<Space, Scalar>::MatrixType>();
     posterior.resize(count, count);
     Scalar largest = -Eigen::NumTraits<Scalar>::infinity();
     for (Eigen::Index j = 0; j < count; ++j)
@@ -435,7 +436,7 @@ mostProbableSequence(
     backPointers.resize(steps * std::size_t(count));
 
     ArrayType delta = internal::logProbabilitiesOf(history.empty() ? latest : history.front().joint.filtered);
-    auto next = ArrayType{};
+    auto next = internal::uninitialized<ArrayType>();
     next.resize(count);
     std::size_t k = 0;
     for (auto step = history.begin(); step != history.end(); ++step, ++k)

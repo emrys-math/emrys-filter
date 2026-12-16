@@ -570,9 +570,9 @@ public:
             Eigen::Index const n = differenceDimension();
             Eigen::Index const t = target.differences.size();
             typename Result::VectorType reference = m_reference(target.values);
-            auto root = typename Result::MatrixType{};
+            auto root = internal::uninitialized<typename Result::MatrixType>();
             root.resize(t, t);
-            auto whitened = typename Result::DifferenceVectorType{};
+            auto whitened = internal::uninitialized<typename Result::DifferenceVectorType>();
             whitened.resize(t);
             // MSVC can't form the empty products of a conditional on everything or on nothing.
             if constexpr (TargetSize != 0 && GivenSize != 0)

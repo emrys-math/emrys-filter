@@ -21,6 +21,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Models/IncrementBlocks.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -995,7 +996,7 @@ moveByIncrements(In const & inSpace, Out const & outSpace, X const & x, Y & y)
             }
         );
     }
-    auto increment = DifferenceVector<Out, T>{};
+    auto increment = internal::uninitialized<DifferenceVector<Out, T>>();
     increment.resize(k);
     for (Eigen::Index j = values.cols() - 1; j >= 0; --j)
     {
@@ -1108,7 +1109,7 @@ internal::BatchedFunction<F, Mark, Increment>::operator()(
         x.rows() == valueDimension(inSpace) && x.cols() == 1 && "the point is a vector in the input space"
     );
     auto value = Value{Value::Zero(valueDimension(outSpace))};
-    auto jacobian = Jacobian{};
+    auto jacobian = internal::uninitialized<Jacobian>();
     auto wanted = std::array<bool, std::tuple_size_v<internal::InputBlocks<In>>>{};
     if constexpr (GivesJacobians)
     {
@@ -1461,9 +1462,9 @@ callBatchedWithJacobiansIn(
             Y::MaxColsAtCompileTime>;
         if (room == nullptr)
         {
-            auto xd = DualX{};
+            auto xd = internal::uninitialized<DualX>();
             xd.resize(x.rows(), count);
-            auto yd = DualY{};
+            auto yd = internal::uninitialized<DualY>();
             yd.resize(y.rows(), count);
             differentiateBatch(batched, inSpace, outSpace, x, wanted, w, xd, yd, y, jacobians, rest...);
         }
@@ -1561,7 +1562,7 @@ differentiateBatch(
                             1,
                             maxValueDimensionAtCompileTime<Block>,
                             1>;
-                        auto step = Step{};
+                        auto step = internal::uninitialized<Step>();
                         step.resize(differences.size);
                         for (Eigen::Index r = 0; r < differences.size; ++r)
                         {

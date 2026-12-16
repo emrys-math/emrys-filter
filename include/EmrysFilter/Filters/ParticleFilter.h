@@ -1328,7 +1328,7 @@ private:
         };
         if constexpr (internal::isSequential<P>)
         {
-            auto column = internal::MatrixOf<Scalar_, Rows, 1, MaxRows, 1>{};
+            auto column = internal::uninitialized<internal::MatrixOf<Scalar_, Rows, 1, MaxRows, 1>>();
             column.resize(rows);
             for (Eigen::Index i = 0; i < count; ++i)
             {

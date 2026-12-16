@@ -14,6 +14,7 @@
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Spaces/Space.h>
 
@@ -147,7 +148,7 @@ pointMomentsIn(
             }
         }
         result.mean() = meanAt(reference);
-        auto shift = DifferenceVectorType{};
+        auto shift = internal::uninitialized<DifferenceVectorType>();
         for (int pass = 0; pass < 2; ++pass)
         {
             shift.setZero(differenceDimension(space));

@@ -1,11 +1,11 @@
 #pragma once
 
 /** \file
- * Products of fixed-size matrices by Eigen's fixed-size product at every size: multiply() is
- * \f$ A B \f$ by Eigen's coefficient-based product wherever both operands have a fixed size, which
- * Eigen itself chooses only while no dimension reaches eight, and asTriangular() is a triangular
- * factor as a dense matrix to multiply by, which a triangular view never is. Everything here is
- * in `internal`. Read Cholesky.h next.
+ * Fixed-size matrices kept off Eigen's general paths: multiply() is \f$ A B \f$ by Eigen's
+ * coefficient-based product wherever both operands have a fixed size, which Eigen itself chooses
+ * only while no dimension reaches eight; asTriangular() is a triangular factor as a dense matrix to
+ * multiply by, which a triangular view never is; and uninitialized() is a matrix to be written
+ * whole, which `Matrix{}` zero-fills first. Everything here is in `internal`. Read Cholesky.h next.
  */
 
 #include <concepts>
@@ -93,6 +93,56 @@ asTriangular(Eigen::MatrixBase<Derived> const & matrix)
     else
     {
         return matrix.template triangularView<Mode>();
+    }
+}
+
+/** Whether \a T is an Eigen matrix or array that holds its coefficients. */
+template <typename T>
+concept EigenPlainObject = std::derived_from<T, Eigen::PlainObjectBase<T>>;
+
+/** \returns a \a T whose contents the caller writes before reading: an Eigen matrix or array with
+ * its coefficients left uninitialized, and any other type value-initialized, as `T{}` makes it.
+ *
+ * `Matrix{}` value-initializes, and where Eigen's storage has a defaulted constructor, as it has
+ * under `EIGEN_NO_DEBUG` (which `NDEBUG` sets), value-initialization zero-fills every coefficient
+ * before the caller writes them; in a Debug build it leaves them uninitialized. The optimizer drops
+ * the zeros only where it sees each coefficient written after them, which it does not for a large
+ * matrix written by a loop: a 24×24 innovation covariance zeroed and then overwritten by its product
+ * cost more than the rest of a diagonal-noise update's difference from a dense one (#113, #124). A
+ * matrix that must start at zero says so, by `Matrix::Zero()`. A dynamic-size matrix holds nothing
+ * until it is resized, either way.
+ *
+ * A matrix of at most 32 bytes, such as four doubles, is zeroed all the same: it is returned in
+ * registers on x86-64 and arm64, where the return copies it rather than building it in the caller,
+ * and copying uninitialized coefficients is an error under GCC's `-Wuninitialized`; zeroing it is a
+ * store or two.
+ */
+template <typename T>
+[[nodiscard]] T
+uninitialized()
+{
+    if constexpr (EigenPlainObject<T> && sizeof(T) > 32)
+    {
+        // The one local declared bare (style.md): default-initialized, so left for the caller to write.
+        T result;
+        return result;
+    }
+    else if constexpr (EigenPlainObject<T>)
+    {
+        if constexpr (T::SizeAtCompileTime != Eigen::Dynamic)
+        {
+            // T{} does not zero an Eigen matrix where its default constructor is user-provided, as in a
+            // build without NDEBUG, and GCC's -Wuninitialized then rejects the copy on return.
+            return T::Zero();
+        }
+        else
+        {
+            return T{};
+        }
+    }
+    else
+    {
+        return T{};
     }
 }
 

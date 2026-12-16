@@ -2733,7 +2733,7 @@ stepPartJacobians(
         Eigen::Dynamic,
         maxValueDimensionAtCompileTime<DifferenceSpace<POut>>,
         Eigen::Dynamic>;
-    auto pj = PJ{};
+    auto pj = internal::uninitialized<PJ>();
     pj.resize(pm, pw * count);
     if constexpr (takesBatches<F>)
     {
@@ -2845,13 +2845,13 @@ stepPartsBatch(
                     MatrixOf<T, valueDimensionAtCompileTime<PIn>, Cols, maxValueDimensionAtCompileTime<PIn>, MaxCols>;
                 using PY =
                     MatrixOf<T, valueDimensionAtCompileTime<POut>, Cols, maxValueDimensionAtCompileTime<POut>, MaxCols>;
-                auto px = PX{};
+                auto px = internal::uninitialized<PX>();
                 px.resize(valueDimension(pin), count);
                 for (Eigen::Index j = 0; j < count; ++j)
                 {
                     px.col(j) = partVector<Part>(inSpace, pin, x.col(j));
                 }
-                auto py = PY{};
+                auto py = internal::uninitialized<PY>();
                 py.resize(valueDimension(pout), count);
                 auto const & function = std::get<I>(parts).function();
                 if constexpr (Forwards)
@@ -3583,7 +3583,7 @@ processNoiseOfBlocks(Model const & model, S const & space, Scalar dt)
         }
         else
         {
-            auto written = WrittenIndices<S>{};
+            auto written = internal::uninitialized<WrittenIndices<S>>();
             written.resize(differenceDimension(outSpace));
             ((std::ignore = writeItemRows<WriteItemAt<Model, K>, true>(
                   space,
@@ -4749,7 +4749,7 @@ public:
         requires BatchedFunction
     {
         auto const x = gatherStates<Y>(states, inputs...);
-        auto values = ValuesOf<Y, typename States::Scalar>{};
+        auto values = internal::uninitialized<ValuesOf<Y, typename States::Scalar>>();
         values.resize(valueDimension(m_out), states.cols());
         stepBatch(x, dt, values);
         scatterColumns(y, states, values);
@@ -4775,7 +4775,7 @@ public:
         using T = typename States::Scalar;
         auto const x = gatherStates<Y>(states, inputs...);
         Eigen::Index const count = states.cols();
-        auto values = ValuesOf<Y, T>{};
+        auto values = internal::uninitialized<ValuesOf<Y, T>>();
         values.resize(valueDimension(m_out), count);
         Eigen::Index const l = jacobians.cols() / std::max<Eigen::Index>(count, 1);
         using OutJacobians = MatrixOf<
@@ -4784,7 +4784,7 @@ public:
             J::ColsAtCompileTime,
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             J::MaxColsAtCompileTime>;
-        auto outJacobians = OutJacobians{};
+        auto outJacobians = internal::uninitialized<OutJacobians>();
         outJacobians.resize(differenceDimension(m_out), l * count);
         stepBatchWithAffineJacobians(x, dt, values, outJacobians);
         scatterColumns(y, states, values);
@@ -4976,7 +4976,7 @@ public:
             maxValueDimensionAtCompileTime<In>,
             Y::MaxColsAtCompileTime>;
         EMRYS_FILTER_ASSERT(states.rows() == m_stateSize && "the states do not fit the space");
-        auto x = X{};
+        auto x = internal::uninitialized<X>();
         x.resize(valueDimension(m_in), states.cols());
         for (Eigen::Index j = 0; j < states.cols(); ++j)
         {
@@ -6126,7 +6126,7 @@ applyStepByJacobian(GaussianParams<Space, Scalar> & state, Step step, AddNoise c
     if constexpr (!Identity)
     {
         cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
-        auto propagated = Matrix{};
+        auto propagated = internal::uninitialized<Matrix>();
         propagated.noalias() = multiply(step.jacobian, cov);
         cov.noalias() = multiply(propagated, step.jacobian.transpose());
     }
@@ -7938,7 +7938,7 @@ propagateInPlaceByTransition(
     // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
     MatrixType & cov = moments.covarianceLower();
     cov.template triangularView<Eigen::StrictlyUpper>() = cov.transpose();
-    auto propagated = MatrixType{};
+    auto propagated = internal::uninitialized<MatrixType>();
     propagated.noalias() = multiply(f, cov);
     cov.noalias() = multiply(propagated, f.transpose());
     cov += noiseAt(model.noise(), moments.mean());

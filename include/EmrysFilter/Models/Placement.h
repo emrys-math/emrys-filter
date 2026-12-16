@@ -18,6 +18,7 @@
 #include <utility>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/Methods.h>
@@ -982,10 +983,10 @@ public:
             zeroWantedJacobians<InputBlocks<In>>(y, points);
             layout = jacobianLayout(innerIn, y);
         }
-        auto xi = XI{};
+        auto xi = internal::uninitialized<XI>();
         xi.resize(valueDimension(innerIn), perCall * points);
-        auto yi = YI{};
-        auto pj = JacobianColumns<T>{};
+        auto yi = internal::uninitialized<YI>();
+        auto pj = internal::uninitialized<JacobianColumns<T>>();
         for (Eigen::Index first = 0; first < repetitions; first += perCall)
         {
             for (Eigen::Index r = 0; r < perCall; ++r)
@@ -1151,9 +1152,9 @@ private:
             return;
         }
         // More columns than one call may hold: calls of at most size, each written into its columns.
-        auto xc = XI{};
-        auto yc = YI{};
-        auto pc = PJ{};
+        auto xc = internal::uninitialized<XI>();
+        auto yc = internal::uninitialized<YI>();
+        auto pc = internal::uninitialized<PJ>();
         for (Eigen::Index start = 0; start < count; start += size)
         {
             Eigen::Index const length = std::min(size, count - start);
@@ -1308,7 +1309,7 @@ private:
         Eigen::Index const count = pathBlock<RepeatedTag>(inSpace).count();
         BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
         BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
-        auto xi = XI{};
+        auto xi = internal::uninitialized<XI>();
         xi.resize(valueDimension(innerIn), count);
         for (Eigen::Index i = 0; i < count; ++i)
         {
@@ -1335,8 +1336,8 @@ private:
                  ...);
             }(std::make_index_sequence<InnerBlockCount>{});
         }
-        auto yi = YI{};
-        auto pj = JacobianColumns<T>{};
+        auto yi = internal::uninitialized<YI>();
+        auto pj = internal::uninitialized<JacobianColumns<T>>();
         callInBatches<Writes>(innerIn, innerOut, xi, yi, pj, layout, dt);
         for (Eigen::Index i = 0; i < count; ++i)
         {

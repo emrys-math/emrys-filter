@@ -154,7 +154,7 @@ blockResetJacobian(
         using DualValue = Eigen::Matrix<Dual, V, 1, Eigen::ColMajor, VMax, 1>;
         using DualDifference = Eigen::Matrix<Dual, K, 1, Eigen::ColMajor, KMax, 1>;
         Eigen::Index const k = differenceDimension(block);
-        auto step = DualDifference{};
+        auto step = internal::uninitialized<DualDifference>();
         step.resize(k);
         for (Eigen::Index i = 0; i < k; ++i)
         {
@@ -346,12 +346,12 @@ congruence(Eigen::MatrixBase<Cov> const & cov, Eigen::Index offset, G const & g)
     constexpr int NMax = Cov::MaxColsAtCompileTime;
     auto & p = writable(cov);
     Eigen::Index const k = g.rows();
-    auto strip = MatrixOf<Scalar, K, N, KMax, NMax>{};
+    auto strip = internal::uninitialized<MatrixOf<Scalar, K, N, KMax, NMax>>();
     strip.resize(k, p.cols());
     strip.noalias() = multiply(g, middleRowsOf<K>(p, offset, k));
     middleRowsOf<K>(p, offset, k) = strip;
     middleColsOf<K>(p, offset, k) = strip.transpose();
-    auto diagonal = MatrixOf<Scalar, K, K, KMax, KMax>{};
+    auto diagonal = internal::uninitialized<MatrixOf<Scalar, K, K, KMax, KMax>>();
     diagonal.resize(k, k);
     diagonal.noalias() = multiply(middleColsOf<K>(strip, offset, k), g.transpose());
     blockOf<K, K>(p, offset, offset, k, k) = Scalar(0.5) * (diagonal + diagonal.transpose());
@@ -515,7 +515,7 @@ resetJacobian(S const & space, Eigen::MatrixBase<XDerived> const & x, Eigen::Mat
     constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<S>>;
     constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<S>>;
     Eigen::Index const n = differenceDimension(space);
-    auto result = internal::MatrixOf<Scalar, N, N, NMax, NMax>{};
+    auto result = internal::uninitialized<internal::MatrixOf<Scalar, N, N, NMax, NMax>>();
     result.setIdentity(n, n);
     if constexpr (!hasIdentityReset<S>)
     {
@@ -726,7 +726,7 @@ adjointCarryBlock(Block const & block, Eigen::MatrixBase<D> const & d, Eigen::In
     Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1> const back =
         Inverse ? Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{middleRowsOf<K>(d, differences, k)}
                 : Eigen::Matrix<Scalar, K, 1, Eigen::ColMajor, KMax, 1>{-middleRowsOf<K>(d, differences, k)};
-    auto step = Eigen::Matrix<Scalar, V, 1, Eigen::ColMajor, VMax, 1>{};
+    auto step = internal::uninitialized<Eigen::Matrix<Scalar, V, 1, Eigen::ColMajor, VMax, 1>>();
     step.resize(valueDimension(block));
     expInto(block, back, step);
     MatrixOf<Scalar, K, K, KMax, KMax> g = MatrixOf<Scalar, K, K, KMax, KMax>::Zero(k, k);
@@ -797,7 +797,7 @@ carryJacobian(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase
         constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<S>>;
         constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<S>>;
         Eigen::Index const n = differenceDimension(space);
-        auto result = MatrixOf<Scalar, N, N, NMax, NMax>{};
+        auto result = internal::uninitialized<MatrixOf<Scalar, N, N, NMax, NMax>>();
         result.setIdentity(n, n);
         constexpr bool Back = std::is_same_v<Carry, carries::Local>;
         forEachCarriedBlock<Carry>(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {

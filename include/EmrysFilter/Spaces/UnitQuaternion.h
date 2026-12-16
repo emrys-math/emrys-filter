@@ -25,6 +25,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/RotationCharts.h>
@@ -413,7 +414,7 @@ struct UnitQuaternion
     rightJacobian(Eigen::MatrixBase<Derived> const & d)
     {
         using T = typename Derived::Scalar;
-        auto skew = Eigen::Matrix<T, 3, 3>{};
+        auto skew = internal::uninitialized<Eigen::Matrix<T, 3, 3>>();
         skew << T(0), -d(2), d(1), d(2), T(0), -d(0), -d(1), d(0), T(0);
         T const angle2 = d.squaredNorm();
         if (angle2 < T(1e-8))

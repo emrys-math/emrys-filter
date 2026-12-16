@@ -516,7 +516,7 @@ addSpread(
 )
 {
     using Scaled = std::remove_cvref_t<decltype(jacobian.eval())>;
-    auto scaled = Scaled{};
+    auto scaled = internal::uninitialized<Scaled>();
     scaled.resize(jacobian.rows(), jacobian.cols());
     scaled.noalias() = multiply(jacobian, asTriangular<Mode>(spread.root));
     crossed.noalias() = multiply(asTriangular<Mode>(spread.root), scaled.transpose());
@@ -551,7 +551,7 @@ toBaseChart(
     ReadJacobian readJacobian = linearization.jacobian(Eigen::placeholders::all, reads.differenceIndices());
     toPriorChart(reads, readJacobian, readBase, readStep);
     linearization.jacobian(Eigen::placeholders::all, reads.differenceIndices()) = readJacobian;
-    auto back = typename Linearization::InnovationVector{};
+    auto back = internal::uninitialized<typename Linearization::InnovationVector>();
     back.resize(linearization.jacobian.rows());
     back.noalias() = -multiply(linearization.jacobian, step);
     linearization.predicted = Emrys::plus(linearization.space, linearization.predicted, back);
@@ -766,7 +766,7 @@ public:
         {
             return GaussianError::NotPositiveDefinite;
         }
-        auto next = Difference{};
+        auto next = internal::uninitialized<Difference>();
         next.resize(delta.size());
         next.noalias() = multiply(crossed, cholesky.solve(linearization.residual));
         if constexpr (Considers)
@@ -859,7 +859,8 @@ private:
     ReadVector m_readMean;                   ///< the prior mean of the blocks read
     /// the rows of the blocks the measurement considers, which no iterate steps
     decltype(consideredRows(std::declval<R const &>(), std::declval<Space const &>())) m_considered;
-    SpreadMatrix m_priorReadCov{};  ///< their prior covariance, where the points are spread
+    SpreadMatrix m_priorReadCov =
+        internal::uninitialized<SpreadMatrix>();  ///< their prior covariance, where the points are spread
     /// the largest step that stops the iteration, per coordinate, where there is a spread
     decltype(spreadScale(std::declval<Spread const &>(), Scalar{})) m_scale{};
 
@@ -1314,8 +1315,8 @@ foldIntoSqrt(
     NoiseColumns lower(m + n, m);
     lower.topRows(m) = lowerNoiseRoot(linearization.noise);
     lower.bottomRows(n).setZero();
-    auto spreadJacobian = SpreadJacobian{};
-    auto noiseRoot = NoiseRoot{};
+    auto spreadJacobian = internal::uninitialized<SpreadJacobian>();
+    auto noiseRoot = internal::uninitialized<NoiseRoot>();
     if constexpr (Considers)
     {
         spreadJacobian = columns.topRows(m);
@@ -1620,9 +1621,9 @@ foldIntoInfo(
     }
     typename Lin::JacobianMatrix whitened = linearization.jacobian;
     cholesky.solveInPlace(whitened);
-    auto added = typename InfoGaussianParams<Space, Scalar>::MatrixType{};
+    auto added = internal::uninitialized<typename InfoGaussianParams<Space, Scalar>::MatrixType>();
     added.noalias() = multiply(linearization.jacobian.transpose(), whitened);
-    auto vector = typename InfoGaussianParams<Space, Scalar>::DifferenceVectorType{};
+    auto vector = internal::uninitialized<typename InfoGaussianParams<Space, Scalar>::DifferenceVectorType>();
     vector.noalias() = multiply(linearization.jacobian.transpose(), cholesky.solve(linearization.residual));
 
     auto innovation = [&] {

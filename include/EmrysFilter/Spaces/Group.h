@@ -15,6 +15,7 @@
 #include <utility>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -518,7 +519,7 @@ template <LieGroup S, typename A, typename B>
 compose(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b)
 {
     EMRYS_FILTER_ASSERT(a.size() == valueDimension(space) && b.size() == valueDimension(space));
-    auto result = ValueVector<S, typename A::Scalar>{};
+    auto result = internal::uninitialized<ValueVector<S, typename A::Scalar>>();
     result.resize(valueDimension(space));
     internal::composeInto(space, a, b, result);
     return result;
@@ -532,7 +533,7 @@ template <LieGroup S, typename A>
 inverse(S const & space, Eigen::MatrixBase<A> const & a)
 {
     EMRYS_FILTER_ASSERT(a.size() == valueDimension(space));
-    auto result = ValueVector<S, typename A::Scalar>{};
+    auto result = internal::uninitialized<ValueVector<S, typename A::Scalar>>();
     result.resize(valueDimension(space));
     internal::inverseInto(space, a, result);
     return result;
@@ -545,7 +546,7 @@ template <typename Scalar = double, LieGroup S>
 [[nodiscard]] ValueVector<S, Scalar>
 identity(S const & space)
 {
-    auto result = ValueVector<S, Scalar>{};
+    auto result = internal::uninitialized<ValueVector<S, Scalar>>();
     result.resize(valueDimension(space));
     internal::identityInto(space, result);
     return result;
@@ -560,7 +561,7 @@ template <LieGroup S, typename D>
 exp(S const & space, Eigen::MatrixBase<D> const & d)
 {
     EMRYS_FILTER_ASSERT(d.size() == differenceDimension(space));
-    auto result = ValueVector<S, typename D::Scalar>{};
+    auto result = internal::uninitialized<ValueVector<S, typename D::Scalar>>();
     result.resize(valueDimension(space));
     internal::expInto(space, d, result);
     return result;
@@ -575,7 +576,7 @@ template <LieGroup S, typename A>
 log(S const & space, Eigen::MatrixBase<A> const & a)
 {
     EMRYS_FILTER_ASSERT(a.size() == valueDimension(space));
-    auto result = DifferenceVector<S, typename A::Scalar>{};
+    auto result = internal::uninitialized<DifferenceVector<S, typename A::Scalar>>();
     result.resize(differenceDimension(space));
     internal::logInto(space, a, result);
     return result;
@@ -592,7 +593,7 @@ template <LieGroup S, typename A>
 adjoint(S const & space, Eigen::MatrixBase<A> const & a)
 {
     EMRYS_FILTER_ASSERT(a.size() == valueDimension(space));
-    auto result = DifferenceMatrix<S, S, typename A::Scalar>{};
+    auto result = internal::uninitialized<DifferenceMatrix<S, S, typename A::Scalar>>();
     result.resize(differenceDimension(space), differenceDimension(space));
     internal::adjointInto(space, a, result);
     return result;
@@ -608,7 +609,7 @@ template <LieGroup S, typename D>
 rightJacobian(S const & space, Eigen::MatrixBase<D> const & d)
 {
     EMRYS_FILTER_ASSERT(d.size() == differenceDimension(space));
-    auto result = DifferenceMatrix<S, S, typename D::Scalar>{};
+    auto result = internal::uninitialized<DifferenceMatrix<S, S, typename D::Scalar>>();
     result.resize(differenceDimension(space), differenceDimension(space));
     internal::rightJacobianInto(space, d, result);
     return result;

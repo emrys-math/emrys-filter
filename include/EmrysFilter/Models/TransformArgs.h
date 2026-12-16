@@ -111,7 +111,7 @@ template <int Size, int MaxSize>
 [[nodiscard]] IndexVector<Size, MaxSize>
 noSharedCoordinates()
 {
-    auto flags = IndexVector<Size, MaxSize>{};
+    auto flags = internal::uninitialized<IndexVector<Size, MaxSize>>();
     flags.setZero();
     return flags;
 }
@@ -1048,7 +1048,8 @@ public:
         outputs.resize(valueDimension(m_outputSpace), count);
         if constexpr (EvaluatesBatches)
         {
-            auto x = InputSamples<T, Outputs::ColsAtCompileTime, Outputs::MaxColsAtCompileTime>{};
+            auto x =
+                internal::uninitialized<InputSamples<T, Outputs::ColsAtCompileTime, Outputs::MaxColsAtCompileTime>>();
             x.resize(m_inputSize, count);
             for (Index j = 0; j < count; ++j)
             {
@@ -1064,7 +1065,7 @@ public:
             }
             // More points than one call may hold: calls of at most size points, each written into its
             // columns of the outputs.
-            auto inputs = InputSamples<T, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>{};
+            auto inputs = internal::uninitialized<InputSamples<T, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>>();
             auto chunk = MatrixOf<
                 T,
                 Outputs::RowsAtCompileTime,
@@ -1108,7 +1109,8 @@ public:
         requires EvaluatesBatches
     {
         outputs.resize(valueDimension(m_outputSpace), count);
-        auto x = InputSamples<Scalar, Outputs::ColsAtCompileTime, Outputs::MaxColsAtCompileTime>{};
+        auto x =
+            internal::uninitialized<InputSamples<Scalar, Outputs::ColsAtCompileTime, Outputs::MaxColsAtCompileTime>>();
         x.resize(m_inputSize, count);
         for (Index j = 0; j < count; ++j)
         {
@@ -1126,7 +1128,7 @@ public:
         // columns of the outputs and of the Jacobians, l of those per point.
         EMRYS_FILTER_ASSERT(jacobians.cols() % count == 0 && "a Jacobian of as many columns per point");
         Index const l = jacobians.cols() / count;
-        auto inputs = InputSamples<Scalar, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>{};
+        auto inputs = internal::uninitialized<InputSamples<Scalar, Eigen::Dynamic, Outputs::MaxColsAtCompileTime>>();
         auto chunk = MatrixOf<
             Scalar,
             Outputs::RowsAtCompileTime,
@@ -1444,7 +1446,7 @@ public:
                             Block::ColsAtCompileTime,
                             Block::MaxColsAtCompileTime>;
                         // The marked input's rows of each output coordinate's block.
-                        auto mixed = typename WithMixed::MixedMatrix{};
+                        auto mixed = internal::uninitialized<typename WithMixed::MixedMatrix>();
                         mixed.resize(m * rows, result.mixed.cols());
                         for (Index k = 0; k < m; ++k)
                         {

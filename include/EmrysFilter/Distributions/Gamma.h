@@ -20,6 +20,7 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
@@ -506,7 +507,7 @@ template <typename Scalar, typename Space, std::uniform_random_bit_generator G>
 drawSample(Gamma<Space, Scalar> const & gamma, G & rng)
 {
     static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
-    auto sample = typename Moments<Space, Scalar>::VectorType{};
+    auto sample = internal::uninitialized<typename Moments<Space, Scalar>::VectorType>();
     sample.resize(gamma.valueDimension());
     for (Eigen::Index i = 0; i < sample.size(); ++i)
     {

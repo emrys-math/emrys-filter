@@ -81,7 +81,7 @@ template <typename Vector, std::uniform_random_bit_generator G>
 standardNormalVector(Eigen::Index rows, G & rng)
 {
     static_assert(std::floating_point<typename Vector::Scalar>, "sampling requires a standard floating-point scalar");
-    auto z = Vector{};
+    auto z = internal::uninitialized<Vector>();
     z.resize(rows);
     auto normal = std::normal_distribution<typename Vector::Scalar>{};
     std::generate(z.data(), z.data() + z.size(), [&] {

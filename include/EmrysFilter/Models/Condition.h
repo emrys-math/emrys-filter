@@ -594,7 +594,7 @@ kalmanConditionInPlace(
             using Vector = typename GaussianParams<Space, Scalar>::VectorType;
             using Difference = typename GaussianParams<Space, Scalar>::DifferenceVectorType;
             Vector const start = moments.mean();
-            auto step = Difference{};
+            auto step = internal::uninitialized<Difference>();
             step.resize(nd);
             step.noalias() = multiply(gain, residual);
             moments.mean() = Emrys::plus(state.space(), start, step);

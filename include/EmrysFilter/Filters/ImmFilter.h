@@ -20,6 +20,7 @@
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -1244,7 +1245,7 @@ private:
         auto const conditional = [&](Eigen::Index i) -> ComponentType const & {
             return state.conditional(i);
         };
-        auto logMixing = typename StateType::ModesType::ArrayType{};
+        auto logMixing = internal::uninitialized<typename StateType::ModesType::ArrayType>();
         logMixing.resize(count);
         for (Eigen::Index j = 0; j < count; ++j)
         {
@@ -1344,7 +1345,7 @@ private:
         internal::UpdateAccess::logLikelihood(result) = Scalar(0);
         result.accepted = false;
         m_posterior.clear();
-        auto logLikelihoods = typename StateType::ModesType::ArrayType{};
+        auto logLikelihoods = internal::uninitialized<typename StateType::ModesType::ArrayType>();
         logLikelihoods.resize(count);
         for (Eigen::Index m = 0; m < count; ++m)
         {

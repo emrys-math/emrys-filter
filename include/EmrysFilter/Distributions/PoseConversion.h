@@ -13,6 +13,7 @@
 
 #include <Eigen/Core>
 
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
@@ -491,9 +492,9 @@ independent(Parts const &... parts)
     using Scalar = std::common_type_t<typename std::remove_cvref_t<decltype(parts.mean())>::Scalar...>;
     using Space = Composite<std::remove_cvref_t<decltype(parts.space())>...>;
     auto space = Space{parts.space()...};
-    auto mean = ValueVector<Space, Scalar>{};
+    auto mean = internal::uninitialized<ValueVector<Space, Scalar>>();
     mean.resize(valueDimension(space));
-    auto cov = DifferenceMatrix<Space, Space, Scalar>{};
+    auto cov = internal::uninitialized<DifferenceMatrix<Space, Space, Scalar>>();
     cov.setZero(differenceDimension(space), differenceDimension(space));
     Eigen::Index value = 0;
     Eigen::Index difference = 0;

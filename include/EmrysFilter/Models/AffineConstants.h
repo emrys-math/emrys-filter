@@ -15,6 +15,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/Methods.h>
@@ -327,7 +328,7 @@ private:
         using Value = typename Moments<Out, T>::VectorType;
         InnerIn const inner = innerOf(inSpace, static_cast<CompositeBlocks<InnerIn> *>(nullptr));
         Eigen::Index const count = x.cols();
-        auto innerX = InnerX{};
+        auto innerX = internal::uninitialized<InnerX>();
         innerX.resize(valueDimension(inner), count);
         for (Eigen::Index j = 0; j < count; ++j)
         {
@@ -384,7 +385,7 @@ private:
             Eigen::Dynamic,
             maxValueDimensionAtCompileTime<DifferenceSpace<Out>>,
             Eigen::Dynamic>;
-        auto pj = PJ{};
+        auto pj = internal::uninitialized<PJ>();
         pj.resize(differenceDimension(outSpace), w * count);
         auto & values = Emrys::values(y);
         callBatchedWithJacobians(m_function, inner, outSpace, innerX, wanted, shared, values, pj, step...);

@@ -18,6 +18,7 @@
 #include <Eigen/LU>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
@@ -1023,11 +1024,11 @@ public:
         auto & o = writable(out);
         Eigen::Index const n = d.size();
         o.setZero();
-        auto value = Value{};
+        auto value = internal::uninitialized<Value>();
         value.resize(this->valueDimension());
-        auto scaled = Difference{};
+        auto scaled = internal::uninitialized<Difference>();
         scaled.resize(n);
-        auto term = Matrix{};
+        auto term = internal::uninitialized<Matrix>();
         term.resize(n, n);
         for (std::size_t k = 0; k < internal::unitGaussLegendreNodes.size(); ++k)
         {

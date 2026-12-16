@@ -23,6 +23,7 @@
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
@@ -1131,7 +1132,7 @@ public:
         using ArrayType = typename CategoricalParams<Axis, Scalar>::ArrayType;
         Eigen::Index const count = axis->cardinality();
         // One pass over the cells per value, so the totals take only the axis's own storage.
-        auto logP = ArrayType{};
+        auto logP = internal::uninitialized<ArrayType>();
         logP.resize(count);
         for (Eigen::Index v = 0; v < count; ++v)
         {

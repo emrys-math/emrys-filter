@@ -20,6 +20,7 @@
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Methods.h>
 #include <EmrysFilter/Models/TransformArgs.h>
@@ -253,7 +254,7 @@ hessiansByAutoDiff(Problem const & problem)
     x = problem.stepInputs(x, delta);
     typename Problem::template OutputVector<Outer> const y{problem.template evaluate<Outer>(x)};
 
-    auto value = typename Result::OutputVector{};
+    auto value = internal::uninitialized<typename Result::OutputVector>();
     value.resize(y.size());
     for (Eigen::Index r = 0; r < y.size(); ++r)
     {

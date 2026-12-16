@@ -17,6 +17,7 @@
 #include <utility>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/IncrementBlocks.h>
@@ -200,7 +201,7 @@ public:
         using T = typename X::Scalar;
         using Output = PointOutput<In, DifferenceSpace<Out>, T, true>;
         typename Output::Result written;
-        auto hessians = typename Output::HessiansType{};
+        auto hessians = internal::uninitialized<typename Output::HessiansType>();
         auto output = Output{inSpace, differenceSpace(outSpace), written, hessians};
         callForm(m_function, inSpace, outSpace, x, std::forward<Rest>(rest)..., output);
         checkIncrement(outSpace, written.value);

@@ -16,6 +16,7 @@
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -76,7 +77,7 @@ blockIncrementJacobians(
     using DualValue = Eigen::Matrix<Dual, V, 1, Eigen::ColMajor, VMax, 1>;
     using DualDifference = Eigen::Matrix<Dual, K, 1, Eigen::ColMajor, KMax, 1>;
     Eigen::Index const k = differenceDimension(block);
-    auto error = DualDifference{};
+    auto error = internal::uninitialized<DualDifference>();
     error.resize(k);
     for (Eigen::Index i = 0; i < k; ++i)
     {
@@ -304,8 +305,8 @@ chainIncrement(
                     Eigen::Index const k = differenceDimension(block);
                     Eigen::Index const row = rows.start + differenceOffset;
                     Eigen::Index const value = values.start + valueOffset;
-                    auto a = MatrixOf<T, K, K, KMax, KMax>{};
-                    auto b = MatrixOf<T, K, K, KMax, KMax>{};
+                    auto a = internal::uninitialized<MatrixOf<T, K, K, KMax, KMax>>();
+                    auto b = internal::uninitialized<MatrixOf<T, K, K, KMax, KMax>>();
                     a.resize(k, k);
                     b.resize(k, k);
                     blockIncrementJacobians(

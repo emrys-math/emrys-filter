@@ -21,6 +21,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
@@ -440,7 +441,7 @@ template <RepetitionList List>
 [[nodiscard]] RepetitionListCopy<List>
 copyRepetitionList(List const & list)
 {
-    auto result = RepetitionListCopy<List>{};
+    auto result = internal::uninitialized<RepetitionListCopy<List>>();
     result.resize(repetitionListLength(list));
     copyRepetitionListInto(list, result);
     return result;
@@ -534,7 +535,7 @@ struct TagPath
     operator[](Index const (&repetitions)[N]) const
     {
         internal::checkSelectedPath<Tags...>();
-        auto list = internal::IndexVector<int(N), int(N)>{};
+        auto list = internal::uninitialized<internal::IndexVector<int(N), int(N)>>();
         for (std::size_t i = 0; i < N; ++i)
         {
             list[Eigen::Index(i)] = Eigen::Index(repetitions[i]);

@@ -18,6 +18,7 @@
 #include <EmrysFilter/Core/ChiSquared.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
@@ -351,7 +352,7 @@ public:
     colorNormals(Eigen::MatrixBase<Derived> const & z) const
     {
         EMRYS_FILTER_ASSERT(z.rows() == differenceDimension());
-        auto result = typename Derived::PlainObject{};
+        auto result = internal::uninitialized<typename Derived::PlainObject>();
         result.resize(z.rows(), z.cols());
         params().colorInto(result, z);
         return result;

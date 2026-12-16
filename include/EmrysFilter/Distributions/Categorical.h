@@ -218,7 +218,7 @@ template <typename Scalar, DiscreteSpace Rest, typename Values>
 categoricalConditional(Rest rest, ValueLocation const & location, Values const & logValues)
 {
     using RestArray = typename CategoricalParams<Rest, Scalar>::ArrayType;
-    auto selected = RestArray{};
+    auto selected = internal::uninitialized<RestArray>();
     selected.resize(rest.cardinality());
     Eigen::Index next = 0;
     for (Eigen::Index v = 0; v < logValues.size(); ++v)
@@ -387,7 +387,7 @@ public:
     fromWeights(Weights... weights)
     {
         static_assert(sizeof...(Weights) == CardinalityAtCompileTime, "give one weight per value");
-        auto array = ArrayType{};
+        auto array = internal::uninitialized<ArrayType>();
         Eigen::Index i = 0;
         ((array(i++) = Scalar_(weights)), ...);
         return fromWeights(Space_{}, array);

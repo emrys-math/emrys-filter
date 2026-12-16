@@ -214,7 +214,7 @@ private:
     [[nodiscard]] static Indices
     outside(BlockRows rows, Eigen::Index n)
     {
-        auto result = Indices{};
+        auto result = internal::uninitialized<Indices>();
         result.resize(n - rows.size);
         Eigen::Index k = 0;
         for (Eigen::Index i = 0; i < n; ++i)
@@ -755,7 +755,7 @@ collapseGivenPoints(
     constexpr int PinnedValues = valueDimensionAtCompileTime<typename Points::PinnedSpace>;
     constexpr int PinnedDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Points::PinnedSpace>>;
     auto const meanAt = [&](Eigen::Index i) {
-        auto mean = typename MomentsType::VectorType{};
+        auto mean = internal::uninitialized<typename MomentsType::VectorType>();
         mean.resize(valueDimension(points.space()));
         middleRowsOf<PinnedValues>(mean, rows.start, rows.size) = points.center(i);
         mean(rest) = conditionals.mean(i);
@@ -843,7 +843,7 @@ summedModes(Store const & hybrids, Eigen::ArrayBase<WeightsDerived> const & logW
     using Scalar = typename ModesType::Scalar;
     auto const & modeSpace = hybrids.conditional(0).modeSpace();
     Eigen::Index const count = modeSpace.cardinality();
-    auto logP = typename ModesType::ArrayType{};
+    auto logP = internal::uninitialized<typename ModesType::ArrayType>();
     logP.resize(count);
     for (Eigen::Index m = 0; m < count; ++m)
     {

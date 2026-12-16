@@ -20,6 +20,7 @@
 #include <EmrysFilter/Core/Allocation.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
@@ -805,7 +806,7 @@ struct ComponentTraits<HybridParams<Component_, ModeSpace_, Allocator_>>
         EMRYS_FILTER_ASSERT(count > 0 && "a collapse needs a component");
         Type const & first = componentAt(0);
         Eigen::Index const modes = first.size();
-        auto logModes = typename Type::ModesType::ArrayType{};
+        auto logModes = internal::uninitialized<typename Type::ModesType::ArrayType>();
         logModes.resize(modes);
         for (Eigen::Index m = 0; m < modes; ++m)
         {

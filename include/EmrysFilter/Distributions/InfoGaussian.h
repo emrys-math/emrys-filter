@@ -845,9 +845,9 @@ private:
         triangularize(stacked);
 
         typename Result::VectorType reference = m_reference(kept.values);
-        auto matrix = typename Result::MatrixType{};
+        auto matrix = internal::uninitialized<typename Result::MatrixType>();
         matrix.resize(k, k);
-        auto vector = typename Result::DifferenceVectorType{};
+        auto vector = internal::uninitialized<typename Result::DifferenceVectorType>();
         vector.resize(k);
         // MSVC can't form the empty products of a marginal over nothing.
         if constexpr (Result::DifferenceDimensionAtCompileTime != 0)

@@ -503,7 +503,7 @@ public:
         if constexpr (BatchedLikelihood)
         {
             // A batch of one column.
-            auto x = InMatrix<T>{};
+            auto x = internal::uninitialized<InMatrix<T>>();
             x.resize(valueDimension(m_in), 1);
             this->template gatherColumnsFromRows<T>(
                 x,
@@ -743,7 +743,7 @@ public:
             Y::ColsAtCompileTime,
             maxValueDimensionAtCompileTime<In>,
             Y::MaxColsAtCompileTime>;
-        auto x = X{};
+        auto x = internal::uninitialized<X>();
         x.resize(valueDimension(m_in), joint.cols());
         for (Eigen::Index j = 0; j < joint.cols(); ++j)
         {
@@ -782,7 +782,7 @@ public:
             Y::ColsAtCompileTime,
             maxValueDimensionAtCompileTime<In>,
             Y::MaxColsAtCompileTime>;
-        auto x = X{};
+        auto x = internal::uninitialized<X>();
         x.resize(valueDimension(m_in), states.cols());
         for (Eigen::Index j = 0; j < states.cols(); ++j)
         {
@@ -1456,8 +1456,10 @@ public:
         constexpr int rows = Matrix::RowsAtCompileTime;
         if constexpr (DiagonalExpression<Noise>)
         {
-            // A diagonal noise is added to the product's diagonal alone (decisions.md [diagonal-noise]).
-            auto result = Matrix{};
+            // A diagonal noise is added to the product's diagonal alone (decisions.md [diagonal-noise]), and
+            // the product is written into a result left uninitialized: built from the product, or empty, the
+            // result is zero-filled first, which at 24 measurements cost more than the dense path (#113).
+            auto result = uninitialized<Matrix>();
             result.noalias() = multiply(m_jacobian, m_cross);
             result += noise;
             return result;

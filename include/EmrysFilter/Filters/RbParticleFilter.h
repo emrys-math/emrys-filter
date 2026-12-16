@@ -166,7 +166,7 @@ public:
         auto const & restColumns = m_split.restDifferenceIndices();
         Eigen::Index const state = written.jacobian.rows();
         Eigen::Index const inputColumns = written.jacobian.cols() - state;
-        auto keep = IndexVector<Eigen::Dynamic, MaxCols>{};
+        auto keep = internal::uninitialized<IndexVector<Eigen::Dynamic, MaxCols>>();
         keep.resize(restColumns.size() + inputColumns);
         keep.head(restColumns.size()) = restColumns;
         for (Eigen::Index j = 0; j < inputColumns; ++j)
@@ -209,7 +209,7 @@ public:
         using T = typename Rests::Scalar;
         using States =
             MatrixOf<T, Y::RowsAtCompileTime, Y::ColsAtCompileTime, Y::MaxRowsAtCompileTime, Y::MaxColsAtCompileTime>;
-        auto states = States{};
+        auto states = internal::uninitialized<States>();
         states.resize(y.rows(), rests.cols());
         for (Eigen::Index j = 0; j < rests.cols(); ++j)
         {
@@ -1636,11 +1636,11 @@ private:
         // Under the identity chain, each mode starts from its own component, as ImmRecursion's does.
         bool const mixes = !transitions.isIdentity(Scalar_(0));
         Eigen::Index const modes = modeCount();
-        auto logMixing = typename ModesType::ArrayType{};
+        auto logMixing = internal::uninitialized<typename ModesType::ArrayType>();
         logMixing.resize(modes);
-        auto logLikelihoods = typename ModesType::ArrayType{};
+        auto logLikelihoods = internal::uninitialized<typename ModesType::ArrayType>();
         logLikelihoods.resize(modes);
-        auto logProposals = typename ModesType::ArrayType{};
+        auto logProposals = internal::uninitialized<typename ModesType::ArrayType>();
         logProposals.resize(modes);
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         m_ratios.resize(std::size_t(count));
@@ -1708,7 +1708,7 @@ private:
                 }();
                 auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
                 auto const pinnedMean = internal::middleRowsOf<PinnedValues>(propagated.mean(), rows.start, rows.size);
-                auto mean = RestVector{};
+                auto mean = internal::uninitialized<RestVector>();
                 if constexpr (Guided)
                 {
                     // The drawn mode is reachable, so its update is made before the draw.
@@ -1986,7 +1986,8 @@ private:
         else
         {
             auto const conditionOn = [&](Eigen::Index i, GaussianParams<Space_, Scalar_> const & propagated) {
-                auto mean = typename Moments<typename StateType::RestSpace, Scalar_>::VectorType{};
+                auto mean =
+                    internal::uninitialized<typename Moments<typename StateType::RestSpace, Scalar_>::VectorType>();
                 auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
                 internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 conditionals.conditional(i) =
@@ -2629,7 +2630,7 @@ private:
                     return ownConditioning;
                 }
             }();
-            auto restMean = RestVector{};
+            auto restMean = internal::uninitialized<RestVector>();
             if constexpr (Guided)
             {
                 auto const updated = Emrys::update(prior, measurement);

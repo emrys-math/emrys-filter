@@ -19,6 +19,7 @@
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Space.h>
 
@@ -111,7 +112,7 @@ jacobianResidual(S const & space, Eigen::MatrixBase<D> const & d, J const & jaco
     using Dual = Eigen::AutoDiffScalar<Eigen::VectorXd>;
     DifferenceVector<S> const step = d;
     Eigen::Index const n = differenceDimension(space);
-    auto perturbed = DifferenceVector<S, Dual>{};
+    auto perturbed = internal::uninitialized<DifferenceVector<S, Dual>>();
     perturbed.resize(n);
     for (Eigen::Index i = 0; i < n; ++i)
     {

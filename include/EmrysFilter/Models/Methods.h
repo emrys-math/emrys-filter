@@ -26,6 +26,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
@@ -273,7 +274,7 @@ hermiteRule()
     {
         factorial *= Scalar(k);
     }
-    auto weights = Vector{};
+    auto weights = internal::uninitialized<Vector>();
     for (int i = 0; i < Order; ++i)
     {
         // H_{p-1}(x) by H_{k+1} = x H_k - k H_{k-1}, from H_0 = 1 and H_1 = x.

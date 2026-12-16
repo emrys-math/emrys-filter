@@ -21,6 +21,7 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/NumericError.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
@@ -294,7 +295,7 @@ template <int Size, int MaxSize, typename Indices, typename Target>
 [[nodiscard]] IndexVector<Size, MaxSize>
 positionsIn(Indices const & indices, Target const & target)
 {
-    auto result = IndexVector<Size, MaxSize>{};
+    auto result = internal::uninitialized<IndexVector<Size, MaxSize>>();
     result.resize(Eigen::Index(indices.size()));
     for (Eigen::Index i = 0; i < result.size(); ++i)
     {
@@ -571,7 +572,7 @@ template <typename F, typename BlockSpace, std::uniform_random_bit_generator G>
 drawSample(EachRepetition<F, BlockSpace> const & each, G & rng)
 {
     constexpr int Step = BlockSpace::ValueDimensionStep;
-    auto sample = typename Moments<BlockSpace, typename F::Scalar>::VectorType{};
+    auto sample = internal::uninitialized<typename Moments<BlockSpace, typename F::Scalar>::VectorType>();
     sample.resize(each.valueDimension());
     decltype(auto) density = internal::densityOf(each.factor());
     for (Eigen::Index k = 0; k < each.count(); ++k)
@@ -1744,7 +1745,7 @@ template <typename Scalar, typename Space, typename... Factors_, std::uniform_ra
 [[nodiscard]] typename Moments<Space, Scalar>::VectorType
 drawSample(Product<Space, Scalar, Factors_...> const & product, G & rng)
 {
-    auto sample = typename Moments<Space, Scalar>::VectorType{};
+    auto sample = internal::uninitialized<typename Moments<Space, Scalar>::VectorType>();
     sample.resize(product.valueDimension());
     product.forEachFactor([&](auto const & density, auto const & indices) {
         sample(indices) = drawSample(density, rng);

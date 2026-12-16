@@ -695,7 +695,7 @@ private:
             // One distribution for every draw, which may keep a value between them, so that the draws
             // are those of filling all the particles' normals at once, as another policy does.
             auto normal = std::normal_distribution<Scalar>{};
-            auto z = Difference{};
+            auto z = internal::uninitialized<Difference>();
             z.resize(rows);
             forEach([&](auto & particle) {
                 internal::fillStandardNormal(z, rng, normal);

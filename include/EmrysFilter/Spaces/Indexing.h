@@ -131,7 +131,7 @@ template <int SourceSize, int SourceMaxSize, int GivenSize, int GivenMaxSize>
 [[nodiscard]] auto
 complementIndices(Eigen::Index n, IndexVector<GivenSize, GivenMaxSize> const & given)
 {
-    auto taken = Eigen::Matrix<bool, SourceSize, 1, Eigen::ColMajor, SourceMaxSize, 1>{};
+    auto taken = internal::uninitialized<Eigen::Matrix<bool, SourceSize, 1, Eigen::ColMajor, SourceMaxSize, 1>>();
     taken.setConstant(n, false);
     for (Eigen::Index const i : given)
     {
@@ -139,7 +139,8 @@ complementIndices(Eigen::Index n, IndexVector<GivenSize, GivenMaxSize> const & g
     }
     constexpr int RestSize =
         SourceSize != Eigen::Dynamic && GivenSize != Eigen::Dynamic ? SourceSize - GivenSize : Eigen::Dynamic;
-    auto result = IndexVector<RestSize, RestSize == Eigen::Dynamic ? SourceMaxSize : RestSize>{};
+    auto result =
+        internal::uninitialized<IndexVector<RestSize, RestSize == Eigen::Dynamic ? SourceMaxSize : RestSize>>();
     result.resize(n - given.size());
     Eigen::Index out = 0;
     for (Eigen::Index i = 0; i < n; ++i)
@@ -448,7 +449,8 @@ marginalOverPoseParts(Space const & space, Make make)
     return [&]<typename... Vectors>(std::type_identity<std::tuple<Vectors...>>) {
         using Sub = PoseGroupIn<typename FrameOf<PoseSpace>::type, Rotation, PathTag<Vectors>...>;
         auto const sub = Sub{pose.rotation(), pathBlock<Vectors>(space)...};
-        auto values = IndexVector<valueDimensionAtCompileTime<Sub>, maxValueDimensionAtCompileTime<Sub>>{};
+        auto values = internal::uninitialized<
+            IndexVector<valueDimensionAtCompileTime<Sub>, maxValueDimensionAtCompileTime<Sub>>>();
         values.resize(valueDimension(sub));
         auto differences = IndexVector<
             valueDimensionAtCompileTime<DifferenceSpace<Sub>>,
@@ -615,7 +617,7 @@ insertRows(Matrix & matrix, Eigen::Index at, Eigen::MatrixBase<Derived> const & 
     Eigen::Index const n = matrix.rows();
     Eigen::Index const k = rows.rows();
     EMRYS_FILTER_ASSERT(at >= 0 && at <= n && rows.cols() == matrix.cols());
-    auto result = Matrix{};
+    auto result = internal::uninitialized<Matrix>();
     result.resize(n + k, matrix.cols());
     result.topRows(at) = matrix.topRows(at);
     result.middleRows(at, k) = rows;
@@ -630,7 +632,7 @@ eraseRows(Matrix & matrix, Eigen::Index at, Eigen::Index count)
 {
     Eigen::Index const n = matrix.rows();
     EMRYS_FILTER_ASSERT(at >= 0 && count >= 0 && at + count <= n);
-    auto result = Matrix{};
+    auto result = internal::uninitialized<Matrix>();
     result.resize(n - count, matrix.cols());
     result.topRows(at) = matrix.topRows(at);
     result.bottomRows(n - at - count) = matrix.bottomRows(n - at - count);
@@ -653,7 +655,7 @@ insertSymmetric(
     Eigen::Index const k = block.rows();
     Eigen::Index const after = n - at;
     EMRYS_FILTER_ASSERT(at >= 0 && at <= n && block.cols() == k && cross.rows() == k && cross.cols() == n);
-    auto result = Matrix{};
+    auto result = internal::uninitialized<Matrix>();
     result.resize(n + k, n + k);
     result.topLeftCorner(at, at) = matrix.topLeftCorner(at, at);
     result.topRightCorner(at, after) = matrix.topRightCorner(at, after);
@@ -675,7 +677,7 @@ eraseSymmetric(Matrix & matrix, Eigen::Index at, Eigen::Index count)
     Eigen::Index const n = matrix.rows();
     Eigen::Index const after = n - at - count;
     EMRYS_FILTER_ASSERT(at >= 0 && count >= 0 && after >= 0);
-    auto result = Matrix{};
+    auto result = internal::uninitialized<Matrix>();
     result.resize(n - count, n - count);
     result.topLeftCorner(at, at) = matrix.topLeftCorner(at, at);
     result.topRightCorner(at, after) = matrix.topRightCorner(at, after);

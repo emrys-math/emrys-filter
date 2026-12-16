@@ -16,6 +16,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
@@ -382,7 +383,7 @@ drawSample(Uniform<Space, Scalar> const & uniform, G & rng)
     static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
     using Vector = typename Moments<Space, Scalar>::VectorType;
     auto draw = std::uniform_real_distribution<Scalar>{};
-    auto sample = Vector{};
+    auto sample = internal::uninitialized<Vector>();
     sample.resize(uniform.valueDimension());
     for (Eigen::Index i = 0; i < sample.size(); ++i)
     {

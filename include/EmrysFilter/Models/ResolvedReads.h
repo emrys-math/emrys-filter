@@ -17,6 +17,7 @@
 #include <unsupported/Eigen/AutoDiff>
 
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Models/MeasurementModel.h>
 #include <EmrysFilter/Models/NamedArguments.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -1697,7 +1698,7 @@ public:
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             ((count += itemFactored<I>() ? m_differenceRows[I].size : 0), ...);
         }(std::make_index_sequence<ItemCount>{});
-        auto result = IndexVector<affineSize(), affineMaxSize()>{};
+        auto result = internal::uninitialized<IndexVector<affineSize(), affineMaxSize()>>();
         result.resize(count);
         Eigen::Index next = 0;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -1897,7 +1898,7 @@ public:
     [[nodiscard]] InVector<T>
     gather(Joint const & joint, Inputs const & inputs) const
     {
-        auto x = InVector<T>{};
+        auto x = internal::uninitialized<InVector<T>>();
         x.resize(valueDimension(m_in));
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (gatherItem<I, T>(x, joint, inputs), ...);
@@ -1913,7 +1914,7 @@ public:
     [[nodiscard]] InVector<T>
     gatherFromRows(Rows const & rows, Eigen::Index start, Inputs const & inputs) const
     {
-        auto x = InVector<T>{};
+        auto x = internal::uninitialized<InVector<T>>();
         x.resize(valueDimension(m_in));
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (gatherItemFromRows<I, T>(x, rows, start, inputs), ...);

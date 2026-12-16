@@ -337,7 +337,7 @@ foldIntoUd(
     Difference gain(n);
     Difference coefficients(n);
     auto statistics = InnovationStatistics<Scalar>{Scalar(0), Scalar(0)};
-    auto wholeGain = WholeGain{};
+    auto wholeGain = internal::uninitialized<WholeGain>();
     if constexpr (Considers)
     {
         wholeGain = WholeGain::Zero(n, m);
