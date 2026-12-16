@@ -11,11 +11,56 @@
 #include <algorithm>
 #include <concepts>
 #include <type_traits>
+#include <utility>
 
 #include <Eigen/Core>
 #include <Eigen/Householder>
 
 #include <EmrysFilter/Core/Macros.h>
+
+namespace Emrys::internal
+{
+
+/** Step \a K of triangularize() on a \a matrix whose sizes are known when the code is compiled: the reflection
+ * that zeros column \a K below the diagonal, applied to the columns after it, with every block of a fixed size.
+ */
+template <int K, typename Derived, typename Workspace>
+void
+triangularizeStep(Derived & matrix, Workspace & workspace)
+{
+    using Scalar = typename Derived::Scalar;
+    using RealScalar = typename Eigen::NumTraits<Scalar>::Real;
+    constexpr int cols = Derived::ColsAtCompileTime;
+    constexpr int below = Derived::RowsAtCompileTime - K - 1;
+    constexpr int right = cols - K - 1;
+    if constexpr (below > 0)
+    {
+        auto tau = Scalar{};
+        auto beta = RealScalar{};
+        matrix.col(K).template tail<below + 1>().makeHouseholderInPlace(tau, beta);
+        if constexpr (right > 0)
+        {
+            matrix.template bottomRightCorner<below + 1, right>()
+                .applyHouseholderOnTheLeft(matrix.col(K).template tail<below>(), tau, workspace.data());
+        }
+        matrix(K, K) = beta;
+        matrix.col(K).template tail<below>().setZero();
+    }
+    if (matrix(K, K) < Scalar(0))
+    {
+        matrix.row(K).template tail<cols - K>() *= Scalar(-1);
+    }
+}
+
+/// triangularize() on a \a matrix of fixed sizes, one triangularizeStep() for each index \a K
+template <typename Derived, typename Workspace, int... K>
+void
+triangularizeSteps(Derived & matrix, Workspace & workspace, std::integer_sequence<int, K...>)
+{
+    (triangularizeStep<K>(matrix, workspace), ...);
+}
+
+}  // namespace Emrys::internal
 
 namespace Emrys
 {
@@ -56,29 +101,42 @@ triangularize(M && m)
     using RealScalar = typename Eigen::NumTraits<Scalar>::Real;
     using Workspace =
         Eigen::Matrix<Scalar, Derived::ColsAtCompileTime, 1, Eigen::ColMajor, Derived::MaxColsAtCompileTime, 1>;
-    Eigen::Index const rows = matrix.rows();
-    Eigen::Index const cols = matrix.cols();
-    Workspace workspace(cols);
-    for (Eigen::Index k = 0; k < std::min(rows, cols); ++k)
+    if constexpr (Derived::RowsAtCompileTime != Eigen::Dynamic && Derived::ColsAtCompileTime != Eigen::Dynamic)
     {
-        Eigen::Index const below = rows - k - 1;
-        Eigen::Index const right = cols - k - 1;
-        if (below > 0)
+        // With the sizes fixed, each step's blocks are fixed too, for speed at a filter's sizes [benchmarks].
+        Workspace workspace;
+        internal::triangularizeSteps(
+            matrix,
+            workspace,
+            std::make_integer_sequence<int, std::min(Derived::RowsAtCompileTime, Derived::ColsAtCompileTime)>{}
+        );
+    }
+    else
+    {
+        Eigen::Index const rows = matrix.rows();
+        Eigen::Index const cols = matrix.cols();
+        Workspace workspace(cols);
+        for (Eigen::Index k = 0; k < std::min(rows, cols); ++k)
         {
-            auto tau = Scalar{};
-            auto beta = RealScalar{};
-            matrix.col(k).tail(below + 1).makeHouseholderInPlace(tau, beta);
-            if (right > 0)
+            Eigen::Index const below = rows - k - 1;
+            Eigen::Index const right = cols - k - 1;
+            if (below > 0)
             {
-                matrix.bottomRightCorner(below + 1, right)
-                    .applyHouseholderOnTheLeft(matrix.col(k).tail(below), tau, workspace.data());
+                auto tau = Scalar{};
+                auto beta = RealScalar{};
+                matrix.col(k).tail(below + 1).makeHouseholderInPlace(tau, beta);
+                if (right > 0)
+                {
+                    matrix.bottomRightCorner(below + 1, right)
+                        .applyHouseholderOnTheLeft(matrix.col(k).tail(below), tau, workspace.data());
+                }
+                matrix(k, k) = beta;
+                matrix.col(k).tail(below).setZero();
             }
-            matrix(k, k) = beta;
-            matrix.col(k).tail(below).setZero();
-        }
-        if (matrix(k, k) < Scalar(0))
-        {
-            matrix.row(k).tail(cols - k) *= Scalar(-1);
+            if (matrix(k, k) < Scalar(0))
+            {
+                matrix.row(k).tail(cols - k) *= Scalar(-1);
+            }
         }
     }
 }

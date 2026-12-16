@@ -92,6 +92,33 @@ TEST(Triangularization, WorksInABlock)
     EXPECT_EQ(buffer.leftCols(2), original.leftCols(2));
 }
 
+// A matrix of fixed sizes is triangularized with a step for each column whose blocks have fixed sizes too; its
+// factor is the one the loop over a dynamic matrix gives, to rounding, tall, square, or wide, and in a fixed-size
+// block of a larger matrix.
+template <int Rows, int Cols>
+void
+expectFixedMatchesDynamic()
+{
+    Eigen::Matrix<double, Rows, Cols> fixed = Eigen::Matrix<double, Rows, Cols>::Random();
+    Eigen::MatrixXd dynamic = fixed;
+    Emrys::triangularize(fixed);
+    Emrys::triangularize(dynamic);
+    EXPECT_TRUE(fixed.isApprox(dynamic, 1e-12)) << Rows << "x" << Cols;
+}
+
+TEST(Triangularization, FixedSizesMatchTheLoop)
+{
+    expectFixedMatchesDynamic<9, 4>();
+    expectFixedMatchesDynamic<4, 4>();
+    expectFixedMatchesDynamic<3, 6>();
+
+    Eigen::Matrix<double, 7, 6> buffer = Eigen::Matrix<double, 7, 6>::Random();
+    Eigen::MatrixXd dynamic = buffer;
+    Emrys::triangularize(buffer.block<5, 3>(1, 2));
+    Emrys::triangularize(dynamic.block(1, 2, 5, 3));
+    EXPECT_TRUE(buffer.isApprox(dynamic, 1e-12));
+}
+
 // A single row, which the loop reaches with nothing below the diagonal, is only sign-flipped, so
 // a one-dimensional data array keeps R^T R.
 TEST(Triangularization, HandlesASingleRow)

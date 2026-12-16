@@ -169,10 +169,11 @@ if(EMRYS_FILTER_BUILD_TESTS)
   # that they only swap. GCC and Clang Debug builds keep line tables but not full debug info, which
   # is most of a test's compile time, and build with -Og: at -O0 every Eigen helper is emitted as
   # its own function, tens of thousands per test, and MinGW's assembler takes minutes over the
-  # sections that makes. Turn EMRYS_FILTER_TEST_FULL_DEBUG_INFO on to step through a test. MSVC
-  # embeds debug info in each object (/Z7), so parallel compiles don't queue on one PDB, and links
-  # with 8 KB PDB pages: an incremental link grows the PDB each time, and the main test program's
-  # passed the 4 GB that the default 4 KB pages allow after many relinks, though one link makes 2 GB.
+  # sections that makes. Turn EMRYS_FILTER_TEST_FULL_DEBUG_INFO on to step through a test. MSVC has
+  # no line tables alone, so its Debug tests build without debug info: with it, a test program's PDB
+  # passes a limit of the format (LNK1140) once fixed-size code instantiates enough types. With the
+  # option on, MSVC embeds debug info in each object (/Z7), so parallel compiles don't queue on one
+  # PDB, and links with 8 KB PDB pages, which an incremental link grows each time.
   set(EMRYS_FILTER_TEST_COMPILE_JOBS 12 CACHE STRING "Test translation units Ninja compiles at once")
   option(EMRYS_FILTER_TEST_FULL_DEBUG_INFO "Build the tests unoptimized with full debug info" OFF)
   # The negative compile tests compile once per case, minutes in all. The clang, gcc, and msvc presets
@@ -180,7 +181,11 @@ if(EMRYS_FILTER_BUILD_TESTS)
   option(EMRYS_FILTER_TEST_COMPILE_ERRORS "Register the negative compile tests (tests/*/compile_errors.cpp)" OFF)
   set_property(GLOBAL APPEND PROPERTY JOB_POOLS emrys_filter_test_compile=${EMRYS_FILTER_TEST_COMPILE_JOBS})
   set(CMAKE_JOB_POOL_COMPILE emrys_filter_test_compile)
-  set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+  if(EMRYS_FILTER_TEST_FULL_DEBUG_INFO)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+  else()
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
+  endif()
   add_link_options("$<$<CXX_COMPILER_ID:MSVC>:/PDBPAGESIZE:8192>")
   if(NOT EMRYS_FILTER_TEST_FULL_DEBUG_INFO)
     # C++ only: the flags follow the C++ compiler, and a fetched C library, such as KFCore, may be
