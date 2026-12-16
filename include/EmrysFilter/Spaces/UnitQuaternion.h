@@ -2,8 +2,9 @@
 
 /** \file
  * The unit quaternion space (decisions.md [unit-quaternion]): UnitQuaternion, an attitude stored in
- * <tt>Eigen::Quaternion</tt>'s own coefficient order with rotation vectors in its local or parent frame as its
- * differences, its exponential exp() and logarithm log(), the closed-form reset Jacobian of [covariance-reset], the
+ * <tt>Eigen::Quaternion</tt>'s own coefficient order with rotation vectors, or the vectors of another chart
+ * (RotationCharts.h), in its local or parent frame as its differences, its exponential exp() and logarithm log(), the
+ * chart's maps chartRotation() and chartOf(), the closed-form reset Jacobian of [covariance-reset], the
  * members that make it a LieGroup (Group.h) and a rotation that can head a PoseGroup (PoseGroup.h), and map(),
  * which views an attitude block, such as block<Attitude>(space, x) of a state (TagPath.h), as an
  * <tt>Eigen::Quaternion</tt> without copying it.
@@ -26,6 +27,7 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
+#include <EmrysFilter/Spaces/RotationCharts.h>
 #include <EmrysFilter/Spaces/Space.h>
 
 namespace Emrys
@@ -54,13 +56,20 @@ namespace Emrys
  * right Jacobian of SO(3) in closed form (rightJacobian()) in the local frame, and the left one in the parent frame,
  * so a covariance is carried to a moved mean without automatic differentiation (decisions.md [covariance-reset]).
  *
+ * Its second parameter, \a Chart_, is the chart of its differences, charts::RotationVector by default (decisions.md
+ * [rotation-charts]): under another, such as <tt>UnitQuaternion<frames::Local, charts::Cayley<2>></tt>, the modified
+ * Rodrigues parameters, a difference is the chart's vector and \f$ \mathrm{Exp} \f$, \f$ \mathrm{Log} \f$, and the
+ * right Jacobian above become chartRotation(), chartOf(), and chartRightJacobian(), while exp(), log(), and the
+ * group's other members stay as they are.
+ *
  * Name the block with a tag, <tt>struct Attitude : UnitQuaternion<> {};</tt>, and view it in model
  * code with <tt>Attitude::map(block<Attitude>(space, x))</tt>. Use Repeated for several.
  */
-template <GroupFrame Frame_ = frames::Local>
+template <GroupFrame Frame_ = frames::Local, RotationChart Chart_ = charts::RotationVector>
 struct UnitQuaternion
 {
     using Frame = Frame_;  ///< the frame of the differences, frames::Local or frames::Parent
+    using Chart = Chart_;  ///< the chart of the differences, charts::RotationVector by default (Emrys::charts)
 
     static constexpr int FixedValueDimension = 4;  ///< four coordinates, (x, y, z, w)
     static constexpr int ValueDimensionStep = 0;   ///< not resizable
@@ -117,8 +126,9 @@ struct UnitQuaternion
         return T(1);
     }
 
-    /** Writes \f$ x \boxplus d \f$ through \a out, column by column, normalized: \f$ x \otimes \mathrm{Exp}(d) \f$
-     * in the local frame and \f$ \mathrm{Exp}(d) \otimes x \f$ in the parent frame.
+    /** Writes \f$ x \boxplus d \f$ through \a out, column by column, normalized: \f$ x \otimes R(d) \f$ in the
+     * local frame and \f$ R(d) \otimes x \f$ in the parent frame, with \f$ R(d) \f$ the rotation whose chart's vector
+     * is \a d (chartRotation()), \f$ \mathrm{Exp}(d) \f$ in the default chart.
      */
     template <typename X, typename D, typename Out>
     void
@@ -130,18 +140,19 @@ struct UnitQuaternion
         {
             if constexpr (std::is_same_v<Frame_, frames::Parent>)
             {
-                o.col(j) = (exp(d.col(j).template cast<T>()) * quaternionOf<T>(x.col(j))).coeffs();
+                o.col(j) = (chartRotation(d.col(j).template cast<T>()) * quaternionOf<T>(x.col(j))).coeffs();
             }
             else
             {
-                o.col(j) = (quaternionOf<T>(x.col(j)) * exp(d.col(j).template cast<T>())).coeffs();
+                o.col(j) = (quaternionOf<T>(x.col(j)) * chartRotation(d.col(j).template cast<T>())).coeffs();
             }
         }
         normalize(o);
     }
 
-    /** Writes \f$ a \boxminus b \f$ through \a out, column by column: \f$ \mathrm{Log}(b^{-1} \otimes a) \f$ in
-     * the local frame and \f$ \mathrm{Log}(a \otimes b^{-1}) \f$ in the parent frame.
+    /** Writes \f$ a \boxminus b \f$ through \a out, column by column: the chart's vector (chartOf()) of
+     * \f$ b^{-1} \otimes a \f$ in the local frame and of \f$ a \otimes b^{-1} \f$ in the parent frame, its
+     * \f$ \mathrm{Log} \f$ in the default chart.
      */
     template <typename A, typename B, typename Out>
     void
@@ -153,18 +164,18 @@ struct UnitQuaternion
         {
             if constexpr (std::is_same_v<Frame_, frames::Parent>)
             {
-                o.col(j) = log(quaternionOf<T>(a.col(j)) * quaternionOf<T>(b.col(j)).conjugate());
+                o.col(j) = chartOf(quaternionOf<T>(a.col(j)) * quaternionOf<T>(b.col(j)).conjugate());
             }
             else
             {
-                o.col(j) = log(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
+                o.col(j) = chartOf(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
             }
         }
     }
 
-    /** Writes the reset Jacobian at the step \a d through \a out, whatever the value: rightJacobian() of \a d in
-     * the local frame, and of \f$ -d \f$, the left Jacobian, in the parent frame. See resetJacobian(space, x, d) for
-     * what it is and its sources.
+    /** Writes the reset Jacobian at the step \a d through \a out, whatever the value: chartRightJacobian() of \a d
+     * in the local frame, and of \f$ -d \f$, the chart's left Jacobian, in the parent frame; the right and left
+     * Jacobians of SO(3) in the default chart. See resetJacobian(space, x, d) for what it is and its sources.
      */
     template <typename X, typename D, typename Out>
     void
@@ -177,11 +188,11 @@ struct UnitQuaternion
         using T = typename Out::Scalar;
         if constexpr (std::is_same_v<Frame_, frames::Parent>)
         {
-            writable(out) = rightJacobian((-d).template cast<T>().eval());
+            writable(out) = chartRightJacobian((-d).template cast<T>().eval());
         }
         else
         {
-            writable(out) = rightJacobian(d.template cast<T>());
+            writable(out) = chartRightJacobian(d.template cast<T>().eval());
         }
     }
 
@@ -417,6 +428,229 @@ struct UnitQuaternion
              + T((angle - Eigen::numext::sin(angle)) / (angle2 * angle)) * (skew * skew);
     }
 
+    /** \returns the rotation whose chart's vector is \a d, \f$ R(\delta) \f$, the step of plus() from the identity:
+     * \f$ \mathrm{Exp}(\delta) \f$ in the default chart, \f$ (\delta / 2, 1) / \sqrt{1 + |\delta|^2 / 4} \f$ under
+     * charts::Cayley<1>, \f$ (\delta / 2, 1 - n) / (1 + n) \f$ with \f$ n = |\delta|^2 / 16 \f$ under
+     * charts::Cayley<2>, and otherwise \f$ \mathrm{Exp} \f$ of the rotation vector
+     * \f$ \theta(|\delta|) \, \delta / |\delta| \f$, with \f$ \theta \f$ the chart's angle(),
+     * \ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", eq. 19.
+     */
+    template <typename Derived>
+    [[nodiscard]] static Eigen::Quaternion<typename Derived::Scalar>
+    chartRotation(Eigen::MatrixBase<Derived> const & d)
+    {
+        using T = typename Derived::Scalar;
+        if constexpr (std::is_same_v<Chart_, charts::RotationVector>)
+        {
+            return exp(d);
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<1>>)
+        {
+            T const scale = T(T(1) / Eigen::numext::sqrt(T(T(1) + T(d.squaredNorm() / T(4)))));
+            T const half = T(scale / T(2));
+            return Eigen::Quaternion<T>{scale, T(d(0) * half), T(d(1) * half), T(d(2) * half)};
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<2>>)
+        {
+            T const n = T(d.squaredNorm() / T(16));
+            T const scale = T(T(1) / T(T(1) + n));
+            T const half = T(scale / T(2));
+            return Eigen::Quaternion<T>{T(T(T(1) - n) * scale), T(d(0) * half), T(d(1) * half), T(d(2) * half)};
+        }
+        else
+        {
+            Eigen::Matrix<T, 3, 1> const turn = rotationVectorOf(d);
+            return exp(turn);
+        }
+    }
+
+    /** \returns the chart's vector of the rotation \a q, the inverse of chartRotation(), taken from the one of
+     * \f$ \pm q \f$ that hemisphereSign() chooses: log() in the default chart, \f$ 2 q_v / w \f$ under
+     * charts::Cayley<1>, \f$ 4 q_v / (1 + w) \f$ under charts::Cayley<2>, and otherwise
+     * \f$ \phi(\theta) \, \psi / \theta \f$ of the rotation vector \f$ \psi = \mathrm{Log}(q) \f$, \f$ \theta = |\psi|
+     * \f$ (\ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", eq. 16).
+     */
+    template <typename Derived>
+    [[nodiscard]] static Eigen::Matrix<typename Derived::Scalar, 3, 1>
+    chartOf(Eigen::QuaternionBase<Derived> const & q)
+    {
+        using T = typename Derived::Scalar;
+        if constexpr (std::is_same_v<Chart_, charts::RotationVector>)
+        {
+            return log(q);
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<1>> || std::is_same_v<Chart_, charts::Cayley<2>>)
+        {
+            T const sign = hemisphereSign(q.x(), q.y(), q.z(), q.w());
+            T const w = T(sign * q.w());
+            Eigen::Matrix<T, 3, 1> const v = sign * q.vec();
+            if constexpr (std::is_same_v<Chart_, charts::Cayley<1>>)
+            {
+                return v * T(T(2) / w);
+            }
+            else
+            {
+                return v * T(T(4) / T(T(1) + w));
+            }
+        }
+        else
+        {
+            Eigen::Matrix<T, 3, 1> const turn = log(q);
+            T const angle2 = turn.squaredNorm();
+            if (angle2 < T(1e-16))
+            {
+                return turn;
+            }
+            T const angle = Eigen::numext::sqrt(angle2);
+            return turn * T(Chart_::generating(angle) / angle);
+        }
+    }
+
+    /** \returns the chart's right Jacobian at its vector \a d, the derivative of
+     * \f$ \mathrm{Log}(R(\delta)^{-1} R(\delta + \epsilon)) \f$ in \f$ \epsilon \f$ at zero: the space's reset Jacobian
+     * in the local frame (resetJacobian()), and at \f$ -\delta \f$ the chart's left Jacobian, the \f$ J \f$ of
+     * \ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", eq. 22. It is rightJacobian() in the default chart;
+     * \f$ (I - [\delta]_\times / 2) / (1 + t^2) \f$ with \f$ t^2 = |\delta|^2 / 4 \f$ under charts::Cayley<1>;
+     * \f$ I / u - [\delta]_\times / 2u^2 + [\delta]_\times^2 / 8u^2 \f$ with \f$ u = 1 + |\delta|^2 / 16 \f$ under
+     * charts::Cayley<2>; and otherwise \f$ J_r(\psi) \, \partial\psi / \partial\delta \f$, with \f$ \psi \f$ the
+     * rotation vector of chartRotation() and \f$ \partial\psi / \partial\delta = s I + (\theta' - s) a a^T \f$,
+     * \f$ a = \delta / |\delta| \f$, \f$ s = \theta / |\delta| \f$, and \f$ \theta' = 1 / \phi'(\theta) \f$.
+     */
+    template <typename Derived>
+    [[nodiscard]] static Eigen::Matrix<typename Derived::Scalar, 3, 3>
+    chartRightJacobian(Eigen::MatrixBase<Derived> const & d)
+    {
+        using T = typename Derived::Scalar;
+        using Matrix = Eigen::Matrix<T, 3, 3>;
+        if constexpr (std::is_same_v<Chart_, charts::RotationVector>)
+        {
+            return rightJacobian(d);
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<1>>)
+        {
+            return (Matrix::Identity() - T(0.5) * skewOf<T>(d)) * T(T(1) / T(T(1) + T(d.squaredNorm() / T(4))));
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<2>>)
+        {
+            T const u = T(T(1) + T(d.squaredNorm() / T(16)));
+            T const u2 = T(u * u);
+            Matrix const skew = skewOf<T>(d);
+            return Matrix::Identity() * T(T(1) / u) - skew * T(T(1) / T(T(2) * u2))
+                 + (skew * skew) * T(T(1) / T(T(8) * u2));
+        }
+        else
+        {
+            Eigen::Matrix<T, 3, 1> const turn = rotationVectorOf(d);
+            return rightJacobian(turn) * chartTangent(d);
+        }
+    }
+
+    /** \returns through the chart, the block of a PoseGroup's reset Jacobian below its rotation's columns and in the
+     * rows of a vector whose step is \a v, at the rotation's step \a d: \f$ R(\delta)^T \, \partial (J(\delta) v) /
+     * \partial \delta \f$, with \f$ J \f$ the chart's left Jacobian, by which the pose's step moves its vectors
+     * (\ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", eqs. 34 and 39). It is actionRightJacobian() in
+     * the default chart; its derivative in closed form under charts::Cayley<1> and charts::Cayley<2>; and otherwise
+     * \f$ Q(\psi, w) \, \partial\psi / \partial\delta + J_r(\psi) \, \partial w / \partial \delta \f$, with
+     * \f$ Q \f$ actionRightJacobian() and \f$ w = (\partial\psi / \partial\delta) \, v \f$, whose derivative takes
+     * the chart's second derivative.
+     */
+    template <typename D, typename V>
+    [[nodiscard]] static Eigen::Matrix<typename D::Scalar, 3, 3>
+    chartActionRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<V> const & v)
+    {
+        using T = typename D::Scalar;
+        using Matrix = Eigen::Matrix<T, 3, 3>;
+        using Vector = Eigen::Matrix<T, 3, 1>;
+        Vector const p = d;
+        Vector const rho = v.template cast<T>();
+        Matrix out;
+        if constexpr (std::is_same_v<Chart_, charts::RotationVector>)
+        {
+            UnitQuaternion{}.actionRightJacobian(p, rho, out);
+        }
+        else if constexpr (std::is_same_v<Chart_, charts::Cayley<1>> || std::is_same_v<Chart_, charts::Cayley<2>>)
+        {
+            Matrix const turn = chartRotation(p).toRotationMatrix();
+            Vector const cross = p.cross(rho);
+            Matrix derivative;
+            if constexpr (std::is_same_v<Chart_, charts::Cayley<1>>)
+            {
+                // J(p) rho = (rho + p x rho / 2) / u, u = 1 + |p|^2 / 4.
+                T const u = T(T(1) + T(p.squaredNorm() / T(4)));
+                derivative = skewOf<T>(rho) * T(T(-1) / T(T(2) * u))
+                           - (rho + T(0.5) * cross) * p.transpose() * T(T(1) / T(T(2) * u * u));
+            }
+            else
+            {
+                // J(p) rho = rho / u + (p x rho) / 2u^2 + p x (p x rho) / 8u^2, u = 1 + |p|^2 / 16.
+                T const u = T(T(1) + T(p.squaredNorm() / T(16)));
+                T const u2 = T(u * u);
+                T const u3 = T(u2 * u);
+                Vector const twice = p.cross(cross);
+                derivative = rho * p.transpose() * T(T(-1) / T(T(8) * u2)) - skewOf<T>(rho) * T(T(1) / T(T(2) * u2))
+                           - cross * p.transpose() * T(T(1) / T(T(8) * u3))
+                           + (Matrix::Identity() * T(p.dot(rho)) + p * rho.transpose() - T(2) * rho * p.transpose())
+                                 * T(T(1) / T(T(8) * u2))
+                           - twice * p.transpose() * T(T(1) / T(T(32) * u3));
+            }
+            out = turn.transpose() * derivative;
+        }
+        else
+        {
+            Vector const turnVector = rotationVectorOf(p);
+            Matrix const tangent = chartTangent(p);
+            Vector const w = tangent * rho;
+            UnitQuaternion{}.actionRightJacobian(turnVector, w, out);
+            out = (out * tangent).eval() + rightJacobian(turnVector) * tangentDerivative(p, rho);
+        }
+        return out;
+    }
+
+    /** Writes chartRightJacobian() of \a d through \a out, 3 by 3: the rotation's own block of the reset Jacobian of
+     * a PoseGroup it heads.
+     */
+    template <typename D, typename Out>
+    void
+    chartRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        using T = typename Out::Scalar;
+        writable(out) = chartRightJacobian(d.template cast<T>().eval());
+    }
+
+    /** Writes through \a out, 3 by 3, the chart's left Jacobian at \a d, chartRightJacobian() of \f$ -d \f$: the
+     * matrix by which a PoseGroup this rotation heads moves its vectors by their steps, \f$ V(d) \f$, the
+     * integratedRotation(), in the default chart.
+     */
+    template <typename D, typename Out>
+    void
+    chartLeftJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        using T = typename Out::Scalar;
+        writable(out) = chartRightJacobian((-d).template cast<T>().eval());
+    }
+
+    /** Writes the rotation matrix of chartRotation() of \a d through \a out, 3 by 3. */
+    template <typename D, typename Out>
+    void
+    chartRotationMatrix(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    {
+        using T = typename Out::Scalar;
+        writable(out) = chartRotation(d.template cast<T>().eval()).toRotationMatrix();
+    }
+
+    /** Writes chartActionRightJacobian() of \a d and \a v through \a out, 3 by 3. */
+    template <typename D, typename V, typename Out>
+    void
+    chartActionRightJacobian(
+        Eigen::MatrixBase<D> const & d,
+        Eigen::MatrixBase<V> const & v,
+        Eigen::MatrixBase<Out> const & out
+    ) const
+    {
+        using T = typename Out::Scalar;
+        writable(out) = chartActionRightJacobian(d.template cast<T>().eval(), v.template cast<T>().eval());
+    }
+
     /** \returns the coordinates of the identity rotation, (0, 0, 0, 1) in this space's
      * (x, y, z, w) order, where <tt>mean << 1, 0, 0, 0</tt> would be a half turn about x.
      */
@@ -485,6 +719,95 @@ struct UnitQuaternion
     }
 
 private:
+
+    /** \returns the skew-symmetric matrix \f$ [d]_\times \f$ of the vector \a d, in \a T. */
+    template <typename T, typename Derived>
+    [[nodiscard]] static Eigen::Matrix<T, 3, 3>
+    skewOf(Eigen::MatrixBase<Derived> const & d)
+    {
+        Eigen::Matrix<T, 3, 3> m;
+        m << T(0), T(-d(2)), T(d(1)), T(d(2)), T(0), T(-d(0)), T(-d(1)), T(d(0)), T(0);
+        return m;
+    }
+
+    /** \returns the rotation vector of the rotation whose chart's vector is \a d, \f$ \theta(|d|) \, d / |d| \f$ */
+    template <typename Derived>
+    [[nodiscard]] static Eigen::Matrix<typename Derived::Scalar, 3, 1>
+    rotationVectorOf(Eigen::MatrixBase<Derived> const & d)
+    {
+        using T = typename Derived::Scalar;
+        T const norm2 = d.squaredNorm();
+        if (norm2 < T(1e-16))
+        {
+            // theta(phi) / phi = 1 + O(phi^2), below rounding here.
+            return d;
+        }
+        T const norm = Eigen::numext::sqrt(norm2);
+        return d * T(Chart_::angle(norm) / norm);
+    }
+
+    /** \returns \f$ \partial\psi / \partial\delta = s I + (\theta' - s) a a^T \f$ at the chart's vector \a d, with
+     * \f$ \psi \f$ the rotation vector (rotationVectorOf()), \f$ a = d / |d| \f$, \f$ s = \theta / |d| \f$, and
+     * \f$ \theta' = 1 / \phi'(\theta) \f$.
+     */
+    template <typename Derived>
+    [[nodiscard]] static Eigen::Matrix<typename Derived::Scalar, 3, 3>
+    chartTangent(Eigen::MatrixBase<Derived> const & d)
+    {
+        using T = typename Derived::Scalar;
+        using Matrix = Eigen::Matrix<T, 3, 3>;
+        T const norm2 = d.squaredNorm();
+        if (norm2 < T(1e-16))
+        {
+            return Matrix::Identity();
+        }
+        T const norm = Eigen::numext::sqrt(norm2);
+        T const angle = Chart_::angle(norm);
+        T const s = T(angle / norm);
+        T const slope = T(T(1) / Chart_::generatingDerivative(angle));
+        Eigen::Matrix<T, 3, 1> const a = d / norm;
+        return Matrix::Identity() * s + (a * a.transpose()) * T(slope - s);
+    }
+
+    /** \returns \f$ \partial (M(d) \rho) / \partial d \f$ with \f$ M \f$ chartTangent(): with \f$ c = \theta' - s \f$,
+     * \f$ k = c / |d| \f$, the derivative of \f$ s \f$, and \f$ c' = \theta'' - k \f$,
+     * \f$ k (\rho a^T + a \rho^T (I - a a^T) + (a^T \rho)(I - a a^T)) + c' (a^T \rho) a a^T \f$, where
+     * \f$ \theta'' = -\phi''(\theta) \theta'^3 \f$. Below a norm of \f$ 10^{-4} \f$, where \f$ c \f$ cancels, it takes
+     * \f$ k = \theta'' / 3 \f$ and \f$ c' = 2 \theta'' / 3 \f$, the leading terms of both, since the chart is odd.
+     */
+    template <typename D, typename R>
+    [[nodiscard]] static Eigen::Matrix<typename D::Scalar, 3, 3>
+    tangentDerivative(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<R> const & rho)
+    {
+        using T = typename D::Scalar;
+        using Matrix = Eigen::Matrix<T, 3, 3>;
+        T const norm2 = d.squaredNorm();
+        if (norm2 == T(0))
+        {
+            return Matrix::Zero();
+        }
+        T const norm = Eigen::numext::sqrt(norm2);
+        T const angle = Chart_::angle(norm);
+        T const slope = T(T(1) / Chart_::generatingDerivative(angle));
+        T const curvature = T(-Chart_::generatingSecondDerivative(angle) * slope * slope * slope);
+        T k;
+        T change;
+        if (norm < T(1e-4))
+        {
+            k = T(curvature / T(3));
+            change = T(T(2) * curvature / T(3));
+        }
+        else
+        {
+            k = T(T(slope - T(angle / norm)) / norm);
+            change = T(curvature - k);
+        }
+        Eigen::Matrix<T, 3, 1> const a = d / norm;
+        T const along = a.dot(rho);
+        Matrix const across = Matrix::Identity() - a * a.transpose();
+        return (rho * a.transpose() + a * (rho.transpose() * across) + across * along) * k
+             + (a * a.transpose()) * T(change * along);
+    }
 
     /** \returns the quaternion of the coefficients (x, y, z, w) in \a coefficients, one column whose
      * size may be known only at run time, in the scalar type \a T. Eigen builds a quaternion only

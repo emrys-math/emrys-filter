@@ -2,8 +2,8 @@
 
 Emrys::methods holds transform methods, updates covariance update forms, carries covariance
 carries, reductions reduction policies, resamplers resamplers, splits univariate splits, upkeep
-upkeep operations, execution execution policies, and jacobians the marks of a batched function's
-Jacobians, and
+upkeep operations, execution execution policies, frames the frames of a group's differences, charts the
+charts of a rotation's differences, and jacobians the marks of a batched function's Jacobians, and
 each kind has a concept. C++ can't enumerate a namespace, so this reads the Doxygen XML of a build
 of the headers (docs/CMakeLists.txt writes it) for every class, alias, function, and variable each
 namespace holds, and checks that tests/policies.cpp has a static_assert of the kind's concept
@@ -25,6 +25,7 @@ CONCEPTS = {
     'updates': ['CovarianceUpdate'],
     'carries': ['CovarianceCarry'],
     'frames': ['GroupFrame'],
+    'charts': ['RotationChart'],
     'reductions': ['ReductionPolicy', 'MixtureReductionPolicy'],
     'resamplers': ['Resampler'],
     'splits': ['UnivariateSplit'],

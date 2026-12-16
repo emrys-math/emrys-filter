@@ -283,28 +283,34 @@ because Eigen has no type for one.
 > $t^2 = |\phi|^2/16$, for the modified Rodrigues parameters. No source found uses a chart other
 > than the rotation vector for a pose in a filter.
 >
-> *Decided 2026-12-15, not built:*
-> - The chart is a template parameter of the space, beside the frame that Q14 adds, and
->   `charts::rotationVector` by default. `plus()`, `minus()`, and the reset Jacobian follow the
->   chart; `exp()`, `log()`, `compose()`, the inverse, and the adjoint stay the group's.
-> - A chart is a concept that a user's chart satisfies by giving $\phi$, $d\phi/d\theta$, and
->   $\theta(\phi)$. The rotation, its Jacobian, a pose's step, and the carries are written once from
->   these, and are the definition; a built-in chart specializes them in closed form, and a test
->   checks each specialization against the generic path. The reset Jacobian is to be derived from
->   $\phi$ alone and checked the same way.
-> - Both families are types with a floating-point template parameter, the second
->   `generalizedRodrigues<a>`. The Gibbs vector ($m = 1$) and the modified Rodrigues parameters
->   ($m = 2$) are aliases of the first with closed forms, and the second family's $a = 0$ and
->   $a = 1$ resolve to the same two types, so that two spaces with the same chart are one space. The
->   rotation vector is a type of its own, by today's `exp()` and `log()`, and the reference says it
->   is the first family's limit.
+> *Decided 2026-12-15, built 2026-12-15:*
+> - The chart is a template parameter of the space after the frame that Q14 adds,
+>   `UnitQuaternion<frames::Local, charts::Cayley<2>>`, and `charts::RotationVector` by default.
+>   `plus()`, `minus()`, and the reset Jacobian follow the chart; `exp()`, `log()`, `compose()`, the
+>   inverse, and the adjoint stay the group's.
+> - A chart is a concept, `RotationChart`, that a user's chart satisfies by giving $\phi$,
+>   $d\phi/d\theta$, $d^2\phi/d\theta^2$, and $\theta(\phi)$. The second derivative, which the
+>   decision did not name, is what a pose's reset Jacobian takes: the block below the rotation's
+>   columns differentiates the chart's Jacobian. The rotation, its Jacobian, a pose's step, and the
+>   reset are written once from these, and are the definition; a built-in chart specializes them in
+>   closed form, and a test checks each specialization against the generic path and the reset
+>   against central differences of `plus()` and `minus()`.
+> - The first family is `charts::Cayley<m>`, the higher-order Cayley transforms of
+>   [Bauchau and Trainelli (2003)](../reference/bibliography.md#bauchau2003), with $m$ a positive
+>   integer, as Barfoot et al. give it: `Cayley<1>` is the Cayley transform, the Gibbs vector, and
+>   `Cayley<2>` the modified Rodrigues parameters. The second is `charts::GeneralizedRodrigues<a>`,
+>   with $a \ge 0$ a floating-point template parameter, whose $a = 0$ and $a = 1$ resolve to
+>   `Cayley<1>` and `Cayley<2>`, so that two spaces with the same chart are one space. The rotation
+>   vector is a type of its own, by today's `exp()` and `log()`, and the reference says it is the
+>   first family's limit as $m$ grows, which the paper does not state.
 > - A `PoseGroup` takes its rotation's chart, and steps as Barfoot et al.'s
 >   $(C(\phi), J(\phi)\, \rho)$, each vector of an extended pose by $J(\phi)$ times its own part. A
 >   pose that overrode its rotation's chart would put the marginal of its rotation (Q2) in another
 >   chart than the rotation's space says. The rotation block of the step does not depend on $\rho$,
 >   so the marginal is in the rotation's chart.
-> - Still open: the C++ name of the first family, which takes no name the literature does not use;
->   section 3.4 of Barfoot et al. is to be read for one.
+> - The adjoint relates the two frames' differences exactly in every chart, since conjugation turns
+>   a chart's vector as it turns a rotation vector, so the carries and `asSpace()` are unchanged;
+>   `asSpace()` refuses a target whose rotation is in another chart.
 
 ## 2. One side
 
@@ -1619,7 +1625,7 @@ Doxygen build, and the policy check over its XML pass.
 found three constructs those compilers reject, so expect more. The `clang` workflow has not run,
 nor the negative compile tests, the sanitizers, or libc++.
 
-**Missing**: the benchmark of the invariant filter's step (§7), and Q15's charts (§1). The carries in the other forms and
+**Missing**: the benchmark of the invariant filter's step (§7). The carries in the other forms and
 smoothers, with a spread in the parent frame from a square-root form's factor, are #110.
 
 To land the step: close the questions, finish what is missing, write the decisions, and run the
@@ -1627,7 +1633,7 @@ To land the step: close the questions, finish what is missing, write the decisio
 
 ## Questions
 
-All but Q15's name of a family are decided. The prototype implements the answer marked *Proposed* where the question is
+All are decided. The prototype implements the answer marked *Proposed* where the question is
 raised, and the decision follows it.
 
 1. *Decided 2026-12-13:* separate models write parts of one group as §6 shows, and a read of a

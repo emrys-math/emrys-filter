@@ -230,9 +230,9 @@ turnVectorRows(Posed const & posed, Mean const & mean, Cov & cov)
 }
 
 /** Declared, never defined: matched by a pointer to a UnitQuaternion or a tag derived from one. */
-template <typename Frame>
+template <typename Frame, typename Chart>
 Frame *
-unitQuaternionFrame(UnitQuaternion<Frame> const *);
+unitQuaternionFrame(UnitQuaternion<Frame, Chart> const *);
 
 /** A UnitQuaternion, or a tag derived from one. */
 template <typename T>
@@ -258,8 +258,8 @@ blocksSameUpToFrame(std::tuple<A...> *, std::tuple<B...> *)
 }
 
 /** \returns whether the space \a B is the space \a A with the differences of none, some, or all of its groups in the
- * other frame: the same Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, the same linear
- * blocks up to their tags, and otherwise the same types.
+ * other frame: the same Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, each
+ * UnitQuaternion in the same chart, the same linear blocks up to their tags, and otherwise the same types.
  */
 template <typename A, typename B>
 [[nodiscard]] consteval bool
@@ -289,7 +289,7 @@ sameUpToFrame()
     }
     else if constexpr (IsUnitQuaternion<A> && IsUnitQuaternion<B>)
     {
-        return true;
+        return std::is_same_v<typename A::Chart, typename B::Chart>;
     }
     else if constexpr (isLinear<A> && isLinear<B>)
     {
@@ -368,15 +368,17 @@ frameTurnInto(
  *
  * It is exact: the two frames' differences at the mean are related by \f$ \hat{X} \cdot \mathrm{Exp}(\xi) =
  * \mathrm{Exp}(\mathrm{Ad}_{\hat{X}} \xi) \cdot \hat{X} \f$, which is linear, so the Gaussian over one is the
- * Gaussian over the other. It is how a filter in one frame takes a prior, or gives an estimate, in the other:
+ * Gaussian over the other, and in every chart of a rotation (Emrys::charts), whose vector the adjoint turns as it turns
+ * a rotation vector. It is how a filter in one frame takes a prior, or gives an estimate, in the other:
  * \code
  * struct WorldAttitude : UnitQuaternion<frames::Parent> {};
  * struct WorldBody : PoseGroup<WorldAttitude, Velocity, Position, frames::Parent> {};
  * auto const world = asSpace<Composite<WorldBody, Bias>>(local);
  * \endcode
  * \a Target is refused at compile time unless it is the space of \a gaussian with only frames changed: the same
- * Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, its linear blocks of the same sizes
- * but under any tags. \a target is \a Target{} unless given, and must have the same dimensions as the space of
+ * Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same order, each UnitQuaternion in the same chart,
+ * its linear blocks of the same sizes but under any tags. \a target is \a Target{} unless given, and must have the same
+ * dimensions as the space of
  * \a gaussian.
  */
 template <typename Target, typename Source>
@@ -391,7 +393,7 @@ asSpace(Source const & gaussian, Target const & target = Target{})
         sameSpace,
         "asSpace<Target>() turns a Gaussian into the same space with the differences of some of its groups in the "
         "other frame: the target has the same Composite, Repeated, PoseGroup, and UnitQuaternion blocks in the same "
-        "order, and linear blocks of the same sizes"
+        "order, each rotation in the same chart, and linear blocks of the same sizes"
     );
     if constexpr (sameSpace)
     {

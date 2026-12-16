@@ -29,6 +29,7 @@
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Reset.h>
+#include <EmrysFilter/Spaces/RotationCharts.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>

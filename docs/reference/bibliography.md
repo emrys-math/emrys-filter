@@ -34,6 +34,9 @@ D. Barber. Expectation correction for smoothed inference in switching linear dyn
 \anchor Barfoot2017
 T. D. Barfoot. *State Estimation for Robotics*. Cambridge University Press, 2017. [doi:10.1017/9781316671528](https://doi.org/10.1017/9781316671528). **Not read.** The closed form of the matrix \f$ Q \f$ in the left Jacobian of \f$ SE(3) \f$, which PoseGroup's right Jacobian takes under a UnitQuaternion; the tests check it against a quadrature. Free: [the author's copy](https://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf).
 
+\anchor Barfoot2021
+T. D. Barfoot, J. R. Forbes, and G. M. T. D'Eleuterio. Vectorial parameterizations of pose. *Robotica*, 2021. [doi:10.1017/S0263574721001715](https://doi.org/10.1017/S0263574721001715). The charts of a rotation by a generating function (eqs. 16, 19, and 22), the higher-order Cayley transforms of eq. 44, and their extension to a pose (eqs. 34 and 39), which UnitQuaternion and PoseGroup step by in Emrys::charts. Free: [arXiv](https://arxiv.org/abs/2103.07309).
+
 \anchor Barrau2017
 A. Barrau and S. Bonnabel. The invariant extended Kalman filter as a stable observer. *IEEE Transactions on Automatic Control*, 62(4):1797–1812, 2017. [doi:10.1109/TAC.2016.2594085](https://doi.org/10.1109/TAC.2016.2594085). The left- and right-invariant extended Kalman filters and the group-affine dynamics on which their error's Jacobian does not depend on the estimate. Free: [arXiv](https://arxiv.org/abs/1410.1465). **Not read.** \ref Brossard2020 "Brossard, Barrau, and Bonnabel (2020)" and \ref Sola2018 "Solà, Deray, and Atchuthan (2018)" describe the two error definitions and the groups; the filters' updates as implemented are in docs/guide/groups.md.
 
@@ -42,6 +45,9 @@ Y. Bar-Shalom and E. Tse. Tracking in a cluttered environment with probabilistic
 
 \anchor BarShalom2001
 Y. Bar-Shalom, X. R. Li, and T. Kirubarajan. *Estimation with Applications to Tracking and Navigation: Theory, Algorithms and Software*. Wiley, 2001. [doi:10.1002/0471221279](https://doi.org/10.1002/0471221279). **Not read.** The comments that cite it take their numbers from \ref Chen2023 "Chen et al. (2023)" (NIS and NEES), \ref Seago2010 "Seago and Vallado (2010)" (the whiteness test), \ref Hashimzade2024 "Hashimzade et al. (2024)" (IMM), \ref BarShalom1975 "Bar-Shalom and Tse (1975)" (gating), and [Discretization](https://en.wikipedia.org/wiki/Discretization#Discretization_of_linear_state_space_models). No free copy found.
+
+\anchor Bauchau2003
+O. A. Bauchau and L. Trainelli. The vectorial parameterization of rotation. *Nonlinear Dynamics*, 32(1):71–92, 2003. [doi:10.1023/A:1024265401576](https://doi.org/10.1023/A:1024265401576). The class of vectorial parameterizations of rotation and the higher-order Cayley transforms, charts::Cayley. **Not read.** As given in \ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", §3. No free copy found.
 
 \anchor Bell1993
 B. M. Bell and F. W. Cathey. The iterated Kalman filter update as a Gauss-Newton method. *IEEE Transactions on Automatic Control*, 38(2):294–297, 1993. [doi:10.1109/9.250476](https://doi.org/10.1109/9.250476). **Not read.** Described in J. Huai and X. Gao, A quick guide for the iterated extended Kalman filter on manifolds, [arXiv:2307.09237](https://arxiv.org/abs/2307.09237), §II and Algorithm 1. No free copy found.
@@ -75,6 +81,9 @@ C. Chahbazian, K. Dahia, N. Merlinge, B. Winter-Bonnet, A. Blanc, and C. Musso. 
 
 \anchor Chen2023
 Z. Chen, H. Biggie, N. Ahmed, S. Julier, and C. Heckman. Kalman filter auto-tuning through enforcing chi-squared normalized error distributions with Bayesian optimization. arXiv:2306.07225, 2023. [doi:10.48550/arXiv.2306.07225](https://doi.org/10.48550/arXiv.2306.07225). Free: [arXiv](https://arxiv.org/abs/2306.07225).
+
+\anchor Crassidis2003
+J. L. Crassidis and F. L. Markley. Unscented filtering for spacecraft attitude estimation. *Journal of Guidance, Control, and Dynamics*, 26(4):536–542, 2003. [doi:10.2514/2.5102](https://doi.org/10.2514/2.5102). The generalized Rodrigues parameters, charts::GeneralizedRodrigues, as the attitude error of an unscented filter. **Not read.** The generating function as docs/guide/groups.md, question 15, gives it; the test of the chart checks its inverse, angle(), against it. No free copy found.
 
 \anchor Dawid1993
 A. P. Dawid and S. L. Lauritzen. Hyper Markov laws in the statistical analysis of decomposable graphical models. *The Annals of Statistics*, 21(3):1272–1317, 1993. [doi:10.1214/aos/1176349260](https://doi.org/10.1214/aos/1176349260). **Not read.** The Markov combination of two distributions that agree on the variables they share, which join() forms over a shared rotation. Free: [Project Euclid](https://projecteuclid.org/euclid.aos/1176349260).

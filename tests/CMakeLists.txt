@@ -63,6 +63,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Spaces/blocks.cpp
     Spaces/reset.cpp
     Spaces/unit_quaternion.cpp
+    Spaces/rotation_charts.cpp
     Spaces/discrete.cpp
     Spaces/indexing.cpp
     Spaces/group.cpp

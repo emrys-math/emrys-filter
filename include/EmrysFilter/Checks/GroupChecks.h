@@ -213,7 +213,9 @@ checkLogOfExp(S const & space, Eigen::MatrixBase<D> const & d)
 /** \ingroup Checks
  * \returns the largest absolute coordinate of minus() between plus(a, d) and the product of \a a and
  * \f$ \mathrm{Exp}(d) \f$ in the group \a space, on the side of its frame (Emrys::frames), block by block:
- * \f$ a \cdot \mathrm{Exp}(d) \f$ in the local frame and \f$ \mathrm{Exp}(d) \cdot a \f$ in the parent frame
+ * \f$ a \cdot \mathrm{Exp}(d) \f$ in the local frame and \f$ \mathrm{Exp}(d) \cdot a \f$ in the parent frame. A space
+ * that steps by a chart other than the group's exponential, as a UnitQuaternion in charts::Cayley does, differs from
+ * it at second order in \a d by design, and so does its minus() from checkMinus()'s logarithm.
  */
 template <LieGroup S, typename A, typename D>
 [[nodiscard]] double

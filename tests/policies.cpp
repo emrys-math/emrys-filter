@@ -25,6 +25,7 @@
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
+#include <EmrysFilter/Spaces/RotationCharts.h>
 #include <EmrysFilter/Spaces/TagPath.h>
 
 #include <Eigen/Core>
@@ -145,6 +146,11 @@ static_assert(Emrys::CovarianceCarry<decltype(Emrys::carries::parent())>);
 // frames: each a GroupFrame.
 static_assert(Emrys::GroupFrame<Emrys::frames::Local>);
 static_assert(Emrys::GroupFrame<Emrys::frames::Parent>);
+
+// charts: each a RotationChart.
+static_assert(Emrys::RotationChart<Emrys::charts::RotationVector>);
+static_assert(Emrys::RotationChart<Emrys::charts::Cayley<2>>);
+static_assert(Emrys::RotationChart<Emrys::charts::GeneralizedRodrigues<0.5>>);
 
 // reductions: a ReductionPolicy to a Gaussian, or a MixtureReductionPolicy for Keep and a gate over it.
 static_assert(ReductionPolicy<reductions::Collapse, Update, Posterior>);

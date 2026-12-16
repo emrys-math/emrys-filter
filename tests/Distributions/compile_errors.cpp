@@ -1154,6 +1154,15 @@ asSpaceOfAnotherSpace(Emrys::GaussianParams<Arm> const & arm)
 }
 #endif
 
+#if defined(AS_SPACE_IN_ANOTHER_CHART)  // static_assert: PoseConversion.h: asSpace<Target>() turns a Gaussian into
+[[maybe_unused]] void
+asSpaceInAnotherChart(Emrys::GaussianParams<Emrys::UnitQuaternion<>> const & attitude)
+{
+    using Modified = Emrys::UnitQuaternion<Emrys::frames::Local, Emrys::charts::Cayley<2>>;
+    [[maybe_unused]] auto const turned = Emrys::asSpace<Modified>(attitude);
+}
+#endif
+
 #if defined(JOIN_OF_SIBLINGS)  // static_assert: PoseConversion.h: join() puts Gaussians over poses that share a
 [[maybe_unused]] void
 joinOfSiblings(Emrys::GaussianParams<Drift> const & drift, Emrys::GaussianParams<Offset> const & offset)

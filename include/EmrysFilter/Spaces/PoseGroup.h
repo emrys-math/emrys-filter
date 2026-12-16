@@ -122,6 +122,59 @@ integratedRotationInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen
     }
 }
 
+/** Whether the rotation \a R steps by a chart of its own (Emrys::charts), as a UnitQuaternion does: it has
+ * chartRotationMatrix(d, out), the matrix of the rotation from its identity by the step \a d, chartLeftJacobian(d,
+ * out), by which a PoseGroup it heads moves its vectors by their steps, and chartRightJacobian(d, out) and
+ * chartActionRightJacobian(d, v, out), the blocks of the pose's reset Jacobian; and it turns vectors of the size of its
+ * differences.
+ */
+template <typename R>
+concept HasChartMembers = HasRotationMembers<R> && R::ActionDimension == DifferenceSpaceOf<R>::type::FixedValueDimension
+                       && requires(R const & rotation, Eigen::MatrixXd & m) {
+                              rotation.chartRotationMatrix(m.col(0), m.middleRows(0, 0));
+                              rotation.chartLeftJacobian(m.col(0), m.middleRows(0, 0));
+                              rotation.chartRightJacobian(m.col(0), m.middleRows(0, 0));
+                              rotation.chartActionRightJacobian(m.col(0), m.col(0), m.middleRows(0, 0));
+                          };
+
+/** Writes through \a out the matrix by which the rotation \a rotation, stepped from its identity by \a d with plus(),
+ * turns a vector: chartRotationMatrix(), or the rotation matrix of \f$ \mathrm{Exp}(d) \f$ for a rotation without a
+ * chart.
+ */
+template <typename R, typename D, typename Out>
+void
+chartTurnInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+{
+    if constexpr (HasChartMembers<R>)
+    {
+        rotation.chartRotationMatrix(d, out);
+    }
+    else
+    {
+        Eigen::Matrix<typename Out::Scalar, R::FixedValueDimension, 1> value;
+        expInto(rotation, d, value);
+        rotationMatrixInto(rotation, value, out);
+    }
+}
+
+/** Writes through \a out the matrix by which a PoseGroup headed by \a rotation moves a vector by its step when the
+ * rotation steps by \a d with plus(): the chart's left Jacobian, chartLeftJacobian(), and \f$ V(d) \f$ for a rotation
+ * without a chart.
+ */
+template <typename R, typename D, typename Out>
+void
+chartLeftJacobianInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+{
+    if constexpr (HasChartMembers<R>)
+    {
+        rotation.chartLeftJacobian(d, out);
+    }
+    else
+    {
+        integratedRotationInto(rotation, d, out);
+    }
+}
+
 /** Writes through \a out the derivative of \f$ R(\mathrm{Exp}(\phi)) v \f$ in the rotation's step \f$ \phi \f$ at
  * zero: how a small step of the rotation \a rotation moves the vector \a v.
  */
@@ -409,6 +462,12 @@ childrenFollowVectors(std::array<bool, Count> const & child)
  * rotation written from scratch that gives the members Rotation names for it; otherwise integrated by a 12-point
  * Gauss-Legendre rule over the adjoint.
  *
+ * A pose steps by its rotation's chart (decisions.md [rotation-charts]): under a UnitQuaternion in another chart than
+ * the rotation vector, \f$ \mathrm{Exp}(\phi) \f$ above becomes the chart's rotation \f$ R(\phi) \f$ and
+ * \f$ V(\phi) \f$ the chart's left Jacobian \f$ J(\phi) \f$, the step \f$ (R(\phi), J(\phi) \, \rho_i) \f$ of
+ * \ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio (2021)", and the reset Jacobian is that step's
+ * (chartResetJacobian()). exp(), log(), and the adjoint stay the group's.
+ *
  * Its differences are in its local frame, as above, unless its last argument is frames::Parent, which puts them in
  * its parent frame, the one its value is written in (Emrys::frames):
  * \f[ (R, v_i) \boxplus (\phi, \rho_i) = \mathrm{Exp}(\phi, \rho_i) \cdot (R, v_i)
@@ -498,7 +557,9 @@ public:
      * \f$: to \f$ \mathrm{before} \, v_i + \mathrm{step} \, \rho_i \f$. In the local frame \a before is the identity
      * and
      * \a step is \f$ R \, V(\phi) \f$ (vectorStep()); in the parent frame \a before is the rotation matrix of
-     * \f$ \mathrm{Exp}(\phi) \f$ and \a step is \f$ V(\phi) \f$.
+     * \f$ \mathrm{Exp}(\phi) \f$ and \a step is \f$ V(\phi) \f$. Under a rotation with a chart, \f$ \mathrm{Exp} \f$
+     * and
+     * \f$ V \f$ are the chart's rotation and left Jacobian.
      */
     template <typename X, typename Phi, typename Before, typename Step>
     void
@@ -513,10 +574,8 @@ public:
         if constexpr (InParent)
         {
             Eigen::Matrix<T, Rd, 1> const rotationStep = phi.template head<Rd>().template cast<T>();
-            Eigen::Matrix<T, Rv, 1> rotated;
-            internal::expInto(rotation(), rotationStep, rotated);
-            internal::rotationMatrixInto(rotation(), rotated, before);
-            internal::integratedRotationInto(rotation(), rotationStep, step);
+            internal::chartTurnInto(rotation(), rotationStep, before);
+            internal::chartLeftJacobianInto(rotation(), rotationStep, step);
         }
         else
         {
@@ -543,7 +602,7 @@ public:
         Turn<T> turn;
         Turn<T> integrated;
         internal::rotationMatrixInto(rotation(), q, turn);
-        internal::integratedRotationInto(rotation(), rotationStep, integrated);
+        internal::chartLeftJacobianInto(rotation(), rotationStep, integrated);
         writable(out) = turn * integrated;
     }
 
@@ -657,12 +716,10 @@ public:
             o.col(j).template head<Rd>() = phi;
             Turn<T> turn;
             Turn<T> integrated;
-            internal::integratedRotationInto(rotation(), phi, integrated);
+            internal::chartLeftJacobianInto(rotation(), phi, integrated);
             if constexpr (InParent)
             {
-                Eigen::Matrix<T, Rv, 1> rotated;
-                internal::expInto(rotation(), phi, rotated);
-                internal::rotationMatrixInto(rotation(), rotated, turn);
+                internal::chartTurnInto(rotation(), phi, turn);
                 Turn<T> const back = integrated.inverse();
                 for (Eigen::Index i = 0; i < m; ++i)
                 {
@@ -967,18 +1024,23 @@ public:
     }
 
     /** Writes the reset Jacobian at the step \a d through \a out, whatever the value (decisions.md
-     * [covariance-reset]): rightJacobian() of \a d in the local frame, and of \f$ -d \f$, the left Jacobian, in the
-     * parent frame, each child's block its own, since a child is in the pose's frame.
+     * [covariance-reset]), each child's block its own, since a child is in the pose's frame. Under a rotation with a
+     * chart, as a UnitQuaternion has, it is chartResetJacobian(); otherwise rightJacobian() of \a d in the local
+     * frame, and of \f$ -d \f$, the left Jacobian, in the parent frame.
      */
     template <typename X, typename D, typename Out>
     void
     resetJacobian(
-        Eigen::MatrixBase<X> const &,
+        Eigen::MatrixBase<X> const & x,
         Eigen::MatrixBase<D> const & d,
         Eigen::MatrixBase<Out> const & out
     ) const
     {
-        if constexpr (InParent)
+        if constexpr (internal::HasChartMembers<R>)
+        {
+            chartResetJacobian(x, d, out);
+        }
+        else if constexpr (InParent)
         {
             rightJacobian((-d).eval(), out);
         }
@@ -986,6 +1048,48 @@ public:
         {
             rightJacobian(d, out);
         }
+    }
+
+    /** Writes through \a out the reset Jacobian at the step \a d under a rotation with a chart: the right Jacobian of
+     * the pose's step \f$ (R(\phi), J(\phi) \rho_i) \f$ of \ref Barfoot2021 "Barfoot, Forbes, and D'Eleuterio
+     * (2021)" (eqs. 34 and 39) at \a d in the local frame and at \f$ -d \f$ in the parent frame, with \f$ J \f$ the
+     * chart's left Jacobian. It is block lower triangular: the rotation's chartRightJacobian() in its rows and in each
+     * vector's, since \f$ R(\phi)^T J(\phi) \f$ is the chart's right Jacobian, and below the rotation's columns
+     * the rotation's chartActionRightJacobian() of the vector's step. In the default chart it is rightJacobian().
+     */
+    template <typename X, typename D, typename Out>
+    void
+    chartResetJacobian(
+        Eigen::MatrixBase<X> const & x,
+        Eigen::MatrixBase<D> const & d,
+        Eigen::MatrixBase<Out> const & out
+    ) const
+    {
+        using T = typename Out::Scalar;
+        T const sign = InParent ? T(-1) : T(1);
+        auto & o = writable(out);
+        o.setZero();
+        Eigen::Matrix<T, Rd, 1> const phi = sign * d.template head<Rd>().template cast<T>();
+        Eigen::Matrix<T, Rd, Rd> own;
+        rotation().chartRightJacobian(phi, own);
+        o.template topLeftCorner<Rd, Rd>() = own;
+        for (Eigen::Index i = 0; i < vectorCount(); ++i)
+        {
+            Eigen::Matrix<T, N, 1> const rho = sign * d.template segment<N>(Rd + i * N).template cast<T>();
+            Eigen::Matrix<T, N, Rd> below;
+            rotation().chartActionRightJacobian(phi, rho, below);
+            o.template block<N, Rd>(Rd + i * N, 0) = below;
+            o.template block<N, N>(Rd + i * N, Rd + i * N) = own;
+        }
+        forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
+            Eigen::Index const dn = Emrys::differenceDimension(child);
+            internal::groupResetJacobianInto(
+                child,
+                x.middleRows(v, Emrys::valueDimension(child)),
+                d.segment(dv, dn),
+                o.block(dv, dv, dn, dn)
+            );
+        });
     }
 
     /** Equal when every stored parameter and size is. */

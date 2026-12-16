@@ -429,3 +429,11 @@ mapColumns()
 #endif
 
 }  // namespace
+
+#if defined(CAYLEY_OF_ORDER_ZERO)  // static_assert: RotationCharts.h: a Cayley transform's order is a positive integer
+[[maybe_unused]] Emrys::charts::Cayley<0> const zeroOrder{};
+#endif
+
+#if defined(GENERALIZED_RODRIGUES_BELOW_ZERO)  // static_assert: RotationCharts.h: the generalized Rodrigues
+[[maybe_unused]] double const negative = Emrys::charts::GeneralizedRodrigues<-0.5>::angle(1.0);
+#endif

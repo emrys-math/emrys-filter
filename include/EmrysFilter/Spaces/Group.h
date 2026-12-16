@@ -467,6 +467,45 @@ rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::Matrix
     }
 }
 
+/** Writes the reset Jacobian of the group \a space at the value \a x and the step \a d through \a out, a square
+ * matrix over its differences: its own resetJacobian(x, d, out), which a group whose plus() steps by a chart other
+ * than its exponential has; its right Jacobian at \a d otherwise; and for a Composite or Repeated of groups, each
+ * block's own.
+ */
+template <typename S, typename X, typename D, typename Out>
+void
+groupResetJacobianInto(
+    S const & space,
+    Eigen::MatrixBase<X> const & x,
+    Eigen::MatrixBase<D> const & d,
+    Eigen::MatrixBase<Out> const & out
+)
+{
+    if constexpr (requires { space.resetJacobian(x, d, out); })
+    {
+        space.resetJacobian(x, d, out);
+    }
+    else if constexpr (HasGroupMembers<S>)
+    {
+        space.rightJacobian(d, out);
+    }
+    else if constexpr (IsBlockwiseGroup<S>)
+    {
+        auto & o = writable(out);
+        o.setZero();
+        forEachGroupPart(
+            space,
+            [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
+                groupResetJacobianInto(block, x.segment(v, n), d.segment(dv, dn), o.block(dv, dv, dn, dn));
+            }
+        );
+    }
+    else
+    {
+        writable(out).setIdentity();
+    }
+}
+
 }  // namespace internal
 
 /** \ingroup Spaces
