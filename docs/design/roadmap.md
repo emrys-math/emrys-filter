@@ -16,7 +16,7 @@ Each release has one reason to exist. The plan implements a large set of feature
 
 - **0.3.0: Lie groups as spaces.**
 - **0.4.0: Feature completeness.** Every feature planned before 1.0 is implemented.
-- **0.5.0: A stable public API.** No further break is planned, and every feature is still experimental.
+- **0.5.0: A stable public API.** No further break is planned, and every feature is still experimental [experimental-features].
 - **0.6.0 to 1.0.0: A detailed review of each feature.** Its algorithm is checked against its source and its area's design review answered, and it leaves experimental when its review is done.
 
 Why each past release was made is in `CHANGELOG.md`.
