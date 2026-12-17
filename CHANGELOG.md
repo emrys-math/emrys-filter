@@ -1,8 +1,10 @@
 # Changelog
 
-Every change a user can see, newest first. Versions follow [Semantic Versioning](https://semver.org/): before 1.0, a minor release may break code, and its entry says what breaks and what to write instead.
+Every change a user can see, newest first. Versions follow [Semantic Versioning](https://semver.org/): before 1.0, a minor release may break code, and its entry says what breaks and what to write instead. Each release begins with why it was made; the [README](README.md#status-contributing-and-citing) says what the releases to come are for.
 
 ## [Unreleased]
+
+Why this release: Lie groups as spaces.
 
 ### Added
 
@@ -148,6 +150,8 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [0.2.0] - 2026-11-30
 
+Why this release: the factored unscented transform.
+
 ### Added
 
 - `batchSize(n)`, the most points a batched function is given in one call: `batched(f, batchSize(4096))`, or `batched(f, jacobians::perColumn(), batchSize(4096))`, a run-time value to tune to the function, larger where a call has a fixed cost such as a lock or a device's dispatch, and smaller where a point's input and output are large. `on()` keeps it, and a composition takes the smallest of its parts'.
@@ -259,6 +263,8 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 - **Security:** `GaussianMixtureHistory::smooth()` to a latest mixture whose weights have no total, one with a NaN or `+inf` log-weight or with every weight zero, in a build with `NDEBUG` no longer reads the value of a `std::expected` that holds an error, which was undefined. Every component of each step then keeps its filtered Gaussian, with no weight.
 
 ## [0.1.0] - 2026-11-13
+
+Why this release: the repository goes public.
 
 The first release: a header-only C++23 library on Eigen 5.0 for sequential Bayesian estimation, used through `find_package(EmrysFilter 0.1 CONFIG)` or `FetchContent`.
 

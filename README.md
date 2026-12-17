@@ -155,6 +155,8 @@ Each of these runs a recursive filter over a model that its user writes, so it i
 
 The releases are on the [releases page](https://github.com/emrys-math/emrys-filter/releases), and `dev` is ahead of the latest. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
 
+The road to 1.0 implements a large set of features first, so that the API is shaped to hold all of them while it can still change, and then reviews the mathematics behind each in detail. 0.3.0 brings Lie groups as spaces. 0.4.0 completes the features, 0.5.0 makes the public API stable with every feature still experimental, and the releases from 0.6.0 to 1.0.0 review each feature and take it out of experimental when its review is done.
+
 To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 
 Apache License 2.0 with LLVM Exceptions ([LICENSE](LICENSE)). Copyright (c) 2026 Jay Moore.

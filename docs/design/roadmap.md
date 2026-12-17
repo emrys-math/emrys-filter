@@ -10,6 +10,17 @@ How it is kept:
 
 The advertised launch (Launch, below) waits for the issues marked for it; for every design review finished and every guide question answered, breaking or not; and for every algorithm checked against its source, each source read in full (decided 2026-11-16). With no date to meet, a feature that may want a change to the existing API is built before the launch rather than after it.
 
+## Releases to 1.0 — in progress
+
+Each release has one reason to exist. The plan implements a large set of features first, so that the API is shaped to hold all of them while a change to it is still cheap, and then goes back to review the mathematics behind each in detail.
+
+- **0.3.0: Lie groups as spaces.**
+- **0.4.0: Feature completeness.** Every feature planned before 1.0 is implemented.
+- **0.5.0: A stable public API.** No further break is planned, and every feature is still experimental.
+- **0.6.0 to 1.0.0: A detailed review of each feature.** Its algorithm is checked against its source and its area's design review answered, and it leaves experimental when its review is done.
+
+Why each past release was made is in `CHANGELOG.md`.
+
 ## GPU backend — deferred
 
 A `Device` policy runs the loops that take an execution policy [execution-policies] on a GPU, with the particles in device memory through the allocator [allocation] and the per-element bodies compiled as device code. Deferred past the advertised launch (decided 2026-11-16), it must then arrive as an addition: #68 readies the public API for it before the launch, and #74 brings the counter-based draws it needs. The experiments below decide whether it is worth its cost and settle its design; its issues are written from what they find, and the choices that survive go into decisions.md.
