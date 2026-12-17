@@ -95,6 +95,7 @@ endif()
 # problem (docs/design/benchmarks.md, section 2b). Both are fetched at a pinned commit, for the benchmarks alone, like
 # mherb/kalman, and only their headers are used, as system includes; manif's include tl::optional from its external/tl.
 # kalmanif's assertions check each covariance at every step, which its own build turns off by KALMANIF_NO_DEBUG.
+# manif reports its errors by exceptions, so a build without them, the gcc-no-exceptions preset, turns this off.
 option(EMRYS_FILTER_BENCHMARK_KALMANIF "Build the invariant benchmark against kalmanif, which is fetched" ON)
 if(EMRYS_FILTER_BENCHMARK_KALMANIF)
   FetchContent_Declare(manif

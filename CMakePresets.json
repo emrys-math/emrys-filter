@@ -67,7 +67,8 @@
       "inherits": "gcc",
       "cacheVariables": {
         "CMAKE_CXX_FLAGS": "-fno-exceptions -fno-rtti",
-        "EMRYS_FILTER_TEST_COMPILE_ERRORS": "OFF"
+        "EMRYS_FILTER_TEST_COMPILE_ERRORS": "OFF",
+        "EMRYS_FILTER_BENCHMARK_KALMANIF": "OFF"
       }
     },
     {
