@@ -13,16 +13,16 @@ Two implementations are timed only after tests show that they compute the same e
 | TinyEKF | Ranging EKF | 0.36–0.85 |
 | TinyEKF, on Cortex-M at `-O3` | Ranging EKF | 0.54–0.86 |
 | TinyEKF, on Cortex-M at `-Os` | Ranging EKF | 1.71–2.16 |
-| Eigen as its users write it | Ranging EKF | 0.35–0.80 |
-| Eigen as its users write it | Attitude EKF | 1.08–1.15 |
-| The fastest hand code we know how to write | Ranging EKF | 1.07–1.64 |
-| The fastest hand code we know how to write | Attitude EKF | 1.46–1.49 |
-| The fastest hand code we know how to write | Particle filter | 1.02–1.15 (1.28–1.41 on Windows) |
+| Eigen as a careful user writes it, with `Eigen::LLT` | Ranging EKF | 0.35–0.80 |
+| Eigen as a careful user writes it, with `Eigen::LLT` | Attitude EKF | 1.08–1.15 |
+| Overhead: the fastest hand code we know how to write | Ranging EKF | 1.07–1.64 |
+| Overhead: the fastest hand code we know how to write | Attitude EKF | 1.46–1.49 |
+| Overhead: the fastest hand code we know how to write | Particle filter | 1.02–1.15 (1.28–1.41 on Windows) |
 
 A range covers every case of its row. The rows against a library on the desktop are in `double` with Clang on Linux, over the six sizes of the problem. The Cortex-M rows are cycles per step in `float`, on two boards at two sizes. The rows against Eigen and hand code are with Clang on Linux, over the cases that the table under [Against hand-written Eigen](#against-hand-written-eigen) covers.
 
 - **Other libraries.** EmrysFilter's EKF takes less time than mherb/kalman's, TinyEKF's, and OpenCV's at every size of the ranging problem but one: against mherb/kalman at 2D with 4 anchors the two are level. In `float`, the default of TinyEKF and OpenCV, EmrysFilter's ratios are lower still, and those libraries' estimates stray from the `double` estimate ([The marked pairs](#the-marked-pairs)).
-- **Hand-written Eigen.** The library's EKF takes less time than the EKF a user of Eigen would write with `Eigen::LLT` on the ranging problem, and 1.08 to 1.15 times as much on the attitude problem. The library takes more time than the fastest hand code we know how to write in every case, and that is kept so: when the library measures faster, the hand code is rewritten.
+- **Hand-written Eigen.** The library's EKF takes less time than the EKF a careful user of Eigen writes, with `Eigen::LLT`, on the ranging problem, and 1.08 to 1.15 times as much on the attitude problem. Against the fastest hand code we know how to write, the ratio is the library's overhead.
 - **Microcontrollers.** The optimization level decides. At `-O3` EmrysFilter's step takes fewer cycles than TinyEKF's, and at `-Os` about twice as many. EmrysFilter's code is 1.86 to 1.90 times the hand code's and 6.1 to 6.7 times TinyEKF's.
 - **Compile time.** A benchmark's program compiles in 1.5 to 2.3 times the time of the same program written by hand.
 
@@ -77,10 +77,10 @@ EmrysFilter's times are those of its runs against mherb/kalman; they differ by u
 
 Each problem is also solved in plain Eigen, by the same algorithm as the library's. The EKFs have two hand-written references, which differ only in how they factorize the innovation covariance and solve for the gain:
 
+- *Hand code with Eigen's LLT* writes `Eigen::LLT<Matrix>{S}.solve(Pxy.transpose()).transpose()`, as a careful user of Eigen does. Its ratio is what the library gives that user.
 - *Hand code* does both as the library does, with a Cholesky factorization without square roots written out a column at a time. Its ratio is the library's overhead.
-- *Hand code with Eigen's LLT* writes `Eigen::LLT<Matrix>{S}.solve(Pxy.transpose()).transpose()`, as a user of Eigen would. Its ratio is what the library gives that user.
 
-The hand code is the fastest implementation of the algorithm that we know how to write, and it is kept so. When the library measures faster than the hand code, the hand code is at fault, and it is rewritten before the numbers are published. So with Clang the library costs more than the hand code in every case, and the ratio is the price of using the library in place of a filter written by hand as well as it can be. The fastest hand code may differ from one compiler to another, and it is not tuned for each: with MSVC in `float` the library is the faster of the two in some cases, and [With MSVC](#with-msvc) gives the cause.
+The hand code is the fastest implementation of the algorithm that we know how to write, and it is kept so. When the library measures faster than the hand code, the hand code is at fault, and it is rewritten before the numbers are published, so the ratio is the price of using the library in place of a filter written by hand as well as it can be. The fastest hand code may differ from one compiler to another, and it is not tuned for each: with MSVC in `float` the library is the faster of the two in some cases, and [With MSVC](#with-msvc) gives the cause.
 
 | Problem | Instructions per step | Time per step, Windows | Time per step, Linux | Time per step, Linux, against hand code with Eigen's LLT |
 |---|---|---|---|---|

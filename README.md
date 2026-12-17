@@ -149,7 +149,7 @@ Each of these runs a recursive filter over a model that its user writes, so it i
 | [sfwa/ukf](https://github.com/sfwa/ukf) | A UKF and a square-root UKF over scalars, vectors, and quaternions, header-only in C++17 on Eigen, with no heap allocation and no exception in a step. | Not compared yet. |
 | [kalmanif](https://github.com/artivis/kalmanif) | An EKF, a square-root EKF, an invariant EKF, a UKF on manifolds, and a smoother over each, on the Lie groups of manif, in C++17. Its README calls it a work in progress. | kalmanif has the pose groups and the invariant EKF, which EmrysFilter does not have yet ([#17](https://github.com/emrys-math/emrys-filter/issues/17)). Not compared yet. |
 | [pf](https://github.com/tbrown122387/pf) | Bootstrap, SISR, auxiliary, and Rao-Blackwellized particle filters, header-only in C++17 on Eigen 3 and Boost. | Not compared yet. |
-| A filter written by hand in Eigen | One problem's filter, with nothing in it that the problem does not need. | Written as fast as we know how, it takes less time than EmrysFilter's in every case, and the benchmarks measure by how much. Written with `Eigen::LLT`, as a user of Eigen would write it, it takes more time than EmrysFilter's on the ranging problem and a little less on the attitude problem. |
+| A filter written by hand in Eigen | One problem's filter, with nothing in it that the problem does not need. | Written with `Eigen::LLT`, as a careful user of Eigen writes it, it takes more time than EmrysFilter's on the ranging problem and a little less on the attitude problem. Written as fast as we know how, it measures the library's overhead. |
 
 ## Status, contributing, and citing
 
