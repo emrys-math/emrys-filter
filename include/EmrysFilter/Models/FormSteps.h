@@ -1137,45 +1137,84 @@ lowerNoiseRoot(Eigen::DiagonalMatrix<Scalar, Size, MaxSize> const & noise)
  * column of \f$ W \f$ is nonzero at row \f$ j \f$ or above. Whole columns are reflected, since what
  * lies above row \f$ j \f$ in them is zero.
  */
+/** One reflection of reflectNoiseColumns(), of noise column \a j and the state columns, over their rows from
+ * \a j down, \a tailRows of them: the rows above are zero in every column it touches. \a Tail is the number of
+ * those rows where it is fixed, for blocks of fixed sizes.
+ */
+template <int Tail, typename StateColumns, typename NoiseColumns>
+void
+reflectNoiseColumn(StateColumns & columns, NoiseColumns & lower, Eigen::Index j, Eigen::Index tailRows)
+{
+    using Scalar = typename NoiseColumns::Scalar;
+    using Weights = MatrixOf<Scalar, StateColumns::ColsAtCompileTime, 1, StateColumns::MaxColsAtCompileTime, 1>;
+    using Product = MatrixOf<Scalar, Tail, 1, Tail == Eigen::Dynamic ? NoiseColumns::MaxRowsAtCompileTime : Tail, 1>;
+    auto noiseColumn = lower.col(j);
+    Scalar const head = noiseColumn(j);
+    Scalar const tailNorm = columns.row(j).squaredNorm();
+    // As Eigen's makeHouseholder(): no reflection where the row's tail is zero, and a NaN reflected through.
+    if (!(tailNorm == Scalar(0)))
+    {
+        Scalar const length = Eigen::numext::sqrt(head * head + tailNorm);
+        Scalar const beta = head >= Scalar(0) ? -length : length;
+        Scalar const tau = (beta - head) / beta;
+        // The reflection is I - tau u u^T, with u = (1, v) and v the row's tail divided by head - beta; W u is
+        // the noise column plus the state columns weighted by v.
+        auto const v = plainFrom<Weights>(columns.row(j).transpose() / (head - beta));
+        auto noise = middleRowsOf<Tail>(noiseColumn, j, tailRows);
+        auto state = middleRowsOf<Tail>(columns, j, tailRows);
+        auto product = plainFrom<Product>(noise);
+        product.noalias() += multiply(state, v);
+        product *= tau;
+        noise -= product;
+        state.noalias() -= multiply(product, v.transpose());
+        noiseColumn(j) = beta;
+        columns.row(j).setZero();
+    }
+    if (noiseColumn(j) < Scalar(0))
+    {
+        middleRowsOf<Tail>(noiseColumn, j, tailRows) *= Scalar(-1);
+    }
+}
+
+/// reflectNoiseColumns() with sizes fixed: one reflectNoiseColumn() for each noise column \a J, its blocks fixed
+template <typename StateColumns, typename NoiseColumns, int... J>
+void
+reflectNoiseColumnsFixed(StateColumns & columns, NoiseColumns & lower, std::integer_sequence<int, J...>)
+{
+    constexpr int Rows = NoiseColumns::RowsAtCompileTime;
+    (reflectNoiseColumn<Rows - J>(columns, lower, J, Rows - J), ...);
+}
+
+/** The reflections of the array form of the Kalman update (see foldIntoSqrt()): given the noise
+ * columns \a lower, whose top rows are a lower-triangular root \f$ S_0^{1/2} \f$ and whose other
+ * rows are zero, and the state columns \a columns, \f$ H R \f$ above \f$ R \f$ for a root
+ * \f$ R \f$ of the prior covariance, leaves in \a lower the first columns of the lower-triangular
+ * factor \f$ L \f$ of \f$ W = [\,\text{noise columns}\;\; \text{state columns}\,] \f$, with a
+ * nonnegative diagonal, and in \a columns, below the rows it zeroes, a root of the posterior
+ * covariance.
+ *
+ * Column \f$ j \f$ of \f$ L \f$ comes from noise column \f$ j \f$ and the state columns alone: a
+ * reflection of those columns from the right that leaves row \f$ j \f$ only in the noise column's,
+ * which is then column \f$ j \f$ of \f$ L \f$, and the state columns zero at row \f$ j \f$; no other
+ * column of \f$ W \f$ is nonzero at row \f$ j \f$ or above, so each reflection reads and writes rows
+ * \f$ j \f$ and below alone. With the sizes fixed, each reflection's blocks are fixed too, for speed at a
+ * filter's sizes [benchmarks].
+ */
 template <typename StateColumns, typename NoiseColumns>
 void
 reflectNoiseColumns(StateColumns & columns, NoiseColumns & lower)
 {
-    using Scalar = typename NoiseColumns::Scalar;
-    Eigen::Index const m = lower.cols();
-    Eigen::Index const n = columns.cols();
-    for (Eigen::Index j = 0; j < m; ++j)
+    if constexpr (NoiseColumns::RowsAtCompileTime != Eigen::Dynamic && NoiseColumns::ColsAtCompileTime != Eigen::Dynamic
+                  && StateColumns::ColsAtCompileTime != Eigen::Dynamic)
     {
-        Scalar const head = lower(j, j);
-        Scalar const tailNorm = columns.row(j).squaredNorm();
-        // As Eigen's makeHouseholder(): no reflection where the row's tail is zero, and a NaN
-        // reflected through.
-        if (!(tailNorm == Scalar(0)))
+        reflectNoiseColumnsFixed(columns, lower, std::make_integer_sequence<int, NoiseColumns::ColsAtCompileTime>{});
+    }
+    else
+    {
+        Eigen::Index const rows = lower.rows();
+        for (Eigen::Index j = 0; j < lower.cols(); ++j)
         {
-            Scalar const length = Eigen::numext::sqrt(head * head + tailNorm);
-            Scalar const beta = head >= Scalar(0) ? -length : length;
-            Scalar const tau = (beta - head) / beta;
-            Scalar const toEssential = Scalar(1) / (head - beta);
-            // The reflection is I - tau u u^T, with u = (1, v) and v the row's tail times
-            // toEssential; W u is the noise column plus the state columns weighted by v.
-            auto noise = lower.col(j);
-            typename NoiseColumns::ColXpr::PlainObject product = noise;
-            for (Eigen::Index c = 0; c < n; ++c)
-            {
-                product += (columns(j, c) * toEssential) * columns.col(c);
-            }
-            product *= tau;
-            noise -= product;
-            for (Eigen::Index c = 0; c < n; ++c)
-            {
-                columns.col(c) -= (columns(j, c) * toEssential) * product;
-            }
-            noise(j) = beta;
-            columns.row(j).setZero();
-        }
-        if (lower(j, j) < Scalar(0))
-        {
-            lower.col(j) *= Scalar(-1);
+            reflectNoiseColumn<Eigen::Dynamic>(columns, lower, j, rows - j);
         }
     }
 }
