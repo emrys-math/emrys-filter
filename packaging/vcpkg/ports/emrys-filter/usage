@@ -1,6 +1,6 @@
 emrys-filter provides CMake targets:
 
-    find_package(EmrysFilter 0.2 CONFIG REQUIRED)
+    find_package(EmrysFilter 0.3 CONFIG REQUIRED)
     target_link_libraries(main PRIVATE EmrysFilter::EmrysFilter)
 
 It needs a C++23 compiler no older than share/EmrysFilter/docs/install.md says, and links

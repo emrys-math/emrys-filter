@@ -14,7 +14,6 @@ The advertised launch (Launch, below) waits for the issues marked for it; for ev
 
 Each release has one reason to exist. The plan implements a large set of features first, so that the API is shaped to hold all of them while a change to it is still cheap, and then goes back to review the mathematics behind each in detail.
 
-- **0.3.0: Lie groups as spaces.**
 - **0.4.0: Feature completeness.** Every feature planned before 1.0 is implemented.
 - **0.5.0: A stable public API.** No further break is planned, and every feature is still experimental [experimental-features].
 - **0.6.0 to 1.0.0: A detailed review of each feature.** Its algorithm is checked against its source and its area's design review answered, and it leaves experimental when its review is done.

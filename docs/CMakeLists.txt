@@ -12,8 +12,8 @@ find_package(Doxygen REQUIRED)
 # The comments use their first sentence as the brief and describe parameters in prose, so the
 # brief is automatic and a missing \param is not a warning.
 set(DOXYGEN_PROJECT_NAME "${PROJECT_NAME}")
-# The version is the checkout's `git describe --tags`: v0.2.0 at that release's tag, and
-# v0.2.0-<commits since>-g<hash> on dev after it, so a reference built from dev does not carry the
+# The version is the checkout's `git describe --tags`: v0.3.0 at that release's tag, and
+# v0.3.0-<commits since>-g<hash> on dev after it, so a reference built from dev does not carry the
 # number of the release before it. A checkout without the tags, such as a shallow clone, or no git
 # at all, as in a release's archive, gives the project's version. It is read when the build is
 # configured, so a build directory reconfigured after a commit shows the new one.

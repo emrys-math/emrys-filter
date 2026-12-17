@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(EmrysFilter
-  VERSION 0.2.0
+  VERSION 0.3.0
   # The first sentence of README.md, which is also the reference's home page's meta description.
   DESCRIPTION "EmrysFilter is a fast, flexible, header-only C++23 library of Kalman, particle, grid, and Markov filters and smoothers using Eigen 5."
   LANGUAGES CXX
@@ -98,7 +98,7 @@ if(EMRYS_FILTER_INSTALL)
     INSTALL_DESTINATION ${EMRYS_FILTER_PACKAGE_DIR}
     NO_SET_AND_CHECK_MACRO
   )
-  # Before 1.0 a minor version may break, so a request for 0.2 takes only 0.2.x.
+  # Before 1.0 a minor version may break, so a request for 0.3 takes only 0.3.x.
   write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/EmrysFilterConfigVersion.cmake
     COMPATIBILITY SameMinorVersion
     ARCH_INDEPENDENT

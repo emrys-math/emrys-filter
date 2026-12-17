@@ -125,7 +125,7 @@ FetchContent_MakeAvailable(EmrysFilter)
 target_link_libraries(my_estimator PRIVATE EmrysFilter::EmrysFilter)
 ```
 
-Until 1.0, this README, the examples, and [the reference](https://emrys-math.github.io/emrys-filter/) describe the branch `dev`, which the code above fetches. A build that must not change fetches a commit of `dev` by its hash in place of `dev`. A release is fetched by its tag, such as `v0.2.0`, and the README at that tag describes it.
+Until 1.0, this README, the examples, and [the reference](https://emrys-math.github.io/emrys-filter/) describe the branch `dev`, which the code above fetches. A build that must not change fetches a commit of `dev` by its hash in place of `dev`. A release is fetched by its tag, such as `v0.3.0`, and the README at that tag describes it.
 
 One file also builds without a CMake project: `clang++ -std=c++23 -O2 -I <checkout>/include -isystem <eigen> estimator.cpp`. [docs/benchmarks.md](docs/benchmarks.md) gives the compile time of a program the size of the examples. To start a project, copy [examples/consumer/](examples/consumer/). [docs/install.md](docs/install.md) covers an installed copy, `find_package`, older compilers, and microcontrollers.
 
@@ -157,7 +157,7 @@ Each of these runs a recursive filter over a model that its user writes, so it i
 
 The releases are on the [releases page](https://github.com/emrys-math/emrys-filter/releases), and `dev` is ahead of the latest. Before 1.0, a minor release may change the API, and [CHANGELOG.md](CHANGELOG.md) records every change a user can see, with what to write instead where one breaks code.
 
-The road to 1.0 implements a large set of features first, so that the API is shaped to hold all of them while it can still change, and then reviews the mathematics behind each in detail. 0.3.0 brings Lie groups as spaces. 0.4.0 completes the features, 0.5.0 makes the public API stable with every feature still experimental, and the releases from 0.6.0 to 1.0.0 review each feature and take it out of experimental when its review is done.
+The road to 1.0 implements a large set of features first, so that the API is shaped to hold all of them while it can still change, and then reviews the mathematics behind each in detail. 0.3.0 brought Lie groups as spaces. 0.4.0 completes the features, 0.5.0 makes the public API stable with every feature still experimental, and the releases from 0.6.0 to 1.0.0 review each feature and take it out of experimental when its review is done.
 
 To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 

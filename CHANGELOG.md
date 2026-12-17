@@ -4,6 +4,8 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 Why this release: Lie groups as spaces.
 
 ### Added
@@ -289,6 +291,7 @@ The first release: a header-only C++23 library on Eigen 5.0 for sequential Bayes
 - [docs/usage.md](docs/usage.md), "What is not built yet", lists what is missing.
 - The design reviews in `docs/guide/` hold open questions whose answers may break code in a later 0.x release, among them the hidden Markov filter's argument order and emissions, the particle and Rao-Blackwellized filters, and the smoothers' value sequences.
 
-[Unreleased]: https://github.com/emrys-math/emrys-filter/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/emrys-math/emrys-filter/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/emrys-math/emrys-filter/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/emrys-math/emrys-filter/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/emrys-math/emrys-filter/releases/tag/v0.1.0
