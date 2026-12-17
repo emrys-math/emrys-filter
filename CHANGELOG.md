@@ -134,6 +134,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- A particle filter that resamples on its effective sample size, `upkeep::whenEss()`, compiles with MSVC at `/O2` with `/W4 /WX`, where it failed on warning C4723, a potential division by zero, from the effective sample size of no particles.
 - Some of GCC's warnings from the headers in a build at `-O2` with `-Wall` are gone ([#133](https://github.com/emrys-math/emrys-filter/issues/133)): `-Wmaybe-uninitialized` on a copy of a Gaussian and on an `EmissionTable` returned by `create()`, `-Warray-bounds` on the pivoted root of a one-coordinate covariance, and, with `NDEBUG`, unused variables in `Hybrid`'s constructor and in `InfoGaussian`'s `insert()`. Others remain, and #133 lists them.
 - A measurement model whose function is written for `float` alone, with `float` constants, and which names no output space compiles in a `float` filter, where it did not: the library found the output space by calling the function in `double`, and now calls it in the scalar of the state it updates ([#116](https://github.com/emrys-math/emrys-filter/issues/116)).
 - A diagonal covariance placed by `on<Path>()` in `additiveNoise()` on an output whose differences have other sizes than its values, such as one with a `UnitQuaternion`, compiles, where it did not.

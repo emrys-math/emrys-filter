@@ -368,13 +368,19 @@ mixtureMomentsIn(
 /** Effective sample size \f$ 1 / \sum_i \hat w_i^2 \f$ of the given log-weights, with
  * \f$ \hat w_i \f$ the normalized weights: the estimate of \ref Kong1994 "Kong, Liu, and Wong
  * (1994)", as given in \ref Bergman1999 "Bergman (1999)", §6.4.1, equation (6.28), that
- * \ref Liu1998 "Liu and Chen (1998)" use to decide when to resample.
+ * \ref Liu1998 "Liu and Chen (1998)" use to decide when to resample. Of no weights it is 0.
  */
 template <typename WeightsDerived>
 [[nodiscard]] typename WeightsDerived::Scalar
 ess(Eigen::ArrayBase<WeightsDerived> const & logWeights, typename WeightsDerived::Scalar logTotal)
 {
     using Scalar = typename WeightsDerived::Scalar;
+    // Eigen's sum() of no coefficients is a literal 0, and MSVC at /O2 warns of the division by it
+    // that would follow (C4723), so no weights return before it.
+    if (logWeights.size() == 0)
+    {
+        return Scalar(0);
+    }
     return Scalar(1) / (logWeights - logTotal).exp().square().sum();
 }
 
