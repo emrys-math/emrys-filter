@@ -222,6 +222,17 @@ if(EMRYS_FILTER_TEST_SHARD_programs)
     pages/quick_reference.cpp
     pages/lookup.cpp
   )
+
+  # The programs that README.md shows, run, with what the first prints checked against the output
+  # the README shows under it, so the README's output block and this expression change together.
+  # A pass needs that output, and the radar update of the second program says when it fails.
+  add_executable(emrys_filter_readme pages/readme.cpp)
+  target_link_libraries(emrys_filter_readme PRIVATE EmrysFilter::EmrysFilter)
+  target_compile_options(emrys_filter_readme PRIVATE ${EMRYS_FILTER_WARNINGS})
+  add_test(NAME readme COMMAND emrys_filter_readme)
+  set_tests_properties(readme PROPERTIES PASS_REGULAR_EXPRESSION
+    "Gaussian of dimension 2[\r\n]+  mean: 0\\.934 0\\.532[\r\n]+  covariance:[\r\n]+    0\\.715     0[\r\n]+        0 0\\.715"
+    FAIL_REGULAR_EXPRESSION "failed")
 endif()
 
 # The allocation tests forbid Eigen's heap at run time, which needs EIGEN_RUNTIME_NO_MALLOC in

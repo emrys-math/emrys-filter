@@ -6,6 +6,7 @@
 
 A linear Kalman filter that tracks a target in the plane from position fixes:
 
+<!-- snippet: tests/pages/readme.cpp readme-filter -->
 ```cpp
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -19,8 +20,7 @@ struct Position : Linear<2> {};
 struct Velocity : Linear<2> {};
 using State = Composite<Position, Velocity>;
 
-int main()
-{
+int main() {
     // The target moves at nearly constant velocity.
     auto const motion = ConstantVelocity<Position, Velocity>{0.1};
 
@@ -58,6 +58,7 @@ Gaussian of dimension 2
 
 A measurement model names the state blocks it needs and can be used with any filter whose state includes them, regardless of layout.  The algorithm to use for processing a non-linear update is an argument to the `update()` call, so a single filter can easily mix-and-match with no other code changes.  Using the same Kalman filter from above, add a radar at the origin that measures a range and a bearing, with bearing wrapping at plus and minus pi:
 
+<!-- snippet: tests/pages/readme.cpp readme-radar -->
 ```cpp
 struct Range : Linear<1> {};
 struct Bearing : RadiansPi<1> {};
@@ -73,7 +74,8 @@ auto const radar = measurementModel(
     additiveNoise(radarNoise));
 
 // z is the measured range and bearing.
-auto const updated = filter.update(observe(methods::linearized(), radar, z));
+auto const updated =
+    filter.update(observe(methods::linearized(), radar, z));
 ```
 
 `methods::linearized()` is the extended Kalman filter's update, and it differentiates the function automatically; if your model computes a Jacobian, it will use that instead.  Write `methods::unscented()`, `methods::iterated(methods::linearized())`, or `methods::gaussHermite<3>()` in its place and the update is that of a UKF, an iterated EKF, or a Gauss-Hermite filter. Write `SqrtKalmanFilter` in place of `KalmanFilter` and the filter runs in square-root form. The state, the models, and the measurements don't change. The programs in [examples/](examples/) are complete estimators, from this filter to a Rao-Blackwellized particle filter, and each simulates its problem and checks that its filter is consistent.

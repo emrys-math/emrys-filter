@@ -19,7 +19,7 @@ the block's fence names the file and the regions, which are joined by an empty l
     ```
 
 With no arguments this rewrites the blocks of the user's pages, which
-cmake/EmrysFilterUserPages.cmake lists, from their regions. With --check it changes nothing, and
+cmake/EmrysFilterUserPages.cmake lists, and of the README, from their regions. With --check it changes nothing, and
 exits with status 1 and one line per violation when:
 
 - a block differs from its regions, or names a file or a region that does not exist;
@@ -102,7 +102,9 @@ def main():
 
     blocks = 0
     rewritten = []
-    for page in dict.fromkeys(markdown.page_list()):
+    # The README is not a user's page, since those are installed with the package, but its code is
+    # copied from tests/pages/ all the same.
+    for page in dict.fromkeys(markdown.page_list() + [markdown.ROOT / 'README.md']):
         if not page.is_file():
             continue
         original = page.read_bytes().decode('utf-8')
