@@ -398,8 +398,7 @@ TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
     EXPECT_LT((subMoved.head<4>() - moved.head<4>()).norm(), 1e-14);
     EXPECT_LT((subMoved.tail<3>() - moved.segment<3>(7)).norm(), 1e-14);
 
-    auto const attitude = prior.marginal<Attitude>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(attitude.space())>, Attitude>);
+    static_assert(std::is_same_v<std::remove_cvref_t<decltype(prior.marginal<Attitude>().space())>, Attitude>);
 }
 
 // The marginal over the rotation and two vectors named out of their order in the pose takes the vectors in the order

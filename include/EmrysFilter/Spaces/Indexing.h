@@ -276,7 +276,7 @@ holdIndices([[maybe_unused]] Eigen::Index n, Indices const & indices)
 {
     if constexpr (isStaticIndexSet<Indices>)
     {
-        EMRYS_FILTER_ASSERT([&] {
+        [[maybe_unused]] auto const inRange = [&] {
             for (Eigen::Index i = 0; i < indices.size(); ++i)
             {
                 if (indices[i] < 0 || indices[i] >= n)
@@ -285,7 +285,8 @@ holdIndices([[maybe_unused]] Eigen::Index n, Indices const & indices)
                 }
             }
             return true;
-        }() && "marginal indices must be in range");
+        };
+        EMRYS_FILTER_ASSERT(inRange() && "marginal indices must be in range");
         return indices;
     }
     else

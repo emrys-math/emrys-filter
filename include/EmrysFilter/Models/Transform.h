@@ -1913,7 +1913,11 @@ withFactoredPoints(
     // Row j of each output coordinate's block of the mixed block: half the difference of the Jacobians
     // kept at the points plus and minus, zero in a shared column, which is the same at every point and
     // was read at the first alone (decisions.md [splitting-hooks]).
-    auto const mixedRow = [&](RestMixed & mixed, auto const & jacobians, Index j, Index plus, Index minus) {
+    auto const mixedRow = [&]([[maybe_unused]] RestMixed & mixed,
+                              [[maybe_unused]] auto const & jacobians,
+                              [[maybe_unused]] Index j,
+                              [[maybe_unused]] Index plus,
+                              [[maybe_unused]] Index minus) {
         if constexpr (Problem::KeepsSecondDifferences)
         {
             for (Index k = 0; k < m; ++k)

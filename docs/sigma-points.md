@@ -76,8 +76,9 @@ struct ReversedCholesky {
     // U with U U^T = P, upper triangular: J L J for the Cholesky factor L of
     // J P J, J the reversal.
     template <typename Derived>
-    std::expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError> root(
-        Eigen::MatrixBase<Derived> const & cov) const {
+    [[nodiscard]] std::
+        expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError>
+        root(Eigen::MatrixBase<Derived> const & cov) const {
         using Matrix = Emrys::roots::RootMatrix<Derived>;
         Matrix const full = cov.template selfadjointView<Eigen::Lower>();
         auto const llt = Eigen::LLT<Matrix>{Matrix{full.reverse()}};

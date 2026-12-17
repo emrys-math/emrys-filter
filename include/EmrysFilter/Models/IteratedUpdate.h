@@ -330,8 +330,8 @@ struct GivenIterate
 {
     ReadStep readStep;                     ///< \f$ \delta_S \f$ of the last iterate, or its whole \f$ \delta \f$
     SpreadCov spreadCov;                   ///< the covariance or root the points are spread by, or std::monostate
-    std::size_t iteration;                 ///< the iterations before the last iterate
-    bool converged;                        ///< whether a step within the tolerance stopped them
+    std::size_t iteration = 0;             ///< the iterations before the last iterate
+    bool converged = false;                ///< whether a step within the tolerance stopped them
     std::optional<GaussianError> failure;  ///< the error of a step that failed, which ended them
     Evaluation evaluation;                 ///< the function's evaluation at the last iterate
 };

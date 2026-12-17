@@ -280,7 +280,7 @@ struct Scale {
     static constexpr Eigen::Index valueDimension() { return 1; }
 
     // The space of its differences: plain numbers.
-    Emrys::Linear<1> difference() const { return {}; }
+    [[nodiscard]] Emrys::Linear<1> difference() const { return {}; }
 
     // Each takes blocks, a sample to a column, and writes through out.
     template <typename X, typename D, typename Out>

@@ -4064,6 +4064,7 @@ struct NoisePartPlacement
     [[nodiscard]] static Part const &
     value(Part const & part)
     {
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): the identity; callers hold the part
         return part;
     }
 };
@@ -7326,7 +7327,7 @@ public:
         : m_model{std::move(other.m_model)}
         , m_method{std::move(other.m_method)}
         , m_timeStep{other.m_timeStep}
-        , m_noise{noiseFrom(std::move(other), m_model, internal::OneInstance{})}
+        , m_noise{noiseMovedFrom(other, m_model, internal::OneInstance{})}
         , m_noiseRoot{rootFrom(other, m_noise)}
         , m_framed{framedOf(m_model, internal::OneInstance{}, m_timeStep)}
         , m_transition{transitionFrom(other, m_model, internal::OneInstance{})}
@@ -7351,6 +7352,7 @@ public:
     /** \a step bound as from a copy, but with its model moved (decisions.md [moved-models]). */
     template <TimeStep<Scalar_> Time>
     FixedStepModel(UnboundFixedStep<Model_, Method_, Time> && step)
+        // NOLINTBEGIN(bugprone-use-after-move): only the model is moved out of step; its step and method stay
         : FixedStepModel{
               std::in_place,
               std::move(step).model(),
@@ -7358,6 +7360,7 @@ public:
               internal::toScalarTime<Scalar_>(step.timeStep()),
               step.method()
           }
+    // NOLINTEND(bugprone-use-after-move)
     {}
 
     /** \returns what the process model's types say about whether it writes every coordinate of
@@ -7580,11 +7583,13 @@ private:
         }
     }
 
-    /** \returns \a other's noise, moved, where both hold it, and otherwise as from a copy of \a other */
+    /** \returns \a other's noise, moved out of it, where both hold it, and otherwise as from a copy of
+     * \a other; the rest of \a other is left as it was
+     */
     template <StepCaches Other, typename Source>
     [[nodiscard]] static auto
-    noiseFrom(
-        FixedStepModel<Space_, Model_, Method_, Scalar_, Other> && other,
+    noiseMovedFrom(
+        FixedStepModel<Space_, Model_, Method_, Scalar_, Other> & other,
         Model_ const & model,
         Source const & source
     )
@@ -7721,6 +7726,7 @@ private:
     [[nodiscard]] static Space_ const &
     spaceOf(Space_ const & space)
     {
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): the identity; callers hold the space
         return space;
     }
 

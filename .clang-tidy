@@ -13,6 +13,9 @@
 #   cert-err58-cpp                             GoogleTest's static test registrations
 #   cert-msc32-c, cert-msc51-cpp               seeded generators, for results that repeat
 #   cert-oop54-cpp                             assignments that are safe on themselves
+#   clang-analyzer-optin.core.EnumCastOutOfRange
+#                                              flag enums such as StepCaches, combined with |
+#   clang-analyzer-optin.performance.Padding   a step's scratch, laid out in the order it is read
 #   misc-const-correctness, misc-include-cleaner, misc-no-recursion,
 #   misc-non-private-member-variables-in-classes, misc-use-internal-linkage
 #                                              style that style.md sets otherwise
@@ -44,6 +47,8 @@ Checks: >
   -cert-msc51-cpp,
   -cert-oop54-cpp,
   clang-analyzer-*,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -clang-analyzer-optin.performance.Padding,
   misc-*,
   -misc-const-correctness,
   -misc-include-cleaner,

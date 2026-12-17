@@ -29,9 +29,9 @@ public:
         : m_inner{std::move(inner)}
         , m_alpha{alpha} {}
 
-    ModelType const & model() const { return m_inner.model(); }
-    ModelType & model() { return m_inner.model(); }
-    MethodType const & method() const { return m_inner.method(); }
+    [[nodiscard]] ModelType const & model() const { return m_inner.model(); }
+    [[nodiscard]] ModelType & model() { return m_inner.model(); }
+    [[nodiscard]] MethodType const & method() const { return m_inner.method(); }
 
     // propagate(state, dt, inputs...), or propagate(state, inputs...) with a
     // fixed-step model

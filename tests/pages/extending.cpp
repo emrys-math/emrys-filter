@@ -108,9 +108,9 @@ public:
         : m_inner{std::move(inner)}
         , m_alpha{alpha} {}
 
-    ModelType const & model() const { return m_inner.model(); }
-    ModelType & model() { return m_inner.model(); }
-    MethodType const & method() const { return m_inner.method(); }
+    [[nodiscard]] ModelType const & model() const { return m_inner.model(); }
+    [[nodiscard]] ModelType & model() { return m_inner.model(); }
+    [[nodiscard]] MethodType const & method() const { return m_inner.method(); }
 
     // propagate(state, dt, inputs...), or propagate(state, inputs...) with a
     // fixed-step model
@@ -354,8 +354,9 @@ struct ReversedCholesky {
     // U with U U^T = P, upper triangular: J L J for the Cholesky factor L of
     // J P J, J the reversal.
     template <typename Derived>
-    std::expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError> root(
-        Eigen::MatrixBase<Derived> const & cov) const {
+    [[nodiscard]] std::
+        expected<Emrys::roots::RootMatrix<Derived>, Emrys::GaussianError>
+        root(Eigen::MatrixBase<Derived> const & cov) const {
         using Matrix = Emrys::roots::RootMatrix<Derived>;
         Matrix const full = cov.template selfadjointView<Eigen::Lower>();
         auto const llt = Eigen::LLT<Matrix>{Matrix{full.reverse()}};

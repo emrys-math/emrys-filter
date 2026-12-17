@@ -166,7 +166,7 @@ private:
         return Model_(
             SwitchingModel<typename Model_::ModeSpaceType, typename Model_::Scalar, Motion>{
                 typename Model_::ChainType{state.modeSpace()},
-                std::move(motion)
+                std::forward<Motion>(motion)
             }
         );
     }

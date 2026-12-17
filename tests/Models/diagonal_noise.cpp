@@ -139,8 +139,7 @@ TEST(DiagonalNoise, IsHeldAndPlacedAsADiagonal)
     static_assert(Noise::ZeroMean);
     static_assert(std::is_same_v<Noise::Distribution, Diagonal>);
     EXPECT_EQ(noise.distribution().diagonal(), fixVariances);
-    auto const placed = on<Position>(fixVariances.asDiagonal());
-    static_assert(std::is_same_v<decltype(placed.value), Diagonal>);
+    static_assert(std::is_same_v<decltype(on<Position>(fixVariances.asDiagonal()).value), Diagonal>);
     static_assert(std::is_same_v<decltype(Emrys::onEach<Position>(fixVariances.asDiagonal()).value), Diagonal>);
     // A reference to a diagonal is held as a copy, as a reference to a dense matrix is.
     Diagonal const held{fixVariances};
