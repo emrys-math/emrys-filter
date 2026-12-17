@@ -222,8 +222,10 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
       ranging/mherb_benchmark_sqrt_ekf_float.cpp
       ranging/mherb_benchmark_ukf_double.cpp
       ranging/mherb_benchmark_ukf_float.cpp
-      ranging/mherb_benchmark_sqrt_ukf_double.cpp
-      ranging/mherb_benchmark_sqrt_ukf_float.cpp
+      ranging/mherb_benchmark_sqrt_ukf_double_2d.cpp
+      ranging/mherb_benchmark_sqrt_ukf_double_3d.cpp
+      ranging/mherb_benchmark_sqrt_ukf_float_2d.cpp
+      ranging/mherb_benchmark_sqrt_ukf_float_3d.cpp
     )
     target_link_libraries(emrys_filter_mherb_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_mherb_kalman)
     target_compile_options(emrys_filter_mherb_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})

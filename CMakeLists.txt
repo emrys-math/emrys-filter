@@ -130,13 +130,15 @@ endif()
 # The tests, examples, and benchmarks build with these, warnings as errors unless turned off
 # (decisions.md [embedded-builds]). Eigen and GoogleTest are system includes, so only the library's
 # warnings and the programs' own count, except where GCC inlines Eigen into them: its
-# -Wmaybe-uninitialized then flags the copy of a Map's empty Stride in Quaternion::isApprox(), so
-# GCC builds without that warning. GCC and Clang add the shadowing, conversion, and old-style cast
+# -Wmaybe-uninitialized then flags the copy of a Map's empty Stride in Quaternion::isApprox(), and
+# its -Waggressive-loop-optimizations an iteration past a bound it derives wrongly in the scalar loop
+# of Eigen's Redux.h, in Eigen::LDLT's column norms of a 16 by 16 float matrix at -O3 (the square-root
+# UKF benchmark against mherb/kalman, under roots::Pivoted), so GCC builds without those warnings. GCC and Clang add the shadowing, conversion, and old-style cast
 # warnings, so that a header that narrows or shadows fails the build of a program that uses it.
 option(EMRYS_FILTER_WARNINGS_AS_ERRORS "Build the tests, examples, and benchmarks with -Werror or /WX" ON)
 set(EMRYS_FILTER_WARNINGS
   $<IF:$<CXX_COMPILER_ID:MSVC>,/W4 /permissive- /Zc:__cplusplus /bigobj,-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast>
-  $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>
+  $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized -Wno-aggressive-loop-optimizations>
   $<$<BOOL:${EMRYS_FILTER_WARNINGS_AS_ERRORS}>:$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>>
 )
 

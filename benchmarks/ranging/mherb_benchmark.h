@@ -7,7 +7,10 @@
 // inlines and unrolls at -O3, and the memory GCC takes to compile a unit grows with the filters it
 // instantiates: one unit of all of them took GCC 14 15 GB, nearly all a CI runner has. So each
 // filter is instantiated in one unit alone, and the tables that compare two filters compare their
-// runs, which each unit returns in double, rather than the filters themselves.
+// runs, which each unit returns in double, rather than the filters themselves. The square-root
+// UKF's cases are split again by dimension, mherb_benchmark_sqrt_ukf_<scalar>_<d>d.cpp: with the
+// triangularization of fixed-size matrices a column at a time, one unit of its six cases took GCC
+// 8 GB, and the job that builds the benchmarks compiles two units at once on a 16 GB runner.
 //
 // The cases are 2D with 4, 8, and 16 anchors and 3D with 6, 12, and 24, as in benchmark.cpp.
 
