@@ -105,7 +105,9 @@ struct MixtureFilterUpdate
     [[nodiscard]] std::ranges::iota_view<Eigen::Index, Eigen::Index>
     posteriorIndices(Eigen::Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < Eigen::Index(m_posteriorEnds.size()) && "prior component index out of range");
+        Eigen::Index const count = Eigen::Index(m_posteriorEnds.size());
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "prior component index out of range");
+        [[assume(i >= 0 && i < count)]];
         Eigen::Index const first = i == 0 ? 0 : m_posteriorEnds[std::size_t(i - 1)];
         return std::views::iota(first, m_posteriorEnds[std::size_t(i)]);
     }

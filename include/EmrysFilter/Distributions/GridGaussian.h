@@ -390,6 +390,8 @@ public:
         }
         else
         {
+            Eigen::Index const count = size();
+            [[assume(cell >= 0 && cell < count)]];
             return PinnedVector{centers().col(cell)};
         }
     }
@@ -431,6 +433,11 @@ public:
     {
         EMRYS_FILTER_ASSERT(hasCellCovariance() && "the cells are point masses");
         EMRYS_FILTER_ASSERT(cell >= 0 && cell < size() && "the cell is out of range");
+        if constexpr (!Shared)
+        {
+            Eigen::Index const count = size();
+            [[assume(cell >= 0 && cell < count)]];
+        }
         return m_cellCovariances[Shared ? 0 : std::size_t(cell)];
     }
 
@@ -1392,7 +1399,9 @@ private:
     void
     assertPosition([[maybe_unused]] Eigen::Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "the position is out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "the position is out of range");
+        [[assume(i >= 0 && i < count)]];
     }
 
     /** Multiplies the probabilities by \a logLikelihoods, one per live cell, and swaps \a posterior

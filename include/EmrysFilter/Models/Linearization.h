@@ -794,7 +794,9 @@ public:
     mixedSecondDifferences(Eigen::Index k) const
     {
         Eigen::Index const n = this->root().cols();
-        EMRYS_FILTER_ASSERT(k >= 0 && k < this->output().differenceDimension() && "k is an output coordinate");
+        Eigen::Index const count = this->output().differenceDimension();
+        EMRYS_FILTER_ASSERT(k >= 0 && k < count && "k is an output coordinate");
+        [[assume(k >= 0 && k < count)]];
         return m_mixed.middleRows(k * n, n);
     }
 

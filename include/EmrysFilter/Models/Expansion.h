@@ -120,7 +120,9 @@ public:
     hessian(Eigen::Index k) const
     {
         Eigen::Index const n = m_jacobian.cols();
-        EMRYS_FILTER_ASSERT(k >= 0 && k < m_jacobian.rows() && "k is an output difference coordinate");
+        Eigen::Index const count = m_jacobian.rows();
+        EMRYS_FILTER_ASSERT(k >= 0 && k < count && "k is an output difference coordinate");
+        [[assume(k >= 0 && k < count)]];
         return m_hessians.middleRows(k * n, n);
     }
 

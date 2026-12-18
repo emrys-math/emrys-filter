@@ -2350,7 +2350,9 @@ protected:
                 for (Eigen::Index j = 0; j < m_valueRows[I].size; ++j)
                 {
                     Eigen::Index const row = m_reads.indices()[first + j] - start;
-                    EMRYS_FILTER_ASSERT(row >= 0 && row < rows.size() && "the rows must hold every block read");
+                    Eigen::Index const count = rows.size();
+                    EMRYS_FILTER_ASSERT(row >= 0 && row < count && "the rows must hold every block read");
+                    [[assume(row >= 0 && row < count)]];
                     target(j) = T(rows(row));
                 }
             }

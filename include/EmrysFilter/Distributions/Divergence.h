@@ -863,7 +863,9 @@ template <typename Space, typename Scalar, typename Allocator>
 [[nodiscard]] Scalar
 runnallsMergeCost(GaussianMixture<Space, Scalar, Allocator> const & p, Eigen::Index i, Eigen::Index j)
 {
-    EMRYS_FILTER_ASSERT(i >= 0 && i < p.size() && j >= 0 && j < p.size() && "component index out of range");
+    Eigen::Index const count = p.size();
+    EMRYS_FILTER_ASSERT(i >= 0 && i < count && j >= 0 && j < count && "component index out of range");
+    [[assume(i >= 0 && i < count && j >= 0 && j < count)]];
     EMRYS_FILTER_ASSERT(i != j && "a component is not merged with itself");
     // The lower index first, so that the cost is symmetric to the last bit, as B(i, j) is.
     Eigen::Index const first = std::min(i, j);

@@ -777,6 +777,7 @@ insertRows(Matrix & matrix, Eigen::Index at, Eigen::MatrixBase<Derived> const & 
     Eigen::Index const n = matrix.rows();
     Eigen::Index const k = rows.rows();
     EMRYS_FILTER_ASSERT(at >= 0 && at <= n && rows.cols() == matrix.cols());
+    [[assume(at >= 0 && at <= n)]];
     auto result = internal::uninitialized<Matrix>();
     result.resize(n + k, matrix.cols());
     result.topRows(at) = matrix.topRows(at);
@@ -815,6 +816,7 @@ insertSymmetric(
     Eigen::Index const k = block.rows();
     Eigen::Index const after = n - at;
     EMRYS_FILTER_ASSERT(at >= 0 && at <= n && block.cols() == k && cross.rows() == k && cross.cols() == n);
+    [[assume(at >= 0 && at <= n)]];
     auto result = internal::uninitialized<Matrix>();
     result.resize(n + k, n + k);
     result.topLeftCorner(at, at) = matrix.topLeftCorner(at, at);

@@ -574,7 +574,9 @@ private:
     jacobian(Eigen::Index j)
     {
         checkWhole();
-        EMRYS_FILTER_ASSERT(j >= 0 && j < m_values.cols() && "the column must be one of the batch");
+        Eigen::Index const count = m_values.cols();
+        EMRYS_FILTER_ASSERT(j >= 0 && j < count && "the column must be one of the batch");
+        [[assume(j >= 0 && j < count)]];
         return wholeColumns(j * m_wantedColumns);
     }
 
@@ -593,7 +595,9 @@ private:
         EMRYS_FILTER_ASSERT(
             !shared && "a block whose Jacobian is shared() is written once, jacobian<Name>(y), not per column"
         );
-        EMRYS_FILTER_ASSERT(j >= 0 && j < m_values.cols() && "the column must be one of the batch");
+        Eigen::Index const count = m_values.cols();
+        EMRYS_FILTER_ASSERT(j >= 0 && j < count && "the column must be one of the batch");
+        [[assume(j >= 0 && j < count)]];
         return internal::middleColsOf<valueDimensionAtCompileTime<DifferenceSpace<Name>>>(
             m_jacobians,
             j * m_wantedColumns + offsetOf<Name>(),

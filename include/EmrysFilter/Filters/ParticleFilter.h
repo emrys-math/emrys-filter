@@ -1239,6 +1239,7 @@ private:
             {
                 Eigen::Index const ancestor = ancestors[std::size_t(j)];
                 EMRYS_FILTER_ASSERT(ancestor >= 0 && ancestor < recorded);
+                [[assume(ancestor >= 0 && ancestor < recorded)]];
                 to.col(j) = from.col(ancestor);
                 weights(j) = recordedWeights(ancestor);
             }

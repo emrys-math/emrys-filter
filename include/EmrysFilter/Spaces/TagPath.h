@@ -1477,7 +1477,9 @@ repetitionRowsByPath(S const & space, X && x, Eigen::Index element)
     EMRYS_FILTER_ASSERT(x.rows() == rowsOf<Difference>(space) && "the rows do not match the space");
     return withRepeatedSplit<Path>([&]<typename Outer, typename RepeatedTag, typename... Inner>() {
         auto const [offset, tag] = locateRepeated<Difference, Outer>(space);
-        EMRYS_FILTER_ASSERT(element >= 0 && element < tag->count() && "repetition out of range");
+        Eigen::Index const count = tag->count();
+        EMRYS_FILTER_ASSERT(element >= 0 && element < count && "repetition out of range");
+        [[assume(element >= 0 && element < count)]];
         constexpr ResolvedIndex inner = repetitionIndex<Difference, RepeatedTag, Inner...>();
         return middleRowsOf<inner.size>(
             x,

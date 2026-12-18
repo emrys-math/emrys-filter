@@ -231,7 +231,9 @@ public:
     [[nodiscard]] ComponentType const &
     conditional(Eigen::Index mode) const &
     {
-        EMRYS_FILTER_ASSERT(mode >= 0 && mode < size() && "the mode is out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(mode >= 0 && mode < count && "the mode is out of range");
+        [[assume(mode >= 0 && mode < count)]];
         return m_conditionals[std::size_t(mode)];
     }
 
@@ -263,7 +265,9 @@ public:
     decltype(auto)
     updateConditional(Eigen::Index mode, F && f)
     {
-        EMRYS_FILTER_ASSERT(mode >= 0 && mode < size() && "the mode is out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(mode >= 0 && mode < count && "the mode is out of range");
+        [[assume(mode >= 0 && mode < count)]];
         m_stamp.touchValues();
         return internal::keepingSpace(m_conditionals[std::size_t(mode)], f);
     }
@@ -473,7 +477,9 @@ private:
     [[nodiscard]] ComponentType &
     conditionalToSet(Eigen::Index mode, [[maybe_unused]] ComponentType const & component)
     {
-        EMRYS_FILTER_ASSERT(mode >= 0 && mode < size() && "the mode is out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(mode >= 0 && mode < count && "the mode is out of range");
+        [[assume(mode >= 0 && mode < count)]];
         EMRYS_FILTER_ASSERT(component.space() == space() && "the component must be in the hybrid's space");
         m_stamp.touchValues();
         return m_conditionals[std::size_t(mode)];

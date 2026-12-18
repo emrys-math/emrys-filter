@@ -1888,7 +1888,9 @@ private:
     void
     assertIndex([[maybe_unused]] Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "particle index out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "particle index out of range");
+        [[assume(i >= 0 && i < count)]];
     }
 
     /** Resizes a space with one resizable block to the states, checks that the sizes match, and

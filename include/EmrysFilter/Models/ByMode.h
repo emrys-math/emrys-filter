@@ -405,6 +405,7 @@ public:
         if constexpr (NamedAxis)
         {
             EMRYS_FILTER_ASSERT(value >= 0 && value < Axis::Cardinality && "the value is out of the axis's range");
+            [[assume(value >= 0 && value < Axis::Cardinality)]];
             return Table[std::size_t(value)];
         }
         else

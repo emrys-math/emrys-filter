@@ -699,7 +699,9 @@ gather(P && policy, std::span<Eigen::Index const> indices, Eigen::MatrixBase<Fro
     EMRYS_FILTER_ASSERT(to.cols() == Eigen::Index(indices.size()) && "gather one column per index");
     forEachIndex(std::forward<P>(policy), Eigen::Index(indices.size()), [&](Eigen::Index j) {
         Eigen::Index const source = indices[std::size_t(j)];
-        EMRYS_FILTER_ASSERT(source >= 0 && source < from.cols() && "a gathered index is out of range");
+        Eigen::Index const bound = from.cols();
+        EMRYS_FILTER_ASSERT(source >= 0 && source < bound && "a gathered index is out of range");
+        [[assume(source >= 0 && source < bound)]];
         to.col(j) = from.col(source);
     });
 }

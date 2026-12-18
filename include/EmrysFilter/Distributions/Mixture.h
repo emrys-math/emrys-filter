@@ -211,7 +211,9 @@ public:
     [[nodiscard]] std::span<Scalar const>
     logShares(Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "the component has no row");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "the component has no row");
+        [[assume(i >= 0 && i < count)]];
         return {m_logShares.data() + i * m_parentCount, std::size_t(m_parentCount)};
     }
 
@@ -220,6 +222,7 @@ public:
     logShare(Index i, Index parent) const
     {
         EMRYS_FILTER_ASSERT(parent >= 0 && parent < m_parentCount && "no such parent");
+        [[assume(parent >= 0 && parent < m_parentCount)]];
         return logShares(i)[std::size_t(parent)];
     }
 
@@ -2304,7 +2307,9 @@ private:
     void
     assertIndex([[maybe_unused]] Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "component index out of range");
+        Eigen::Index const bound = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < bound && "component index out of range");
+        [[assume(i >= 0 && i < bound)]];
     }
 
     /** \returns entry \a i, to change it */
@@ -3197,7 +3202,9 @@ public:
     [[nodiscard]] Element
     operator[](Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "component index out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "component index out of range");
+        [[assume(i >= 0 && i < count)]];
         Source const & from = source();
         return Element{
             Elements::logWeight(from, i),

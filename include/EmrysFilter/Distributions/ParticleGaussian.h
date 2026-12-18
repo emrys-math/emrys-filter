@@ -453,7 +453,9 @@ public:
     [[nodiscard]] decltype(auto)
     conditional(Eigen::Index i) const
     {
-        EMRYS_FILTER_ASSERT(i >= 0 && i < size() && "the particle is out of range");
+        Eigen::Index const count = size();
+        EMRYS_FILTER_ASSERT(i >= 0 && i < count && "the particle is out of range");
+        [[assume(i >= 0 && i < count)]];
         return m_conditionals.conditional(i);
     }
 

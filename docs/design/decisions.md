@@ -21,6 +21,7 @@ Read the index, then the decisions your change touches.
 | [moved-models](#moved-models) | A model given as a temporary moves once into each object that holds it, and is never copied |
 | [embedded-builds](#embedded-builds) | The library builds warning-free, without exceptions, and for Cortex-M |
 | [value-preconditions](#value-preconditions) | No floating-point value reaches undefined behavior or a loop that does not end, whether or not an assertion checks it |
+| [assumed-preconditions](#assumed-preconditions) | Where an assertion bounds an index that the code then reads or writes memory at, the code assumes the bound with `[[assume]]` on a local value |
 | [fallible-steps](#fallible-steps) | A step returns a `std::expected` exactly when it can fail on valid inputs, and generic code tells the two apart at compile time |
 | [borrowed-intermediates](#borrowed-intermediates) | Inside a step, intermediates are borrowed; what a step returns is owned or written in place |
 | [own-cholesky](#own-cholesky) | A Cholesky factorization is the library's own type, which factorizes a small fixed-size matrix itself, without square roots, and leaves any other to Eigen |
@@ -220,6 +221,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** Treating every assertion as the caller's precondition: it leaves a release build undefined on inputs no caller can screen. Checking every value in every build and returning an error: a check per element in the inner loops, where a propagated NaN is harmless.
 
 **Where.** `SECURITY.md`; `Core/Resampling.h`, whose cumulative walk is bounded by the last positive weight rather than by the weights' sum.
+
+### assumed-preconditions
+
+*Where an assertion bounds an index that the code then reads or writes memory at, the code assumes the bound with `[[assume]]` on a local value.*
+
+**Rule.** After an `EMRYS_FILTER_ASSERT` on an index's range, where every path from the assertion to the function's return addresses memory at the index (reads or writes an element at it, offsets a pointer by it, or takes a block that starts at it), the code holds the bound in a local variable and assumes the bound with `[[assume]]` on locals and constants. Where only some paths address memory, as in a branch chosen when compiled, the assumption goes in those paths alone. An index that is only computed with, split into digits, reduced by `%`, or returned as an offset for the caller to use is not assumed, and neither is a value of any kind that [value-preconditions] guards. A bound the type already fixes, such as the size of a vector whose maximum is known when compiled, is assumed with no assertion.
+
+**Why.** The code after an assertion runs with the value whether or not the assertion holds: in a build without assertions, and under an assertion hook that reports and returns [embedded-builds]. A false assumption is undefined behavior wherever it is. Where the index addresses memory on every path, an out-of-range index already makes the call undefined, so the assumption adds none, and it gives the compiler the fact: GCC at `-O2` stops warning of a branch that only the bound rules out (#133), and the optimizer may drop a check or unroll a loop. Where the index is only computed with, the call is defined for an out-of-range index, and a hook that returns relies on that: `tests/assert_override.cpp` calls `DiscreteProduct::coordinates()` with a value past the cardinality and checks that the program continues. The value must be a local: Clang ignores an assumption that calls a function, a `constexpr` one and a member such as `size()` included, and warns `-Wassume`, an error with warnings as errors; GCC applies an assumption to the value it names, so an assumption on one read of a member does not reach the next read of it.
+
+**Rejected.** Assuming after each assertion on an index or a size: the assumption makes undefined an out-of-range call that only computes with the index, such as `DiscreteProduct::coordinates()`. Assuming only when the assertion hook does not return: a build without assertions also continues past a false precondition, and it is the build the assumption is for. A macro that asserts and assumes the same condition: most assertions call a function, which Clang refuses to assume.
+
+**Where.** The assertions of an index's range in the headers whose index then addresses memory, among them `ByMode::alternativeFor()` (`Models/ByMode.h`) and, in the branches that read at the cell, `PointGrid::center()` and `cellCovariance()` (`Distributions/GridGaussian.h`); the size of a selection of repetitions before its sort in `internal::forEachErasedRun()` (`Spaces/Selection.h`). Not assumed: `DiscreteProduct::coordinates()`, `SwitchingModel::visit()`, `CategoricalParams::conditional()`, `simulate()` of a Markov chain, and the offsets that `Spaces/TagPath.h` and `Spaces/Subspace.h` return.
 
 ### fallible-steps
 

@@ -473,7 +473,9 @@ public:
     [[nodiscard]] Scalar
     logWeight(Eigen::Index value) const
     {
-        EMRYS_FILTER_ASSERT(value >= 0 && value < cardinality() && "the value is out of range");
+        Eigen::Index const count = cardinality();
+        EMRYS_FILTER_ASSERT(value >= 0 && value < count && "the value is out of range");
+        [[assume(value >= 0 && value < count)]];
         return m_logWeights(value);
     }
 
@@ -508,7 +510,9 @@ public:
     void
     setLogWeight(Eigen::Index value, Scalar logWeight)
     {
-        EMRYS_FILTER_ASSERT(value >= 0 && value < cardinality() && "the value is out of range");
+        Eigen::Index const count = cardinality();
+        EMRYS_FILTER_ASSERT(value >= 0 && value < count && "the value is out of range");
+        [[assume(value >= 0 && value < count)]];
         m_stamp.touchValues();
         m_logWeights(value) = logWeight;
     }
@@ -1186,7 +1190,9 @@ public:
     [[nodiscard]] CategoricalParams<Space_, Scalar_>
     next(Eigen::Index from) const
     {
-        EMRYS_FILTER_ASSERT(from >= 0 && from < m_space.cardinality() && "the value is not in the chain's space");
+        Eigen::Index const count = m_space.cardinality();
+        EMRYS_FILTER_ASSERT(from >= 0 && from < count && "the value is not in the chain's space");
+        [[assume(from >= 0 && from < count)]];
         return CategoricalParams<Space_, Scalar_>{m_space, m_transitions.row(from).transpose().array().log()};
     }
 

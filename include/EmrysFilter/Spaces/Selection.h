@@ -637,7 +637,18 @@ forEachErasedRun(Space & space, Choice const & elements, EraseRun eraseRun)
         auto const * block = std::get<2>(locateElementwise<Path>(space));
         using Block = std::remove_cvref_t<decltype(*block)>;
         auto chosen = resolveRepetitions<maxElementCount<Block>()>(elementCount(*block), elements);
-        std::sort(chosen.data(), chosen.data() + chosen.size(), std::greater<>{});
+        Eigen::Index const n = chosen.size();
+        // The size is bounded where the block's maximum is fixed; otherwise only its sign is known.
+        constexpr Eigen::Index maxCount = maxElementCount<Block>();
+        if constexpr (maxCount != Eigen::Dynamic)
+        {
+            [[assume(n >= 0 && n <= maxCount)]];
+        }
+        else
+        {
+            [[assume(n >= 0)]];
+        }
+        std::sort(chosen.data(), chosen.data() + n, std::greater<>{});
         Eigen::Index i = 0;
         while (i < chosen.size())
         {
