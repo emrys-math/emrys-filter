@@ -332,6 +332,14 @@ gaussianDensityGivenAxes()
 [[maybe_unused]] auto const density = Emrys::GaussianMixtureParams<Position>{}.toDensity(Emrys::roots::ridge());
 #endif
 
+#if defined(MIXTURE_EDIT_OF_TEMPORARY)  // deleted: Mixture.h: edit() &&
+[[maybe_unused]] void
+editTemporary()
+{
+    Emrys::GaussianMixtureParams<Position>{}.edit();
+}
+#endif
+
 #if defined(PARTICLE_MARGINAL_OF_TEMPORARY)  // deleted: ParticleSet.h: marginal() const &&
 [[maybe_unused]] auto const view = Emrys::ParticleSet<Convoy>{}.marginal<Position>();
 #endif
@@ -417,6 +425,30 @@ assignEntry()
     mixture.forEach([](auto & entry) {
         entry = std::as_const(entry);
     });
+}
+#endif
+
+// An edit belongs to the scope that opened it.
+
+#if defined(MIXTURE_EDIT_COPIED)  // deleted: Mixture.h: MixtureEdit(MixtureEdit const &)
+[[maybe_unused]] void
+copyEdit()
+{
+    auto mixture = Emrys::GaussianMixtureParams<Position>{};
+    auto edit = mixture.edit();
+    [[maybe_unused]] auto copy = edit;
+}
+#endif
+
+#if defined(MIXTURE_EDIT_ASSIGNED)  // deleted: Mixture.h: operator=(MixtureEdit const &)
+[[maybe_unused]] void
+assignEdit()
+{
+    auto mixture = Emrys::GaussianMixtureParams<Position>{};
+    auto other = Emrys::GaussianMixtureParams<Position>{};
+    auto edit = mixture.edit();
+    auto otherEdit = other.edit();
+    edit = otherEdit;
 }
 #endif
 

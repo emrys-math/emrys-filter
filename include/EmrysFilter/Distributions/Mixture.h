@@ -4,7 +4,8 @@
  * The mixture: the parameters MixtureParams of weighted components of one type (decisions.md [component-first],
  * [params-and-density]), with its
  * components added, removed, merged, split, truncated, and reweighted, and the MixtureLineage it
- * keeps through those for the mixture smoother [smoothing]; the Mixture that evaluates the
+ * keeps through those for the mixture smoother [smoothing]; the MixtureEdit from edit(), under which
+ * merges and splits keep every index until it commits; the Mixture that evaluates the
  * density, read from them by toDensity(); the MixtureMarginal view from marginal<Path>(), a range
  * over the components' marginals [element-marginals], which a Hybrid's marginal is too; the draws
  * from a mixture of Gaussians; and the GaussianMixtureParams and GaussianMixture aliases for the
@@ -81,6 +82,9 @@ class Mixture;
 
 template <internal::ComponentOrInfoForm Component_, typename Allocator_>
 class MixtureParams;
+
+template <internal::ComponentOrInfoForm Component_, typename Allocator_>
+class MixtureEdit;
 
 template <typename Source, typename Selection, typename SubSpace>
 class MixtureMarginal;
@@ -600,7 +604,8 @@ tagConditionalMixture(
  * Entries are read by index, `mixture[i]`, or in order through const iterators, and changed only
  * through this object's methods, which take an entry's index, as a ParticleSet's do (decisions.md
  * [mixture-entries]). Adding keeps every index and may invalidate every iterator; removal moves the
- * last entry into the gap, so an index is held only while nothing is removed.
+ * last entry into the gap, so an index is held only while nothing is removed. Merges and splits
+ * made through edit() keep every index until the edit commits (see MixtureEdit).
  *
  * toDensity() validates the weights, factorizes every component that has changed, and returns a
  * Mixture, which checks this object for changes: reading it after this object has changed in any
@@ -853,6 +858,8 @@ public:
     explicit MixtureParams(Allocator_ const & allocator)
         : m_entries(EntryAllocator(allocator))
         , m_weightScratch(ScalarAllocator(allocator))
+        , m_freeSlots(IndexAllocator(allocator))
+        , m_absorbed(FlagAllocator(allocator))
         , m_lineage(allocator)
     {}
 
@@ -926,6 +933,8 @@ public:
         , m_space{std::move(other.m_space)}
         , m_capacity{other.m_capacity}
         , m_weightScratch{std::move(other.m_weightScratch)}
+        , m_freeSlots{std::move(other.m_freeSlots)}
+        , m_absorbed{std::move(other.m_absorbed)}
         , m_lineage{std::move(other.m_lineage)}
     {
         other.m_stamp.touchShape();
@@ -939,6 +948,8 @@ public:
         , m_space{std::move(other.m_space)}
         , m_capacity{other.m_capacity}
         , m_weightScratch(ScalarAllocator(allocator))
+        , m_freeSlots(IndexAllocator(allocator))
+        , m_absorbed(FlagAllocator(allocator))
         , m_lineage{std::move(other.m_lineage), allocator}
     {
         other.m_stamp.touchShape();
@@ -984,6 +995,8 @@ public:
             {
                 // The entries take other's allocator, so the scratch does too.
                 m_weightScratch = std::move(other.m_weightScratch);
+                m_freeSlots = std::move(other.m_freeSlots);
+                m_absorbed = std::move(other.m_absorbed);
             }
             m_entries = std::move(other.m_entries);
             m_capacity = other.m_capacity;
@@ -1577,6 +1590,19 @@ public:
         }
     }
 
+    /** \returns an edit of this mixture, through which merges and splits keep every index until it
+     * commits (see MixtureEdit)
+     */
+    [[nodiscard]] MixtureEdit<Component_, Allocator_>
+    edit() &
+    {
+        return MixtureEdit<Component_, Allocator_>{*this};
+    }
+
+    /** An edit of a temporary would outlive it. */
+    void
+    edit() && = delete;
+
     /** Removes every entry for which \a pred(Entry const &), or \a pred(Index, Entry const &)
      * with the entry's position, is true.
      *
@@ -1868,8 +1894,12 @@ private:
         return {};
     }
 
-    using EntryAllocator = internal::ReBound<Allocator_, Entry>;    ///< allocates the entries
-    using ScalarAllocator = internal::ReBound<Allocator_, Scalar>;  ///< allocates the weight scratch
+    using EntryAllocator = internal::ReBound<Allocator_, Entry>;         ///< allocates the entries
+    using ScalarAllocator = internal::ReBound<Allocator_, Scalar>;       ///< allocates the weight scratch
+    using IndexAllocator = internal::ReBound<Allocator_, Index>;         ///< allocates an edit's free slots
+    using FlagAllocator = internal::ReBound<Allocator_, unsigned char>;  ///< allocates an edit's marks
+
+    friend class MixtureEdit<Component_, Allocator_>;  ///< an edit merges and splits in place
 
     /** Resizes a space with one resizable block to \a n, and checks that the sizes match. */
     void
@@ -1969,6 +1999,20 @@ private:
     Index
     mergeInto(Index k, Index a, Replacement && replacement)
     {
+        combine(k, a, std::forward<Replacement>(replacement));
+        bool const keepWasLast = k == size() - 1;
+        removeAt(a);
+        return keepWasLast ? a : k;
+    }
+
+    /** What merge() and MixtureEdit::merge() share: \a k's component is assigned \a replacement, a
+     * component or moments, its weight becomes the sum of \a k's and \a a's, and its lineage row
+     * the merge of both; \a a is left as it was.
+     */
+    template <typename Replacement>
+    void
+    combine(Index k, Index a, Replacement && replacement)
+    {
         assertIndex(k);
         assertIndex(a);
         m_stamp.touchShape();
@@ -1979,9 +2023,15 @@ private:
         m_lineage.merge(k, a, at(k).logWeight, at(a).logWeight);
         at(k).logWeight = weight.value();
         assignComponent(at(k), std::forward<Replacement>(replacement));
-        bool const keepWasLast = k == size() - 1;
-        removeAt(a);
-        return keepWasLast ? a : k;
+    }
+
+    /** Copies component \a from's lineage row over component \a to's, as MixtureEdit::split() gives
+     * each child its parent's; nothing without a lineage.
+     */
+    void
+    copyLineageRow(Index from, Index to)
+    {
+        m_lineage.moveRow(from, to);
     }
 
     /** A programmer error if \a count components would exceed the capacity, when there is one. */
@@ -2000,6 +2050,8 @@ private:
         auto const n = std::size_t(count);
         m_entries.reserve(n);
         m_weightScratch.reserve(n);
+        m_freeSlots.reserve(n);
+        m_absorbed.reserve(n);
     }
 
     /** A programmer error unless \a i indexes an entry. */
@@ -2113,6 +2165,10 @@ private:
     // Scratch, kept between calls: the weights pruneTail() and pruneToSize() order.
     internal::Buffer<Scalar, Allocator_> m_weightScratch;  ///< a copy of the log-weights being ordered
 
+    // Scratch of an open MixtureEdit, reserved with the entries.
+    internal::Buffer<Index, Allocator_> m_freeSlots;         ///< the stack of slots a split may fill
+    internal::Buffer<unsigned char, Allocator_> m_absorbed;  ///< nonzero for each slot whose component is absorbed
+
     LineageType m_lineage;  ///< how the components descend from those at the last startLineage()
 
     // Filled by the const factorize() for use by views.
@@ -2131,6 +2187,298 @@ private:
  */
 template <Space Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
 using GaussianMixtureParams = MixtureParams<Gaussian<Space_, Scalar_>, Allocator_>;
+
+/** \ingroup Distributions
+ * \brief Merges and splits of a mixture made with every index fixed, the absorbed components
+ * removed together when it commits.
+ *
+ * MixtureParams::edit() makes one. Its merge() makes \a keep the merge of two components, as
+ * MixtureParams::merge() does, but leaves \a absorb in its slot with a zero weight and pushes the
+ * slot onto a stack of free slots. Its split() pushes the parent's slot onto that stack, appends
+ * slots only while the stack holds fewer than the children, and puts the children in the slots at
+ * the top of the stack. No other entry moves, so an index the caller holds, such as the key of a
+ * cost kept between merges, names the same component until commit(). commit() removes the absorbed
+ * entries in one pass and keeps the order of the rest, as removeIf() does; the edit commits when it
+ * is destroyed if commit() has not been called. Nothing is rolled back: each merge and split leaves
+ * a valid mixture.
+ *
+ * The lineage follows each merge and split as it follows MixtureParams::merge() and split(). While
+ * the edit is open the mixture is a valid distribution, its absorbed components having zero weight,
+ * and may be read; size() counts their slots. Changing the mixture other than through the edit is a
+ * programmer error caught at the edit's next call (decisions.md [view-stamp]). A slot a split fills
+ * holds the child from then on, and one of the parent's children takes the parent's slot, though
+ * not necessarily the first.
+ *
+ * The stack and the marks of absorbed slots are scratch the mixture keeps beside its entries and
+ * reserves with them, so an edit of a mixture with a capacity allocates nothing. A split appends
+ * only when no slot is free, so the edit needs room for no more components than the mixture holds
+ * at once, absorbed ones excluded: merges made before a split make room for its children.
+ *
+ * \tparam Component_  the components' type, as MixtureParams takes it
+ * \tparam Allocator_  the mixture's allocator
+ *
+ * \sa MixtureParams::edit(), MixtureParams::merge(), MixtureParams::split()
+ */
+template <internal::ComponentOrInfoForm Component_, typename Allocator_ = DefaultAllocator>
+class MixtureEdit
+{
+public:
+
+    using ParamsType = MixtureParams<Component_, Allocator_>;  ///< the mixture it edits
+    using ComponentType = typename ParamsType::ComponentType;  ///< a component
+    using MomentsType = typename ParamsType::MomentsType;      ///< a mean and covariance together
+    using Entry = typename ParamsType::Entry;                  ///< one weighted component
+    using Scalar = typename ParamsType::Scalar;                ///< the scalar type
+    using Index = Eigen::Index;                                ///< Eigen's index type
+
+    MixtureEdit(MixtureEdit const &) = delete;  ///< an edit belongs to one scope
+
+    /** An edit belongs to one scope. */
+    MixtureEdit &
+    operator=(MixtureEdit const &) = delete;
+
+    /** Commits, unless commit() has been called. */
+    ~MixtureEdit()
+    {
+        commit();
+    }
+
+    /** \returns the number of slots, the mixture's size(): its components, absorbed ones included */
+    [[nodiscard]] Index
+    size() const
+    {
+        assertOpen();
+        return m_mixture->size();
+    }
+
+    /** \returns whether this edit absorbed the component in slot \a i, which a split may fill */
+    [[nodiscard]] bool
+    absorbed(Index i) const
+    {
+        assertOpen();
+        m_mixture->assertIndex(i);
+        return m_mixture->m_absorbed[std::size_t(i)] != 0;
+    }
+
+    /** \returns entry \a i, which must not be absorbed */
+    [[nodiscard]] Entry const &
+    operator[](Index i) const
+    {
+        assertLive(i);
+        return m_mixture->at(i);
+    }
+
+    /** \returns the component merge() makes of \a first and \a second, neither absorbed, without
+     * changing the mixture, as MixtureParams::merged() does
+     */
+    [[nodiscard]] ComponentType
+    merged(Index first, Index second) const
+    {
+        assertLive(first);
+        assertLive(second);
+        return m_mixture->merged(first, second);
+    }
+
+    /** Merges \a absorb into \a keep.
+     *
+     * \a keep's component becomes the collapse of both, weighted by their weights (see
+     * ComponentTraits), and its weight the sum of both weights, as by MixtureParams::merge().
+     * \a absorb keeps its slot, with a zero weight, until commit() or a split fills it.
+     */
+    void
+    merge(Index keep, Index absorb)
+    {
+        assertLive(keep);
+        assertLive(absorb);
+        mergeWith(keep, absorb, m_mixture->merged(keep, absorb));
+    }
+
+    /** Merges \a absorb into \a keep, whose component becomes \a component, as merge(keep, absorb)
+     * does otherwise.
+     */
+    void
+    merge(Index keep, Index absorb, ComponentType component)
+    {
+        mergeWith(keep, absorb, std::move(component));
+    }
+
+    /** Merges \a absorb into \a keep, whose moments become \a moments, as merge(keep, absorb) does
+     * otherwise. \a moments may refer to either component.
+     */
+    void
+    merge(Index keep, Index absorb, MomentsType moments)
+        requires(isGaussian<ComponentType>)
+    {
+        mergeWith(keep, absorb, std::move(moments));
+    }
+
+    /** Replaces component \a i with children.
+     *
+     * \a children is a non-empty range of (log relative weight, component) pairs, or of (log
+     * relative weight, moments) pairs for %Gaussian components, as MixtureParams::split() takes. The
+     * parent's weight is divided among the children in proportion to their relative weights, and
+     * each child takes the parent's lineage. \a children must not refer to this mixture's
+     * components.
+     *
+     * \returns the children's slots, in the order of \a children: the parent's, then free slots and
+     *          appended ones. The span is valid until the next merge(), split(), or commit().
+     */
+    template <std::ranges::forward_range R>
+    std::span<Index const>
+    split(Index i, R && children)
+    {
+        assertLive(i);
+        dropChildren();
+        EMRYS_FILTER_ASSERT(!std::ranges::empty(children));
+        auto & mixture = *m_mixture;
+        auto & slots = mixture.m_freeSlots;
+        auto & absorbed = mixture.m_absorbed;
+        auto relativeTotal = LogSumExp<Scalar>{};
+        Index count = 0;
+        for ([[maybe_unused]] auto && [logRelativeWeight, child] : children)
+        {
+            relativeTotal.add(logRelativeWeight);
+            ++count;
+        }
+        Scalar const logTotal = relativeTotal.value();
+        EMRYS_FILTER_ASSERT(isFinite(logTotal) && "relative weights must have a finite, nonzero sum");
+        Scalar const logBase = mixture.at(i).logWeight - logTotal;
+
+        // The parent's slot is free from here. Its lineage row stays, since it is each child's.
+        slots.push_back(i);
+        Index const firstAppended = mixture.size();
+        Index const appended = std::max(Index(0), count - Index(slots.size()));
+        mixture.assertCapacity(firstAppended + appended);
+        for (Index n = 0; n < appended; ++n)
+        {
+            slots.push_back(firstAppended + n);
+        }
+        auto const childSlots =
+            std::span<Index const>{slots.data() + (slots.size() - std::size_t(count)), std::size_t(count)};
+        mixture.m_stamp.touchShape();
+        std::size_t n = 0;
+        for (auto && [logRelativeWeight, child] : children)
+        {
+            Index const slot = childSlots[n++];
+            Scalar const logWeight = logBase + logRelativeWeight;
+            if (slot < firstAppended)
+            {
+                auto & entry = mixture.at(slot);
+                entry.logWeight = logWeight;
+                ParamsType::assignComponent(entry, child);
+                mixture.copyLineageRow(i, slot);
+                absorbed[std::size_t(slot)] = 0;
+            }
+            else
+            {
+                // Appended slots are at the top of the stack in increasing order, so each child
+                // appended lands in its slot.
+                EMRYS_FILTER_ASSERT(slot == mixture.size());
+                mixture.add(logWeight, child);
+                mixture.copyLineageRow(i, slot);
+                absorbed.push_back(0);
+            }
+        }
+        m_children = count;
+        record();
+        return childSlots;
+    }
+
+    /** Removes the absorbed components, keeping the order of the rest, and closes the edit; nothing
+     * after it but the destructor may be called. Called again, or by the destructor after it, it
+     * does nothing.
+     */
+    void
+    commit()
+    {
+        if (!m_open)
+        {
+            return;
+        }
+        assertOpen();
+        auto & mixture = *m_mixture;
+        mixture.m_stamp.touchShape();
+        static_cast<void>(mixture.compact([&](Index i) {
+            return mixture.m_absorbed[std::size_t(i)] != 0;
+        }));
+        mixture.m_freeSlots.clear();
+        mixture.m_absorbed.clear();
+        m_open = false;
+    }
+
+private:
+
+    friend ParamsType;  ///< only MixtureParams::edit() makes one
+
+    /** Opens an edit of \a mixture, with no slot absorbed. */
+    explicit MixtureEdit(ParamsType & mixture)
+        : m_mixture{&mixture}
+    {
+        // A second edit opened while this one is open fails this one's next check.
+        mixture.m_stamp.touchValues();
+        mixture.m_freeSlots.clear();
+        mixture.m_absorbed.assign(std::size_t(mixture.size()), 0);
+        record();
+    }
+
+    /** The body of merge(): \a keep becomes the merge with \a replacement, a component or moments,
+     * and \a absorb is marked absorbed with a zero weight and its slot pushed onto the stack.
+     */
+    template <typename Replacement>
+    void
+    mergeWith(Index keep, Index absorb, Replacement && replacement)
+    {
+        assertLive(keep);
+        assertLive(absorb);
+        dropChildren();
+        auto & mixture = *m_mixture;
+        mixture.combine(keep, absorb, std::forward<Replacement>(replacement));
+        mixture.at(absorb).logWeight = -Eigen::NumTraits<Scalar>::infinity();
+        mixture.m_absorbed[std::size_t(absorb)] = 1;
+        mixture.m_freeSlots.push_back(absorb);
+        record();
+    }
+
+    /** Pops the last split's children's slots, which the span it returned reads until now. */
+    void
+    dropChildren()
+    {
+        auto & slots = m_mixture->m_freeSlots;
+        slots.resize(slots.size() - std::size_t(m_children));
+        m_children = 0;
+    }
+
+    /** Records the mixture's stamp after a change this edit made. */
+    void
+    record()
+    {
+        m_seen = m_mixture->m_stamp.values();
+    }
+
+    /** A programmer error if the edit has committed or the mixture changed other than through it. */
+    void
+    assertOpen() const
+    {
+        EMRYS_FILTER_ASSERT(m_open && "the edit has committed");
+        EMRYS_FILTER_ASSERT(
+            m_mixture->m_stamp.values() == m_seen && "the mixture changed other than through its open edit"
+        );
+    }
+
+    /** A programmer error unless \a i indexes a slot whose component is not absorbed. */
+    void
+    assertLive([[maybe_unused]] Index i) const
+    {
+        assertOpen();
+        m_mixture->assertIndex(i);
+        EMRYS_FILTER_ASSERT(m_mixture->m_absorbed[std::size_t(i)] == 0 && "the component was absorbed by this edit");
+    }
+
+    ParamsType * m_mixture;  ///< the mixture edited, which outlives the edit
+    Index m_children = 0;    ///< the last split's children, whose slots stay on the stack until the next call
+    unsigned m_seen = 0;     ///< the mixture's count of changes after this edit's last change
+    bool m_open = true;      ///< whether commit() has yet to run
+};
 
 /** \ingroup Distributions
  * \brief The density of a Mixture whose components have been factorized: a read-only view.

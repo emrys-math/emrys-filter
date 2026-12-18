@@ -4,6 +4,10 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ## [Unreleased]
 
+### Added
+
+- `MixtureParams::edit()` returns a `MixtureEdit`, through which merges and splits keep every index until the edit commits, at `commit()` or the end of its scope ([#145](https://github.com/emrys-math/emrys-filter/issues/145)). Its `merge(keep, absorb)` takes the same arguments as `MixtureParams::merge()` but leaves `absorb` in its slot with a zero weight, and its `split(i, children)` puts the children in slots that merges freed, the parent's among them, appending only when none is free, and returns the children's slots. No other component moves, so a reduction can key a cache of merge costs by index. The commit removes the absorbed components in one pass and keeps the order of the rest, and the lineage follows every merge and split as it does through `merge()` and `split()`. A mixture with a capacity edits without allocating, and merges made before a split make room for its children within the capacity. `MixtureParams::merge()` and `split()` are unchanged.
+
 ## [0.3.0] - 2026-12-17
 
 Why this release: Lie groups as spaces.

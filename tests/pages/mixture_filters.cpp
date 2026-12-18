@@ -1,7 +1,8 @@
 // The code that docs/mixture-filters.md shows: tools/page_snippets.py copies
 // each region into the page. The first test finds a target somewhere in a box
 // from its ranges to three beacons; the second is the outlier problem of
-// examples/gaussian_mixture.cpp on a set path.
+// examples/gaussian_mixture.cpp on a set path; the third merges under an
+// edit.
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -189,6 +190,31 @@ TEST(PagesMixtureFilters, OutliersByMixtureNoise) {
     Emrys::ValueVector<State> const after =
         collapsed.state()[0].component.mean();
     EXPECT_LT((after - before).head<2>().norm(), 3.0);
+}
+
+TEST(PagesMixtureFilters, EditKeepsEveryIndex) {
+    auto mixture = Emrys::GaussianMixtureParams<Position>{};
+    for (int i = 0; i < 4; ++i) {
+        mixture.add(
+            0.0,
+            Eigen::Vector2d::Constant(double(i)),
+            Eigen::Matrix2d::Identity());
+    }
+
+    // snippet: edit
+    {
+        // Each merge leaves the other indices as they were, so 2 and 3
+        // still name the components they named before the first merge.
+        auto edit = mixture.edit();
+        edit.merge(0, 1);
+        edit.merge(2, 3);
+    }
+    // The edit committed at the end of its scope: two components remain.
+    // end snippet: edit
+
+    ASSERT_EQ(mixture.size(), 2);
+    EXPECT_TRUE(
+        mixture[1].component.mean().isApprox(Eigen::Vector2d::Constant(2.5)));
 }
 
 }  // namespace

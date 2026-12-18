@@ -70,6 +70,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/moments.cpp
     Distributions/gaussian.cpp
     Distributions/gaussian_mixture.cpp
+    Distributions/mixture_edit.cpp
     Distributions/particle_set.cpp
     Distributions/sampling.cpp
     Distributions/roots.cpp

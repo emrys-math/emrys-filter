@@ -2,7 +2,7 @@
 // autonomous multiple model filter with its mode floor ([autonomous-multiple-model]), and a mixture of IMMs
 // ([component-first], [filters-and-recursions]) over pmr states take their allocators and step within their
 // resources after warm-up, with fixed-step models too [fixed-step-models], and so do fixed-lag IMM and Gaussian mixture
-// smoothing ([smoothing]). Part of
+// smoothing ([smoothing]), as does an edit of a mixture that merges and splits. Part of
 // the allocation test target; the counters and fixtures are in allocation.h.
 
 #include <EmrysFilter/Core/Allocation.h>
@@ -23,6 +23,7 @@
 
 #include "allocation.h"
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <type_traits>
@@ -256,6 +257,37 @@ TEST(Allocation, MixtureCopyKeepsItsSourcesResourceAndCapacity)
         },
         &resource
     );
+}
+
+// An edit of a pmr mixture with a capacity merges and splits, with its lineage kept, in the scratch
+// the mixture reserves with its entries, so it allocates nothing after the first [allocation].
+TEST(Allocation, MixtureEditStepsWithinItsResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto mixture = GaussianMixtureParams<State, double, Pmr>{Capacity{4}, allocator};
+    Matrix4 const covariance = makeInitial().covarianceLower();
+    auto const children = std::array{
+        std::pair{0.0, Emrys::Moments<State>{Vector4::Constant(10.0), covariance}},
+        std::pair{0.0, Emrys::Moments<State>{Vector4::Constant(20.0), covariance}},
+        std::pair{0.0, Emrys::Moments<State>{Vector4::Constant(30.0), covariance}}
+    };
+    expectStepsAllocateNothing(
+        [&](int) {
+            mixture.clear();
+            for (int i = 0; i < 4; ++i)
+            {
+                mixture.add(0.0, Vector4::Constant(double(i)), covariance);
+            }
+            mixture.startLineage();
+            auto edit = mixture.edit();
+            edit.merge(0, 1);
+            edit.merge(2, 3);
+            ASSERT_EQ(edit.split(0, children).size(), 3U);
+        },
+        &resource
+    );
+    EXPECT_EQ(mixture.size(), 4);
 }
 
 template <typename Quiet, typename Agile>

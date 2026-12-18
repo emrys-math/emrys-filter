@@ -144,6 +144,20 @@ Emrys::GaussianParams<State> const merged = kept.state().merged(0, 1);
 kept.state().merge(0, 1);
 ```
 
+`merge()` moves the last component into the place of the one it absorbs, so an index held across merges, such as the key of a cost kept for each pair, can name a different component after one. Under an edit every index stays until the edit commits: a merge leaves the absorbed component in its slot with no weight, a split puts its children in the slots that merges freed before it appends any, and the commit removes the absorbed components and keeps the order of the rest.
+
+<!-- snippet: tests/pages/mixture_filters.cpp edit -->
+```cpp
+{
+    // Each merge leaves the other indices as they were, so 2 and 3
+    // still name the components they named before the first merge.
+    auto edit = mixture.edit();
+    edit.merge(0, 1);
+    edit.merge(2, 3);
+}
+// The edit committed at the end of its scope: two components remain.
+```
+
 A noise whose components are the values of a mode axis, an outlier process with memory, is the subject of [multiple-models.md](multiple-models.md).
 
 ## Other components
