@@ -390,9 +390,10 @@ TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
     );
 }
 
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // Writes whose selections overlap, or leave a repetition unwritten, do not partition the state,
 // which is asserted when the model meets it.
-TEST(SelectedWrites, WritesThatDoNotPartitionAssert)
+TEST(SelectedWritesDeathTest, WritesThatDoNotPartitionAssert)
 {
     auto const overlapping =
         blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, path<Fleet>[Eigen::seqN(0, 2)]));
@@ -400,6 +401,7 @@ TEST(SelectedWrites, WritesThatDoNotPartitionAssert)
     auto const missing = blockwise(partOf(turnAll, 0.3, path<Fleet>[1]), partOf(hold, 0.05, on<First>(path<Fleet>[0])));
     EXPECT_DEATH(std::ignore = Emrys::propagate(methods::linearized(), fleetPrior(), missing, 0.5), "partitions");
 }
+#endif
 
 // A batched function that writes a list of repetitions, a column per point, propagates as its
 // per-point form under a sigma-point method (tests/Filters/selected_filters.cpp moves particles by one).

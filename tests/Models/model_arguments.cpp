@@ -288,8 +288,15 @@ TEST(NamedArguments, SureMarksAKnownInput)
     EXPECT_EQ(landmarks.space.count(), 2);
     EXPECT_EQ(landmarks.value.size(), 4);
     static_assert(internal::isSure<std::remove_cvref_t<decltype(landmarks)>> && !internal::isSure<Eigen::Vector2d>);
+}
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+// sure<Tag>(value) refuses a value whose size is not the space's.
+TEST(NamedArgumentsDeathTest, SureRefusesAValueOfAnotherSize)
+{
     EXPECT_DEATH(std::ignore = sure<Position>(Eigen::VectorXd::Ones(3).eval()), "value in its space");
 }
+#endif
 
 // The names a model reads a block under must retract as the block does: a tag over the block's own
 // library space, the block's tag, or a tag derived from it; a composite or repeated tag by its parts.

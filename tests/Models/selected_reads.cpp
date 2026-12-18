@@ -484,9 +484,10 @@ TEST(SelectedReads, AReturnedJacobianIsOverTheSelection)
     );
 }
 
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // A repetition the block lacks, and a coordinate read by two items, are refused when the model
 // meets the state.
-TEST(SelectedReads, SelectionAsserts)
+TEST(SelectedReadsDeathTest, SelectionAsserts)
 {
     auto const beyond = measurementModel(
         sighting,
@@ -509,3 +510,4 @@ TEST(SelectedReads, SelectionAsserts)
         "must not read a coordinate twice"
     );
 }
+#endif

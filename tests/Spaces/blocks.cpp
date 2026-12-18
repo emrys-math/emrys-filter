@@ -475,9 +475,10 @@ TEST(Blocks, Zeros)
     EXPECT_EQ(v.sum(), 1.0);
 }
 
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // A vector or matrix whose size is not the space's, and a repetition the block lacks, are refused
 // where the sizes are known only at run time.
-TEST(Blocks, SizeMismatchAsserts)
+TEST(BlocksDeathTest, SizeMismatchAsserts)
 {
     auto const space = World{Position{}, Landmarks{Eigen::Index{4}}, Heading{}};
     Eigen::VectorXd const x = Eigen::VectorXd::Zero(6);
@@ -491,7 +492,7 @@ TEST(Blocks, SizeMismatchAsserts)
 
 // A list or a sequence that names a repetition the block lacks, one that names a repetition twice,
 // and one that names more repetitions than the block has are refused.
-TEST(Blocks, SelectionAsserts)
+TEST(BlocksDeathTest, SelectionAsserts)
 {
     auto const convoy = Convoy{Position{}, Fleet{Vehicle{}, 2}};
     Eigen::VectorXd const x = Eigen::VectorXd::Zero(8);
@@ -503,3 +504,4 @@ TEST(Blocks, SelectionAsserts)
     auto const tooMany = std::vector<int>{0, 1, 0};
     EXPECT_DEATH(std::ignore = idx<Fleet>(convoy, tooMany), "more repetitions than the block has");
 }
+#endif

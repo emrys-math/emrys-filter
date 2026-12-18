@@ -567,10 +567,11 @@ TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
     );
 }
 
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // Parts that read different repetitions under one name are refused when the blockwise model meets the
 // state: two integers, two lists of the same repetitions in another order, and the parts of a
 // blockwise model that is placed, of measurement models and of process models.
-TEST(SelectedPlacement, PartsThatDisagreeAssert)
+TEST(SelectedPlacementDeathTest, PartsThatDisagreeAssert)
 {
     Eigen::Vector2d const observed{7.0, 1.7};
     auto const integers = blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[2]));
@@ -599,7 +600,7 @@ TEST(SelectedPlacement, PartsThatDisagreeAssert)
 
 // A blockwise model reads no coordinate twice, as a model does not: a part that reads one repetition
 // beside a part that reads the whole block under the block's name is refused when it meets the state.
-TEST(SelectedPlacement, APartBesideOneThatReadsTheWholeBlockAsserts)
+TEST(SelectedPlacementDeathTest, APartBesideOneThatReadsTheWholeBlockAsserts)
 {
     auto const overlapping = blockwise(rangeTo(path<Landmarks>[1]), spreadOf(path<Landmarks>));
     EXPECT_DEATH(
@@ -608,3 +609,4 @@ TEST(SelectedPlacement, APartBesideOneThatReadsTheWholeBlockAsserts)
         "must not read a coordinate twice"
     );
 }
+#endif
