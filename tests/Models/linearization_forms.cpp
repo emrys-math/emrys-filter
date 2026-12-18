@@ -209,6 +209,20 @@ TEST(LinearizationForms, ASemidefiniteInputKeepsTheExplainedPart)
     EXPECT_LT((sum - plain.covarianceLower()).norm(), 1e-14);
 }
 
+// The solve of S^T X = Psi for a root of one coordinate, in each of its branches: a positive root by the
+// triangular solve, a negative one by its own case, X = Psi / S, which is what the LDLT of S S^T applied to
+// S Psi gives, and a zero root, a coordinate known exactly, by zero, as the LDLT's zero pivot gives.
+TEST(LinearizationForms, AOneCoordinateRootSolvesInEachSign)
+{
+    Eigen::Matrix<double, 1, 2> const whitened{3.0, -1.5};
+    auto const solve = [&](double s) {
+        return Emrys::internal::solveWithRoot<Eigen::Matrix<double, 1, 2>>(Eigen::Matrix<double, 1, 1>{s}, whitened);
+    };
+    EXPECT_TRUE(solve(2.0).isApprox(whitened / 2.0));
+    EXPECT_TRUE(solve(-2.0).isApprox(whitened / -2.0));
+    EXPECT_TRUE(solve(0.0).isZero());
+}
+
 // [covariance-update-forms]'s fix through the low-level update(): a fix of the first coordinate with additive noise
 // of variance 1e-12, which the transform adds to N, against a prior of variance 1e6 correlated 0.999999 with
 // the second. updates::joseph() takes R as the propagation's N, a product, rather than recovering it from

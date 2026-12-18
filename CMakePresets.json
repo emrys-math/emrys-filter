@@ -72,6 +72,16 @@
       }
     },
     {
+      "name": "gcc-optimized",
+      "displayName": "GCC (Ninja), the tests at -O2 with NDEBUG",
+      "inherits": "gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
+        "EMRYS_FILTER_TEST_COMPILE_ERRORS": "OFF"
+      }
+    },
+    {
       "name": "clang-libcxx",
       "displayName": "Clang (Ninja) with libc++",
       "inherits": "clang",
@@ -114,6 +124,7 @@
     { "name": "gcc-compile-errors", "configurePreset": "gcc", "targets": ["emrys_filter_compile_errors"] },
     { "name": "msvc-compile-errors", "configurePreset": "msvc", "targets": ["emrys_filter_compile_errors"] },
     { "name": "gcc-no-exceptions", "configurePreset": "gcc-no-exceptions" },
+    { "name": "gcc-optimized", "configurePreset": "gcc-optimized" },
     { "name": "clang-libcxx", "configurePreset": "clang-libcxx" },
     { "name": "apple-clang", "configurePreset": "apple-clang" },
     { "name": "clang-bench", "configurePreset": "clang-bench", "targets": ["benchmark"] },
@@ -157,6 +168,7 @@
       }
     },
     { "name": "gcc-no-exceptions", "inherits": "base", "configurePreset": "gcc-no-exceptions" },
+    { "name": "gcc-optimized", "inherits": "base", "configurePreset": "gcc-optimized" },
     { "name": "clang-libcxx", "inherits": "base", "configurePreset": "clang-libcxx" },
     { "name": "apple-clang", "inherits": "base", "configurePreset": "apple-clang" }
   ],
@@ -230,6 +242,14 @@
         { "type": "configure", "name": "gcc-no-exceptions" },
         { "type": "build", "name": "gcc-no-exceptions" },
         { "type": "test", "name": "gcc-no-exceptions" }
+      ]
+    },
+    {
+      "name": "gcc-optimized",
+      "steps": [
+        { "type": "configure", "name": "gcc-optimized" },
+        { "type": "build", "name": "gcc-optimized" },
+        { "type": "test", "name": "gcc-optimized" }
       ]
     },
     {

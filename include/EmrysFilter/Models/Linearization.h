@@ -259,7 +259,7 @@ isInvertibleTriangular(Eigen::MatrixBase<Derived> const & root)
  * \a whitened, \f$ \Psi \f$, \f$ S^{-T} \Psi = P^{-1} \Sigma_{xy} \f$ where \f$ S \f$ is invertible, so
  * that \f$ X^T = \Psi^T S^{-1} \f$ is the Jacobian of the root form (decisions.md [linearization-forms]): by a
  * triangular solve when \f$ S \f$ is triangular with a positive diagonal, as a form's own axes give it, in
- * either triangle, and otherwise by a pivoted LDLT of
+ * either triangle, by a division for a root of one coordinate, and otherwise by a pivoted LDLT of
  * \f$ P = S S^T \f$ applied to \f$ \Sigma_{xy} = S \Psi \f$, which allocates nothing on a bounded size.
  * Where a semidefinite input's root has a zero column, whose row of \f$ \Psi \f$ is zero, the LDLT
  * drops the directions \f$ P \f$ does not span, and any solution serves: they differ only in
@@ -283,6 +283,21 @@ solveWithRoot(Eigen::MatrixBase<Root> const & root, Eigen::MatrixBase<Whitened> 
         else if (isInvertibleTriangular<Eigen::Upper>(root))
         {
             solveInPlace(root.template triangularView<Eigen::Upper>().transpose(), result);
+        }
+        else if constexpr (Root::RowsAtCompileTime == 1)
+        {
+            // A root of one coordinate that is not positive: S^T X = Psi is a division, and a zero root
+            // gives zero, as the LDLT's zero pivot does. GCC at -O2 reads the LDLT's one transposition
+            // of a 1x1 as a swap past its end (#133).
+            auto const s = root(0, 0);
+            if (s != typename Root::Scalar(0))
+            {
+                result /= s;
+            }
+            else
+            {
+                result.setZero();
+            }
         }
         else
         {
