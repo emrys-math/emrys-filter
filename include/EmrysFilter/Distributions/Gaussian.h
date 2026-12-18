@@ -12,6 +12,7 @@
 
 #include <expected>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -1718,7 +1719,20 @@ public:
     [[nodiscard]] auto
     mean() const
     {
-        return source().mean()(indices());
+        if constexpr (requires(IndexVectorType const & i) {
+                          requires IndexVectorType::RowsAtCompileTime == Eigen::Dynamic;
+                          i.data();
+                      })
+        {
+            // The indices borrowed, as the expression already must not outlive the marginal: Eigen's indexed
+            // view copies an index vector, and GCC at -O2 allows the copy's run-time size to be negative (#133).
+            auto const & selected = indices();
+            return source().mean()(std::span<Index const>{selected.data(), std::size_t(selected.size())});
+        }
+        else
+        {
+            return source().mean()(indices());
+        }
     }
 
     /** \returns the selected block of the source's covariance, read from its lower triangle, as a

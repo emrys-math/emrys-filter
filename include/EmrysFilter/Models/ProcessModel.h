@@ -86,7 +86,12 @@ public:
         }
         else
         {
-            m_counts.segment(rows.start, rows.size) += 1;
+            // A coefficient at a time: a segment sized at run time takes Eigen's vectorized loop, whose packet
+            // branches GCC at -O2 reads past a small array's end (#133).
+            for (Eigen::Index i = rows.start; i < rows.start + rows.size; ++i)
+            {
+                ++m_counts[i];
+            }
         }
     }
 

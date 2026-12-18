@@ -498,10 +498,54 @@ private:
     gatherInner(In const & inSpace, InnerIn const & inner, X const & x, std::tuple<Names...> *)
     {
         typename Moments<InnerIn, T>::VectorType result(valueDimension(inner));
-        ((result.middleRows(blockRows<Names>(inner).start, blockRows<Names>(inner).size) =
-              x.middleRows(blockRows<Names>(inSpace).start, blockRows<Names>(inSpace).size)),
-         ...);
+        (copyBlock<false, false, Names>(result, inner, x, inSpace), ...);
         return result;
+    }
+
+    /** Copies the rows of the block \a Name, or its columns if \a Columns, from \a source, laid out as
+     * \a sourceSpace, to \a target, laid out as \a targetSpace, in values or, if \a Difference, in
+     * differences: as blocks of a fixed size at fixed places where both layouts fix them when the code
+     * is compiled (staticRows()). A block sized at run time takes Eigen's vectorized loop, whose packet
+     * branches GCC at -O2 reads past a small matrix's end (#133).
+     */
+    template <
+        bool Difference,
+        bool Columns,
+        typename Name,
+        typename Target,
+        typename TargetSpace,
+        typename Source,
+        typename SourceSpace>
+    static void
+    copyBlock(Target & target, TargetSpace const & targetSpace, Source const & source, SourceSpace const & sourceSpace)
+    {
+        constexpr StaticRows To = staticRows<Difference, TargetSpace, Name>();
+        constexpr StaticRows From = staticRows<Difference, SourceSpace, Name>();
+        if constexpr (To.known() && From.known())
+        {
+            static_assert(To.size == From.size);
+            if constexpr (Columns)
+            {
+                target.template middleCols<To.size>(To.start) = source.template middleCols<From.size>(From.start);
+            }
+            else
+            {
+                target.template middleRows<To.size>(To.start) = source.template middleRows<From.size>(From.start);
+            }
+        }
+        else
+        {
+            BlockRows const to = Difference ? differenceBlockRows<Name>(targetSpace) : blockRows<Name>(targetSpace);
+            BlockRows const from = Difference ? differenceBlockRows<Name>(sourceSpace) : blockRows<Name>(sourceSpace);
+            if constexpr (Columns)
+            {
+                target.middleCols(to.start, to.size) = source.middleCols(from.start, from.size);
+            }
+            else
+            {
+                target.middleRows(to.start, to.size) = source.middleRows(from.start, from.size);
+            }
+        }
     }
 
     /** \returns \f$ \sum_k H_k x_k + c \f$, a difference of the output \a outSpace, in \a T */
@@ -563,9 +607,7 @@ private:
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
         Matrix result = constantJacobian<Scalar>(inSpace, outSpace);
         [&]<typename... Names>(std::tuple<Names...> *) {
-            ((result.middleCols(differenceBlockRows<Names>(inSpace).start, differenceBlockRows<Names>(inSpace).size) =
-                  jacobian.middleCols(differenceBlockRows<Names>(inner).start, differenceBlockRows<Names>(inner).size)),
-             ...);
+            (copyBlock<true, true, Names>(result, inSpace, jacobian, inner), ...);
         }(static_cast<CompositeBlocks<InnerIn> *>(nullptr));
         return result;
     }

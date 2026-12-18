@@ -1336,6 +1336,66 @@ differenceBlockRows(Space const & space)
     });
 }
 
+/** The rows a path names in a state, in its values or, if \a Difference, in its differences, where they are one
+ * block of a fixed size at a fixed place when the code is compiled: \a size rows from \a start, or, with \a start
+ * negative, not known.
+ */
+struct StaticRows
+{
+    int start = -1;  ///< the first row, or negative where it is not known
+    int size = 0;    ///< the number of rows
+
+    /** \returns whether the rows are known */
+    [[nodiscard]] constexpr bool
+    known() const
+    {
+        return start >= 0;
+    }
+};
+
+/** Whether the TagPath \a Path continues inside a repeated block, past its tag: its rows are not known when the code
+ * is compiled, and the path is left to be located, or refused, where the step reads it.
+ */
+template <typename Path>
+inline constexpr bool continuesInsideRepeated = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Tags>
+inline constexpr bool continuesInsideRepeated<TagPath<Tags...>> = repeatedTagPosition<Tags...>() + 1 < sizeof...(Tags);
+
+/// \endcond
+
+/** \returns the rows that the path \a Path, WholeSpace for the state itself, names in a state in \a Space, in its
+ * values or, if \a Difference, in its differences, where they are known when the code is compiled (StaticRows)
+ */
+template <bool Difference, typename Space, typename Path>
+[[nodiscard]] consteval StaticRows
+staticRows()
+{
+    constexpr int StateSize =
+        Difference ? valueDimensionAtCompileTime<DifferenceSpace<Space>> : valueDimensionAtCompileTime<Space>;
+    if constexpr (std::is_same_v<Path, WholeSpace>)
+    {
+        return StateSize == Eigen::Dynamic ? StaticRows{} : StaticRows{0, StateSize};
+    }
+    else if constexpr (continuesInsideRepeated<Path>)
+    {
+        return {};
+    }
+    else
+    {
+        constexpr ResolvedIndex at = ResolvePath<Space, Path, Difference>::value;
+        if constexpr (!at.staticOffset || at.resizable || at.stride != 0 || at.size <= 0)
+        {
+            return {};
+        }
+        else
+        {
+            return {at.offset, at.size};
+        }
+    }
+}
+
 /** \returns the rows in \a space of repetition \a element of the repeated block that the path \a P
  * runs through, or of the block the rest of the path names within it, in an operand of values, or
  * of differences if \a Difference

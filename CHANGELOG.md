@@ -11,7 +11,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
-- GCC no longer warns `-Warray-bounds` from the headers at `-O2` when a transform's result in the root form, over an input of one coordinate, gives its Jacobian ([#133](https://github.com/emrys-math/emrys-filter/issues/133)).
+- GCC no longer warns from the headers at `-O2` ([#133](https://github.com/emrys-math/emrys-filter/issues/133)): `-Warray-bounds` when a transform's result in the root form, over an input of one coordinate, gives its Jacobian, when a Kalman update reads part of a small state, when `affine()` gathers its function's input or forms its Jacobian, and when a process model's blocks are checked to partition the state; and `-Wstringop-overflow` on the mean of a marginal of a selection sized at run time.
 
 ## [0.3.0] - 2026-12-17
 

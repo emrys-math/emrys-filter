@@ -82,13 +82,24 @@ stateReadCovariance(Eigen::MatrixBase<Lower> const & lower, Reads const & reads)
         }
         else
         {
-            Eigen::Index const after = n - Start - Size;
             result.template topRows<Start>() = lower.template block<Size, Start>(Start, 0).transpose();
             auto own = result.template middleRows<Size>(Start);
             own.template triangularView<Eigen::Lower>() = lower.template block<Size, Size>(Start, Start);
             own.template triangularView<Eigen::StrictlyUpper>() =
                 lower.template block<Size, Size>(Start, Start).transpose();
-            result.bottomRows(after) = lower.template middleCols<Size>(Start).bottomRows(after);
+            if constexpr (Result::RowsAtCompileTime != Eigen::Dynamic)
+            {
+                // The rows after the run, as a block of fixed size: a block sized at run time takes Eigen's
+                // vectorized loop, whose packet branches GCC at -O2 reads past a small matrix's end (#133).
+                constexpr int After = Result::RowsAtCompileTime - Start - Size;
+                result.template bottomRows<After>() =
+                    lower.template middleCols<Size>(Start).template bottomRows<After>();
+            }
+            else
+            {
+                Eigen::Index const after = n - Start - Size;
+                result.bottomRows(after) = lower.template middleCols<Size>(Start).bottomRows(after);
+            }
         }
         return result;
     }
