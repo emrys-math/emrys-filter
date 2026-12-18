@@ -2815,13 +2815,15 @@ struct GivenAncestors
 };
 
 // A space for the particle history, its scalar, and the value of particle j at record s: distinct for
-// every pair.
+// every pair. A value has the size of every value of the axis, two coordinates or a quaternion's
+// four, even where the space's is set at run time: copied from a vector sized at run time, two floats
+// go through Eigen's four-float store, which GCC 14 at -O2 warns reads past them.
 template <typename Space_, typename Scalar_>
 struct ParticleAxis
 {
     using Space = Space_;
     using Scalar = Scalar_;
-    using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
+    using Vector = Eigen::Matrix<Scalar, std::is_same_v<Space, EmrysTest::UnitQuaternion<>> ? 4 : 2, 1>;
 
     static Space
     space()
@@ -2851,7 +2853,7 @@ struct ParticleAxis
         }
         else
         {
-            return Vector{{Scalar(10 * s + j), Scalar(-(10 * s + j))}};
+            return Vector{Scalar(10 * s + j), Scalar(-(10 * s + j))};
         }
     }
 };
