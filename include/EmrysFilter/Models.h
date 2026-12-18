@@ -24,7 +24,8 @@
  * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian and UdSteps.h those of the
  * U-D form [gaussian-forms]; Batched.h marks a function that takes every point at once [batched-functions];
  * Increments.h holds a process model's function that returns the increment of the blocks it writes, and
- * IncrementBlocks.h moves those blocks by it [increment-models]; and
+ * IncrementBlocks.h moves those blocks by it [increment-models]; TimeDerivatives.h holds one that returns their time
+ * derivative, which it integrates over the step [time-derivative-models]; and
  * Hessians.h gives a function's Hessians at its inputs' means, which NonlinearSplit.h reads to split a mixture's
  * components before a measurement's update by how far the measurement is from affine over each [splitting-hooks].
  *
@@ -92,6 +93,7 @@
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/Simulation.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
+#include <EmrysFilter/Models/TimeDerivatives.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Models/UdSteps.h>
 #include <EmrysFilter/Models/TransformArgs.h>

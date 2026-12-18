@@ -27,6 +27,7 @@
 #include <EmrysFilter/Models/ByMode.h>
 #include <EmrysFilter/Models/Increments.h>
 #include <EmrysFilter/Models/PointOutput.h>
+#include <EmrysFilter/Models/TimeDerivatives.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Indexing.h>
@@ -1614,6 +1615,7 @@ enum class NamedArgumentKind
     batched,
     writesJacobians,
     returnsIncrement,
+    returnsTimeDerivative,
     discreteNoise  ///< internal: a built-in process model's closed-form noise over the step
 };
 
@@ -1720,6 +1722,11 @@ inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ReturnsIncre
     NamedArgumentKind::returnsIncrement
 };
 
+template <typename Step>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ReturnsTimeDerivative<Step>>{
+    NamedArgumentKind::returnsTimeDerivative
+};
+
 // writesHessians() is writesJacobians() with the Hessians too, so it takes its place.
 template <>
 inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<WritesHessians>{NamedArgumentKind::writesJacobians};
@@ -1782,7 +1789,7 @@ struct NamedArgumentSet
         (NamedArgument<NamedArguments> && ...),
         "a model takes its function and then its named arguments, in any order: reads(), writes(), affine(), "
         "additiveNoise(), continuousNoise(), logLikelihood(), sample(), outputSpace(), batched(), "
-        "writesJacobians() or writesHessians(), and returnsIncrement()"
+        "writesJacobians() or writesHessians(), returnsIncrement(), and returnsTimeDerivative()"
     );
 
     /** The kinds given, in order. */
@@ -1823,12 +1830,14 @@ struct NamedArgumentSet
 
     static_assert(distinct(), "a model takes each named argument at most once");
 
-    /** Whether batched(), writesJacobians(), or returnsIncrement() is given, which say how the model's function
-     * is called.
+    /** Whether batched(), writesJacobians(), returnsIncrement(), or returnsTimeDerivative() is given, which say how
+     * the model's function is called.
      */
-    static constexpr bool callsFunction = position(NamedArgumentKind::batched) < sizeof...(NamedArguments)
-                                       || position(NamedArgumentKind::writesJacobians) < sizeof...(NamedArguments)
-                                       || position(NamedArgumentKind::returnsIncrement) < sizeof...(NamedArguments);
+    static constexpr bool callsFunction =
+        position(NamedArgumentKind::batched) < sizeof...(NamedArguments)
+        || position(NamedArgumentKind::writesJacobians) < sizeof...(NamedArguments)
+        || position(NamedArgumentKind::returnsIncrement) < sizeof...(NamedArguments)
+        || position(NamedArgumentKind::returnsTimeDerivative) < sizeof...(NamedArguments);
 
     /** Whether the named argument of kind \a K is given. */
     template <NamedArgumentKind K>
@@ -1888,23 +1897,183 @@ inline constexpr bool readsEachWritten<R, WritesItems<Items...>> =
 
 /// \endcond
 
-/** Whether \a Named is batched(), writesJacobians(), or returnsIncrement(), which say how a model's function is
- * called.
+/** Whether \a Named is batched(), writesJacobians(), returnsIncrement(), or returnsTimeDerivative(), which say how
+ * a model's function is called.
  */
 template <typename Named>
 inline constexpr bool isFunctionCall =
     namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::batched
     || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::writesJacobians
-    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::returnsIncrement;
+    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::returnsIncrement
+    || namedArgumentKind<std::remove_cvref_t<Named>> == NamedArgumentKind::returnsTimeDerivative;
 
-/** \returns \a make called with \a function as batched(), writesJacobians(), and returnsIncrement() among
- * \a namedArguments say it is called, and the other named arguments: how a model given its function takes them
- * (decisions.md [argument-wrappers], [batched-functions], [increment-models]). The facts combine here alone, in
- * one object: a BatchedFunction, which also carries writesJacobians() and returnsIncrement(); for a function at
- * one point that returns an increment, an IncrementFunction, or beside writesJacobians() or writesHessians() an
- * IncrementJacobiansFunction; and otherwise a WritesJacobiansFunction. Checks that a model given
- * returnsIncrement() reads each block it writes, as its increment moves the value read, and takes affine() only
- * on linear blocks.
+/** Whether \a Name is among the names of the tuple \a Names. */
+template <typename Name, typename Names>
+inline constexpr bool namesHave = blockPosition<Name, Names> < std::tuple_size_v<Names>;
+
+/** The tag of the noise that the part \a Part of continuousNoise() names, where the function of a model given
+ * returnsTimeDerivative() reads it as an input and \a Written, the model's output space, holds no block of its name
+ * at any depth: a tuple of the tag for <tt>on<Tag>(qc)</tt> of one tag with no selection, and otherwise an empty
+ * one (decisions.md [time-derivative-models]).
+ */
+template <typename Part, typename Written>
+struct NoiseTagOf
+{
+    using type = std::tuple<>;  ///< no tag of the noise
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X, typename Path, typename Written>
+    requires(std::is_same_v<AsTagPath<Path>, TagPath<PathTag<Path>>> && countTag<PathTag<Path>, Written>() == 0)
+struct NoiseTagOf<OnPath<X, Path, NoSelection>, Written>
+{
+    using type = std::tuple<PathTag<Path>>;  ///< the tag of the noise
+};
+
+/// \endcond
+
+/** The tags of the noise of the continuousNoise() \a Noise that a model given returnsTimeDerivative(), writing the
+ * output space \a Written, reads as inputs, a tuple, as \c type: none for NoNamedArgument.
+ */
+template <typename Noise, typename Written>
+struct NoiseTagsOf
+{
+    using type = std::tuple<>;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Parts, typename Written>
+struct NoiseTagsOf<ContinuousNoise<Parts...>, Written>
+{
+    /// the tags, in the order of the parts
+    using type =
+        decltype(std::tuple_cat(std::declval<typename NoiseTagOf<std::remove_cvref_t<Parts>, Written>::type>()...));
+};
+/// \endcond
+
+/** The reads() of the items in the tuple \a Items, as \c type. */
+template <typename Items>
+struct ReadsOfItems;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Items>
+struct ReadsOfItems<std::tuple<Items...>>
+{
+    using type = Reads<Items...>;  ///< the reads()
+};
+/// \endcond
+
+/** The reads() \a R without the items read under a name in the tuple \a Names, as \c type. */
+template <typename R, typename Names>
+struct ReadsWithout;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Items, typename Names>
+struct ReadsWithout<Reads<Items...>, Names>
+{
+    /** The items kept, a tuple. */
+    using Kept = decltype(std::tuple_cat(
+        std::declval<
+            std::conditional_t<namesHave<typename Items::NameType, Names>, std::tuple<>, std::tuple<Items>>>()...
+    ));
+
+    /** The reads() of the items kept. */
+    using type = typename ReadsOfItems<Kept>::type;
+};
+
+/// \endcond
+
+/** The names of the items of the reads() \a R, a tuple, as \c type: none for NoNamedArgument. */
+template <typename R>
+struct ReadNamesOf
+{
+    using type = std::tuple<>;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Items>
+struct ReadNamesOf<Reads<Items...>>
+{
+    using type = std::tuple<typename Items::NameType...>;  ///< the names, in order
+};
+
+/// \endcond
+
+/** The input space of the reads() \a R, as \c type: void for NoNamedArgument. */
+template <typename R>
+struct ReadsInputSpace
+{
+    using type = void;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Items>
+struct ReadsInputSpace<Reads<Items...>>
+{
+    using type = typename Reads<Items...>::InputSpace;  ///< the Composite of the names
+};
+
+/// \endcond
+
+/** The tags of the noise that a process model with the named arguments \a Set reads by tag where \a Derivative,
+ * given returnsTimeDerivative(), and none otherwise, a tuple, as \c type.
+ */
+template <bool Derivative, typename Set>
+struct DroppedTagsOf
+{
+    using type = std::tuple<>;  ///< none
+};
+
+/** Whether the affine() \a A names exactly the tags in the tuple \a Names, in any order. */
+template <typename A, typename Names>
+inline constexpr bool affineNamesExactly = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Affine_, typename Names>
+inline constexpr bool affineNamesExactly<Affine<Affine_...>, Names> =
+    sizeof...(Affine_) == std::tuple_size_v<Names> && (namesHave<Affine_, Names> && ...);
+
+/// \endcond
+
+/** The tags of the noise that a process model with the named arguments \a Set, given returnsTimeDerivative(),
+ * reads by tag, a tuple, as \c type: those of its continuousNoise() that its writes() lack, and none for a
+ * whole-state model, \a Writes false, whose continuousNoise() names the state's own blocks.
+ */
+template <bool Writes, typename Set>
+struct NoiseTagsOfSet
+{
+    using type = std::tuple<>;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Set>
+struct NoiseTagsOfSet<true, Set>
+{
+    /// the tags of the noise
+    using type = typename NoiseTagsOf<
+        typename Set::template Type<NamedArgumentKind::continuousNoise>,
+        typename Set::template Type<NamedArgumentKind::writes>::OutputSpace>::type;
+};
+
+template <typename Set>
+struct DroppedTagsOf<true, Set>
+{
+    /// the tags of the noise
+    using type = typename NoiseTagsOfSet<Set::template has<NamedArgumentKind::writes>, Set>::type;
+};
+
+/// \endcond
+
+/** \returns \a make called with \a function as batched(), writesJacobians(), returnsIncrement(), and
+ * returnsTimeDerivative() among \a namedArguments say it is called, and the other named arguments: how a model given
+ * its function takes them (decisions.md [argument-wrappers], [batched-functions], [increment-models],
+ * [time-derivative-models]). The facts combine here alone, in one object: a BatchedFunction, which also carries
+ * writesJacobians() and returnsIncrement(); for a function at one point that returns an increment, an
+ * IncrementFunction, or beside writesJacobians() or writesHessians() an IncrementJacobiansFunction; for one that
+ * returns a time derivative, a TimeDerivativeFunction, or beside writesJacobians() a
+ * TimeDerivativeJacobiansFunction; and otherwise a WritesJacobiansFunction. Checks that a model given
+ * returnsIncrement() or returnsTimeDerivative() reads each block it writes, as its increment or derivative moves
+ * the value read, and that the facts given go together.
  */
 template <typename Make, typename F, typename... NamedArguments>
 [[nodiscard]] auto
@@ -1912,6 +2081,84 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
 {
     using Set = NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
     constexpr bool Increment = Set::template has<NamedArgumentKind::returnsIncrement>;
+    constexpr bool Derivative = Set::template has<NamedArgumentKind::returnsTimeDerivative>;
+    if constexpr (Derivative)
+    {
+        static_assert(
+            !Increment,
+            "a model's function returns an increment, returnsIncrement(), or a time derivative, "
+            "returnsTimeDerivative(), not both"
+        );
+        static_assert(
+            !Set::template has<NamedArgumentKind::batched>,
+            "a function given returnsTimeDerivative() is called at one point at each stage of its integrator; "
+            "batched() is not built for it yet (issue #49)"
+        );
+        static_assert(
+            !std::is_same_v<typename Set::template Type<NamedArgumentKind::writesJacobians>, WritesHessians>,
+            "a function given returnsTimeDerivative() writes its Jacobians with writesJacobians(); the Hessians of "
+            "its integrated step are not built"
+        );
+        using NoiseTags = typename NoiseTagsOfSet<Set::template has<NamedArgumentKind::writes>, Set>::type;
+        if constexpr (std::tuple_size_v<NoiseTags> == 0)
+        {
+            static_assert(
+                !Set::template has<NamedArgumentKind::affine>,
+                "affine() of a model given returnsTimeDerivative() names the tags of the noise its function reads, "
+                "those of continuousNoise(on<Tag>(qc)) that it does not write"
+            );
+        }
+        else
+        {
+            static_assert(
+                [] {
+                    if constexpr (Set::template has<NamedArgumentKind::reads>)
+                    {
+                        return !Set::template Type<NamedArgumentKind::reads>::Selected;
+                    }
+                    else
+                    {
+                        return true;
+                    }
+                }(),
+                "a model given returnsTimeDerivative() that reads white noise by tag reads whole blocks"
+            );
+            static_assert(
+                affineNamesExactly<typename Set::template Type<NamedArgumentKind::affine>, NoiseTags>,
+                "a model given returnsTimeDerivative() whose function reads white noise by tag, "
+                "continuousNoise(on<Tag>(qc)) of a tag it does not write, is affine in the noise: give "
+                "affine(path<Tag>...) of exactly those tags"
+            );
+            static_assert(
+                []<typename... Tags>(std::tuple<Tags...> *) {
+                    return (
+                        namesHave<
+                            Tags,
+                            typename ReadNamesOf<typename Set::template Type<NamedArgumentKind::reads>>::type>
+                        && ...
+                    );
+                }(static_cast<NoiseTags *>(nullptr)),
+                "a model given returnsTimeDerivative() reads the white noise of continuousNoise(on<Tag>(qc)) by its "
+                "tag: name it in reads()"
+            );
+            static_assert(
+                []<typename... Tags>(std::tuple<Tags...> *) {
+                    return ((isLinear<Tags> && valueDimensionAtCompileTime<Tags> != Eigen::Dynamic) && ...);
+                }(static_cast<NoiseTags *>(nullptr)),
+                "the white noise a model given returnsTimeDerivative() reads by tag is a fixed-size Linear block"
+            );
+        }
+        if constexpr (Set::template has<NamedArgumentKind::writes>)
+        {
+            static_assert(
+                readsEachWritten<
+                    typename Set::template Type<NamedArgumentKind::reads>,
+                    typename Set::template Type<NamedArgumentKind::writes>>,
+                "a model given returnsTimeDerivative() reads each block it writes, by the same path under the same "
+                "name, since its derivative depends on where the block is: name it in reads() as in writes()"
+            );
+        }
+    }
     if constexpr (Increment && Set::template has<NamedArgumentKind::writes>)
     {
         static_assert(
@@ -1941,7 +2188,32 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
     constexpr bool Hessians =
         std::is_same_v<typename Set::template Type<NamedArgumentKind::writesJacobians>, WritesHessians>;
     auto made = [&] {
-        if constexpr (Set::template has<NamedArgumentKind::batched>)
+        if constexpr (Derivative)
+        {
+            auto const & derivative =
+                Set::template get<NamedArgumentKind::returnsTimeDerivative>(std::tie(namedArguments...));
+            using Step = std::remove_cvref_t<decltype(derivative.step)>;
+            using NoiseTags = typename NoiseTagsOfSet<Set::template has<NamedArgumentKind::writes>, Set>::type;
+            using Full = std::conditional_t<
+                std::tuple_size_v<NoiseTags> == 0,
+                void,
+                typename ReadsInputSpace<typename Set::template Type<NamedArgumentKind::reads>>::type>;
+            if constexpr (Set::template has<NamedArgumentKind::writesJacobians>)
+            {
+                return TimeDerivativeJacobiansFunction<std::remove_cvref_t<F>, Step, Full, NoiseTags>{
+                    std::forward<F>(function),
+                    derivative.step
+                };
+            }
+            else
+            {
+                return TimeDerivativeFunction<std::remove_cvref_t<F>, Step, Full, NoiseTags>{
+                    std::forward<F>(function),
+                    derivative.step
+                };
+            }
+        }
+        else if constexpr (Set::template has<NamedArgumentKind::batched>)
         {
             static_assert(
                 !Hessians,
@@ -1966,14 +2238,27 @@ withFunctionCall(Make const & make, F && function, NamedArguments &&... namedArg
             return WritesJacobiansFunction<std::remove_cvref_t<F>, Hessians>{std::forward<F>(function)};
         }
     }();
+    // A model given returnsTimeDerivative() whose function reads white noise by tag: the library resolves its input
+    // without the noise's tags, which the function's wrapper sets to zero, and so without affine(), which names them.
+    using DroppedTags = typename DroppedTagsOf<Derivative, Set>::type;
+    constexpr bool Drops = std::tuple_size_v<DroppedTags> != 0;
     auto others = std::tuple_cat([&] {
+        using Named = std::remove_cvref_t<NamedArguments>;
         if constexpr (isFunctionCall<NamedArguments>)
         {
             return std::tuple<>{};
         }
+        else if constexpr (Drops && namedArgumentKind<Named> == NamedArgumentKind::affine)
+        {
+            return std::tuple<>{};
+        }
+        else if constexpr (Drops && namedArgumentKind<Named> == NamedArgumentKind::reads)
+        {
+            return std::tuple<typename ReadsWithout<Named, DroppedTags>::type>{};
+        }
         else
         {
-            return std::tuple<std::remove_cvref_t<NamedArguments>>{std::forward<NamedArguments>(namedArguments)};
+            return std::tuple<Named>{std::forward<NamedArguments>(namedArguments)};
         }
     }()...);
     return std::apply(

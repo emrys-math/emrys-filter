@@ -1,6 +1,7 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h): each case
+// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
+// TimeDerivatives.h): each case
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
@@ -822,6 +823,16 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const propagated = Emrys::propagate(
     Emrys::GaussianParams<Attitude>{Eigen::Vector4d{1.0, 0.0, 0.0, 0.0}, Eigen::Matrix3d::Identity()},
     Emrys::fixedStep(Emrys::processModel(Emrys::affine(Eigen::Matrix4d{Eigen::Matrix4d::Identity()})), 1.0)
+);
+#endif
+
+#if defined(LINEAR_DERIVATIVE_OF_A_QUATERNION)  // static_assert: ProcessModel.h: linearTimeDerivative(A) moves a
+                                                // state
+[[maybe_unused]] auto const propagatedLinearDerivative = Emrys::propagate(
+    Emrys::methods::linearized(),
+    Emrys::GaussianParams<Attitude>{Eigen::Vector4d{1.0, 0.0, 0.0, 0.0}, Eigen::Matrix3d::Identity()},
+    Emrys::processModel(Emrys::linearTimeDerivative(Eigen::Matrix4d{Eigen::Matrix4d::Zero()})),
+    1.0
 );
 #endif
 
@@ -2904,7 +2915,7 @@ splitMixtureNoise()
 [[maybe_unused]] auto const splitCountsMatrix = Emrys::splitCounts(Eigen::Matrix2d::Identity(), 1.0, 4);
 #endif
 
-#if defined(INCREMENT_WRITES_UNREAD)  // static_assert: NamedArguments.h: reads each block it writes
+#if defined(INCREMENT_WRITES_UNREAD)  // static_assert: NamedArguments.h: returnsIncrement() reads each block
 [[maybe_unused]] auto const incrementWritesUnread = Emrys::processModel(
     []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
         Emrys::DifferenceVector<Position, T> const moved = T(dt) * Emrys::block<Velocity>(inSpace, x);
@@ -2916,8 +2927,7 @@ splitMixtureNoise()
 );
 #endif
 
-#if defined(INCREMENT_AFFINE_NONLINEAR)  // static_assert: NamedArguments.h: affine() of a model given
-                                         // returnsIncrement()
+#if defined(INCREMENT_AFFINE_NONLINEAR)  // static_assert: NamedArguments.h: given returnsIncrement() is for blocks
 [[maybe_unused]] auto const incrementAffineNonlinear = Emrys::processModel(
     []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
         Emrys::DifferenceVector<Heading, T> const turn = T(dt) * Emrys::block<Speed>(inSpace, x);
@@ -2978,6 +2988,359 @@ incrementHessiansNonlinear()
 }
 #endif
 
+#if defined(DERIVATIVE_WRITES_UNREAD)  // static_assert: NamedArguments.h: returnsTimeDerivative() reads each block
+[[maybe_unused]] auto const derivativeWritesUnread = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Position, T> const rate = Emrys::block<Velocity>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(DERIVATIVE_AND_INCREMENT)  // static_assert: NamedArguments.h: returnsIncrement(), or a time derivative
+[[maybe_unused]] auto const derivativeAndIncrement = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Position, T> const rate = Emrys::block<Velocity>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::returnsIncrement(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(DERIVATIVE_AFFINE)  // static_assert: NamedArguments.h: names the tags of the noise its function reads
+[[maybe_unused]] auto const derivativeAffine = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Position, T> const rate = Emrys::block<Velocity>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>),
+    Emrys::affine(Emrys::path<Velocity>)
+);
+#endif
+
+#if defined(DERIVATIVE_NOISE_NOT_AFFINE)  // static_assert: NamedArguments.h: is affine in the noise
+struct Push : Emrys::Linear<1>
+{};
+
+[[maybe_unused]] auto const derivativeNoiseNotAffine = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Velocity, T> const rate = Emrys::block<Push>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Velocity>, Emrys::path<Push>),
+    Emrys::writes(Emrys::path<Velocity>),
+    Emrys::continuousNoise(Emrys::on<Push>(0.1))
+);
+#endif
+
+#if defined(DERIVATIVE_NOISE_UNREAD)  // static_assert: NamedArguments.h: tag: name it in reads()
+struct Push : Emrys::Linear<1>
+{};
+
+[[maybe_unused]] auto const derivativeNoiseUnread = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Velocity, T> const rate = Emrys::block<Velocity>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Velocity>),
+    Emrys::affine(Emrys::path<Push>),
+    Emrys::continuousNoise(Emrys::on<Push>(0.1))
+);
+#endif
+
+#if defined(DERIVATIVE_NOISE_NOT_LINEAR)  // static_assert: NamedArguments.h: is a fixed-size Linear block
+struct Push : Emrys::Linear<Eigen::Dynamic, 2>
+{};
+
+[[maybe_unused]] auto const derivativeNoiseNotLinear = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        Emrys::DifferenceVector<Velocity, T> const rate = Emrys::block<Velocity>(inSpace, x);
+        return rate;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Velocity>, Emrys::path<Push>),
+    Emrys::writes(Emrys::path<Velocity>),
+    Emrys::affine(Emrys::path<Push>),
+    Emrys::continuousNoise(Emrys::on<Push>(0.1))
+);
+#endif
+
+#if defined(DERIVATIVE_NOISE_IN_STATE)  // static_assert: ProcessModel.h: reads by tag is in no state
+[[maybe_unused]] void
+derivativeNoiseInState()
+{
+    // The model reads Velocity as its noise and writes Position; the state holds a block named Velocity.
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            Emrys::diffBlock<Position>(outSpace, d) = Emrys::block<Velocity>(inSpace, x);
+            return d;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>),
+        Emrys::affine(Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.1))
+    );
+    using Moving = Emrys::Composite<Position, Velocity>;
+    auto const x = Emrys::ValueVector<Moving>::Zero().eval();
+    [[maybe_unused]] auto const moved = Emrys::propagate(Moving{}, x, model, 0.1);
+}
+#endif
+
+#if defined(DERIVATIVE_FIXED_STEP)  // static_assert: ProcessModel.h: propagate the model itself
+[[maybe_unused]] void
+derivativeFixedStep()
+{
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            Emrys::diffBlock<Velocity>(outSpace, d) = -Emrys::block<Velocity>(inSpace, x);
+            return d;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.1))
+    );
+    [[maybe_unused]] auto const fixed = Emrys::fixedStep(model, 0.1);
+}
+#endif
+
+// A continuous-time model: the velocity decays, with white noise on it.
+#define CONTINUOUS_DECAY                                                                   \
+    Emrys::processModel(                                                                   \
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {      \
+            auto d = Emrys::zeroDifferences<T>(outSpace);                                  \
+            Emrys::diffBlock<Velocity>(outSpace, d) = -Emrys::block<Velocity>(inSpace, x); \
+            return d;                                                                      \
+        },                                                                                 \
+        Emrys::returnsTimeDerivative(),                                                    \
+        Emrys::reads(Emrys::path<Velocity>),                                               \
+        Emrys::writes(Emrys::path<Velocity>),                                              \
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.1))                                   \
+    )
+
+#if defined(DERIVATIVE_IN_BLOCKWISE)  // static_assert: ProcessModel.h: takes only as a step: give it as discretized
+[[maybe_unused]] auto const derivativeInBlockwise = Emrys::blockwise(Emrys::on<Velocity>(CONTINUOUS_DECAY));
+#endif
+
+#if defined(DERIVATIVE_MOMENTS_ABOUT)  // static_assert: ProcessModel.h: of a Gaussian's covariance form
+[[maybe_unused]] void
+derivativeMomentsAbout()
+{
+    // A linearizedAbout() reference linearizes the step, which the moment equations do not take.
+    using Moving = Emrys::Composite<Velocity>;
+    auto const prior = Emrys::GaussianParams<Moving>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const moved =
+        Emrys::propagate(Emrys::methods::unscented(), prior, CONTINUOUS_DECAY, 0.1, Emrys::linearizedAbout(prior));
+}
+#endif
+
+#if defined(DERIVATIVE_MOMENTS_INPUT)  // static_assert: ProcessModel.h: take no uncertain input of the call
+[[maybe_unused]] void
+derivativeMomentsInput()
+{
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            Emrys::diffBlock<Velocity>(outSpace, d) = Emrys::block<Offset>(inSpace, x);
+            return d;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Velocity>, Emrys::path<Offset>),
+        Emrys::writes(Emrys::path<Velocity>)
+    );
+    auto const prior = Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()};
+    auto const offset = Emrys::GaussianParams<Offset>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const moved = Emrys::propagate(Emrys::methods::unscented(), prior, model, 0.1, offset);
+}
+#endif
+
+#if defined(DERIVATIVE_MOMENTS_ITERATED)  // static_assert: ProcessModel.h: and propagates no model
+[[maybe_unused]] void
+derivativeMomentsIterated()
+{
+    auto const prior = Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()};
+    [[maybe_unused]] auto const moved = Emrys::propagate(Emrys::methods::iterated(), prior, CONTINUOUS_DECAY, 0.1);
+}
+#endif
+
+#if defined(DISCRETIZED_TWICE)  // static_assert: ProcessModel.h: discretized() takes a model given
+                                // returnsTimeDerivative
+[[maybe_unused]] auto const discretizedTwice = Emrys::discretized(Emrys::discretized(CONTINUOUS_DECAY));
+#endif
+
+#if defined(LINEAR_DERIVATIVE_PLACED_NOISE)  // static_assert: ProcessModel.h: over L's columns, with no block
+[[maybe_unused]] void
+linearDerivativePlacedNoise()
+{
+    auto const model = Emrys::processModel(
+        Emrys::linearTimeDerivative(Eigen::Matrix4d::Zero(), Eigen::Vector4d::UnitX()),
+        Emrys::continuousNoise(Emrys::on<Velocity>(1.0))
+    );
+    auto const prior = Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()};
+    [[maybe_unused]] auto const moved = Emrys::propagate(Emrys::methods::linearized(), prior, model, 0.1);
+}
+#endif
+
+#if defined(LINEAR_DERIVATIVE_READS)  // static_assert: ProcessModel.h: it takes no reads(), writes(), or
+                                      // additiveNoise()
+[[maybe_unused]] auto const linearDerivativeReads = Emrys::processModel(
+    Emrys::linearTimeDerivative(Eigen::Matrix4d::Zero()),
+    Emrys::additiveNoise(Eigen::Matrix4d::Identity())
+);
+#endif
+
+#if defined(DERIVATIVE_ONE_Q)  // static_assert: ProcessModel.h: which takes one Q for every state, does not take it
+[[maybe_unused]] void
+derivativeOneQ()
+{
+    // The bound adds one Q for every truth.
+    using Moving = Emrys::Composite<Velocity>;
+    auto const prior = Emrys::GaussianParams<Moving>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    auto bound = Emrys::PosteriorCramerRaoBound<Moving>::create(prior).value();
+    Eigen::Matrix<double, 2, 3> const truths = Eigen::Matrix<double, 2, 3>::Zero();
+    [[maybe_unused]] auto const moved = bound.propagate(Emrys::discretized(CONTINUOUS_DECAY), truths, 0.1);
+}
+#endif
+
+#if defined(DERIVATIVE_PARTICLE_STEP)  // static_assert: ParticleFilter.h: and one factor of its noise for every
+                                       // particle
+[[maybe_unused]] void
+derivativeParticleStep()
+{
+    using Moving = Emrys::Composite<Velocity>;
+    std::mt19937 rng{1};
+    auto filter = Emrys::ParticleFilter{
+        CONTINUOUS_DECAY,
+        Emrys::ParticleSet<Moving>{Moving{}, Eigen::Matrix<double, 2, Eigen::Dynamic>::Zero(2, 10)}
+    };
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Velocity>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(
+            Emrys::GaussianParams<Emrys::Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+        )
+    );
+    [[maybe_unused]] auto const stepped = filter.step(0.1, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng);
+}
+#endif
+
+#if defined(DERIVATIVE_NOISE_SELECTED)  // static_assert: NamedArguments.h: reads white noise by tag reads whole blocks
+struct Push : Emrys::Linear<1>
+{};
+
+struct Bump : Emrys::Linear<1>
+{};
+
+struct Bumps : Emrys::Repeated<Bump, 3>
+{
+    using Repeated::Repeated;
+};
+
+[[maybe_unused]] auto const derivativeNoiseSelected = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+        auto d = Emrys::zeroDifferences<T>(outSpace);
+        d(0) = Emrys::block<Push>(inSpace, x)(0);
+        return d;
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Bumps>[0], Emrys::path<Push>),
+    Emrys::writes(Emrys::path<Bumps>[0]),
+    Emrys::affine(Emrys::path<Push>),
+    Emrys::continuousNoise(Emrys::on<Push>(0.1))
+);
+#endif
+
+#if defined(DERIVATIVE_DRAW_INPUT)  // static_assert: ProcessModel.h: a draw of a model given returnsTimeDerivative()
+                                    // takes
+[[maybe_unused]] void
+derivativeDrawInput()
+{
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            Emrys::diffBlock<Velocity>(outSpace, d) = Emrys::block<Offset>(inSpace, x);
+            return d;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Velocity>, Emrys::path<Offset>),
+        Emrys::writes(Emrys::path<Velocity>)
+    );
+    using Moving = Emrys::Composite<Velocity>;
+    std::mt19937 rng{1};
+    auto const offset = Emrys::GaussianParams<Offset>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    [[maybe_unused]] auto const drawn =
+        Emrys::simulate(Moving{}, Eigen::Vector2d{Eigen::Vector2d::Zero()}, model, 0.1, rng, offset);
+}
+#endif
+
+#if defined(DERIVATIVE_BATCHED)  // static_assert: NamedArguments.h: batched() is not built for it yet
+[[maybe_unused]] auto const derivativeBatched = Emrys::processModel(
+    [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        Emrys::values(y) = Emrys::block<Velocity>(inSpace, x);
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::batched(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(DERIVATIVE_HESSIANS)  // static_assert: NamedArguments.h: the Hessians of its integrated step
+[[maybe_unused]] auto const derivativeHessians = Emrys::processModel(
+    [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+        Emrys::value(y) = Emrys::block<Velocity>(inSpace, x);
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::writesHessians(),
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+    Emrys::writes(Emrys::path<Position>)
+);
+#endif
+
+#if defined(DERIVATIVE_WRONG_SIZE)  // static_assert: TimeDerivatives.h: returns a vector in the differences
+[[maybe_unused]] void
+derivativeWrongSize()
+{
+    // The attitude's derivative has three coordinates, not the four of its value.
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const &, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 4, 1>{x.template head<4>()};
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Attitude>),
+        Emrys::writes(Emrys::path<Attitude>)
+    );
+    using Oriented = Emrys::Composite<Attitude>;
+    auto const x = Emrys::ValueVector<Oriented>{0.0, 0.0, 0.0, 1.0};
+    [[maybe_unused]] auto const moved = Emrys::propagate(Oriented{}, x, model, 0.1);
+}
+#endif
+
+#if defined(MEASUREMENT_RETURNS_TIME_DERIVATIVE)  // static_assert: MeasurementModel.h: returnsTimeDerivative() is a
+                                                  // process model's
+[[maybe_unused]] auto const measurementReturnsTimeDerivative = Emrys::measurementModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
+    },
+    Emrys::returnsTimeDerivative(),
+    Emrys::reads(Emrys::path<Position>),
+    Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+);
+#endif
+
 #if defined(MEASUREMENT_RETURNS_INCREMENT)  // static_assert: MeasurementModel.h: returnsIncrement() is a process
                                             // model's
 [[maybe_unused]] auto const measurementReturnsIncrement = Emrys::measurementModel(
@@ -2992,6 +3355,41 @@ incrementHessiansNonlinear()
 
 struct Planar : Emrys::PoseGroup<Heading, Position, Velocity>
 {};
+
+#if defined(DERIVATIVE_FRAMED_NOISE)  // static_assert: ProcessModel.h: in the other frame than its group's is not built
+struct WorldAttitude : Emrys::UnitQuaternion<Emrys::frames::Parent>
+{};
+
+struct WorldVelocity : Emrys::Linear<3>
+{};
+
+struct WorldPosition : Emrys::Linear<3>
+{};
+
+struct World : Emrys::PoseGroup<WorldAttitude, WorldVelocity, WorldPosition, Emrys::frames::Parent>
+{};
+
+[[maybe_unused]] void
+derivativeFramedNoise()
+{
+    // The attitude's noise is placed in the body's frame, which turns with the attitude in the world's group.
+    auto const model = Emrys::processModel(
+        []<typename T>(auto const &, auto const & outSpace, auto const &) {
+            return Emrys::zeroDifferences<T>(outSpace);
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<World>),
+        Emrys::writes(Emrys::path<World>),
+        Emrys::continuousNoise(Emrys::on<WorldAttitude>(Emrys::localFrame(0.1)))
+    );
+    using Moving = Emrys::Composite<World>;
+    auto const prior = Emrys::GaussianParams<Moving>{
+        Emrys::ValueVector<Moving>{Emrys::ValueVector<Moving>::Zero()},
+        Emrys::DifferenceMatrix<Moving>::Identity()
+    };
+    [[maybe_unused]] auto const moved = Emrys::propagate(Emrys::methods::linearized(), prior, model, 0.1);
+}
+#endif
 
 /** Predicts from a prior over \a S by a model that holds its state, with the additive noise \a noise. */
 template <typename S, typename Noise>

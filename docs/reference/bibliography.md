@@ -280,6 +280,9 @@ H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear
 \anchor Runnalls2007
 A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. [doi:10.1109/taes.2007.4383588](https://doi.org/10.1109/taes.2007.4383588). The cost of merging two components of a %Gaussian mixture, eqs. (19) and (21), which runnallsMergeCost() gives, and the greedy reduction by it of Sec. II-C, which MixtureParams::mergeToSize() and mergeBelow() make. Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
 
+\anchor Sarkka2007
+S. Särkkä. On unscented Kalman filtering for state estimation of continuous-time nonlinear systems. *IEEE Transactions on Automatic Control*, 52(9):1631–1641, 2007. [doi:10.1109/tac.2007.904453](https://doi.org/10.1109/tac.2007.904453). Free: [author's preprint](https://users.aalto.fi/~ssarkka/pub/ukf-preprint.pdf). The continuous-discrete unscented Kalman filter, the moment equations that propagate() integrates for a model given returnsTimeDerivative(). **Not read.** The moment equations were derived from the first two moments of the Itô equation, as decisions.md [time-derivative-models] gives them.
+
 \anchor Sarkka2012
 S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackwellized particle smoother for conditionally linear %Gaussian models. In *16th IFAC Symposium on System Identification (SYSID)*, 2012. [doi:10.3182/20120711-3-be-2027.00115](https://doi.org/10.3182/20120711-3-be-2027.00115). The Rao-Blackwellized smoother that decisions.md [smoothing] defers. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/rb-smoother-sysid.pdf).
 
@@ -330,6 +333,9 @@ R. van der Merwe, A. Doucet, N. de Freitas, and E. Wan. The unscented particle f
 
 \anchor VanDerMerwe2001
 R. van der Merwe and E. A. Wan. The square-root unscented Kalman filter for state and parameter-estimation. In *Proceedings of the IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP)*, volume 6, pages 3461–3464, 2001. [doi:10.1109/icassp.2001.940586](https://doi.org/10.1109/icassp.2001.940586). Sigma points spread from the covariance's factor, and the propagated factor by triangularizing their weighted deviations with the noise's factor; the code departs in the update, which triangularizes the joint array rather than applying their rank-one downdates, and takes the measurement's statistical linearization. **Not read.** No free source read describes the square-root unscented Kalman filter. No free copy found.
+
+\anchor VanLoan1978
+C. F. Van Loan. Computing integrals involving the matrix exponential. *IEEE Transactions on Automatic Control*, 23(3):395–404, 1978. [doi:10.1109/tac.1978.1101743](https://doi.org/10.1109/tac.1978.1101743). The process noise of a linear time-invariant system, \f$ Q = \Phi (e^{C \Delta t})_{12} \f$ with \f$ C \f$ the block matrix of \f$ -A \f$, \f$ L Q_c L^T \f$, and \f$ A^T \f$, which linearTimeDerivative() gives. **Not read.** The block matrix was taken as decisions.md [time-derivative-models] gives it and checked against the integral it computes. Free: [Cornell technical report 77-298](https://hdl.handle.net/1813/7095).
 
 \anchor Vasconcelos1999
 N. Vasconcelos and A. Lippman. Learning mixture hierarchies. In *Advances in Neural Information Processing Systems 11 (NIPS 1998)*, pages 606–612. MIT Press, 1999. No DOI. Free: [PDF](https://proceedings.neurips.cc/paper_files/paper/1998/file/819c9fbfb075d62a16393b9fe4fcbaa5-Paper.pdf).

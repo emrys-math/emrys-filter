@@ -347,34 +347,42 @@ public:
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
         auto const call = internal::modelWith(std::cref(m_model), inputs...);
         auto const resolved = internal::resolveProcess(call, space);
-        std::apply(
-            [&](auto const &... uncertain) {
-                if constexpr (std::remove_cvref_t<decltype(resolved)>::BatchedFunction)
-                {
-                    propagateInBatches(
-                        std::forward<P>(policy),
-                        rng,
-                        internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
-                        resolved,
-                        step,
-                        internal::inputOf(uncertain)...
-                    );
-                }
-                else
-                {
-                    propagateParticles(
-                        std::forward<P>(policy),
-                        rng,
-                        internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
-                        [&](auto const & x, auto const &... in) {
-                            return resolved.propagateValue(x, step, in...);
-                        },
-                        internal::inputOf(uncertain)...
-                    );
-                }
-            },
-            resolved.inputs()
-        );
+        if constexpr (std::remove_cvref_t<decltype(resolved)>::DrawsFromState)
+        {
+            rejectUncertainInputs<Inputs...>();
+            propagateFromState(std::forward<P>(policy), rng, resolved, step);
+        }
+        else
+        {
+            std::apply(
+                [&](auto const &... uncertain) {
+                    if constexpr (std::remove_cvref_t<decltype(resolved)>::BatchedFunction)
+                    {
+                        propagateInBatches(
+                            std::forward<P>(policy),
+                            rng,
+                            internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
+                            resolved,
+                            step,
+                            internal::inputOf(uncertain)...
+                        );
+                    }
+                    else
+                    {
+                        propagateParticles(
+                            std::forward<P>(policy),
+                            rng,
+                            internal::defaultRoot(internal::particleNoise(resolved.template noise<Scalar_>(step))),
+                            [&](auto const & x, auto const &... in) {
+                                return resolved.propagateValue(x, step, in...);
+                            },
+                            internal::inputOf(uncertain)...
+                        );
+                    }
+                },
+                resolved.inputs()
+            );
+        }
     }
 
     /** Moves each particle forward by the fixed-step model's step, as propagate(dt, rng, inputs...)
@@ -920,6 +928,30 @@ private:
         );
     }
 
+    /** Moves each particle forward by \a step through \a resolved, a model whose draw depends on the particle's state
+     * (DrawsFromState): a continuous-time model by the Euler-Maruyama method, or a discretized() one with the noise
+     * integrated from the particle (decisions.md [time-derivative-models]). The draws are taken first, particle by
+     * particle as the sequential propagation takes them, so the result is Sequential's (see \ref Execution).
+     */
+    template <typename P, typename G, typename R>
+    void
+    propagateFromState(P && policy, G & rng, R const & resolved, Scalar_ step)
+    {
+        m_recorded = false;
+        Eigen::Index const count = m_state.size();
+        EMRYS_FILTER_ASSERT(count > 0 && "the particle set must have a particle");
+        Eigen::Index const rows = resolved.drawRows(step);
+        auto normal = std::normal_distribution<Scalar_>{};
+        Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic> draws(rows, count);
+        for (Eigen::Index j = 0; j < count; ++j)
+        {
+            internal::fillStandardNormal(draws.col(j), rng, normal);
+        }
+        internal::forEachIndex(policy, count, [&](Eigen::Index i) {
+            m_state.setState(i, resolved.sampleWithNormals(std::as_const(m_state).state(i), step, draws.col(i)));
+        });
+    }
+
     /** The body of step() and, with \a lookAhead, of auxiliaryStep(), over \a dt. */
     template <typename P, typename M, typename G, typename... Inputs>
     [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
@@ -936,6 +968,12 @@ private:
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
         auto const call = internal::modelWith(std::cref(m_model), inputs...);
         auto const process = internal::resolveProcess(call, m_state.space());
+        static_assert(
+            !std::remove_cvref_t<decltype(process)>::DrawsFromState,
+            "step() and auxiliaryStep() propose from the step's value and one factor of its noise for every particle; "
+            "a model given returnsTimeDerivative(), or discretized(), draws from each particle's state: give it to "
+            "propagate(dt, rng) and then update()"
+        );
         return stepBy(
             std::forward<P>(policy),
             lookAhead,

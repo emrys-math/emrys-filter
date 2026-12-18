@@ -160,13 +160,22 @@ simulate(
     Scalar const step = internal::toScalarTime<Scalar>(dt);
     auto const call = internal::modelWith(std::cref(model), args...);
     auto const resolved = internal::resolveProcess(call, space);
-    auto const moved = internal::drawStep(resolved, x, step, rng);
-    return internal::drawProcessNoise(
-        space,
-        moved,
-        internal::noiseAt(resolved.template noise<Scalar>(step), moved),
-        rng
-    );
+    if constexpr (std::remove_cvref_t<decltype(resolved)>::ContinuousTime)
+    {
+        // A continuous-time model is drawn by the Euler-Maruyama method (decisions.md [time-derivative-models]).
+        return resolved.sampleByEulerMaruyama(x.derived(), step, rng);
+    }
+    else
+    {
+        auto const moved = internal::drawStep(resolved, x, step, rng);
+        // The noise of the step from the true state, where it depends on it (discretized()).
+        return internal::drawProcessNoise(
+            space,
+            moved,
+            internal::noiseAt(resolved.template noise<Scalar>(step, x.derived()), moved),
+            rng
+        );
+    }
 }
 
 /** \ingroup Models

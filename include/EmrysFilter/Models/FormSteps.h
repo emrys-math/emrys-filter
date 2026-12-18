@@ -2217,6 +2217,7 @@ propagateRootWithNoise(
         return std::apply(
             [&](auto const &... inputs) -> std::expected<void, GaussianError> {
                 MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
+                static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
                 auto const f = ProcessStep{resolved, dt};
                 using Input = RootInput<Space, Scalar>;
                 using Problem = Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
@@ -2299,7 +2300,8 @@ propagateInPlace(
         [&](auto const & about, auto const &... inputs) {
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
-            return propagateRootWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+            auto const noise = resolved.template noise<Scalar>(dt, state.mean());
+            return propagateRootWithNoise(method, state, resolved, dt, noise, about);
         },
         args...
     );
@@ -2598,6 +2600,7 @@ propagateRootInfoWithNoise(
         {
             return std::apply(
                 [&](auto const &... inputs) -> std::expected<void, GaussianError> {
+                    static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
                     auto const f = ProcessStep{resolved, dt};
                     using Point = PointInput<Space, Scalar>;
                     using Problem =
@@ -2671,7 +2674,34 @@ propagateInPlace(
         [&](auto const & about, auto const &... inputs) {
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
-            return propagateRootInfoWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+            if constexpr (hasStateNoise<Model>)
+            {
+                // The noise of the step from the prior mean, which a root of the information solves for.
+                auto const mean = state.mean();
+                if (!mean)
+                {
+                    return std::expected<void, GaussianError>{std::unexpect, mean.error()};
+                }
+                return propagateRootInfoWithNoise(
+                    method,
+                    state,
+                    resolved,
+                    dt,
+                    resolved.template noise<Scalar>(dt, *mean),
+                    about
+                );
+            }
+            else
+            {
+                return propagateRootInfoWithNoise(
+                    method,
+                    state,
+                    resolved,
+                    dt,
+                    resolved.template noise<Scalar>(dt),
+                    about
+                );
+            }
         },
         args...
     );
@@ -2835,6 +2865,7 @@ propagateRootsStaged(
     }
     else
     {
+        static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
         auto const f = ProcessStep{resolved, dt};
         auto const identityState = [](Eigen::Index, auto const & point) -> auto const & {
             return point;

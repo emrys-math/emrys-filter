@@ -20,6 +20,7 @@
 #include <utility>
 
 #include <Eigen/LU>
+#include <unsupported/Eigen/MatrixFunctions>
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
@@ -540,6 +541,124 @@ addContinuousPart(Out const & outSpace, Matrix & q, Part const & part, Scalar dt
     }
 }
 
+/** Whether the function \a F integrates the process noise of its step, as a function given returnsTimeDerivative()
+ * does (TimeDerivativeIntegrator::noiseFrom()).
+ */
+template <typename F>
+inline constexpr bool integratesNoise = requires { requires F::IntegratesNoise; };
+
+/** Whether the part \a Part of continuousNoise() is placed on a tag in \a Names, the tags of the noise a function
+ * given returnsTimeDerivative() reads, rather than on a block the model writes.
+ */
+template <typename Part, typename Names>
+inline constexpr bool isNoiseTagPart = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X, typename Path, typename Names>
+inline constexpr bool isNoiseTagPart<OnPath<X, Path, NoSelection>, Names> = namesHave<PathTag<Path>, Names>;
+/// \endcond
+
+/** Whether the process noise of \a Model depends on the state its step starts from (ProcessFunction::HasStateNoise):
+ * a model given returnsTimeDerivative() and continuousNoise(), whose \f$ Q \f$ the function integrates from the
+ * prior mean.
+ */
+template <typename Model>
+inline constexpr bool hasStateNoise = requires { requires Model::HasStateNoise; };
+
+/** Whether \a T, a process model or its function, is a continuous-time model: given returnsTimeDerivative() and
+ * not discretized(), so that a method other than linearization integrates its moments (decisions.md
+ * [time-derivative-models]).
+ */
+template <typename T>
+inline constexpr bool isContinuousTime = requires { requires T::ContinuousTime; };
+
+/** Checks at compile time that a blockwise model or a placement takes \a Model, a step of the state:
+ * \returns true, for a static_assert.
+ */
+template <typename Model>
+consteval bool
+composesAsStep()
+{
+    static_assert(
+        !isContinuousTime<Model>,
+        "a model given returnsTimeDerivative() is a continuous-time model, which a blockwise model or a placement "
+        "takes only as a step: give it as discretized(model)"
+    );
+    return true;
+}
+
+/** Checks at compile time that a fixed step takes \a Model, whose one \f$ Q \f$ does not depend on the state:
+ * \returns true, for a static_assert.
+ */
+template <typename Model>
+consteval bool
+fixedStepTakes()
+{
+    static_assert(
+        !hasStateNoise<Model>,
+        "a fixed-step model computes one Q for every state, and the Q of a model given returnsTimeDerivative() and "
+        "continuousNoise() depends on the state the step starts from; propagate the model itself"
+    );
+    return true;
+}
+
+/** \returns a zero spectral density over the differences of the Composite of the tags in the tuple \a Names, a
+ * matrix in \a Scalar: an empty one for no tags
+ */
+template <typename Scalar, typename Names>
+[[nodiscard]] auto
+zeroNoiseOfTags()
+{
+    if constexpr (std::tuple_size_v<Names> == 0)
+    {
+        return Eigen::Matrix<Scalar, 0, 0>{};
+    }
+    else
+    {
+        using NoiseSpace = typename CompositeOfNames<Names>::type;
+        Eigen::Index const n = differenceDimension(NoiseSpace{});
+        using Matrix = typename Moments<NoiseSpace, Scalar>::MatrixType;
+        Matrix result = Matrix::Zero(n, n);
+        return result;
+    }
+}
+
+/** Adds the part \a part of continuousNoise(), placed on a tag in the tuple \a Names, to \a q, a spectral density
+ * over the differences of the Composite of those tags.
+ */
+template <typename Names, typename Q, typename Part>
+void
+addNoiseTagPart(Q & q, Part const & part)
+{
+    using NoiseSpace = typename CompositeOfNames<Names>::type;
+    addContinuousPart(NoiseSpace{}, q, part, typename Q::Scalar(1));
+}
+
+/** Whether no tag in the tuple \a Names, the tags of the noise a function given returnsTimeDerivative() reads, is
+ * a block of the state space \a Space at any depth.
+ */
+template <typename Names, typename Space>
+inline constexpr bool tagsOutsideState = []<typename... Tags>(std::tuple<Tags...> *) {
+    return ((countTag<Tags, Space>() == 0) && ...);
+}(static_cast<Names *>(nullptr));
+
+/** The tags of the noise the function \a F reads, a tuple: none for a function that reads none. */
+template <typename F>
+struct NoiseNamesOfFunction
+{
+    using type = std::tuple<>;  ///< none
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename F>
+    requires requires { typename F::NoiseNamesType; }
+struct NoiseNamesOfFunction<F>
+{
+    using type = typename F::NoiseNamesType;  ///< the function's
+};
+
+/// \endcond
+
 /** Checks the named arguments \a Set of a process model: reads() and writes() both or neither; no
  * logLikelihood() or outputSpace(), which are a measurement model's; one kind of noise; and no
  * affine() without reads(), since a whole-state model's input has no names (decisions.md
@@ -645,6 +764,120 @@ private:
     Matrix m_matrix;  ///< \f$ F \f$
 };
 
+/** The noise input of linearTimeDerivative(A): none, so that its noise enters every coordinate. */
+struct IdentityInput
+{};
+
+/** The function of the linear time-invariant model \f$ \dot x = A x + L w \f$ that linearTimeDerivative() gives,
+ * with \a Matrix \f$ A \f$ and \a Input \f$ L \f$, or IdentityInput where the noise enters every coordinate
+ * (decisions.md [time-derivative-models]): its step is \f$ e^{A \Delta t} x \f$, with that transition as its
+ * Jacobian, and its process noise Van Loan's (vanLoanNoise()), both exact.
+ */
+template <typename Matrix, typename Input>
+class LinearTimeDerivativeStep
+{
+public:
+
+    static constexpr bool IsAffine = true;  ///< affine in the whole state, so its Jacobian is the same everywhere
+
+    /// its process noise is vanLoanNoise() of the spectral densities of continuousNoise()
+    static constexpr bool VanLoanNoise = true;
+
+    /// whether the noise enters through \f$ L \f$, rather than every coordinate
+    static constexpr bool HasInput = !std::is_same_v<Input, IdentityInput>;
+
+    /** The function of \a matrix \f$ A \f$ and \a input \f$ L \f$. */
+    LinearTimeDerivativeStep(Matrix matrix, Input input)
+        : m_matrix{std::move(matrix)}
+        , m_input{std::move(input)}
+    {}
+
+    /** \returns \f$ A \f$ */
+    [[nodiscard]] Matrix const &
+    matrix() const
+    {
+        return m_matrix;
+    }
+
+    /** \returns \f$ L \f$ */
+    [[nodiscard]] Input const &
+    input() const
+    {
+        return m_input;
+    }
+
+    /** \returns the transition \f$ e^{A \Delta t} \f$ over \a dt, in \a Scalar */
+    template <typename Scalar, typename TimeScalar>
+    [[nodiscard]] auto
+    transition(TimeScalar dt) const
+    {
+        using Result = Eigen::Matrix<
+            Scalar,
+            Matrix::RowsAtCompileTime,
+            Matrix::ColsAtCompileTime,
+            Eigen::ColMajor,
+            Matrix::MaxRowsAtCompileTime,
+            Matrix::MaxColsAtCompileTime>;
+        Result const scaled = m_matrix.template cast<Scalar>() * Scalar(dt);
+        Result result = scaled.exp();
+        return result;
+    }
+
+    /** \returns \f$ e^{A \Delta t} x \f$ for \a x, a vector in the state space \a inSpace, with the transition as
+     * its Jacobian; the state's coordinates must add their values
+     */
+    template <typename In, typename Out, typename X, typename TimeScalar>
+    [[nodiscard]] auto
+    operator()([[maybe_unused]] In const & inSpace, Out const &, X const & x, TimeScalar dt) const
+    {
+        static_assert(
+            blocksAddValues<In>,
+            "linearTimeDerivative(A) moves a state whose coordinates add their values; a state with a block such as a "
+            "unit quaternion takes a function given returnsTimeDerivative()"
+        );
+        EMRYS_FILTER_ASSERT(
+            m_matrix.rows() == x.size() && m_matrix.cols() == x.size()
+            && "linearTimeDerivative(A) takes a square A, with a row and a column per coordinate of the state"
+        );
+        using T = typename X::Scalar;
+        using Value = Eigen::Matrix<T, Matrix::RowsAtCompileTime, 1, Eigen::ColMajor, Matrix::MaxRowsAtCompileTime, 1>;
+        auto const phi = transition<typename Matrix::Scalar>(dt);
+        Value value = phi.template cast<T>() * x;
+        return WithJacobian<Value, std::remove_cvref_t<decltype(phi)>>{std::move(value), phi};
+    }
+
+    /** \returns Van Loan's process noise over \a dt, a matrix in \a Scalar over the state's differences:
+     * \f$ Q = \Phi \, (e^{C \Delta t})_{12} \f$ with \f$ C = \begin{pmatrix} -A & D \\ 0 & A^T \end{pmatrix} \f$ and
+     * \f$ \Phi = (e^{C \Delta t})_{22}^T = e^{A \Delta t} \f$, for \a diffusion \f$ D = L Q_c L^T \f$, exactly the
+     * integral of \f$ e^{A s} D e^{A^T s} \f$ over the step (\ref VanLoan1978 "Van Loan (1978)")
+     */
+    template <typename Scalar, typename D, typename TimeScalar>
+    [[nodiscard]] Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>
+    vanLoanNoise(D const & diffusion, TimeScalar dt) const
+    {
+        using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const n = m_matrix.rows();
+        Scalar const step = Scalar(dt);
+        Dense c = Dense::Zero(2 * n, 2 * n);
+        c.topLeftCorner(n, n) = -step * m_matrix.template cast<Scalar>();
+        c.topRightCorner(n, n) = step * diffusion.template cast<Scalar>();
+        c.bottomRightCorner(n, n) = step * m_matrix.template cast<Scalar>().transpose();
+        Dense const e = c.exp();
+        Dense q = e.bottomRightCorner(n, n).transpose() * e.topRightCorner(n, n);
+        Dense symmetric = (q + q.transpose()) / Scalar(2);
+        return symmetric;
+    }
+
+private:
+
+    Matrix m_matrix;                               ///< \f$ A \f$
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Input m_input;  ///< \f$ L \f$
+};
+
+/** Whether \a F is a LinearTimeDerivativeStep, whose process noise is Van Loan's. */
+template <typename F>
+inline constexpr bool hasVanLoanNoise = requires { requires F::VanLoanNoise; };
+
 /** What a process model writes, from its writes() named argument \a Writes: its paths and the Composite
  * of its blocks. A specialization rather than a branch, so that a whole-state model's NoNamedArgument is
  * never asked for either.
@@ -681,6 +914,66 @@ template <typename T>
 inline constexpr bool holdsOneStep = requires { requires bool(T::HoldsOneStep); };
 
 }  // namespace internal
+
+/** \ingroup Models
+ * The linear time-invariant equation \f$ \dot x = A x + L w \f$ that linearTimeDerivative() gives, for
+ * processModel(): \a Matrix \f$ A \f$, and \a Input \f$ L \f$, or internal::IdentityInput where the noise enters every
+ * coordinate.
+ */
+template <typename Matrix, typename Input = internal::IdentityInput>
+struct LinearTimeDerivative
+{
+    Matrix matrix;  ///< \f$ A \f$
+    Input input;    ///< \f$ L \f$
+};
+
+namespace internal
+{
+
+/** Whether \a T is a LinearTimeDerivative. */
+template <typename T>
+inline constexpr bool isLinearTimeDerivative = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Matrix, typename Input>
+inline constexpr bool isLinearTimeDerivative<LinearTimeDerivative<Matrix, Input>> = true;
+/// \endcond
+
+}  // namespace internal
+
+/** \ingroup Models
+ * \returns the linear time-invariant equation \f$ \dot x = A x + w \f$ of the square matrix \a matrix \f$ A \f$ over
+ * the state's coordinates, for processModel(), whose continuousNoise() gives the spectral density of \f$ w \f$
+ * (decisions.md [time-derivative-models])
+ */
+template <MatrixExpression Matrix>
+[[nodiscard]] LinearTimeDerivative<internal::PlainResult<std::remove_cvref_t<Matrix>>>
+linearTimeDerivative(Matrix && matrix)
+{
+    return {internal::PlainResult<std::remove_cvref_t<Matrix>>{std::forward<Matrix>(matrix)}, {}};
+}
+
+/** \ingroup Models
+ * \returns the linear time-invariant equation \f$ \dot x = A x + L w \f$ of the square matrix \a matrix \f$ A \f$ over
+ * the state's coordinates and the matrix \a input \f$ L \f$, a row per coordinate and a column per coordinate of
+ * the noise, for processModel(), whose continuousNoise() gives the spectral density of \f$ w \f$ over \f$ L \f$'s
+ * columns (decisions.md [time-derivative-models])
+ */
+template <MatrixExpression Matrix, MatrixExpression Input>
+[[nodiscard]] LinearTimeDerivative<
+    internal::PlainResult<std::remove_cvref_t<Matrix>>,
+    internal::PlainResult<std::remove_cvref_t<Input>>>
+linearTimeDerivative(Matrix && matrix, Input && input)
+{
+    EMRYS_FILTER_ASSERT(
+        matrix.rows() == matrix.cols() && input.rows() == matrix.rows()
+        && "linearTimeDerivative(A, L) takes a square A and an L with a row per coordinate of the state"
+    );
+    return {
+        internal::PlainResult<std::remove_cvref_t<Matrix>>{std::forward<Matrix>(matrix)},
+        internal::PlainResult<std::remove_cvref_t<Input>>{std::forward<Input>(input)}
+    };
+}
 
 /** \ingroup Models
  * \brief A process model: a function \f$ f \f$ of its input and the step, with the named arguments that say
@@ -802,6 +1095,84 @@ public:
         }
     }
 
+    /** Whether the process noise depends on the state the step starts from: the function, given
+     * returnsTimeDerivative(), integrates it through the stages of its step from the state (noiseFrom()), where the
+     * model has continuousNoise() (decisions.md [time-derivative-models]).
+     */
+    static constexpr bool HasStateNoise =
+        (internal::integratesNoise<F> && has<internal::NamedArgumentKind::continuousNoise>)
+        || internal::hasStateNoise<F>;
+
+    /** \returns the process noise \f$ Q \f$ of the step \a dt from \a x, a vector in the input space instance
+     * \a inSpace, a matrix in \a Scalar over the differences of the output space instance \a outSpace: the
+     * covariance equation the function integrates through its stages, with the spectral densities of the parts of
+     * continuousNoise() on the blocks written as \f$ Q_w \f$ and those on the tags of the noise the function reads
+     * as \f$ Q_c \f$
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires HasStateNoise
+    [[nodiscard]] auto
+    noiseFrom(In const & inSpace, Out const & outSpace, X const & x, Scalar dt) const
+    {
+        if constexpr (internal::hasStateNoise<F>)
+        {
+            // A placement, or a blockwise model, whose models integrate their own noise.
+            return m_function.template noiseFrom<Scalar>(inSpace, outSpace, x, dt);
+        }
+        else
+        {
+            return integratedNoise(inSpace, outSpace, x, dt);
+        }
+    }
+
+    /** \returns the process noise \f$ Q \f$ of noiseFrom() for a function that integrates it itself, given the
+     * spectral densities of continuousNoise()
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+    [[nodiscard]] auto
+    integratedNoise(In const & inSpace, Out const & outSpace, X const & x, Scalar dt) const
+    {
+        auto const [written, noise] = spectralDensities<Scalar>(outSpace);
+        return m_function.template noiseFrom<Scalar>(inSpace, outSpace, x, dt, written, noise);
+    }
+
+    /// whether the model is a continuous-time one, given returnsTimeDerivative() and not discretized()
+    static constexpr bool ContinuousTime = internal::isContinuousTime<F>;
+
+    /** \returns how many equal steps of its integrator a continuous-time model takes over \a dt */
+    template <typename TimeScalar>
+        requires ContinuousTime
+    [[nodiscard]] Eigen::Index
+    stepsOver(TimeScalar dt) const
+    {
+        return m_function.stepsOver(dt);
+    }
+
+    /** \returns the time derivative \f$ f(x) \f$ of a continuous-time model at \a x, a vector in the input space
+     * instance \a inSpace, with its noise at zero: a vector in the differences of the output space instance
+     * \a outSpace
+     */
+    template <typename In, typename Out, typename X>
+        requires ContinuousTime
+    [[nodiscard]] auto
+    timeDerivativeAt(In const & inSpace, Out const & outSpace, X const & x) const
+    {
+        return m_function.timeDerivative(inSpace, outSpace, x);
+    }
+
+    /** \returns \f$ L(x) Q_c L(x)^T + Q_w \f$ of a continuous-time model at \a x, a vector in the input space
+     * instance \a inSpace, over the differences of the output space instance \a outSpace, a matrix in \a Scalar:
+     * the covariance its noise adds per unit of time, with the spectral densities of continuousNoise()
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires ContinuousTime
+    [[nodiscard]] auto
+    diffusionAt(In const & inSpace, Out const & outSpace, X const & x) const
+    {
+        auto const [written, noise] = spectralDensities<Scalar>(outSpace);
+        return m_function.template diffusion<Scalar>(inSpace, outSpace, x, written, noise);
+    }
+
     /** \returns what the types say about whether noiseOver() of the output space instance \a Out is a diagonal:
      * where its one source is additiveNoise() and that noise, placed, is diagonal
      */
@@ -828,6 +1199,92 @@ public:
 
 private:
 
+    /** \returns \f$ L Q_c L^T \f$ of linearTimeDerivative(A, L), with \f$ Q_c \f$ the one spectral density of
+     * continuousNoise() over \f$ L \f$'s columns, or for linearTimeDerivative(A) the spectral densities of
+     * continuousNoise() over the differences of the output space instance \a outSpace; zero without it
+     */
+    template <typename Scalar, typename Out>
+    [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
+    vanLoanDiffusion(Out const & outSpace) const
+    {
+        using Matrix = typename Moments<Out, Scalar>::MatrixType;
+        using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix diffusion = Matrix::Zero(n, n);
+        if constexpr (has<internal::NamedArgumentKind::continuousNoise>)
+        {
+            auto const & parts = namedArgument<internal::NamedArgumentKind::continuousNoise>().parts();
+            if constexpr (F::HasInput)
+            {
+                auto const & input = m_function.input();
+                Dense qc = Dense::Zero(input.cols(), input.cols());
+                std::apply(
+                    [&](auto const &... part) {
+                        static_assert(
+                            ((!internal::isOnPath<std::remove_cvref_t<decltype(part)>>
+                              && !internal::isPlacedByPath<std::remove_cvref_t<decltype(part)>>)
+                             && ...),
+                            "continuousNoise() of linearTimeDerivative(A, L) is the spectral density of the noise L "
+                            "takes, over L's columns, with no block"
+                        );
+                        (internal::addSpectralDensity(qc, BlockRows{0, input.cols()}, part, Scalar(1)), ...);
+                    },
+                    parts
+                );
+                Dense const l = input.template cast<Scalar>();
+                diffusion = l * qc * l.transpose();
+            }
+            else
+            {
+                std::apply(
+                    [&](auto const &... part) {
+                        (internal::addContinuousPart(outSpace, diffusion, part, Scalar(1)), ...);
+                    },
+                    parts
+                );
+            }
+        }
+        return diffusion;
+    }
+
+    /** \returns the spectral densities of continuousNoise() in \a Scalar, a pair: \f$ Q_w \f$, those of the parts on
+     * the blocks written, over the differences of the output space instance \a outSpace, and \f$ Q_c \f$, those of
+     * the parts on the tags of the noise the function reads, over the differences of their Composite; zero
+     * without continuousNoise()
+     */
+    template <typename Scalar, typename Out>
+    [[nodiscard]] auto
+    spectralDensities(Out const & outSpace) const
+    {
+        using Matrix = typename Moments<Out, Scalar>::MatrixType;
+        using NoiseNames = typename internal::NoiseNamesOfFunction<F>::type;
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix written = Matrix::Zero(n, n);
+        auto noise = internal::zeroNoiseOfTags<Scalar, NoiseNames>();
+        if constexpr (has<internal::NamedArgumentKind::continuousNoise>)
+        {
+            std::apply(
+                [&](auto const &... parts) {
+                    (
+                        [&](auto const & part) {
+                            if constexpr (internal::isNoiseTagPart<std::remove_cvref_t<decltype(part)>, NoiseNames>)
+                            {
+                                internal::addNoiseTagPart<NoiseNames>(noise, part);
+                            }
+                            else
+                            {
+                                internal::addContinuousPart(outSpace, written, part, Scalar(1));
+                            }
+                        }(parts),
+                        ...
+                    );
+                },
+                namedArgument<internal::NamedArgumentKind::continuousNoise>().parts()
+            );
+        }
+        return std::pair{std::move(written), std::move(noise)};
+    }
+
     /** noiseOver() as a dense matrix. */
     template <typename Scalar, typename Out>
     [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
@@ -836,7 +1293,11 @@ private:
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
         Eigen::Index const n = differenceDimension(outSpace);
         Matrix q = Matrix::Zero(n, n);
-        if constexpr (requires { m_function.template noiseOver<Scalar>(outSpace, dt); })
+        if constexpr (internal::hasVanLoanNoise<F>)
+        {
+            q = m_function.template vanLoanNoise<Scalar>(vanLoanDiffusion<Scalar>(outSpace), dt);
+        }
+        else if constexpr (requires { m_function.template noiseOver<Scalar>(outSpace, dt); })
         {
             q = m_function.template noiseOver<Scalar>(outSpace, dt);
         }
@@ -846,9 +1307,19 @@ private:
         }
         else if constexpr (has<internal::NamedArgumentKind::continuousNoise>)
         {
+            // The parts on the tags of the noise the function reads are noiseFrom()'s alone.
+            using NoiseNames = typename internal::NoiseNamesOfFunction<F>::type;
             std::apply(
                 [&](auto const &... parts) {
-                    (internal::addContinuousPart(outSpace, q, parts, dt), ...);
+                    (
+                        [&](auto const & part) {
+                            if constexpr (!internal::isNoiseTagPart<std::remove_cvref_t<decltype(part)>, NoiseNames>)
+                            {
+                                internal::addContinuousPart(outSpace, q, part, dt);
+                            }
+                        }(parts),
+                        ...
+                    );
                 },
                 namedArgument<internal::NamedArgumentKind::continuousNoise>().parts()
             );
@@ -947,7 +1418,9 @@ private:
  * \endcode
  */
 template <typename F, typename... NamedArguments>
-    requires(!MatrixExpression<F> && !internal::NamedArgument<F>)
+    requires(
+        !MatrixExpression<F> && !internal::NamedArgument<F> && !internal::isLinearTimeDerivative<std::remove_cvref_t<F>>
+    )
 [[nodiscard]] auto
 processModel(F && function, NamedArguments &&... namedArguments)
 {
@@ -997,6 +1470,75 @@ processModel(F && function, NamedArguments &&... namedArguments)
             std::forward<F>(function),
             std::forward<NamedArguments>(namedArguments)...
         };
+    }
+}
+
+/** \ingroup Models
+ * \returns the whole-state process model of the linear time-invariant equation \f$ \dot x = A x + L w \f$ that
+ * \a derivative, linearTimeDerivative(A) or linearTimeDerivative(A, L), gives, with \a namedArguments, its noise:
+ * continuousNoise(), the spectral density of \f$ w \f$, over \f$ L \f$'s columns, or for
+ * linearTimeDerivative(A) over the state's differences as any model's. Its step is
+ * \f$ e^{A \Delta t} x \f$ and its process noise Van Loan's, both exact over any step, so every method propagates
+ * it exactly (decisions.md [time-derivative-models]). The state's coordinates must add their values.
+ *
+ * \code
+ * // Constant velocity in one coordinate, white acceleration of density q.
+ * auto const cv = processModel(linearTimeDerivative(Eigen::Matrix2d{{0, 1}, {0, 0}}, Eigen::Vector2d{0, 1}),
+ *                              continuousNoise(Eigen::Matrix<double, 1, 1>{q}));
+ * \endcode
+ */
+template <typename Matrix, typename Input, typename... NamedArguments>
+[[nodiscard]] auto
+processModel(LinearTimeDerivative<Matrix, Input> derivative, NamedArguments &&... namedArguments)
+{
+    using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+    static_assert(
+        !Set::template has<internal::NamedArgumentKind::reads>
+            && !Set::template has<internal::NamedArgumentKind::writes>
+            && !Set::template has<internal::NamedArgumentKind::additiveNoise>,
+        "linearTimeDerivative(A) is over the whole state, with its noise continuousNoise(): it takes no reads(), "
+        "writes(), or additiveNoise()"
+    );
+    static_assert(internal::checkProcessNamedArguments<Set>());
+    using Step = internal::LinearTimeDerivativeStep<Matrix, Input>;
+    return ProcessFunction<Step, std::remove_cvref_t<NamedArguments>...>{
+        Step{std::move(derivative.matrix), std::move(derivative.input)},
+        std::forward<NamedArguments>(namedArguments)...
+    };
+}
+
+/** \ingroup Models
+ * \returns \a model, a continuous-time model given returnsTimeDerivative(), as a step of the state: a process model
+ * whose function returns the values of the blocks it writes after the step, integrated by the same RK4 steps, and
+ * whose process noise is the covariance equation integrated through them from the state the step starts from
+ * (decisions.md [time-derivative-models]). Every method takes it as it takes any model: <tt>methods::unscented()</tt>
+ * propagates its sigma points through the integrated step, where on \a model itself it integrates the moment
+ * equations of the continuous-discrete filter. A blockwise model or a placement takes \a model only discretized.
+ *
+ * \code
+ * auto const step = discretized(processModel(f, returnsTimeDerivative(IntegrationStep{0.01}), reads(...),
+ * writes(...)));
+ * \endcode
+ */
+template <typename F, typename... NamedArguments>
+[[nodiscard]] auto
+discretized(ProcessFunction<F, NamedArguments...> const & model)
+{
+    static_assert(
+        internal::isContinuousTime<F>,
+        "discretized() takes a model given returnsTimeDerivative(), and once: any other model is a step already"
+    );
+    if constexpr (internal::isContinuousTime<F>)
+    {
+        return std::apply(
+            [&](auto const &... namedArguments) {
+                return ProcessFunction<typename F::DiscretizedType, NamedArguments...>{
+                    model.function().discretizedFunction(),
+                    namedArguments...
+                };
+            },
+            model.namedArguments()
+        );
     }
 }
 
@@ -2994,6 +3536,7 @@ template <typename... Models>
 class Blockwise
 {
     static_assert(sizeof...(Models) > 0, "a blockwise model needs a process model");
+    static_assert((internal::composesAsStep<Models>() && ...));
 
 public:
 
@@ -3256,6 +3799,50 @@ public:
             }(std::index_sequence_for<Models...>{});
             return q;
         }
+    }
+
+    /// whether a part's process noise depends on the state its step starts from (internal::hasStateNoise)
+    static constexpr bool HasStateNoise = (internal::hasStateNoise<Models> || ...);
+
+    /** \returns the process noise \f$ Q \f$ of the step \a dt from \a x, a vector in the input space instance
+     * \a inSpace, over the differences of the output space instance \a outSpace: block-diagonal, each part's
+     * over its own blocks, from the part's input where its noise depends on it
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires HasStateNoise
+    [[nodiscard]] auto
+    noiseFrom(In const & inSpace, Out const & outSpace, X const & x, Scalar dt) const
+    {
+        using Matrix = typename Moments<Out, Scalar>::MatrixType;
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix q = Matrix::Zero(n, n);
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (
+                [&] {
+                    auto const pout = internal::partOut<Part<I>>(outSpace);
+                    auto const partNoise = [&] {
+                        if constexpr (internal::hasStateNoise<Part<I>>)
+                        {
+                            auto const pin = internal::partIn<Part<I>>(inSpace);
+                            auto const px = internal::partVector<Part<I>>(inSpace, pin, x);
+                            return internal::denseOf(
+                                std::get<I>(m_parts).template noiseFrom<Scalar>(pin, pout, px, dt)
+                            );
+                        }
+                        else
+                        {
+                            return internal::denseOf(std::get<I>(m_parts).template noiseOver<Scalar>(pout, dt));
+                        }
+                    }();
+                    using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
+                    [&]<typename... Rows>(std::tuple<Rows...> *) {
+                        (noiseRow<Rows>(outSpace, q, pout, partNoise, static_cast<Names *>(nullptr)), ...);
+                    }(static_cast<Names *>(nullptr));
+                }(),
+                ...
+            );
+        }(std::index_sequence_for<Models...>{});
+        return q;
     }
 
     /** \returns what the types say about whether the whole writes every coordinate of \a Space
@@ -4303,6 +4890,12 @@ public:
     using Model = typename Call::ModelType;         ///< the model
     using Function = typename Model::FunctionType;  ///< its function
 
+    static_assert(
+        tagsOutsideState<typename NoiseNamesOfFunction<Function>::type, Space>,
+        "the white noise a model given returnsTimeDerivative() reads by tag is in no state: where the state has a "
+        "block of the tag's name, place continuousNoise() on that block, or give the noise a tag of its own"
+    );
+
     using Base::InputCount;
     using Base::ItemCount;
     using Base::StateCount;
@@ -4507,6 +5100,12 @@ public:
     [[nodiscard]] auto
     noise(Scalar dt) const
     {
+        static_assert(
+            !hasStateNoise<Model>,
+            "the process noise of a model given returnsTimeDerivative() and continuousNoise() is integrated from "
+            "the state the step starts from, so this propagation, which takes one Q for every state, does not "
+            "take it (issue #49)"
+        );
         if constexpr (turnsNoise<Model, Space>)
         {
             return FramedNoise<typename Moments<Space, Scalar>::MatrixType, FramedNoiseParts<Model, Space, Scalar>>{
@@ -4517,6 +5116,32 @@ public:
         else
         {
             return rawNoise(dt);
+        }
+    }
+
+    /** \returns the process noise \f$ Q \f$ of the step \a dt from \a mean, a vector in the state space, in
+     * \a Scalar over the state's differences: for a model whose noise depends on the state the step starts from
+     * (hasStateNoise), the covariance equation the function integrates from \a mean, with any uncertain input
+     * at its mean (decisions.md [time-derivative-models]); for any other, noise(), which \a mean does not change
+     */
+    template <typename Scalar, typename Mean>
+    [[nodiscard]] auto
+    noise(Scalar dt, Mean const & mean) const
+    {
+        if constexpr (hasStateNoise<Model>)
+        {
+            static_assert(
+                !turnsNoise<Model, Space>,
+                "a part of continuousNoise() placed in the other frame than its group's is not built for a model "
+                "given returnsTimeDerivative() (issue #49)"
+            );
+            EMRYS_FILTER_ASSERT(mean.size() == m_stateSize && "the state does not fit the space");
+            auto const x = this->template gatherFromRows<Scalar>(mean, Eigen::Index{0}, std::tuple<>{});
+            return scatteredNoise<Scalar>(model().template noiseFrom<Scalar>(m_in, m_out, x, dt));
+        }
+        else
+        {
+            return noise<Scalar>(dt);
         }
     }
 
@@ -4531,8 +5156,17 @@ public:
             "coefficient follows no step, holds one step, so only fixedStep(model, dt) propagates it; give "
             "continuousNoise() and a function of the step for a step that varies"
         );
+        return scatteredNoise<Scalar>(denseOf(model().template noiseOver<Scalar>(m_out, dt)));
+    }
+
+    /** \returns \a partial, a noise over the differences of the output space, placed on the rows and columns of
+     * the blocks written, zero elsewhere, a matrix in \a Scalar over the state's differences
+     */
+    template <typename Scalar, typename Partial>
+    [[nodiscard]] typename Moments<Space, Scalar>::MatrixType
+    scatteredNoise(Partial const & partial) const
+    {
         using Matrix = typename Moments<Space, Scalar>::MatrixType;
-        auto const partial = denseOf(model().template noiseOver<Scalar>(m_out, dt));
         Matrix q = Matrix::Zero(m_stateDifferenceSize, m_stateDifferenceSize);
         if constexpr (!Runs)
         {
@@ -4566,6 +5200,152 @@ public:
             }
         }
         return q;
+    }
+
+    /// whether the model is a continuous-time one, given returnsTimeDerivative() and not discretized()
+    static constexpr bool ContinuousTime = isContinuousTime<Model>;
+
+    /** \returns how many equal steps of its integrator a continuous-time model takes over \a dt */
+    template <typename TimeScalar>
+        requires ContinuousTime
+    [[nodiscard]] Eigen::Index
+    stepsOver(TimeScalar dt) const
+    {
+        return model().stepsOver(dt);
+    }
+
+    /** \returns the time derivative of a continuous-time model at \a state, a vector in the state space, with its
+     * noise at zero and any uncertain input at its mean: a vector over the state's differences, zero in the rows
+     * of the blocks it does not write
+     */
+    template <typename State>
+        requires ContinuousTime
+    [[nodiscard]] DifferenceVector<Space, ScalarOf<State>>
+    timeDerivativeOf(State const & state) const
+    {
+        using T = ScalarOf<State>;
+        EMRYS_FILTER_ASSERT(state.size() == m_stateSize && "the state does not fit the space");
+        auto const x = this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<>{});
+        auto const partial = model().timeDerivativeAt(m_in, m_out, x);
+        DifferenceVector<Space, T> result = DifferenceVector<Space, T>::Zero(m_stateDifferenceSize);
+        if constexpr (!Runs)
+        {
+            for (Eigen::Index r = 0; r < m_writeDifferenceIndices.size(); ++r)
+            {
+                result(m_writeDifferenceIndices(r)) = partial(r);
+            }
+        }
+        else
+        {
+            for (std::size_t k = 0; k < WriteCount; ++k)
+            {
+                result.segment(m_writeDifferenceRows[k].start, m_writeDifferenceRows[k].size) =
+                    partial.segment(m_outDifferenceRows[k].start, m_outDifferenceRows[k].size);
+            }
+        }
+        return result;
+    }
+
+    /** Whether a draw of the step depends on the state beyond the step's value: a continuous-time model, drawn by
+     * the Euler-Maruyama method, or a discretized() one, whose noise is integrated from the state
+     * (sampleWithNormals())
+     */
+    static constexpr bool DrawsFromState = ContinuousTime || hasStateNoise<Model>;
+
+    /** \returns how many standard normals sampleWithNormals() takes over \a dt: the state's differences once per
+     * step of a continuous-time model's integrator, and once for any other
+     */
+    template <typename TimeScalar>
+    [[nodiscard]] Eigen::Index
+    drawRows(TimeScalar dt) const
+    {
+        if constexpr (ContinuousTime)
+        {
+            return stepsOver(dt) * m_stateDifferenceSize;
+        }
+        else
+        {
+            return m_stateDifferenceSize;
+        }
+    }
+
+    /** \returns a draw of the state \a dt after \a state, a vector in the state space, from \a z, drawRows() standard
+     * normals (decisions.md [time-derivative-models]). A continuous-time model is drawn by the Euler-Maruyama
+     * method over the steps of its integrator: each step \f$ h \f$ moves the state by plus() by
+     * \f$ h f(x) + \sqrt{h} \, S z_j \f$, with \f$ S S^T = L(x) Q_c L(x)^T + Q_w \f$ at the step's start and
+     * \f$ z_j \f$ the step's normals. Any other is its step from \a state moved by \f$ S z \f$, with
+     * \f$ S S^T \f$ its process noise from \a state.
+     */
+    template <typename State, typename Scalar, typename Z>
+    [[nodiscard]] typename Moments<Space, Scalar>::VectorType
+    sampleWithNormals(State const & state, Scalar dt, Z const & z) const
+    {
+        static_assert(
+            !ContinuousTime || InputCount == 0,
+            "a draw of a model given returnsTimeDerivative() takes no uncertain input of the call: give the model as "
+            "discretized(model), or the input as sure<Tag>(value)"
+        );
+        using Vector = typename Moments<Space, Scalar>::VectorType;
+        using Difference = DifferenceVector<Space, Scalar>;
+        Space const & space = *this->m_stateSpace;
+        EMRYS_FILTER_ASSERT(z.size() == drawRows(dt) && "a draw takes drawRows() standard normals");
+        Eigen::Index const n = m_stateDifferenceSize;
+        if constexpr (ContinuousTime)
+        {
+            Vector x = state;
+            Eigen::Index const count = stepsOver(dt);
+            Scalar const h = dt / static_cast<Scalar>(count);
+            using std::abs;
+            using std::sqrt;
+            Scalar const root = sqrt(abs(h));
+            for (Eigen::Index step = 0; step < count; ++step)
+            {
+                Difference const drift = timeDerivativeOf(x);
+                auto const factor = defaultRoot(diffusionOf<Scalar>(x));
+                Difference const normals = z.segment(step * n, n);
+                Difference const move = h * drift + root * multiply(factor, normals);
+                x = Emrys::plus(space, x, move);
+            }
+            normalizeValues(space, x);
+            return x;
+        }
+        else
+        {
+            Vector const moved{propagateValue(state, dt)};
+            auto const factor =
+                defaultRoot(denseCovariance<typename Moments<Space, Scalar>::MatrixType>(noise<Scalar>(dt, state)));
+            Difference const normals = z;
+            Vector x = Emrys::plus(space, moved, Difference{multiply(factor, normals)});
+            normalizeValues(space, x);
+            return x;
+        }
+    }
+
+    /** \returns a draw of the state \a dt after \a state under a continuous-time model, by the Euler-Maruyama method
+     * with standard normals drawn from \a rng (sampleWithNormals())
+     */
+    template <typename State, typename Scalar, typename G>
+        requires ContinuousTime
+    [[nodiscard]] typename Moments<Space, Scalar>::VectorType
+    sampleByEulerMaruyama(State const & state, Scalar dt, G & rng) const
+    {
+        Eigen::Matrix<Scalar, Eigen::Dynamic, 1> z(drawRows(dt));
+        fillStandardNormal(z, rng);
+        return sampleWithNormals(state, dt, z);
+    }
+
+    /** \returns \f$ L(x) Q_c L(x)^T + Q_w \f$ of a continuous-time model at \a state, a vector in the state space,
+     * a matrix in \a Scalar over the state's differences: the covariance its noise adds per unit of time, zero
+     * outside the blocks it writes
+     */
+    template <typename Scalar, typename State>
+        requires ContinuousTime
+    [[nodiscard]] typename Moments<Space, Scalar>::MatrixType
+    diffusionOf(State const & state) const
+    {
+        EMRYS_FILTER_ASSERT(state.size() == m_stateSize && "the state does not fit the space");
+        auto const x = this->template gatherFromRows<Scalar>(state, Eigen::Index{0}, std::tuple<>{});
+        return scatteredNoise<Scalar>(model().template diffusionAt<Scalar>(m_in, m_out, x));
     }
 
     /** \returns the state \a state moved forward by \a dt: the function at the blocks read and at the
@@ -5987,6 +6767,30 @@ template <typename Method, typename R>
 inline constexpr bool propagatesByJacobian =
     std::is_same_v<Method, methods::Linearized> && R::InputCount == 0 && R::ReturnsJacobian;
 
+/** Whether propagate() and propagateJoint() by \a Method through the resolved model \a R integrate the moment
+ * equations of a continuous-time model (propagateByMoments()): a model given returnsTimeDerivative() and not
+ * discretized(), and a method other than linearization, whose continuous-discrete form is the step's own
+ * linearization through the integrator (decisions.md [time-derivative-models]).
+ */
+template <typename Method, typename R>
+inline constexpr bool propagatesByMoments = R::ContinuousTime && !std::is_same_v<Method, methods::Linearized>;
+
+/** Checks at compile time that \a Method transforms the step of the resolved model \a R as a step of the state,
+ * which a continuous-time model is only to linearization: \returns true, for a static_assert.
+ */
+template <typename Method, typename R>
+consteval bool
+stepTransformTakes()
+{
+    static_assert(
+        !propagatesByMoments<Method, R>,
+        "the moment equations of a model given returnsTimeDerivative() are integrated by propagate() and "
+        "propagateJoint() of a Gaussian's covariance form, without linearizedAbout(): give the model as "
+        "discretized(model) to propagate its step otherwise, or propagate it by methods::linearized()"
+    );
+    return true;
+}
+
 /** \returns \a prior, an UncertainInput or one marked by withCross(), moved forward by \a dt
  * through the resolved model \a resolved by \a method in \a space, before process noise, with the
  * call's uncertain inputs after it: a %Gaussian, or for a marked prior an OutputWithCross.
@@ -5995,6 +6799,7 @@ template <typename Method, typename SpaceType, typename Prior, typename R, typen
 [[nodiscard]] auto
 transformStep(Method const & method, SpaceType const & space, Prior const & prior, R const & resolved, TimeScalar dt)
 {
+    static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
     auto const f = ProcessStep{resolved, dt};
     return std::apply(
         [&](auto const &... inputs) {
@@ -6014,6 +6819,153 @@ transformStep(Method const & method, SpaceType const & space, Prior const & prio
         },
         resolved.inputs()
     );
+}
+
+/** \returns \a prior, with no uncertain input of the call, moved forward by \a dt through the resolved
+ * continuous-time model \a resolved by \a method (propagatesByMoments): the moment equations of the
+ * continuous-discrete filter,
+ * \f[ \dot m = \mathrm{E}[f(x)], \quad \dot P = C + C^T + \mathrm{E}[L(x) Q_c L(x)^T] + Q_w, \f]
+ * with \f$ C = \mathrm{Cov}(x, f(x)) \f$ and the expectations over \f$ \mathcal{N}(m, P) \f$ taken by \a method's
+ * transform at each stage of the model's RK4 steps, \f$ m \f$ moved by plus() and \f$ P \f$ held in the
+ * differences of the stage's mean. For \a Cross true, a PropagatedJoint whose cross-covariance
+ * \f$ D = \mathrm{Cov}(x_0, x) \f$ is integrated with them by \f$ \dot D = D P^{-1} C \f$; otherwise the %Gaussian
+ * after the step. The unscented rule gives the continuous-discrete unscented Kalman filter of
+ * \ref Sarkka2007 "Särkkä (2007)" (decisions.md [time-derivative-models]).
+ */
+template <bool Cross, typename Method, UncertainInput Prior, typename R>
+[[nodiscard]] auto
+propagateByMoments(Method const & method, Prior const & prior, R const & resolved, typename Prior::Scalar dt)
+{
+    static_assert(
+        R::InputCount == 0,
+        "the moment equations of a model given returnsTimeDerivative() take no uncertain input of the call: give "
+        "the model as discretized(model), or read the input as sure<Tag>(value)"
+    );
+    static_assert(!isIterated<Method>, "an iterated method updates by a measurement, and propagates no model");
+    using Space = typename Prior::SpaceType;
+    using Scalar = typename Prior::Scalar;
+    using Gaussian = GaussianParams<Space, Scalar>;
+    using Vector = typename Gaussian::VectorType;
+    using Matrix = typename Gaussian::MatrixType;
+    using Difference = DifferenceVector<Space, Scalar>;
+    // A noise read by tag enters through L(x), so its covariance is an expectation over the stage's Gaussian.
+    constexpr bool StateDiffusion = std::tuple_size_v<typename NoiseNamesOfFunction<typename R::Function>::type> != 0;
+    auto const & space = prior.space();
+    Eigen::Index const n = differenceDimension(space);
+    Vector mean = prior.mean();
+    Matrix covariance = symmetricFromLower<Matrix>(covarianceLowerOf(prior));
+    Matrix cross = covariance;
+    Matrix const constantDiffusion = [&] {
+        if constexpr (StateDiffusion)
+        {
+            return Matrix{};
+        }
+        else
+        {
+            return Matrix{resolved.template diffusionOf<Scalar>(mean)};
+        }
+    }();
+
+    struct Slope
+    {
+        Difference mean;
+        Matrix covariance;
+        Matrix cross;
+    };
+
+    auto const slope = [&](Vector const & m, Matrix const & p, [[maybe_unused]] Matrix const & d) {
+        Gaussian const stage{space, m, p};
+        auto const moments = Emrys::transform(
+            method,
+            [&](auto const & x) {
+                return resolved.timeDerivativeOf(x);
+            },
+            withCross(stage)
+        );
+        Slope result;
+        result.mean = moments.output().mean();
+        Matrix const c = moments.crossCovariance();
+        result.covariance = c + c.transpose();
+        if constexpr (StateDiffusion)
+        {
+            auto const expected = Emrys::transform(
+                method,
+                [&](auto const & x) {
+                    using T = ScalarOf<std::remove_cvref_t<decltype(x)>>;
+                    auto const q = resolved.template diffusionOf<T>(x);
+                    return Eigen::Vector<T, Eigen::Dynamic>{q.reshaped()};
+                },
+                stage
+            );
+            result.covariance += expected.mean().reshaped(n, n);
+        }
+        else
+        {
+            result.covariance += constantDiffusion;
+        }
+        if constexpr (Cross)
+        {
+            Matrix const gain = p.completeOrthogonalDecomposition().solve(c);
+            result.cross.noalias() = d * gain;
+        }
+        return result;
+    };
+    // A stage's cross-covariance, read only where the joint is wanted; without it the slopes carry none.
+    auto const crossAt = [&]([[maybe_unused]] Slope const & s, [[maybe_unused]] Scalar k) -> decltype(auto) {
+        if constexpr (Cross)
+        {
+            return Matrix{cross + k * s.cross};
+        }
+        else
+        {
+            return std::as_const(cross);
+        }
+    };
+    Eigen::Index const count = resolved.stepsOver(dt);
+    Scalar const h = dt / static_cast<Scalar>(count);
+    Scalar const half = h / Scalar(2);
+    for (Eigen::Index step = 0; step < count; ++step)
+    {
+        Slope const s1 = slope(mean, covariance, cross);
+        Slope const s2 = slope(
+            Emrys::plus(space, mean, Difference{half * s1.mean}),
+            Matrix{covariance + half * s1.covariance},
+            crossAt(s1, half)
+        );
+        Slope const s3 = slope(
+            Emrys::plus(space, mean, Difference{half * s2.mean}),
+            Matrix{covariance + half * s2.covariance},
+            crossAt(s2, half)
+        );
+        Slope const s4 = slope(
+            Emrys::plus(space, mean, Difference{h * s3.mean}),
+            Matrix{covariance + h * s3.covariance},
+            crossAt(s3, h)
+        );
+        Scalar const sixth = h / Scalar(6);
+        mean = Emrys::plus(
+            space,
+            mean,
+            Difference{sixth * (s1.mean + Scalar(2) * s2.mean + Scalar(2) * s3.mean + s4.mean)}
+        );
+        covariance += sixth * (s1.covariance + Scalar(2) * s2.covariance + Scalar(2) * s3.covariance + s4.covariance);
+        if constexpr (Cross)
+        {
+            cross += sixth * (s1.cross + Scalar(2) * s2.cross + Scalar(2) * s3.cross + s4.cross);
+        }
+    }
+    normalizeValues(space, mean);
+    internal::symmetrize(covariance);
+    Gaussian propagated{space, std::move(mean), std::move(covariance)};
+    if constexpr (Cross)
+    {
+        Gaussian filtered{space, Vector{prior.mean()}, Matrix{covarianceLowerOf(prior)}};
+        return PropagatedJoint<Space, Scalar>{std::move(filtered), std::move(propagated), std::move(cross)};
+    }
+    else
+    {
+        return propagated;
+    }
 }
 
 /** \returns \a prior copied into a %Gaussian, as PropagatedJoint::filtered holds it */
@@ -6160,8 +7112,10 @@ template <typename Space, typename Scalar, typename R>
 void
 propagateInPlaceByJacobian(GaussianParams<Space, Scalar> & state, R const & resolved, Scalar dt)
 {
+    // The noise of the step from the prior mean, before the propagation moves it.
+    auto const noise = resolved.template noise<Scalar>(dt, state.mean());
     auto const addNoise = [&](typename GaussianParams<Space, Scalar>::MatrixType & cov, auto const & next) {
-        cov += noiseAt(resolved.template noise<Scalar>(dt), next);
+        cov += noiseAt(noise, next);
     };
     propagateInPlaceByJacobianWithNoise(state, resolved, dt, addNoise);
 }
@@ -6460,6 +7414,7 @@ propagateEachBySigmaPoints(
     Eigen::Index kept = 0
 )
 {
+    static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
     auto const f = ProcessStep{resolved, dt};
     auto const identityState = [](Eigen::Index, auto const & point) -> auto const & {
         return point;
@@ -6635,6 +7590,7 @@ linearizeStepAbout(
     }
     else
     {
+        static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
         auto const f = ProcessStep{resolved, dt};
         return std::apply(
             [&](auto const &... inputs) {
@@ -6973,14 +7929,24 @@ propagate(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::propagateResolved(
-                    method,
-                    prior,
-                    resolved,
-                    dt,
-                    resolved.template noise<Scalar>(dt),
-                    reference
-                );
+                using R = std::remove_cvref_t<decltype(resolved)>;
+                if constexpr (internal::propagatesByMoments<Method, R>
+                              && !internal::isLinearizedAbout<std::remove_cvref_t<decltype(reference)>>)
+                {
+                    // A continuous-time model's moments, integrated with no process noise of a step.
+                    return internal::propagateByMoments<false>(method, prior, resolved, dt);
+                }
+                else
+                {
+                    return internal::propagateResolved(
+                        method,
+                        prior,
+                        resolved,
+                        dt,
+                        resolved.template noise<Scalar>(dt, prior.mean()),
+                        reference
+                    );
+                }
             },
             args...
         );
@@ -7023,14 +7989,24 @@ propagateJoint(
             [&](auto const & reference, auto const &... inputs) {
                 auto const call = internal::modelWith(std::cref(model), inputs...);
                 auto const resolved = internal::resolveProcess(call, space);
-                return internal::propagateJointWithNoise(
-                    method,
-                    prior,
-                    resolved,
-                    dt,
-                    resolved.template noise<Scalar>(dt),
-                    reference
-                );
+                using R = std::remove_cvref_t<decltype(resolved)>;
+                if constexpr (internal::propagatesByMoments<Method, R>
+                              && !internal::isLinearizedAbout<std::remove_cvref_t<decltype(reference)>>)
+                {
+                    // A continuous-time model's moments, integrated with no process noise of a step.
+                    return internal::propagateByMoments<true>(method, prior, resolved, dt);
+                }
+                else
+                {
+                    return internal::propagateJointWithNoise(
+                        method,
+                        prior,
+                        resolved,
+                        dt,
+                        resolved.template noise<Scalar>(dt, prior.mean()),
+                        reference
+                    );
+                }
             },
             args...
         );
@@ -7055,6 +8031,8 @@ propagateJoint(
 template <ProcessModel Model_, typename Method_, typename Time_>
 class UnboundFixedStep
 {
+    static_assert(internal::fixedStepTakes<Model_>());
+
 public:
 
     using ModelType = Model_;    ///< the process model taken over the step
@@ -7197,6 +8175,7 @@ class FixedStepModel
 {
     static_assert(ProcessModel<Model_>, "a fixed-step model is a process model taken over one step");
     static_assert(internal::checkPropagationMethod<Method_>());
+    static_assert(internal::fixedStepTakes<Model_>());
 
 public:
 

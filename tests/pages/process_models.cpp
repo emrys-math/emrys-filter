@@ -105,6 +105,172 @@ TEST(PagesProcessModels, AModelOfTheUsersOwnReadsAndWritesBlocks) {
     EXPECT_NEAR(propagated.mean()(2), 0.05, 1e-12);
 }
 
+TEST(PagesProcessModels, AModelMayReturnTheTimeDerivativeOfTheBlocksItWrites) {
+    // snippet: unicycle-derivative
+    auto const unicycle = Emrys::processModel(
+        // The function returns the time derivative of the blocks writes()
+        // names, a vector in outSpace's differences, and takes no dt; the
+        // library integrates it over the step by RK4, here in steps no
+        // longer than 0.1, each stage's blocks moved by plus().
+        []<typename T>(
+            auto const & inSpace,
+            auto const & outSpace,
+            auto const & x) {
+            using Emrys::block;
+            using Emrys::diffBlock;
+            T const heading = block<Heading>(inSpace, x)(0);
+            T const speed = block<Speed>(inSpace, x)(0);
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            diffBlock<Position>(outSpace, d) =
+                Emrys::DifferenceVector<Position, T>{
+                    speed * Eigen::numext::cos(heading),
+                    speed * Eigen::numext::sin(heading)};
+            diffBlock<Heading>(outSpace, d) = block<TurnRate>(inSpace, x);
+            return d;
+        },
+        Emrys::returnsTimeDerivative(Emrys::IntegrationStep{0.1}),
+        Emrys::reads(
+            Emrys::path<Position>,
+            Emrys::path<Heading>,
+            Emrys::path<Speed>,
+            Emrys::path<TurnRate>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>),
+        Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
+    // end snippet: unicycle-derivative
+
+    // The speed and the turn rate are other models' blocks, and blockwise()
+    // takes the derivative model as the integrator's step.
+    auto const model = Emrys::blockwise(
+        Emrys::discretized(unicycle),
+        Emrys::RandomWalk<Speed>{0.1},
+        Emrys::RandomWalk<TurnRate>{0.01});
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 0.0, 0.0, 2.0, 0.1},
+        Emrys::DifferenceMatrix<State>::Identity()};
+    auto const propagated =
+        Emrys::propagate(Emrys::methods::linearized(), state, model, 0.5);
+    // The arc of radius 20 turned through 0.05 rad.
+    EXPECT_NEAR(propagated.mean()(0), 20.0 * std::sin(0.05), 1e-9);
+    EXPECT_NEAR(propagated.mean()(1), 20.0 * (1.0 - std::cos(0.05)), 1e-9);
+    EXPECT_NEAR(propagated.mean()(2), 0.05, 1e-12);
+}
+
+// snippet: input-noise-tag
+struct Slip : Emrys::Linear<1> {};
+// end snippet: input-noise-tag
+
+TEST(PagesProcessModels, AContinuousTimeModelPropagatesByItsMoments) {
+    // snippet: input-noise
+    auto const vehicle = Emrys::processModel(
+        []<typename T>(
+            auto const & inSpace,
+            auto const & outSpace,
+            auto const & x) {
+            using Emrys::block;
+            using Emrys::diffBlock;
+            T const heading = block<Heading>(inSpace, x)(0);
+            T const speed = block<Speed>(inSpace, x)(0);
+            auto d = Emrys::zeroDifferences<T>(outSpace);
+            diffBlock<Position>(outSpace, d) =
+                Emrys::DifferenceVector<Position, T>{
+                    speed * Eigen::numext::cos(heading),
+                    speed * Eigen::numext::sin(heading)};
+            // The slip, white noise, turns the heading by a gain of the
+            // speed: its column of the Jacobian is L(x).
+            diffBlock<Heading>(outSpace, d) =
+                block<TurnRate>(inSpace, x) + speed * block<Slip>(inSpace, x);
+            // The speed and the turn rate are random walks: their
+            // derivatives are zero but for the noise on them.
+            return d;
+        },
+        Emrys::returnsTimeDerivative(Emrys::IntegrationStep{0.1}),
+        Emrys::reads(
+            Emrys::path<Position>,
+            Emrys::path<Heading>,
+            Emrys::path<Speed>,
+            Emrys::path<TurnRate>,
+            Emrys::path<Slip>),
+        Emrys::writes(
+            Emrys::path<Position>,
+            Emrys::path<Heading>,
+            Emrys::path<Speed>,
+            Emrys::path<TurnRate>),
+        Emrys::affine(Emrys::path<Slip>),
+        Emrys::continuousNoise(
+            Emrys::on<Slip>(0.001),
+            Emrys::on<Speed>(0.1),
+            Emrys::on<TurnRate>(0.01)));
+    // end snippet: input-noise
+
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 0.0, 0.0, 2.0, 0.1},
+        0.01 * Emrys::DifferenceMatrix<State>::Identity()};
+
+    // snippet: continuous-time
+    // The continuous-discrete unscented Kalman filter: the mean and the
+    // covariance by their differential equations, integrated by the same
+    // RK4 stages, each stage's expectations by the unscented transform.
+    auto const moments =
+        Emrys::propagate(Emrys::methods::unscented(), state, vehicle, 0.5);
+    // The RK4 step as an ordinary model, its sigma points moved through
+    // the step; blockwise() and fixedStep() take a model in this form.
+    auto const points = Emrys::propagate(
+        Emrys::methods::unscented(),
+        state,
+        Emrys::discretized(vehicle),
+        0.5);
+    // end snippet: continuous-time
+
+    EXPECT_NEAR(moments.mean()(0), 20.0 * std::sin(0.05), 0.01);
+    EXPECT_NEAR(points.mean()(0), 20.0 * std::sin(0.05), 0.01);
+    // The slip adds about speed^2 qc dt to the heading's variance, beside the
+    // prior's and the turn rate's.
+    auto const linearized =
+        Emrys::propagate(Emrys::methods::linearized(), state, vehicle, 0.5);
+    double const turnRate = 0.01 * 0.25 + 0.01 * 0.5 * 0.5 * 0.5 / 3.0;
+    double const added = (*linearized.covariance())(2, 2) - 0.01 - turnRate;
+    EXPECT_NEAR(added, 4.0 * 0.001 * 0.5, 1e-4);
+}
+
+}  // namespace written
+
+namespace linear {
+
+struct Position : Emrys::Linear<2> {};
+struct Velocity : Emrys::Linear<2> {};
+using State = Emrys::Composite<Position, Velocity>;
+
+TEST(PagesProcessModels, ALinearTimeInvariantModelStepsExactly) {
+    // snippet: linear-time-derivative
+    // Constant velocity, dx/dt = A x + L w, w the white acceleration.
+    Eigen::Matrix4d a = Eigen::Matrix4d::Zero();
+    a.topRightCorner<2, 2>() = Eigen::Matrix2d::Identity();
+    Eigen::Matrix<double, 4, 2> l = Eigen::Matrix<double, 4, 2>::Zero();
+    l.bottomRows<2>() = Eigen::Matrix2d::Identity();
+    auto const cv = Emrys::processModel(
+        Emrys::linearTimeDerivative(a, l),
+        Emrys::continuousNoise(
+            Eigen::Matrix2d{0.1 * Eigen::Matrix2d::Identity()}));
+    // end snippet: linear-time-derivative
+
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 0.0, 1.0, 0.5},
+        Emrys::DifferenceMatrix<State>::Identity()};
+    auto const propagated =
+        Emrys::propagate(Emrys::methods::linearized(), state, cv, 2.0);
+    auto const builtIn = Emrys::propagate(
+        Emrys::methods::linearized(),
+        state,
+        Emrys::ConstantVelocity<Position, Velocity>{0.1},
+        2.0);
+    EXPECT_LT((propagated.mean() - builtIn.mean()).norm(), 1e-12);
+    EXPECT_LT((*propagated.covariance() - *builtIn.covariance()).norm(), 1e-12);
+}
+
+}  // namespace linear
+
+namespace written {
+
 TEST(PagesProcessModels, AModelMayReturnTheIncrementOfTheBlocksItWrites) {
     // snippet: unicycle-increment
     auto const unicycle = Emrys::processModel(

@@ -366,6 +366,8 @@ placedReads(Reads<Items...> const & reads, [[maybe_unused]] Selection const & wh
 template <typename Prefix, typename Model, typename Selection = NoSelection>
 class PlacedStep
 {
+    static_assert(composesAsStep<Model>());
+
 public:
 
     /// whether the model placed holds one step (holdsOneStep)
@@ -467,6 +469,21 @@ public:
     noiseOver(Out const & outSpace, Scalar dt) const
     {
         return m_model.template noiseOver<Scalar>(renamedInstance<InnerOut>(outSpace), dt);
+    }
+
+    /// whether the model's process noise depends on the state its step starts from (hasStateNoise)
+    static constexpr bool HasStateNoise = hasStateNoise<Model>;
+
+    /** \returns the model's process noise of the step \a dt from \a x, a vector in the placed input \a inSpace,
+     * over the differences of the placed output \a outSpace
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires HasStateNoise
+    [[nodiscard]] auto
+    noiseFrom(In const & inSpace, Out const & outSpace, X const & x, Scalar dt) const
+    {
+        return m_model
+            .template noiseFrom<Scalar>(renamedInstance<InnerIn>(inSpace), renamedInstance<InnerOut>(outSpace), x, dt);
     }
 
     /** \returns whether the parts of the model placed, where it is a blockwise model, select the same
@@ -796,6 +813,8 @@ struct EachPlacement
 template <typename Prefix, typename Model, typename Selection, typename... Renames>
 class EachStep
 {
+    static_assert(composesAsStep<Model>());
+
 public:
 
     /// whether the model placed holds one step (holdsOneStep)
@@ -1027,6 +1046,41 @@ public:
         Eigen::Index const start = differenceBlockRows<RepeatedTag>(outSpace).start;
         for (Eigen::Index i = 0; i < count; ++i)
         {
+            [&]<std::size_t... W>(std::index_sequence<W...>) {
+                (noiseRows<W>(q, start + i * BlockDifferenceSize, innerOut, inner), ...);
+            }(std::make_index_sequence<writeCount<Model>>{});
+        }
+        return q;
+    }
+
+    /// whether the model's process noise depends on the state its step starts from (hasStateNoise)
+    static constexpr bool HasStateNoise = hasStateNoise<Model>;
+
+    /** \returns the process noise of the step \a dt from \a x, a vector in the placed input space \a inSpace,
+     * over the differences of the placed output \a outSpace: the model's from each repetition's input, on its
+     * repetition
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires HasStateNoise
+    [[nodiscard]] typename Moments<Out, Scalar>::MatrixType
+    noiseFrom(In const & inSpace, Out const & outSpace, X const & x, Scalar dt) const
+    {
+        using Matrix = typename Moments<Out, Scalar>::MatrixType;
+        using InnerVector = typename Moments<InnerIn, ScalarOf<X>>::VectorType;
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix q = Matrix::Zero(n, n);
+        InnerIn const innerIn{};
+        InnerOut const innerOut{};
+        Eigen::Index const count = pathBlock<RepeatedTag>(inSpace).count();
+        BlockRows const inRows = blockRows<RepeatedTag>(inSpace);
+        Eigen::Index const start = differenceBlockRows<RepeatedTag>(outSpace).start;
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            InnerVector xi{InnerVector::Zero(valueDimension(innerIn))};
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
+                (gather<K>(inSpace, x, i, inRows, innerIn, xi), ...);
+            }(std::make_index_sequence<P::ItemCount>{});
+            auto const inner = denseOf(m_model.template noiseFrom<Scalar>(innerIn, innerOut, xi, dt));
             [&]<std::size_t... W>(std::index_sequence<W...>) {
                 (noiseRows<W>(q, start + i * BlockDifferenceSize, innerOut, inner), ...);
             }(std::make_index_sequence<writeCount<Model>>{});

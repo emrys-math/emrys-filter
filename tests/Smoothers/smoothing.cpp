@@ -1,8 +1,8 @@
 // The Kalman, IMM, and particle smoothers ([smoothing]). propagateJoint() returns the prior, the propagation,
 // and their cross-covariance under every method and with a fixed-step model; the fixed-interval
 // smoother over a GaussianHistory matches the batch least-squares posterior on an affine model, the
-// unscented smoother matches the affine one there, and the fixed-lag window matches the
-// fixed-interval pass over the same steps. The IMM's propagateJoint() records mode-matched
+// unscented smoother matches the affine one there, a model in continuous time smooths as its step does, and the
+// fixed-lag window matches the fixed-interval pass over the same steps. The IMM's propagateJoint() records mode-matched
 // propagations; its smoother over a HybridGaussianHistory is the Kalman smoother with one mode,
 // matches the backward equations of Nadarajah (2009) by hand, places a maneuver where the filter
 // lags, and agrees between fixed-lag and fixed-interval. Ancestor tracing over a ParticleHistory
@@ -323,6 +323,47 @@ TEST(Smoothing, UnscentedMatchesAffineOnAnAffineModel)
         EXPECT_TRUE(step.smoothed.covarianceLower().isApprox(expected->smoothed.covarianceLower(), 1e-10));
         ++expected;
     }
+}
+
+// The constant-velocity model in continuous time, \dot x = A x + L w with w the white acceleration: as
+// linearTimeDerivative(A, L), and as a function given returnsTimeDerivative() under the linearized method and
+// under the moment equations of the unscented one. A is nilpotent, so the Runge-Kutta stages integrate its mean,
+// covariance, and cross-covariance exactly, and each smoother is the batch posterior's.
+TEST(Smoothing, ContinuousTimeModelsSmoothAsTheirDiscreteStep)
+{
+    Matrix4 a = Matrix4::Zero();
+    a.block<2, 2>(0, 2) = Eigen::Matrix2d::Identity();
+    Eigen::Matrix<double, 4, 2> l = Eigen::Matrix<double, 4, 2>::Zero();
+    l.bottomRows<2>() = Eigen::Matrix2d::Identity();
+    auto const linear = Emrys::processModel(
+        Emrys::linearTimeDerivative(a, l),
+        Emrys::continuousNoise(Eigen::Matrix2d{accelDensity * Eigen::Matrix2d::Identity()})
+    );
+    auto const derivative = Emrys::processModel(
+        []<typename T>(auto const & x) {
+            return Eigen::Matrix<T, 4, 1>{x(2), x(3), T(0), T(0)};
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::continuousNoise(Emrys::on<Velocity>(accelDensity))
+    );
+    Batch const batch = batchPosterior();
+    auto const check = [&](auto const & model, auto const & method) {
+        auto filter = KalmanFilter{model, makeInitial(), method};
+        auto history = GaussianHistory<State>{};
+        history.smooth(runForward(filter, history, method));
+        int k = 0;
+        for (auto const & step : history)
+        {
+            EXPECT_TRUE(step.smoothed.mean().isApprox(batch.mean.segment<4>(4 * k), 1e-9)) << "step " << k;
+            EXPECT_TRUE(step.smoothed.covarianceLower().isApprox(batch.cov.block<4, 4>(4 * k, 4 * k), 1e-9))
+                << "step " << k;
+            ++k;
+        }
+    };
+    check(linear, methods::linearized());
+    check(derivative, methods::linearized());
+    check(derivative, methods::unscented());
+    check(Emrys::discretized(derivative), methods::unscented());
 }
 
 // A fixed-lag history of three steps keeps the newest three, and its smoothed estimates are the

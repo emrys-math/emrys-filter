@@ -110,7 +110,128 @@ auto const unicycle = Emrys::processModel(
     Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
 ```
 
-A model that sets a block to a value that is not a step from the old one, such as a value read from an input, returns the value as before, and `blockwise()` composes models of both forms. [attitude.cpp](../examples/attitude.cpp) turns a unit quaternion by its increment, which `plus()` applies as $q \otimes \mathrm{Exp}(\delta)$.
+A model given by a differential equation returns the time derivative of the blocks it writes. Given `returnsTimeDerivative()`, the function returns $\dot x = f(x)$, a vector in the differences of `outSpace` filled as an increment is, and takes no `dt`; the library integrates it over the step by the classical fourth-order Runge-Kutta method, each stage's blocks moved by `plus()`, in one step of the integrator or, given `IntegrationStep{h}`, in equal steps no longer than `h`. Every other block the model reads, such as `Speed` below, holds its value over the step, as another model's block does in `blockwise()`. A Jacobian it writes with `writesJacobians()` is the derivative's, $\partial f / \partial x$, which the library carries through the integrator's stages. The model takes no `batched()`, `writesHessians()`, or `affine()`. The unicycle above is then:
+
+<!-- snippet: tests/pages/process_models.cpp unicycle-derivative -->
+```cpp
+auto const unicycle = Emrys::processModel(
+    // The function returns the time derivative of the blocks writes()
+    // names, a vector in outSpace's differences, and takes no dt; the
+    // library integrates it over the step by RK4, here in steps no
+    // longer than 0.1, each stage's blocks moved by plus().
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x) {
+        using Emrys::block;
+        using Emrys::diffBlock;
+        T const heading = block<Heading>(inSpace, x)(0);
+        T const speed = block<Speed>(inSpace, x)(0);
+        auto d = Emrys::zeroDifferences<T>(outSpace);
+        diffBlock<Position>(outSpace, d) =
+            Emrys::DifferenceVector<Position, T>{
+                speed * Eigen::numext::cos(heading),
+                speed * Eigen::numext::sin(heading)};
+        diffBlock<Heading>(outSpace, d) = block<TurnRate>(inSpace, x);
+        return d;
+    },
+    Emrys::returnsTimeDerivative(Emrys::IntegrationStep{0.1}),
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Heading>,
+        Emrys::path<Speed>,
+        Emrys::path<TurnRate>),
+    Emrys::writes(Emrys::path<Position>, Emrys::path<Heading>),
+    Emrys::continuousNoise(Emrys::on<Heading>(0.01)));
+```
+
+The step's error falls as the fourth power of the integrator's step, where a function that adds `dt` times the derivative, as the unicycle above does, has an error of the first order.
+
+### Continuous time
+
+A model given `returnsTimeDerivative()` is in continuous time, $\dot x = f(x) + L(x) w$ with $w$ white noise, and each method propagates it by its own continuous-discrete filter. `methods::linearized()` integrates the transition and the covariance equation $\dot Q = A Q + Q A^T + L Q_c L^T$ through the integrator's stages, the continuous-discrete extended Kalman filter. Every other transform method, `unscented()`, `cubature()`, and the rest, integrates the differential equations of the mean and the covariance by the same stages, each stage's expectations by the method; `propagateJoint()` gives the cross-covariance with the prior beside them, which the smoothers read. `simulate()` and a particle filter's `propagate(dt, rng)` draw by the Euler-Maruyama method in the integrator's steps. `Emrys::discretized(model)` is the same model as an ordinary step, the integrator's step with its integrated $Q$, whose sigma points move through the step as any model's do; `blockwise()`, `on<...>()`, `fixedStep()`, a particle filter's `step()`, and the Cramér-Rao bound take a model in this form, and refuse the continuous-time one at compile time, as `methods::iterated()` does. A model in continuous time therefore writes every block of the state, as the vehicle below does.
+
+Noise that enters through a gain that depends on the state is an input of the function under a tag of its own, which no state holds. The model reads it in `reads()`, names it in `affine()`, and gives its spectral density in `continuousNoise()`; the library calls the function with the noise at zero, so that its value is $f(x)$ and its Jacobian's columns of the tag are $L(x)$:
+
+<!-- snippet: tests/pages/process_models.cpp input-noise-tag input-noise -->
+```cpp
+struct Slip : Emrys::Linear<1> {};
+
+auto const vehicle = Emrys::processModel(
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x) {
+        using Emrys::block;
+        using Emrys::diffBlock;
+        T const heading = block<Heading>(inSpace, x)(0);
+        T const speed = block<Speed>(inSpace, x)(0);
+        auto d = Emrys::zeroDifferences<T>(outSpace);
+        diffBlock<Position>(outSpace, d) =
+            Emrys::DifferenceVector<Position, T>{
+                speed * Eigen::numext::cos(heading),
+                speed * Eigen::numext::sin(heading)};
+        // The slip, white noise, turns the heading by a gain of the
+        // speed: its column of the Jacobian is L(x).
+        diffBlock<Heading>(outSpace, d) =
+            block<TurnRate>(inSpace, x) + speed * block<Slip>(inSpace, x);
+        // The speed and the turn rate are random walks: their
+        // derivatives are zero but for the noise on them.
+        return d;
+    },
+    Emrys::returnsTimeDerivative(Emrys::IntegrationStep{0.1}),
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Heading>,
+        Emrys::path<Speed>,
+        Emrys::path<TurnRate>,
+        Emrys::path<Slip>),
+    Emrys::writes(
+        Emrys::path<Position>,
+        Emrys::path<Heading>,
+        Emrys::path<Speed>,
+        Emrys::path<TurnRate>),
+    Emrys::affine(Emrys::path<Slip>),
+    Emrys::continuousNoise(
+        Emrys::on<Slip>(0.001),
+        Emrys::on<Speed>(0.1),
+        Emrys::on<TurnRate>(0.01)));
+```
+
+<!-- snippet: tests/pages/process_models.cpp continuous-time -->
+```cpp
+// The continuous-discrete unscented Kalman filter: the mean and the
+// covariance by their differential equations, integrated by the same
+// RK4 stages, each stage's expectations by the unscented transform.
+auto const moments =
+    Emrys::propagate(Emrys::methods::unscented(), state, vehicle, 0.5);
+// The RK4 step as an ordinary model, its sigma points moved through
+// the step; blockwise() and fixedStep() take a model in this form.
+auto const points = Emrys::propagate(
+    Emrys::methods::unscented(),
+    state,
+    Emrys::discretized(vehicle),
+    0.5);
+```
+
+The library reads the equation in Itô's sense. An equation in Stratonovich's sense, as physics often writes one, is the Itô equation whose drift adds $\tfrac{1}{2} \sum_j (\partial L_{\cdot j} / \partial x) \, L_{\cdot j} \, Q_{c,jj}$ for a diagonal $Q_c$; the function adds that term itself, since the library never differentiates $L$. Where $L$ does not depend on the state, the two readings agree.
+
+A linear time-invariant model over the whole state, $\dot x = A x + L w$, is `linearTimeDerivative(A, L)`, or `linearTimeDerivative(A)` with the noise on the state's own coordinates. Its step is $e^{A \Delta t} x$ and its $Q$ Van Loan's, both exact over any step, and it is an ordinary model that every propagation takes:
+
+<!-- snippet: tests/pages/process_models.cpp linear-time-derivative -->
+```cpp
+// Constant velocity, dx/dt = A x + L w, w the white acceleration.
+Eigen::Matrix4d a = Eigen::Matrix4d::Zero();
+a.topRightCorner<2, 2>() = Eigen::Matrix2d::Identity();
+Eigen::Matrix<double, 4, 2> l = Eigen::Matrix<double, 4, 2>::Zero();
+l.bottomRows<2>() = Eigen::Matrix2d::Identity();
+auto const cv = Emrys::processModel(
+    Emrys::linearTimeDerivative(a, l),
+    Emrys::continuousNoise(
+        Eigen::Matrix2d{0.1 * Eigen::Matrix2d::Identity()}));
+```
+
+A model that sets a block to a value that is not a step from the old one, such as a value read from an input, returns the value as before, and `blockwise()` composes it with a model that returns an increment, or with `discretized()` of one that returns a time derivative. [attitude.cpp](../examples/attitude.cpp) turns a unit quaternion by its increment, which `plus()` applies as $q \otimes \mathrm{Exp}(\delta)$.
 
 The function is differentiated by `methods::linearized()` unless it writes its Jacobian, so it is generic in its scalar, as "Generic functions" in [measurement-models.md](measurement-models.md) says.
 

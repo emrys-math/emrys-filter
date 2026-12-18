@@ -676,6 +676,7 @@ propagateUdWithNoise(
     {
         return std::apply(
             [&](auto const &... inputs) -> std::expected<void, GaussianError> {
+                static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
                 auto const f = ProcessStep{resolved, dt};
                 if constexpr (isLinearMethod<Method>)
                 {
@@ -841,7 +842,8 @@ propagateInPlace(
         [&](auto const & about, auto const &... inputs) {
             auto const call = modelWith(std::cref(model), inputs...);
             auto const resolved = resolveProcess(call, state.space());
-            return propagateUdWithNoise(method, state, resolved, dt, resolved.template noise<Scalar>(dt), about);
+            auto const noise = resolved.template noise<Scalar>(dt, state.mean());
+            return propagateUdWithNoise(method, state, resolved, dt, noise, about);
         },
         args...
     );

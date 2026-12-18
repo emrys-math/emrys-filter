@@ -8,8 +8,8 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 
 | Call | Named arguments | Marks | Policies | Refuses |
 |---|---|---|---|---|
-| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()`, `writesHessians()`, `returnsIncrement()` | | | `outputSpace()`, `logLikelihood()`, `sample()` |
-| `measurementModel()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `logLikelihood()`, `sample()`, `batched()`, `writesJacobians()`, `writesHessians()` | | | `continuousNoise()`, `returnsIncrement()` |
+| `processModel()` | `reads()`, `writes()`, `affine()`, `continuousNoise()`, `additiveNoise()`, `batched()`, `writesJacobians()`, `writesHessians()`, `returnsIncrement()`, `returnsTimeDerivative()` | | | `outputSpace()`, `logLikelihood()`, `sample()` |
+| `measurementModel()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `logLikelihood()`, `sample()`, `batched()`, `writesJacobians()`, `writesHessians()` | | | `continuousNoise()`, `returnsIncrement()`, `returnsTimeDerivative()` |
 | `transform()` | `reads()`, `writes()`, `outputSpace()`, `affine()`, `additiveNoise()`, `batched()`, `writesJacobians()` | `withCross()`, `withSecondDifferences()`, `linearizedAbout()`, `sure()` | `methods::` | |
 | `logLikelihood()` | `batched()` | | | |
 | `reads()` | | `on()` | | |
@@ -57,6 +57,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `outputSpace()` | `measurementModel()`, `transform()` | `processModel()` |
 | `reads()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `returnsIncrement()` | `processModel()` | `measurementModel()` |
+| `returnsTimeDerivative()` | `processModel()` | `measurementModel()` |
 | `sample()` | `measurementModel()` | `processModel()` |
 | `writes()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `writesHessians()` | `processModel()`, `measurementModel()` | |

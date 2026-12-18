@@ -173,6 +173,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/diagonal_noise.cpp
     Models/whole_state_models.cpp
     Models/increment_models.cpp
+    Models/time_derivative_models.cpp
     Models/placement.cpp
     Models/placement_jacobians.cpp
     Models/transform_models.cpp

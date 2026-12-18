@@ -1033,11 +1033,17 @@ template <typename F, typename... NamedArguments>
 [[nodiscard]] auto
 measurementModel(F && function, NamedArguments &&... namedArguments)
 {
-    // Checked before withFunctionCall(), which takes returnsIncrement() out of the named arguments.
+    // Checked before withFunctionCall(), which takes returnsIncrement() and returnsTimeDerivative() out of the
+    // named arguments.
     static_assert(
         !(internal::isReturnsIncrement<NamedArguments> || ...),
         "returnsIncrement() is a process model's, whose increment moves the blocks of the state it writes; a "
         "measurement model's function returns the measurement"
+    );
+    static_assert(
+        !(internal::isReturnsTimeDerivative<std::remove_cvref_t<NamedArguments>> || ...),
+        "returnsTimeDerivative() is a process model's, whose derivative is integrated over the step; a measurement "
+        "model's function returns the measurement"
     );
     if constexpr ((internal::isFunctionCall<NamedArguments> || ...))
     {
