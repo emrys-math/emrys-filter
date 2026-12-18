@@ -65,6 +65,10 @@ on:
         description: MSVC on Windows
         type: boolean
         default: false
+      compile_errors:
+        description: The negative compile tests case by case with GCC 14 and MSVC
+        type: boolean
+        default: false
       release:
         description: Release builds of the benchmark runners and compile-cost units, Clang 21 and GCC 14
         type: boolean
@@ -156,7 +160,9 @@ jobs:
   # an assertion reads fails the build there. The negative compile tests check a compiler's result,
   # so each compiler runs them once, in its plain build [check-stages]; the `<compiler>-compile-errors`
   # workflow builds only their four objects, not the tests, so it is a job of its own beside the
-  # compiler's build, which then needn't wait for it, and reports even when the build fails. A job
+  # compiler's build, which then needn't wait for it, and reports even when the build fails. Clang's
+  # runs with the `clang` input, as one -verify compile per file; GCC's and MSVC's, a compile per
+  # case, run with the `compile_errors` input. A job
   # not ticked is excluded from the matrix, so it starts no runner; the runner and preset are
   # worked out from the job's name, since an `include` entry would bring an excluded job back.
   linux:
@@ -167,7 +173,7 @@ jobs:
       || fromJSON(needs.plan.outputs.run).clang_sanitize || fromJSON(needs.plan.outputs.run).gcc_no_exceptions
       || fromJSON(needs.plan.outputs.run).gcc_optimized
       || fromJSON(needs.plan.outputs.run).clang_libcxx || fromJSON(needs.plan.outputs.run).gcc_arm64
-      || fromJSON(needs.plan.outputs.run).release
+      || fromJSON(needs.plan.outputs.run).release || fromJSON(needs.plan.outputs.run).compile_errors
     runs-on: ${{ matrix.job == 'gcc-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
@@ -178,7 +184,7 @@ jobs:
               gcc-no-exceptions, gcc-optimized, clang-libcxx, gcc-arm64, clang-release, gcc-release]
         exclude:
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-compile-errors' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).compile_errors && 'gcc-compile-errors' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang-compile-errors' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-models' || '' }}
@@ -372,13 +378,19 @@ jobs:
   msvc:
     name: ${{ matrix.job }} (Windows)
     needs: plan
-    if: fromJSON(needs.plan.outputs.run).msvc
+    if: fromJSON(needs.plan.outputs.run).msvc || fromJSON(needs.plan.outputs.run).compile_errors
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         job: [msvc-models, msvc-distributions, msvc-filters, msvc-programs, msvc-compile-errors]
+        exclude:
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-models' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-distributions' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-filters' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-programs' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).compile_errors && 'msvc-compile-errors' || '' }}
     steps:
       - uses: actions/checkout@v7
 
