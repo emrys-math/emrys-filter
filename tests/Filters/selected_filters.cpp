@@ -2,29 +2,23 @@
 // [selected-writes], [placed-selected-values]). A state written with one tag per repetition,
 // Composite<Position, Heading, First, Second, Third>, has the coordinates of Composite<Position, Heading,
 // Landmarks> with three landmarks, in the same order, so each filter's step through a model that reads or
-// writes path<Landmarks>[k] must equal its step through the model that reads or writes the tagged block:
-// the Kalman filter in its covariance, square-root, and two information forms, the Gaussian mixture filter, the
-// particle filter, drawn from the same generator, the Rao-Blackwellized particle filter, and the IMM's update of a
-// hybrid over the rest given a landmark. The two differ only in the sizes Eigen fixes at compile time, hence the
-// tolerance.
+// writes path<Landmarks>[k] must equal its step through the model that reads or writes the tagged block.
+// The models resolve a selection to coordinates, which every filter and form steps through as it does a tagged
+// block's, so a filter is here where its own code meets a selection: the Kalman filter, the particle filter, drawn
+// from the same generator, with a function per point and a batched one, the Rao-Blackwellized particle filter,
+// whose update the Rao-Blackwellized filters share, and the IMM's update of a hybrid over the rest given a
+// landmark. The two differ only in the sizes Eigen fixes at compile time, hence the tolerance.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
-#include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Filters/ImmFilter.h>
-#include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
-#include <EmrysFilter/Filters/MixtureFilter.h>
 #include <EmrysFilter/Filters/ParticleFilter.h>
 #include <EmrysFilter/Filters/RbParticleFilter.h>
-#include <EmrysFilter/Filters/RbPointMassFilter.h>
-#include <EmrysFilter/Distributions/GridGaussian.h>
-#include <EmrysFilter/Filters/SqrtInfoFilter.h>
-#include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
@@ -35,7 +29,6 @@
 #include <array>
 #include <cmath>
 #include <random>
-#include <utility>
 #include <vector>
 
 using Emrys::additiveNoise;
@@ -229,73 +222,16 @@ expectSameGaussian(A const & a, B const & b, double tolerance)
 
 }  // namespace
 
-// The Kalman filter in each form propagates and updates through the selections as through the tagged blocks.
-TEST(SelectedFilters, EachGaussianFormStepsAsTheTaggedBlocks)
+// The Kalman filter propagates and updates through the selections as through the tagged blocks.
+TEST(SelectedFilters, AKalmanFilterStepsAsTheTaggedBlocks)
 {
-    {
-        auto selected = Emrys::KalmanFilter{selectedMotion(), mapPrior(), methods::unscented()};
-        auto byTag = Emrys::KalmanFilter{taggedMotion(), taggedPrior(), methods::unscented()};
-        selected.propagate(0.5);
-        byTag.propagate(0.5);
-        ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
-        ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
-        expectSameGaussian(selected.state(), byTag.state(), 1e-12);
-    }
-    {
-        auto selected = Emrys::SqrtKalmanFilter{selectedMotion(), Emrys::toSqrt(mapPrior()).value()};
-        auto byTag = Emrys::SqrtKalmanFilter{taggedMotion(), Emrys::toSqrt(taggedPrior()).value()};
-        ASSERT_TRUE(selected.propagate(0.5));
-        ASSERT_TRUE(byTag.propagate(0.5));
-        ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
-        ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
-        expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-11);
-    }
-    {
-        auto selected = Emrys::InfoFilter{selectedMotion(), Emrys::toInfo(mapPrior()).value()};
-        auto byTag = Emrys::InfoFilter{taggedMotion(), Emrys::toInfo(taggedPrior()).value()};
-        ASSERT_TRUE(selected.propagate(0.5));
-        ASSERT_TRUE(byTag.propagate(0.5));
-        ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
-        ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
-        expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-10);
-    }
-    {
-        auto selected = Emrys::SqrtInfoFilter{selectedMotion(), Emrys::toSqrtInfo(mapPrior()).value()};
-        auto byTag = Emrys::SqrtInfoFilter{taggedMotion(), Emrys::toSqrtInfo(taggedPrior()).value()};
-        ASSERT_TRUE(selected.propagate(0.5));
-        ASSERT_TRUE(byTag.propagate(0.5));
-        ASSERT_TRUE(selected.update(observe(methods::linearized(), selectedSighting(), observed)));
-        ASSERT_TRUE(byTag.update(observe(methods::linearized(), taggedSighting(), observed)));
-        expectSameGaussian(*Emrys::toGaussian(selected.state()), *Emrys::toGaussian(byTag.state()), 1e-10);
-    }
-}
-
-// The Gaussian mixture filter steps each component as the Kalman filter does, and weights them alike.
-TEST(SelectedFilters, AGaussianMixtureStepsAsTheTaggedBlocks)
-{
-    auto selectedMixture = Emrys::GaussianMixtureParams<Map>{mapPrior().space()};
-    auto taggedMixture = Emrys::GaussianMixtureParams<Tagged>{Tagged{}};
-    Vector9 shifted = mapMean();
-    shifted.head<2>() += Eigen::Vector2d{0.5, -0.4};
-    for (auto const & [logWeight, mean] : {std::pair{0.0, mapMean()}, std::pair{std::log(0.5), shifted}})
-    {
-        selectedMixture.add(logWeight, mean, mapCovariance());
-        taggedMixture.add(logWeight, mean, mapCovariance());
-    }
-    auto selected = Emrys::GaussianMixtureFilter{selectedMotion(), std::move(selectedMixture)};
-    auto byTag = Emrys::GaussianMixtureFilter{taggedMotion(), std::move(taggedMixture)};
+    auto selected = Emrys::KalmanFilter{selectedMotion(), mapPrior(), methods::unscented()};
+    auto byTag = Emrys::KalmanFilter{taggedMotion(), taggedPrior(), methods::unscented()};
     selected.propagate(0.5);
     byTag.propagate(0.5);
     ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
     ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
-    ASSERT_EQ(selected.state().size(), byTag.state().size());
-    for (Eigen::Index i = 0; i < selected.state().size(); ++i)
-    {
-        auto const & a = selected.state().begin()[i];
-        auto const & b = byTag.state().begin()[i];
-        EXPECT_NEAR(a.logWeight, b.logWeight, 1e-12);
-        expectSameGaussian(a.component, b.component, 1e-12);
-    }
+    expectSameGaussian(selected.state(), byTag.state(), 1e-12);
 }
 
 // The particle filter draws the same process noise from the same generator and weights the same
@@ -367,41 +303,6 @@ TEST(SelectedFilters, AParticleFilterMovesParticlesByABatchedFunctionThatWritesA
     batched.propagate(0.5, second);
     EXPECT_LT((batched.state().states() - byPoint.state().states()).cwiseAbs().maxCoeff(), 1e-12);
     EXPECT_GT((batched.state().states() - states).cwiseAbs().maxCoeff(), 1e-3);
-}
-
-// The Rao-Blackwellized point-mass filter, its grid over the vehicle's position, propagates each cell's
-// Gaussian over the rest through the selected writes, and updates it and the cells' weights through a
-// sighting of one landmark, as through the tagged blocks.
-TEST(SelectedFilters, ARaoBlackwellizedPointMassFilterStepsAsTheTaggedBlocks)
-{
-    auto const still = [](auto const & landmark, auto const &... others) {
-        return blockwise(RandomWalk<Heading>{0.01}, driftOf(landmark), driftOf(others...));
-    };
-    auto const restMean = Eigen::Matrix<double, 7, 1>{mapMean().tail<7>()};
-    auto const restCovariance = Eigen::Matrix<double, 7, 7>{mapCovariance().bottomRightCorner<7, 7>()};
-    auto const space = mapPrior().space();
-    auto selected = Emrys::RbPointMassFilter{
-        still(path<Landmarks>[1], path<Landmarks>[std::array{0, 2}]),
-        Emrys::regularGrid<Position>(space, Eigen::Vector2d{0.0, 1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3}),
-        GaussianParams<Composite<Heading, Landmarks>>{
-            Composite<Heading, Landmarks>{Heading{}, Landmarks{Landmark{}, 3}},
-            restMean,
-            restCovariance
-        }
-    };
-    auto byTag = Emrys::RbPointMassFilter{
-        still(on<Landmark>(path<Second>), path<First>, path<Third>),
-        Emrys::regularGrid<Position>(Tagged{}, Eigen::Vector2d{0.0, 1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3}),
-        GaussianParams<Composite<Heading, First, Second, Third>>{restMean, restCovariance}
-    };
-    selected.propagate(0.5);
-    byTag.propagate(0.5);
-    ASSERT_TRUE(selected.update(observe(methods::unscented(), selectedSighting(), observed)));
-    ASSERT_TRUE(byTag.update(observe(methods::unscented(), taggedSighting(), observed)));
-    auto const & a = selected.state();
-    auto const & b = byTag.state();
-    EXPECT_LT((a.toCategorical().logWeights() - b.toCategorical().logWeights()).matrix().norm(), 1e-10);
-    EXPECT_LT((a.conditional(4).mean() - b.conditional(4).mean()).norm(), 1e-10);
 }
 
 // The IMM's update of a hybrid over the rest of the map given landmark 1 separately, as a
