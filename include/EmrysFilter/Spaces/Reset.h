@@ -124,14 +124,14 @@ namespace internal
  * in \f$ \epsilon \f$ at zero, by forward-mode automatic differentiation of the block's plus() and
  * minus(), with a derivative vector of the block's difference dimension.
  */
-template <typename Block, typename X, typename D, typename Moved, typename Out>
+template <typename Block, typename X, typename D, typename Moved, WritableMatrix Out>
 void
 blockResetJacobian(
     Block const & block,
     Eigen::MatrixBase<X> const & x,
     Eigen::MatrixBase<D> const & d,
     [[maybe_unused]] Eigen::MatrixBase<Moved> const & moved,
-    Eigen::MatrixBase<Out> const & out
+    Out && out
 )
 {
     if constexpr (HasResetJacobian<Block>)
@@ -145,7 +145,7 @@ blockResetJacobian(
     }
     else
     {
-        using Scalar = typename Out::Scalar;
+        using Scalar = typename std::remove_cvref_t<Out>::Scalar;
         constexpr int K = valueDimensionAtCompileTime<DifferenceSpace<Block>>;
         constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
         constexpr int V = valueDimensionAtCompileTime<Block>;
@@ -166,7 +166,6 @@ blockResetJacobian(
         plusInto(block, start, step, perturbed);
         DualDifference error = DualDifference::Zero(k);
         minusInto(block, perturbed, end, error);
-        auto & o = writable(out);
         for (Eigen::Index r = 0; r < k; ++r)
         {
             // Of a run-time size, the derivatives of a coordinate that does not depend on the step
@@ -174,7 +173,7 @@ blockResetJacobian(
             EMRYS_FILTER_ASSERT(
                 error(r).derivatives().size() == k && "each coordinate of the difference must depend on the step"
             );
-            o.row(r) = error(r).derivatives().transpose();
+            out.row(r) = error(r).derivatives().transpose();
         }
     }
 }
@@ -335,16 +334,16 @@ forEachCarriedBlock(S const & space, F && f, Eigen::Index valueOffset = 0, Eigen
  * and written into those rows and, transposed, into those columns, and the diagonal block
  * \f$ g P_{oo} g^T \f$ is made exactly symmetric. Reads and writes \a cov whole.
  */
-template <typename Cov, typename G>
+template <WritableMatrix Cov, typename G>
 void
-congruence(Eigen::MatrixBase<Cov> const & cov, Eigen::Index offset, G const & g)
+congruence(Cov && cov, Eigen::Index offset, G const & g)
 {
-    using Scalar = typename Cov::Scalar;
+    using Scalar = typename std::remove_cvref_t<Cov>::Scalar;
     constexpr int K = G::RowsAtCompileTime;
     constexpr int KMax = G::MaxRowsAtCompileTime;
-    constexpr int N = Cov::ColsAtCompileTime;
-    constexpr int NMax = Cov::MaxColsAtCompileTime;
-    auto & p = writable(cov);
+    constexpr int N = std::remove_cvref_t<Cov>::ColsAtCompileTime;
+    constexpr int NMax = std::remove_cvref_t<Cov>::MaxColsAtCompileTime;
+    auto & p = cov;
     Eigen::Index const k = g.rows();
     auto strip = internal::uninitialized<MatrixOf<Scalar, K, N, KMax, NMax>>();
     strip.resize(k, p.cols());
@@ -363,14 +362,14 @@ congruence(Eigen::MatrixBase<Cov> const & cov, Eigen::Index offset, G const & g)
  * or by \f$ G^{-1} \mathrm{cov} \, G^{-T} \f$, block by block (see resetCovariance()). Does nothing
  * where \a space has an identity reset (hasIdentityReset).
  */
-template <bool Inverse = false, typename S, typename X, typename D, typename Moved, typename Cov>
+template <bool Inverse = false, typename S, typename X, typename D, typename Moved, WritableMatrix Cov>
 void
 resetCovarianceAt(
     S const & space,
     Eigen::MatrixBase<X> const & x,
     Eigen::MatrixBase<D> const & d,
     Eigen::MatrixBase<Moved> const & moved,
-    Eigen::MatrixBase<Cov> const & cov
+    Cov && cov
 )
 {
     if constexpr (!hasIdentityReset<S>)
@@ -382,7 +381,7 @@ resetCovarianceAt(
         );
         forEachResetBlock(space, [&](auto const & block, Eigen::Index values, Eigen::Index differences) {
             using Block = std::remove_cvref_t<decltype(block)>;
-            using Scalar = typename Cov::Scalar;
+            using Scalar = typename std::remove_cvref_t<Cov>::Scalar;
             constexpr int K = valueDimensionAtCompileTime<DifferenceSpace<Block>>;
             constexpr int V = valueDimensionAtCompileTime<Block>;
             constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
@@ -461,22 +460,22 @@ forEachInverseResetJacobian(
  * about \a moved, \f$ \eta - \Lambda d \f$, since that is what \f$ G^{-T} \f$ applies to. Does
  * nothing where \a space has an identity reset (hasIdentityReset).
  */
-template <typename S, typename X, typename D, typename Moved, typename Info, typename Vector>
+template <typename S, typename X, typename D, typename Moved, WritableMatrix Info, WritableMatrix Vector>
 void
 resetInfoAt(
     S const & space,
     Eigen::MatrixBase<X> const & x,
     Eigen::MatrixBase<D> const & d,
     Eigen::MatrixBase<Moved> const & moved,
-    Eigen::MatrixBase<Info> const & info,
-    Eigen::MatrixBase<Vector> const & vector
+    Info && info,
+    Vector && vector
 )
 {
     forEachInverseResetJacobian(space, x, d, moved, [&](Eigen::Index differences, auto const & gInverse) {
         using GInverse = std::remove_cvref_t<decltype(gInverse)>;
         GInverse const gInverseTransposed = gInverse.transpose();
         congruence(info, differences, gInverseTransposed);
-        auto & eta = writable(vector);
+        auto & eta = vector;
         Eigen::Index const k = gInverse.rows();
         middleRowsOf<GInverse::RowsAtCompileTime>(eta, differences, k) =
             gInverseTransposed * middleRowsOf<GInverse::RowsAtCompileTime>(eta, differences, k);
@@ -556,13 +555,13 @@ resetJacobian(S const & space, Eigen::MatrixBase<XDerived> const & x, Eigen::Mat
  *
  * See resetJacobian() for the sources.
  */
-template <Space S, typename XDerived, typename DDerived, typename CovDerived>
+template <Space S, typename XDerived, typename DDerived, WritableMatrix CovDerived>
 void
 resetCovariance(
     S const & space,
     Eigen::MatrixBase<XDerived> const & x,
     Eigen::MatrixBase<DDerived> const & d,
-    Eigen::MatrixBase<CovDerived> const & cov
+    CovDerived && cov
 )
 {
     if constexpr (!hasIdentityReset<S>)
@@ -740,14 +739,14 @@ adjointCarryBlock(Block const & block, Eigen::MatrixBase<D> const & d, Eigen::In
  * \f$ \mathrm{Ad}_{\mathrm{Exp}(d)} \f$ under carries::Local. With \a Inverse it carries \a cov the other way, from
  * \a moved back to \a x: by the inverse reset, or the adjoint of the opposite step.
  */
-template <typename Carry, bool Inverse = false, typename S, typename X, typename D, typename Moved, typename Cov>
+template <typename Carry, bool Inverse = false, typename S, typename X, typename D, typename Moved, WritableMatrix Cov>
 void
 carryCovarianceAt(
     S const & space,
     [[maybe_unused]] Eigen::MatrixBase<X> const & x,
     [[maybe_unused]] Eigen::MatrixBase<D> const & d,
     [[maybe_unused]] Eigen::MatrixBase<Moved> const & moved,
-    [[maybe_unused]] Eigen::MatrixBase<Cov> const & cov
+    [[maybe_unused]] Cov && cov
 )
 {
     if constexpr (std::is_same_v<Carry, carries::Reset>)
@@ -758,7 +757,11 @@ carryCovarianceAt(
     {
         constexpr bool Back = Inverse != std::is_same_v<Carry, carries::Local>;
         forEachCarriedBlock<Carry>(space, [&](auto const & block, Eigen::Index, Eigen::Index differences) {
-            congruence(cov, differences, adjointCarryBlock<Back, typename Cov::Scalar>(block, d, differences));
+            congruence(
+                cov,
+                differences,
+                adjointCarryBlock<Back, typename std::remove_cvref_t<Cov>::Scalar>(block, d, differences)
+            );
         });
     }
 }
@@ -815,14 +818,14 @@ carryJacobian(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase
  * \f$ P \leftarrow G P G^T \f$ with \f$ G \f$ the carry's (see Emrys::carries). With carries::reset() it is
  * resetCovariance().
  */
-template <CovarianceCarry Carry, Space S, typename XDerived, typename DDerived, typename CovDerived>
+template <CovarianceCarry Carry, Space S, typename XDerived, typename DDerived, WritableMatrix CovDerived>
 void
 carryCovariance(
     Carry const &,
     S const & space,
     Eigen::MatrixBase<XDerived> const & x,
     Eigen::MatrixBase<DDerived> const & d,
-    Eigen::MatrixBase<CovDerived> const & cov
+    CovDerived && cov
 )
 {
     if constexpr (!internal::carriesNothing<Carry, S>)

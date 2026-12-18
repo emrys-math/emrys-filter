@@ -270,9 +270,9 @@ public:
     }
 
     /** Normalizes each block's rows; a composite of blocks without normalize() has none. */
-    template <typename Derived>
+    template <WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & rows) const
+    normalize(Derived && rows) const
         requires((internal::HasNormalize<Blocks> || ...))
     {
         forEachBlock(rows, [](auto const & block, auto && sub) {
@@ -283,16 +283,16 @@ public:
     /** \f$ x \boxplus \delta \f$ block by block, for a composite with a block that has its own
      * plus(); see Emrys::plus().
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
         requires((internal::HasPlus<Blocks> || ...))
     {
         forEachBlockOf<false, true, false>(
             x,
             d,
             out,
-            [](auto const & block, auto const & xs, auto const & ds, auto const & os) {
+            [](auto const & block, auto const & xs, auto const & ds, auto && os) {
                 internal::plusInto(block, xs, ds, os);
             }
         );
@@ -301,16 +301,16 @@ public:
     /** \f$ a \boxminus b \f$ block by block, for a composite with a block that has its own
      * minus(); see Emrys::minus().
      */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
         requires((internal::HasMinus<Blocks> || ...))
     {
         forEachBlockOf<false, false, true>(
             a,
             b,
             out,
-            [](auto const & block, auto const & as, auto const & bs, auto const & os) {
+            [](auto const & block, auto const & as, auto const & bs, auto && os) {
                 internal::minusInto(block, as, bs, os);
             }
         );
@@ -334,11 +334,11 @@ public:
 private:
 
     /** Calls \a f(block, rows) with each block and its rows of \a rows, an operand of values. */
-    template <typename Derived, typename F>
+    template <WritableMatrix Derived, typename F>
     void
-    forEachBlock(Eigen::MatrixBase<Derived> const & rows, F f) const
+    forEachBlock(Derived && rows, F f) const
     {
-        auto & m = writable(rows);
+        auto & m = rows;
         EMRYS_FILTER_ASSERT(m.rows() == valueDimension() && "the rows do not match the space");
         Eigen::Index offset = 0;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -362,17 +362,16 @@ private:
         bool OutDifference,
         typename First,
         typename Second,
-        typename Out,
+        WritableMatrix Out,
         typename F>
     void
     forEachBlockOf(
         Eigen::MatrixBase<First> const & first,
         Eigen::MatrixBase<Second> const & second,
-        Eigen::MatrixBase<Out> const & out,
+        Out && out,
         F f
     ) const
     {
-        auto & o = writable(out);
         Eigen::Index firstOffset = 0;
         Eigen::Index secondOffset = 0;
         Eigen::Index outOffset = 0;
@@ -387,7 +386,7 @@ private:
                   secondOffset,
                   secondRows
               ),
-              internal::middleRowsOf<internal::rowsAtCompileTime<OutDifference, B>>(o, outOffset, outRows));
+              internal::middleRowsOf<internal::rowsAtCompileTime<OutDifference, B>>(out, outOffset, outRows));
             firstOffset += firstRows;
             secondOffset += secondRows;
             outOffset += outRows;
@@ -396,7 +395,7 @@ private:
             (step(block<I>()), ...);
         }(std::make_index_sequence<BlockCount>{});
         EMRYS_FILTER_ASSERT(
-            firstOffset == first.rows() && secondOffset == second.rows() && outOffset == o.rows()
+            firstOffset == first.rows() && secondOffset == second.rows() && outOffset == out.rows()
             && "the rows do not match the space"
         );
     }
@@ -484,9 +483,9 @@ public:
     }
 
     /** Normalizes each repetition; a repeated block without normalize() has none. */
-    template <typename Derived>
+    template <WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & rows) const
+    normalize(Derived && rows) const
         requires(internal::HasNormalize<Block>)
     {
         forEachRepetition(rows, [this](auto && sub) {
@@ -495,23 +494,23 @@ public:
     }
 
     /** \f$ x \boxplus \delta \f$ for each repetition, for a block with its own plus(). */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
         requires(internal::HasPlus<Block>)
     {
-        forEachRepetitionOf<false, true, false>(x, d, out, [this](auto const & xs, auto const & ds, auto const & os) {
+        forEachRepetitionOf<false, true, false>(x, d, out, [this](auto const & xs, auto const & ds, auto && os) {
             internal::plusInto(m_block, xs, ds, os);
         });
     }
 
     /** \f$ a \boxminus b \f$ for each repetition, for a block with its own minus(). */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
         requires(internal::HasMinus<Block>)
     {
-        forEachRepetitionOf<false, false, true>(a, b, out, [this](auto const & as, auto const & bs, auto const & os) {
+        forEachRepetitionOf<false, false, true>(a, b, out, [this](auto const & as, auto const & bs, auto && os) {
             internal::minusInto(m_block, as, bs, os);
         });
     }
@@ -530,11 +529,11 @@ public:
 private:
 
     /** Calls \a f(rows) with each repetition's rows of \a rows, an operand of values. */
-    template <typename Derived, typename F>
+    template <WritableMatrix Derived, typename F>
     void
-    forEachRepetition(Eigen::MatrixBase<Derived> const & rows, F f) const
+    forEachRepetition(Derived && rows, F f) const
     {
-        auto & m = writable(rows);
+        auto & m = rows;
         EMRYS_FILTER_ASSERT(m.rows() == valueDimension() && "the rows do not match the space");
         for (Eigen::Index k = 0; k < m_count; ++k)
         {
@@ -551,23 +550,22 @@ private:
         bool OutDifference,
         typename First,
         typename Second,
-        typename Out,
+        WritableMatrix Out,
         typename F>
     void
     forEachRepetitionOf(
         Eigen::MatrixBase<First> const & first,
         Eigen::MatrixBase<Second> const & second,
-        Eigen::MatrixBase<Out> const & out,
+        Out && out,
         F f
     ) const
     {
-        auto & o = writable(out);
         Eigen::Index const firstRows = internal::rowsOf<FirstDifference>(m_block);
         Eigen::Index const secondRows = internal::rowsOf<SecondDifference>(m_block);
         Eigen::Index const outRows = internal::rowsOf<OutDifference>(m_block);
         EMRYS_FILTER_ASSERT(
             first.rows() == m_count * firstRows && second.rows() == m_count * secondRows
-            && o.rows() == m_count * outRows && "the rows do not match the space"
+            && out.rows() == m_count * outRows && "the rows do not match the space"
         );
         for (Eigen::Index k = 0; k < m_count; ++k)
         {
@@ -581,7 +579,7 @@ private:
                   k * secondRows,
                   secondRows
               ),
-              internal::middleRowsOf<internal::rowsAtCompileTime<OutDifference, Block>>(o, k * outRows, outRows));
+              internal::middleRowsOf<internal::rowsAtCompileTime<OutDifference, Block>>(out, k * outRows, outRows));
         }
     }
 

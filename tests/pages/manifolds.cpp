@@ -283,20 +283,20 @@ struct Scale {
     [[nodiscard]] Emrys::Linear<1> difference() const { return {}; }
 
     // Each takes blocks, a sample to a column, and writes through out.
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void plus(
         Eigen::MatrixBase<X> const & x,
         Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<Out> const & out) const {
-        Emrys::writable(out) = (x.array() * d.array().exp()).matrix();
+        Out && out) const {
+        out = (x.array() * d.array().exp()).matrix();
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void minus(
         Eigen::MatrixBase<A> const & a,
         Eigen::MatrixBase<B> const & b,
-        Eigen::MatrixBase<Out> const & out) const {
-        Emrys::writable(out) = (a.array() / b.array()).log().matrix();
+        Out && out) const {
+        out = (a.array() / b.array()).log().matrix();
     }
 
     friend bool operator==(Scale const &, Scale const &) = default;

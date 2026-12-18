@@ -3285,18 +3285,18 @@ struct NotAGroup
         return {};
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        Emrys::writable(out) = x + d;
+        out = x + d;
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        Emrys::writable(out) = a - b;
+        out = a - b;
     }
 
     [[maybe_unused]] friend bool

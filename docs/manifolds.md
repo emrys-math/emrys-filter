@@ -347,20 +347,20 @@ struct Scale {
     [[nodiscard]] Emrys::Linear<1> difference() const { return {}; }
 
     // Each takes blocks, a sample to a column, and writes through out.
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void plus(
         Eigen::MatrixBase<X> const & x,
         Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<Out> const & out) const {
-        Emrys::writable(out) = (x.array() * d.array().exp()).matrix();
+        Out && out) const {
+        out = (x.array() * d.array().exp()).matrix();
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void minus(
         Eigen::MatrixBase<A> const & a,
         Eigen::MatrixBase<B> const & b,
-        Eigen::MatrixBase<Out> const & out) const {
-        Emrys::writable(out) = (a.array() / b.array()).log().matrix();
+        Out && out) const {
+        out = (a.array() / b.array()).log().matrix();
     }
 
     friend bool operator==(Scale const &, Scale const &) = default;
@@ -372,7 +372,7 @@ using Calibration = Emrys::Composite<Gain>;
 static_assert(Emrys::Space<Gain> && !Emrys::isLinear<Gain>);
 ```
 
-The three constants and `valueDimension()` give its size; a space with a `plus()` has a `minus()` and a `difference()` too, and it has value semantics, with equality. `plus()` and `minus()` are const member templates that take Eigen blocks by const reference, because the library calls them on blocks of many columns, such as every particle at once. A member that is not of this form keeps the type from being a `Space`, and one that the library cannot see at all, such as a misspelled name, counts as missing, which leaves a plain vector. A space whose values need bringing into a canonical form, as an angle into its range, has a `normalize()` of the same kind. The `Space` concept in the reference lists what a space provides.
+The three constants and `valueDimension()` give its size; a space with a `plus()` has a `minus()` and a `difference()` too, and it has value semantics, with equality. `plus()` and `minus()` are const member templates that take Eigen blocks, because the library calls them on blocks of many columns, such as every particle at once: the inputs by const reference, and `out` as a forwarding reference constrained by `Emrys::WritableMatrix`, which binds a matrix and a temporary block alike and refuses a `const` one. A member that is not of this form keeps the type from being a `Space`, and one that the library cannot see at all, such as a misspelled name, counts as missing, which leaves a plain vector. A space whose values need bringing into a canonical form, as an angle into its range, has a `normalize()` of the same kind. The `Space` concept in the reference lists what a space provides.
 
 A covariance is carried to a moved mean by the space's reset Jacobian, and a space states it in one of three ways: `identityReset`, where it is the identity as here; a `resetJacobian()` member in closed form, as `UnitQuaternion` has; or nothing, and the library differentiates `plus()` and `minus()` automatically, which must then compute in the scalar they are given.
 

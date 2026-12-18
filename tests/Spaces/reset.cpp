@@ -74,18 +74,18 @@ struct Gain
         return {};
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        Emrys::writable(out) = x.array() * d.array().exp();
+        out = x.array() * d.array().exp();
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        Emrys::writable(out) = (a.array() / b.array()).log();
+        out = (a.array() / b.array()).log();
     }
 
     [[maybe_unused]] friend bool  // for std::regular, which Space requires; no test compares these
@@ -134,13 +134,12 @@ using Formation = Composite<Position, Attitudes>;
  */
 struct OwnResetPose : Composite<Position, ClosedFormAttitude>
 {
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Eigen::MatrixBase<Out> const & out) const
+    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Out && out) const
     {
-        auto & o = Emrys::writable(out);
-        o.setIdentity();
-        o *= 2.0;
+        out.setIdentity();
+        out *= 2.0;
     }
 };
 
@@ -149,13 +148,12 @@ struct OwnResetAttitudes : Repeated<ClosedFormAttitude, 3>
 {
     using Repeated::Repeated;
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Eigen::MatrixBase<Out> const & out) const
+    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const &, Out && out) const
     {
-        auto & o = Emrys::writable(out);
-        o.setIdentity();
-        o *= 3.0;
+        out.setIdentity();
+        out *= 3.0;
     }
 };
 

@@ -91,15 +91,14 @@ struct UnitQuaternion
     }
 
     /** Scales each column of \a block, a value (x, y, z, w) per column, to unit norm in the
-     * hemisphere of hemisphereSign(), \f$ w > 0 \f$ but for a half turn, writing through the const
-     * reference as writable() does.
+     * hemisphere of hemisphereSign(), \f$ w > 0 \f$ but for a half turn, writing through it.
      */
-    template <typename Derived>
+    template <WritableMatrix Block>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Block && block) const
     {
-        using T = typename Derived::Scalar;
-        auto & q = writable(block);
+        using T = typename std::remove_cvref_t<Block>::Scalar;
+        auto & q = block;
         for (Eigen::Index j = 0; j < q.cols(); ++j)
         {
             T const sign = hemisphereSign(q(0, j), q(1, j), q(2, j), q(3, j));
@@ -131,45 +130,43 @@ struct UnitQuaternion
      * local frame and \f$ R(d) \otimes x \f$ in the parent frame, with \f$ R(d) \f$ the rotation whose chart's vector
      * is \a d (chartRotation()), \f$ \mathrm{Exp}(d) \f$ in the default chart.
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             if constexpr (std::is_same_v<Frame_, frames::Parent>)
             {
-                o.col(j) = (chartRotation(d.col(j).template cast<T>()) * quaternionOf<T>(x.col(j))).coeffs();
+                out.col(j) = (chartRotation(d.col(j).template cast<T>()) * quaternionOf<T>(x.col(j))).coeffs();
             }
             else
             {
-                o.col(j) = (quaternionOf<T>(x.col(j)) * chartRotation(d.col(j).template cast<T>())).coeffs();
+                out.col(j) = (quaternionOf<T>(x.col(j)) * chartRotation(d.col(j).template cast<T>())).coeffs();
             }
         }
-        normalize(o);
+        normalize(out);
     }
 
     /** Writes \f$ a \boxminus b \f$ through \a out, column by column: the chart's vector (chartOf()) of
      * \f$ b^{-1} \otimes a \f$ in the local frame and of \f$ a \otimes b^{-1} \f$ in the parent frame, its
      * \f$ \mathrm{Log} \f$ in the default chart.
      */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             if constexpr (std::is_same_v<Frame_, frames::Parent>)
             {
-                o.col(j) = chartOf(quaternionOf<T>(a.col(j)) * quaternionOf<T>(b.col(j)).conjugate());
+                out.col(j) = chartOf(quaternionOf<T>(a.col(j)) * quaternionOf<T>(b.col(j)).conjugate());
             }
             else
             {
-                o.col(j) = chartOf(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
+                out.col(j) = chartOf(quaternionOf<T>(b.col(j)).conjugate() * quaternionOf<T>(a.col(j)));
             }
         }
     }
@@ -178,88 +175,83 @@ struct UnitQuaternion
      * in the local frame, and of \f$ -d \f$, the chart's left Jacobian, in the parent frame; the right and left
      * Jacobians of SO(3) in the default chart. See resetJacobian(space, x, d) for what it is and its sources.
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    resetJacobian(
-        Eigen::MatrixBase<X> const &,
-        Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    resetJacobian(Eigen::MatrixBase<X> const &, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         if constexpr (std::is_same_v<Frame_, frames::Parent>)
         {
-            writable(out) = chartRightJacobian((-d).template cast<T>().eval());
+            out = chartRightJacobian((-d).template cast<T>().eval());
         }
         else
         {
-            writable(out) = chartRightJacobian(d.template cast<T>().eval());
+            out = chartRightJacobian(d.template cast<T>().eval());
         }
     }
 
     /** Writes the product \f$ a \otimes b \f$ through \a out, normalized: the group's compose() (Group.h). */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    compose(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    compose(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        o = (quaternionOf<T>(a) * quaternionOf<T>(b)).coeffs();
-        normalize(o);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = (quaternionOf<T>(a) * quaternionOf<T>(b)).coeffs();
+        normalize(out);
     }
 
     /** Writes the inverse of \a a, its conjugate, through \a out. */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    inverse(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    inverse(Eigen::MatrixBase<A> const & a, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = quaternionOf<T>(a).conjugate().coeffs();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = quaternionOf<T>(a).conjugate().coeffs();
     }
 
     /** Writes the identity rotation, (0, 0, 0, 1), through \a out. */
-    template <typename Out>
+    template <WritableMatrix Out>
     void
-    identity(Eigen::MatrixBase<Out> const & out) const
+    identity(Out && out) const
     {
-        writable(out) = identity<typename Out::Scalar>();
+        out = identity<typename std::remove_cvref_t<Out>::Scalar>();
     }
 
     /** Writes the coordinates of \f$ \mathrm{Exp}(d) \f$ through \a out: exp(d) as the group's member. */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    exp(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    exp(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = exp(d.template cast<T>()).coeffs();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = exp(d.template cast<T>()).coeffs();
     }
 
     /** Writes the rotation vector \f$ \mathrm{Log}(a) \f$ through \a out: log(q) as the group's member. */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    log(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    log(Eigen::MatrixBase<A> const & a, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = log(quaternionOf<T>(a));
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = log(quaternionOf<T>(a));
     }
 
     /** Writes the adjoint of \a a through \a out: its rotation matrix, which takes a rotation vector on the right
      * side to the same rotation on the left.
      */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    adjoint(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    adjoint(Eigen::MatrixBase<A> const & a, Out && out) const
     {
         rotationMatrix(a, out);
     }
 
     /** Writes rightJacobian() of \a d through \a out: the group's member. */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    rightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    rightJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = rightJacobian(d.template cast<T>());
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = rightJacobian(d.template cast<T>());
     }
 
     /// the size of the vectors this rotation turns, for a rotation that heads a PoseGroup
@@ -268,36 +260,35 @@ struct UnitQuaternion
     /** Writes the rotation matrix of \a q through \a out, 3 by 3: what a rotation that heads a PoseGroup turns
      * its vectors by.
      */
-    template <typename Q, typename Out>
+    template <typename Q, WritableMatrix Out>
     void
-    rotationMatrix(Eigen::MatrixBase<Q> const & q, Eigen::MatrixBase<Out> const & out) const
+    rotationMatrix(Eigen::MatrixBase<Q> const & q, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = quaternionOf<T>(q).toRotationMatrix();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = quaternionOf<T>(q).toRotationMatrix();
     }
 
     /** Writes \f$ V(d) = \int_0^1 R(\mathrm{Exp}(s d)) \, ds \f$ through \a out, 3 by 3: the left Jacobian of SO(3),
      * \f$ J_r(-d) \f$, by which a PoseGroup's exp() turns a vector's step.
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    integratedRotation(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    integratedRotation(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, 3, 1> const reversed = -d.template cast<T>();
-        writable(out) = rightJacobian(reversed);
+        out = rightJacobian(reversed);
     }
 
     /** Writes through \a out, 3 by 3, the derivative of \f$ R(\mathrm{Exp}(\phi)) v \f$ in \f$ \phi \f$ at zero,
      * \f$ -[v]_\times \f$: how a small rotation moves the vector \a v.
      */
-    template <typename V, typename Out>
+    template <typename V, WritableMatrix Out>
     void
-    actionJacobian(Eigen::MatrixBase<V> const & v, Eigen::MatrixBase<Out> const & out) const
+    actionJacobian(Eigen::MatrixBase<V> const & v, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        o << T(0), T(v(2)), -T(v(1)), -T(v(2)), T(0), T(v(0)), T(v(1)), -T(v(0)), T(0);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out << T(0), T(v(2)), -T(v(1)), -T(v(2)), T(0), T(v(0)), T(v(1)), -T(v(0)), T(0);
     }
 
     /** Writes through \a out, 3 by 3, the block of the right Jacobian of \f$ SE(3) \f$ at the step \f$ (d, v) \f$
@@ -306,15 +297,11 @@ struct UnitQuaternion
      * form, and below a small angle the series of its coefficients to \f$ \theta^4 \f$. A PoseGroup headed by
      * this rotation takes its right Jacobian in closed form from it.
      */
-    template <typename D, typename V, typename Out>
+    template <typename D, typename V, WritableMatrix Out>
     void
-    actionRightJacobian(
-        Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<V> const & v,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    actionRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<V> const & v, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         using Matrix = Eigen::Matrix<T, 3, 3>;
         auto const hat = [](Eigen::Matrix<T, 3, 1> const & w) {
             Matrix m;
@@ -347,8 +334,8 @@ struct UnitQuaternion
         Matrix const pr = p * r;
         Matrix const rp = r * p;
         Matrix const prp = pr * p;
-        writable(out) = T(0.5) * r + second * (pr + rp + prp) + third * (p * pr + rp * p - T(3) * prp)
-                      + fourth * (prp * p + p * prp);
+        out = T(0.5) * r + second * (pr + rp + prp) + third * (p * pr + rp * p - T(3) * prp)
+            + fourth * (prp * p + p * prp);
     }
 
     /** \returns the unit quaternion of the rotation vector \a d, the exponential map of SO(3):
@@ -610,46 +597,42 @@ struct UnitQuaternion
     /** Writes chartRightJacobian() of \a d through \a out, 3 by 3: the rotation's own block of the reset Jacobian of
      * a PoseGroup it heads.
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    chartRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    chartRightJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = chartRightJacobian(d.template cast<T>().eval());
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = chartRightJacobian(d.template cast<T>().eval());
     }
 
     /** Writes through \a out, 3 by 3, the chart's left Jacobian at \a d, chartRightJacobian() of \f$ -d \f$: the
      * matrix by which a PoseGroup this rotation heads moves its vectors by their steps, \f$ V(d) \f$, the
      * integratedRotation(), in the default chart.
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    chartLeftJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    chartLeftJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = chartRightJacobian((-d).template cast<T>().eval());
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = chartRightJacobian((-d).template cast<T>().eval());
     }
 
     /** Writes the rotation matrix of chartRotation() of \a d through \a out, 3 by 3. */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    chartRotationMatrix(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    chartRotationMatrix(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = chartRotation(d.template cast<T>().eval()).toRotationMatrix();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = chartRotation(d.template cast<T>().eval()).toRotationMatrix();
     }
 
     /** Writes chartActionRightJacobian() of \a d and \a v through \a out, 3 by 3. */
-    template <typename D, typename V, typename Out>
+    template <typename D, typename V, WritableMatrix Out>
     void
-    chartActionRightJacobian(
-        Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<V> const & v,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    chartActionRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<V> const & v, Out && out) const
     {
-        using T = typename Out::Scalar;
-        writable(out) = chartActionRightJacobian(d.template cast<T>().eval(), v.template cast<T>().eval());
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out = chartActionRightJacobian(d.template cast<T>().eval(), v.template cast<T>().eval());
     }
 
     /** \returns the coordinates of the identity rotation, (0, 0, 0, 1) in this space's

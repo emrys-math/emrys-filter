@@ -1,6 +1,6 @@
-// The compile errors that the spaces claim (Spaces/Coordinates.h, Composite.h, Discrete.h,
+// The compile errors that the spaces claim (Spaces/Space.h, Coordinates.h, Composite.h, Discrete.h,
 // TagPath.h with its block accessors, UnitQuaternion.h): each case below is a misuse that must fail to compile with the
-// static_assert or deleted function it names, checked by tests/compile_errors.cmake. Without a case
+// static_assert, deleted function, or constraint it names, checked by tests/compile_errors.cmake. Without a case
 // the file compiles, which checks what the cases share. The evidence for [coverage]'s negative
 // compile tests and for the messages of [tag-addressing] and [discrete-spaces].
 
@@ -416,6 +416,26 @@ mapHeading()
 {
     Eigen::Vector<double, 3> x = Eigen::Vector<double, 3>::Zero();
     [[maybe_unused]] auto const q = Emrys::UnitQuaternion<>::map(Emrys::block<Heading>(State{}, x));
+}
+#endif
+
+// An output that can't be written: a const matrix, or a block of one [output-parameters].
+
+#if defined(NORMALIZE_CONST_MATRIX)  // constraint: Space.h: WritableMatrix
+[[maybe_unused]] void
+normalizeConst()
+{
+    Eigen::Vector2d const angles{4.0, -4.0};
+    Emrys::normalizeValues(Emrys::RadiansPi<2>{}, angles);
+}
+#endif
+
+#if defined(PLUS_INTO_CONST_BLOCK)  // constraint: UnitQuaternion.h: WritableMatrix
+[[maybe_unused]] void
+plusIntoConst()
+{
+    Eigen::Matrix<double, 4, 2> const out = Eigen::Matrix<double, 4, 2>::Zero();
+    Emrys::UnitQuaternion<>{}.plus(Eigen::Vector4d::UnitW(), Eigen::Vector3d::Zero(), out.col(0));
 }
 #endif
 

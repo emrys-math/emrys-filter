@@ -53,7 +53,6 @@ using Emrys::Space;
 using Emrys::TagPath;
 using Emrys::valueDimension;
 using Emrys::valueDimensionAtCompileTime;
-using Emrys::writable;
 
 namespace
 {
@@ -501,11 +500,11 @@ struct UserDegreeDifferences
         return 1;
     }
 
-    template <typename Derived>
+    template <Emrys::WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Derived && block) const
     {
-        writable(block) = block.unaryExpr([](auto d) {
+        block = block.unaryExpr([](auto d) {
             return d - 360.0 * Eigen::numext::floor(d / 360.0 + 0.5);
         });
     }
@@ -533,11 +532,11 @@ struct UserDegrees
         return 1;
     }
 
-    template <typename Derived>
+    template <Emrys::WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Derived && block) const
     {
-        writable(block) = block.unaryExpr([](auto x) {
+        block = block.unaryExpr([](auto x) {
             return x - 360.0 * Eigen::numext::floor(x / 360.0);
         });
     }
@@ -657,9 +656,9 @@ struct UserMeters
 // A tag on Linear that wraps like UserDegrees: its own operations make it non-linear.
 struct WrappedOffset : Linear<1>
 {
-    template <typename Derived>
+    template <Emrys::WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Derived && block) const
     {
         UserDegrees{}.normalize(block);
     }
@@ -702,18 +701,18 @@ struct Scale
         return {};
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        writable(out) = (x.array() * d.array().exp()).matrix();
+        out = (x.array() * d.array().exp()).matrix();
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        writable(out) = (a.array() / b.array()).log().matrix();
+        out = (a.array() / b.array()).log().matrix();
     }
 
     [[maybe_unused]] friend bool  // for std::regular, which Space requires; no test compares these
@@ -731,9 +730,9 @@ struct Gains : Repeated<Gain>
 // Its own plus() without saying where its differences live.
 struct PlusWithoutDifference : Linear<1>
 {
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
         Scale{}.plus(x, d, out);
     }
@@ -744,9 +743,9 @@ struct PlusWithoutDifference : Linear<1>
 // and a minus() of the same kind; each is otherwise a working space.
 struct NonConstNormalize : UserDegrees
 {
-    template <typename Derived>
+    template <Emrys::WritableMatrix Block>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block)
+    normalize(Block && block)
     {
         UserDegrees{}.normalize(block);
     }
@@ -781,11 +780,11 @@ struct PlusWithoutMinus : Linear<1>
         return {};
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        writable(out) = (x.array() * d.array().exp()).matrix();
+        out = (x.array() * d.array().exp()).matrix();
     }
 };
 

@@ -78,9 +78,9 @@ template <typename R>
 inline constexpr double radiansPerUnit = 2 * std::numbers::pi / R::period();
 
 /** Writes the matrix by which the value \a q of the rotation \a rotation turns a vector through \a out. */
-template <typename R, typename Q, typename Out>
+template <typename R, typename Q, WritableMatrix Out>
 void
-rotationMatrixInto(R const & rotation, Eigen::MatrixBase<Q> const & q, Eigen::MatrixBase<Out> const & out)
+rotationMatrixInto(R const & rotation, Eigen::MatrixBase<Q> const & q, Out && out)
 {
     if constexpr (HasRotationMembers<R>)
     {
@@ -88,20 +88,20 @@ rotationMatrixInto(R const & rotation, Eigen::MatrixBase<Q> const & q, Eigen::Ma
     }
     else
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         T const angle = T(q(0)) * radiansPerUnit<R>;
         T const c = Eigen::numext::cos(angle);
         T const s = Eigen::numext::sin(angle);
-        writable(out) << c, -s, s, c;
+        out << c, -s, s, c;
     }
 }
 
 /** Writes \f$ V(d) = \int_0^1 R(\mathrm{Exp}(s d)) \, ds \f$ of the rotation \a rotation through \a out: the matrix
  * that turns a vector's step into the vector's change over a step \a d of the rotation.
  */
-template <typename R, typename D, typename Out>
+template <typename R, typename D, WritableMatrix Out>
 void
-integratedRotationInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+integratedRotationInto(R const & rotation, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasRotationMembers<R>)
     {
@@ -109,7 +109,7 @@ integratedRotationInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen
     }
     else
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         T const angle = T(d(0)) * radiansPerUnit<R>;
         T const angle2 = angle * angle;
         T a = T(1) - angle2 / T(6);
@@ -119,7 +119,7 @@ integratedRotationInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen
             a = Eigen::numext::sin(angle) / angle;
             b = (T(1) - Eigen::numext::cos(angle)) / angle;
         }
-        writable(out) << a, -b, b, a;
+        out << a, -b, b, a;
     }
 }
 
@@ -142,9 +142,9 @@ concept HasChartMembers = HasRotationMembers<R> && R::ActionDimension == Differe
  * turns a vector: chartRotationMatrix(), or the rotation matrix of \f$ \mathrm{Exp}(d) \f$ for a rotation without a
  * chart.
  */
-template <typename R, typename D, typename Out>
+template <typename R, typename D, WritableMatrix Out>
 void
-chartTurnInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+chartTurnInto(R const & rotation, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasChartMembers<R>)
     {
@@ -152,7 +152,7 @@ chartTurnInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixB
     }
     else
     {
-        Eigen::Matrix<typename Out::Scalar, R::FixedValueDimension, 1> value;
+        Eigen::Matrix<typename std::remove_cvref_t<Out>::Scalar, R::FixedValueDimension, 1> value;
         expInto(rotation, d, value);
         rotationMatrixInto(rotation, value, out);
     }
@@ -162,9 +162,9 @@ chartTurnInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixB
  * rotation steps by \a d with plus(): the chart's left Jacobian, chartLeftJacobian(), and \f$ V(d) \f$ for a rotation
  * without a chart.
  */
-template <typename R, typename D, typename Out>
+template <typename R, typename D, WritableMatrix Out>
 void
-chartLeftJacobianInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+chartLeftJacobianInto(R const & rotation, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasChartMembers<R>)
     {
@@ -179,9 +179,9 @@ chartLeftJacobianInto(R const & rotation, Eigen::MatrixBase<D> const & d, Eigen:
 /** Writes through \a out the derivative of \f$ R(\mathrm{Exp}(\phi)) v \f$ in the rotation's step \f$ \phi \f$ at
  * zero: how a small step of the rotation \a rotation moves the vector \a v.
  */
-template <typename R, typename V, typename Out>
+template <typename R, typename V, WritableMatrix Out>
 void
-actionJacobianInto(R const & rotation, Eigen::MatrixBase<V> const & v, Eigen::MatrixBase<Out> const & out)
+actionJacobianInto(R const & rotation, Eigen::MatrixBase<V> const & v, Out && out)
 {
     if constexpr (HasRotationMembers<R>)
     {
@@ -189,8 +189,8 @@ actionJacobianInto(R const & rotation, Eigen::MatrixBase<V> const & v, Eigen::Ma
     }
     else
     {
-        using T = typename Out::Scalar;
-        writable(out) << T(-v(1)) * radiansPerUnit<R>, T(v(0)) * radiansPerUnit<R>;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out << T(-v(1)) * radiansPerUnit<R>, T(v(0)) * radiansPerUnit<R>;
     }
 }
 
@@ -544,11 +544,11 @@ public:
     /** Writes through \a out, a square matrix of the vectors' size, the matrix by which the value \a x turns its
      * vectors' steps in the local frame into steps in the parent frame: the rotation matrix of its rotation.
      */
-    template <typename X, typename Out>
+    template <typename X, WritableMatrix Out>
     void
-    turn(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<Out> const & out) const
+    turn(Eigen::MatrixBase<X> const & x, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rv, 1> const q = x.template head<Rv>().template cast<T>();
         internal::rotationMatrixInto(rotation(), q, out);
     }
@@ -562,16 +562,11 @@ public:
      * and
      * \f$ V \f$ are the chart's rotation and left Jacobian.
      */
-    template <typename X, typename Phi, typename Before, typename Step>
+    template <typename X, typename Phi, WritableMatrix Before, WritableMatrix Step>
     void
-    vectorMove(
-        Eigen::MatrixBase<X> const & x,
-        Eigen::MatrixBase<Phi> const & phi,
-        Eigen::MatrixBase<Before> const & before,
-        Eigen::MatrixBase<Step> const & step
-    ) const
+    vectorMove(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<Phi> const & phi, Before && before, Step && step) const
     {
-        using T = typename Step::Scalar;
+        using T = typename std::remove_cvref_t<Step>::Scalar;
         if constexpr (InParent)
         {
             Eigen::Matrix<T, Rd, 1> const rotationStep = phi.template head<Rd>().template cast<T>();
@@ -580,7 +575,7 @@ public:
         }
         else
         {
-            writable(before).setIdentity();
+            before.setIdentity();
             vectorStep(x, phi, step);
         }
     }
@@ -589,22 +584,18 @@ public:
      * plus() moves each vector of the value \a x by its part of a step in the local frame, for a step whose rotation's
      * part is \a phi.
      */
-    template <typename X, typename Phi, typename Out>
+    template <typename X, typename Phi, WritableMatrix Out>
     void
-    vectorStep(
-        Eigen::MatrixBase<X> const & x,
-        Eigen::MatrixBase<Phi> const & phi,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    vectorStep(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<Phi> const & phi, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rv, 1> const q = x.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rd, 1> const rotationStep = phi.template head<Rd>().template cast<T>();
         Turn<T> turn;
         Turn<T> integrated;
         internal::rotationMatrixInto(rotation(), q, turn);
         internal::chartLeftJacobianInto(rotation(), rotationStep, integrated);
-        writable(out) = turn * integrated;
+        out = turn * integrated;
     }
 
     /** \returns the rotation's block */
@@ -667,14 +658,13 @@ public:
     /** Writes \f$ x \boxplus d \f$ through \a out, column by column: \f$ x \cdot \mathrm{Exp}(d) \f$ in the local
      * frame and \f$ \mathrm{Exp}(d) \cdot x \f$ in the parent frame.
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Index const m = vectorCount();
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             Eigen::Matrix<T, Rv, 1> const q = x.col(j).template head<Rv>().template cast<T>();
             Eigen::Matrix<T, Rd, 1> const phi = d.col(j).template head<Rd>().template cast<T>();
@@ -698,10 +688,10 @@ public:
                 internal::plusInto(rotation(), q, phi, moved);
                 vectorMove(q, phi, before, step);
             }
-            o.col(j).template head<Rv>() = moved;
+            out.col(j).template head<Rv>() = moved;
             for (Eigen::Index i = 0; i < m; ++i)
             {
-                o.col(j).template segment<N>(Rv + i * N) =
+                out.col(j).template segment<N>(Rv + i * N) =
                     before * x.col(j).template segment<N>(Rv + i * N).template cast<T>()
                     + step * d.col(j).template segment<N>(Rd + i * N).template cast<T>();
             }
@@ -709,27 +699,26 @@ public:
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             Eigen::Index const n = Emrys::valueDimension(child);
             Eigen::Index const dn = Emrys::differenceDimension(child);
-            internal::plusInto(child, x.middleRows(v, n), d.middleRows(dv, dn), o.middleRows(v, n));
+            internal::plusInto(child, x.middleRows(v, n), d.middleRows(dv, dn), out.middleRows(v, n));
         });
     }
 
     /** Writes \f$ a \boxminus b \f$ through \a out, column by column: \f$ \mathrm{Log}(b^{-1} \cdot a) \f$ in the
      * local frame and \f$ \mathrm{Log}(a \cdot b^{-1}) \f$ in the parent frame.
      */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Index const m = vectorCount();
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             Eigen::Matrix<T, Rv, 1> const qa = a.col(j).template head<Rv>().template cast<T>();
             Eigen::Matrix<T, Rv, 1> const qb = b.col(j).template head<Rv>().template cast<T>();
             Eigen::Matrix<T, Rd, 1> phi;
             internal::minusInto(rotation(), qa, qb, phi);
-            o.col(j).template head<Rd>() = phi;
+            out.col(j).template head<Rd>() = phi;
             Turn<T> turn;
             Turn<T> integrated;
             internal::chartLeftJacobianInto(rotation(), phi, integrated);
@@ -739,7 +728,7 @@ public:
                 Turn<T> const back = integrated.inverse();
                 for (Eigen::Index i = 0; i < m; ++i)
                 {
-                    o.col(j).template segment<N>(Rd + i * N) =
+                    out.col(j).template segment<N>(Rd + i * N) =
                         back
                         * (a.col(j).template segment<N>(Rv + i * N).template cast<T>()
                            - turn * b.col(j).template segment<N>(Rv + i * N).template cast<T>());
@@ -751,7 +740,7 @@ public:
                 Turn<T> const back = integrated.inverse() * turn.transpose();
                 for (Eigen::Index i = 0; i < m; ++i)
                 {
-                    o.col(j).template segment<N>(Rd + i * N) =
+                    out.col(j).template segment<N>(Rd + i * N) =
                         back
                         * (a.col(j).template segment<N>(Rv + i * N).template cast<T>()
                            - b.col(j).template segment<N>(Rv + i * N).template cast<T>());
@@ -761,125 +750,120 @@ public:
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             Eigen::Index const n = Emrys::valueDimension(child);
             Eigen::Index const dn = Emrys::differenceDimension(child);
-            internal::minusInto(child, a.middleRows(v, n), b.middleRows(v, n), o.middleRows(dv, dn));
+            internal::minusInto(child, a.middleRows(v, n), b.middleRows(v, n), out.middleRows(dv, dn));
         });
     }
 
     /** Writes the product \f$ a \cdot b \f$ through \a out: the rotations' product, and each vector of \a b turned by
      * \a a's rotation and added to \a a's.
      */
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, WritableMatrix Out>
     void
-    compose(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    compose(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rv, 1> const qa = a.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rv, 1> const qb = b.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rv, 1> q;
         internal::composeInto(rotation(), qa, qb, q);
-        o.template head<Rv>() = q;
+        out.template head<Rv>() = q;
         Turn<T> turn;
         internal::rotationMatrixInto(rotation(), qa, turn);
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
         {
-            o.template segment<N>(Rv + i * N) = a.template segment<N>(Rv + i * N).template cast<T>()
-                                              + turn * b.template segment<N>(Rv + i * N).template cast<T>();
+            out.template segment<N>(Rv + i * N) = a.template segment<N>(Rv + i * N).template cast<T>()
+                                                + turn * b.template segment<N>(Rv + i * N).template cast<T>();
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
             Eigen::Index const n = Emrys::valueDimension(child);
-            internal::composeInto(child, a.segment(v, n), b.segment(v, n), o.segment(v, n));
+            internal::composeInto(child, a.segment(v, n), b.segment(v, n), out.segment(v, n));
         });
     }
 
     /** Writes the inverse of \a a through \a out: the rotation's inverse, and each vector turned back and negated. */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    inverse(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    inverse(Eigen::MatrixBase<A> const & a, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rv, 1> const qa = a.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rv, 1> q;
         internal::inverseInto(rotation(), qa, q);
-        o.template head<Rv>() = q;
+        out.template head<Rv>() = q;
         Turn<T> turn;
         internal::rotationMatrixInto(rotation(), qa, turn);
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
         {
-            o.template segment<N>(Rv + i * N) =
+            out.template segment<N>(Rv + i * N) =
                 -(turn.transpose() * a.template segment<N>(Rv + i * N).template cast<T>());
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
             Eigen::Index const n = Emrys::valueDimension(child);
-            internal::inverseInto(child, a.segment(v, n), o.segment(v, n));
+            internal::inverseInto(child, a.segment(v, n), out.segment(v, n));
         });
     }
 
     /** Writes the identity through \a out: the rotation's identity and zero vectors. */
-    template <typename Out>
+    template <WritableMatrix Out>
     void
-    identity(Eigen::MatrixBase<Out> const & out) const
+    identity(Out && out) const
     {
-        auto & o = writable(out);
-        o.setZero();
-        internal::identityInto(rotation(), o.template head<Rv>());
+        out.setZero();
+        internal::identityInto(rotation(), out.template head<Rv>());
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index) {
-            internal::identityInto(child, o.segment(v, Emrys::valueDimension(child)));
+            internal::identityInto(child, out.segment(v, Emrys::valueDimension(child)));
         });
     }
 
     /** Writes \f$ \mathrm{Exp}(d) \f$ through \a out: the rotation's exponential, and each vector's step turned by
      * the rotation's integratedRotation().
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    exp(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    exp(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rd, 1> const phi = d.template head<Rd>().template cast<T>();
         Eigen::Matrix<T, Rv, 1> q;
         internal::expInto(rotation(), phi, q);
-        o.template head<Rv>() = q;
+        out.template head<Rv>() = q;
         Turn<T> integrated;
         internal::integratedRotationInto(rotation(), phi, integrated);
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
         {
-            o.template segment<N>(Rv + i * N) = integrated * d.template segment<N>(Rd + i * N).template cast<T>();
+            out.template segment<N>(Rv + i * N) = integrated * d.template segment<N>(Rd + i * N).template cast<T>();
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             internal::expInto(
                 child,
                 d.segment(dv, Emrys::differenceDimension(child)),
-                o.segment(v, Emrys::valueDimension(child))
+                out.segment(v, Emrys::valueDimension(child))
             );
         });
     }
 
     /** Writes \f$ \mathrm{Log}(a) \f$ through \a out, the inverse of exp(). */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    log(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    log(Eigen::MatrixBase<A> const & a, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         Eigen::Matrix<T, Rv, 1> const q = a.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rd, 1> phi;
         internal::logInto(rotation(), q, phi);
-        o.template head<Rd>() = phi;
+        out.template head<Rd>() = phi;
         Turn<T> integrated;
         internal::integratedRotationInto(rotation(), phi, integrated);
         Turn<T> const back = integrated.inverse();
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
         {
-            o.template segment<N>(Rd + i * N) = back * a.template segment<N>(Rv + i * N).template cast<T>();
+            out.template segment<N>(Rd + i * N) = back * a.template segment<N>(Rv + i * N).template cast<T>();
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             internal::logInto(
                 child,
                 a.segment(v, Emrys::valueDimension(child)),
-                o.segment(dv, Emrys::differenceDimension(child))
+                out.segment(dv, Emrys::differenceDimension(child))
             );
         });
     }
@@ -889,17 +873,16 @@ public:
      * \f$ v_i \f$, \f$ -G(v_i) \, \mathrm{Ad}_R \f$ with \f$ G \f$ the rotation's actionJacobian(), which for a
      * UnitQuaternion is \f$ [v_i]_\times R \f$.
      */
-    template <typename A, typename Out>
+    template <typename A, WritableMatrix Out>
     void
-    adjoint(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out) const
+    adjoint(Eigen::MatrixBase<A> const & a, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        o.setZero();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out.setZero();
         Eigen::Matrix<T, Rv, 1> const q = a.template head<Rv>().template cast<T>();
         Eigen::Matrix<T, Rd, Rd> own;
         internal::adjointInto(rotation(), q, own);
-        o.template topLeftCorner<Rd, Rd>() = own;
+        out.template topLeftCorner<Rd, Rd>() = own;
         Turn<T> turn;
         internal::rotationMatrixInto(rotation(), q, turn);
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
@@ -907,12 +890,12 @@ public:
             Eigen::Matrix<T, N, 1> const v = a.template segment<N>(Rv + i * N).template cast<T>();
             Eigen::Matrix<T, N, Rd> action;
             internal::actionJacobianInto(rotation(), v, action);
-            o.template block<N, Rd>(Rd + i * N, 0) = -(action * own);
-            o.template block<N, N>(Rd + i * N, Rd + i * N) = turn;
+            out.template block<N, Rd>(Rd + i * N, 0) = -(action * own);
+            out.template block<N, N>(Rd + i * N, Rd + i * N) = turn;
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             Eigen::Index const dn = Emrys::differenceDimension(child);
-            internal::adjointInto(child, a.segment(v, Emrys::valueDimension(child)), o.block(dv, dv, dn, dn));
+            internal::adjointInto(child, a.segment(v, Emrys::valueDimension(child)), out.block(dv, dv, dn, dn));
         });
     }
 
@@ -927,9 +910,9 @@ public:
      * small angle. A rotation written from scratch without the members Rotation names for it has it by a 12-point
      * Gauss-Legendre rule, exact to rounding for steps of a turn or less.
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    rightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    rightJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
         if constexpr (internal::IsPlanarHeading<R> || internal::HasClosedRightJacobian<R>)
         {
@@ -942,20 +925,19 @@ public:
     }
 
     /** Writes rightJacobian() of \a d through \a out in closed form, under a rotation that has one. */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    closedRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    closedRightJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = writable(out);
-        o.setZero();
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        out.setZero();
         Eigen::Matrix<T, Rd, 1> const phi = d.template head<Rd>().template cast<T>();
         Eigen::Matrix<T, Rd, 1> const back = -phi;
         Turn<T> reversed;
         internal::integratedRotationInto(rotation(), back, reversed);
         if constexpr (internal::IsPlanarHeading<R>)
         {
-            o(0, 0) = T(1);
+            out(0, 0) = T(1);
             T const k = T(internal::radiansPerUnit<R>);
             T const angle = k * phi(0);
             T const angle2 = angle * angle;
@@ -974,38 +956,38 @@ public:
             for (Eigen::Index i = 0; i < vectorCount(); ++i)
             {
                 Eigen::Matrix<T, N, 1> const rho = d.template segment<N>(Rd + i * N).template cast<T>();
-                o.template block<N, 1>(Rd + i * N, 0) = block * rho;
-                o.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
+                out.template block<N, 1>(Rd + i * N, 0) = block * rho;
+                out.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
             }
         }
         else
         {
             Eigen::Matrix<T, Rd, Rd> own;
             rotation().rightJacobian(phi, own);
-            o.template topLeftCorner<Rd, Rd>() = own;
+            out.template topLeftCorner<Rd, Rd>() = own;
             for (Eigen::Index i = 0; i < vectorCount(); ++i)
             {
                 Eigen::Matrix<T, N, 1> const rho = d.template segment<N>(Rd + i * N).template cast<T>();
                 Eigen::Matrix<T, N, Rd> below;
                 rotation().actionRightJacobian(phi, rho, below);
-                o.template block<N, Rd>(Rd + i * N, 0) = below;
-                o.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
+                out.template block<N, Rd>(Rd + i * N, 0) = below;
+                out.template block<N, N>(Rd + i * N, Rd + i * N) = reversed;
             }
         }
         forEachChild([&](auto const & child, Eigen::Index, Eigen::Index dv) {
             Eigen::Index const dn = Emrys::differenceDimension(child);
-            internal::rightJacobianInto(child, d.segment(dv, dn), o.block(dv, dv, dn, dn));
+            internal::rightJacobianInto(child, d.segment(dv, dn), out.block(dv, dv, dn, dn));
         });
     }
 
     /** Writes rightJacobian() of \a d through \a out by a 12-point Gauss-Legendre rule over the adjoint, which is
      * exact to rounding for steps of a turn or less: what a rotation without a closed form gives it by.
      */
-    template <typename D, typename Out>
+    template <typename D, WritableMatrix Out>
     void
-    integratedRightJacobian(Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    integratedRightJacobian(Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         using Value =
             Eigen::Matrix<T, valueDimensionAtCompileTime<Base>, 1, 0, maxValueDimensionAtCompileTime<Base>, 1>;
         using Difference = Eigen::Matrix<
@@ -1021,9 +1003,8 @@ public:
             valueDimensionAtCompileTime<DifferenceSpace<Base>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<Base>>,
             maxValueDimensionAtCompileTime<DifferenceSpace<Base>>>;
-        auto & o = writable(out);
         Eigen::Index const n = d.size();
-        o.setZero();
+        out.setZero();
         auto value = internal::uninitialized<Value>();
         value.resize(this->valueDimension());
         auto scaled = internal::uninitialized<Difference>();
@@ -1035,7 +1016,7 @@ public:
             scaled = -internal::unitGaussLegendreNodes[k] * d.template cast<T>();
             exp(scaled, value);
             adjoint(value, term);
-            o += internal::unitGaussLegendreWeights[k] * term;
+            out += internal::unitGaussLegendreWeights[k] * term;
         }
     }
 
@@ -1044,13 +1025,9 @@ public:
      * chart, as a UnitQuaternion has, it is chartResetJacobian(); otherwise rightJacobian() of \a d in the local
      * frame, and of \f$ -d \f$, the left Jacobian, in the parent frame.
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    resetJacobian(
-        Eigen::MatrixBase<X> const & x,
-        Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    resetJacobian(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
         if constexpr (internal::HasChartMembers<R>)
         {
@@ -1073,29 +1050,24 @@ public:
      * vector's, since \f$ R(\phi)^T J(\phi) \f$ is the chart's right Jacobian, and below the rotation's columns
      * the rotation's chartActionRightJacobian() of the vector's step. In the default chart it is rightJacobian().
      */
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, WritableMatrix Out>
     void
-    chartResetJacobian(
-        Eigen::MatrixBase<X> const & x,
-        Eigen::MatrixBase<D> const & d,
-        Eigen::MatrixBase<Out> const & out
-    ) const
+    chartResetJacobian(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
+        using T = typename std::remove_cvref_t<Out>::Scalar;
         T const sign = InParent ? T(-1) : T(1);
-        auto & o = writable(out);
-        o.setZero();
+        out.setZero();
         Eigen::Matrix<T, Rd, 1> const phi = sign * d.template head<Rd>().template cast<T>();
         Eigen::Matrix<T, Rd, Rd> own;
         rotation().chartRightJacobian(phi, own);
-        o.template topLeftCorner<Rd, Rd>() = own;
+        out.template topLeftCorner<Rd, Rd>() = own;
         for (Eigen::Index i = 0; i < vectorCount(); ++i)
         {
             Eigen::Matrix<T, N, 1> const rho = sign * d.template segment<N>(Rd + i * N).template cast<T>();
             Eigen::Matrix<T, N, Rd> below;
             rotation().chartActionRightJacobian(phi, rho, below);
-            o.template block<N, Rd>(Rd + i * N, 0) = below;
-            o.template block<N, N>(Rd + i * N, Rd + i * N) = own;
+            out.template block<N, Rd>(Rd + i * N, 0) = below;
+            out.template block<N, N>(Rd + i * N, Rd + i * N) = own;
         }
         forEachChild([&](auto const & child, Eigen::Index v, Eigen::Index dv) {
             Eigen::Index const dn = Emrys::differenceDimension(child);
@@ -1103,7 +1075,7 @@ public:
                 child,
                 x.middleRows(v, Emrys::valueDimension(child)),
                 d.segment(dv, dn),
-                o.block(dv, dv, dn, dn)
+                out.block(dv, dv, dn, dn)
             );
         });
     }

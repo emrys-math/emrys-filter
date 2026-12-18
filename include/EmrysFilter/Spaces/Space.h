@@ -4,7 +4,7 @@
  * The Space concept and what every continuous space shares (decisions.md [sizes-and-dimensions]): the traits a
  * space exposes, DifferenceSpace, valueDimension(), differenceDimension(), and
  * allowsValueDimension(); ValueVector, DifferenceVector, and DifferenceMatrix, the Eigen types a
- * space sizes; isLinear<> and its parts; writable(); and the free functions plus(),
+ * space sizes; isLinear<> and its parts; and the free functions plus(),
  * minus(), less(), normalizeValues(), and normalizeDifferences(), which add and subtract where a space
  * has no plus() or minus() of its own [difference-spaces]. The page of the Spaces group, which
  * starts here, describes the continuous spaces as a whole. Read Coordinates.h next, for the types
@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 
@@ -143,8 +144,9 @@ inline constexpr int resizableBlockCount = S::ValueDimensionStep == 0 ? 0 : 1;
  *    \c MaxValueDimension at least \c FixedValueDimension, or \c Eigen::Dynamic;
  *  - valueDimension(), and resize(n) if it is resizable (a Composite with several resizable
  *    blocks has none);
- *  - if its values need normalizing, a const normalize() that takes any Eigen block by const
- *    reference and writes through it, rows being coordinates and columns samples;
+ *  - if its values need normalizing, a const normalize() that takes any Eigen block as a
+ *    WritableMatrix forwarding reference, <tt>Block && block</tt>, and writes through it, rows
+ *    being coordinates and columns samples;
  *  - if its differences are not plain values of the space itself, a const difference()
  *    returning its difference space (the library's spaces all have one, so that the difference
  *    space of a tag is never the tag): a regular type with \c FixedValueDimension,
@@ -156,10 +158,11 @@ inline constexpr int resizableBlockCount = S::ValueDimensionStep == 0 ? 0 : 1;
  *    vectors;
  *  - if \f$ x \boxplus \delta \f$ is not <tt>normalize(x + δ)</tt>, a const
  *    <tt>plus(x, d, out)</tt>, and if \f$ a \boxminus b \f$ is not <tt>a - b</tt> normalized in
- *    the difference space, a const <tt>minus(a, b, out)</tt>. Each takes Eigen blocks by const
- *    reference, columns paired, and writes the canonical result through \a out, which does not
- *    alias the inputs. A space has both or neither, since a residual taken by subtraction would
- *    not invert its own update, and with them a difference(). Customization is by these members
+ *    the difference space, a const <tt>minus(a, b, out)</tt>. Each takes its inputs as
+ *    <tt>const Eigen::MatrixBase<X>&</tt> and \a out as a WritableMatrix forwarding reference,
+ *    <tt>Out && out</tt> (decisions.md [output-parameters]), columns paired, and writes the
+ *    canonical result through \a out, which does not alias the inputs. A space has both or neither, since a residual
+ * taken by subtraction would not invert its own update, and with them a difference(). Customization is by these members
  *    only: the library calls Emrys::plus() and Emrys::minus() qualified, so a free plus() or
  *    minus() in the space's namespace is never found;
  *  - optionally, for a space with its own plus(), the reset Jacobian that carries a covariance to
@@ -322,13 +325,13 @@ inline constexpr bool isLinear = hasPlainValues<S> && hasPlainDifferences<S>;
 
 /** \ingroup Spaces
  * Brings the values in \a block (rows are \a space's coordinates, columns samples) into
- * canonical form, writing through the const reference as the space's normalize() does: for
- * values that come from outside, such as a user's mean or a model's output. Does nothing for a
+ * canonical form, writing through it as the space's normalize() does: for values that come from
+ * outside, such as a user's mean or a model's output. Does nothing for a
  * space without normalize(). An update goes through plus() instead.
  */
-template <Space S, typename Derived>
+template <Space S, WritableMatrix Block>
 void
-normalizeValues(S const & space, Eigen::MatrixBase<Derived> const & block)
+normalizeValues(S const & space, Block && block)
 {
     if constexpr (internal::HasNormalize<S>)
     {
@@ -341,9 +344,9 @@ normalizeValues(S const & space, Eigen::MatrixBase<Derived> const & block)
  * space of \a space, for differences that come from outside. Does nothing where that space has
  * no normalize(). A residual goes through minus() instead.
  */
-template <Space S, typename Derived>
+template <Space S, WritableMatrix Block>
 void
-normalizeDifferences(S const & space, Eigen::MatrixBase<Derived> const & block)
+normalizeDifferences(S const & space, Block && block)
 {
     if constexpr (internal::HasNormalize<DifferenceSpace<S>>)
     {
@@ -355,10 +358,10 @@ normalizeDifferences(S const & space, Eigen::MatrixBase<Derived> const & block)
  * normalizeValues() in the fixed-size space \a S, given as a template argument:
  * <tt>normalizeValues<State>(block)</tt>.
  */
-template <FixedSizeSpace S, typename Derived>
+template <FixedSizeSpace S, WritableMatrix Block>
     requires Space<S>
 void
-normalizeValues(Eigen::MatrixBase<Derived> const & block)
+normalizeValues(Block && block)
 {
     normalizeValues(S{}, block);
 }
@@ -367,28 +370,12 @@ normalizeValues(Eigen::MatrixBase<Derived> const & block)
  * normalizeDifferences() in the fixed-size space \a S, given as a template argument:
  * <tt>normalizeDifferences<State>(block)</tt>.
  */
-template <FixedSizeSpace S, typename Derived>
+template <FixedSizeSpace S, WritableMatrix Block>
     requires Space<S>
 void
-normalizeDifferences(Eigen::MatrixBase<Derived> const & block)
+normalizeDifferences(Block && block)
 {
     normalizeDifferences(S{}, block);
-}
-
-/** \ingroup Spaces
- * \brief \a block, writable: Eigen's idiom for a function that writes through an expression
- * passed as <tt>const&</tt>.
- *
- * A space's normalize(), plus(), and minus() take their output as a
- * <tt>const Eigen::MatrixBase<Derived>&</tt>, so that a temporary block such as
- * <tt>x.segment(i, n)</tt> can be passed, and write through it with this:
- * <tt>writable(block) = block.unaryExpr(f)</tt>.
- */
-template <typename Derived>
-[[nodiscard]] Eigen::MatrixBase<Derived> &
-writable(Eigen::MatrixBase<Derived> const & block)
-{
-    return const_cast<Eigen::MatrixBase<Derived> &>(block);
 }
 
 namespace internal
@@ -580,14 +567,9 @@ inMemory(Eigen::MatrixBase<Derived> const & m)
 /** Writes \f$ x \boxplus \delta \f$ through \a out: \a space's plus(), or <tt>x + d</tt>
  * normalized.
  */
-template <typename S, typename X, typename D, typename Out>
+template <typename S, typename X, typename D, WritableMatrix Out>
 void
-plusInto(
-    S const & space,
-    Eigen::MatrixBase<X> const & x,
-    Eigen::MatrixBase<D> const & d,
-    Eigen::MatrixBase<Out> const & out
-)
+plusInto(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasPlus<S>)
     {
@@ -595,7 +577,7 @@ plusInto(
     }
     else
     {
-        writable(out) = x + d;
+        out = x + d;
         normalizeValues(space, out);
     }
 }
@@ -603,14 +585,9 @@ plusInto(
 /** Writes \f$ a \boxminus b \f$ through \a out: \a space's minus(), or <tt>a - b</tt> normalized
  * in the difference space.
  */
-template <typename S, typename A, typename B, typename Out>
+template <typename S, typename A, typename B, WritableMatrix Out>
 void
-minusInto(
-    S const & space,
-    Eigen::MatrixBase<A> const & a,
-    Eigen::MatrixBase<B> const & b,
-    Eigen::MatrixBase<Out> const & out
-)
+minusInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out)
 {
     if constexpr (HasMinus<S>)
     {
@@ -618,7 +595,7 @@ minusInto(
     }
     else
     {
-        writable(out) = a - b;
+        out = a - b;
         normalizeDifferences(space, out);
     }
 }

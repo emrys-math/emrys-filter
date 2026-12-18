@@ -105,39 +105,37 @@ struct Direction
         return b;
     }
 
-    template <typename Derived>
+    template <Emrys::WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Derived && block) const
     {
-        auto & x = Emrys::writable(block);
+        auto & x = block;
         for (Eigen::Index j = 0; j < x.cols(); ++j)
         {
             x.col(j).normalize();
         }
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = Emrys::writable(out);
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             Eigen::Matrix<T, 3, 1> const base = x.col(j).template cast<T>();
             Eigen::Matrix<T, 3, 1> const turn = basis(base) * d.col(j).template cast<T>();
-            o.col(j) = EmrysTest::rotate(EmrysTest::exponential(turn), base);
+            out.col(j) = EmrysTest::rotate(EmrysTest::exponential(turn), base);
         }
-        normalize(o);
+        normalize(out);
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
-        using T = typename Out::Scalar;
-        auto & o = Emrys::writable(out);
-        for (Eigen::Index j = 0; j < o.cols(); ++j)
+        using T = typename std::remove_cvref_t<Out>::Scalar;
+        for (Eigen::Index j = 0; j < out.cols(); ++j)
         {
             Eigen::Matrix<T, 3, 1> const from = b.col(j).template cast<T>();
             Eigen::Matrix<T, 3, 1> const to = a.col(j).template cast<T>();
@@ -148,7 +146,7 @@ struct Direction
             {
                 turn *= T(Eigen::numext::atan2(sine, T(from.dot(to))) / sine);
             }
-            o.col(j) = basis(from).transpose() * turn;
+            out.col(j) = basis(from).transpose() * turn;
         }
     }
 

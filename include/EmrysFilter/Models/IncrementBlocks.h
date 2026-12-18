@@ -56,19 +56,19 @@ inline constexpr std::size_t blockPosition<Name, std::tuple<Blocks...>> = [] {
  * plus() and minus(). For a unit quaternion, \f$ A \f$ is the rotation matrix of \f$ \mathrm{Exp}(d)^{-1} \f$, and
  * \f$ B \f$ the right Jacobian \f$ J_r(d) \f$ that resetJacobian() gives in closed form.
  */
-template <typename Block, typename X, typename D, typename Moved, typename A, typename B>
+template <typename Block, typename X, typename D, typename Moved, WritableMatrix A, WritableMatrix B>
 void
 blockIncrementJacobians(
     Block const & block,
     Eigen::MatrixBase<X> const & x,
     Eigen::MatrixBase<D> const & d,
     Eigen::MatrixBase<Moved> const & moved,
-    Eigen::MatrixBase<A> const & a,
-    Eigen::MatrixBase<B> const & b
+    A && a,
+    B && b
 )
 {
     blockResetJacobian(block, x, d, moved, b);
-    using Scalar = typename A::Scalar;
+    using Scalar = typename std::remove_cvref_t<A>::Scalar;
     constexpr int K = valueDimensionAtCompileTime<DifferenceSpace<Block>>;
     constexpr int KMax = maxValueDimensionAtCompileTime<DifferenceSpace<Block>>;
     constexpr int V = valueDimensionAtCompileTime<Block>;
@@ -91,14 +91,13 @@ blockIncrementJacobians(
     plusInto(block, perturbed, increment, stepped);
     DualValue const end = moved.template cast<Dual>();
     minusInto(block, stepped, end, error);
-    auto & o = writable(a);
     for (Eigen::Index r = 0; r < k; ++r)
     {
         // As in blockResetJacobian(): a coordinate that did not depend on the error would have empty derivatives.
         EMRYS_FILTER_ASSERT(
             error(r).derivatives().size() == k && "each coordinate of the difference must depend on the value"
         );
-        o.row(r) = error(r).derivatives().transpose();
+        a.row(r) = error(r).derivatives().transpose();
     }
 }
 

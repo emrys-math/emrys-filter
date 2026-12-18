@@ -290,14 +290,9 @@ template <typename S>
 concept IsBlockwiseGroup = !HasGroupMembers<S> && (IsComposite<S> || IsRepeated<S>);
 
 /** Writes the product \f$ a \cdot b \f$ in the group \a space through \a out. */
-template <typename S, typename A, typename B, typename Out>
+template <typename S, typename A, typename B, WritableMatrix Out>
 void
-composeInto(
-    S const & space,
-    Eigen::MatrixBase<A> const & a,
-    Eigen::MatrixBase<B> const & b,
-    Eigen::MatrixBase<Out> const & out
-)
+composeInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -305,22 +300,22 @@ composeInto(
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
         forEachGroupPart(space, [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index, Eigen::Index) {
-            composeInto(block, a.segment(v, n), b.segment(v, n), o.segment(v, n));
+            composeInto(block, a.segment(v, n), b.segment(v, n), out.segment(v, n));
         });
     }
     else
     {
-        writable(out) = a.template cast<typename Out::Scalar>() + b.template cast<typename Out::Scalar>();
+        out = a.template cast<typename std::remove_cvref_t<Out>::Scalar>()
+            + b.template cast<typename std::remove_cvref_t<Out>::Scalar>();
         normalizeValues(space, out);
     }
 }
 
 /** Writes the inverse of \a a in the group \a space through \a out. */
-template <typename S, typename A, typename Out>
+template <typename S, typename A, WritableMatrix Out>
 void
-inverseInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out)
+inverseInto(S const & space, Eigen::MatrixBase<A> const & a, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -328,22 +323,21 @@ inverseInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<O
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
         forEachGroupPart(space, [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index, Eigen::Index) {
-            inverseInto(block, a.segment(v, n), o.segment(v, n));
+            inverseInto(block, a.segment(v, n), out.segment(v, n));
         });
     }
     else
     {
-        writable(out) = -a.template cast<typename Out::Scalar>();
+        out = -a.template cast<typename std::remove_cvref_t<Out>::Scalar>();
         normalizeValues(space, out);
     }
 }
 
 /** Writes the identity of the group \a space through \a out. */
-template <typename S, typename Out>
+template <typename S, WritableMatrix Out>
 void
-identityInto(S const & space, Eigen::MatrixBase<Out> const & out)
+identityInto(S const & space, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -351,22 +345,21 @@ identityInto(S const & space, Eigen::MatrixBase<Out> const & out)
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
         forEachGroupPart(space, [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index, Eigen::Index) {
-            identityInto(block, o.segment(v, n));
+            identityInto(block, out.segment(v, n));
         });
     }
     else
     {
-        writable(out).setZero();
+        out.setZero();
         normalizeValues(space, out);
     }
 }
 
 /** Writes \f$ \mathrm{Exp}(d) \f$ in the group \a space through \a out. */
-template <typename S, typename D, typename Out>
+template <typename S, typename D, WritableMatrix Out>
 void
-expInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+expInto(S const & space, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -374,25 +367,24 @@ expInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> 
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
         forEachGroupPart(
             space,
             [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
-                expInto(block, d.segment(dv, dn), o.segment(v, n));
+                expInto(block, d.segment(dv, dn), out.segment(v, n));
             }
         );
     }
     else
     {
-        writable(out) = d.template cast<typename Out::Scalar>();
+        out = d.template cast<typename std::remove_cvref_t<Out>::Scalar>();
         normalizeValues(space, out);
     }
 }
 
 /** Writes \f$ \mathrm{Log}(a) \f$ in the group \a space through \a out. */
-template <typename S, typename A, typename Out>
+template <typename S, typename A, WritableMatrix Out>
 void
-logInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out)
+logInto(S const & space, Eigen::MatrixBase<A> const & a, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -400,17 +392,16 @@ logInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> 
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
         forEachGroupPart(
             space,
             [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
-                logInto(block, a.segment(v, n), o.segment(dv, dn));
+                logInto(block, a.segment(v, n), out.segment(dv, dn));
             }
         );
     }
     else
     {
-        writable(out) = a.template cast<typename Out::Scalar>();
+        out = a.template cast<typename std::remove_cvref_t<Out>::Scalar>();
         normalizeDifferences(space, out);
     }
 }
@@ -418,9 +409,9 @@ logInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> 
 /** Writes the adjoint \f$ \mathrm{Ad}_a \f$ of the group \a space through \a out, a square matrix over its
  * differences.
  */
-template <typename S, typename A, typename Out>
+template <typename S, typename A, WritableMatrix Out>
 void
-adjointInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<Out> const & out)
+adjointInto(S const & space, Eigen::MatrixBase<A> const & a, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -428,27 +419,26 @@ adjointInto(S const & space, Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<O
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
-        o.setZero();
+        out.setZero();
         forEachGroupPart(
             space,
             [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
-                adjointInto(block, a.segment(v, n), o.block(dv, dv, dn, dn));
+                adjointInto(block, a.segment(v, n), out.block(dv, dv, dn, dn));
             }
         );
     }
     else
     {
-        writable(out).setIdentity();
+        out.setIdentity();
     }
 }
 
 /** Writes the right Jacobian \f$ J_r(d) \f$ of the group \a space through \a out, a square matrix over its
  * differences.
  */
-template <typename S, typename D, typename Out>
+template <typename S, typename D, WritableMatrix Out>
 void
-rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out)
+rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (HasGroupMembers<S>)
     {
@@ -456,15 +446,14 @@ rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::Matrix
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
-        o.setZero();
+        out.setZero();
         forEachGroupPart(space, [&](auto const & block, Eigen::Index, Eigen::Index, Eigen::Index dv, Eigen::Index dn) {
-            rightJacobianInto(block, d.segment(dv, dn), o.block(dv, dv, dn, dn));
+            rightJacobianInto(block, d.segment(dv, dn), out.block(dv, dv, dn, dn));
         });
     }
     else
     {
-        writable(out).setIdentity();
+        out.setIdentity();
     }
 }
 
@@ -473,14 +462,9 @@ rightJacobianInto(S const & space, Eigen::MatrixBase<D> const & d, Eigen::Matrix
  * than its exponential has; its right Jacobian at \a d otherwise; and for a Composite or Repeated of groups, each
  * block's own.
  */
-template <typename S, typename X, typename D, typename Out>
+template <typename S, typename X, typename D, WritableMatrix Out>
 void
-groupResetJacobianInto(
-    S const & space,
-    Eigen::MatrixBase<X> const & x,
-    Eigen::MatrixBase<D> const & d,
-    Eigen::MatrixBase<Out> const & out
-)
+groupResetJacobianInto(S const & space, Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out)
 {
     if constexpr (requires { space.resetJacobian(x, d, out); })
     {
@@ -492,18 +476,17 @@ groupResetJacobianInto(
     }
     else if constexpr (IsBlockwiseGroup<S>)
     {
-        auto & o = writable(out);
-        o.setZero();
+        out.setZero();
         forEachGroupPart(
             space,
             [&](auto const & block, Eigen::Index v, Eigen::Index n, Eigen::Index dv, Eigen::Index dn) {
-                groupResetJacobianInto(block, x.segment(v, n), d.segment(dv, dn), o.block(dv, dv, dn, dn));
+                groupResetJacobianInto(block, x.segment(v, n), d.segment(dv, dn), out.block(dv, dv, dn, dn));
             }
         );
     }
     else
     {
-        writable(out).setIdentity();
+        out.setIdentity();
     }
 }
 

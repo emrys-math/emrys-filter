@@ -191,14 +191,12 @@ public:
         return Interval.upper - Interval.lower;
     }
 
-    /** Wraps every value in \a block into <tt>[lower(), upper())</tt>, writing through the const
-     * reference (see writable()).
-     */
-    template <typename Derived>
+    /** Wraps every value in \a block into <tt>[lower(), upper())</tt>, writing through it. */
+    template <WritableMatrix Block>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Block && block) const
     {
-        writable(block) = block.unaryExpr([](auto x) {
+        block = block.unaryExpr([](auto x) {
             return internal::wrapValue<lower(), period()>(x);
         });
     }

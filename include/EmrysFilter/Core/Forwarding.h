@@ -3,7 +3,8 @@
 /** \file
  * How a function that stores a matrix argument takes it (decisions.md [forwarded-matrices]): the concept
  * MatrixExpression, which constrains its forwarding reference so that an rvalue is
- * moved, and internal::castScalar(), which forwards a matrix that already has the scalar
+ * moved; WritableMatrix, which constrains an output parameter (decisions.md [output-parameters]);
+ * internal::castScalar(), which forwards a matrix that already has the scalar
  * rather than copying it; internal::forwardLike(), std::forward_like for every standard
  * library; and internal::constructsEach, the constraint on a constructor that forwards a model to
  * its member (decisions.md [moved-models]). Read Allocation.h next.
@@ -40,6 +41,18 @@ using CrtpDerived = std::remove_cvref_t<decltype(std::declval<std::remove_cvref_
 template <typename T>
 concept MatrixExpression = requires { typename internal::CrtpDerived<T>; }
                         && std::derived_from<std::remove_cvref_t<T>, Eigen::MatrixBase<internal::CrtpDerived<T>>>;
+
+/** \ingroup Core
+ * A dense matrix or matrix expression that can be written through, as a forwarding reference
+ * binds it: a matrix as <tt>Matrix &</tt>, a temporary block such as <tt>x.middleRows(i, n)</tt>
+ * as <tt>Block<...> &&</tt>. It constrains every output parameter, <tt>Out && out</tt>, which is
+ * written through directly; a \c const matrix, a block of one, or a read-only expression is
+ * refused (decisions.md [output-parameters]). A user's space takes the output of its
+ * <tt>plus()</tt>, <tt>minus()</tt>, and <tt>normalize()</tt> the same way.
+ */
+template <typename T>
+concept WritableMatrix = MatrixExpression<T> && !std::is_const_v<std::remove_reference_t<T>>
+                      && bool(std::remove_cvref_t<T>::Flags & Eigen::LvalueBit);
 
 /** \ingroup Core
  * A diagonal matrix or diagonal expression, possibly cv- or reference-qualified, such as

@@ -106,9 +106,9 @@ struct AutoDiffQuaternion
         return 4;
     }
 
-    template <typename Derived>
+    template <Emrys::WritableMatrix Derived>
     void
-    normalize(Eigen::MatrixBase<Derived> const & block) const
+    normalize(Derived && block) const
     {
         UnitQuaternion<>{}.normalize(block);
     }
@@ -119,16 +119,16 @@ struct AutoDiffQuaternion
         return {};
     }
 
-    template <typename X, typename D, typename Out>
+    template <typename X, typename D, Emrys::WritableMatrix Out>
     void
-    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Eigen::MatrixBase<Out> const & out) const
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
     {
         UnitQuaternion<>{}.plus(x, d, out);
     }
 
-    template <typename A, typename B, typename Out>
+    template <typename A, typename B, Emrys::WritableMatrix Out>
     void
-    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Eigen::MatrixBase<Out> const & out) const
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
     {
         UnitQuaternion<>{}.minus(a, b, out);
     }

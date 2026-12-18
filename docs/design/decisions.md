@@ -18,6 +18,7 @@ Read the index, then the decisions your change touches.
 | **Core and cross-cutting** | |
 | [allocation](#allocation) | Allocation happens only where it's needed, once, and the caller controls it |
 | [forwarded-matrices](#forwarded-matrices) | A function that stores a matrix argument forwards it; one that reads it takes `MatrixBase const &` |
+| [output-parameters](#output-parameters) | A function that writes through a matrix argument takes it as a `WritableMatrix` forwarding reference |
 | [moved-models](#moved-models) | A model given as a temporary moves once into each object that holds it, and is never copied |
 | [embedded-builds](#embedded-builds) | The library builds warning-free, without exceptions, and for Cortex-M |
 | [value-preconditions](#value-preconditions) | No floating-point value reaches undefined behavior or a loop that does not end, whether or not an assertion checks it |
@@ -183,6 +184,18 @@ Read the index, then the decisions your change touches.
 **Why.** Copying a dynamic-size mean and covariance that the caller has just built is an allocation and a copy that a move avoids; for fixed sizes and expressions, forwarding costs nothing. Taking the argument by value would need an overload per combination of plain and expression arguments. The concept, rather than an unconstrained `T &&`, keeps a forwarding constructor from capturing a copy of its own class.
 
 **Where.** `Core/Forwarding.h`; style.md, Functions.
+
+### output-parameters
+
+*A function that writes through a matrix argument takes it as a `WritableMatrix` forwarding reference.*
+
+**Rule.** An output parameter, a matrix or matrix expression that the function writes into, is `Out && out` with `Out` constrained by `WritableMatrix`: a matrix binds as `Matrix &` and a temporary block, such as `x.middleRows(i, n)`, as `Block<...> &&`, and the function writes through `out` directly. A `const` matrix, a block of one, and a read-only expression are refused at compile time. The type is named through `std::remove_cvref_t<Out>`, since `Out` may be a reference. It holds for a space's `normalize()`, `plus()`, `minus()`, `compose()`, and `resetJacobian()`, a user's space's included, and for every internal function that writes their results. Inputs stay `Eigen::MatrixBase<Derived> const &` [forwarded-matrices].
+
+**Why.** The library took outputs as Eigen does, by `const Eigen::MatrixBase<Derived> &` with a `const_cast` inside (`writable()`), so that a temporary block could be passed, which C++03 could not bind to a non-const reference. Eigen's documentation calls that a workaround, and a forwarding reference binds a temporary without it. The `const` declared the output read, so GCC at `-O2`, where it did not inline the callee, warned `-Wmaybe-uninitialized` at every call given an uninitialized local as the output (#133), and a `const` matrix passed as the output compiled and was written, which is undefined behavior.
+
+**Rejected.** `Eigen::Ref<Matrix>`: it fixes the scalar and the stride, so a block of automatic-differentiation scalars or of a strided map would need a conversion and a copy. Keeping the `const &` form for users' spaces beside the new one: the library calls either with a temporary block, so an old space still binds, but its `writable()` is gone, and one form is documented.
+
+**Where.** `WritableMatrix` in `Core/Forwarding.h`; the space interface in `Spaces/Space.h` and the spaces in `Spaces/`; `Models/IncrementBlocks.h`; style.md, Functions.
 
 ### moved-models
 
