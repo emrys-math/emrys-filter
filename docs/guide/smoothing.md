@@ -273,7 +273,7 @@ This is the forward-backward smoother on merged Gaussian mixtures of [Rahmathull
 - each parent's group is merged by a full collapse rather than threshold merging, which bounds the smoothed mixture by the filtered one and keeps them aligned;
 - the step is `smoothStep()`, in the cross-covariance form and the tangent space.
 
-Under `Collapse` it is the Kalman smoother per component. The example checks that against a `KalmanFilter` and `GaussianHistory` per prior component. It then runs `Keep` with a fix that is an outlier one time in five, so the components double at every fix, and `reduce`, the greedy merge by Runnalls' cost of `examples/gaussian_mixture.cpp` down to four components, brings them back:
+Under `Collapse` it is the Kalman smoother per component. The example checks that against a `KalmanFilter` and `GaussianHistory` per prior component. It then runs `Keep` with a fix that is an outlier one time in five, so the components double at every fix, and `reduce`, `upkeep::mergeToSize(4)`, the greedy merge by Runnalls' cost down to four components, brings them back:
 
 ```cpp
 auto prior = GaussianMixtureParams<State>{};

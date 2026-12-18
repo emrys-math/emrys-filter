@@ -4,8 +4,9 @@
 // FloorModes on a hybrid's mode probabilities, on a categorical's, and on each component's of a
 // mixture of hybrids ([autonomous-multiple-model]); PruneBelow, PruneTail, and PruneToSize, and the methods
 // they call, on each state with weighted elements: ParticleSet, ParticleGaussianParams, MixtureParams, and
-// GridGaussianParams, which choose what to remove by the same rules (Core/Weights.h); RepairCovariance on a
-// Gaussian, a mixture, and a hybrid ([covariance-repair]); and Sequence and None, the upkeep a filter holds.
+// GridGaussianParams, which choose what to remove by the same rules (Core/Weights.h); MergeToSize and
+// MergeBelow on a Gaussian mixture; RepairCovariance on a Gaussian, a mixture, and a hybrid
+// ([covariance-repair]); and Sequence and None, the upkeep a filter holds.
 
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -386,6 +387,8 @@ TEST(Upkeep, ActionsHoldTheScalarTheyAreGiven)
     static_assert(std::is_same_v<decltype(upkeep::pruneBelow(1e-4f)), upkeep::PruneBelow<float>>);
     static_assert(std::is_same_v<decltype(upkeep::pruneTail(1e-3f)), upkeep::PruneTail<float>>);
     static_assert(std::is_same_v<decltype(upkeep::floorModes(1e-3f)), upkeep::FloorModes<float>>);
+    static_assert(std::is_same_v<decltype(upkeep::mergeBelow(1e-3f)), upkeep::MergeBelow<float>>);
+    static_assert(std::is_same_v<decltype(upkeep::mergeBelow(1e-3)), upkeep::MergeBelow<double>>);
 
     auto particles = drawParticles(200, rng);
     particles.setLogWeights(Eigen::ArrayXd::LinSpaced(200, -8.0, 0.0));
@@ -478,6 +481,43 @@ TEST(Upkeep, WhenSizeRunsACallersActionInBatches)
     ASSERT_TRUE(result);
     EXPECT_TRUE(*result);
     EXPECT_EQ(mixture.size(), 4);
+}
+
+// The merges of Runnalls (2007) as actions, on five equally weighted unit components at 0, 0.1, 5,
+// 5.2, and 10: the pair at 0 and 0.1 costs about 5e-4 nats and the pair at 5 and 5.2 about 2e-3, so
+// mergeBelow(1e-3) merges the first, mergeToSize(3) then the second, and each reports whether it
+// merged; under whenSize the reduction runs only past the size, and an empty mixture's error passes
+// through.
+TEST(Upkeep, MergesReduceAGaussianMixture)
+{
+    auto mixture = makeMixture({{1.0, 0.0, 1.0}, {1.0, 0.1, 1.0}, {1.0, 5.0, 1.0}, {1.0, 5.2, 1.0}, {1.0, 10.0, 1.0}});
+    auto result = upkeep::mergeBelow(0.0)(mixture);
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(*result);
+    EXPECT_EQ(mixture.size(), 5);
+
+    result = upkeep::sequence(upkeep::mergeBelow(1e-3), upkeep::mergeToSize(3))(mixture);
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(*result);
+    ASSERT_EQ(mixture.size(), 3);
+    EXPECT_NEAR(mixture[0].component.mean()(0), 0.05, 1e-15);
+    EXPECT_NEAR(mixture[1].component.mean()(0), 5.1, 1e-14);
+    EXPECT_EQ(mixture[2].component.mean()(0), 10.0);
+
+    auto const reduce = upkeep::whenSize(std::greater{}, 3, upkeep::mergeToSize(2));
+    result = reduce(mixture);
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(*result);
+    EXPECT_EQ(mixture.size(), 3);
+    mixture.add(0.0, Matrix1{20.0}, Matrix1{1.0});
+    result = reduce(mixture);
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(*result);
+    EXPECT_EQ(mixture.size(), 2);
+
+    auto empty = GaussianMixtureParams<Linear<1>>{1};
+    EXPECT_EQ(upkeep::mergeToSize(1)(empty).error(), WeightError::Empty);
+    EXPECT_EQ(upkeep::mergeBelow(1.0)(empty).error(), WeightError::Empty);
 }
 
 // upkeep::when() runs its actions, in order, when a caller's predicate of the state holds, and
@@ -924,13 +964,15 @@ namespace
 using Rng = std::mt19937_64;
 
 // Whether each action applies to a state of type S: Resample, Roughen, the three prunes (all three or
-// none), Subdivide, FloorModes, and RepairCovariance, in the order of the Upkeep module page's table.
+// none), the two merges (both or neither), Subdivide, FloorModes, and RepairCovariance, in the order of
+// the Upkeep module page's table.
 template <typename S>
-constexpr std::array<bool, 6> actionsApplying{
+constexpr std::array<bool, 7> actionsApplying{
     Emrys::UpkeepOperation<upkeep::Resample<Rng>, S>,
     Emrys::UpkeepOperation<upkeep::Roughen<Rng>, S>,
     Emrys::UpkeepOperation<upkeep::PruneBelow<>, S> && Emrys::UpkeepOperation<upkeep::PruneTail<>, S> &&
         Emrys::UpkeepOperation<upkeep::PruneToSize, S>,
+    Emrys::UpkeepOperation<upkeep::MergeToSize, S> && Emrys::UpkeepOperation<upkeep::MergeBelow<>, S>,
     Emrys::UpkeepOperation<upkeep::Subdivide, S>,
     Emrys::UpkeepOperation<upkeep::FloorModes<>, S>,
     Emrys::UpkeepOperation<upkeep::RepairCovariance<>, S>,
@@ -952,7 +994,7 @@ constexpr bool prunesNone =
 // Every action is constrained on the members of the state it calls, and a trigger on its predicate and its
 // actions, so UpkeepOperation answers whether an operation applies to a state (decisions.md [upkeep]). The expected
 // answers are the states' members: a set of particles resamples, roughens, and prunes; a Gaussian mixture
-// prunes and repairs; a regular grid prunes and subdivides; a grid of points prunes only; a hybrid floors
+// prunes, merges, and repairs; a regular grid prunes and subdivides; a grid of points prunes only; a hybrid floors
 // its modes and repairs; a mixture of hybrids prunes, floors each hybrid's modes, and repairs; a categorical
 // distribution floors; and a Gaussian repairs only.
 TEST(Upkeep, OperationsSayWhichStatesTheyApplyTo)
@@ -967,16 +1009,16 @@ TEST(Upkeep, OperationsSayWhichStatesTheyApplyTo)
     using Modes = CategoricalParams<Three>;
     using Gaussian = GaussianParams<Linear<1>>;
 
-    //                                       Res    Rgh    Prn    Sub    Flr    Rep
-    static_assert(actionsApplying<Particles> == std::array{true, true, true, false, false, false});
-    static_assert(actionsApplying<RbParticles> == std::array{true, true, true, false, false, false});
-    static_assert(actionsApplying<Mixture> == std::array{false, false, true, false, false, true});
-    static_assert(actionsApplying<Grid> == std::array{false, false, true, true, false, false});
-    static_assert(actionsApplying<Points> == std::array{false, false, true, false, false, false});
-    static_assert(actionsApplying<Hybrid> == std::array{false, false, false, false, true, true});
-    static_assert(actionsApplying<Hybrids> == std::array{false, false, true, false, true, true});
-    static_assert(actionsApplying<Modes> == std::array{false, false, false, false, true, false});
-    static_assert(actionsApplying<Gaussian> == std::array{false, false, false, false, false, true});
+    //                                       Res    Rgh    Prn    Mrg    Sub    Flr    Rep
+    static_assert(actionsApplying<Particles> == std::array{true, true, true, false, false, false, false});
+    static_assert(actionsApplying<RbParticles> == std::array{true, true, true, false, false, false, false});
+    static_assert(actionsApplying<Mixture> == std::array{false, false, true, true, false, false, true});
+    static_assert(actionsApplying<Grid> == std::array{false, false, true, false, true, false, false});
+    static_assert(actionsApplying<Points> == std::array{false, false, true, false, false, false, false});
+    static_assert(actionsApplying<Hybrid> == std::array{false, false, false, false, false, true, true});
+    static_assert(actionsApplying<Hybrids> == std::array{false, false, true, false, false, true, true});
+    static_assert(actionsApplying<Modes> == std::array{false, false, false, false, false, true, false});
+    static_assert(actionsApplying<Gaussian> == std::array{false, false, false, false, false, false, true});
     static_assert(prunesNone<Hybrid> && prunesNone<Modes> && prunesNone<Gaussian>);
 
     using Resample = upkeep::Resample<Rng>;

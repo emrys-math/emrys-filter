@@ -192,6 +192,8 @@ static_assert(UpkeepOperation<upkeep::Subdivide, Grid>);
 static_assert(UpkeepOperation<upkeep::FloorModes<>, Hybrid>);
 static_assert(UpkeepOperation<upkeep::RepairCovariance<>, Posterior>);
 static_assert(UpkeepOperation<upkeep::SplitByNonlinearity<RangeModel>, Mixture>);
+static_assert(UpkeepOperation<upkeep::MergeToSize, Mixture>);
+static_assert(UpkeepOperation<upkeep::MergeBelow<>, Mixture>);
 static_assert(UpkeepOperation<upkeep::When<SizeAbove>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenEss<std::less<>, double>, Particles>);
 static_assert(UpkeepOperation<upkeep::WhenSize<std::greater<>>, Particles>);
@@ -219,6 +221,8 @@ static_assert(UpkeepOperation<decltype(upkeep::floorModes(1e-3)), Hybrid>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance()), Posterior>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance(Emrys::roots::ridge<1.0, 1e-12>())), Posterior>);
 static_assert(UpkeepOperation<decltype(upkeep::splitByNonlinearity(std::declval<RangeModel>(), 1.0, 16)), Mixture>);
+static_assert(UpkeepOperation<decltype(upkeep::mergeToSize(4)), Mixture>);
+static_assert(UpkeepOperation<decltype(upkeep::mergeBelow(0.1)), Mixture>);
 static_assert(UpkeepOperation<
               decltype(upkeep::whenEss(
                   std::less{},

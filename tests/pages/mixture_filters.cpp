@@ -1,8 +1,8 @@
 // The code that docs/mixture-filters.md shows: tools/page_snippets.py copies
 // each region into the page. The first test finds a target somewhere in a box
 // from its ranges to three beacons; the second is the outlier problem of
-// examples/gaussian_mixture.cpp on a set path; the third merges under an
-// edit.
+// examples/gaussian_mixture.cpp on a set path, reduced by Runnalls' merges;
+// the third merges under an edit.
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -166,6 +167,20 @@ TEST(PagesMixtureFilters, OutliersByMixtureNoise) {
 
     EXPECT_EQ(kept.state().size(), 2);
     EXPECT_EQ(collapsed.state().size(), 1);
+
+    // snippet: merge-action
+    // Whenever an update leaves more than 8 components, the pairs of least
+    // cost are merged until 4 remain.
+    auto const reduce = Emrys::upkeep::whenSize(
+        std::greater{},
+        8,
+        Emrys::upkeep::mergeToSize(4));
+    if (!reduce(kept.state())) {
+        return;
+    }
+    // end snippet: merge-action
+
+    EXPECT_EQ(kept.state().size(), 2);
 
     // snippet: merge
     // The Gaussian that two components merge into, with their weight and

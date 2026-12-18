@@ -134,7 +134,22 @@ if (!kept.update(fix, Emrys::reductions::keep())
 }
 ```
 
-Under `keep()` the mixture grows with every update, so the caller merges it back down. No action of the library merges components: which pairs to merge, and how to search for them, depends on the problem and its hardware. The mixture gives the two operations to write one from, and [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) is a reduction to start from, which merges by the cost of [Runnalls (2007)](reference/bibliography.md#Runnalls2007) under a trigger.
+Under `keep()` the mixture grows with every update, so the caller merges it back down. `upkeep::mergeToSize(n)` and `upkeep::mergeBelow(nats)` merge by the cost of [Runnalls (2007)](reference/bibliography.md#Runnalls2007), the pair of least cost first ([upkeep.md](upkeep.md)), and [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) runs the first under a trigger:
+
+<!-- snippet: tests/pages/mixture_filters.cpp merge-action -->
+```cpp
+// Whenever an update leaves more than 8 components, the pairs of least
+// cost are merged until 4 remain.
+auto const reduce = Emrys::upkeep::whenSize(
+    std::greater{},
+    8,
+    Emrys::upkeep::mergeToSize(4));
+if (!reduce(kept.state())) {
+    return;
+}
+```
+
+A reduction of the caller's own is written from two operations of the mixture:
 
 <!-- snippet: tests/pages/mixture_filters.cpp merge -->
 ```cpp

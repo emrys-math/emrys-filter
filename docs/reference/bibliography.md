@@ -278,7 +278,7 @@ J. H. Ramos, K. M. Brink, P. Ganesh, and J. E. Hurtado. A summary on the UD Kalm
 H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear dynamic systems. *AIAA Journal*, 3(8):1445–1450, 1965. [doi:10.2514/3.3166](https://doi.org/10.2514/3.3166). **Not read.** Described in \ref Sarkka2013 "Särkkä (2013)", §8.2 and §10.1. No free copy found.
 
 \anchor Runnalls2007
-A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. [doi:10.1109/taes.2007.4383588](https://doi.org/10.1109/taes.2007.4383588). Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
+A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. [doi:10.1109/taes.2007.4383588](https://doi.org/10.1109/taes.2007.4383588). The cost of merging two components of a %Gaussian mixture, eqs. (19) and (21), which runnallsMergeCost() gives, and the greedy reduction by it of Sec. II-C, which MixtureParams::mergeToSize() and mergeBelow() make. Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
 
 \anchor Sarkka2012
 S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackwellized particle smoother for conditionally linear %Gaussian models. In *16th IFAC Symposium on System Identification (SYSID)*, 2012. [doi:10.3182/20120711-3-be-2027.00115](https://doi.org/10.3182/20120711-3-be-2027.00115). The Rao-Blackwellized smoother that decisions.md [smoothing] defers. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/rb-smoother-sysid.pdf).

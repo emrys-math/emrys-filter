@@ -4,11 +4,13 @@
  * Divergences between distributions (decisions.md [divergences]): Kullback-Leibler, Bhattacharyya,
  * Hellinger, Jensen-Shannon, and 2-Wasserstein, in closed form between two Gaussians or two
  * Categoricals and by MonteCarlo estimate otherwise; kullbackLeiblerCollapseBounds(), how far a
- * %Gaussian mixture or a hybrid state is from its moment-matched %Gaussian; GroundMetric for the
+ * %Gaussian mixture or a hybrid state is from its moment-matched %Gaussian; runnallsMergeCost(), the
+ * bound of Runnalls (2007) on what merging two of a mixture's components costs; GroundMetric for the
  * Wasserstein distance's units; and expectedSquaredError() about a known truth. Read
  * Conditionals.h next.
  */
 
+#include <algorithm>
 #include <concepts>
 #include <expected>
 #include <limits>
@@ -835,6 +837,44 @@ kullbackLeiblerCollapseBounds(GaussianMixture<Space, Scalar, Allocator> const & 
             visit(entry.logWeight - p.logTotalWeight(), entry.component);
         }
     });
+}
+
+/** \ingroup Divergences
+ * \returns the cost of \ref Runnalls2007 "Runnalls (2007)" of merging components \a i and \a j of the
+ * %Gaussian mixture \a p into their moment-matched merge \f$ g_{ij} \f$, the one
+ * MixtureParams::merged() makes:
+ * \f[ B(i, j) = \hat w_i \, \mathrm{KL}(g_i \parallel g_{ij}) + \hat w_j \, \mathrm{KL}(g_j \parallel g_{ij})
+ *     = \tfrac12 \left[ (\hat w_i + \hat w_j) \log|\Sigma_{ij}| - \hat w_i \log|\Sigma_i|
+ *       - \hat w_j \log|\Sigma_j| \right], \f]
+ * in nats, with \f$ \hat w \f$ the normalized weights and \f$ \Sigma \f$ the covariances: the
+ * paper's eqs. (19) and (21). It is an upper bound on \f$ \mathrm{KL}(p \parallel q) \f$, with
+ * \f$ q \f$ the mixture \a p with the two components replaced by \f$ g_{ij} \f$ (Sec. VI-B, from its
+ * Theorems 3.3 and 3.4), and the cost by which the paper's greedy reduction,
+ * MixtureParams::mergeToSize() and mergeBelow(), picks the pair to merge. A merge lowers the upper end
+ * of kullbackLeiblerCollapseBounds() by exactly this cost.
+ *
+ * It reads the components' cached log-determinants and factorizes \f$ \Sigma_{ij} \f$, which is
+ * positive definite as a weighted sum of positive definite matrices; it is \f$ +\infty \f$ if
+ * rounding leaves it not, and allocates nothing on a bounded space. On a manifold the covariances are
+ * tangent-space covariances, as merged() computes them, so the cost holds to the same approximation
+ * as the closed forms.
+ */
+template <typename Space, typename Scalar, typename Allocator>
+[[nodiscard]] Scalar
+runnallsMergeCost(GaussianMixture<Space, Scalar, Allocator> const & p, Eigen::Index i, Eigen::Index j)
+{
+    EMRYS_FILTER_ASSERT(i >= 0 && i < p.size() && j >= 0 && j < p.size() && "component index out of range");
+    EMRYS_FILTER_ASSERT(i != j && "a component is not merged with itself");
+    // The lower index first, so that the cost is symmetric to the last bit, as B(i, j) is.
+    Eigen::Index const first = std::min(i, j);
+    Eigen::Index const second = std::max(i, j);
+    Scalar const logTotal = p.logTotalWeight();
+    return internal::runnallsCost(
+        p[first].logWeight - logTotal,
+        p[first].component,
+        p[second].logWeight - logTotal,
+        p[second].component
+    );
 }
 
 /** \ingroup Divergences

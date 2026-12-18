@@ -1,9 +1,9 @@
 // GaussianMixtureParams and its GaussianMixture ([mixture-filter], [sizes-and-dimensions], [density-names],
 // [forwarded-matrices]): log-density and moments against references, weight scale invariance, effective sample size,
 // error reporting that names the failing component, and the editing operations (remove, merged, merge, split, removeIf,
-// the prunes, normalize, assign, append, resize) that upkeep and the filters build on, the
-// lineage those operations keep for the mixture smoother ([smoothing]), and the view checks and death
-// tests Gaussian has [view-stamp].
+// the prunes, the merges by the cost of Runnalls (2007), normalize, assign, append, resize) that upkeep and the
+// filters build on, the lineage those operations keep for the mixture smoother ([smoothing]), and the view checks
+// and death tests Gaussian has [view-stamp].
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
@@ -797,6 +797,239 @@ TEST(GaussianMixture, PrunesReportTheWeightError)
         EXPECT_EQ(error, WeightError::NonFinite);
     }
     EXPECT_EQ(nan.size(), 3);
+}
+
+namespace
+{
+
+// The log-determinant of the symmetric matrix whose lower triangle is `lower`, with plain Eigen.
+double
+logDeterminant(Eigen::Matrix2d const & lower)
+{
+    Eigen::Matrix2d const full = lower.selfadjointView<Eigen::Lower>();
+    return std::log(full.determinant());
+}
+
+// The cost of Runnalls (2007) of merging components i and j, computed from merged() with plain Eigen:
+// half of (w_i + w_j) log|S_ij| - w_i log|S_i| - w_j log|S_j|, with the weights normalized.
+double
+runnallsCost(Mixture2 const & mixture, Eigen::Index i, Eigen::Index j)
+{
+    double const logTotal = mixture.logTotalWeight().value();
+    double const wi = std::exp(mixture[i].logWeight - logTotal);
+    double const wj = std::exp(mixture[j].logWeight - logTotal);
+    return 0.5
+         * ((wi + wj) * logDeterminant(mixture.merged(i, j).covarianceLower())
+            - wi * logDeterminant(mixture[i].component.covarianceLower())
+            - wj * logDeterminant(mixture[j].component.covarianceLower()));
+}
+
+// The greedy reduction of Runnalls (2007) written plainly: every pair's cost again before each merge,
+// merging the cheapest while proceed(size, cost) holds. Returns the sum of the costs merged.
+template <typename Proceed>
+double
+mergeGreedily(Mixture2 & mixture, Proceed const & proceed)
+{
+    double total = 0;
+    while (mixture.size() > 1)
+    {
+        Eigen::Index keep = 0;
+        Eigen::Index absorb = 1;
+        double cheapest = inf;
+        for (Eigen::Index j = 1; j < mixture.size(); ++j)
+        {
+            for (Eigen::Index i = 0; i < j; ++i)
+            {
+                double const cost = runnallsCost(mixture, i, j);
+                if (cost < cheapest)
+                {
+                    cheapest = cost;
+                    keep = i;
+                    absorb = j;
+                }
+            }
+        }
+        if (!proceed(mixture.size(), cheapest))
+        {
+            break;
+        }
+        total += cheapest;
+        static_cast<void>(mixture.merge(keep, absorb));
+    }
+    return total;
+}
+
+// A random 2-D mixture of `count` components of distinct weights, means, and covariances.
+Mixture2
+makeRandomMixture(int count, unsigned seed)
+{
+    auto rng = std::mt19937_64{seed};
+    auto gaussian = std::normal_distribution<double>{0.0, 3.0};
+    auto uniform = std::uniform_real_distribution<double>{0.1, 1.0};
+    auto mixture = Mixture2{};
+    for (int i = 0; i < count; ++i)
+    {
+        auto const mean = Eigen::Vector2d{gaussian(rng), gaussian(rng)};
+        auto const root = Eigen::Matrix2d{{uniform(rng), 0.0}, {uniform(rng) - 0.5, uniform(rng)}};
+        mixture.add(std::log(uniform(rng)), mean, Eigen::Matrix2d{root * root.transpose()});
+    }
+    return mixture;
+}
+
+// Expects the two mixtures to hold the same components, in any order, to within `tolerance`.
+void
+expectSameComponents(Mixture2 const & actual, Mixture2 const & expected, double tolerance)
+{
+    ASSERT_EQ(actual.size(), expected.size());
+    auto const byWeight = [](Mixture2 const & mixture) {
+        auto order = std::vector<Eigen::Index>(std::size_t(mixture.size()));
+        for (Eigen::Index i = 0; i < mixture.size(); ++i)
+        {
+            order[std::size_t(i)] = i;
+        }
+        std::ranges::sort(order, {}, [&](Eigen::Index i) {
+            return mixture[i].logWeight;
+        });
+        return order;
+    };
+    auto const actualOrder = byWeight(actual);
+    auto const expectedOrder = byWeight(expected);
+    for (std::size_t n = 0; n < actualOrder.size(); ++n)
+    {
+        auto const & a = actual[actualOrder[n]];
+        auto const & e = expected[expectedOrder[n]];
+        EXPECT_NEAR(a.logWeight, e.logWeight, tolerance) << n;
+        EXPECT_LT((a.component.mean() - e.component.mean()).norm(), tolerance) << n;
+        Eigen::Matrix2d const difference = a.component.covarianceLower() - e.component.covarianceLower();
+        EXPECT_LT(difference.triangularView<Eigen::Lower>().toDenseMatrix().norm(), tolerance) << n;
+    }
+}
+
+}  // namespace
+
+// mergeToSize(4) of a random 12-component mixture makes the merges of the plain greedy reduction,
+// which computes every pair's cost again before each merge, and returns the sum of their costs.
+TEST(GaussianMixture, MergeToSizeMakesTheGreedyReductionsMerges)
+{
+    auto mixture = makeRandomMixture(12, 7);
+    auto expected = mixture;
+    double const expectedCost = mergeGreedily(expected, [](Eigen::Index size, double) {
+        return size > 4;
+    });
+    auto const cost = mixture.mergeToSize(4);
+    ASSERT_TRUE(cost.has_value());
+    EXPECT_NEAR(*cost, expectedCost, 1e-12);
+    expectSameComponents(mixture, expected, 1e-12);
+
+    EXPECT_EQ(mixture.mergeToSize(4).value(), 0.0);
+    EXPECT_EQ(mixture.size(), 4);
+    EXPECT_GT(mixture.mergeToSize(1).value(), 0.0);
+    EXPECT_EQ(mixture.size(), 1);
+}
+
+// mergeBelow(c) makes the merges of the plain greedy reduction while the cheapest pair costs less than
+// c, here the fourth cheapest of the pairs at the start, and leaves no pair cheaper than c.
+TEST(GaussianMixture, MergeBelowStopsAtTheCeiling)
+{
+    auto mixture = makeRandomMixture(12, 8);
+    auto costs = std::vector<double>{};
+    for (Eigen::Index j = 1; j < mixture.size(); ++j)
+    {
+        for (Eigen::Index i = 0; i < j; ++i)
+        {
+            costs.push_back(runnallsCost(mixture, i, j));
+        }
+    }
+    std::ranges::sort(costs);
+    double const ceiling = costs[3];
+    auto expected = mixture;
+    double const expectedCost = mergeGreedily(expected, [&](Eigen::Index, double cost) {
+        return cost < ceiling;
+    });
+    auto const cost = mixture.mergeBelow(ceiling);
+    ASSERT_TRUE(cost.has_value());
+    EXPECT_NEAR(*cost, expectedCost, 1e-12);
+    expectSameComponents(mixture, expected, 1e-12);
+    EXPECT_LT(mixture.size(), 12);
+    EXPECT_GT(mixture.size(), 1);
+    for (Eigen::Index j = 1; j < mixture.size(); ++j)
+    {
+        for (Eigen::Index i = 0; i < j; ++i)
+        {
+            EXPECT_GE(runnallsCost(mixture, i, j), ceiling) << i << ", " << j;
+        }
+    }
+}
+
+// A merge keeps the lower index of its pair, the other components keep their order, and the lineage
+// follows: of four equally weighted unit components at 0, 10, 0.1, and 20 along the first axis, the
+// cheapest pair is the first and third, so mergeToSize(3) leaves the merge first, its row sharing
+// equally in the parents 0 and 2, then the components at 10 and 20.
+TEST(GaussianMixture, MergeToSizeKeepsTheOrderAndTheLineage)
+{
+    auto mixture = Mixture2{};
+    for (double const x : {0.0, 10.0, 0.1, 20.0})
+    {
+        mixture.add(0.0, Eigen::Vector2d{x, 0.0}, Eigen::Matrix2d::Identity());
+    }
+    mixture.startLineage();
+    ASSERT_TRUE(mixture.mergeToSize(3).has_value());
+    ASSERT_EQ(mixture.size(), 3);
+    EXPECT_NEAR(mixture[0].component.mean()(0), 0.05, 1e-15);
+    EXPECT_EQ(mixture[1].component.mean()(0), 10.0);
+    EXPECT_EQ(mixture[2].component.mean()(0), 20.0);
+    auto const & lineage = mixture.lineage();
+    EXPECT_NEAR(lineage.logShare(0, 0), std::log(0.5), 1e-15);
+    EXPECT_NEAR(lineage.logShare(0, 2), std::log(0.5), 1e-15);
+    EXPECT_EQ(lineage.logShare(1, 1), 0.0);
+    EXPECT_EQ(lineage.logShare(2, 3), 0.0);
+}
+
+// The merges report the weights' error, or a component's whose covariance is not positive definite,
+// and then change nothing; a mixture already small enough, or of one component, is left as it is at no
+// cost.
+TEST(GaussianMixture, MergesReportErrorsAndChangeNothing)
+{
+    auto empty = Mixture2{};
+    EXPECT_EQ(empty.mergeToSize(1).error(), WeightError::Empty);
+    EXPECT_EQ(empty.mergeBelow(1.0).error(), WeightError::Empty);
+
+    auto notPositive = makeWeighted({1.0, 2.0, 3.0});
+    notPositive.setCovariance(1, -Eigen::Matrix2d::Identity());
+    EXPECT_EQ(notPositive.mergeToSize(1).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(notPositive.mergeBelow(inf).error(), GaussianError::NotPositiveDefinite);
+    expectWeights(notPositive, {1.0, 2.0, 3.0});
+
+    auto three = makeWeighted({1.0, 2.0, 3.0});
+    EXPECT_EQ(three.mergeToSize(3).value(), 0.0);
+    EXPECT_EQ(three.mergeBelow(0.0).value(), 0.0);
+    expectWeights(three, {1.0, 2.0, 3.0});
+    auto one = makeWeighted({1.0});
+    EXPECT_EQ(one.mergeToSize(1).value(), 0.0);
+    EXPECT_EQ(one.mergeBelow(inf).value(), 0.0);
+}
+
+// A mixture of float merges as one of double does, to float's rounding.
+TEST(GaussianMixture, MergeToSizeOfFloats)
+{
+    auto const doubles = makeRandomMixture(8, 9);
+    auto floats = GaussianMixtureParams<Linear<2>, float>{};
+    for (auto const & entry : doubles)
+    {
+        floats.add(
+            float(entry.logWeight),
+            entry.component.mean().cast<float>().eval(),
+            entry.component.covarianceLower().cast<float>().eval()
+        );
+    }
+    auto expected = doubles;
+    double const expectedCost = mergeGreedily(expected, [](Eigen::Index size, double) {
+        return size > 3;
+    });
+    auto const cost = floats.mergeToSize(3);
+    ASSERT_TRUE(cost.has_value());
+    EXPECT_NEAR(*cost, expectedCost, 1e-4);
+    ASSERT_EQ(floats.size(), 3);
 }
 
 // normalize() scales the weights to sum to one.

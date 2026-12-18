@@ -290,6 +290,30 @@ TEST(Allocation, MixtureEditStepsWithinItsResource)
     EXPECT_EQ(mixture.size(), 4);
 }
 
+// The merges of least Runnalls cost keep the pairs' costs and partners in scratch the mixture grows on
+// first use and reuses, so merging a pmr mixture down allocates nothing after the first [allocation].
+TEST(Allocation, MixtureMergesStepWithinItsResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto const allocator = Pmr{&resource};
+    auto mixture = GaussianMixtureParams<State, double, Pmr>{Capacity{8}, allocator};
+    Matrix4 const covariance = makeInitial().covarianceLower();
+    expectStepsAllocateNothing(
+        [&](int) {
+            mixture.clear();
+            for (int i = 0; i < 8; ++i)
+            {
+                mixture.add(0.0, Vector4::Constant(double(i * i)), covariance);
+            }
+            mixture.startLineage();
+            ASSERT_TRUE(mixture.mergeBelow(0.05).has_value());
+            ASSERT_TRUE(mixture.mergeToSize(3).has_value());
+            ASSERT_EQ(mixture.size(), 3);
+        },
+        &resource
+    );
+}
+
 template <typename Quiet, typename Agile>
 void
 expectImmFilterStepsWithinItsResource(Quiet const & quiet, Agile const & agile)

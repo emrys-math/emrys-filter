@@ -14,6 +14,8 @@ In `jensenShannon()`, $m = \tfrac12 (p + q)$, the equal mixture of the two. Dist
 
 `kullbackLeiblerCollapseBounds()` takes one distribution, a Gaussian mixture, a `HybridGaussian`, or a mixture of them, and brackets its `kullbackLeibler()` divergence from its moment-matched Gaussian in closed form: how much a report of its mean and covariance leaves out.
 
+`runnallsMergeCost(p, i, j)` is the cost of [Runnalls (2007)](reference/bibliography.md#Runnalls2007) of merging components `i` and `j` of the Gaussian mixture `p` into their moment-matched merge: the two components' `kullbackLeibler()` divergences from the merge, weighted by their normalized weights. It is an upper bound on the divergence of `p` from the mixture with that merge made, and the amount by which the merge lowers the upper end of `kullbackLeiblerCollapseBounds()`. `upkeep::mergeToSize()` and `upkeep::mergeBelow()` merge by it ([upkeep.md](upkeep.md)).
+
 ## The pairs with a closed form
 
 Closed forms exist between two Gaussian densities of one space (all but Jensen-Shannon, whose mixture has no closed-form entropy) and between two `Categorical` distributions (all but Wasserstein). The Gaussian densities are what `toDensity()` returns in any of the five forms, `Gaussian`, `SqrtGaussian`, `UdGaussian`, `InfoGaussian`, and `SqrtInfoGaussian`, in any pair, so a square-root filter's state is compared with a covariance-form reference as it is. They take densities because they read a triangular root of each covariance, the cached Cholesky factor, the stored root, or the inverse of the precision's root, and the log-determinants; a `GaussianMarginal` is parameters, so `copy()` it first.

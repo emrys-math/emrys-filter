@@ -2,8 +2,8 @@
 
 /** \file
  * Upkeep (decisions.md [upkeep], [rao-blackwellized-core]): the actions Resample, Roughen, PruneBelow,
- * PruneTail, PruneToSize, Subdivide, FloorModes, and RepairCovariance, the triggers When, WhenEss, and
- * WhenSize that run them, the Sequence that runs them all, and None, which a caller applies to a filter's
+ * PruneTail, PruneToSize, MergeToSize, MergeBelow, Subdivide, FloorModes, and RepairCovariance, the triggers When,
+ * WhenEss, and WhenSize that run them, the Sequence that runs them all, and None, which a caller applies to a filter's
  * state between steps or gives the filter to run by maintain(). Read Divergence.h next.
  */
 
@@ -1072,6 +1072,84 @@ struct PruneToSize
 pruneToSize(std::ptrdiff_t maxSize)
 {
     return {maxSize};
+}
+
+/** \ingroup Upkeep
+ * \brief Action that merges the components of a mixture of Gaussians, the pair of least cost of
+ * \ref Runnalls2007 "Runnalls (2007)" first, until at most \c maxSize remain: the paper's greedy
+ * reduction, by MixtureParams::mergeToSize().
+ */
+struct MergeToSize
+{
+    std::ptrdiff_t maxSize;  ///< the most components left, at least one
+
+    /** Merges in \a state. \returns whether any pair was merged, or the NumericError that left the
+     * state unchanged
+     */
+    template <typename State>
+        requires requires(State & state, Eigen::Index size) { state.mergeToSize(size); }
+    [[nodiscard]] std::expected<bool, NumericError>
+    operator()(State & state) const
+    {
+        Eigen::Index const before = state.size();
+        return state.mergeToSize(Eigen::Index(maxSize)).transform([&](auto) {
+            return state.size() < before;
+        });
+    }
+};
+
+/** \ingroup Upkeep
+ * \returns a MergeToSize action merging the pair of components of least Runnalls cost until at most
+ * \a maxSize remain
+ */
+[[nodiscard]] constexpr MergeToSize
+mergeToSize(std::ptrdiff_t maxSize)
+{
+    return {maxSize};
+}
+
+/** \ingroup Upkeep
+ * \brief Action that merges the components of a mixture of Gaussians, the pair of least cost of
+ * \ref Runnalls2007 "Runnalls (2007)" first, while that cost is below \c maxCost nats, by
+ * MixtureParams::mergeBelow(). The ceiling is taken as given: what a cost of so many nats means for
+ * the estimate is not settled (docs/research.md, "What a merge costs, and a threshold that follows
+ * from it").
+ *
+ * \tparam Scalar_  the scalar of the ceiling, deduced from it
+ */
+template <RealScalar Scalar_ = double>
+struct MergeBelow
+{
+    Scalar_ maxCost;  ///< pairs that cost less than this, in nats, are merged
+
+    /** Merges in \a state. \returns whether any pair was merged, or the NumericError that left the
+     * state unchanged
+     */
+    template <typename State>
+        requires requires(State & state, typename State::Scalar cost) { state.mergeBelow(cost); }
+    [[nodiscard]] std::expected<bool, NumericError>
+    operator()(State & state) const
+    {
+        using Scalar = typename State::Scalar;
+        EMRYS_FILTER_ASSERT(maxCost >= Scalar_(0) && "the ceiling is a cost in nats, at least zero");
+        Eigen::Index const before = state.size();
+        return state.mergeBelow(Scalar(maxCost)).transform([&](auto) {
+            return state.size() < before;
+        });
+    }
+};
+
+/** \ingroup Upkeep
+ * \returns a MergeBelow action merging the pair of components of least Runnalls cost while that cost
+ * is below \a maxCost nats, held in the scalar it is written in (<tt>mergeBelow(0.01f)</tt> holds a
+ * \c float)
+ */
+template <typename Value>
+    requires std::is_arithmetic_v<Value>
+[[nodiscard]] constexpr MergeBelow<internal::DeducedScalar<Value>>
+mergeBelow(Value maxCost)
+{
+    return {internal::DeducedScalar<Value>(maxCost)};
 }
 
 /** \ingroup Upkeep

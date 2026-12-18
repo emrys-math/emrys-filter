@@ -20,7 +20,7 @@ The trigger holds a reference to the generator, so a class that holds both its g
 
 A Gaussian mixture is pruned and merged the same way. A mixture filter started from a grid of components soon holds many whose weight the measurements have driven to nearly zero, and each one still costs an update. `Emrys::upkeep::pruneBelow(1e-6)` applied to `filter.state()` removes every component whose normalized weight is below 1e-6 and renormalizes the rest, always keeping the most probable; `upkeep::pruneTail(1e-3)` removes the lightest components while their total weight stays below 1e-3, and `upkeep::pruneToSize(32)` the lightest until 32 remain. Each returns whether it removed any, as a `std::expected` that fails as the mixture's weights do.
 
-No action merges mixture components. How best to search for the merges to make depends on the use and its hardware, a software engineering choice and not a mathematical one, so the caller writes that action from `MixtureParams::merged()`, `merge()` or `edit()`, under which merges keep every index until the edit commits, and the divergences ([divergences.md](divergences.md)); [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) merges by the cost of [Runnalls (2007)](reference/bibliography.md#Runnalls2007) and is one to start from. `upkeep::splitByNonlinearity(model, nonlinearityLimit, componentLimit)` splits them, as the binomial Gaussian mixture filter of [Raitoharju, Ali-Löytty, and Piché (2015)](reference/bibliography.md#Raitoharju2015) does before each update by a scalar measurement model: each component whose nonlinearity under the model is at least `nonlinearityLimit` becomes at most its share of `componentLimit` by weight. The split depends on the model alone, not on the measured value, and the reduction after it stays the caller's.
+`upkeep::mergeToSize(4)` merges a Gaussian mixture's components by the greedy reduction of [Runnalls (2007)](reference/bibliography.md#Runnalls2007), the pair of least cost first, until 4 remain, and `upkeep::mergeBelow(0.01)` while the cheapest pair costs less than 0.01 nats; [gaussian_mixture.cpp](../examples/gaussian_mixture.cpp) runs the first under a trigger. The cost is `runnallsMergeCost()` ([divergences.md](divergences.md)), an upper bound on the divergence each merge adds. What a cost of so many nats means for the estimate is an open question, so the ceiling is the caller's. A reduction by another cost or another search is written from `MixtureParams::merged()`, `merge()`, or `edit()`, under which merges keep every index until the edit commits. `upkeep::splitByNonlinearity(model, nonlinearityLimit, componentLimit)` splits them, as the binomial Gaussian mixture filter of [Raitoharju, Ali-Löytty, and Piché (2015)](reference/bibliography.md#Raitoharju2015) does before each update by a scalar measurement model: each component whose nonlinearity under the model is at least `nonlinearityLimit` becomes at most its share of `componentLimit` by weight. The split depends on the model alone, not on the measured value, and the reduction after it stays the caller's.
 
 ### A Kalman filter
 
@@ -47,19 +47,19 @@ auto const maintained = filter.maintain();
 
 Every action leaves a state of the type it found, since the filter fixed that type for its cost (a shared covariance, a regular grid) and `state()` hands out a reference to it. Within the type it may change the size: the particles, components, or cells a prune leaves, the particles a `Resample` draws, a grid's cells after `Subdivide`. What changes the type, such as `drawSamples()` from a mixture, `fitMixture()` from particles, or collapsing a mixture into one Gaussian, is a conversion the caller makes outside the filter.
 
-Each operation applies to the states with the members it calls, and `UpkeepOperation` answers whether it does (Prune is all three prunes, Floor is `FloorModes`, and Repair is `RepairCovariance`):
+Each operation applies to the states with the members it calls, and `UpkeepOperation` answers whether it does (Prune is all three prunes, Merge is both merges, Floor is `FloorModes`, and Repair is `RepairCovariance`):
 
-| State, and its filter | Resample | Roughen | Prune | Subdivide | Floor | Repair |
-|---|---|---|---|---|---|---|
-| `GaussianParams`: `KalmanFilter` | | | | | | yes |
-| `ParticleSet`: `ParticleFilter` | yes | yes | yes | | | |
-| `ParticleGaussianParams`: `RbParticleFilter` | yes | yes | yes | | | |
-| `MixtureParams` of Gaussians: `MixtureFilter` | | | yes | | | yes |
-| `MixtureParams` of hybrids: `MixtureFilter` | | | yes | | yes | yes |
-| `HybridGaussianParams`: `ImmFilter`, `AmmFilter` | | | | | yes | yes |
-| `GridGaussianParams`, regular: the point-mass filters | | | yes | yes | | |
-| `GridGaussianParams` of given points | | | yes | | | |
-| `CategoricalParams`: `HiddenMarkovFilter` | | | | | yes | |
+| State, and its filter | Resample | Roughen | Prune | Merge | Subdivide | Floor | Repair |
+|---|---|---|---|---|---|---|---|
+| `GaussianParams`: `KalmanFilter` | | | | | | | yes |
+| `ParticleSet`: `ParticleFilter` | yes | yes | yes | | | | |
+| `ParticleGaussianParams`: `RbParticleFilter` | yes | yes | yes | | | | |
+| `MixtureParams` of Gaussians: `MixtureFilter` | | | yes | yes | | | yes |
+| `MixtureParams` of hybrids: `MixtureFilter` | | | yes | | | yes | yes |
+| `HybridGaussianParams`: `ImmFilter`, `AmmFilter` | | | | | | yes | yes |
+| `GridGaussianParams`, regular: the point-mass filters | | | yes | | yes | | |
+| `GridGaussianParams` of given points | | | yes | | | | |
+| `CategoricalParams`: `HiddenMarkovFilter` | | | | | | yes | |
 
 `WhenSize` needs only `size()`, and `WhenEss` `ess()`, which the particle states have. A grid isn't resampled, since two copies of a cell would evolve identically. Of the Gaussian forms only the covariance form repairs: the square-root form refuses a repair at compile time, and the information forms have none.
 

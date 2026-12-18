@@ -1,21 +1,17 @@
 // A target moving in the plane at nearly constant velocity, tracked by a Gaussian mixture filter from
 // position fixes, one in five of them an outlier. The fix noise is a mixture of a narrow inlier
 // Gaussian and a wide outlier one. Keep updates every component with each of the two, so the
-// number of components doubles with every fix, and the program merges them back down by the cost of
-// Runnalls (2007). The library has no merging action: which pairs to merge, and how to search for
-// them, depends on the problem and the hardware, so the reduction below is this program's own, a
-// starting point to copy and adapt. The program checks the combined estimate against its covariance
-// and against the same filter with Collapse, which merges each component's branches at once, and
-// returns nonzero if either check fails.
+// number of components doubles with every fix, and upkeep::mergeToSize() merges them back down, the
+// pair of least cost of Runnalls (2007) first. The program checks the combined estimate against its
+// covariance and against the same filter with Collapse, which merges each component's branches at
+// once, and returns nonzero if either check fails.
 
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <cmath>
-#include <expected>
 #include <format>
 #include <functional>
 #include <iostream>
-#include <limits>
 #include <random>
 
 // The state is a position and a velocity in the plane, as in constant_velocity.cpp.
@@ -27,63 +23,6 @@ struct Velocity : Emrys::Linear<2>
 
 using State = Emrys::Composite<Position, Velocity>;
 using Mixture = Emrys::GaussianMixtureParams<State>;
-
-// The cost of merging components first and second into merged, the Gaussian with their weight and
-// their combined mean and covariance: w_1 KL(g_1 || g) + w_2 KL(g_2 || g), with each weight the
-// component's share of the mixture's, which bounds the divergence the merge adds (Runnalls 2007).
-double
-mergeCost(
-    Mixture::Entry const & first,
-    Mixture::Entry const & second,
-    Mixture::ComponentType const & merged,
-    double logTotal
-)
-{
-    // Every covariance here is positive definite, the components' by the filter's updates and the
-    // merge's as a weighted sum of positive definite matrices, so no toDensity() can fail.
-    auto const g = merged.toDensity().value();
-    return std::exp(first.logWeight - logTotal) * Emrys::kullbackLeibler(first.component.toDensity().value(), g)
-         + std::exp(second.logWeight - logTotal) * Emrys::kullbackLeibler(second.component.toDensity().value(), g);
-}
-
-// Merges the mixture's components, the cheapest pair first, until at most maxSize remain. Each merge
-// scans every pair again, so reducing n components evaluates O(n^3) costs, which is fine for a few
-// dozen components. For more, keep the costs between merges and refresh only those of the merged
-// component, or keep each component's cheapest partner. Returns whether it merged any, or the
-// error that stopped it, as the library's upkeep actions do, so a trigger can run it.
-std::expected<bool, Emrys::WeightError>
-mergeDownTo(Mixture & mixture, Eigen::Index maxSize)
-{
-    bool merged = false;
-    while (mixture.size() > maxSize)
-    {
-        auto const logTotal = mixture.logTotalWeight();
-        if (!logTotal)
-        {
-            return std::unexpected{logTotal.error()};
-        }
-        Eigen::Index keep = 0;
-        Eigen::Index absorb = 0;
-        double cheapest = std::numeric_limits<double>::infinity();
-        for (Eigen::Index first = 0; first < mixture.size(); ++first)
-        {
-            for (Eigen::Index second = first + 1; second < mixture.size(); ++second)
-            {
-                double const cost =
-                    mergeCost(mixture[first], mixture[second], mixture.merged(first, second), *logTotal);
-                if (cost < cheapest)
-                {
-                    cheapest = cost;
-                    keep = first;
-                    absorb = second;
-                }
-            }
-        }
-        mixture.merge(keep, absorb);
-        merged = true;
-    }
-    return merged;
-}
 
 int
 main()
@@ -120,11 +59,8 @@ main()
     auto initial = Mixture{};
     initial.add(0.0, prior);
 
-    // The reduction runs under a trigger, as the library's actions do: whenever an update leaves
-    // more than 8 components, they are merged down to 4.
-    auto const reduce = Emrys::upkeep::whenSize(std::greater{}, 8, [](Mixture & mixture) {
-        return mergeDownTo(mixture, 4);
-    });
+    // Whenever an update leaves more than 8 components, they are merged down to 4.
+    auto const reduce = Emrys::upkeep::whenSize(std::greater{}, 8, Emrys::upkeep::mergeToSize(4));
 
     // The estimation error is tested over independent runs, one final estimate from each (the Monte
     // Carlo test of constant_velocity.cpp); the position errors are counted at every step.
@@ -155,7 +91,7 @@ main()
             }
             if (!reduce(kept.state()))
             {
-                std::cout << std::format("run {}, step {}: the weights are not a distribution", run, k) << '\n';
+                std::cout << std::format("run {}, step {}: the merge failed", run, k) << '\n';
                 return 1;
             }
 

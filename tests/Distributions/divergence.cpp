@@ -48,6 +48,7 @@ using Emrys::MixtureParams;
 using Emrys::MonteCarlo;
 using Emrys::ParticleSet;
 using Emrys::RadiansPi;
+using Emrys::runnallsMergeCost;
 using Emrys::wasserstein;
 
 namespace
@@ -270,6 +271,32 @@ TEST(KullbackLeibler, RunnallsCostIsTheWeightedDivergenceOfTheMergedComponent)
         cost,
         1e-14
     );
+}
+
+// runnallsMergeCost() of a mixture is that cost with the weights normalized, here 0.3 and 0.2 of a
+// total 1 written with an offset of 3 in the log-weights, whichever order the pair is given in, and
+// merging the pair lowers the upper end of kullbackLeiblerCollapseBounds() by exactly the cost.
+TEST(KullbackLeibler, RunnallsMergeCostOfAMixtureLowersTheCollapseBound)
+{
+    Plane const a = first();
+    Plane const b = second();
+    auto mixture = GaussianMixtureParams<Linear<2>>{2};
+    mixture.add(std::log(0.3) + 3.0, a.mean(), a.covarianceLower());
+    mixture.add(std::log(0.5) + 3.0, Eigen::Vector2d{4.0, -1.0}, Eigen::Matrix2d{{2.0, 0.3}, {0.3, 0.5}});
+    mixture.add(std::log(0.2) + 3.0, b.mean(), b.covarianceLower());
+
+    Eigen::Matrix2d const cov = mixture.merged(0, 2).covarianceLower().selfadjointView<Eigen::Lower>();
+    double const expected = 0.5
+                          * (0.5 * std::log(cov.determinant()) - 0.3 * std::log(a.covarianceLower().determinant())
+                             - 0.2 * std::log(b.covarianceLower().determinant()));
+    double const cost = runnallsMergeCost(*mixture.toDensity(), 0, 2);
+    EXPECT_NEAR(cost, expected, 1e-13);
+    EXPECT_EQ(runnallsMergeCost(*mixture.toDensity(), 2, 0), cost);
+
+    double const before = kullbackLeiblerCollapseBounds(*mixture.toDensity()).upper;
+    static_cast<void>(mixture.merge(0, 2));
+    double const after = kullbackLeiblerCollapseBounds(*mixture.toDensity()).upper;
+    EXPECT_NEAR(before - after, cost, 1e-13);
 }
 
 // The upper end of kullbackLeiblerCollapseBounds() of two components is half of

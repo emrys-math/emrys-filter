@@ -591,6 +591,54 @@ tagConditionalMixture(
 
 }  // namespace internal
 
+namespace internal
+{
+
+/** \returns the cost of \ref Runnalls2007 "Runnalls (2007)", eq. (21), of merging \a first and \a second,
+ * Gaussians in covariance form whose factorizations are valid, of normalized log-weights
+ * \a logFirst and \a logSecond:
+ * \f$ B = \tfrac12 \left[ (w_1 + w_2) \log|P_{12}| - w_1 \log|P_1| - w_2 \log|P_2| \right] \f$,
+ * with \f$ P_{12} \f$ the covariance of their moment-matched merge, which
+ * MixtureParams::merged() makes. It factorizes the merge's covariance, and is \f$ +\infty \f$ if
+ * rounding leaves that not positive definite, so that a search never picks the pair. Rounding
+ * below zero is returned as zero.
+ */
+template <typename Gaussian>
+[[nodiscard]] typename Gaussian::Scalar
+runnallsCost(
+    typename Gaussian::Scalar logFirst,
+    Gaussian const & first,
+    typename Gaussian::Scalar logSecond,
+    Gaussian const & second
+)
+{
+    using Scalar = typename Gaussian::Scalar;
+    Gaussian const * const pair[2] = {&first, &second};
+    Scalar const logWeights[2] = {logFirst, logSecond};
+    Gaussian const merged = ComponentTraits<Gaussian>::collapse(
+        Eigen::Index(2),
+        [&](Eigen::Index i) -> Gaussian const & {
+            return *pair[i];
+        },
+        [&](Eigen::Index i) {
+            return logWeights[i];
+        }
+    );
+    if (!merged.factorize())
+    {
+        return Eigen::NumTraits<Scalar>::infinity();
+    }
+    Scalar const firstWeight = Eigen::numext::exp(logFirst);
+    Scalar const secondWeight = Eigen::numext::exp(logSecond);
+    Scalar const cost = Scalar(0.5)
+                      * ((firstWeight + secondWeight) * FactorizedGaussian::logDeterminant(merged)
+                         - firstWeight * FactorizedGaussian::logDeterminant(first)
+                         - secondWeight * FactorizedGaussian::logDeterminant(second));
+    return Eigen::numext::maxi(cost, Scalar(0));
+}
+
+}  // namespace internal
+
 /** \ingroup Distributions
  * \brief A weighted sum of components of one type, all in one space.
  *
@@ -627,7 +675,8 @@ tagConditionalMixture(
  * Every component shares the mixture's space (see \ref Spaces): component means are normalized
  * when set, and moments() averages in the space's tangent space.
  *
- * The entries, and the scratch that pruneTail() and pruneToSize() use, come from the allocator
+ * The entries, and the scratch that pruneTail(), pruneToSize(), edit(), mergeToSize(), and mergeBelow() use, come
+ * from the allocator
  * (see \ref Allocation). A mixture given a Capacity reserves room for that many components once;
  * holding more is a precondition violation.
  *
@@ -860,6 +909,8 @@ public:
         , m_weightScratch(ScalarAllocator(allocator))
         , m_freeSlots(IndexAllocator(allocator))
         , m_absorbed(FlagAllocator(allocator))
+        , m_pairCosts(ScalarAllocator(allocator))
+        , m_partners(IndexAllocator(allocator))
         , m_lineage(allocator)
     {}
 
@@ -935,6 +986,8 @@ public:
         , m_weightScratch{std::move(other.m_weightScratch)}
         , m_freeSlots{std::move(other.m_freeSlots)}
         , m_absorbed{std::move(other.m_absorbed)}
+        , m_pairCosts{std::move(other.m_pairCosts)}
+        , m_partners{std::move(other.m_partners)}
         , m_lineage{std::move(other.m_lineage)}
     {
         other.m_stamp.touchShape();
@@ -950,6 +1003,8 @@ public:
         , m_weightScratch(ScalarAllocator(allocator))
         , m_freeSlots(IndexAllocator(allocator))
         , m_absorbed(FlagAllocator(allocator))
+        , m_pairCosts(ScalarAllocator(allocator))
+        , m_partners(IndexAllocator(allocator))
         , m_lineage{std::move(other.m_lineage), allocator}
     {
         other.m_stamp.touchShape();
@@ -997,6 +1052,8 @@ public:
                 m_weightScratch = std::move(other.m_weightScratch);
                 m_freeSlots = std::move(other.m_freeSlots);
                 m_absorbed = std::move(other.m_absorbed);
+                m_pairCosts = std::move(other.m_pairCosts);
+                m_partners = std::move(other.m_partners);
             }
             m_entries = std::move(other.m_entries);
             m_capacity = other.m_capacity;
@@ -1678,6 +1735,59 @@ public:
         return pruneWith(internal::PruneToSizeRule{maxSize});
     }
 
+    /** Merges the pair of components of least cost, the cost of \ref Runnalls2007 "Runnalls (2007)"
+     * that runnallsMergeCost() gives, and again, until at most \a maxSize, at least one, remain: the
+     * paper's greedy reduction (Sec. II-C, with the pair chosen as Sec. VII proposes). Ties go to the
+     * pair of lowest indices. upkeep::mergeToSize() calls it.
+     *
+     * Each pair's cost is computed once, from the components' cached log-determinants and one
+     * factorization of the pair's merge, and kept with each component's cheapest partner; after a
+     * merge only the merged component's costs are computed again. The merges go through an edit()
+     * and keep the lower index of each pair, so the lineage follows them as it follows
+     * merge(), and the components that are not merged keep their order. A pair whose merge rounding
+     * leaves not positive definite is never merged. The costs are kept in scratch the mixture holds,
+     * \f$ n(n-1)/2 \f$ of them for \f$ n \f$ components, which is allocated when it first needs to
+     * grow and reused after. The weights are not normalized.
+     *
+     * On a manifold the covariances are tangent-space covariances, as merged() computes them, and the
+     * cost holds to the same approximation as the closed forms of the divergences.
+     *
+     * \returns the sum of the costs of the merges made, zero if none was made, or, with nothing changed,
+     *          the WeightError of logTotalWeight() or the GaussianError of a component whose covariance
+     *          is not positive definite
+     *
+     * \sa mergeBelow(), runnallsMergeCost(), kullbackLeiblerCollapseBounds()
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    mergeToSize(Index maxSize)
+        requires(std::same_as<ComponentType, GaussianParams<SpaceType, Scalar>>)
+    {
+        EMRYS_FILTER_ASSERT(maxSize >= 1 && "a mixture is merged to at least one component");
+        return mergeCheapest([maxSize](Index live, Scalar) {
+            return live > maxSize;
+        });
+    }
+
+    /** Merges the pair of components of least cost, as mergeToSize() does, while that cost is below
+     * \a maxCost, in nats. What a cost of so many nats means for the estimate is not settled
+     * (docs/research.md, "What a merge costs, and a threshold that follows from it"); the ceiling is
+     * taken as given. upkeep::mergeBelow() calls it.
+     *
+     * \returns the sum of the costs of the merges made, zero if none was made, or, with nothing changed,
+     *          the WeightError of logTotalWeight() or the GaussianError of a component whose covariance
+     *          is not positive definite
+     *
+     * \sa mergeToSize(), runnallsMergeCost()
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    mergeBelow(Scalar maxCost)
+        requires(std::same_as<ComponentType, GaussianParams<SpaceType, Scalar>>)
+    {
+        return mergeCheapest([maxCost](Index, Scalar cheapest) {
+            return cheapest < maxCost;
+        });
+    }
+
     /** \returns a read-only view of the subspace named by the tag path \a Path (see idx()), whose
      * space is that subspace with its parameters: a range over the components that gives each
      * one's log-weight and marginal in turn, copying nothing (decisions.md [element-marginals]). It checks this
@@ -2034,6 +2144,142 @@ private:
         m_lineage.moveRow(from, to);
     }
 
+    /** The body of mergeToSize() and mergeBelow(): merges the pair of least Runnalls cost while
+     * \a proceed(live, cheapest) holds, given the number of components not yet absorbed and that
+     * cost, and while two remain. Pair \f$ (i, j) \f$, \f$ i < j \f$, keeps its cost at
+     * \f$ j(j-1)/2 + i \f$ of the scratch, and each component its cheapest partner, ties going to
+     * the lowest index; the cheapest pair is the cheapest of those, ties going to the lowest first
+     * index.
+     */
+    template <typename Proceed>
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    mergeCheapest(Proceed const & proceed)
+    {
+        auto const total = logTotalWeight();
+        if (!total)
+        {
+            return std::unexpected{total.error()};
+        }
+        for (auto const & entry : m_entries)
+        {
+            if (auto result = entry.component.factorize(); !result)
+            {
+                return std::unexpected{result.error()};
+            }
+        }
+        Scalar totalCost = 0;
+        Index const count = size();
+        if (count < 2)
+        {
+            return totalCost;
+        }
+        Scalar const logTotal = *total;
+        auto const at2 = [](Index i, Index j) {
+            return i < j ? std::size_t(j * (j - 1) / 2 + i) : std::size_t(i * (i - 1) / 2 + j);
+        };
+        auto const computeCost = [&](Index i, Index j) {
+            m_pairCosts[at2(i, j)] = internal::runnallsCost(
+                at(i).logWeight - logTotal,
+                at(i).component,
+                at(j).logWeight - logTotal,
+                at(j).component
+            );
+        };
+        auto const cost = [&](Index i, Index j) {
+            return m_pairCosts[at2(i, j)];
+        };
+        m_pairCosts.resize(std::size_t(count * (count - 1) / 2));
+        m_partners.resize(std::size_t(count));
+        for (Index j = 1; j < count; ++j)
+        {
+            for (Index i = 0; i < j; ++i)
+            {
+                computeCost(i, j);
+            }
+        }
+
+        auto edit = this->edit();
+        auto const findPartner = [&](Index i) {
+            Index best = -1;
+            for (Index j = 0; j < count; ++j)
+            {
+                if (j != i && !edit.absorbed(j) && (best < 0 || cost(i, j) < cost(i, best)))
+                {
+                    best = j;
+                }
+            }
+            m_partners[std::size_t(i)] = best;
+        };
+        for (Index i = 0; i < count; ++i)
+        {
+            findPartner(i);
+        }
+        Index live = count;
+        while (live > 1)
+        {
+            Index first = -1;
+            for (Index i = 0; i < count; ++i)
+            {
+                if (!edit.absorbed(i)
+                    && (first < 0 || cost(i, m_partners[std::size_t(i)]) < cost(first, m_partners[std::size_t(first)])))
+                {
+                    first = i;
+                }
+            }
+            Index const second = m_partners[std::size_t(first)];
+            Scalar const cheapest = cost(first, second);
+            if (!(cheapest < Eigen::NumTraits<Scalar>::infinity()) || !proceed(live, cheapest))
+            {
+                break;
+            }
+            Index const keep = std::min(first, second);
+            Index const absorb = std::max(first, second);
+            edit.merge(keep, absorb);
+            totalCost += cheapest;
+            --live;
+            if (!at(keep).component.factorize())
+            {
+                // Rounding left the merge not positive definite, which a weighted sum of positive
+                // definite covariances is not: it is never merged again.
+                for (Index j = 0; j < count; ++j)
+                {
+                    if (j != keep)
+                    {
+                        m_pairCosts[at2(keep, j)] = Eigen::NumTraits<Scalar>::infinity();
+                    }
+                }
+            }
+            else
+            {
+                for (Index j = 0; j < count; ++j)
+                {
+                    if (j != keep && !edit.absorbed(j))
+                    {
+                        computeCost(keep, j);
+                    }
+                }
+            }
+            for (Index i = 0; i < count; ++i)
+            {
+                if (i == keep || edit.absorbed(i))
+                {
+                    continue;
+                }
+                Index const partner = m_partners[std::size_t(i)];
+                if (partner == keep || partner == absorb)
+                {
+                    findPartner(i);
+                }
+                else if (cost(i, keep) < cost(i, partner) || (cost(i, keep) == cost(i, partner) && keep < partner))
+                {
+                    m_partners[std::size_t(i)] = keep;
+                }
+            }
+            findPartner(keep);
+        }
+        return totalCost;
+    }
+
     /** A programmer error if \a count components would exceed the capacity, when there is one. */
     void
     assertCapacity([[maybe_unused]] Index count) const
@@ -2168,6 +2414,10 @@ private:
     // Scratch of an open MixtureEdit, reserved with the entries.
     internal::Buffer<Index, Allocator_> m_freeSlots;         ///< the stack of slots a split may fill
     internal::Buffer<unsigned char, Allocator_> m_absorbed;  ///< nonzero for each slot whose component is absorbed
+
+    // Scratch of mergeToSize() and mergeBelow(), grown on first use and kept.
+    internal::Buffer<Scalar, Allocator_> m_pairCosts;  ///< the Runnalls cost of each pair of components
+    internal::Buffer<Index, Allocator_> m_partners;    ///< each component's cheapest partner
 
     LineageType m_lineage;  ///< how the components descend from those at the last startLineage()
 
