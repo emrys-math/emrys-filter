@@ -41,6 +41,10 @@ on:
         description: GCC 14 on Linux without exceptions or RTTI
         type: boolean
         default: false
+      gcc_optimized:
+        description: GCC 14 on Linux, the tests at -O2 with NDEBUG
+        type: boolean
+        default: false
       clang_libcxx:
         description: Clang 21 on Linux with libc++
         type: boolean
@@ -144,7 +148,8 @@ jobs:
   # malloc and free to count the heap. Its build took 80 minutes on one runner (2026-12-04), so it
   # runs as four jobs, `clang-sanitize-<shard>`, each building and testing one shard of the tests
   # (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), as the MSVC jobs do. `gcc-no-exceptions` builds everything with -fno-exceptions
-  # -fno-rtti [embedded-builds]; `clang-libcxx` builds with LLVM's library, as macOS does, but
+  # -fno-rtti [embedded-builds]; `gcc-optimized` builds and runs the tests at -O2 with NDEBUG, where GCC's
+  # analysis across inlined calls warns of what a debug build does not [embedded-builds]; `clang-libcxx` builds with LLVM's library, as macOS does, but
   # without TBB, which is built against libstdc++; `gcc-arm64` runs the gcc preset on an Arm runner,
   # where Eigen takes its NEON paths; `clang-release` and `gcc-release` build the benchmark runners and
   # the compile-cost units, which include each public header alone, with NDEBUG, so a name that only
@@ -160,6 +165,7 @@ jobs:
     if: >-
       fromJSON(needs.plan.outputs.run).gcc || fromJSON(needs.plan.outputs.run).clang
       || fromJSON(needs.plan.outputs.run).clang_sanitize || fromJSON(needs.plan.outputs.run).gcc_no_exceptions
+      || fromJSON(needs.plan.outputs.run).gcc_optimized
       || fromJSON(needs.plan.outputs.run).clang_libcxx || fromJSON(needs.plan.outputs.run).gcc_arm64
       || fromJSON(needs.plan.outputs.run).release
     runs-on: ${{ matrix.job == 'gcc-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -169,7 +175,7 @@ jobs:
       matrix:
         job: [gcc, gcc-compile-errors, clang, clang-compile-errors, clang-sanitize-models,
               clang-sanitize-distributions, clang-sanitize-filters, clang-sanitize-programs,
-              gcc-no-exceptions, clang-libcxx, gcc-arm64, clang-release, gcc-release]
+              gcc-no-exceptions, gcc-optimized, clang-libcxx, gcc-arm64, clang-release, gcc-release]
         exclude:
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-compile-errors' || '' }}
@@ -180,6 +186,7 @@ jobs:
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-filters' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-programs' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_no_exceptions && 'gcc-no-exceptions' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_optimized && 'gcc-optimized' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_libcxx && 'clang-libcxx' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_arm64 && 'gcc-arm64' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).release && 'clang-release' || '' }}

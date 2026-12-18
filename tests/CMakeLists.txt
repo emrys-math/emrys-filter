@@ -238,6 +238,9 @@ endif()
 
 # The allocation tests forbid Eigen's heap at run time, which needs EIGEN_RUNTIME_NO_MALLOC in
 # every translation unit of the target, and replace the global operator new, so they have their own.
+# The replacement allocates by std::malloc and its operator delete frees by std::free; GCC 14 at -O2
+# inlines the delete where it sees the pointer come from operator new, not from the replacement, and
+# warns -Wmismatched-new-delete of the pair, so GCC builds this target without that warning.
 if(EMRYS_FILTER_TEST_SHARD_distributions)
   add_executable(emrys_filter_allocation_tests
     allocation.cpp
@@ -253,6 +256,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
   target_compile_definitions(emrys_filter_allocation_tests PRIVATE EIGEN_RUNTIME_NO_MALLOC)
   target_compile_options(emrys_filter_allocation_tests PRIVATE
     ${EMRYS_FILTER_WARNINGS}
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-mismatched-new-delete>
   )
 
   gtest_discover_tests(emrys_filter_allocation_tests)
