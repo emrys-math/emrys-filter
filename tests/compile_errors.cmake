@@ -16,49 +16,24 @@
 # and tools/check_compile_errors.py checks that each claim in the headers has a case.
 #
 # A case that passes writes STAMP, and passes again without compiling while STAMP is newer than
-# OBJECT, SOURCE, and this script [check-stages]. A case includes nothing SOURCE doesn't, so the
+# OBJECT, SOURCE, and the scripts [check-stages]. A case includes nothing SOURCE doesn't, so the
 # build recompiles OBJECT whenever a header, flag, or compiler the case depends on changes.
+#
+# GCC and MSVC run each case this way. With Clang, compile_errors_verify.cmake compiles every case of
+# SOURCE at once, and runs a case this way only when that compile did not show the case's diagnostic.
 
 if(EXISTS "${STAMP}" AND NOT "${OBJECT}" IS_NEWER_THAN "${STAMP}"
    AND NOT "${SOURCE}" IS_NEWER_THAN "${STAMP}"
-   AND NOT "${CMAKE_CURRENT_LIST_FILE}" IS_NEWER_THAN "${STAMP}")
+   AND NOT "${CMAKE_CURRENT_LIST_FILE}" IS_NEWER_THAN "${STAMP}"
+   AND NOT "${CMAKE_CURRENT_LIST_DIR}/compile_errors_command.cmake" IS_NEWER_THAN "${STAMP}")
   message(STATUS "${CASE} passed when last compiled, and nothing it depends on has changed")
   return()
 endif()
 file(REMOVE "${STAMP}")
 
-file(READ "${COMMANDS}" commands)
-string(JSON count LENGTH "${commands}")
-math(EXPR last "${count} - 1")
-file(REAL_PATH "${SOURCE}" source)
-set(command "")
-foreach(index RANGE ${last})
-  string(JSON file GET "${commands}" ${index} file)
-  file(REAL_PATH "${file}" file)
-  if(file STREQUAL source)
-    string(JSON command GET "${commands}" ${index} command)
-    string(JSON directory GET "${commands}" ${index} directory)
-    break()
-  endif()
-endforeach()
-if(command STREQUAL "")
-  message(FATAL_ERROR "${SOURCE} is not in ${COMMANDS}")
-endif()
-
 # The object file, its dependency file, and its PDB are the build's; checking syntax writes none.
-separate_arguments(arguments NATIVE_COMMAND "${command}")
-set(compile "")
-set(skip OFF)
-foreach(argument IN LISTS arguments)
-  if(skip)
-    set(skip OFF)
-  elseif(argument MATCHES "^-(o|MF|MT|MQ)$")
-    set(skip ON)
-  elseif(argument MATCHES "^(-c|-MD|-MMD|/showIncludes)$" OR argument MATCHES "^[-/](Fo|Fd)")
-  else()
-    list(APPEND compile "${argument}")
-  endif()
-endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/compile_errors_command.cmake")
+compile_errors_command("${COMMANDS}" "${SOURCE}" compile directory)
 
 file(READ "${SOURCE}" text)
 string(REGEX MATCH "\n#if defined\\(${CASE}\\)[^\r\n]*" opening "${text}")
@@ -71,7 +46,7 @@ set(claim "${CMAKE_MATCH_3}")
 cmake_path(GET header FILENAME header_name)
 
 execute_process(
-  COMMAND ${compile} "${SYNTAX_ONLY}" "-D${CASE}"
+  COMMAND ${compile} "${SYNTAX_ONLY}" "-D${CASE}" "${SOURCE}"
   WORKING_DIRECTORY "${directory}"
   RESULT_VARIABLE result
   OUTPUT_VARIABLE output

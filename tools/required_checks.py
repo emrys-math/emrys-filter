@@ -4,9 +4,9 @@ The stages are `land`, before work goes onto `next`, and `pr`, before `next` goe
 request, where CI runs the jobs that `--ci-inputs` names; the CI jobs not run then run at `ci`,
 when the user dispatches them. A check is required
 at its own stage and every later one when the change touches anything it tests, and at an earlier
-stage when the change touches something only it tests: a deduction guide brings MSVC to `land`, a
-claimed compile error Clang's negative compile tests, and a `throw` the build without exceptions to
-`pr`. The change is the diff from the merge base
+stage when the change touches something only it tests: a deduction guide brings MSVC to `land`, and
+a claimed compile error GCC's and MSVC's negative compile tests, and a `throw` the build without
+exceptions, to `pr`. The change is the diff from the merge base
 with the stage's branch to the working tree, untracked files included. Prints each required check,
 its reason, and its command, then the checks a later stage adds.
 
@@ -59,12 +59,13 @@ GUIDES = Trigger('land', 'a deduction guide changed, which MSVC deduces differen
 THREADS = Trigger('land', 'execution policies changed, which only MSVC runs on threads here',
                   path=r'^include/EmrysFilter/Core/Execution\.h$|^tests/(parallel|Core/execution)\.cpp$',
                   line=r'std::execution|\bpar(_unseq)?\b')
-CLAIMS = Trigger('land', 'a claimed compile error changed', path=r'^tests/(\w+/)?compile_errors\.(cpp|cmake)$',
+# The cases and the scripts that run them.
+CASES = r'^tests/(\w+/)?compile_errors(_verify|_command)?\.(cpp|cmake|py)$'
+CLAIMS = Trigger('pr', 'a claimed compile error changed, which GCC or MSVC may refuse differently', path=CASES,
                  line=r'static_assert|=\s*delete\b')
 # What the negative compile tests check: a compiler's result, so the headers, the cases, and the
 # build, and no sanitizer or coverage flag.
-COMPILE_ERRORS = (HEADERS + r'|^tests/(\w+/)?compile_errors\.(cpp|cmake)$|^tests/CMakeLists\.txt$'
-                  r'|^CMakeLists\.txt$|^CMakePresets\.json$|^cmake/')
+COMPILE_ERRORS = HEADERS + '|' + CASES + r'|^tests/CMakeLists\.txt$|^CMakeLists\.txt$|^CMakePresets\.json$|^cmake/'
 
 CHECKS = [
     Check('clang-format', 'land', "git ls-files '*.h' '*.cpp' | xargs clang-format --dry-run --Werror",
@@ -87,11 +88,12 @@ CHECKS = [
     Check('msvc', 'pr', 'cmake --workflow --preset msvc (from an x64 developer environment)', COMPILED,
           [GUIDES, THREADS]),
     Check('gcc', 'pr', 'cmake --workflow --preset gcc', COMPILED),
-    Check('clang compile errors', 'pr', 'cmake --workflow --preset clang-compile-errors', COMPILE_ERRORS,
+    Check('clang compile errors', 'land', 'cmake --workflow --preset clang-compile-errors', COMPILE_ERRORS),
+    Check('gcc compile errors', 'ci', 'cmake --workflow --preset gcc-compile-errors (in WSL)', COMPILE_ERRORS,
           [CLAIMS]),
-    Check('gcc compile errors', 'pr', 'cmake --workflow --preset gcc-compile-errors', COMPILE_ERRORS),
-    Check('msvc compile errors', 'pr',
-          'cmake --workflow --preset msvc-compile-errors (from an x64 developer environment)', COMPILE_ERRORS),
+    Check('msvc compile errors', 'ci',
+          'cmake --workflow --preset msvc-compile-errors (from an x64 developer environment)', COMPILE_ERRORS,
+          [CLAIMS]),
     Check('doxygen', 'pr', 'cmake --build build/docs --target docs (configured with EMRYS_FILTER_BUILD_DOCS)',
           HEADERS + r'|^docs/|^README\.md$|^tools/(doxygen_(markdown|header)_filter|link_page_names|publish_markdown)\.py$'
           r'|^cmake/EmrysFilterUserPages\.cmake$'),
@@ -153,9 +155,9 @@ CI_INPUTS = {
     'clang': ['clang'],
     'clang compile errors': ['clang'],
     'msvc': ['msvc'],
-    'msvc compile errors': ['msvc'],
+    'msvc compile errors': ['compile_errors'],
     'gcc': ['gcc'],
-    'gcc compile errors': ['gcc'],
+    'gcc compile errors': ['compile_errors'],
     'doxygen': ['docs'],
     'policies': ['docs'],
     'lookup groups': ['docs'],

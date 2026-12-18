@@ -281,16 +281,28 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
 endif()
 
 # The negative compile tests [coverage]. Each `#if defined(CASE)` block of these files is a misuse
-# that must fail to compile with the static_assert or deleted function its comment names, and is a
-# test of its own, run by compile_errors.cmake with the file's compile command and CASE defined.
-# Without a case each file compiles, as the target emrys_filter_compile_errors, which checks what its
-# cases share, and a case compiles again only when that object has been rebuilt since it last passed
-# [check-stages]. tools/check_compile_errors.py checks that every compile error the headers claim
-# has a case. They are opt-in, with EMRYS_FILTER_TEST_COMPILE_ERRORS, which the clang, gcc, and msvc
-# presets set. The target is not part of the default build, and those presets' test runs leave the
-# cases out (label compile_error): the <compiler>-compile-errors workflows build the target and run
-# them, since a case checks a compiler's result, which no sanitizer or coverage flag changes.
+# that must fail to compile with the static_assert or deleted function its comment names. With
+# Clang, each file is one test, compile_errors.<area>, run by compile_errors_verify.cmake: one compile
+# of every case with -verify, and alone only a case whose diagnostic that compile did not show. With
+# GCC and MSVC, which have no -verify, each case is a test of its own, run by compile_errors.cmake
+# with the file's compile command and CASE defined. Without a case each file compiles, as the target
+# emrys_filter_compile_errors, which checks what its cases share, and a test compiles again only when
+# that object has been rebuilt since it last passed [check-stages]. tools/check_compile_errors.py
+# checks that every compile error the headers claim has a case. They are opt-in, with
+# EMRYS_FILTER_TEST_COMPILE_ERRORS, which the clang, gcc, and msvc presets set. The target is not part
+# of the default build, and those presets' test runs leave the cases out (label compile_error): the
+# <compiler>-compile-errors workflows build the target and run them, since a case checks a compiler's
+# result, which no sanitizer or coverage flag changes.
 if(EMRYS_FILTER_TEST_COMPILE_ERRORS)
+  set(EMRYS_FILTER_COMPILE_ERRORS_VERIFY OFF)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+    find_package(Python3 3.10 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+      set(EMRYS_FILTER_COMPILE_ERRORS_VERIFY ON)
+    else()
+      message(STATUS "No Python 3.10 or newer: Clang runs each negative compile test alone")
+    endif()
+  endif()
   set(EMRYS_FILTER_COMPILE_ERROR_SOURCES
     Spaces/compile_errors.cpp
     Distributions/compile_errors.cpp
@@ -310,6 +322,24 @@ if(EMRYS_FILTER_TEST_COMPILE_ERRORS)
     string(REPLACE "/" "." prefix "${prefix}")
     string(REPLACE "." "\\." pattern "/${source}.")
     set(object "$<FILTER:$<TARGET_OBJECTS:emrys_filter_compile_errors>,INCLUDE,${pattern}>")
+    if(EMRYS_FILTER_COMPILE_ERRORS_VERIFY)
+      cmake_path(GET source PARENT_PATH area)
+      add_test(NAME compile_errors.${area}
+        COMMAND ${CMAKE_COMMAND}
+          -DCOMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
+          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
+          -DPYTHON=${Python3_EXECUTABLE}
+          -DINCLUDE=${PROJECT_SOURCE_DIR}/include
+          -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/compile_errors/${prefix}.verify.cpp
+          "-DOBJECT=${object}"
+          -DSTAMP=${CMAKE_CURRENT_BINARY_DIR}/compile_errors/${prefix}.passed
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/compile_errors_verify.cmake
+      )
+      # The compile of every case of a file takes up to three test translation units' memory, so
+      # it counts as four of the test presets' eight jobs: two compile at once.
+      set_tests_properties(compile_errors.${area} PROPERTIES LABELS compile_error PROCESSORS 4)
+      continue()
+    endif()
     # Only the openings are kept, since a bracket in a comment would join list elements.
     file(READ ${source} text)
     string(REGEX MATCHALL "\n#if defined\\([A-Za-z_0-9]+\\)" openings "${text}")
