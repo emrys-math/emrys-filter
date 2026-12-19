@@ -250,7 +250,9 @@ jobs:
   # replace operator new and delete with malloc and free to count the heap. The build is split in
   # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own, as MSVC's is.
   # tools/coverage.py runs each shard's tests and keeps the tables of what they covered, which the
-  # coverage job merges [coverage].
+  # coverage job merges [coverage]. Each compile records its peak memory (tools/compile_memory.py),
+  # and a test file the pull request adds or edits fails the job if it peaked over
+  # TEST_MEMORY_LIMIT_GIB; the others, and the files EXEMPT in that script lists, are reported (#139).
   clang:
     name: clang-checked-${{ matrix.shard }} (Linux)
     needs: plan
@@ -265,8 +267,11 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:alloc_dealloc_mismatch=0
       UBSAN_OPTIONS: print_stacktrace=1
+      TEST_MEMORY_LIMIT_GIB: 3
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # llvm-profdata and llvm-cov are in the llvm package, which clang's doesn't bring in; they
       # install beside clang++, where tools/coverage.py looks.
@@ -289,17 +294,32 @@ jobs:
           key: ccache-clang-checked-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-clang-checked-${{ matrix.shard }}-
 
-      # The workflow's own configure keeps the cached shard.
+      # The workflow's own configure keeps the cached shard. The test files the change adds or edits
+      # are compiled afresh, not taken from the cache, so that their peak memory is measured.
       - name: Build
+        env:
+          BASE: origin/${{ github.base_ref || 'dev' }}
         run: |
           ccache --zero-stats
-          cmake --preset clang-checked "-DEMRYS_FILTER_TEST_SHARD=${{ matrix.shard }}"
+          python3 tools/compile_memory.py changed "$BASE" "$PWD/compile-memory-fresh.txt"
+          export EMRYS_FILTER_COMPILE_MEMORY_FRESH="$PWD/compile-memory-fresh.txt"
+          cmake --preset clang-checked "-DEMRYS_FILTER_TEST_SHARD=${{ matrix.shard }}" \
+            "-DEMRYS_FILTER_COMPILE_MEMORY_LOG=$PWD/compile-memory"
           cmake --workflow --preset clang-checked
 
       - name: Test and measure
         run: >-
           python3 tools/coverage.py build/clang-checked -j 4 --save coverage-${{ matrix.shard }}.json
           --html coverage-html-${{ matrix.shard }}
+
+      # On a pull request the files it adds or edits are held to the limit; a dispatched run reports.
+      - name: Check the compiles' peak memory
+        if: always()
+        env:
+          BASE: origin/${{ github.base_ref || 'dev' }}
+        run: >-
+          python3 tools/compile_memory.py report compile-memory --base "$BASE" --summary "$GITHUB_STEP_SUMMARY"
+          ${{ github.event_name == 'pull_request' && format('--limit {0}', env.TEST_MEMORY_LIMIT_GIB) || '' }}
 
       - name: Save the compiler cache
         if: always()
