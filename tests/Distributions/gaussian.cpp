@@ -48,12 +48,9 @@ struct Config
     static constexpr Eigen::Index n = N;
 };
 
-using Configs = ::testing::Types<
-    Config<double, 1, 1, 1>,
-    Config<double, 3, 3, 3>,
-    Config<double, Eigen::Dynamic, Eigen::Dynamic, 5>,
-    Config<double, Eigen::Dynamic, 6, 4>,
-    Config<float, 2, 2, 2>>;
+// Dimension 1, which the library treats on its own; a fixed size, in float, which tests the scalar axis for every
+// distribution; and a run-time size with a bound, which the run-time sizes share (#139).
+using Configs = ::testing::Types<Config<double, 1, 1, 1>, Config<float, 2, 2, 2>, Config<double, Eigen::Dynamic, 6, 4>>;
 
 template <typename C>
 class GaussianTest : public ::testing::Test

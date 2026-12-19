@@ -55,7 +55,10 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     unequal_dimensions_distributions.cpp
     unequal_dimensions_filters.cpp
     unequal_dimensions_transforms.cpp
-    parallel.cpp
+    parallel_distributions.cpp
+    parallel_particles.cpp
+    parallel_rao_blackwell.cpp
+    parallel_mixtures.cpp
     printing.cpp
     no_io.cpp
     policies.cpp
@@ -132,10 +135,13 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/particle_axes.cpp
     Filters/particle_proposals.cpp
     Filters/rb_point_mass_filter.cpp
+    Filters/point_mass_filter.cpp
+    Filters/rb_point_mass_hybrid.cpp
     Filters/rb_hybrid_updates.cpp
     Filters/rb_propagation.cpp
     Filters/rb_axes.cpp
     Filters/rb_particle_filter.cpp
+    Filters/rb_particle_hybrid.cpp
     Filters/rb_particle_steps.cpp
     Filters/second_order_particles.cpp
     Filters/divided_difference_particles.cpp
@@ -150,7 +156,10 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/selected_filters.cpp
     Filters/model_moves.cpp
     Smoothers/gaussian_smoothers.cpp
-    Smoothers/smoothing.cpp
+    Smoothers/kalman_smoothing.cpp
+    Smoothers/particle_smoothing.cpp
+    Smoothers/imm_smoothing.cpp
+    Smoothers/hidden_markov_smoothing.cpp
     Smoothers/mixture_smoothing.cpp
   )
 endif()
@@ -165,6 +174,8 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/nonlinear_split.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp
+    Models/affine_jacobians.cpp
+    Models/constant_items.cpp
     Models/covariance_updates.cpp
     Models/consider.cpp
     Models/linearization_forms.cpp
@@ -177,8 +188,10 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/models.cpp
     Models/model_arguments.cpp
     Models/batched.cpp
+    Models/batched_particles.cpp
     Models/batched_contract.cpp
-    Models/batched_across.cpp
+    Models/batched_across_mixtures.cpp
+    Models/batched_across_rb.cpp
     Models/batched_forms.cpp
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
@@ -209,6 +222,8 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/group_run_time.cpp
     Models/form_insertion.cpp
     Models/group_models.cpp
+    Models/group_measurements.cpp
+    Models/group_steps.cpp
   )
 endif()
 

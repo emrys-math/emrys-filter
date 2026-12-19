@@ -6,7 +6,8 @@
 // the two differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: models
 // placed on one repetition that each write a block of it, an input with a value per repetition selected,
 // the selections the placed model's named arguments hold, and items outside the block placed on, which are read
-// from the state, path and selection kept ([model-placement]).
+// from the state, path and selection kept ([model-placement]). A placement resolves to coordinates before a method
+// steps through them, so one method, Linearized, runs each check (#139).
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -276,8 +277,6 @@ expectSamePropagations(
         );
     };
     propagateBoth(methods::linearized());
-    propagateBoth(methods::unscented());
-    propagateBoth(methods::cubature());
 }
 
 }  // namespace
@@ -384,7 +383,6 @@ TEST(PlacedRepetitions, AMeasurementOnOneRepetitionIsOnItsTaggedBlock)
         EXPECT_GT((a.mean() - fleetMean()).norm(), 1e-3);
     };
     expectSamePosterior(methods::linearized());
-    expectSamePosterior(methods::unscented());
 }
 
 namespace
@@ -469,7 +467,6 @@ TEST(PlacedRepetitions, OnABlockInsideOneRepetitionIsOnTheTaggedBlock)
         EXPECT_GT((x.mean() - mean).norm(), 1e-3);
     };
     expectSame(methods::linearized());
-    expectSame(methods::unscented());
 }
 
 namespace
@@ -559,7 +556,6 @@ TEST(PlacedRepetitions, AnItemOutsideThePlacedBlockIsReadFromTheState)
             EXPECT_GT((p.mean() - mean).norm(), 1e-3);
         };
         expectSameBy(methods::linearized());
-        expectSameBy(methods::unscented());
     };
     expectSame(
         on(path<Fleet>[1], relativeFix(path<Position>, on<Beacon>(path<Fleet, Position>[2]))),

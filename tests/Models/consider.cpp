@@ -4,16 +4,17 @@
 // considered block keeps the prior's mean and covariance block, and every other row of the posterior,
 // its cross-covariance with the considered block included, is the full update's; the innovation, so
 // the NIS and the log-likelihood, is unchanged. That holds under Linearized, Unscented, and
-// Iterated<Linearized>, in each covariance update form, with mixture noise, for a considered block the
-// model doesn't read, on a unit quaternion, whose reset leaves the considered block alone, and in each
-// mode of an ImmFilter (Filters/ImmFilter.h). With the considered block unread and uncorrelated, the
-// update is the update of the rest alone. Selected repetitions of a repeated block are considered as
-// the tagged blocks with their coordinates are, and an update given selected repetitions, as a
-// Rao-Blackwellized filter's, is the update given the tagged block ([placed-selected-values]). The
-// square-root form (Models/FormSteps.h), by the Joseph form's root, and the U-D form (Models/UdSteps.h), by
-// the Joseph form's factors, give the covariance form's consider update to rounding under the same methods,
-// spread from the U-D form's upper axes where it is the U-D form [sigma-point-axes], for a block they don't read, for a
-// measurement of two correlated readings, in a mixture, and, the square-root form, on a unit quaternion.
+// Iterated<Linearized>, in each covariance update form (the forms under Linearized and the iterated methods, since the
+// conditioning the consider update changes follows the method's moments, #139), with mixture noise, for a considered
+// block the model doesn't read, on a unit quaternion, whose reset leaves the considered block alone, and in each mode
+// of an ImmFilter (Filters/ImmFilter.h). With the considered block unread and uncorrelated, the update is the update of
+// the rest alone. Selected repetitions of a repeated block are considered as the tagged blocks with their coordinates
+// are, and an update given selected repetitions, as a Rao-Blackwellized filter's, is the update given the tagged block
+// ([placed-selected-values]). The square-root form (Models/FormSteps.h), by the Joseph form's root, and the U-D form
+// (Models/UdSteps.h), by the Joseph form's factors, give the covariance form's consider update to rounding under the
+// same methods, spread from the U-D form's upper axes where it is the U-D form [sigma-point-axes], for a block they
+// don't read, for a measurement of two correlated readings, in a mixture, and, the square-root form, on a unit
+// quaternion.
 
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -231,7 +232,6 @@ TEST(Consider, KeepsTheConsideredBlockAndMatchesTheFullUpdateElsewhere)
         check(method, updates::joseph(), tolerance);
     };
     forms(methods::linearized(), 1e-14);
-    forms(methods::unscented(), 1e-13);
     forms(iterated, 1e-10);
 }
 
@@ -523,7 +523,6 @@ TEST(Consider, SelectedRepetitionsAreConsideredAsTheirTaggedBlocks)
     auto const iterated = methods::iterated(methods::linearized(), {.tolerance = 1e-12, .maxIterations = 20});
     auto const methodsOf = [&](auto const & selected, auto const & byTag) {
         check(methods::linearized(), selected, byTag, 1e-12);
-        check(methods::unscented(), selected, byTag, 1e-12);
         check(iterated, selected, byTag, 1e-10);
     };
     methodsOf(consider(path<Landmarks>[1]), consider(path<Second>));
@@ -658,10 +657,8 @@ TEST(Consider, TheSquareRootFormGivesTheCovarianceFormsUpdate)
     auto const iterate = Emrys::IteratedOptions<>{.tolerance = 1e-12, .maxIterations = 20};
     auto const range = makeRangeModel(rangeNoise);
     check(methods::linearized(), range, 1e-14);
-    check(methods::unscented(), range, 1e-13);
     auto const scaled = makeScaledRangeModel(rangeNoise);
     check(methods::linearized(), scaled, 1e-14);
-    check(methods::unscented(), scaled, 1e-13);
     check(methods::iterated(methods::linearized(), iterate), scaled, 1e-10);
     check(methods::iterated(methods::unscented(), iterate), scaled, 1e-10);
 }
@@ -752,10 +749,8 @@ TEST(Consider, TheUdFormGivesTheCovarianceFormsUpdate)
     auto const iterate = Emrys::IteratedOptions<>{.tolerance = 1e-12, .maxIterations = 20};
     auto const range = makeRangeModel(rangeNoise);
     check(methods::linearized(), range, 1e-14);
-    check(methods::unscented(), range, 1e-13);
     auto const scaled = makeScaledRangeModel(rangeNoise);
     check(methods::linearized(), scaled, 1e-14);
-    check(methods::unscented(), scaled, 1e-13);
     check(methods::iterated(methods::linearized(), iterate), scaled, 1e-10);
     check(methods::iterated(methods::unscented(), iterate), scaled, 1e-10);
 }

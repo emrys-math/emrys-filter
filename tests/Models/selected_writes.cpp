@@ -2,10 +2,11 @@
 // [selected-writes], [composed-selections]): one repetition, a sequence, and a list written by parts of a
 // blockwise model. A state written with one tag per repetition, Composite<First, Second, Third>, has the
 // coordinates of a Fleet of three vehicles, in the same order, so a propagation whose model writes a
-// selection must equal the propagation whose model writes the tagged blocks, under every method; the two
-// differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: a returned
-// Jacobian whose rows reach a written list, a blockwise model placed on a block, the named argument's names and
-// selections, and the assertion on writes that do not partition the state.
+// selection must equal the propagation whose model writes the tagged blocks, under Linearized, since a selection
+// resolves to coordinates before a method steps through them (#139); the two differ only in the sizes Eigen fixes at
+// compile time, hence the tolerance. Also covered: a returned Jacobian whose rows reach a written list, a blockwise
+// model placed on a block, the named argument's names and selections, and the assertion on writes that do not partition
+// the state.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Placement.h>
@@ -195,8 +196,8 @@ expectSamePropagation(Selected const & selected, ByTag const & byTag, Prior cons
     EXPECT_GT((selected.mean() - prior).norm(), 1e-3);
 }
 
-// The propagation of \a selected on the fleet against that of \a byTag on the tagged state, under
-// linearization and two sigma-point methods.
+// The propagation of \a selected on the fleet against that of \a byTag on the tagged state. A selection resolves to
+// coordinates before a method steps through them, so one method runs it (#139).
 template <typename Selected, typename ByTag>
 void
 expectSamePropagations(Selected const & selected, ByTag const & byTag)
@@ -204,16 +205,6 @@ expectSamePropagations(Selected const & selected, ByTag const & byTag)
     expectSamePropagation(
         Emrys::propagate(methods::linearized(), fleetPrior(), selected, 0.5),
         Emrys::propagate(methods::linearized(), taggedPrior(), byTag, 0.5),
-        fleetMean()
-    );
-    expectSamePropagation(
-        Emrys::propagate(methods::unscented(), fleetPrior(), selected, 0.5),
-        Emrys::propagate(methods::unscented(), taggedPrior(), byTag, 0.5),
-        fleetMean()
-    );
-    expectSamePropagation(
-        Emrys::propagate(methods::cubature(), fleetPrior(), selected, 0.5),
-        Emrys::propagate(methods::cubature(), taggedPrior(), byTag, 0.5),
         fleetMean()
     );
 }
@@ -381,11 +372,6 @@ TEST(SelectedWrites, APlacedCompositionWritesItsSelections)
     expectSamePropagation(
         Emrys::propagate(methods::linearized(), sitePrior(), selected, 0.5),
         Emrys::propagate(methods::linearized(), taggedSitePrior(), byTag, 0.5),
-        siteMean()
-    );
-    expectSamePropagation(
-        Emrys::propagate(methods::unscented(), sitePrior(), selected, 0.5),
-        Emrys::propagate(methods::unscented(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
 }

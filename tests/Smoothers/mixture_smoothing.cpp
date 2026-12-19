@@ -7,7 +7,7 @@
 // and fixed-interval, and refuses a record whose lineage doesn't follow the one before. Headers:
 // Smoothers/GaussianMixtureHistory.h, Filters/MixtureFilter.h, Distributions/Mixture.h. The lineage of the mixture
 // itself is in Distributions/gaussian_mixture.cpp, the allocation case in allocation_mixtures.cpp,
-// and the parallel case in parallel.cpp.
+// and the parallel case in parallel_mixtures.cpp.
 
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Distributions/Mixture.h>

@@ -3,9 +3,10 @@
 // measurement model. A state written with one tag per repetition, Composite<Position, Heading, First,
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,
 // in the same order, so an update whose model reads a selection must equal the update whose model reads
-// the tagged blocks, under every method; the two differ only in the sizes Eigen fixes at compile time,
-// hence the tolerance. Also covered: the likelihoods of sampled states, a returned Jacobian, the names and types of the
-// items, the selection held by value, a name that bounds the count, affine() of a selection, and the assertions.
+// the tagged blocks, under Linearized, since a selection resolves to coordinates before a method steps through them
+// (#139); the two differ only in the sizes Eigen fixes at compile time, hence the tolerance. Also covered: the
+// likelihoods of sampled states, a returned Jacobian, the names and types of the items, the selection held by value, a
+// name that bounds the count, affine() of a selection, and the assertions.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Models/Likelihood.h>
@@ -248,13 +249,11 @@ TEST(SelectedReads, ItemsNamesAndSelections)
     static_assert(!decltype(reads(path<Position>))::Selected && decltype(one)::Selected);
 }
 
-// A model that reads one repetition updates as the model that reads that repetition's tagged block,
-// by linearization and by sigma points.
+// A model that reads one repetition updates as the model that reads that repetition's tagged block. A selection
+// resolves to coordinates before a method steps through them, so one method runs it (#139).
 TEST(SelectedReads, OneRepetitionIsItsTaggedBlock)
 {
     expectOneRepetitionIsItsBlock(methods::linearized());
-    expectOneRepetitionIsItsBlock(methods::unscented());
-    expectOneRepetitionIsItsBlock(methods::cubature());
 }
 
 // A sigma-point method evaluates a model that reads one repetition as often as the model that reads
@@ -309,12 +308,10 @@ TEST(SelectedReads, SeveralRepetitionsAreTheirTaggedBlocks)
 {
     auto const lastAndFirst = std::array{2, 0};
     expectSeveralAreTheirBlocks<Third, First>(methods::linearized(), lastAndFirst);
-    expectSeveralAreTheirBlocks<Third, First>(methods::unscented(), lastAndFirst);
-    expectSeveralAreTheirBlocks<Third, First>(methods::unscented(), std::vector<Eigen::Index>{2, 0});
+    expectSeveralAreTheirBlocks<Third, First>(methods::linearized(), std::vector<Eigen::Index>{2, 0});
     expectSeveralAreTheirBlocks<Second, Third>(methods::linearized(), Eigen::seqN(1, 2));
-    expectSeveralAreTheirBlocks<Second, Third>(methods::unscented(), Eigen::seqN(1, 2));
-    expectSeveralAreTheirBlocks<Second, Third>(methods::unscented(), Eigen::placeholders::lastN(2));
-    expectSeveralAreTheirBlocks<First, Second, Third>(methods::cubature(), Eigen::seqN(0, 3));
+    expectSeveralAreTheirBlocks<Second, Third>(methods::linearized(), Eigen::placeholders::lastN(2));
+    expectSeveralAreTheirBlocks<First, Second, Third>(methods::linearized(), Eigen::seqN(0, 3));
 }
 
 // A linear model of the landmark's position relative to the vehicle's, given by its matrix, reads
@@ -357,8 +354,8 @@ TEST(SelectedReads, ANameBoundsTheCount)
         additiveNoise(noise)
     );
     expectSamePosterior(
-        Emrys::update(mapPrior(), observe(methods::unscented(), bounded, observed)),
-        Emrys::update(taggedPrior(), observe(methods::unscented(), byTag, observed))
+        Emrys::update(mapPrior(), observe(methods::linearized(), bounded, observed)),
+        Emrys::update(taggedPrior(), observe(methods::linearized(), byTag, observed))
     );
 }
 

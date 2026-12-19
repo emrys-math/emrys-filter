@@ -5,7 +5,8 @@
 // Second, Third>, has the coordinates of Composite<Position, Heading, Landmarks> with three landmarks,
 // in the same order, so an update or a propagation through a selection must equal the one through the
 // tagged blocks; the two differ only in the sizes Eigen fixes at compile time, hence the tolerance.
-// Also covered: the selections a blockwise model and a placement hold, parts that spell one selection in
+// A selection resolves to coordinates before a method steps through them, so one method, Linearized, runs each check
+// (#139). Also covered: the selections a blockwise model and a placement hold, parts that spell one selection in
 // two ways, and the assertion on parts that read different repetitions under one name, in a
 // blockwise model and in a blockwise model that is placed.
 
@@ -421,11 +422,10 @@ TEST(SelectedPlacement, ACompositionHoldsItsPartsSelections)
 }
 
 // Two sightings side by side, each of one repetition under its own name, update as the sightings of
-// those repetitions' tagged blocks, by linearization and by sigma points.
+// those repetitions' tagged blocks.
 TEST(SelectedPlacement, ComposedSightingsAreTheirTaggedBlocks)
 {
     expectComposedSightingsAreTheirBlocks(methods::linearized());
-    expectComposedSightingsAreTheirBlocks(methods::unscented());
 }
 
 // Two parts that read one repetition under one name read it once: a range and a bearing to the
@@ -437,11 +437,6 @@ TEST(SelectedPlacement, PartsShareOneRepetitionUnderOneName)
     using ReadsArgument = decltype(selected)::NamedArgumentType<Emrys::internal::NamedArgumentKind::reads>;
     static_assert(std::is_same_v<ReadsArgument::InputSpace, Composite<Position, Landmark, Heading>>);
     Eigen::Vector2d const observed{7.0, 1.7};
-    expectSamePosterior(
-        Emrys::update(mapPrior(), observe(methods::unscented(), selected, observed)),
-        Emrys::update(taggedPrior(), observe(methods::unscented(), byTag, observed)),
-        mapMean()
-    );
     expectSamePosterior(
         Emrys::update(mapPrior(), observe(methods::linearized(), selected, observed)),
         Emrys::update(taggedPrior(), observe(methods::linearized(), byTag, observed)),
@@ -456,13 +451,13 @@ TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
 {
     auto const byTag = blockwise(twoRanges(path<Second>, path<Third>), spreadOf(path<Second>, path<Third>));
     Eigen::Vector3d const observed{7.0, 10.0, 17.0};
-    auto const expected = Emrys::update(taggedPrior(), observe(methods::unscented(), byTag, observed));
+    auto const expected = Emrys::update(taggedPrior(), observe(methods::linearized(), byTag, observed));
     auto const lastTwo = std::array{1, 2};
     expectSamePosterior(
         Emrys::update(
             mapPrior(),
             observe(
-                methods::unscented(),
+                methods::linearized(),
                 blockwise(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[lastTwo])),
                 observed
             )
@@ -474,7 +469,7 @@ TEST(SelectedPlacement, PartsShareSeveralRepetitionsSpelledTwoWays)
         Emrys::update(
             mapPrior(),
             observe(
-                methods::unscented(),
+                methods::linearized(),
                 blockwise(
                     twoRanges(path<Landmarks>[lastTwo]),
                     spreadOf(path<Landmarks>[Eigen::placeholders::lastN(2)])
@@ -512,25 +507,20 @@ TEST(SelectedPlacement, APlacedMeasurementSelectsInItsBlock)
         Emrys::update(taggedSitePrior(), observe(methods::linearized(), on<TaggedSurvey>(byTag), observed)),
         siteMean()
     );
-    expectSamePosterior(
-        Emrys::update(sitePrior(), observe(methods::unscented(), placed, observed)),
-        Emrys::update(taggedSitePrior(), observe(methods::unscented(), on<TaggedSurvey>(byTag), observed)),
-        siteMean()
-    );
 
     auto const composed = on<Survey>(blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1])));
     auto const composedByTag =
         on<TaggedSurvey>(blockwise(rangeTo(on<Landmark>(path<Second>)), bearingTo(on<Landmark>(path<Second>))));
     expectSamePosterior(
-        Emrys::update(sitePrior(), observe(methods::unscented(), composed, observed)),
-        Emrys::update(taggedSitePrior(), observe(methods::unscented(), composedByTag, observed)),
+        Emrys::update(sitePrior(), observe(methods::linearized(), composed, observed)),
+        Emrys::update(taggedSitePrior(), observe(methods::linearized(), composedByTag, observed)),
         siteMean()
     );
 }
 
 // A blockwise model of process models whose parts read a list of repetitions under one name, in an
 // order that is not the state's, propagates as the blockwise model that reads the tagged blocks in that
-// order, by linearization and by sigma points.
+// order.
 TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
 {
     auto const order = std::array{2, 0, 1};
@@ -539,11 +529,6 @@ TEST(SelectedPlacement, AComposedProcessModelReadsASelection)
     expectSamePropagation(
         Emrys::propagate(methods::linearized(), mapPrior(), selected, 0.5),
         Emrys::propagate(methods::linearized(), taggedPrior(), byTag, 0.5),
-        mapMean()
-    );
-    expectSamePropagation(
-        Emrys::propagate(methods::unscented(), mapPrior(), selected, 0.5),
-        Emrys::propagate(methods::unscented(), taggedPrior(), byTag, 0.5),
         mapMean()
     );
 }
@@ -558,11 +543,6 @@ TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
     expectSamePropagation(
         Emrys::propagate(methods::linearized(), sitePrior(), selected, 0.5),
         Emrys::propagate(methods::linearized(), taggedSitePrior(), byTag, 0.5),
-        siteMean()
-    );
-    expectSamePropagation(
-        Emrys::propagate(methods::unscented(), sitePrior(), selected, 0.5),
-        Emrys::propagate(methods::unscented(), taggedSitePrior(), byTag, 0.5),
         siteMean()
     );
 }

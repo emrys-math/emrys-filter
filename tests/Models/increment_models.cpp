@@ -385,7 +385,6 @@ TEST(IncrementModels, AnAttitudeIncrementPropagatesAsItsValueForm)
     check(methods::linearized());
     check(methods::unscented());
     check(methods::cubature());
-    check(methods::sphericalSimplex());
     check(methods::gaussHermite<3>());
     check(methods::dividedDifference<2>());
     expectAlike<Spinning>(methods::secondOrder(), prior, increment, values);

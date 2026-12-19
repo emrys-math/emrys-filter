@@ -1,6 +1,6 @@
 #pragma once
 
-// Execution policies of the user's own, for tests/Core/execution.cpp and tests/parallel.cpp: each
+// Execution policies of the user's own, for tests/Core/execution.cpp and tests/parallel_particles.cpp: each
 // has the const forEachIndex(count, f) that the ExecutionPolicy concept admits [execution-policies].
 
 #include <Eigen/Core>

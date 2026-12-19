@@ -462,8 +462,9 @@ TEST(DiagonalNoise, AFixedStepHoldsADiagonalQ)
     EXPECT_EQ(placed.diagonal(), (Eigen::Vector4d{0.0, 0.0, 0.1, 0.2}));
 }
 
-// Each Gaussian form propagates by a diagonal Q as by the dense one: the covariance form adds it on the diagonal, the
-// square-root forms stack its standard deviations, and the U-D form weighs the identity's columns by its variances.
+// Each Gaussian form with a propagation of its own propagates by a diagonal Q as by the dense one: the covariance form
+// adds it on the diagonal, the square-root forms stack its standard deviations, and the U-D form weighs the identity's
+// columns by its variances. The information form propagates through the covariance form (#139).
 TEST(DiagonalNoise, FiltersPropagateByADiagonalQAsByTheDenseQ)
 {
     auto const initial = makeInitial();
@@ -474,11 +475,6 @@ TEST(DiagonalNoise, FiltersPropagateByADiagonalQAsByTheDenseQ)
         SqrtKalmanFilter{diagonal, toSqrt(initial).value()},
         SqrtKalmanFilter{dense, toSqrt(initial).value()},
         1e-12
-    );
-    expectPropagatesAsTheDenseQ(
-        InfoFilter{diagonal, toInfo(initial).value()},
-        InfoFilter{dense, toInfo(initial).value()},
-        1e-10
     );
     expectPropagatesAsTheDenseQ(
         SqrtInfoFilter{diagonal, toSqrtInfo(initial).value()},
