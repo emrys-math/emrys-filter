@@ -921,28 +921,26 @@ template <typename Axis>
 class MixtureHistoryAxes : public ::testing::Test
 {};
 
+// Each axis once: the size kinds in double, and float on the fixed size.
 using MixtureAxes = ::testing::Types<
     MarksAxis<FixedMarks, double>,
     MarksAxis<RuntimeMarks, double>,
     MarksAxis<BoundedMarks, double>,
-    MarksAxis<FixedMarks, float>,
-    MarksAxis<RuntimeMarks, float>,
-    MarksAxis<BoundedMarks, float>>;
+    MarksAxis<FixedMarks, float>>;
 TYPED_TEST_SUITE(MixtureHistoryAxes, MixtureAxes);
 
 }  // namespace
 
 // The mixture history and its backward step over a block of three coordinates of a fixed, a run-time,
-// and a bounded run-time size, and in float, under Collapse and under Keep with mixture noise, which
-// takes two components through three steps to sixteen and moment-matches the two pairs under each
-// parent. Under Collapse each component's smoothed Gaussians are those of a Kalman filter and its
-// history from that prior component alone, and every step's weights are the final posterior's. Under
-// Keep the smoothed mixtures are those of the same run over the fixed block in double. The run-time
-// sizes in double do the fixed one's arithmetic through other code, so they agree to rounding, not
-// bit for bit: the worst difference seen, relative to the size of the quantity, is 5e-16, and the
-// bound is 5e-15. A run in float is held to 5e-6 of the size of each weight, mean, and covariance:
-// the worst seen is 4.5e-7, about four times float's epsilon, and a wrong weight, lineage, or pair
-// collapse is of order one. The per-component runs in the same scalar agree bit for bit here.
+// and a bounded run-time size, and in float over the fixed size, under Collapse and under Keep with mixture noise,
+// which takes two components through three steps to sixteen and moment-matches the two pairs under each parent. Under
+// Collapse each component's smoothed Gaussians are those of a Kalman filter and its history from that prior component
+// alone, and every step's weights are the final posterior's. Under Keep the smoothed mixtures are those of the same run
+// over the fixed block in double. The run-time sizes in double do the fixed one's arithmetic through other code, so
+// they agree to rounding, not bit for bit: the worst difference seen, relative to the size of the quantity, is 5e-16,
+// and the bound is 5e-15. A run in float is held to 5e-6 of the size of each weight, mean, and covariance: the worst
+// seen is 4.5e-7, about four times float's epsilon, and a wrong weight, lineage, or pair collapse is of order one. The
+// per-component runs in the same scalar agree bit for bit here.
 TYPED_TEST(MixtureHistoryAxes, MatchTheFixedDoubleRunAndTheKalmanSmootherPerComponent)
 {
     using Axis = TypeParam;

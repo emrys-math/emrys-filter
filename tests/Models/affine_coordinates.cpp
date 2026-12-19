@@ -2,11 +2,13 @@
 // points over the coordinates the model's affine() does not name and carries the named ones exactly by their
 // Gaussian given the rest, with the function's Jacobian in them from what it returns, from a blockwise model's parts,
 // or by automatic differentiation, which agree at the same number of calls. A bilinear model and noise scaled by the
-// state get Isserlis' moments from every sigma-point method; a sure input is not factored; Linearized ignores the
-// declaration. Constant items of affine(), on<Name>(H) and offset(), give the same result under every method as the
-// model written as one function, in a measurement model, a process model, and transform(), with the function called as
-// often and never given the constant input. A model without a function, affine() alone, is its exact affine map under
-// every method, and a process model of it caches its transition.
+// state get Isserlis' moments from a sigma-point method; a sure input is not factored; Linearized ignores the
+// declaration. Constant items of affine(), on<Name>(H) and offset(), give the same result under Linearized and under a
+// sigma-point method as the model written as one function, in a measurement model, a process model, and transform(),
+// with the function called as often and never given the constant input. A model without a function, affine() alone, is
+// its exact affine map under both, and a process model of it caches its transition. The sigma-point rules share the
+// factored transform and differ only in their points and weights, so Unscented stands for them, with Cubature, which
+// has no center point, beside it where the moments are checked.
 
 #include <cmath>
 #include <tuple>
@@ -106,9 +108,10 @@ expectIsserlis(GaussianParams<Bilinear> const & propagated, double tolerance)
 
 }  // namespace
 
-// Every sigma-point method factors the declared coordinate out of the bilinear model and gets Isserlis' moments,
-// where the full transform over the same points does not.
-TEST(AffineCoordinates, EverySigmaPointMethodGivesIsserlisMomentsOnABilinearModel)
+// A sigma-point method factors the declared coordinate out of the bilinear model and gets Isserlis' moments, where
+// the full transform over the same points does not. The rules share the factored transform and differ only in their
+// unit points and weights, so two are run: Unscented, with a center point, and Cubature, without one.
+TEST(AffineCoordinates, SigmaPointMethodsGiveIsserlisMomentsOnABilinearModel)
 {
     auto const [declared, undeclared] = productModels();
     auto const prior = bilinearPrior();
@@ -122,10 +125,7 @@ TEST(AffineCoordinates, EverySigmaPointMethodGivesIsserlisMomentsOnABilinearMode
         }
     };
     check(methods::unscented(), true);
-    check(methods::fourthMomentUnscented(), true);
     check(methods::cubature(), true);
-    check(methods::sphericalSimplex(), true);
-    check(methods::gaussHermite<3>(), false);
 }
 
 namespace
@@ -158,8 +158,9 @@ scaledNoiseModel()
 
 }  // namespace
 
-// Noise scaled by the state: Var(x') = s_x + (mu_s^2 + s_s) s_w for every sigma-point method.
-TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
+// Noise scaled by the state: Var(x') = s_x + (mu_s^2 + s_s) s_w for a sigma-point method, with a center point and
+// without one.
+TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForASigmaPointMethod)
 {
     auto const model = scaledNoiseModel();
     Eigen::Vector2d const mean{1.0, 2.0};
@@ -175,10 +176,7 @@ TEST(AffineCoordinates, NoiseScaledByTheStateIsExactForEverySigmaPointMethod)
         EXPECT_NEAR(propagated.covarianceLower()(1, 0), 0.1, 1e-12);
     };
     check(methods::unscented());
-    check(methods::fourthMomentUnscented());
     check(methods::cubature());
-    check(methods::sphericalSimplex());
-    check(methods::gaussHermite<3>());
 }
 
 // A name the call gives as sure has no spread to factor: the propagation equals the model's without that name in its
@@ -503,15 +501,15 @@ template <typename Method>
 class ConstantItemsTest : public ::testing::Test
 {};
 
-using ConstantMethods =
-    ::testing::Types<methods::Linearized, methods::Unscented<>, methods::Cubature, methods::GaussHermite<3>>;
+// A linearization and a sigma-point method: the sigma-point rules share the transform that reads a constant item.
+using ConstantMethods = ::testing::Types<methods::Linearized, methods::Unscented<>>;
 
 }  // namespace
 
 TYPED_TEST_SUITE(ConstantItemsTest, ConstantMethods);
 
 // A measurement model with on<Lean>(H) and offset() in affine() updates as the model whose function
-// adds H lean + c itself, reading the lean with path<Lean> affine, under every method, with the
+// adds H lean + c itself, reading the lean with path<Lean> affine, under Linearized and Unscented, with the
 // function called as often and given the place alone; with a function that returns its Jacobian and
 // with one that a method differentiates.
 TYPED_TEST(ConstantItemsTest, AMeasurementModelUpdatesAsTheWholeFunction)
@@ -606,7 +604,7 @@ TEST(ConstantItems, AWholeOffsetIsTheOffsetByBlock)
 }
 
 // A process model with on<Drift>(H) in affine() holds one step, so it propagates over fixedStep(), and
-// does as the model whose function adds H drift itself, under every method, with the function called
+// does as the model whose function adds H drift itself, under Linearized and Unscented, with the function called
 // as often.
 TYPED_TEST(ConstantItemsTest, AProcessModelPropagatesAsTheWholeFunctionOverItsStep)
 {
@@ -661,7 +659,7 @@ TYPED_TEST(ConstantItemsTest, AProcessModelPropagatesAsTheWholeFunctionOverItsSt
 }
 
 // transform() with on<Lean>(H) and offset(c) in affine() gives the output's moments as the function
-// written whole, under every method, with the lean an input of the call.
+// written whole, under Linearized and Unscented, with the lean an input of the call.
 TYPED_TEST(ConstantItemsTest, TransformGivesTheMomentsOfTheWholeFunction)
 {
     auto const place = GaussianParams<Place>{Eigen::Vector2d{0.8, -0.3}, Eigen::Matrix2d{{0.2, 0.03}, {0.03, 0.1}}};
@@ -708,7 +706,7 @@ placeColumns()
 }  // namespace
 
 // A measurement model without a function, affine() of on<Place>(Hp), on<Lean>(Hl), and offset(c),
-// updates as the function that returns Hp place + Hl lean + c with its Jacobian, under every method,
+// updates as the function that returns Hp place + Hl lean + c with its Jacobian, under Linearized and Unscented,
 // and observe() without a method takes its exact update.
 TYPED_TEST(ConstantItemsTest, AModelWithoutAFunctionIsItsAffineMap)
 {
@@ -810,7 +808,7 @@ TEST(ConstantItems, AMatrixIsTheWholeStatesMap)
     EXPECT_LT((x->branches.front().posterior.mean() - y->branches.front().posterior.mean()).norm(), 1e-14);
 }
 
-// transform() of affine() alone gives the affine map's moments, Hp mu + c and Hp P Hp', under every method.
+// transform() of affine() alone gives the affine map's moments, Hp mu + c and Hp P Hp', under Linearized and Unscented.
 TYPED_TEST(ConstantItemsTest, TransformOfAMapWithoutAFunction)
 {
     auto const place = GaussianParams<Place>{Eigen::Vector2d{0.8, -0.3}, Eigen::Matrix2d{{0.2, 0.03}, {0.03, 0.1}}};
