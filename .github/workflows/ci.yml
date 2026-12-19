@@ -22,19 +22,11 @@ on:
         type: boolean
         default: false
       gcc:
-        description: GCC 14 on Linux, with TBB
+        description: GCC 14 on Linux, the tests at -O2 with assertions, with TBB
         type: boolean
         default: false
       clang:
-        description: Clang 21 on Linux, with TBB
-        type: boolean
-        default: false
-      clang_sanitize:
-        description: Clang 21 on Linux with AddressSanitizer and UndefinedBehaviorSanitizer
-        type: boolean
-        default: false
-      coverage:
-        description: Clang 21 on Linux, coverage of the headers by the tests
+        description: Clang 21 on Linux with the sanitizers and coverage, and its negative compile tests
         type: boolean
         default: false
       gcc_no_exceptions:
@@ -108,6 +100,14 @@ concurrency:
 
 env:
   LLVM_VERSION: 21
+  # Every build compiles through ccache (EMRYS_FILTER_COMPILER_CACHE), whose directory each job
+  # restores from the last run of its pull request and saves when it ends, passed or
+  # failed: a fix pushed after a failure compiles again only what it changed. The compilers are
+  # installed afresh by each run, so ccache knows them by their content, not their time. The
+  # repository keeps 10 GB of caches over every job, so each job keeps at most 1 GB.
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 1G
 
 jobs:
   # The jobs to run, as a JSON object with one boolean per job input: the inputs ticked when
@@ -145,20 +145,16 @@ jobs:
 
   # Each job runs the same workflow preset as a local build. The presets name the compilers
   # `g++` and `clang++`, so the Linux jobs put the wanted versions first on PATH under those names.
-  # `clang-sanitize` runs the tests under AddressSanitizer and UndefinedBehaviorSanitizer, which
-  # catch what the views' stamp check cannot: an owner destroyed or reallocated under a view, and
-  # the Eigen maps and expressions over an owner (decisions.md [view-stamp]). Its test preset turns off
-  # ASan's alloc_dealloc_mismatch, since the allocation tests replace operator new and delete with
-  # malloc and free to count the heap. Its build took 80 minutes on one runner (2026-12-04), so it
-  # runs as four jobs, `clang-sanitize-<shard>`, each building and testing one shard of the tests
-  # (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), as the MSVC jobs do. `gcc-no-exceptions` builds everything with -fno-exceptions
+  # `gcc` builds the tests at -O2 with assertions on, so GCC's front end, its warnings, those of its
+  # optimizer across inlined calls, and the assertions under GCC are all checked in one build.
+  # `gcc-no-exceptions` builds everything with -fno-exceptions
   # -fno-rtti [embedded-builds]; `gcc-optimized` builds and runs the tests at -O2 with NDEBUG, where GCC's
   # analysis across inlined calls warns of what a debug build does not [embedded-builds]; `clang-libcxx` builds with LLVM's library, as macOS does, but
   # without TBB, which is built against libstdc++; `gcc-arm64` runs the gcc preset on an Arm runner,
   # where Eigen takes its NEON paths; `clang-release` and `gcc-release` build the benchmark runners and
   # the compile-cost units, which include each public header alone, with NDEBUG, so a name that only
   # an assertion reads fails the build there. The negative compile tests check a compiler's result,
-  # so each compiler runs them once, in its plain build [check-stages]; the `<compiler>-compile-errors`
+  # so each compiler runs them once [check-stages]; the `<compiler>-compile-errors`
   # workflow builds only their four objects, not the tests, so it is a job of its own beside the
   # compiler's build, which then needn't wait for it, and reports even when the build fails. Clang's
   # runs with the `clang` input, as one -verify compile per file; GCC's and MSVC's, a compile per
@@ -170,7 +166,7 @@ jobs:
     needs: plan
     if: >-
       fromJSON(needs.plan.outputs.run).gcc || fromJSON(needs.plan.outputs.run).clang
-      || fromJSON(needs.plan.outputs.run).clang_sanitize || fromJSON(needs.plan.outputs.run).gcc_no_exceptions
+      || fromJSON(needs.plan.outputs.run).gcc_no_exceptions
       || fromJSON(needs.plan.outputs.run).gcc_optimized
       || fromJSON(needs.plan.outputs.run).clang_libcxx || fromJSON(needs.plan.outputs.run).gcc_arm64
       || fromJSON(needs.plan.outputs.run).release || fromJSON(needs.plan.outputs.run).compile_errors
@@ -179,18 +175,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [gcc, gcc-compile-errors, clang, clang-compile-errors, clang-sanitize-models,
-              clang-sanitize-distributions, clang-sanitize-filters, clang-sanitize-programs,
-              gcc-no-exceptions, gcc-optimized, clang-libcxx, gcc-arm64, clang-release, gcc-release]
+        job: [gcc, gcc-compile-errors, clang-compile-errors, gcc-no-exceptions, gcc-optimized, clang-libcxx,
+              gcc-arm64, clang-release, gcc-release]
         exclude:
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).compile_errors && 'gcc-compile-errors' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang-compile-errors' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-models' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-distributions' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-filters' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).clang_sanitize && 'clang-sanitize-programs' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_no_exceptions && 'gcc-no-exceptions' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_optimized && 'gcc-optimized' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang_libcxx && 'clang-libcxx' || '' }}
@@ -200,9 +190,7 @@ jobs:
     env:
       # Two heavy template translation units at a time fit in the runner's memory.
       CMAKE_BUILD_PARALLEL_LEVEL: 2
-      PRESET: >-
-        ${{ startsWith(matrix.job, 'clang-sanitize-') && 'clang-sanitize'
-        || matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
+      PRESET: ${{ matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
       JOB: ${{ matrix.job }}
       COMPILER: ${{ startsWith(matrix.job, 'gcc') && 'g++' || 'clang++' }}
     steps:
@@ -212,6 +200,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
+          bash tools/install_ccache.sh
           # libstdc++ runs the parallel algorithms on TBB [execution-policies]; the tests link it when found.
           if [ "$PRESET" != clang-libcxx ]; then
             sudo apt-get install -y libtbb-dev
@@ -232,25 +221,50 @@ jobs:
       - name: Show compiler
         run: $COMPILER --version
 
-      # A sanitizer shard configures with its shard first; the workflow's own configure keeps it.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.job }}-
+
       - name: Build and test
         run: |
-          if [ "$PRESET" = clang-sanitize ]; then
-            cmake --preset clang-sanitize "-DEMRYS_FILTER_TEST_SHARD=${JOB#clang-sanitize-}"
-          fi
+          ccache --zero-stats
           cmake --workflow --preset "$PRESET"
 
-  # Clang's source-based coverage of the headers by the tests, the benchmarks' agreement tests, and
-  # the examples [coverage]. tools/coverage.py runs them, puts the table by layer in the run's
-  # summary, and writes the regions not executed and the annotated sources, kept as an artifact.
-  coverage:
-    name: coverage (Linux)
+      - name: Save the compiler cache
+        if: always()
+        run: ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Clang's Debug build of the tests, the benchmarks' agreement tests, and the examples under
+  # AddressSanitizer and UndefinedBehaviorSanitizer, with source-based coverage, in one build (the
+  # clang-checked preset). The sanitizers catch what the views' stamp check cannot: an owner
+  # destroyed or reallocated under a view, and the Eigen maps and expressions over an owner
+  # (decisions.md [view-stamp]); ASan's alloc_dealloc_mismatch is off, since the allocation tests
+  # replace operator new and delete with malloc and free to count the heap. The build is split in
+  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own, as MSVC's is.
+  # tools/coverage.py runs each shard's tests and keeps the tables of what they covered, which the
+  # coverage job merges [coverage].
+  clang:
+    name: clang-checked-${{ matrix.shard }} (Linux)
     needs: plan
-    if: fromJSON(needs.plan.outputs.run).coverage
+    if: fromJSON(needs.plan.outputs.run).clang
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [models, distributions, filters, programs]
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:alloc_dealloc_mismatch=0
+      UBSAN_OPTIONS: print_stacktrace=1
     steps:
       - uses: actions/checkout@v7
 
@@ -260,13 +274,68 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libtbb-dev
-          bash tools/install_doxygen.sh
+          bash tools/install_ccache.sh
           wget -q https://apt.llvm.org/llvm.sh
           sudo bash llvm.sh "$LLVM_VERSION"
           sudo apt-get install -y "llvm-$LLVM_VERSION"
           mkdir -p "$HOME/bin"
           ln -s "$(command -v clang++-$LLVM_VERSION)" "$HOME/bin/clang++"
           echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-clang-checked-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-clang-checked-${{ matrix.shard }}-
+
+      # The workflow's own configure keeps the cached shard.
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --preset clang-checked "-DEMRYS_FILTER_TEST_SHARD=${{ matrix.shard }}"
+          cmake --workflow --preset clang-checked
+
+      - name: Test and measure
+        run: >-
+          python3 tools/coverage.py build/clang-checked -j 4 --save coverage-${{ matrix.shard }}.json
+          --html coverage-html-${{ matrix.shard }}
+
+      - name: Save the compiler cache
+        if: always()
+        run: ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-clang-checked-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Keep what the tests covered
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: |
+            coverage-${{ matrix.shard }}.json
+            coverage-html-${{ matrix.shard }}
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The coverage of the headers by the tests of every shard of the clang job [coverage]: their
+  # tables merged, the table by layer in the run's summary, and the regions not executed and the
+  # public functions not instantiated, kept as an artifact. It runs when every shard measured, even
+  # if a shard's tests failed, which that shard's job reports.
+  coverage:
+    name: coverage (Linux)
+    needs: [plan, clang]
+    if: always() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run).clang && needs.clang.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Doxygen
+        run: bash tools/install_doxygen.sh
 
       # The Doxygen XML lists the public entities the tests must instantiate. The docs job fails on
       # Doxygen's warnings; this one needs only the XML, which Doxygen writes before failing.
@@ -275,13 +344,18 @@ jobs:
           cmake -S . -B build/docs -DEMRYS_FILTER_BUILD_TESTS=OFF -DEMRYS_FILTER_BUILD_DOCS=ON
           cmake --build build/docs --target docs || echo "::warning::Doxygen warned; the docs job lists the warnings"
 
-      - name: Build
-        run: cmake --workflow --preset clang-coverage
+      - name: Get the shards' tables
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: shards
+          merge-multiple: true
 
-      - name: Test and measure
+      - name: Merge and report
         run: >-
-          python3 tools/coverage.py build/clang-coverage -j 4 --summary "$GITHUB_STEP_SUMMARY"
-          --html build/clang-coverage/coverage-html --doxygen build/docs/docs/xml
+          python3 tools/coverage.py --merge shards/coverage-models.json shards/coverage-distributions.json
+          shards/coverage-filters.json shards/coverage-programs.json
+          --summary "$GITHUB_STEP_SUMMARY" --doxygen build/docs/docs/xml --output .
 
       - name: Keep the report
         if: always()
@@ -289,9 +363,8 @@ jobs:
         with:
           name: coverage
           path: |
-            build/clang-coverage/coverage-html
-            build/clang-coverage/coverage_unexecuted.txt
-            build/clang-coverage/coverage_uninstantiated.txt
+            coverage_unexecuted.txt
+            coverage_uninstantiated.txt
           retention-days: 14
           if-no-files-found: ignore
 
@@ -312,19 +385,36 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Ninja
-        run: brew install ninja
+      - name: Install Ninja and ccache
+        run: brew install ninja ccache
 
       - name: Show compiler
         run: clang++ --version
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.job }}-
 
       # The workflow's own configure keeps the cached shard.
       - name: Build and test
         env:
           JOB: ${{ matrix.job }}
         run: |
+          ccache --zero-stats
           cmake --preset apple-clang "-DEMRYS_FILTER_TEST_SHARD=${JOB#apple-clang-}"
           cmake --workflow --preset apple-clang
+
+      - name: Save the compiler cache
+        if: always()
+        run: ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # The Cortex-M build [embedded-builds]: the ranging tests in float for the Cortex-M4F and M7, run
   # under QEMU, and the code size and stack use, which go to the run's summary; then the same
@@ -399,11 +489,22 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List
           "Memory: {0:N1} GB" -f ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 
-      # The msvc preset uses Ninja and finds cl.exe, and Visual Studio's Ninja, on PATH.
+      # The msvc preset uses Ninja and finds cl.exe, and Visual Studio's Ninja, on PATH. MSVC's tests
+      # build with no debug info, which ccache caches as it does /Z7, and never with a shared PDB.
       - name: Enter the x64 developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Install ccache
+        run: ./tools/install_ccache.ps1
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.job }}-
 
       # The runner has 4 logical processors and 16 GB, so Ninja runs 6 compiles at once. Six of the
       # heavy test and benchmark translation units ran MSVC out of heap space (C1060, 2026-11-25),
@@ -413,6 +514,7 @@ jobs:
         env:
           JOB: ${{ matrix.job }}
         run: |
+          ccache --zero-stats
           if ($env:JOB -eq 'msvc-compile-errors') {
             cmake --preset msvc -DEMRYS_FILTER_TEST_COMPILE_JOBS=3
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -424,6 +526,15 @@ jobs:
             cmake --workflow --preset msvc
           }
           exit $LASTEXITCODE
+
+      - name: Save the compiler cache
+        if: always()
+        run: ccache --show-stats | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   docs:
     name: docs (Doxygen)
@@ -650,7 +761,7 @@ jobs:
   # above is added to its needs and to release-ci-passed's.
   ci-passed:
     name: CI passed
-    needs: [plan, linux, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
+    needs: [plan, linux, clang, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -671,7 +782,7 @@ jobs:
   # that took every job, as `all` does, it passes when every job passed.
   release-ci-passed:
     name: Release CI passed
-    needs: [plan, linux, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
+    needs: [plan, linux, clang, coverage, macos, cortex-m, msvc, docs, vcpkg, conan, layers, format, clang-tidy]
     if: always() && github.event_name == 'workflow_dispatch' && needs.plan.outputs.all == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

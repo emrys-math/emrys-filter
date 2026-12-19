@@ -92,7 +92,7 @@ CHECKS = [
     Check('clang', 'land', 'cmake --workflow --preset clang', COMPILED),
     Check('msvc', 'pr', 'cmake --workflow --preset msvc (from an x64 developer environment)', COMPILED,
           [GUIDES, THREADS]),
-    Check('gcc', 'pr', 'cmake --workflow --preset gcc', COMPILED),
+    Check('gcc', 'pr', 'cmake --workflow --preset gcc (in WSL; the tests at -O2 with assertions)', COMPILED),
     Check('clang compile errors', 'land', 'cmake --workflow --preset clang-compile-errors', COMPILE_ERRORS),
     Check('gcc compile errors', 'ci', 'cmake --workflow --preset gcc-compile-errors (in WSL)', COMPILE_ERRORS,
           [CLAIMS]),
@@ -110,11 +110,11 @@ CHECKS = [
     # and the compile-cost units, which include each public header alone, build with warnings as errors.
     Check('release', 'pr', 'cmake --workflow --preset clang-release, and gcc-release (in WSL)',
           HEADERS + r'|^benchmarks/|(^|/)CMakeLists\.txt$|^CMakePresets\.json$|^cmake/'),
-    Check('clang-sanitize', 'pr', 'cmake --workflow --preset clang-sanitize (in WSL)', COMPILED),
-    Check('coverage', 'pr',
-          'cmake --workflow --preset clang-coverage && '
-          'python tools/coverage.py build/clang-coverage --doxygen build/docs/docs/xml',
-          HEADERS + r'|^tests/|^tools/coverage\.py$'),
+    # The sanitizers and coverage in one build, which CI splits in shards and whose coverage it merges.
+    Check('clang-checked', 'pr',
+          'cmake --workflow --preset clang-checked && '
+          'python tools/coverage.py build/clang-checked --doxygen build/docs/docs/xml (in WSL)',
+          COMPILED + r'|^tools/coverage\.py$'),
     Check('clang-tidy', 'ci',
           'gh workflow run CI --ref next -f clang_tidy=true, or python tools/clang_tidy.py build/clang',
           HEADERS + r'|^(tests|examples|benchmarks)/|^\.clang-tidy$|^tools/clang_tidy\.py$',
@@ -167,8 +167,7 @@ CI_INPUTS = {
     'policies': ['docs'],
     'lookup groups': ['docs'],
     'release': ['release'],
-    'clang-sanitize': ['clang_sanitize'],
-    'coverage': ['coverage'],
+    'clang-checked': ['clang'],
     'clang-tidy': ['clang_tidy'],
     'gcc-no-exceptions': ['gcc_no_exceptions'],
     'gcc-optimized': ['gcc_optimized'],
