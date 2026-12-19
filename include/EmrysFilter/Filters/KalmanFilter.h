@@ -22,6 +22,10 @@
 #include <EmrysFilter/Distributions/Component.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GaussianForm.h>
+#include <EmrysFilter/Distributions/InfoGaussian.h>
+#include <EmrysFilter/Distributions/SqrtGaussian.h>
+#include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
+#include <EmrysFilter/Distributions/UdGaussian.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/Recursion.h>
@@ -124,57 +128,318 @@ inputsWhere(Inputs const &... inputs)
     return std::tuple_cat(inputWhere<Carried>(inputs)...);
 }
 
-/** The Composite of the blocks in the tuple type \a Blocks followed by \a Tags: the space a step() updates in, the
- * state's blocks with each carried input's space after them.
+/** Whether a step() over the form of the %Gaussian \a Params puts the inputs it carries before the state's blocks
+ * rather than after them: in the U-D and the square-root information forms, whose upper-triangular factors then hold
+ * the state's marginal in their trailing rows, as their erase() keeps the rows after the entries it removes. The
+ * covariance and square-root forms' lower-triangular factors hold it in their leading block, and the information form
+ * takes a Schur complement either way.
  */
-template <typename Blocks, typename... Tags>
-struct AppendedCompositeOf;
+template <typename Params>
+inline constexpr bool carriesInputsFirst =
+    requires(Params const & params) { params.unitUpper(); } || requires(Params const & params) { params.infoRoot(); };
+
+/** The Composite a step() over the form \a Params updates in: the blocks in the tuple type \a Blocks, the state's,
+ * and the carried inputs' spaces \a Tags, before them or after them as carriesInputsFirst says.
+ */
+template <typename Params, typename Blocks, typename... Tags>
+struct CarryingCompositeOf;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename... Blocks, typename... Tags>
-struct AppendedCompositeOf<std::tuple<Blocks...>, Tags...>
+template <typename Params, typename... Blocks, typename... Tags>
+struct CarryingCompositeOf<Params, std::tuple<Blocks...>, Tags...>
 {
-    using type = Composite<Blocks..., Tags...>;  ///< the blocks, then the tags
+    /// the state's blocks and the inputs' spaces, in the order of carriesInputsFirst
+    using type =
+        std::conditional_t<carriesInputsFirst<Params>, Composite<Tags..., Blocks...>, Composite<Blocks..., Tags...>>;
 };
 
 /// \endcond
 
-/** \returns the %Gaussian over the blocks of \a state, a GaussianParams over a Composite, followed by the spaces
- * of \a carried, uncertain inputs independent of it and of each other: their means stacked and their covariances
- * on the diagonal, which a step() propagates and updates together
+/** The form of the %Gaussian \a Params over the space \a Space instead of its own. */
+template <typename Params, typename Space>
+struct ReboundFormOf;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Old, typename Scalar, typename Space>
+struct ReboundFormOf<GaussianParams<Old, Scalar>, Space>
+{
+    using type = GaussianParams<Space, Scalar>;  ///< the form over \a Space
+};
+
+template <typename Old, typename Scalar, typename Space>
+struct ReboundFormOf<SqrtGaussianParams<Old, Scalar>, Space>
+{
+    using type = SqrtGaussianParams<Space, Scalar>;  ///< the form over \a Space
+};
+
+template <typename Old, typename Scalar, typename Space>
+struct ReboundFormOf<UdGaussianParams<Old, Scalar>, Space>
+{
+    using type = UdGaussianParams<Space, Scalar>;  ///< the form over \a Space
+};
+
+template <typename Old, typename Scalar, typename Space>
+struct ReboundFormOf<InfoGaussianParams<Old, Scalar>, Space>
+{
+    using type = InfoGaussianParams<Space, Scalar>;  ///< the form over \a Space
+};
+
+template <typename Old, typename Scalar, typename Space>
+struct ReboundFormOf<SqrtInfoGaussianParams<Old, Scalar>, Space>
+{
+    using type = SqrtInfoGaussianParams<Space, Scalar>;  ///< the form over \a Space
+};
+
+/// \endcond
+
+/** \returns the uncertain input \a input as the form of the %Gaussian \a Params, over its own space: a
+ * GaussianParams of its mean and covariance, converted by toSqrt(), toUd(), toInfo(), or toSqrtInfo() where
+ * \a Params is that form, or the error of the conversion
+ */
+template <typename Params, typename Input>
+[[nodiscard]] auto
+carriedInForm(Input const & input)
+{
+    using Gaussian = GaussianParams<typename Input::SpaceType, typename Params::Scalar>;
+    auto gaussian = Gaussian{input.space(), input.mean(), covarianceLowerOf(input)};
+    if constexpr (requires(Params const & params) { params.covarianceLower(); })
+    {
+        return std::expected<Gaussian, GaussianError>{std::move(gaussian)};
+    }
+    else if constexpr (requires(Params const & params) { params.unitUpper(); })
+    {
+        return toUd(gaussian);
+    }
+    else if constexpr (requires(Params const & params) { params.infoRoot(); })
+    {
+        return toSqrtInfo(gaussian);
+    }
+    else if constexpr (requires(Params const & params) { params.infoMatrix(); })
+    {
+        return toInfo(gaussian);
+    }
+    else
+    {
+        return toSqrt(gaussian);
+    }
+}
+
+/** \returns the values the factors of \a form, a form of the %Gaussian, are taken about: its reference, for an
+ * information form, and otherwise its mean
+ */
+template <typename Form>
+[[nodiscard]] decltype(auto)
+carriedValues(Form const & form)
+{
+    if constexpr (requires { form.reference(); })
+    {
+        return form.reference();
+    }
+    else
+    {
+        return form.mean();
+    }
+}
+
+/** \returns the square factor of \a form, a form of the %Gaussian, that a step() places on the diagonal: the
+ * covariance's lower triangle, the lower-triangular root, the unit upper-triangular \f$ U \f$, the precision, or
+ * its upper-triangular root
+ */
+template <typename Form>
+[[nodiscard]] decltype(auto)
+carriedFactor(Form const & form)
+{
+    if constexpr (requires { form.covarianceLower(); })
+    {
+        return form.covarianceLower();
+    }
+    else if constexpr (requires { form.unitUpper(); })
+    {
+        return form.unitUpper();
+    }
+    else if constexpr (requires { form.infoRoot(); })
+    {
+        return form.infoRoot();
+    }
+    else if constexpr (requires { form.infoMatrix(); })
+    {
+        return form.infoMatrix();
+    }
+    else
+    {
+        return form.root();
+    }
+}
+
+/** \returns the vector a form of the %Gaussian \a form holds beside its square factor, which a step() stacks: the
+ * U-D form's \f$ D \f$, the information vector, or the whitened offset
+ */
+template <typename Form>
+[[nodiscard]] decltype(auto)
+carriedVector(Form const & form)
+{
+    if constexpr (requires { form.unitUpper(); })
+    {
+        return form.diagonal();
+    }
+    else if constexpr (requires { form.infoRoot(); })
+    {
+        return form.whitenedOffset();
+    }
+    else
+    {
+        return form.infoVector();
+    }
+}
+
+/** Whether the form of the %Gaussian \a Form holds a vector beside its square factor (carriedVector()). */
+template <typename Form>
+inline constexpr bool holdsCarriedVector = requires(Form const & form) {
+    form.unitUpper();
+} || requires(Form const & form) { form.infoMatrix(); } || requires(Form const & form) { form.infoRoot(); };
+
+/** \returns the form of the %Gaussian over the blocks of \a state, a form over a Composite, and the spaces of
+ * \a carried, uncertain inputs independent of it and of each other given in the same form, in the order
+ * carriesInputsFirst says: their values stacked, their square factors on the diagonal, and the vectors beside them
+ * stacked. Each form's factor of independent parts is block-diagonal, so nothing is factored or inverted.
  */
 template <typename Params, typename... Carried>
 [[nodiscard]] auto
 carryingState(Params const & state, Carried const &... carried)
 {
     using StateBlocks = CompositeBlocks<typename Params::SpaceType>;
-    using Space = typename AppendedCompositeOf<StateBlocks, typename Carried::SpaceType...>::type;
-    using Result = GaussianParams<Space, typename Params::Scalar>;
-    using Vector = typename Result::VectorType;
-    using Matrix = typename Result::MatrixType;
+    using Space = typename CarryingCompositeOf<Params, StateBlocks, typename Carried::SpaceType...>::type;
+    using Result = typename ReboundFormOf<Params, Space>::type;
+    using Vector = typename GaussianParams<Space, typename Params::Scalar>::VectorType;
+    using Matrix = typename GaussianParams<Space, typename Params::Scalar>::MatrixType;
+    using DifferenceVector = DifferenceVector<Space, typename Params::Scalar>;
     auto const & stateSpace = state.space();
     auto space = [&]<std::size_t... I>(std::index_sequence<I...>) {
-        return Space{stateSpace.template block<I>()..., carried.space()...};
+        if constexpr (carriesInputsFirst<Params>)
+        {
+            return Space{carried.space()..., stateSpace.template block<I>()...};
+        }
+        else
+        {
+            return Space{stateSpace.template block<I>()..., carried.space()...};
+        }
     }(std::make_index_sequence<std::tuple_size_v<StateBlocks>>{});
-    auto mean = uninitialized<Vector>();
-    mean.resize(valueDimension(space));
-    Matrix covariance = Matrix::Zero(differenceDimension(space), differenceDimension(space));
-    Eigen::Index value = state.valueDimension();
-    Eigen::Index difference = state.differenceDimension();
-    mean.head(value) = state.mean();
-    covariance.topLeftCorner(difference, difference) = state.covarianceLower();
-    (
-        [&] {
-            Eigen::Index const values = carried.valueDimension();
-            Eigen::Index const differences = carried.differenceDimension();
-            mean.segment(value, values) = carried.mean();
-            covariance.block(difference, difference, differences, differences) = covarianceLowerOf(carried);
-            value += values;
-            difference += differences;
-        }(),
-        ...
-    );
-    return Result{std::move(space), std::move(mean), std::move(covariance)};
+    Eigen::Index const differences = differenceDimension(space);
+    auto values = uninitialized<Vector>();
+    values.resize(valueDimension(space));
+    Matrix factor = Matrix::Zero(differences, differences);
+    auto vector = uninitialized<DifferenceVector>();
+    vector.resize(differences);
+    Eigen::Index value = 0;
+    Eigen::Index difference = 0;
+    auto const place = [&](auto const & part) {
+        Eigen::Index const partValues = part.valueDimension();
+        Eigen::Index const partDifferences = part.differenceDimension();
+        values.segment(value, partValues) = carriedValues(part);
+        factor.block(difference, difference, partDifferences, partDifferences) = carriedFactor(part);
+        if constexpr (holdsCarriedVector<Params>)
+        {
+            vector.segment(difference, partDifferences) = carriedVector(part);
+        }
+        value += partValues;
+        difference += partDifferences;
+    };
+    if constexpr (carriesInputsFirst<Params>)
+    {
+        (place(carried), ...);
+        place(state);
+    }
+    else
+    {
+        place(state);
+        (place(carried), ...);
+    }
+    if constexpr (holdsCarriedVector<Params>)
+    {
+        return Result{std::move(space), std::move(values), std::move(factor), std::move(vector)};
+    }
+    else
+    {
+        return Result{std::move(space), std::move(values), std::move(factor)};
+    }
+}
+
+/** \returns the state's marginal of \a carrying, which carryingState() made from \a state and a step() then moved:
+ * \a state's form over its own space. The covariance and square-root forms take their factors' leading block and
+ * the U-D and square-root information forms their trailing block, each exact for a triangular factor with the state
+ * on that side; the information form takes the Schur complement of the inputs' precision, solved as its erase()
+ * solves it.
+ */
+template <typename Params, typename Carrying>
+[[nodiscard]] Params
+carriedBack(Params const & state, Carrying const & carrying)
+{
+    Eigen::Index const values = state.valueDimension();
+    Eigen::Index const differences = state.differenceDimension();
+    if constexpr (requires { carrying.covarianceLower(); })
+    {
+        return Params{
+            state.space(),
+            carrying.mean().head(values),
+            carrying.covarianceLower().topLeftCorner(differences, differences)
+        };
+    }
+    else if constexpr (requires { carrying.unitUpper(); })
+    {
+        return Params{
+            state.space(),
+            carrying.mean().tail(values),
+            carrying.unitUpper().bottomRightCorner(differences, differences),
+            carrying.diagonal().tail(differences)
+        };
+    }
+    else if constexpr (requires { carrying.infoRoot(); })
+    {
+        return Params{
+            state.space(),
+            carrying.reference().tail(values),
+            carrying.infoRoot().bottomRightCorner(differences, differences),
+            carrying.whitenedOffset().tail(differences)
+        };
+    }
+    else if constexpr (requires { carrying.infoMatrix(); })
+    {
+        using Scalar = typename Params::Scalar;
+        using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+        Dense const info = symmetricFromLower<Dense>(carrying.infoMatrix());
+        Eigen::Index const removed = info.rows() - differences;
+        Dense coupled(removed, differences + 1);
+        coupled.leftCols(differences) = info.bottomLeftCorner(removed, differences);
+        coupled.col(differences) = carrying.infoVector().tail(removed);
+        Dense const inputs = info.bottomRightCorner(removed, removed);
+        auto const cholesky = CholeskyFactorization<Dense>{inputs};
+        Dense solved = coupled;
+        if (cholesky.isPositiveDefinite())
+        {
+            cholesky.solveInPlace(solved);
+        }
+        else
+        {
+            solved = Eigen::CompleteOrthogonalDecomposition<Dense>{inputs}.solve(coupled);
+        }
+        auto const cross = info.topRightCorner(differences, removed);
+        return Params{
+            state.space(),
+            carrying.reference().head(values),
+            Dense{info.topLeftCorner(differences, differences) - cross * solved.leftCols(differences)},
+            Eigen::Vector<Scalar, Eigen::Dynamic>{
+                carrying.infoVector().head(differences) - cross * solved.col(differences)
+            }
+        };
+    }
+    else
+    {
+        return Params{
+            state.space(),
+            carrying.mean().head(values),
+            carrying.root().topLeftCorner(differences, differences)
+        };
+    }
 }
 
 }  // namespace internal
@@ -484,6 +749,14 @@ public:
      * given in \ref Miller2010 "Miller (2010)", eqs. (3.15) to (3.18). A step with no uncertain input is the two
      * calls (decisions.md [carried-inputs]).
      *
+     * The state's space must be a Composite, to which the inputs are appended as blocks. The square-root, U-D, and
+     * information forms insert each input into their own factors as an independent block, before the state's
+     * blocks in the U-D and square-root information forms so that the state's factors are the trailing block, and
+     * drop it by their marginal, which is exact; no covariance is formed. The information forms' update takes the
+     * inverse of the measurement's own noise, so there the measurement keeps noise of its own: correlated noise
+     * is the process noise \f$ w \f$ alone, carried, and the measurement noise its regression on it,
+     * \f$ S^T Q^{-1} w \f$, plus noise of covariance \f$ R - S^T Q^{-1} S \f$ independent of \f$ w \f$.
+     *
      * \returns as update(state, measurement) does. Where the update fails or is rejected, \a state is left
      *          propagated, as the two calls leave it.
      */
@@ -748,46 +1021,87 @@ private:
     ) const
     {
         static_assert(
-            !IsForm,
-            "step() carries an uncertain input through the update in the covariance form alone: give a form the "
-            "input in propagate() and the measurement in update() apart, or filter the covariance form"
-        );
-        static_assert(
             internal::IsComposite<SpaceType>,
             "step() carries an uncertain input with the state by appending it to the state's blocks, which needs a "
             "Composite state space"
         );
-        // Past a refusal, nothing more is compiled, so the message above is the only error.
-        if constexpr (!IsForm && internal::IsComposite<SpaceType>)
+        // Past the refusal, nothing more is compiled, so its message is the only error.
+        if constexpr (internal::IsComposite<SpaceType>)
         {
-            auto const carried = internal::inputsWhere<true>(inputs...);
-            auto carrying = std::apply(
-                [&](auto const &... each) {
-                    return internal::carryingState(state, each...);
+            auto const carried = std::apply(
+                [](auto const &... each) {
+                    return std::tuple{internal::carriedInForm<Params<Component_>>(each)...};
                 },
-                carried
+                internal::inputsWhere<true>(inputs...)
             );
-            using Carrying = std::remove_cvref_t<decltype(carrying)>;
             auto carryingModel = std::apply(
                 [&]<typename... Each>(Each const &...) {
-                    return Emrys::blockwise(model, Constant<typename Each::SpaceType>{}...);
+                    return Emrys::blockwise(model, Constant<typename Each::value_type::SpaceType>{}...);
                 },
                 carried
             );
-            auto const recursion =
-                KalmanRecursion<Density<Carrying>, decltype(carryingModel), Method>{std::move(carryingModel), method};
+            using CarryingParams = decltype(std::apply(
+                [&](auto const &... each) {
+                    return internal::carryingState(state, *each...);
+                },
+                carried
+            ));
+            auto const recursion = KalmanRecursion<Density<CarryingParams>, decltype(carryingModel), Method>{
+                std::move(carryingModel),
+                method
+            };
+            using Result = decltype(recursion.update(std::declval<CarryingParams &>(), measurement));
+            // An input that the form cannot take, such as one with no information for an information form, fails
+            // the step before the state is touched.
+            auto failed = std::optional<GaussianError>{};
             std::apply(
+                [&](auto const &... each) {
+                    ((!each && !failed ? void(failed = each.error()) : void()), ...);
+                },
+                carried
+            );
+            if (failed)
+            {
+                return Result{std::unexpected{*failed}};
+            }
+            auto carrying = std::apply(
+                [&](auto const &... each) {
+                    return internal::carryingState(state, *each...);
+                },
+                carried
+            );
+            using Propagated = decltype(std::apply(
                 [&](auto const &... rest) {
-                    recursion.propagate(carrying, dt, rest...);
+                    return recursion.propagate(carrying, dt, rest...);
                 },
                 internal::inputsWhere<false>(inputs...)
-            );
+            ));
+            if constexpr (std::is_void_v<Propagated>)
+            {
+                std::apply(
+                    [&](auto const &... rest) {
+                        recursion.propagate(carrying, dt, rest...);
+                    },
+                    internal::inputsWhere<false>(inputs...)
+                );
+            }
+            else
+            {
+                auto const propagated = std::apply(
+                    [&](auto const &... rest) {
+                        return recursion.propagate(carrying, dt, rest...);
+                    },
+                    internal::inputsWhere<false>(inputs...)
+                );
+                if (!propagated)
+                {
+                    return Result{std::unexpected{propagated.error()}};
+                }
+            }
             auto result = recursion.update(carrying, measurement);
             // An update that fails or is rejected leaves the carrying state as propagated, so the state is the
             // propagation then, as propagate() and update() in turn leave it.
-            Eigen::Index const differences = state.differenceDimension();
-            state.setMean(carrying.mean().head(state.valueDimension()));
-            state.setCovariance(carrying.covarianceLower().topLeftCorner(differences, differences));
+            state = internal::carriedBack(state, carrying);
             return result;
         }
         else

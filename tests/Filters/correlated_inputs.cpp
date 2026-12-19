@@ -3,9 +3,14 @@
 // sees its correlation with the propagated state: one reading that drives the dynamics and enters the measurement,
 // and process noise correlated with the measurement noise, as one input over both noises. The references are the
 // Kalman filter in plain Eigen: on the state augmented with the input, and in the form with the cross-covariance
-// of the two noises in the gain (#69).
+// of the two noises in the gain (#69). The square-root, U-D, and information forms carry the input in their own
+// factors, and equal the covariance form.
 
+#include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
+#include <EmrysFilter/Filters/SqrtInfoFilter.h>
+#include <EmrysFilter/Filters/SqrtKalmanFilter.h>
+#include <EmrysFilter/Filters/UdKalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -35,6 +40,10 @@ struct Odometry : Linear<1>
 
 // The process noise on the position and the velocity, then the measurement noise, as one input.
 struct Noises : Linear<3>
+{};
+
+// The process noise on the position and the velocity alone.
+struct ProcessNoise : Linear<2>
 {};
 
 using Vector1 = Eigen::Matrix<double, 1, 1>;
@@ -105,6 +114,49 @@ expectNear(GaussianParams<State> const & actual, GaussianParams<State> const & e
     EXPECT_TRUE(actualCov.isApprox(expectedCov, 1e-12)) << name << "\n" << actualCov;
 }
 
+// The process noise on the position and the velocity correlated with the noise of a position fix, as one input.
+GaussianParams<Noises>
+makeNoises()
+{
+    Eigen::Matrix3d noiseCov;
+    noiseCov << 0.05, 0.01, 0.03, 0.01, 0.2, -0.04, 0.03, -0.04, 0.3;
+    return {Eigen::Vector3d::Zero(), noiseCov};
+}
+
+auto const noisy = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double step) {
+        auto const w = Emrys::block<Noises>(inSpace, x);
+        auto y = Emrys::zeros<T>(outSpace);
+        Emrys::block<Position>(outSpace, y) =
+            Emrys::block<Position>(inSpace, x) + step * Emrys::block<Velocity>(inSpace, x) + w.template head<1>();
+        Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + w.template segment<1>(1);
+        return y;
+    },
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Noises>),
+    Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+);
+
+// The same dynamics, driven by the process noise alone.
+auto const processNoisy = Emrys::processModel(
+    []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double step) {
+        auto const w = Emrys::block<ProcessNoise>(inSpace, x);
+        auto y = Emrys::zeros<T>(outSpace);
+        Emrys::block<Position>(outSpace, y) =
+            Emrys::block<Position>(inSpace, x) + step * Emrys::block<Velocity>(inSpace, x) + w.template head<1>();
+        Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + w.template tail<1>();
+        return y;
+    },
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<ProcessNoise>),
+    Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+);
+
+auto const fix = Emrys::measurementModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        return Eigen::Matrix<T, 1, 1>{Emrys::block<Position>(inSpace, x)(0) + Emrys::block<Noises>(inSpace, x)(2)};
+    },
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Noises>)
+);
+
 }  // namespace
 
 // One odometry reading drives the velocity and enters the measurement: step() equals the Kalman filter on the
@@ -150,30 +202,10 @@ TEST(CorrelatedInputs, FixedStepCarriesTheInput)
 // cross-covariance, K = (P H^T + S)(H P H^T + R + H S + S^T H^T)^{-1}, written in plain Eigen.
 TEST(CorrelatedInputs, CorrelatedNoiseEqualsTheCrossCovarianceGain)
 {
-    Eigen::Matrix2d const q{{0.05, 0.01}, {0.01, 0.2}};
-    Eigen::Vector2d const s{0.03, -0.04};
-    double const r = 0.3;
-    Eigen::Matrix3d noiseCov;
-    noiseCov << q, s, s.transpose(), r;
-    auto const noises = GaussianParams<Noises>{Eigen::Vector3d::Zero(), noiseCov};
-    auto const noisy = Emrys::processModel(
-        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double step) {
-            auto const w = Emrys::block<Noises>(inSpace, x);
-            auto y = Emrys::zeros<T>(outSpace);
-            Emrys::block<Position>(outSpace, y) =
-                Emrys::block<Position>(inSpace, x) + step * Emrys::block<Velocity>(inSpace, x) + w.template head<1>();
-            Emrys::block<Velocity>(outSpace, y) = Emrys::block<Velocity>(inSpace, x) + w.template segment<1>(1);
-            return y;
-        },
-        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Noises>),
-        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
-    );
-    auto const fix = Emrys::measurementModel(
-        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
-            return Eigen::Matrix<T, 1, 1>{Emrys::block<Position>(inSpace, x)(0) + Emrys::block<Noises>(inSpace, x)(2)};
-        },
-        Emrys::reads(Emrys::path<Position>, Emrys::path<Noises>)
-    );
+    auto const noises = makeNoises();
+    Eigen::Matrix2d const q = noises.covarianceLower().topLeftCorner<2, 2>().selfadjointView<Eigen::Lower>();
+    Eigen::Vector2d const s = noises.covarianceLower().block<1, 2>(2, 0).transpose();
+    double const r = noises.covarianceLower()(2, 2);
 
     auto const prior = makePrior();
     Eigen::Matrix2d const f{{1.0, timeStep}, {0.0, 1.0}};
@@ -211,4 +243,67 @@ TEST(CorrelatedInputs, WithoutAnInputIsTheTwoCalls)
     ASSERT_TRUE(twice.update(Emrys::observe(position, reading)));
     EXPECT_EQ(stepped.state().mean(), twice.state().mean());
     EXPECT_EQ(stepped.state().covarianceLower(), twice.state().covarianceLower());
+}
+
+// Every form carries the input in its own factors and equals the covariance form's step: with the shared odometry
+// reading, and with the correlated noises. The information forms' update takes the inverse of the measurement's own
+// noise, which a measurement whose noise is all in the input does not have; they take the correlated noises as the
+// process noise w alone, carried, and the measurement noise as its regression on w, S^T Q^{-1} w, read from the
+// input, plus noise of its own independent of w, of variance R - S^T Q^{-1} S, which is the same model.
+TEST(CorrelatedInputs, EveryFormEqualsTheCovarianceForm)
+{
+    auto const expectEveryForm =
+        [](auto const & expected, auto const & model, auto const & measurement, auto const & input, char const * name) {
+            auto const compare = [&](auto filter, char const * form) {
+                auto const result = filter.step(timeStep, measurement, input);
+                ASSERT_TRUE(result) << name << ", " << form;
+                EXPECT_TRUE(result->accepted) << name << ", " << form;
+                auto const actual = Emrys::toGaussian(filter.state());
+                ASSERT_TRUE(actual) << name << ", " << form;
+                EXPECT_TRUE(actual->mean().isApprox(expected.mean(), 1e-10)) << name << ", " << form;
+                Eigen::Matrix2d const actualCov = actual->covarianceLower().template selfadjointView<Eigen::Lower>();
+                Eigen::Matrix2d const expectedCov = expected.covarianceLower().template selfadjointView<Eigen::Lower>();
+                EXPECT_TRUE(actualCov.isApprox(expectedCov, 1e-10)) << name << ", " << form << "\n" << actualCov;
+            };
+            compare(Emrys::KalmanFilter{model, makePrior()}, "covariance");
+            compare(Emrys::SqrtKalmanFilter{model, *Emrys::toSqrt(makePrior())}, "square root");
+            compare(Emrys::UdKalmanFilter{model, *Emrys::toUd(makePrior())}, "U-D");
+            compare(Emrys::InfoFilter{model, *Emrys::toInfo(makePrior())}, "information");
+            compare(Emrys::SqrtInfoFilter{model, *Emrys::toSqrtInfo(makePrior())}, "square-root information");
+        };
+    expectEveryForm(
+        augmentedReference(),
+        driven,
+        Emrys::observe(methods::linearized(), slip, reading),
+        odometry,
+        "odometry"
+    );
+
+    auto covariance = Emrys::KalmanFilter{noisy, makePrior()};
+    ASSERT_TRUE(covariance.step(timeStep, Emrys::observe(methods::linearized(), fix, reading), makeNoises()));
+    auto const expected = covariance.state();
+
+    auto const noises = makeNoises();
+    Eigen::Matrix2d const q = noises.covarianceLower().topLeftCorner<2, 2>().selfadjointView<Eigen::Lower>();
+    Eigen::Vector2d const s = noises.covarianceLower().block<1, 2>(2, 0).transpose();
+    Eigen::RowVector2d const regression = (q.ldlt().solve(s)).transpose();
+    double const ownVariance = noises.covarianceLower()(2, 2) - (regression * s)(0);
+    auto const processNoise = GaussianParams<ProcessNoise>{Eigen::Vector2d::Zero(), q};
+    auto const regressed = Emrys::measurementModel(
+        [regression]<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            auto const w = Emrys::block<ProcessNoise>(inSpace, x);
+            return Eigen::Matrix<T, 1, 1>{
+                Emrys::block<Position>(inSpace, x)(0) + T(regression(0)) * w(0) + T(regression(1)) * w(1)
+            };
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<ProcessNoise>),
+        Emrys::additiveNoise(Vector1{ownVariance})
+    );
+    expectEveryForm(
+        expected,
+        processNoisy,
+        Emrys::observe(methods::linearized(), regressed, reading),
+        processNoise,
+        "correlated noises, regressed"
+    );
 }
