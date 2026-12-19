@@ -10,6 +10,11 @@ exceptions, to `pr`. The change is the diff from the merge base
 with the stage's branch to the working tree, untracked files included. Prints each required check,
 its reason, and its command, then the checks a later stage adds.
 
+Before `land`, while working, `work` names the test files to build and run each as a program of its own
+(test.<directory>.<file>, outside `all`): those changed, and those named after a changed header in its area
+(KalmanFilter.h: tests/Filters/kalman_filter*.cpp), or, when none is, those of its area that include it.
+
+    python tools/required_checks.py work        # against next
     python tools/required_checks.py land        # against next
     python tools/required_checks.py pr          # against origin/dev
     python tools/required_checks.py pr --base <branch>
@@ -221,14 +226,70 @@ def reason(check, stage, paths):
     return None
 
 
+def snake(name):
+    """KalmanFilter -> kalman_filter."""
+    return re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
+
+
+def unit_test_files():
+    """Returns the test files that are programs of their own (tests/CMakeLists.txt, emrys_filter_unit_tests()),
+    by path under tests/."""
+    text = (ROOT / 'tests' / 'CMakeLists.txt').read_text(encoding='utf-8')
+    files = []
+    for block in re.findall(r'^\s*emrys_filter_unit_tests\(\w+\n(.*?)\n\s*\)', text, re.MULTILINE | re.DOTALL):
+        files += [line.strip() for line in block.splitlines() if line.strip().endswith('.cpp')]
+    return files
+
+
+def work_programs(paths):
+    """Returns the per-file test programs to build while working on the change `paths`, each with why: the
+    changed test files, those that include a changed test header, and for each changed header the test files
+    named after it in its area (KalmanFilter.h: tests/Filters/kalman_filter*.cpp), or, when none is, those of
+    its area that include it by name."""
+    files = unit_test_files()
+    text = {f: (ROOT / 'tests' / f).read_text(encoding='utf-8', errors='replace') for f in files}
+    chosen = {}
+    for path in paths:
+        if path.startswith('tests/') and path[len('tests/'):] in text:
+            chosen.setdefault(path[len('tests/'):], 'changed')
+        elif path.startswith('tests/') and path.endswith('.h'):
+            local = path[len('tests/'):]
+            name = pathlib.PurePosixPath(local).name
+            for f in files:
+                if re.search(rf'#include\s+"([\w/]*/)?{re.escape(name)}"', text[f]):
+                    chosen.setdefault(f, f'includes {local}')
+        match = re.match(r'^include/EmrysFilter/(\w+)/(\w+)\.h$', path)
+        if not match:
+            continue
+        area, stem = match.groups()
+        named = [f for f in files if f.startswith(f'{area}/') and
+                 pathlib.PurePosixPath(f).stem.startswith(snake(stem))]
+        including = [f for f in files if f.startswith(f'{area}/') and
+                     re.search(rf'#include\s+<EmrysFilter/{area}/{stem}\.h>', text[f])]
+        for f in named or including:
+            chosen.setdefault(f, f'{"named after" if named else "includes"} {area}/{stem}.h')
+    return {'test.' + f[:-len('.cpp')].replace('/', '.'): why for f, why in sorted(chosen.items())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('stage', choices=STAGES[:2])
+    parser.add_argument('stage', choices=['work', *STAGES[:2]])
     parser.add_argument('--base', help='the branch to compare with (default: next for land, origin/dev for pr)')
     parser.add_argument('--ci-inputs', action='store_true',
                         help='print the CI inputs that run the required checks, as one line of JSON')
     arguments = parser.parse_args()
-    paths = change(arguments.base or BASES[arguments.stage])
+    paths = change(arguments.base or BASES['land' if arguments.stage == 'work' else arguments.stage])
+    if arguments.stage == 'work':
+        programs = work_programs(paths)
+        if not programs:
+            print('No test file is named after, or includes, a changed header; build the clang preset.')
+            return 0
+        print(f'{len(paths)} paths changed; while working, build and run with the clang preset:')
+        for program, why in programs.items():
+            print(f'  {program}: {why}')
+        print(f'      cmake --build --preset clang --target {" ".join(programs)}')
+        print('      then run each build/clang/tests/test.<file>, and at land the clang workflow')
+        return 0
     if arguments.ci_inputs:
         ticked = {name for check in CHECKS if paths and reason(check, arguments.stage, paths)
                   for name in CI_INPUTS[check.name]}
