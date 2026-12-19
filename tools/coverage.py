@@ -2,12 +2,21 @@
 source-based coverage.
 
     python tools/coverage.py <build directory> [-j N] [--summary FILE] [--html DIRECTORY]
+                             [--doxygen DIRECTORY] [--save FILE]
+    python tools/coverage.py --merge FILE... [--summary FILE] [--doxygen DIRECTORY] [--output DIRECTORY]
 
-The build directory is a clang-coverage build (CMakePresets.json), whose programs write a profile
-when they exit. The script clears the profiles of earlier runs, runs every test with ctest, merges
-the profiles with llvm-profdata, and reads from llvm-cov the coverage of include/EmrysFilter/ by
-every program ctest ran: the tests, the benchmarks' agreement tests, and the examples. It finds the
-LLVM tools beside the compiler that built the programs, else on PATH.
+The build directory is a build whose programs write a profile when they exit: clang-coverage
+(CMakePresets.json), or clang-checked, which also runs them under the sanitizers. The script clears
+the profiles of earlier runs, runs every test with ctest, merges the profiles with llvm-profdata,
+and reads from llvm-cov the coverage of include/EmrysFilter/ by every program ctest ran: the tests,
+the benchmarks' agreement tests, and the examples. It finds the LLVM tools beside the compiler that
+built the programs, else on PATH.
+
+What it reads is a set of tables keyed by source location, which --save writes as JSON in place of
+the report; --merge reads such files, from the shards of one build (EMRYS_FILTER_TEST_SHARD), and
+reports their union as one build's: a region counts as executed when a shard executed it, an
+instantiation, known by its mangled name, counts once however many shards hold it, and a line is
+llvm-cov's, executed when a shard's count for it is not zero.
 
 The counts are per instantiation, merged by source location. A region is executed when it runs in
 at least one instantiation, and a branch outcome likewise; a function is run when at least one of
@@ -109,12 +118,21 @@ def test_programs(build, tests):
 
 
 @functools.cache
-def area(filename):
-    """Returns the layer of a header, or UMBRELLA, or None for a file outside the headers."""
+def relative(filename):
+    """Returns a header's path from the repository, as include/EmrysFilter/..., or None for a file
+    outside the headers."""
     try:
-        parts = pathlib.Path(os.path.realpath(filename)).relative_to(HEADERS).parts
+        return pathlib.Path(os.path.realpath(filename)).relative_to(REPOSITORY).as_posix()
     except ValueError:
         return None
+
+
+def area(path):
+    """Returns the layer of a header given by its path from the repository, or UMBRELLA, or None for
+    a file outside the headers."""
+    if path is None or not path.startswith('include/EmrysFilter/'):
+        return None
+    parts = path.split('/')[2:]
     return parts[0] if len(parts) > 1 else UMBRELLA
 
 
@@ -127,10 +145,10 @@ def code_regions(function):
 
 
 @functools.cache
-def constant_initializers(filename):
+def constant_initializers(path):
     """Returns the sorted (start, end) positions, as (line, column) from 1, of the initializers of
     the file's constexpr variables, which the compiler evaluates and never runs."""
-    text = pathlib.Path(filename).read_text(encoding='utf-8')
+    text = (REPOSITORY / path).read_text(encoding='utf-8')
     starts = [0] + [m.end() for m in re.finditer('\n', text)]
 
     def position(offset):
@@ -153,67 +171,96 @@ def constant_initializers(filename):
     return spans
 
 
-def in_constant_initializer(filename, line, column):
-    spans = constant_initializers(filename)
+def in_constant_initializer(path, line, column):
+    spans = constant_initializers(path)
     index = bisect.bisect_right(spans, ((line, column), (line, column))) - 1
     return index >= 0 and spans[index][0] <= (line, column) <= spans[index][1]
 
 
-def tally(export):
-    """Merges the instantiations of llvm-cov's export by source location; returns the counts by
-    area, the regions not executed by file, and the number of instantiations. A region or branch
-    is keyed by where it starts: a program whose macros differ, as the assertion override's does,
-    can end the same region elsewhere."""
-    regions = {}         # (file, line, column) -> executed
-    outcomes = {}        # (file, line, column, outcome) -> executed
-    functions = {}       # (file, line, column) of the function -> run
-    instantiations = collections.Counter()  # area -> [instantiated, run]
-    run_instantiations = collections.Counter()
+def tables(export, lcov):
+    """Reads llvm-cov's export and its lcov export into tables keyed by source location, each file
+    by its path from the repository: regions and branch outcomes, executed or not; functions, run or
+    not; instantiations by mangled name, with their area and whether they ran; the lines with a
+    count, executed or not; and the first line of each instantiation, by file. A region or branch is
+    keyed by where it starts: a program whose macros differ, as the assertion override's does, can
+    end the same region elsewhere."""
+    regions, outcomes, functions, instantiations, lines = {}, {}, {}, {}, {}
+    starts = collections.defaultdict(set)
     for function in export['functions']:
-        filenames = function['filenames']
+        filenames = [relative(f) for f in function['filenames']]
         expansions, code = code_regions(function)
         if not code:
             continue
         # A function's first code region is its body, in its own file.
         first = code[0]
-        home = area(filenames[first[5]])
-        if home is None:
+        home = filenames[first[5]]
+        if area(home) is None:
             continue
-        key = (filenames[first[5]], first[0], first[1])
+        starts[home].add(first[0])
+        key = f'{home}:{first[0]}:{first[1]}'
         functions[key] = functions.get(key, False) or function['count'] > 0
-        instantiations[home] += 1
-        run_instantiations[home] += function['count'] > 0
+        name = function['name']
+        instantiations[name] = [area(home), (name in instantiations and instantiations[name][1])
+                                or function['count'] > 0]
         for line, column, _, _, count, file_id in (r[:6] for r in code):
-            if area(filenames[file_id]) is not None and not in_constant_initializer(filenames[file_id], line, column):
-                key = (filenames[file_id], line, column)
+            path = filenames[file_id]
+            if area(path) is not None and not in_constant_initializer(path, line, column):
+                key = f'{path}:{line}:{column}'
                 regions[key] = regions.get(key, False) or count > 0
         for branch in function.get('branches', []):
             line, column, _, _, true_count, false_count, file_id = branch[:7]
-            if (file_id not in expansions and area(filenames[file_id]) is not None
-                    and not in_constant_initializer(filenames[file_id], line, column)):
+            path = filenames[file_id]
+            if (file_id not in expansions and area(path) is not None
+                    and not in_constant_initializer(path, line, column)):
                 for outcome, count in (('true', true_count), ('false', false_count)):
-                    key = (filenames[file_id], line, column, outcome)
+                    key = f'{path}:{line}:{column}:{outcome}'
                     outcomes[key] = outcomes.get(key, False) or count > 0
+    path = None
+    for record in lcov.splitlines():
+        if record.startswith('SF:'):
+            path = relative(record[3:])
+        elif record.startswith('DA:') and area(path) is not None:
+            line, count = record[3:].split(',')[:2]
+            key = f'{path}:{line}'
+            lines[key] = lines.get(key, False) or int(count) > 0
+    return {'regions': regions, 'branches': outcomes, 'functions': functions,
+            'instantiations': instantiations, 'lines': lines,
+            'starts': {path: sorted(found) for path, found in starts.items()}}
 
+
+def merge(saved):
+    """Returns the union of tables(): an entry is executed when it is in any."""
+    merged = {'regions': {}, 'branches': {}, 'functions': {}, 'instantiations': {}, 'lines': {},
+              'starts': {}}
+    for one in saved:
+        for name in ('regions', 'branches', 'functions', 'lines'):
+            table = merged[name]
+            for key, executed in one[name].items():
+                table[key] = table.get(key, False) or executed
+        for name, (home, run) in one['instantiations'].items():
+            merged['instantiations'][name] = [home, merged['instantiations'].get(name, [home, False])[1] or run]
+        for path, lines in one['starts'].items():
+            merged['starts'][path] = sorted(set(merged['starts'].get(path, [])) | set(lines))
+    return merged
+
+
+def tally(found):
+    """Returns the counts by area of tables() and the regions not executed, by file."""
     counts = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
-    for name, table in (('regions', regions), ('branches', outcomes), ('functions', functions)):
-        for key, executed in table.items():
-            entry = counts[area(key[0])][name]
+    for name in ('regions', 'branches', 'functions', 'lines'):
+        for key, executed in found[name].items():
+            entry = counts[area(key.split(':')[0])][name]
             entry[0] += executed
             entry[1] += 1
-    for name in instantiations:
-        counts[name]['instantiations'] = [run_instantiations[name], instantiations[name]]
-    for file in export['files']:
-        name = area(file['filename'])
-        if name is not None:
-            lines = file['summary']['lines']
-            entry = counts[name]['lines']
-            entry[0] += lines['covered']
-            entry[1] += lines['count']
+    for home, run in found['instantiations'].values():
+        entry = counts[home]['instantiations']
+        entry[0] += run
+        entry[1] += 1
     unexecuted = collections.defaultdict(list)
-    for key, executed in regions.items():
+    for key, executed in found['regions'].items():
         if not executed:
-            unexecuted[key[0]].append(key[1:3])
+            path, line, column = key.split(':')
+            unexecuted[path].append((int(line), int(column)))
     return counts, unexecuted
 
 
@@ -247,26 +294,20 @@ def source_lines(file):
     return file.read_text(encoding='utf-8').splitlines()
 
 
-def uninstantiated(export, xml):
+def uninstantiated(found, xml):
     """Returns the number of public functions by area and those not instantiated, by file."""
-    starts = collections.defaultdict(list)  # file -> the first line of each instantiation
-    for function in export['functions']:
-        _, code = code_regions(function)
-        if code:
-            starts[os.path.realpath(function['filenames'][code[0][5]])].append(code[0][0])
-    for lines in starts.values():
-        lines.sort()
     counts = collections.defaultdict(lambda: [0, 0])
     missing = collections.defaultdict(list)
     for file, first, last, name in public_functions(xml):
-        lines = starts.get(os.path.realpath(file), [])
+        path = relative(file)
+        lines = found['starts'].get(path, [])
         index = bisect.bisect_left(lines, first)
         instantiated = index < len(lines) and lines[index] <= last
-        entry = counts[area(file)]
+        entry = counts[area(path)]
         entry[0] += instantiated
         entry[1] += 1
         if not instantiated:
-            missing[str(file)].append((first, name))
+            missing[path].append((first, name))
     return counts, missing
 
 
@@ -294,25 +335,14 @@ def report(counts, unexecuted, entities):
     rows.append('| **All** | ' + ' | '.join(f'**{percent(total[c])}**' for c in columns) + ' |')
     rows += ['', '| File | Regions not executed |', '|---|---|']
     worst = sorted(unexecuted.items(), key=lambda item: -len(item[1]))[:15]
-    for filename, places in worst:
-        relative = pathlib.Path(os.path.realpath(filename)).relative_to(HEADERS.parent).as_posix()
-        rows.append(f'| {relative} | {len(places)} |')
+    for path, places in worst:
+        rows.append(f'| {path} | {len(places)} |')
     return '\n'.join(['## Coverage of include/EmrysFilter/', ''] + rows) + '\n'
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('build', type=pathlib.Path)
-    parser.add_argument('-j', '--jobs', type=int, help='tests ctest runs at once')
-    parser.add_argument('--summary', type=pathlib.Path, help='a file to append the report to')
-    parser.add_argument('--html', type=pathlib.Path, help='a directory for the annotated sources')
-    parser.add_argument('--doxygen', type=pathlib.Path,
-                        help='the XML directory of a Doxygen build, to check the public entities')
-    arguments = parser.parse_args()
-    build = arguments.build.resolve()
-
-    if arguments.doxygen and not (arguments.doxygen / 'index.xml').is_file():
-        sys.exit(f'{arguments.doxygen} holds no Doxygen XML; build the docs target first')
+def measure(build, jobs, html):
+    """Runs the build's tests and returns whether they passed and their tables(), writing llvm-cov's
+    annotated sources to html if given."""
     compiler = cached_compiler(build)
     profdata = llvm_tool('llvm-profdata', compiler)
     cov = llvm_tool('llvm-cov', compiler)
@@ -323,13 +353,13 @@ def main():
     # %m merges the profiles of every run of one program into one file as they exit.
     environment = dict(os.environ, LLVM_PROFILE_FILE=str(profiles / '%m.profraw'))
     command = ['ctest', '--test-dir', str(build), '--output-on-failure']
-    if arguments.jobs:
-        command += ['-j', str(arguments.jobs)]
+    if jobs:
+        command += ['-j', str(jobs)]
     passed = subprocess.run(command, env=environment).returncode == 0
 
     raw = sorted(profiles.glob('*.profraw'))
     if not raw:
-        sys.exit('the tests wrote no profiles; build with the clang-coverage preset')
+        sys.exit('the tests wrote no profiles; build with the clang-coverage or clang-checked preset')
     merged = build / 'coverage.profdata'
     subprocess.run([profdata, 'merge', '-sparse', '-o', str(merged)] + [str(p) for p in raw],
                    check=True)
@@ -340,17 +370,56 @@ def main():
     common = [f'-instr-profile={merged}'] + objects + [str(HEADERS)]
     exported = subprocess.run([cov, 'export', '-skip-expansions'] + common,
                               check=True, stdout=subprocess.PIPE, text=True)
-    export = json.loads(exported.stdout)['data'][0]
-    counts, unexecuted = tally(export)
+    lcov = subprocess.run([cov, 'export', '-format=lcov', '-skip-functions'] + common,
+                          check=True, stdout=subprocess.PIPE, text=True)
+    found = tables(json.loads(exported.stdout)['data'][0], lcov.stdout)
+    if html:
+        subprocess.run([cov, 'show', '-format=html', f'-output-dir={html}',
+                        '-show-line-counts-or-regions', '-show-branches=count',
+                        '-show-instantiations=false', '-project-title=EmrysFilter'] + common,
+                       check=True)
+    return passed, found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('build', type=pathlib.Path, nargs='?')
+    parser.add_argument('-j', '--jobs', type=int, help='tests ctest runs at once')
+    parser.add_argument('--summary', type=pathlib.Path, help='a file to append the report to')
+    parser.add_argument('--html', type=pathlib.Path, help='a directory for the annotated sources')
+    parser.add_argument('--doxygen', type=pathlib.Path,
+                        help='the XML directory of a Doxygen build, to check the public entities')
+    parser.add_argument('--save', type=pathlib.Path, help='write the tables to this file, not the report')
+    parser.add_argument('--merge', type=pathlib.Path, nargs='+', help='report the union of saved tables')
+    parser.add_argument('--output', type=pathlib.Path,
+                        help='where --merge writes coverage_unexecuted.txt and coverage_uninstantiated.txt')
+    arguments = parser.parse_args()
+    if (arguments.build is None) == (arguments.merge is None):
+        parser.error('give a build directory or --merge')
+    if arguments.doxygen and not (arguments.doxygen / 'index.xml').is_file():
+        sys.exit(f'{arguments.doxygen} holds no Doxygen XML; build the docs target first')
+
+    if arguments.merge:
+        passed = True
+        found = merge(json.loads(file.read_text(encoding='utf-8')) for file in arguments.merge)
+        output = arguments.output or pathlib.Path.cwd()
+    else:
+        build = arguments.build.resolve()
+        passed, found = measure(build, arguments.jobs, arguments.html)
+        output = build
+        if arguments.save:
+            arguments.save.write_text(json.dumps(found), encoding='utf-8')
+            sys.exit(0 if passed else 1)
+
+    counts, unexecuted = tally(found)
     if arguments.doxygen:
-        entities, missing = uninstantiated(export, arguments.doxygen)
+        entities, missing = uninstantiated(found, arguments.doxygen)
         for name, entry in entities.items():
             counts[name]['entities'] = entry
-        with (build / 'coverage_uninstantiated.txt').open('w', encoding='utf-8') as listing:
-            for filename in sorted(missing):
-                relative = pathlib.Path(filename).relative_to(HEADERS.parent).as_posix()
-                for line, name in sorted(missing[filename]):
-                    listing.write(f'{relative}:{line}: {name}\n')
+        with (output / 'coverage_uninstantiated.txt').open('w', encoding='utf-8') as listing:
+            for path in sorted(missing):
+                for line, name in sorted(missing[path]):
+                    listing.write(f'{path}:{line}: {name}\n')
 
     text = report(counts, unexecuted, arguments.doxygen is not None)
     text += (f'\nNegative compile tests: {negative_tests()}, each a misuse that must fail to '
@@ -359,16 +428,10 @@ def main():
     if arguments.summary:
         with arguments.summary.open('a', encoding='utf-8') as summary:
             summary.write(text)
-    with (build / 'coverage_unexecuted.txt').open('w', encoding='utf-8') as listing:
-        for filename in sorted(unexecuted):
-            relative = pathlib.Path(os.path.realpath(filename)).relative_to(HEADERS.parent)
-            for line, column in sorted(unexecuted[filename]):
-                listing.write(f'{relative.as_posix()}:{line}:{column}\n')
-    if arguments.html:
-        subprocess.run([cov, 'show', '-format=html', f'-output-dir={arguments.html}',
-                        '-show-line-counts-or-regions', '-show-branches=count',
-                        '-show-instantiations=false', '-project-title=EmrysFilter'] + common,
-                       check=True)
+    with (output / 'coverage_unexecuted.txt').open('w', encoding='utf-8') as listing:
+        for path in sorted(unexecuted):
+            for line, column in sorted(unexecuted[path]):
+                listing.write(f'{path}:{line}:{column}\n')
     sys.exit(0 if passed else 1)
 
 

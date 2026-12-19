@@ -22,11 +22,13 @@
     },
     {
       "name": "gcc",
-      "displayName": "GCC (Ninja)",
+      "displayName": "GCC (Ninja), the tests at -O2 with assertions",
       "inherits": "base",
       "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O2",
         "EMRYS_FILTER_TEST_COMPILE_ERRORS": "ON"
       }
     },
@@ -53,6 +55,16 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
     {
+      "name": "clang-checked",
+      "displayName": "Clang (Ninja), the sanitizers and coverage at once (run tools/coverage.py)",
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -fprofile-instr-generate -fcoverage-mapping",
+        "EMRYS_FILTER_TEST_COMPILE_ERRORS": "OFF"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
       "name": "clang-coverage",
       "displayName": "Clang (Ninja), source-based coverage (run tools/coverage.py)",
       "inherits": "clang",
@@ -66,6 +78,7 @@
       "displayName": "GCC (Ninja), without exceptions or RTTI",
       "inherits": "gcc",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_CXX_FLAGS": "-fno-exceptions -fno-rtti",
         "EMRYS_FILTER_TEST_COMPILE_ERRORS": "OFF",
         "EMRYS_FILTER_BENCHMARK_KALMANIF": "OFF"
@@ -111,7 +124,12 @@
       }
     },
     { "name": "clang-bench", "displayName": "Clang (Ninja), release benchmarks", "inherits": ["bench", "clang"] },
-    { "name": "gcc-bench", "displayName": "GCC (Ninja), release benchmarks", "inherits": ["bench", "gcc"] },
+    {
+      "name": "gcc-bench",
+      "displayName": "GCC (Ninja), release benchmarks",
+      "inherits": ["bench", "gcc"],
+      "cacheVariables": { "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG" }
+    },
     { "name": "msvc-bench", "displayName": "MSVC (Ninja), release benchmarks", "inherits": ["bench", "msvc"] }
   ],
   "buildPresets": [
@@ -119,6 +137,7 @@
     { "name": "gcc", "configurePreset": "gcc" },
     { "name": "msvc", "configurePreset": "msvc" },
     { "name": "clang-sanitize", "configurePreset": "clang-sanitize" },
+    { "name": "clang-checked", "configurePreset": "clang-checked" },
     { "name": "clang-coverage", "configurePreset": "clang-coverage" },
     { "name": "clang-compile-errors", "configurePreset": "clang", "targets": ["emrys_filter_compile_errors"] },
     { "name": "gcc-compile-errors", "configurePreset": "gcc", "targets": ["emrys_filter_compile_errors"] },
@@ -227,6 +246,13 @@
         { "type": "configure", "name": "clang-sanitize" },
         { "type": "build", "name": "clang-sanitize" },
         { "type": "test", "name": "clang-sanitize" }
+      ]
+    },
+    {
+      "name": "clang-checked",
+      "steps": [
+        { "type": "configure", "name": "clang-checked" },
+        { "type": "build", "name": "clang-checked" }
       ]
     },
     {
