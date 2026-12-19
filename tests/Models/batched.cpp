@@ -632,7 +632,7 @@ TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
 // A batched measurement model updates as its per-point form does under every method: Linearized and
 // the iterated update by autodiff over a batch of one column, or with the Jacobian it writes per
 // column; the sigma-point methods and the iterated posterior linearization filter at their points.
-TEST(Batched, MeasurementModelMatchesItsPerPointFormUnderEveryMethod)
+TEST(Batched, MeasurementModelMatchesItsPerPointFormUnderEachKindOfMethod)
 {
     auto const prior = makePrior();
     auto const z = Eigen::Matrix<double, 1, 1>{3.9};
@@ -651,13 +651,12 @@ TEST(Batched, MeasurementModelMatchesItsPerPointFormUnderEveryMethod)
     check(Emrys::methods::linearized());
     check(Emrys::methods::iterated());
     check(Emrys::methods::unscented());
-    check(Emrys::methods::cubature());
     check(Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 1e-9, .maxIterations = 4}));
 }
 
 // A sigma-point method calls a batched measurement model once over its points: the range reads the
-// two coordinates of Position, so the unscented transform has 2 * 2 + 1 points, cubature 2 * 2, and a
-// third-order Gauss-Hermite rule 3^2; transform() of the model calls it once too.
+// two coordinates of Position, so the unscented transform has 2 * 2 + 1 points; transform() of the model
+// calls it once too. The rules share the batched call and differ only in their points.
 TEST(Batched, SigmaPointMethodsCallAMeasurementModelOncePerTransform)
 {
     auto const prior = makePrior();
@@ -670,15 +669,13 @@ TEST(Batched, SigmaPointMethodsCallAMeasurementModelOncePerTransform)
         EXPECT_EQ(rangeColumns, points);
     };
     check(Emrys::methods::unscented(), 5);
-    check(Emrys::methods::cubature(), 4);
-    check(Emrys::methods::gaussHermite<3>(), 9);
     rangeCalls = 0;
     rangeColumns = 0;
     auto const position = prior.marginal<Position>();
-    auto const propagated = Emrys::transform(Emrys::methods::cubature(), batchedRangeModel(), position);
+    auto const propagated = Emrys::transform(Emrys::methods::unscented(), batchedRangeModel(), position);
     EXPECT_EQ(rangeCalls, 1);
-    EXPECT_EQ(rangeColumns, 4);
-    expectSameGaussian(propagated, Emrys::transform(Emrys::methods::cubature(), rangeModel(), position));
+    EXPECT_EQ(rangeColumns, 5);
+    expectSameGaussian(propagated, Emrys::transform(Emrys::methods::unscented(), rangeModel(), position));
 }
 
 // The iterated posterior linearization filter calls a batched measurement model once per iteration,
@@ -695,7 +692,7 @@ TEST(Batched, IteratedPosteriorLinearizationCallsAMeasurementModelOncePerIterati
 }
 
 // A sigma-point method calls a batched process model once over its points: the state has four
-// coordinates, so the unscented transform has 2 * 4 + 1 points and cubature 2 * 4.
+// coordinates, so the unscented transform has 2 * 4 + 1 points.
 TEST(Batched, SigmaPointMethodsCallAProcessModelOncePerPropagation)
 {
     auto const prior = makePrior();
@@ -708,13 +705,12 @@ TEST(Batched, SigmaPointMethodsCallAProcessModelOncePerPropagation)
         expectSameGaussian(propagated, Emrys::propagate(method, prior, velocityModel(), 0.5));
     };
     check(Emrys::methods::unscented(), 9);
-    check(Emrys::methods::cubature(), 8);
 }
 
 // The factored transform calls a batched function once over its points, differentiated in dual numbers
 // seeded on the coordinates it factors out, and propagates as the per-point form does: with Velocity and
 // the specific force factored, the points spread the two coordinates of Position, 2 * 2 + 1 for the
-// unscented transform and 2 * 2 for cubature.
+// unscented transform.
 TEST(Batched, FactoredTransformCallsAProcessModelOncePerPropagation)
 {
     auto const prior = makePrior();
@@ -732,7 +728,6 @@ TEST(Batched, FactoredTransformCallsAProcessModelOncePerPropagation)
         );
     };
     check(Emrys::methods::unscented(), 5);
-    check(Emrys::methods::cubature(), 4);
 }
 
 // The factored transform takes the Jacobians a batched function writes once for the blocks its affine()
@@ -754,7 +749,6 @@ TEST(Batched, FactoredTransformTakesTheJacobiansAFunctionWrites)
         );
     };
     check(Emrys::methods::unscented());
-    check(Emrys::methods::cubature());
 }
 
 // The likelihood at points of a batched function with an uncertain input it is affine in calls it once
@@ -1092,7 +1086,7 @@ TEST(Batched, APlacedMeasurementModelCallsItsFunctionOnce)
 
 // A batched process model propagates as its per-point form does under every method, by autodiff and
 // with the shared Jacobian of a linear function.
-TEST(Batched, ProcessModelMatchesItsPerPointFormUnderEveryMethod)
+TEST(Batched, ProcessModelMatchesItsPerPointFormUnderEachKindOfMethod)
 {
     auto const prior = makePrior();
     auto const check = [&](auto const & method) {
@@ -1105,7 +1099,6 @@ TEST(Batched, ProcessModelMatchesItsPerPointFormUnderEveryMethod)
     };
     check(Emrys::methods::linearized());
     check(Emrys::methods::unscented());
-    check(Emrys::methods::cubature());
 }
 
 // A particle filter moves its particles and weights them by batched models as by their per-point

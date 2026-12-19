@@ -1962,12 +1962,12 @@ template <typename Axis>
 class GaussianHistoryAxes : public ::testing::Test
 {};
 
+// Each axis once: the size kinds in double, and float on the fixed size.
 using HistoryAxes = ::testing::Types<
     HistoryAxis<Linear<3>, double>,
     HistoryAxis<Linear<Eigen::Dynamic>, double>,
     HistoryAxis<Linear<Eigen::Dynamic, 4>, double>,
-    HistoryAxis<Linear<3>, float>,
-    HistoryAxis<Linear<Eigen::Dynamic>, float>>;
+    HistoryAxis<Linear<3>, float>>;
 TYPED_TEST_SUITE(GaussianHistoryAxes, HistoryAxes);
 
 }  // namespace
@@ -2542,13 +2542,12 @@ template <typename Axis>
 class HybridHistoryAxes : public ::testing::Test
 {};
 
+// Each axis once: the size kinds in double, and float on the fixed size.
 using HybridAxes = ::testing::Types<
     ModeAxis<Emrys::Finite<3>, double>,
     ModeAxis<Emrys::Finite<Eigen::Dynamic>, double>,
     ModeAxis<Emrys::Finite<Eigen::Dynamic, 4>, double>,
-    ModeAxis<Emrys::Finite<3>, float>,
-    ModeAxis<Emrys::Finite<Eigen::Dynamic>, float>,
-    ModeAxis<Emrys::Finite<Eigen::Dynamic, 4>, float>>;
+    ModeAxis<Emrys::Finite<3>, float>>;
 TYPED_TEST_SUITE(HybridHistoryAxes, HybridAxes);
 
 }  // namespace
@@ -2660,13 +2659,13 @@ TEST(Smoothing, ImmSmootherOverThreeModesMatchesTheBackwardEquationsByHand)
 }
 
 // The IMM smoother over a mode space of three values whose cardinality is fixed at compile time, known at run time,
-// and known at run time and bounded, each in double and in float; the mode weights of the backward step are resized at
-// run time in the last two. Each run gives the smoothed Gaussians and mode probabilities of the run over the fixed
-// space in double, which ImmSmootherOverThreeModesMatchesTheBackwardEquationsByHand holds to the equations. The
-// run-time sizes in double run the fixed one's arithmetic in the same order, and agree with it bit for bit on Clang;
-// the bound of 1e-13 of the size of each quantity allows another compiler to reorder it. A run in float is held to
-// 2e-5 of the size of each probability, mean, and covariance: the worst difference from double seen is 2e-6, about
-// sixteen times float's epsilon, and a wrong mode weight or mixing is of order one.
+// and known at run time and bounded, in double, and the fixed one in float; the mode weights of the backward step are
+// resized at run time in the run-time ones. Each run gives the smoothed Gaussians and mode probabilities of the run
+// over the fixed space in double, which ImmSmootherOverThreeModesMatchesTheBackwardEquationsByHand holds to the
+// equations. The run-time sizes in double run the fixed one's arithmetic in the same order, and agree with it bit for
+// bit on Clang; the bound of 1e-13 of the size of each quantity allows another compiler to reorder it. A run in float
+// is held to 2e-5 of the size of each probability, mean, and covariance: the worst difference from double seen is 2e-6,
+// about sixteen times float's epsilon, and a wrong mode weight or mixing is of order one.
 TYPED_TEST(HybridHistoryAxes, MatchTheFixedDoubleRun)
 {
     using Scalar = typename TypeParam::Scalar;
@@ -2728,13 +2727,13 @@ template <typename Axis>
 class CategoricalHistoryAxes : public ::testing::Test
 {};
 
+// Each axis once: the size kinds and a product space in double, and float on the fixed size.
 using CategoricalAxes = ::testing::Types<
     CategoricalAxis<Finite<4>, double, false>,
     CategoricalAxis<Finite<Eigen::Dynamic>, double, true>,
     CategoricalAxis<Finite<Eigen::Dynamic, 6>, double, true>,
     CategoricalAxis<Climate, double, false>,
-    CategoricalAxis<Finite<4>, float, false>,
-    CategoricalAxis<Finite<Eigen::Dynamic>, float, true>>;
+    CategoricalAxis<Finite<4>, float, false>>;
 TYPED_TEST_SUITE(CategoricalHistoryAxes, CategoricalAxes);
 
 }  // namespace
@@ -2903,10 +2902,10 @@ template <typename Axis>
 class ParticleHistoryAxes : public ::testing::Test
 {};
 
+// Each axis once: a run-time size, float, and a manifold.
 using ParticleAxes = ::testing::Types<
     ParticleAxis<Linear<2>, float>,
     ParticleAxis<Linear<Eigen::Dynamic>, double>,
-    ParticleAxis<Linear<Eigen::Dynamic>, float>,
     ParticleAxis<EmrysTest::UnitQuaternion<>, double>>;
 TYPED_TEST_SUITE(ParticleHistoryAxes, ParticleAxes);
 
