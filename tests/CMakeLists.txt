@@ -21,20 +21,31 @@ find_package(TBB QUIET)
 # The unit tests, as three programs: those of tests/Models/, the heaviest to compile; those of
 # tests/Filters/ and tests/Smoothers/; and the rest, so that a test shard builds one
 # (EMRYS_FILTER_TEST_SHARD). Test support shared between files, such as the unit quaternion space in
-# Spaces/, is in headers beside the tests.
+# Spaces/, is in headers beside the tests. Each file is also a program of its own, outside `all`, named
+# test.<directory>.<file> (test.Filters.kalman_filter, test.smoke), which links the same object as the
+# program it is in: while working on a header, build and run the files that test it, one compile each
+# and no relink of the others.
 function(emrys_filter_unit_tests target)
-  add_executable(${target} ${ARGN})
-  target_link_libraries(${target} PRIVATE
-    EmrysFilter::EmrysFilter
-    GTest::gtest_main
-  )
-  target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_compile_options(${target} PRIVATE
-    ${EMRYS_FILTER_WARNINGS}
-  )
-  if(TBB_FOUND)
-    target_link_libraries(${target} PRIVATE TBB::tbb)
-  endif()
+  add_executable(${target})
+  foreach(source IN LISTS ARGN)
+    cmake_path(REMOVE_EXTENSION source OUTPUT_VARIABLE name)
+    string(REPLACE "/" "." name "${name}")
+    add_library(test_objects.${name} OBJECT ${source})
+    target_link_libraries(test_objects.${name} PUBLIC
+      EmrysFilter::EmrysFilter
+      GTest::gtest_main
+    )
+    target_include_directories(test_objects.${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(test_objects.${name} PRIVATE
+      ${EMRYS_FILTER_WARNINGS}
+    )
+    if(TBB_FOUND)
+      target_link_libraries(test_objects.${name} PUBLIC TBB::tbb)
+    endif()
+    target_link_libraries(${target} PRIVATE test_objects.${name})
+    add_executable(test.${name} EXCLUDE_FROM_ALL)
+    target_link_libraries(test.${name} PRIVATE test_objects.${name})
+  endforeach()
   gtest_discover_tests(${target})
 endfunction()
 
