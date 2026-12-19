@@ -39,6 +39,15 @@ if(EMRYS_FILTER_COMPILER_CACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     set(CMAKE_C_COMPILER_LAUNCHER "${EMRYS_FILTER_CCACHE}")
   endif()
 endif()
+# With a directory named, each C++ compile records its peak memory there (tools/compile_memory.py, which CI's
+# report holds a test file to a limit by), through the compiler cache if there is one.
+set(EMRYS_FILTER_COMPILE_MEMORY_LOG "" CACHE PATH "A directory where each compile records its peak memory")
+if(EMRYS_FILTER_COMPILE_MEMORY_LOG)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER
+    "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/compile_memory.py" record "${EMRYS_FILTER_COMPILE_MEMORY_LOG}" --
+  )
+endif()
 
 include(FetchContent)
 
