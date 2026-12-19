@@ -279,6 +279,64 @@ auto const propagated = Emrys::propagate(
     Emrys::sure<Gravity>(g));
 ```
 
+A noisy input that also enters a measurement, such as odometry that a wheel-slip sensor reads too, is not given to `propagate()` and again to `observe()`: the two calls take it as two independent draws and count it twice. `KalmanFilter::step(dt, measurement, inputs...)` propagates and updates in one call, the propagation by the filter's method and the update by the measurement's, and carries each uncertain input with the state through the update, so a measurement model that names it in `reads()` sees its correlation with the propagated state. Process noise correlated with measurement noise is the same case: give both noises as one input, with their cross-covariance, and let the process model add its part to the blocks it writes and the measurement model its part to its output. A step that carries an input needs a `Composite` state and the covariance form; with no uncertain input, `step()` is `propagate()` and then `update()`.
+
+<!-- snippet: tests/pages/process_models.cpp shared-input -->
+```cpp
+// The process noise on the position and the velocity, then the fix's.
+struct Noises : Emrys::Linear<3> {};
+Eigen::Vector2d const s{0.002, 0.01};  // E[w v^T]
+Emrys::DifferenceMatrix<Noises> noise =
+    Emrys::DifferenceMatrix<Noises>::Zero();
+noise.topLeftCorner<2, 2>() = Eigen::Matrix2d{{1e-4, 0.0}, {0.0, 0.01}};
+noise.topRightCorner<2, 1>() = s;
+noise.bottomLeftCorner<1, 2>() = s.transpose();
+noise(2, 2) = 0.04;
+auto const noises = Emrys::GaussianParams<Noises>{
+    Emrys::ValueVector<Noises>::Zero(),
+    noise};
+
+auto const motion = Emrys::processModel(
+    []<typename T>(
+        auto const & inSpace,
+        auto const & outSpace,
+        auto const & x,
+        double dt) {
+        using Emrys::block;
+        auto const w = block<Noises>(inSpace, x);
+        auto y = Emrys::zeros<T>(outSpace);
+        block<Position>(outSpace, y) = block<Position>(inSpace, x)
+                                     + dt * block<Velocity>(inSpace, x)
+                                     + w.template head<1>();
+        block<Velocity>(outSpace, y) =
+            block<Velocity>(inSpace, x) + w.template segment<1>(1);
+        return y;
+    },
+    Emrys::reads(
+        Emrys::path<Position>,
+        Emrys::path<Velocity>,
+        Emrys::path<Noises>),
+    Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>));
+auto const fix = Emrys::measurementModel(
+    []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+        using Emrys::block;
+        return Eigen::Vector<T, 1>{
+            block<Position>(inSpace, x)(0) + block<Noises>(inSpace, x)(2)};
+    },
+    Emrys::reads(Emrys::path<Position>, Emrys::path<Noises>));
+
+auto filter = Emrys::KalmanFilter{motion, prior};
+auto const stepped = filter.step(
+    0.1,
+    Emrys::observe(Emrys::methods::linearized(), fix, z),
+    noises);
+if (!stepped) {
+    // The innovation covariance was not positive definite, and the
+    // state is the propagation.
+    return;
+}
+```
+
 ## Time
 
 `propagate()` takes a step in any time type: a scalar in the models' unit, usually seconds, or a `std::chrono::duration`. A filter's `propagate(dt)`, the free `propagate()`, a `FixedStepModel`, and a `ContinuousTimeMarkovChain` take their step as any `TimeStep` and convert it once, at that boundary, to their own `Scalar`; everything below, a process model's blocks included, takes a `Scalar`, so a `float` filter does its time arithmetic in `float`:

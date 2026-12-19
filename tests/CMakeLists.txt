@@ -114,6 +114,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/divided_difference_forms.cpp
     Filters/filter_axes.cpp
     Filters/precise_input_noise.cpp
+    Filters/correlated_inputs.cpp
     Filters/gaussian_mixture_filter.cpp
     Filters/imm_filter.cpp
     Filters/amm_filter.cpp

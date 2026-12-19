@@ -400,4 +400,89 @@ TEST(PagesProcessModels, AStepIsAScalarOrADuration) {
 
 }  // namespace inputs
 
+namespace shared {
+
+struct Position : Emrys::Linear<1> {};
+struct Velocity : Emrys::Linear<1> {};
+using State = Emrys::Composite<Position, Velocity>;
+
+TEST(PagesProcessModels, AStepCarriesAnInputThroughTheUpdate) {
+    auto const prior = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 1.0},
+        Emrys::DifferenceMatrix<State>::Identity()};
+    auto const z = Eigen::Vector<double, 1>{0.12};
+
+    // snippet: shared-input
+    // The process noise on the position and the velocity, then the fix's.
+    struct Noises : Emrys::Linear<3> {};
+    Eigen::Vector2d const s{0.002, 0.01};  // E[w v^T]
+    Emrys::DifferenceMatrix<Noises> noise =
+        Emrys::DifferenceMatrix<Noises>::Zero();
+    noise.topLeftCorner<2, 2>() = Eigen::Matrix2d{{1e-4, 0.0}, {0.0, 0.01}};
+    noise.topRightCorner<2, 1>() = s;
+    noise.bottomLeftCorner<1, 2>() = s.transpose();
+    noise(2, 2) = 0.04;
+    auto const noises = Emrys::GaussianParams<Noises>{
+        Emrys::ValueVector<Noises>::Zero(),
+        noise};
+
+    auto const motion = Emrys::processModel(
+        []<typename T>(
+            auto const & inSpace,
+            auto const & outSpace,
+            auto const & x,
+            double dt) {
+            using Emrys::block;
+            auto const w = block<Noises>(inSpace, x);
+            auto y = Emrys::zeros<T>(outSpace);
+            block<Position>(outSpace, y) = block<Position>(inSpace, x)
+                                         + dt * block<Velocity>(inSpace, x)
+                                         + w.template head<1>();
+            block<Velocity>(outSpace, y) =
+                block<Velocity>(inSpace, x) + w.template segment<1>(1);
+            return y;
+        },
+        Emrys::reads(
+            Emrys::path<Position>,
+            Emrys::path<Velocity>,
+            Emrys::path<Noises>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>));
+    auto const fix = Emrys::measurementModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            using Emrys::block;
+            return Eigen::Vector<T, 1>{
+                block<Position>(inSpace, x)(0) + block<Noises>(inSpace, x)(2)};
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Noises>));
+
+    auto filter = Emrys::KalmanFilter{motion, prior};
+    auto const stepped = filter.step(
+        0.1,
+        Emrys::observe(Emrys::methods::linearized(), fix, z),
+        noises);
+    if (!stepped) {
+        // The innovation covariance was not positive definite, and the
+        // state is the propagation.
+        return;
+    }
+    // end snippet: shared-input
+
+    ASSERT_TRUE(stepped->accepted);
+    // The Kalman filter whose gain takes the cross-covariance,
+    // K = (P H^T + S) / (H P H^T + R + 2 H S), in plain Eigen.
+    Eigen::Matrix2d const f{{1.0, 0.1}, {0.0, 1.0}};
+    Eigen::Vector2d mean = f * Eigen::Vector2d{0.0, 1.0};
+    Eigen::Matrix2d cov = f * f.transpose() + noise.topLeftCorner<2, 2>();
+    double const innovation = cov(0, 0) + 0.04 + 2 * s(0);
+    Eigen::Vector2d const gain = (cov.col(0) + s) / innovation;
+    mean += gain * (z(0) - mean(0));
+    cov -= gain * innovation * gain.transpose();
+    EXPECT_TRUE(filter.state().mean().isApprox(mean, 1e-12));
+    Eigen::Matrix2d const actual =
+        filter.state().covarianceLower().selfadjointView<Eigen::Lower>();
+    EXPECT_TRUE(actual.isApprox(cov, 1e-12));
+}
+
+}  // namespace shared
+
 }  // namespace

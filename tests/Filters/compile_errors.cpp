@@ -929,4 +929,71 @@ particleFixedStepWithoutRoot()
 }
 #endif
 
+#if defined(FORM_STEP_CARRIES)  // static_assert: KalmanFilter.h: step() carries an uncertain input through the update
+struct Odometry : Emrys::Linear<2>
+{};
+
+[[maybe_unused]] void
+formStepCarries()
+{
+    auto const driven = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) = Emrys::block<Position>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, y) =
+                Emrys::block<Velocity>(inSpace, x) + Emrys::block<Odometry>(inSpace, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Odometry>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+    );
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    auto filter = Emrys::SqrtKalmanFilter{
+        driven,
+        Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+    };
+    [[maybe_unused]] auto const stepped = filter.step(
+        1.0,
+        Emrys::observe(fix, Eigen::Vector2d::Zero()),
+        Emrys::GaussianParams<Odometry>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
+}
+#endif
+
+#if defined(STEP_CARRIES_INTO_NO_COMPOSITE)  // static_assert: KalmanFilter.h: step() carries an uncertain input with
+struct Odometry : Emrys::Linear<2>
+{};
+
+[[maybe_unused]] void
+stepCarriesIntoNoComposite()
+{
+    auto const driven = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + Emrys::block<Odometry>(inSpace, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Odometry>),
+        Emrys::writes(Emrys::path<Position>)
+    );
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(Eigen::Matrix2d::Identity())
+    );
+    auto filter = Emrys::KalmanFilter{
+        driven,
+        Emrys::GaussianParams<Position>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    };
+    [[maybe_unused]] auto const stepped = filter.step(
+        1.0,
+        Emrys::observe(fix, Eigen::Vector2d::Zero()),
+        Emrys::GaussianParams<Odometry>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
+}
+#endif
+
 }  // namespace

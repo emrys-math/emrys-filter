@@ -70,6 +70,9 @@ H. A. P. Blom and Y. Bar-Shalom. The interacting multiple model algorithm for sy
 \anchor Brossard2020
 M. Brossard, A. Barrau, and S. Bonnabel. A code for unscented Kalman filtering on manifolds (UKF-M). In *IEEE International Conference on Robotics and Automation (ICRA)*, pages 5701–5708, 2020. [doi:10.1109/ICRA40945.2020.9197489](https://doi.org/10.1109/ICRA40945.2020.9197489). The unscented filter on a Lie group with its uncertainty on the left or on the right of the mean. Free: [arXiv](https://arxiv.org/abs/2002.00878).
 
+\anchor Bryson1968
+A. E. Bryson, Jr. and L. J. Henrikson. Estimation using sampled data containing sequentially correlated noise. *Journal of Spacecraft and Rockets*, 5(6):662–665, 1968. [doi:10.2514/3.29327](https://doi.org/10.2514/3.29327). Measurement differencing: a measurement whose noise is correlated in time is replaced by its difference with the previous one, whose noise is white but correlated with the process noise. **Not read.** Described in \ref Miller2010 "Miller (2010)", chapter 3. No free copy found.
+
 \anchor Bucy1971
 R. S. Bucy and K. D. Senne. Digital synthesis of non-linear filters. *Automatica*, 7(3):287–298, 1971. [doi:10.1016/0005-1098(71)90121-x](https://doi.org/10.1016/0005-1098%2871%2990121-x). **Not read.** Described in \ref Bergman1999 "Bergman (1999)", §2.3 and §5.2. No free copy found.
 
@@ -220,6 +223,9 @@ J. S. Liu and R. Chen. Sequential Monte Carlo methods for dynamic systems. *Jour
 \anchor Markley2003
 F. L. Markley. Attitude error representations for Kalman filtering. *Journal of Guidance, Control, and Dynamics*, 26(2):311–317, 2003. [doi:10.2514/2.5048](https://doi.org/10.2514/2.5048). The text checked is the NASA preprint of 2002 (NTRS 20020060647), whose reset section says the reset leaves the covariance unchanged. Free: [NASA preprint](https://ntrs.nasa.gov/citations/20020060647).
 
+\anchor Miller2010
+C. E. Miller. *Practical Consideration of Temporal Correlation in RTK GPS Surveying using a Modified Kalman Filter*. MSc thesis, University of Calgary, Department of Geomatics Engineering, UCGE Reports No. 20315, 2010. No DOI. Free: [PDF](https://www.ucalgary.ca/engo_webdocs/KOK/10.20317_MillerC.pdf). Chapter 3 gives the Kalman filter of \ref Petovello2009 "Petovello et al. (2009)" for measurement noise correlated in time, by differencing the measurements without the delay of \ref Bryson1968 "Bryson and Henrikson (1968)"; its eqs. (3.15) to (3.18) are the update whose gain takes the cross-covariance of the process noise with the measurement noise, which KalmanFilter::step() gives for an input over both noises.
+
 \anchor Mueller2017
 M. W. Mueller, M. Hehn, and R. D'Andrea. Covariance correction step for Kalman filtering with an attitude. *Journal of Guidance, Control, and Dynamics*, 40(9):2301–2306, 2017. [doi:10.2514/1.g000848](https://doi.org/10.2514/1.g000848). The text checked is the authors' preprint. Free: [preprint](https://hiperlab.berkeley.edu/wp-content/uploads/2018/05/2016_CovarianceCorrectionStepForKalmanFilteringWithAnAttitude.pdf).
 
@@ -249,6 +255,9 @@ S. A. Pasha, B.-N. Vo, H. D. Tuan, and W.-K. Ma. A %Gaussian mixture PHD filter 
 
 \anchor Pennec2006
 X. Pennec. Intrinsic statistics on Riemannian manifolds: basic tools for geometric measurements. *Journal of Mathematical Imaging and Vision*, 25(1):127–154, 2006. [doi:10.1007/s10851-006-6228-4](https://doi.org/10.1007/s10851-006-6228-4). **Not read.** The iteration is as given in \ref Hertzberg2013 "Hertzberg et al. (2013)", §3.4. Free: [HAL](https://inria.hal.science/inria-00614994), not yet read.
+
+\anchor Petovello2009
+M. G. Petovello, K. O'Keefe, G. Lachapelle, and M. E. Cannon. Consideration of time-correlated errors in a Kalman filter applicable to GNSS. *Journal of Geodesy*, 83(1):51–56, 2009. [doi:10.1007/s00190-008-0231-z](https://doi.org/10.1007/s00190-008-0231-z). Measurement differencing for noise correlated in time, without the delay of \ref Bryson1968 "Bryson and Henrikson (1968)", and with the update that takes the cross-covariance of the process and the differenced measurement noise. **Not read.** Described in \ref Miller2010 "Miller (2010)", chapter 3. No free copy found.
 
 \anchor Pitt1999
 M. K. Pitt and N. Shephard. Filtering via simulation: auxiliary particle filters. *Journal of the American Statistical Association*, 94(446):590–599, 1999. [doi:10.1080/01621459.1999.10474153](https://doi.org/10.1080/01621459.1999.10474153). The auxiliary particle filter: the particles are resampled by weights that look ahead to the next observation, before they are moved. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes it. Free: [PDF, working paper](https://www.nuff.ox.ac.uk/economics/papers/1997/w13/sir.pdf).

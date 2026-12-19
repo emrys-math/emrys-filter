@@ -134,6 +134,7 @@ Read the index, then the decisions your change touches.
 | [autonomous-multiple-model](#autonomous-multiple-model) | The autonomous multiple model estimator is the IMM on the identity chain, and a floor on the mode probabilities is upkeep |
 | [state-access](#state-access) | Every filter has a mutable `state()` to change its state in place and `setState()` to replace it |
 | [update-outcomes](#update-outcomes) | Every filter's update reports one of four outcomes in one shape, and no filter copies its state to undo one |
+| [carried-inputs](#carried-inputs) | A Kalman filter's `step()` carries each uncertain input with the state through the update, and correlated process and measurement noise is such an input |
 | **Project** | |
 | [layered-headers](#layered-headers) | Headers are grouped in layered directories, under one namespace, with checks for tests apart |
 | [experimental-features](#experimental-features) | A feature whose review is not done lives in `Emrys::experimental`, in no umbrella header and under no stability promise, and leaves it by a rename |
@@ -1600,6 +1601,20 @@ Read the index, then the decisions your change touches.
 **Rejected.** An impossible observation as an error: it is the model's verdict on the data, not a failure to compute it, as a NaN or $+\infty$ likelihood is. A NaN likelihood at one part read as $-\infty$, so that a measurement undefined at some cells or particles still updates the others: a grid would remove those cells for good when only the model, not the state, is undefined there, and a likelihood measurement [likelihood-measurements] already lets the user return $-\infty$ where they decide the state can't be. Rolling back a failed update of several parts: it needs a copy, or a second pass that keeps each part's gain. A `logLikelihood` field on some results: generic code needs one spelling. Undefined weights as a precondition: a caller's matrix that does not factorize is an error, and so are its weights. A `std::variant` or a class in place of one enumeration with two names: a comparison with an enumerator would not compile.
 
 **Where.** `Core/NumericError.h`, `Filters/Recursion.h`, each filter's `update()`, the acceptors in `Models/FormSteps.h` and `Models/Reduction.h`; `tests/Filters/update_outcomes.cpp`.
+
+### carried-inputs
+
+*A Kalman filter's `step()` carries each uncertain input with the state through the update, and correlated process and measurement noise is such an input.*
+
+**Rule.** `KalmanFilter::step(dt, measurement, inputs...)` propagates and updates in one call. Each uncertain input among its inputs [propagation-inputs] is appended to the state's blocks, held constant through the propagation by the filter's method, updated with the state by the measurement's own method, whose model may read it by its tag, and then dropped; a sure input goes to the propagation alone. Noise of the process correlated with the measurement's, $\mathrm{E}[w_{k-1} v_k^T] = S$, is declared as such an input: one Gaussian over both noises with $S$ between them, which the process model adds to the blocks it writes and the measurement model to its output. No matrix $S$ is given beside the models. A step with no uncertain input is `propagate()` and then `update()`. A step that carries an input needs a `Composite` state space and the covariance form, and refuses others at compile time. Where the update fails or is rejected, the state is left propagated, as the two calls leave it.
+
+**Why.** Correlated noise arises where one noisy quantity drives the dynamics and enters a measurement, such as odometry or an inertial reading, and given to `propagate()` and to `observe()` apart it is taken as two independent draws and counted twice. An input read by both models states that physically, needs no new kind of noise, and needs no name for the process noise that a built-in model keeps inside it. The construction is the state augmentation of Särkkä (2013), §12.3.1, of a quantity held constant that both models read, here held for one step, so the singular dynamics that section warns of never accumulate. It is exact for linear models, where with an input over both noises it gives the gain $K = (P H^T + C)(H P H^T + R + H C + C^T H^T)^{-1}$ of Petovello et al. (2009), as given in Miller (2010), eqs. (3.15) to (3.18). Two stages keep the rule that a filter propagates by its own method and updates by the measurement's [method-per-measurement].
+
+**Rejected.** A matrix $S$ given beside the models, which needs a name for the noise inside a process model and covers only additive noise. One pass of sigma points through the dynamics and the measurement together, which needs one method for both and an argument to choose it. Carrying the input in the filter between a `propagate()` and the next `update()`, which is state hidden in the filter with a rule for every call between them. The particle and Rao-Blackwellized filters' forms, which need the proposal of Saha and Gustafsson (2012), not yet read (#69).
+
+**Evidence.** `tests/Filters/correlated_inputs.cpp`; the cases `FORM_STEP_CARRIES` and `STEP_CARRIES_INTO_NO_COMPOSITE` of `tests/Filters/compile_errors.cpp`.
+
+**Where.** `Filters/KalmanFilter.h`.
 
 ## Project
 

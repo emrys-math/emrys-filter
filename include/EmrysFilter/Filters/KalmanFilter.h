@@ -12,8 +12,10 @@
  */
 
 #include <concepts>
+#include <cstddef>
 #include <expected>
 #include <optional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -27,6 +29,7 @@
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Reduction.h>
+#include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Models/UdSteps.h>
@@ -82,6 +85,96 @@ kalmanUpdateType()
                 DefaultAllocator>,
             GaussianError>>{};
     }
+}
+
+/** Whether \a Input, an input of a step(), is carried with the state through the update: an UncertainInput,
+ * not a sure input or a named argument such as linearizedAbout().
+ */
+template <typename Input>
+inline constexpr bool isCarriedInput = UncertainInput<Input>;
+
+/** The number of the inputs \a Inputs of a step() that it carries with the state (isCarriedInput). */
+template <typename... Inputs>
+inline constexpr std::size_t carriedInputCount = (std::size_t{0} + ... + std::size_t{isCarriedInput<Inputs>});
+
+/** \returns \a input in a tuple of one reference where whether it is carried (isCarriedInput) is \a Carried, and
+ * otherwise an empty tuple: one term of inputsWhere()
+ */
+template <bool Carried, typename Input>
+[[nodiscard]] auto
+inputWhere(Input const & input)
+{
+    if constexpr (isCarriedInput<Input> == Carried)
+    {
+        return std::tuple<Input const &>{input};
+    }
+    else
+    {
+        return std::tuple<>{};
+    }
+}
+
+/** \returns the inputs among \a inputs that a step() carries with the state, for \a Carried true, or the rest, for
+ * \a Carried false, as a tuple of references in their order
+ */
+template <bool Carried, typename... Inputs>
+[[nodiscard]] auto
+inputsWhere(Inputs const &... inputs)
+{
+    return std::tuple_cat(inputWhere<Carried>(inputs)...);
+}
+
+/** The Composite of the blocks in the tuple type \a Blocks followed by \a Tags: the space a step() updates in, the
+ * state's blocks with each carried input's space after them.
+ */
+template <typename Blocks, typename... Tags>
+struct AppendedCompositeOf;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Blocks, typename... Tags>
+struct AppendedCompositeOf<std::tuple<Blocks...>, Tags...>
+{
+    using type = Composite<Blocks..., Tags...>;  ///< the blocks, then the tags
+};
+
+/// \endcond
+
+/** \returns the %Gaussian over the blocks of \a state, a GaussianParams over a Composite, followed by the spaces
+ * of \a carried, uncertain inputs independent of it and of each other: their means stacked and their covariances
+ * on the diagonal, which a step() propagates and updates together
+ */
+template <typename Params, typename... Carried>
+[[nodiscard]] auto
+carryingState(Params const & state, Carried const &... carried)
+{
+    using StateBlocks = CompositeBlocks<typename Params::SpaceType>;
+    using Space = typename AppendedCompositeOf<StateBlocks, typename Carried::SpaceType...>::type;
+    using Result = GaussianParams<Space, typename Params::Scalar>;
+    using Vector = typename Result::VectorType;
+    using Matrix = typename Result::MatrixType;
+    auto const & stateSpace = state.space();
+    auto space = [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return Space{stateSpace.template block<I>()..., carried.space()...};
+    }(std::make_index_sequence<std::tuple_size_v<StateBlocks>>{});
+    auto mean = uninitialized<Vector>();
+    mean.resize(valueDimension(space));
+    Matrix covariance = Matrix::Zero(differenceDimension(space), differenceDimension(space));
+    Eigen::Index value = state.valueDimension();
+    Eigen::Index difference = state.differenceDimension();
+    mean.head(value) = state.mean();
+    covariance.topLeftCorner(difference, difference) = state.covarianceLower();
+    (
+        [&] {
+            Eigen::Index const values = carried.valueDimension();
+            Eigen::Index const differences = carried.differenceDimension();
+            mean.segment(value, values) = carried.mean();
+            covariance.block(difference, difference, differences, differences) = covarianceLowerOf(carried);
+            value += values;
+            difference += differences;
+        }(),
+        ...
+    );
+    return Result{std::move(space), std::move(mean), std::move(covariance)};
 }
 
 }  // namespace internal
@@ -370,6 +463,76 @@ public:
         return joint;
     }
 
+    /** Moves \a state forward by \a dt and conditions it on \a measurement, as propagate(state, dt, inputs...) and
+     * update(state, measurement) in turn do, except that each uncertain input among \a inputs is carried with the
+     * state through the update. The step propagates the state with those inputs appended to its blocks, through
+     * the model with each input held constant, so their correlation with the new state is kept; the measurement,
+     * whose model may read such an input by its tag, then updates them together, and the inputs are dropped. One
+     * noisy reading that drives the dynamics and also enters the measurement, such as odometry, is so counted once,
+     * where giving it to propagate() and to observe() takes it as two independent draws. Noise of the process
+     * correlated with the measurement's, \f$ \mathrm{E}[w_{k-1} v_k^T] = S \f$, is such an input: a %Gaussian over
+     * both noises with \f$ S \f$ between them, which the process model adds to the state it writes and the
+     * measurement model to its output.
+     *
+     * The propagation is by the recursion's method and the update by the measurement's own, as in the two calls.
+     * The state with its inputs appended is the state augmentation of \ref Sarkka2013 "Särkkä (2013)", §12.3.1,
+     * eqs. (12.33) to (12.35), there of a parameter that the dynamics and the measurement both read and that is
+     * held constant; here an input is held for one step and dropped after its update, so the singular dynamics of
+     * a parameter held for good, which that section warns of, never accumulate. For linear models the steps are
+     * exact, and with an input over both noises they give the gain with the noises' cross-covariance,
+     * \f$ K = (P H^T + C)(H P H^T + R + H C + C^T H^T)^{-1} \f$, of \ref Petovello2009 "Petovello et al. (2009)", as
+     * given in \ref Miller2010 "Miller (2010)", eqs. (3.15) to (3.18). A step with no uncertain input is the two
+     * calls (decisions.md [carried-inputs]).
+     *
+     * \returns as update(state, measurement) does. Where the update fails or is rejected, \a state is left
+     *          propagated, as the two calls leave it.
+     */
+    template <Measurement M, typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] auto
+    step(
+        Params<Component_> & state,
+        TimeStep<Scalar> auto const & dt,
+        M const & measurement,
+        Inputs const &... inputs
+    ) const
+    {
+        Scalar const time = internal::toScalarTime<Scalar>(dt);
+        if constexpr (internal::carriedInputCount<Inputs...> == 0)
+        {
+            return updateAfter(state, measurement, [&] {
+                return propagate(state, time, inputs...);
+            });
+        }
+        else
+        {
+            return stepCarrying(state, m_model, m_method, time, measurement, inputs...);
+        }
+    }
+
+    /** Moves \a state forward by the fixed-step model's step and conditions it on \a measurement, as
+     * step(state, dt, measurement, inputs...) does. A step that carries an input takes the fixed-step model's
+     * model over its step, since the matrices it holds are over the state alone.
+     *
+     * \returns as step(state, dt, measurement, inputs...) does
+     */
+    template <Measurement M, typename... Inputs>
+        requires isFixedStep<Model_>
+    [[nodiscard]] auto
+    step(Params<Component_> & state, M const & measurement, Inputs const &... inputs) const
+    {
+        if constexpr (internal::carriedInputCount<Inputs...> == 0)
+        {
+            return updateAfter(state, measurement, [&] {
+                return propagate(state, inputs...);
+            });
+        }
+        else
+        {
+            return stepCarrying(state, m_model.model(), m_model.method(), m_model.timeStep(), measurement, inputs...);
+        }
+    }
+
     /** Conditions \a state on \a measurement, by the measurement's own method, and reduces the
      * branches to the new state with \a policy, a ReductionPolicy to the component (Collapse,
      * Select, or a Gate). If the policy keeps nothing, it rejects the measurement and the state is
@@ -546,6 +709,92 @@ public:
     }
 
 private:
+
+    /** update(state, measurement) after \a propagateState(), which propagates \a state: step() with no input to
+     * carry. \returns the propagation's error where a form could not take it, and otherwise the update's result.
+     */
+    template <Measurement M, typename Propagate>
+    [[nodiscard]] UpdateType<M>
+    updateAfter(Params<Component_> & state, M const & measurement, Propagate const & propagateState) const
+    {
+        if constexpr (std::is_void_v<decltype(propagateState())>)
+        {
+            propagateState();
+        }
+        else
+        {
+            auto const propagated = propagateState();
+            if (!propagated)
+            {
+                return std::unexpected{propagated.error()};
+            }
+        }
+        return update(state, measurement);
+    }
+
+    /** The body of a step() that carries the uncertain inputs among \a inputs: \a state with them appended,
+     * propagated by \a dt through \a model, with each input held constant, by \a method, updated by
+     * \a measurement, and cut back to the state's own blocks.
+     */
+    template <Measurement M, typename Model, typename Method, typename... Inputs>
+    [[nodiscard]] auto
+    stepCarrying(
+        Params<Component_> & state,
+        Model const & model,
+        Method const & method,
+        Scalar dt,
+        M const & measurement,
+        Inputs const &... inputs
+    ) const
+    {
+        static_assert(
+            !IsForm,
+            "step() carries an uncertain input through the update in the covariance form alone: give a form the "
+            "input in propagate() and the measurement in update() apart, or filter the covariance form"
+        );
+        static_assert(
+            internal::IsComposite<SpaceType>,
+            "step() carries an uncertain input with the state by appending it to the state's blocks, which needs a "
+            "Composite state space"
+        );
+        // Past a refusal, nothing more is compiled, so the message above is the only error.
+        if constexpr (!IsForm && internal::IsComposite<SpaceType>)
+        {
+            auto const carried = internal::inputsWhere<true>(inputs...);
+            auto carrying = std::apply(
+                [&](auto const &... each) {
+                    return internal::carryingState(state, each...);
+                },
+                carried
+            );
+            using Carrying = std::remove_cvref_t<decltype(carrying)>;
+            auto carryingModel = std::apply(
+                [&]<typename... Each>(Each const &...) {
+                    return Emrys::blockwise(model, Constant<typename Each::SpaceType>{}...);
+                },
+                carried
+            );
+            auto const recursion =
+                KalmanRecursion<Density<Carrying>, decltype(carryingModel), Method>{std::move(carryingModel), method};
+            std::apply(
+                [&](auto const &... rest) {
+                    recursion.propagate(carrying, dt, rest...);
+                },
+                internal::inputsWhere<false>(inputs...)
+            );
+            auto result = recursion.update(carrying, measurement);
+            // An update that fails or is rejected leaves the carrying state as propagated, so the state is the
+            // propagation then, as propagate() and update() in turn leave it.
+            Eigen::Index const differences = state.differenceDimension();
+            state.setMean(carrying.mean().head(state.valueDimension()));
+            state.setCovariance(carrying.covarianceLower().topLeftCorner(differences, differences));
+            return result;
+        }
+        else
+        {
+            return UpdateType<M>{std::unexpected{typename UpdateType<M>::error_type{}}};
+        }
+    }
 
     /** The body of update(state, measurement, policy), linearized about \a reference, a
      * LinearizedAbout or internal::NoReference, or with the function evaluated already, a
@@ -993,6 +1242,40 @@ public:
     {
         internal::rejectTimeStep<Inputs...>();
         return m_recursion.propagateJoint(m_state, inputs...);
+    }
+
+    /** Moves the state forward by \a dt and conditions it on \a measurement, as propagate(dt, inputs...) and
+     * update(measurement) in turn do, except that each uncertain input among \a inputs is carried with the state
+     * through the update, so a measurement model that reads the input sees its correlation with the propagated
+     * state (see KalmanRecursion::step()).
+     *
+     * \code
+     * // Odometry drives the dynamics, and the wheel-slip sensor reads it too: one noisy reading, counted once.
+     * auto const result = filter.step(dt, Emrys::observe(method, slip, z), GaussianParams<Odometry>{...});
+     * \endcode
+     *
+     * \returns as update(measurement) does; where the update fails or is rejected, the state is left propagated
+     */
+    template <Measurement M, typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] auto
+    step(TimeStep<Scalar> auto const & dt, M const & measurement, Inputs const &... inputs)
+    {
+        return m_recursion.step(m_state, internal::toScalarTime<Scalar>(dt), measurement, inputs...);
+    }
+
+    /** Moves the state forward by the fixed-step model's step and conditions it on \a measurement, as
+     * step(dt, measurement, inputs...) does.
+     *
+     * \returns as step(dt, measurement, inputs...) does
+     */
+    template <Measurement M, typename... Inputs>
+        requires isFixedStep<Model_>
+    [[nodiscard]] auto
+    step(M const & measurement, Inputs const &... inputs)
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return m_recursion.step(m_state, measurement, inputs...);
     }
 
     /** Conditions the state on \a measurement, by the measurement's own method, and reduces the
