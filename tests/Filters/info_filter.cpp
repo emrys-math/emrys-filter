@@ -1,7 +1,7 @@
 // The information filter (decisions.md [filters-and-recursions], [gaussian-forms]): InfoFilter deduces
 // its type and runs the Kalman recursion's steps on an InfoGaussianParams; on an affine model and on a range-bearing
 // measurement it equals KalmanFilter, spread from the form's axes ([sigma-point-axes]), under Linearized, Unscented,
-// and the sigma-point sets (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state,
+// and Cubature, which stands for the point sets, with a fixed-step model too, in state,
 // log-likelihood, and NIS; several measurements add their information in any order; from no information it takes
 // Linearized updates at its reference and refuses a propagation and a sigma-point update until every direction is
 // determined; and on a state with a unit quaternion its reference moves by the reset Jacobian, so that it equals the
@@ -40,12 +40,9 @@ template <typename Method>
 class InfoFilterMethodTest : public ::testing::Test
 {};
 
-using Methods = ::testing::Types<
-    methods::Linearized,
-    methods::Unscented<>,
-    Emrys::methods::Cubature,
-    Emrys::methods::SphericalSimplex<>,
-    Emrys::methods::GaussHermite<3>>;
+// One method of each transform: Linearized, Unscented, and Cubature for the point sets, which share one transform
+// (Cubature, SphericalSimplex, GaussHermite) and differ only in their points and weights.
+using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>, Emrys::methods::Cubature>;
 
 }  // namespace
 

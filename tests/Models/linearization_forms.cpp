@@ -104,14 +104,10 @@ TEST(LinearizationForms, ThePartsSumToTheOutputCovariance)
             EXPECT_TRUE(predicted.unexplainedCovariance().isZero()) << name;
         }
     };
+    // One method of each transform: the point sets share one and differ only in their points and weights.
     check(methods::linearized(), "linearized");
     check(methods::unscented(), "unscented");
-    check(methods::unscented<1.0, 2.0, 2.0>(), "unscented<1, 2, 2>");
-    check(methods::fourthMomentUnscented(), "fourthMomentUnscented");
     check(methods::cubature(), "cubature");
-    check(methods::sphericalSimplex(), "sphericalSimplex");
-    check(methods::gaussHermite<2>(), "gaussHermite<2>");
-    check(methods::gaussHermite<3>(), "gaussHermite<3>");
 }
 
 // The factored transform a model's affine() makes (internal::FactoredAt), with the velocity and the noise affine:

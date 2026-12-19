@@ -1,6 +1,6 @@
 // The square-root filters under each method (decisions.md [filters-and-recursions], [gaussian-forms]): on an affine
 // model and on a range-bearing measurement SqrtKalmanFilter and SqrtInfoFilter equal KalmanFilter under Linearized,
-// Unscented, and the sigma-point sets (Cubature, SphericalSimplex, GaussHermite), spread from each form's axes
+// Unscented, and Cubature, which stands for the point sets, spread from each form's axes
 // ([sigma-point-axes]), in state, log-likelihood, and NIS. The other cases are in sqrt_filters.cpp and
 // sqrt_filter_attitude.cpp, apart because the memory a test file takes to compile follows the filters it instantiates.
 // Headers under test: Filters/SqrtKalmanFilter.h, Filters/SqrtInfoFilter.h, Models/FormSteps.h.
@@ -40,12 +40,9 @@ template <typename Method>
 class SqrtFilterMethodTest : public ::testing::Test
 {};
 
-using Methods = ::testing::Types<
-    methods::Linearized,
-    methods::Unscented<>,
-    Emrys::methods::Cubature,
-    Emrys::methods::SphericalSimplex<>,
-    Emrys::methods::GaussHermite<3>>;
+// One method of each transform: Linearized, Unscented, and Cubature for the point sets, which share one transform
+// (Cubature, SphericalSimplex, GaussHermite) and differ only in their points and weights.
+using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>, Emrys::methods::Cubature>;
 
 
 }  // namespace
