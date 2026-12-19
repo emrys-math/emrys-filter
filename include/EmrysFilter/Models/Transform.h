@@ -1899,6 +1899,12 @@ withFactoredPoints(
             }
             meanJacobian(Eigen::placeholders::all, varying) = varyingMean;
             VaryingMatrix const varyingConditional = conditional(varying, varying);
+// GCC 14 on aarch64 at -O2 takes Eigen's NEON loops over the varying columns, whose count is known only at run
+// time, for reads past the blocks' fixed maximum, which they never make (#133).
+#if defined(__GNUC__) && !defined(__clang__) && defined(__aarch64__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
             for (Index k = 0; k < count; ++k)
             {
                 VaryingJacobian const deviation =
@@ -1906,6 +1912,9 @@ withFactoredPoints(
                 VaryingCross const spread = multiply(varyingConditional, deviation.transpose());
                 omega.noalias() += pointWeights(k) * multiply(deviation, spread);
             }
+#if defined(__GNUC__) && !defined(__clang__) && defined(__aarch64__)
+#    pragma GCC diagnostic pop
+#endif
         }
         AffineCross whitened = multiply(conditionalRoot.transpose(), meanJacobian.transpose());
         return std::pair{std::move(whitened), std::move(omega)};
