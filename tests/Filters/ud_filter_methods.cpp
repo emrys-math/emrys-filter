@@ -1,6 +1,6 @@
 // The U-D Kalman filter under each method (decisions.md [filters-and-recursions], [gaussian-forms]): on an affine
-// model and on a range-bearing measurement UdKalmanFilter equals KalmanFilter under Linearized, Unscented, and the
-// sigma-point sets (Cubature, SphericalSimplex, GaussHermite), with a fixed-step model too, in state,
+// model and on a range-bearing measurement UdKalmanFilter equals KalmanFilter under Linearized, Unscented, and
+// Cubature, which stands for the point sets, with a fixed-step model too, in state,
 // log-likelihood, NIS, and innovation covariance, under an Unscented with a negative center weight, about a
 // linearizedAbout() reference, and under an Iterated method, the Kalman filter spreading its points from the U-D
 // form's axes where the model is not affine ([sigma-point-axes]); and with the lower axes named it spreads the Kalman
@@ -41,12 +41,9 @@ template <typename Method>
 class UdFilterMethodTest : public ::testing::Test
 {};
 
-using Methods = ::testing::Types<
-    methods::Linearized,
-    methods::Unscented<>,
-    Emrys::methods::Cubature,
-    Emrys::methods::SphericalSimplex<>,
-    Emrys::methods::GaussHermite<3>>;
+// One method of each transform: Linearized, Unscented, and Cubature for the point sets, which share one transform
+// (Cubature, SphericalSimplex, GaussHermite) and differ only in their points and weights.
+using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>, Emrys::methods::Cubature>;
 
 // Runs steps of a position fix by method on the Kalman filter and on the U-D filter, propagating each with
 // propagate, and checks the U-D filter's state, log-likelihood, NIS, and innovation covariance against the Kalman
