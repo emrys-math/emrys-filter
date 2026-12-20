@@ -239,4 +239,19 @@ TEST(IncrementModels, ABatchedAffineIncrementWritesItsSharedJacobiansOnce)
     auto const prior = movingPrior();
     expectAlike<Moving>(methods::unscented(), prior, model(increment), model(values));
     expectAlike<Moving>(methods::linearized(), prior, model(increment), model(values));
+    // A mixture's components by Linearized in one call, a column each: the shared Jacobians are written once,
+    // apart from the columns.
+    auto shifted = prior.mean().eval();
+    shifted(0) += 1.0;
+    auto mixture = Emrys::GaussianMixtureParams<Moving>{Moving{}};
+    mixture.add(std::log(0.4), prior.mean(), prior.covarianceLower());
+    mixture.add(std::log(0.6), shifted, prior.covarianceLower());
+    auto filter = Emrys::GaussianMixtureFilter{model(increment), mixture, methods::linearized()};
+    filter.propagate(timeStep);
+    for (Eigen::Index i = 0; i < mixture.size(); ++i)
+    {
+        auto alone = Emrys::KalmanFilter{model(values), mixture[i].component, methods::linearized()};
+        alone.propagate(timeStep);
+        expectSamePropagation<Moving>(filter.state()[i].component, alone.state(), mixture[i].component.mean(), 1e-12);
+    }
 }

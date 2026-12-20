@@ -50,6 +50,12 @@ struct Landmarks : Emrys::Repeated<Landmark, 6>
     using Repeated::Repeated;
 };
 
+/// landmarks with no bound on their number, whose considered rows nothing bounds either
+struct OpenLandmarks : Emrys::Repeated<Landmark>
+{
+    using Repeated::Repeated;
+};
+
 /// a vehicle and three landmarks, and the same coordinates with a tag per landmark
 using Map = Composite<Position, Landmarks>;
 
@@ -118,6 +124,23 @@ TEST(Consider, SelectedRepetitionsAreConsideredAsTheirTaggedBlocks)
         consider(path<Landmarks>[Eigen::seqN(1, 2)], path<Position>),
         consider(path<Second>, path<Third>, path<Position>)
     );
+    // A list of repetitions of a block with no bound on their number.
+    using OpenMap = Composite<Position, OpenLandmarks>;
+    auto const open =
+        GaussianParams<OpenMap>{OpenMap{Position{}, OpenLandmarks{Landmark{}, 3}}, mapMean(), mapCovariance()};
+    auto const a = Emrys::update(
+        open,
+        observe(
+            methods::linearized(),
+            makeRanges(path<OpenLandmarks>),
+            z,
+            consider(path<OpenLandmarks>[std::array{2, 0}])
+        )
+    );
+    auto const b =
+        Emrys::update(tagged, observe(methods::linearized(), taggedModel, z, consider(path<Third>, path<First>)));
+    ASSERT_TRUE(a && b);
+    EXPECT_LT((a->branches[0].posterior.mean() - b->branches[0].posterior.mean()).norm(), 1e-12);
 }
 
 namespace

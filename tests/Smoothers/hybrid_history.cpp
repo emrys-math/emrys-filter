@@ -62,6 +62,16 @@ TEST(Smoothing, HybridSmoothsToALatestStateOnAnotherAllocator)
     expectSameSmoothedHybrids(plainHistory, reference);
     pooledHistory.smooth(plain.state());
     expectSameSmoothedHybrids(pooledHistory, reference);
+
+    // Onto a history that holds as many steps on another resource, a copy is copied into its steps, and a move is
+    // moved into them, since a polymorphic allocator stays with its history.
+    auto other = std::pmr::monotonic_buffer_resource{};
+    auto assigned = HybridGaussianHistory<State, Maneuver, double, Pmr>{pooledHistory, Pmr{&other}};
+    assigned = pooledHistory;
+    expectSameSmoothedHybrids(assigned, reference);
+    auto source = HybridGaussianHistory<State, Maneuver, double, Pmr>{pooledHistory, allocator};
+    assigned = std::move(source);
+    expectSameSmoothedHybrids(assigned, reference);
 }
 
 // A window of one step, Lag{1}, holds the newest step, and smoothed after each update its smoothed state is

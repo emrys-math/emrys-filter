@@ -146,6 +146,7 @@ TEST(UniformMixture, ComponentsFillAMixtureMadeElsewhere)
     static_assert(std::is_same_v<decltype(grid), Emrys::UniformGrid<Linear<2>> const>);
     ASSERT_EQ(grid.size(), 8);
     EXPECT_EQ(grid.counts(), Eigen::Vector2<Eigen::Index>(4, 2));
+    EXPECT_EQ(grid.valueDimension(), 2);
 
     auto resource = CountingResource{};
     using Pmr = std::pmr::polymorphic_allocator<>;

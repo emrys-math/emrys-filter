@@ -147,6 +147,11 @@ TEST(ProcessModel, PartitionKnownFromTheTypes)
     );
     static_assert(decltype(allConstant)::staticPartition<Resizable>() == StaticPartition::unknown);
     EXPECT_TRUE(allConstant.partitions(Resizable{}));
+
+    // A model that writes nothing partitions only an empty space; a step not yet bound, its model's.
+    EXPECT_FALSE(Emrys::NoProcessModel{}.partitions(Resizable{}));
+    EXPECT_TRUE(Emrys::fixedStep(makeModel(), timeStep).partitions(State{}));
+    EXPECT_FALSE(Emrys::fixedStep(Missing{jerkDensity}, timeStep).partitions(State{}));
 }
 
 // A blockwise model's scalar is the one its parts state, through a nested blockwise model too; a part that
@@ -208,6 +213,7 @@ TEST(ProcessModel, RandomWalkOnAnAttitude)
     auto const density = Eigen::Matrix3d{{0.2, 0.05, 0.0}, {0.05, 0.1, 0.02}, {0.0, 0.02, 0.3}};
     auto const model = blockwise(RandomWalk<Attitude>{density}, RandomWalk<Bias>{0.01});
     static_assert(RandomWalk<Attitude>::Dimension == 3);
+    EXPECT_EQ(RandomWalk<Attitude>{density}.spectralDensity(), density);
     static_assert(decltype(model)::staticPartition<Oriented>() == Emrys::internal::StaticPartition::holds);
 
     Eigen::Matrix4d expectedNoise = Eigen::Matrix4d::Zero();

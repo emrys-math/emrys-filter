@@ -1017,6 +1017,15 @@ TEST(ImmFilter, ChoosesTheMeasurementByOneAxisAndItsNoiseByAnother)
             EXPECT_EQ(models.state().conditional(m).mean(), filter.state().conditional(m).mean());
         }
     }
+
+    // Given no method, each model's own: an affine model's update is exact, as its linearized update is.
+    auto const affine = byMode<Maneuver>(when<Cruise>(position), when<Maneuvering>(position));
+    auto defaulted = models;
+    auto const byDefault = defaulted.update(Emrys::observe(affine, fixes.front()));
+    auto const byName = models.update(Emrys::observe(Emrys::methods::linearized(), affine, fixes.front()));
+    ASSERT_TRUE(byDefault);
+    ASSERT_TRUE(byName);
+    EXPECT_NEAR(byDefault->logLikelihood(), byName->logLikelihood(), 1e-12);
 }
 
 // With fixed-step models [fixed-step-models], the IMM over four modes deduces through the abbreviation, takes

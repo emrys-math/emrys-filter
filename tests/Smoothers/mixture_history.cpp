@@ -110,6 +110,16 @@ TEST(MixtureSmoothing, SmoothsToALatestMixtureOnAnotherAllocator)
     {
         EXPECT_EQ(step.smoothed.get_allocator(), allocator);
     }
+
+    // Onto a history that holds as many steps on another resource, a copy is copied into its steps, and a move is
+    // moved into them, since a polymorphic allocator stays with its history.
+    auto other = std::pmr::monotonic_buffer_resource{};
+    auto assigned = GaussianMixtureHistory<State, double, Pmr>{pooledHistory, Pmr{&other}};
+    assigned = pooledHistory;
+    expectSameSmoothedMixtures(assigned, reference);
+    auto source = GaussianMixtureHistory<State, double, Pmr>{pooledHistory, allocator};
+    assigned = std::move(source);
+    expectSameSmoothedMixtures(assigned, reference);
 }
 
 // A window of one step, Lag{1}, holds the newest step, and smoothed after each update its smoothed

@@ -242,6 +242,14 @@ TEST(FixedStepBinding, SwitchingFiltersBindEachModel)
             Maneuver,
             Emrys::When<Cruise, FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>,
             Emrys::When<Turn, FixedStepModel<State, Motion, methods::Linearized, double, noiseAndTransition>>>>;
+    Bound const converted = unbound;
+    auto const agileByHand = FixedStepModel{
+        makeModel(4.0),
+        State{},
+        timeStep,
+        Emrys::stepCaches<Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>
+    };
+    expectSame(converted.motion().alternative<1>().part().noise(), agileByHand.noise());
     auto bound = Emrys::ImmFilter{chain, motion, makeHybrid()};
     static_assert(std::is_same_v<decltype(bound)::ModelType, Bound>);
     static_assert(Emrys::isFixedStep<decltype(bound)::ModelType>);

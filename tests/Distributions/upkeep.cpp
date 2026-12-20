@@ -941,6 +941,32 @@ TEST(GridSetWeights, ReadsOnlyTheLiveCellsOfAPrunedGrid)
 
 // The prunes of a mixture read only the weights, so a mixture of hybrids prunes too, and an empty
 // mixture stops each action with its error.
+// The density of a Rao-Blackwellized particle state and of a grid state is a view of its parameters
+// (decisions.md [params-and-density]): what it reads is theirs. Setting the particles' values moves
+// them and keeps their weights and Gaussians.
+TEST(Upkeep, TheParticleAndGridDensitiesReadTheirParameters)
+{
+    auto particles = RbParticleStates::make();
+    auto const particleDensity = particles.toDensity();
+    ASSERT_TRUE(particleDensity);
+    EXPECT_EQ(&particleDensity->space(), &particles.space());
+    EXPECT_EQ(&particleDensity->particles(), &particles.particles());
+    EXPECT_EQ(particleDensity->conditional(2).mean(), particles.conditional(2).mean());
+
+    auto const grid = GridStates::make();
+    auto const gridDensity = grid.toDensity();
+    ASSERT_TRUE(gridDensity);
+    EXPECT_EQ(&gridDensity->grid(), &grid.grid());
+    EXPECT_EQ(gridDensity->conditional(2).mean(), grid.conditional(2).mean());
+
+    Eigen::RowVectorXd const moved = Eigen::RowVectorXd::LinSpaced(6, 10.0, 15.0);
+    auto const logWeight = particles.logWeight(3);
+    particles.setParticleStates(moved);
+    EXPECT_EQ(particles.particle(3)(0), 13.0);
+    EXPECT_EQ(particles.logWeight(3), logWeight);
+    EXPECT_EQ(particles.conditional(3).mean()(0), 3.0);
+}
+
 TEST(Upkeep, PrunesApplyToAMixtureOfAnyComponent)
 {
     auto hybrids = Emrys::MixtureParams<Emrys::HybridGaussian<Linear<1>, Three>>{Linear<1>{}};

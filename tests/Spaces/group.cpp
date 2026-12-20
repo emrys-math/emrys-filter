@@ -261,6 +261,7 @@ TEST(Group, UnitQuaternionIsAGroup)
     Eigen::Quaterniond const product = Eigen::Quaterniond{a} * Eigen::Quaterniond{b};
     EXPECT_TRUE(Emrys::compose<Attitude>(a, b).isApprox(product.coeffs()));
     EXPECT_TRUE(Emrys::adjoint<Attitude>(a).isApprox(Eigen::Quaterniond{a}.toRotationMatrix()));
+    EXPECT_LT((Emrys::log<Attitude>(Emrys::exp<Attitude>(d)) - d).norm(), 1e-14);
 }
 
 TEST(Group, CompositeIsAGroupBlockByBlock)
@@ -600,3 +601,20 @@ TEST(Group, CarriesAgreeInEitherFrame)
 }
 
 }  // namespace
+
+// The reset Jacobian of a Composite of groups, as a pose's chart gives a child, is each block's own on the diagonal:
+// the attitude's right Jacobian and the identity of the linear block.
+TEST(Group, ACompositeOfGroupsResetsEachBlock)
+{
+    using Pair = Composite<Attitude, Position>;
+    ValueVector<Pair> x;
+    x << Eigen::Quaterniond{Eigen::AngleAxisd{0.4, Eigen::Vector3d::UnitY()}}.coeffs(), 1.0, -2.0, 0.5;
+    DifferenceVector<Pair> d;
+    d << 0.2, -0.1, 0.3, 0.5, 0.4, -0.6;
+    DifferenceMatrix<Pair> reset;
+    Emrys::internal::groupResetJacobianInto(Pair{}, x, d, reset);
+    DifferenceMatrix<Pair> expected = DifferenceMatrix<Pair>::Zero();
+    expected.topLeftCorner<3, 3>() = Emrys::rightJacobian<Attitude>(d.head<3>().eval());
+    expected.bottomRightCorner<3, 3>().setIdentity();
+    EXPECT_TRUE(reset.isApprox(expected));
+}

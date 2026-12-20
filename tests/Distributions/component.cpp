@@ -185,6 +185,10 @@ TEST(Component, AHybridsDensityViewIsChecked)
     EXPECT_EQ(density->collapsed().mean(), moments.mean());
     EXPECT_EQ(density->size(), 2);
     EXPECT_EQ(&density->conditional(1), &pair.first.conditional(1));
+    EXPECT_EQ(&density->space(), &pair.first.space());
+    EXPECT_EQ(density->valueDimension(), pair.first.valueDimension());
+    EXPECT_EQ(density->differenceDimension(), pair.first.differenceDimension());
+    EXPECT_TRUE(density->get_allocator() == pair.first.get_allocator());
 
     auto const zero = HybridState{
         CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Vector2d{0.0, 0.0}),
@@ -629,6 +633,8 @@ TEST(Component, TheSqrtCollapseIsTheCovarianceCollapse)
     };
     auto const collapsed = SqrtTraits::collapse(3, factorAt, logWeightAt);
     EXPECT_LT((collapsed.mean() - expected.mean()).norm(), 1e-12);
+    EXPECT_EQ(SqrtTraits::moments(factors[1]).mean(), factors[1].moments().mean());
+    EXPECT_EQ(SqrtTraits::moments(factors[1]).covarianceLower(), factors[1].moments().covarianceLower());
     Eigen::Matrix2d const covariance = expected.covarianceLower().selfadjointView<Eigen::Lower>();
     EXPECT_LT((covarianceOf(collapsed) - covariance).norm(), 1e-12);
     EXPECT_EQ(collapsed.root()(0, 1), 0.0);
@@ -798,6 +804,8 @@ TEST(Component, TheUdCollapseIsTheCovarianceCollapse)
     auto const expected = Emrys::ComponentTraits<GaussianParams<Plane>>::collapse(3, gaussianAt, logWeightAt);
     auto const collapsed = UdTraits::collapse(3, factorAt, logWeightAt);
     EXPECT_LT((collapsed.mean() - expected.mean()).norm(), 1e-12);
+    EXPECT_EQ(UdTraits::moments(factors[1]).mean(), factors[1].moments().mean());
+    EXPECT_EQ(UdTraits::moments(factors[1]).covarianceLower(), factors[1].moments().covarianceLower());
     Eigen::Matrix2d const covariance = expected.covarianceLower().selfadjointView<Eigen::Lower>();
     EXPECT_LT((covarianceOf(collapsed) - covariance).norm(), 1e-12);
     EXPECT_EQ(collapsed.unitUpper()(1, 0), 0.0);

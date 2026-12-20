@@ -152,6 +152,12 @@ TEST(NamedArguments, AdditiveNoiseHoldsAndPlacesItsParts)
     static_assert(std::is_same_v<decltype(referred), Emrys::AdditiveNoise<GaussianParams<Linear<2>> const &> const>);
     EXPECT_EQ(&referred.distribution(), &r);
 
+    // A temporary's distribution is moved out where held by copy, and is the reference where held by one.
+    auto const moved = additiveNoise(r).distribution();
+    static_assert(std::is_same_v<decltype(moved), GaussianParams<Linear<2>> const>);
+    EXPECT_EQ(moved.mean(), r.mean());
+    EXPECT_EQ(&additiveNoise(std::cref(r)).distribution(), &r);
+
     auto mixture = GaussianMixtureParams<Linear<2>>{2};
     mixture.add(std::log(0.9), r);
     mixture.add(std::log(0.1), Eigen::Vector2d::Zero(), 25 * r.covarianceLower());

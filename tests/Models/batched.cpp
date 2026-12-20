@@ -41,6 +41,7 @@ TEST(Batched, OutputLaysOutTheWantedJacobiansByBlock)
         Eigen::Matrix<double, 3, 2>::Constant(1.0), Eigen::Matrix<double, 3, 2>::Constant(2.0);
     EXPECT_EQ(storage, expected);
     EXPECT_EQ(values, (Eigen::Matrix<double, 3, 2>::Constant(4.0)));
+    EXPECT_EQ(Emrys::values(std::as_const(y)).data(), values.data());
 
     // A block whose Jacobian the model shares is written once, into storage for one column.
     auto shared = Eigen::Matrix<double, 3, 1>{Eigen::Matrix<double, 3, 1>::Zero()};

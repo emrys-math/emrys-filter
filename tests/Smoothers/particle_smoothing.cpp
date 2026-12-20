@@ -93,6 +93,28 @@ TEST(Smoothing, ParticleTrajectoriesFollowTheirGenealogy)
     EXPECT_EQ(window.back().smoothed.states(), expected[2]);
 }
 
+// Onto a history that holds as many steps on another resource, a copy is copied into its steps, and a move is
+// moved into them, since a polymorphic allocator stays with its history.
+TEST(Smoothing, ParticleHistoryAssignsIntoTheStepsItHolds)
+{
+    using Pmr = std::pmr::polymorphic_allocator<>;
+    using History = ParticleHistory<Line, double, Pmr>;
+    auto first = std::pmr::monotonic_buffer_resource{};
+    auto second = std::pmr::monotonic_buffer_resource{};
+    auto const set = ParticleSet<Line, double, Pmr>{Line{}, Row4{0, 1, 2, 3}, Pmr{&first}};
+    auto history = History{Pmr{&first}};
+    history.push(set);
+    history.push(set);
+    auto assigned = History{history, Pmr{&second}};
+    assigned = history;
+    ASSERT_EQ(assigned.size(), 2);
+    EXPECT_EQ(assigned.back().particles.states(), Row4(0, 1, 2, 3));
+    auto source = History{history, Pmr{&first}};
+    assigned = std::move(source);
+    ASSERT_EQ(assigned.size(), 2);
+    EXPECT_EQ(assigned.front().particles.states(), Row4(0, 1, 2, 3));
+}
+
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // Two resamples between records leave only the second's ancestors, so the history refuses them.
 TEST(SmoothingDeathTest, ParticleHistoryRefusesTwoResamplesBetweenRecords)

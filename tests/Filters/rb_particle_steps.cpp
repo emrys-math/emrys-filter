@@ -468,7 +468,7 @@ TEST(RbParticleSteps, ANoiselessFixIsAnErrorThatLeavesTheFilter)
 }
 
 // A fixed-step model steps by the measurement as the model does over its step, by the cached
-// transition, to rounding, and a step into a kept result gives the result a new one would.
+// transition, to rounding, and a step or an auxiliary step into a kept result gives the result a new one would.
 TEST(RbParticleSteps, AFixedStepModelStepsAsTheModelOverItsStep)
 {
     auto seed = std::mt19937_64{17};
@@ -486,6 +486,13 @@ TEST(RbParticleSteps, AFixedStepModelStepsAsTheModelOverItsStep)
     auto const c = fixed.auxiliaryStep(fix, second);
     ASSERT_TRUE(b && c);
     EXPECT_NEAR(b->logLikelihood(), c->logLikelihood(), 1e-9);
+    auto const d = overInterval.step(timeStep, fix, first);
+    auto const e = fixed.step(fix, second);
+    ASSERT_TRUE(d && e);
+    EXPECT_NEAR(d->logLikelihood(), e->logLikelihood(), 1e-9);
+    auto const f = overInterval.auxiliaryStep(timeStep, fix, first);
+    ASSERT_TRUE(f && fixed.auxiliaryStep(fix, result, second));
+    EXPECT_NEAR(f->logLikelihood(), result.logLikelihood(), 1e-9);
     for (Eigen::Index i = 0; i < initial.size(); ++i)
     {
         EXPECT_TRUE(overInterval.state().particle(i).isApprox(fixed.state().particle(i), 1e-9)) << i;

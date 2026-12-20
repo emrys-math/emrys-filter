@@ -182,3 +182,26 @@ TEST(GroupModels, NoiseInTheParentFrameIsTurnedIntoTheLocalFrame)
     StateMatrix const a = toWorld(fromLocal.mean());
     EXPECT_LT((full(fromWorld) - a * full(fromLocal) * a.transpose()).norm(), 1e-11);
 }
+
+// Noise in the body's frame on an attitude alone in the parent frame, a group that is not a pose, is turned by the
+// attitude's adjoint at the new attitude, Ad Q Ad^T, as a pose's is by its whole adjoint.
+TEST(GroupModels, NoiseOnAGroupThatIsNotAPoseTurnsByItsAdjoint)
+{
+    Eigen::Vector3d const rate{0.3, -0.2, 0.5};
+    double const dt = 0.5;
+    Eigen::Matrix3d const cov = priorCovariance().topLeftCorner<3, 3>();
+    Eigen::Vector4d const mean = priorMean().head<4>();
+    Eigen::Matrix3d const turning{Eigen::Vector3d{0.02, 0.03, 0.01}.asDiagonal()};
+    Emrys::ValueVector<WorldAttitude> const moved =
+        Emrys::compose<WorldAttitude>(mean, Emrys::exp<WorldAttitude>((dt * rate).eval()));
+    Eigen::Matrix3d const ad = Emrys::adjoint<WorldAttitude>(moved);
+    auto filter = Emrys::KalmanFilter{
+        Emrys::localVelocity<WorldAttitude, Velocity>(
+            Emrys::continuousNoise(Emrys::on<WorldAttitude>(Emrys::localFrame(turning)))
+        ),
+        GaussianParams<Composite<WorldAttitude>>{mean, cov}
+    };
+    filter.propagate(dt, Emrys::sure<Velocity>(rate));
+    Eigen::Matrix3d const covariance = filter.state().covarianceLower().template selfadjointView<Eigen::Lower>();
+    EXPECT_LT((covariance - (cov + ad * (dt * turning) * ad.transpose())).norm(), 1e-12);
+}

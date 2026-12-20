@@ -109,6 +109,7 @@ TEST(Hessians, AutoDiffOfAQuadraticIsExact)
     auto const expansion = Emrys::hessians(quadratic, x);
     static_assert(decltype(expansion)::HessiansMatrix::RowsAtCompileTime == 6);
     static_assert(decltype(expansion)::HessiansMatrix::ColsAtCompileTime == 3);
+    EXPECT_EQ(Emrys::valueDimension(expansion.space()), 2);
     expectQuadratic(expansion, x.mean(), 1e-12);
 }
 

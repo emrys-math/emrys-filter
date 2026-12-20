@@ -216,9 +216,19 @@ TEST(ModelMoves, EachFactoryMovesItsModelOnce)
     expectMoves("when", countsOf([] {
                     return Emrys::when<Slow>(makeModel());
                 }));
+    expectMoves("when by position", countsOf([] {
+                    return Emrys::when(makeModel());
+                }));
     expectMoves("blockwise", countsOf([] {
                     return Emrys::blockwise(makeModel(), Emrys::RandomWalk<Cell>{0.1});
                 }));
+}
+
+// A model given with its method is held, not copied: the holder gives the model it holds, to read or to change.
+TEST(ModelMoves, AModelWithItsMethodGivesTheModelItHolds)
+{
+    auto held = Emrys::withMethod(makeModel(), methods::unscented());
+    EXPECT_EQ(&held.model(), &std::as_const(held).model());
 }
 
 // A model made from models wrapped in several objects, each of which holds the one inside it, moves once into

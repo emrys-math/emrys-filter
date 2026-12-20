@@ -26,8 +26,10 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <ranges>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using namespace EmrysTest::Allocation;
 
@@ -198,6 +200,28 @@ TEST(Allocation, AGateOverARunTimeNumberOfBranchesAllocatesNothing)
         ASSERT_TRUE(kept);
     });
     EXPECT_EQ(kept->mean(), updated->branches[1].posterior.mean());
+}
+
+// A gate that passes some of more branches than it holds the indices of on the stack takes their indices from
+// the branches' allocator: here the outlier branches alone pass, every second one of 40.
+TEST(Allocation, AGateOverManyBranchesTakesItsIndicesFromTheirAllocator)
+{
+    auto const updated = Emrys::update(makeInitial(), makeMixtureFix(fixAt(1)));
+    ASSERT_TRUE(updated);
+    ASSERT_EQ(updated->branches.size(), 2u);
+    double const inlier = updated->branches[0].nis();
+    double const outlier = updated->branches[1].nis();
+    auto const gate = reductions::gate(Emrys::NisThreshold{(inlier + outlier) / 2});
+    using Branch = std::ranges::range_value_t<decltype(updated->branches)>;
+    auto many = std::vector<Branch>{};
+    for (std::size_t i = 0; i < 40; ++i)
+    {
+        many.push_back(updated->branches[i % 2]);
+    }
+    ASSERT_GT(many.size(), decltype(gate)::InlinePassing);
+    auto const kept = Emrys::reduceToOne<GaussianParams<State>>(gate, many);
+    ASSERT_TRUE(kept);
+    EXPECT_LT((kept->mean() - updated->branches[1].posterior.mean()).norm(), 1e-12);
 }
 
 // An IMM under mixture noise keeps each mode's branches in its slot of the reused result, and its

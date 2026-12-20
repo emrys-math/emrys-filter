@@ -342,6 +342,27 @@ TEST(Policies, FactoriesHoldTheirValues)
     EXPECT_EQ(upkeep::floorModes(1e-3).probability, 1e-3);
     EXPECT_EQ(upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng)).predicate.fraction, 0.5);
     EXPECT_EQ(upkeep::whenSize(std::greater{}, 32).predicate.limit, 32);
+    auto const resampling = upkeep::resample(Emrys::execution::sequential, rng, resamplers::Multinomial{});
+    [[maybe_unused]] resamplers::Multinomial const resampler = resampling.resampler();
+    [[maybe_unused]] Emrys::execution::Sequential const resamplingPolicy = resampling.policy();
+    [[maybe_unused]] Emrys::execution::Sequential const rougheningPolicy =
+        upkeep::roughen(Emrys::execution::sequential, rng, 0.25).policy();
+    auto const kld = upkeep::kldResample(rng, Eigen::Vector2d{0.1, 0.2}, 0.05, 0.01, 50);
+    EXPECT_EQ(kld.binSizes(), Eigen::Vector2d(0.1, 0.2));
+    EXPECT_EQ(kld.epsilon(), 0.05);
+    EXPECT_EQ(kld.delta(), 0.01);
+    EXPECT_EQ(kld.minimum(), 50);
+    [[maybe_unused]] Emrys::splits::Binomial const split = Emrys::splits::binomial();
+}
+
+// The output that a MixtureReductionPolicy is checked against takes a component, copied or moved, and keeps
+// nothing.
+TEST(Policies, TheOutputAMixturePolicyIsCheckedAgainstTakesAComponent)
+{
+    auto out = Emrys::internal::SeveralComponentOutput<Posterior, double>{};
+    Posterior const component{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    out.add(0.0, component);
+    out.add(0.0, Posterior{component});
 }
 
 }  // namespace

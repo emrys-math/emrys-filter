@@ -14,6 +14,7 @@
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Models/Simulation.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -26,6 +27,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <random>
 
 using Emrys::block;
 using Emrys::Composite;
@@ -111,6 +113,38 @@ TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
             .norm(),
         0.05
     );
+}
+
+// A simulated measurement of a part is its function's value at the state: one that writes its Jacobian, which the
+// library turns into the state's differences, draws what one that returns its value alone draws from the same seed.
+TEST(GroupParts, ASimulatedMeasurementOfAPartIsItsValue)
+{
+    auto const byValue = Emrys::measurementModel(
+        [](auto const & in, auto const & x) {
+            return block<Position>(in, x).eval();
+        },
+        Emrys::reads(path<Position>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(fixNoise())
+    );
+    auto const byJacobian = Emrys::measurementModel(
+        [](auto const & in, auto const &, auto const & x, auto & output) {
+            Emrys::value(output) = block<Position>(in, x);
+            if (Emrys::wantsJacobian<Position>(output))
+            {
+                Emrys::jacobian<Position>(output) = Eigen::Matrix3d::Identity();
+            }
+        },
+        Emrys::writesJacobians(),
+        Emrys::reads(path<Position>),
+        Emrys::outputSpace(Fix{}),
+        Emrys::additiveNoise(fixNoise())
+    );
+    auto first = std::mt19937_64{3};
+    auto second = std::mt19937_64{3};
+    Eigen::Vector3d const a = Emrys::simulate(State{}, priorMean(), byValue, first);
+    Eigen::Vector3d const b = Emrys::simulate(State{}, priorMean(), byJacobian, second);
+    EXPECT_EQ(a, b);
 }
 
 // A read of vectors of a pose takes the smaller pose of the rotation and the vectors read, in the order read, and
