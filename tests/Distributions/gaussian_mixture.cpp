@@ -49,12 +49,9 @@ struct Config
     static constexpr Eigen::Index n = N;
 };
 
-using Configs = ::testing::Types<
-    Config<double, 1, 1, 1>,
-    Config<double, 3, 3, 3>,
-    Config<double, Eigen::Dynamic, Eigen::Dynamic, 5>,
-    Config<double, Eigen::Dynamic, 6, 4>,
-    Config<float, 2, 2, 2>>;
+// Dimension 1, which the library treats on its own, and a run-time size; gaussian.cpp tests the scalar and the
+// bound once for every distribution (#139).
+using Configs = ::testing::Types<Config<double, 1, 1, 1>, Config<double, Eigen::Dynamic, Eigen::Dynamic, 5>>;
 
 template <typename C>
 class GaussianMixtureTest : public ::testing::Test

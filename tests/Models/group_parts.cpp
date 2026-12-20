@@ -1,9 +1,11 @@
-// Models that read or write a part of a PoseGroup ([pose-parts]): a
-// measurement that reads the position alone, as a function and as a matrix; and process models side by side that
-// each write some parts of one pose, one of them returning its Jacobian. A part's differences are steps
-// in the pose's frame, so a model that names a part sees the part's own values and differences, and the
-// library turns between the two. Expected values come from the same models written over the whole state, which
-// reads and writes the pose as one block and is differentiated through the pose's own plus() and minus().
+// Models that read or write a part of a PoseGroup ([pose-parts]): a measurement that reads the position alone, as a
+// function and as a matrix, or two parts, which reads the smaller pose; process models side by side that each write
+// some parts of one pose, one of them returning its Jacobian; and additive noise placed on a pose and on a part. A
+// part's differences are steps in the pose's frame, so a model that names a part sees the part's own values and
+// differences, and the library turns between the two. Expected values come from the same models written over the
+// whole state, which reads and writes the pose as one block and is differentiated through the pose's own plus() and
+// minus(). The marginals and conditionals are in group_part_marginals.cpp, and the trees of poses in
+// group_part_trees.cpp.
 
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -18,6 +20,8 @@
 
 #include <gtest/gtest.h>
 
+#include "Models/group_parts_problem.h"
+
 #include <Eigen/Geometry>
 
 #include <cmath>
@@ -26,72 +30,15 @@
 using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
-using Emrys::Linear;
 using Emrys::path;
 using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
 namespace methods = Emrys::methods;
+using namespace EmrysTest::GroupParts;
 
 namespace
 {
-
-struct Attitude : UnitQuaternion<>
-{};
-
-struct Velocity : Linear<3>
-{};
-
-struct Position : Linear<3>
-{};
-
-struct Foot : Linear<3>
-{};
-
-struct Bias : Linear<3>
-{};
-
-struct Fix : Linear<3>
-{};
-
-struct Body : PoseGroup<Attitude, Velocity, Position, Foot>
-{};
-
-using State = Composite<Body, Bias>;
-
-using StateVector = Emrys::ValueVector<State>;
-using StateMatrix = Emrys::DifferenceMatrix<State>;
-
-Eigen::Vector3d const rate{0.3, -0.5, 0.8};  // the body's turn rate, known
-
-StateVector
-priorMean()
-{
-    StateVector x;
-    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 0.5, 1.0, -0.2, 1.5, -2.0, 0.5, 2.0, 0.3,
-        -1.0, 0.01, -0.02, 0.03;
-    return x;
-}
-
-StateMatrix
-priorCovariance()
-{
-    StateMatrix a = StateMatrix::Identity();
-    for (int i = 0; i < 15; ++i)
-    {
-        for (int j = 0; j < 15; ++j)
-        {
-            a(i, j) += 0.05 * std::sin(1.0 + 3.0 * i + 7.0 * j);
-        }
-    }
-    return 0.3 * a * a.transpose();
-}
-
-Eigen::Matrix3d
-fixNoise()
-{
-    return Eigen::Vector3d{0.04, 0.09, 0.02}.asDiagonal();
-}
 
 template <typename A, typename B>
 void
@@ -111,26 +58,6 @@ static_assert(Emrys::internal::posePartOf<State, Body> == Emrys::internal::PoseP
 static_assert(Emrys::internal::posePartOf<State, Bias> == Emrys::internal::PosePart::none);
 static_assert(Emrys::internal::posePartOf<Body, Foot> == Emrys::internal::PosePart::vectors);
 
-// A pose with a child, and the same blocks as a Composite of the parent's pose and the child: the tree's group is the
-// product of its nodes' ([pose-groups]).
-struct Knee : UnitQuaternion<>
-{};
-
-struct Ankle : Linear<3>
-{};
-
-struct Shin : PoseGroup<Knee, Ankle>
-{};
-
-struct Robot : PoseGroup<Attitude, Position, Shin>
-{};
-
-struct Trunk : PoseGroup<Attitude, Position>
-{};
-
-using Tree = Composite<Robot, Bias>;
-using Nodes = Composite<Trunk, Shin, Bias>;
-
 static_assert(Emrys::internal::posePartOf<Tree, Shin> == Emrys::internal::PosePart::none);
 static_assert(Emrys::internal::posePartOf<Tree, Knee> == Emrys::internal::PosePart::rotation);
 static_assert(Emrys::internal::posePartOf<Tree, Ankle> == Emrys::internal::PosePart::vectors);
@@ -138,15 +65,6 @@ static_assert(Emrys::internal::posePartOf<Tree, Position> == Emrys::internal::Po
 static_assert(
     std::is_same_v<Emrys::internal::PoseLocationOf<Tree, Ankle>::type::UnitPath, Emrys::TagPath<Robot, Shin>>
 );
-
-Emrys::ValueVector<Tree>
-treeMean()
-{
-    Emrys::ValueVector<Tree> x;
-    x << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5,
-        UnitQuaternion<>::exp(Eigen::Vector3d{-0.3, 0.2, 0.5}).coeffs(), 0.1, -0.2, -0.5, 0.01, -0.02, 0.03;
-    return x;
-}
 
 // A position fix that reads the position alone, against one that reads the whole state.
 TEST(GroupParts, MeasurementOfOnePartMatchesTheWholeStateModel)
@@ -293,29 +211,6 @@ TEST(GroupParts, MeasurementOfTwoPartsReadsTheSmallerPose)
     EXPECT_GT(Emrys::minus<State>(parts->branches[0].posterior.mean(), priorMean()).norm(), 0.1);
 }
 
-// The attitude turned by a known rate, returning its Jacobian over the attitude's own differences.
-auto
-turning()
-{
-    return Emrys::processModel(
-        [](auto const & in, auto const & out, auto const & x, double dt, auto & output) {
-            Eigen::Quaterniond const step = UnitQuaternion<>::exp((dt * rate).eval());
-            Eigen::Quaterniond const q{UnitQuaternion<>::map(block<Attitude>(in, x))};
-            auto y = Emrys::zeros<double>(out);
-            block<Attitude>(out, y) = (q * step).coeffs();
-            Emrys::value(output) = y;
-            if (Emrys::wantsJacobians(output))
-            {
-                Emrys::jacobian(output) = step.toRotationMatrix().transpose();
-            }
-        },
-        Emrys::writesJacobians(),
-        Emrys::reads(path<Attitude>),
-        Emrys::writes(path<Attitude>),
-        Emrys::continuousNoise(0.01 * Eigen::Matrix3d::Identity())
-    );
-}
-
 // The same steps over the whole state: the attitude turns, the position moves with the velocity, the foot and the
 // bias stay.
 auto
@@ -372,436 +267,9 @@ TEST(GroupParts, ModelsSideBySideWriteThePartsOfOnePose)
     EXPECT_LT((footCov - footExpected).norm(), 1e-12);
 }
 
-// The marginal over a pose's rotation and one of its vectors is over the smaller pose of the two, with the rotation's
-// rows and the vector's ([pose-parts]). The rotation's marginal is its own. A vector's marginal
-// without the rotation is a compile error (tests/Distributions/compile_errors.cpp).
-TEST(GroupParts, MarginalOfAVectorIsThePoseOfTheRotationAndTheVector)
-{
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const marginal = prior.marginal<Emrys::TagPath<Body, Attitude>, Emrys::TagPath<Body, Position>>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Position>>);
-    Eigen::Matrix<double, 7, 1> const mean = marginal.mean();
-    EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
-    EXPECT_EQ(mean.tail<3>(), prior.mean().segment<3>(7));
-    Eigen::Matrix<double, 6, 6> const cov = marginal.covarianceLower().template selfadjointView<Eigen::Lower>();
-    StateMatrix const p = priorCovariance();
-    EXPECT_LT((cov.topLeftCorner<3, 3>() - p.topLeftCorner<3, 3>()).norm(), 1e-15);
-    EXPECT_LT((cov.bottomRightCorner<3, 3>() - p.block<3, 3>(6, 6)).norm(), 1e-15);
-    EXPECT_LT((cov.bottomLeftCorner<3, 3>() - p.block<3, 3>(6, 0)).norm(), 1e-15);
-
-    // Exact, not first order: a state moved by a difference has the smaller pose moved by that difference's part.
-    Emrys::DifferenceVector<State> step = Emrys::DifferenceVector<State>::LinSpaced(15, -0.8, 0.9);
-    StateVector const moved = Emrys::plus<State>(prior.mean(), step);
-    Eigen::Matrix<double, 6, 1> subStep;
-    subStep << step.head<3>(), step.segment<3>(6);
-    Eigen::Matrix<double, 7, 1> const subMoved = Emrys::plus(marginal.space(), mean, subStep);
-    EXPECT_LT((subMoved.head<4>() - moved.head<4>()).norm(), 1e-14);
-    EXPECT_LT((subMoved.tail<3>() - moved.segment<3>(7)).norm(), 1e-14);
-
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(prior.marginal<Attitude>().space())>, Attitude>);
-}
-
-// The marginal over the rotation and two vectors named out of their order in the pose takes the vectors in the order
-// named, and the covariance's blocks in that order.
-TEST(GroupParts, MarginalOfTwoVectorsTakesThemInTheOrderNamed)
-{
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const marginal = prior.marginal<Attitude, Foot, Position>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(marginal.space())>, PoseGroup<Attitude, Foot, Position>>);
-    Eigen::Matrix<double, 10, 1> const mean = marginal.mean();
-    EXPECT_EQ(mean.head<4>(), prior.mean().head<4>());
-    EXPECT_EQ(mean.segment<3>(4), prior.mean().segment<3>(10));
-    EXPECT_EQ(mean.tail<3>(), prior.mean().segment<3>(7));
-    Eigen::Matrix<double, 9, 9> const cov = marginal.covarianceLower().template selfadjointView<Eigen::Lower>();
-    StateMatrix const p = priorCovariance();
-    Eigen::Vector3i const rows{0, 9, 6};
-    for (int i = 0; i < 3; ++i)
-    {
-        for (int j = 0; j < 3; ++j)
-        {
-            EXPECT_LT((cov.block<3, 3>(3 * i, 3 * j) - p.block<3, 3>(rows[i], rows[j])).norm(), 1e-15);
-        }
-    }
-}
-
-// The conditional given the attitude returns the pose's vectors in their own coordinates, with the bias: the
-// differences' Gaussian conditioned on the attitude's step phi, each vector's difference then carried by the matrix A
-// that plus() applies to them at that step, v = v-hat + A rho, which is affine in rho and so exact
-// ([pose-parts]). A is found here from plus() itself, column by column.
-TEST(GroupParts, ConditionalGivenTheRotationIsOverTheVectorsInTheirOwnCoordinates)
-{
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    StateVector const x = priorMean();
-    StateMatrix const p = priorCovariance();
-    Eigen::Vector3d const phi{0.3, -0.2, 0.5};
-    Eigen::Vector4d const attitude = Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{x.head<4>()}, phi);
-
-    auto const given = prior.conditional<Emrys::TagPath<Body, Attitude>>(attitude);
-    static_assert(Emrys::valueDimensionAtCompileTime<std::remove_cvref_t<decltype(given.space())>> == 12);
-
-    // The differences' conditional given the attitude's step.
-    Eigen::Matrix<double, 12, 3> const cross = p.bottomLeftCorner<12, 3>();
-    Eigen::Matrix3d const attitudeCov = p.topLeftCorner<3, 3>();
-    Eigen::Matrix<double, 12, 3> const gain = cross * attitudeCov.inverse();
-    Eigen::Matrix<double, 12, 1> const rows = gain * phi;
-    Eigen::Matrix<double, 12, 12> const rowsCov = p.bottomRightCorner<12, 12>() - gain * cross.transpose();
-
-    // A from plus(): the vectors moved by the step phi and a unit row, less those moved by phi alone.
-    Emrys::DifferenceVector<State> base = Emrys::DifferenceVector<State>::Zero();
-    base.head<3>() = phi;
-    StateVector const atPhi = Emrys::plus<State>(x, base);
-    Eigen::Matrix3d a;
-    for (int k = 0; k < 3; ++k)
-    {
-        Emrys::DifferenceVector<State> unit = base;
-        unit(6 + k) = 1.0;
-        a.col(k) = Emrys::plus<State>(x, unit).segment<3>(7) - atPhi.segment<3>(7);
-    }
-    Eigen::Matrix<double, 12, 12> carry = Eigen::Matrix<double, 12, 12>::Identity();
-    for (int i = 0; i < 3; ++i)
-    {
-        carry.block<3, 3>(3 * i, 3 * i) = a;
-    }
-    Eigen::Matrix<double, 12, 1> const expectedMean = x.tail<12>() + carry * rows;
-    Eigen::Matrix<double, 12, 12> const expectedCov = carry * rowsCov * carry.transpose();
-
-    Eigen::Matrix<double, 12, 1> const mean = given.mean();
-    Eigen::Matrix<double, 12, 12> const cov = given.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((mean - expectedMean).norm(), 1e-12);
-    EXPECT_LT((cov - expectedCov).norm(), 1e-12);
-
-    // The evidence is the density of the attitude's step.
-    auto const withEvidence = prior.conditionalWithEvidence<Emrys::TagPath<Body, Attitude>>(attitude);
-    ASSERT_TRUE(withEvidence.has_value());
-    double const expectedLog = -0.5 * phi.dot(attitudeCov.inverse() * phi) - 0.5 * std::log(attitudeCov.determinant())
-                             - 1.5 * std::log(2.0 * std::numbers::pi);
-    EXPECT_NEAR(withEvidence->logEvidence, expectedLog, 1e-12);
-    EXPECT_LT((Eigen::Matrix<double, 12, 1>{withEvidence->conditional.mean()} - expectedMean).norm(), 1e-12);
-}
-
-// The information forms and a Gaussian mixture condition on a pose's rotation as the covariance form does: each
-// vector's differences taken to its own coordinates, about the information forms' reference, here the mean, whose chart
-// is the covariance form's, and at each component's mean.
-TEST(GroupParts, EveryFormAndAMixtureConditionOnTheRotationAsTheCovarianceFormDoes)
-{
-    using GivenAttitude = Emrys::TagPath<Body, Attitude>;
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    StateVector const x = priorMean();
-    Eigen::Vector4d const attitude =
-        Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{x.head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
-    auto const expected = prior.conditional<GivenAttitude>(attitude);
-    Eigen::Matrix<double, 12, 12> const expectedCov = expected.covarianceLower().selfadjointView<Eigen::Lower>();
-
-    Emrys::DifferenceVector<State> away = Emrys::DifferenceVector<State>::Zero();
-    away.head<9>() << 0.2, 0.1, -0.3, 0.5, -0.4, 0.2, 1.0, -0.5, 0.3;
-    StateVector const reference = Emrys::plus<State>(x, away);
-    auto const info = Emrys::toInfo(prior);
-    auto const rootInfo = Emrys::toSqrtInfo(prior);
-    ASSERT_TRUE(info && rootInfo);
-    auto const check = [&](auto const & given) {
-        auto const mean = given.mean();
-        auto const cov = given.covariance();
-        ASSERT_TRUE(mean && cov);
-        EXPECT_LT((*mean - expected.mean()).norm(), 1e-10);
-        EXPECT_LT(
-            (Eigen::Matrix<double, 12, 12>{cov->template selfadjointView<Eigen::Lower>()} - expectedCov).norm(),
-            1e-10
-        );
-    };
-    check(info->conditional<GivenAttitude>(attitude));
-    check(rootInfo->conditional<GivenAttitude>(attitude));
-
-    auto mixture = Emrys::GaussianMixtureParams<State>{};
-    mixture.add(std::log(0.5), x, priorCovariance());
-    mixture.add(std::log(2.0), reference, (2.0 * priorCovariance()).eval());
-    auto const conditional = mixture.conditional<GivenAttitude>(attitude);
-    ASSERT_TRUE(conditional);
-    ASSERT_EQ(conditional->size(), 2);
-    for (Eigen::Index i = 0; i < 2; ++i)
-    {
-        auto const one = mixture[i].component.conditional<GivenAttitude>(attitude);
-        auto const & result = (*conditional)[i].component;
-        EXPECT_LT((result.mean() - one.mean()).norm(), 1e-12);
-        EXPECT_LT((result.covarianceLower() - one.covarianceLower()).norm(), 1e-12);
-    }
-}
-
-// asComposite() turns each vector's differences into its own coordinates by the rotation at the mean, T P T^T with
-// T = blockdiag(I, R, R, R, I), and asPose<>() turns them back ([pose-parts]). A vector's own
-// covariance then comes out of a marginal of the Composite, R P R^T.
-TEST(GroupParts, AsCompositeTurnsTheVectorsDifferencesIntoTheirOwnCoordinates)
-{
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const separate = Emrys::asComposite(prior);
-    using Separate = Composite<Composite<Attitude, Velocity, Position, Foot>, Bias>;
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(separate.space())>, Separate>);
-    EXPECT_EQ(separate.mean(), prior.mean());
-
-    Eigen::Matrix3d const turn = Eigen::Quaterniond{Eigen::Vector4d{priorMean().head<4>()}}.toRotationMatrix();
-    StateMatrix t = StateMatrix::Identity();
-    for (int i = 0; i < 3; ++i)
-    {
-        t.block<3, 3>(3 + 3 * i, 3 + 3 * i) = turn;
-    }
-    StateMatrix const p = priorCovariance();
-    StateMatrix const expected = t * p * t.transpose();
-    StateMatrix const cov = separate.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((cov - expected).norm(), 1e-14);
-
-    Eigen::Matrix3d const position = separate.marginal<Position>().covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((position - turn * p.block<3, 3>(6, 6) * turn.transpose()).norm(), 1e-14);
-
-    auto const back = Emrys::asPose<Body>(separate);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, State>);
-    EXPECT_EQ(back.mean(), prior.mean());
-    StateMatrix const roundTrip = back.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((roundTrip - p).norm(), 1e-14);
-
-    // A Gaussian over the pose alone turns into one over the Composite of its blocks and back.
-    auto const body = prior.marginal<Body>();
-    auto const bodyBlocks = Emrys::asComposite(body);
-    static_assert(
-        std::is_same_v<std::remove_cvref_t<decltype(bodyBlocks.space())>, Composite<Attitude, Velocity, Position, Foot>>
-    );
-    auto const bodyBack = Emrys::asPose<Body>(bodyBlocks);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(bodyBack.space())>, Body>);
-    Eigen::Matrix<double, 12, 12> const bodyCov = bodyBack.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((bodyCov - p.topLeftCorner<12, 12>()).norm(), 1e-14);
-}
-
-// asSpace<>() takes a Gaussian to the same space with a group's differences in the other frame: the pose's by its
-// adjoint at the mean, Ad P Ad^T, and back by the inverse's. It is exact: the difference xi in the local frame and
-// Ad xi in the parent frame step to the same value, so the two Gaussians are one distribution.
-TEST(GroupParts, AsSpaceTurnsAGroupIntoTheOtherFrameByItsAdjoint)
-{
-    struct WorldAttitude : UnitQuaternion<Emrys::frames::Parent>
-    {};
-
-    struct WorldBody : PoseGroup<WorldAttitude, Velocity, Position, Foot, Emrys::frames::Parent>
-    {};
-
-    using WorldState = Composite<WorldBody, Bias>;
-    auto const prior = GaussianParams<State>{priorMean(), priorCovariance()};
-    auto const world = Emrys::asSpace<WorldState>(prior);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(world.space())>, WorldState>);
-    EXPECT_EQ(world.mean(), prior.mean());
-
-    StateMatrix ad = StateMatrix::Identity();
-    ad.topLeftCorner<12, 12>() = Emrys::adjoint<Body>(priorMean().head<13>().eval());
-    StateMatrix const p = priorCovariance();
-    StateMatrix const cov = world.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((cov - ad * p * ad.transpose()).norm(), 1e-13);
-
-    Eigen::Matrix<double, 15, 1> xi;
-    xi << 0.3, -0.2, 0.1, 0.5, -0.4, 0.2, 1.0, 0.3, -0.6, 0.2, 0.1, -0.3, 0.01, 0.02, -0.03;
-    StateVector const fromLocal = Emrys::plus<State>(priorMean(), xi);
-    StateVector const fromWorld = Emrys::plus<WorldState>(priorMean(), (ad * xi).eval());
-    EXPECT_LT(Emrys::minus<State>(fromWorld, fromLocal).norm(), 1e-12);
-
-    auto const back = Emrys::asSpace<State>(world);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, State>);
-    EXPECT_EQ(back.mean(), prior.mean());
-    StateMatrix const roundTrip = back.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((roundTrip - p).norm(), 1e-12);
-
-    // A rotation alone, and a target of the same frames, which changes nothing.
-    using Turning = Composite<Attitude, Bias>;
-    using WorldTurning = Composite<WorldAttitude, Bias>;
-    Eigen::Matrix<double, 7, 1> q;
-    q << priorMean().head<4>(), 0.01, -0.02, 0.03;
-    Eigen::Matrix<double, 6, 6> const turningCov =
-        p.bottomRightCorner<6, 6>() + 0.1 * Eigen::Matrix<double, 6, 6>::Identity();
-    auto const turning = GaussianParams<Turning>{q, turningCov};
-    auto const worldTurning = Emrys::asSpace<WorldTurning>(turning);
-    Eigen::Matrix<double, 6, 6> turn = Eigen::Matrix<double, 6, 6>::Identity();
-    turn.topLeftCorner<3, 3>() = Emrys::adjoint<Attitude>(q.head<4>().eval());
-    Eigen::Matrix<double, 6, 6> const turned = worldTurning.covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((turned - turn * turningCov * turn.transpose()).norm(), 1e-13);
-    Eigen::Matrix<double, 6, 6> const same =
-        Emrys::asSpace<Turning>(turning).covarianceLower().selfadjointView<Eigen::Lower>();
-    EXPECT_LT((same - turningCov).norm(), 1e-15);
-}
-
-// A tree's conversions, marginals, and conditional: a node's marginal without its parent is exact, its vector's
-// differences are turned by its own rotation, and given the parent's rotation the child remains a pose, as in the
-// Composite of the nodes.
-TEST(GroupParts, APoseWithAChildIsTakenApartAsTheCompositeOfItsNodes)
-{
-    auto const tree = GaussianParams<Tree>{treeMean(), priorCovariance()};
-    auto const nodes = GaussianParams<Nodes>{treeMean(), priorCovariance()};
-    StateMatrix const p = priorCovariance();
-
-    // A child alone, without its parent, and the child's rotation with its vector, by the child's own differences.
-    auto const shin = tree.marginal<Shin>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(shin.space())>, Shin>);
-    Eigen::Matrix<double, 6, 6> const shinCov = shin.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((shinCov - p.block<6, 6>(6, 6)).norm(), 1e-15);
-    auto const kneeAndAnkle = tree.marginal<Knee, Ankle>();
-    Eigen::Matrix<double, 6, 6> const kneeAndAnkleCov =
-        kneeAndAnkle.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((kneeAndAnkleCov - p.block<6, 6>(6, 6)).norm(), 1e-15);
-
-    // Each pose's vectors turned by its own rotation, the child's by the knee.
-    auto const separate = Emrys::asComposite(tree);
-    using Separate = Composite<Composite<Attitude, Position, Composite<Knee, Ankle>>, Bias>;
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(separate.space())>, Separate>);
-    StateMatrix t = StateMatrix::Identity();
-    t.block<3, 3>(3, 3) = Eigen::Quaterniond{Eigen::Vector4d{treeMean().head<4>()}}.toRotationMatrix();
-    t.block<3, 3>(9, 9) = Eigen::Quaterniond{Eigen::Vector4d{treeMean().segment<4>(7)}}.toRotationMatrix();
-    StateMatrix const turned = separate.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((turned - t * p * t.transpose()).norm(), 1e-14);
-    auto const back = Emrys::asPose<Robot>(separate);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(back.space())>, Tree>);
-    StateMatrix const roundTrip = back.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((roundTrip - p).norm(), 1e-14);
-
-    // Given the parent's rotation: the parent's vector in its own coordinates, the child still a pose, as given the
-    // same rotation of the Composite of the nodes.
-    Eigen::Vector4d const attitude =
-        Emrys::plus(UnitQuaternion<>{}, Eigen::Vector4d{treeMean().head<4>()}, Eigen::Vector3d{0.3, -0.2, 0.5});
-    auto const given = tree.conditional<Emrys::TagPath<Robot, Attitude>>(attitude);
-    auto const givenNodes = nodes.conditional<Emrys::TagPath<Trunk, Attitude>>(attitude);
-    Eigen::Matrix<double, 13, 1> const mean = given.mean();
-    Eigen::Matrix<double, 13, 1> const nodesMean = givenNodes.mean();
-    EXPECT_LT((mean - nodesMean).norm(), 1e-14);
-    Eigen::Matrix<double, 12, 12> const cov = given.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 12, 12> const nodesCov =
-        givenNodes.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((cov - nodesCov).norm(), 1e-14);
-}
-
-// A model of a child's parts: a measurement of the ankle from the knee, which reads them in their own coordinates,
-// gives the tree the posterior it gives the Composite of its nodes.
-TEST(GroupParts, ModelsOfAChildsPartsActAsOnTheCompositeOfItsNodes)
-{
-    auto const sight = Emrys::measurementModel(
-        []<typename T>(auto const & in, auto const & x) {
-            Eigen::Quaternion<T> const q{UnitQuaternion<>::map(block<Knee>(in, x))};
-            return Eigen::Matrix<T, 3, 1>{q.conjugate() * block<Ankle>(in, x)};
-        },
-        Emrys::reads(path<Knee>, path<Ankle>),
-        Emrys::outputSpace(Fix{}),
-        Emrys::additiveNoise(fixNoise())
-    );
-    auto const tree = GaussianParams<Tree>{treeMean(), priorCovariance()};
-    auto const nodes = GaussianParams<Nodes>{treeMean(), priorCovariance()};
-    Eigen::Vector3d const z{0.2, -0.4, 0.3};
-    auto const updated = Emrys::update(tree, Emrys::observe(Emrys::methods::linearized(), sight, z));
-    auto const updatedNodes = Emrys::update(nodes, Emrys::observe(Emrys::methods::linearized(), sight, z));
-    ASSERT_TRUE(updated.has_value() && updatedNodes.has_value());
-    Emrys::ValueVector<Tree> const mean = updated->branches[0].posterior.mean();
-    Emrys::ValueVector<Tree> const nodesMean = updatedNodes->branches[0].posterior.mean();
-    EXPECT_LT((mean - nodesMean).norm(), 1e-13);
-    StateMatrix const cov = updated->branches[0].posterior.covarianceLower().template selfadjointView<Eigen::Lower>();
-    StateMatrix const nodesCov =
-        updatedNodes->branches[0].posterior.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((cov - nodesCov).norm(), 1e-13);
-    EXPECT_GT((mean - treeMean()).norm(), 0.01);
-}
-
-// Two poses that share the attitude, and their Join.
-struct LeftFoot : Linear<3>
-{};
-
-struct RightFoot : Linear<3>
-{};
-
-struct Legs : PoseGroup<Attitude, LeftFoot, RightFoot>
-{};
-
-struct Walking : Emrys::Join<Trunk, Legs>
-{};
-
 static_assert(
     std::is_same_v<Emrys::internal::PoseTupleOf<Walking>, std::tuple<Attitude, Position, LeftFoot, RightFoot>>
 );
-
-// A Gaussian over the Join whose inputs' vectors are independent given the attitude: rho_trunk = A phi + e_t and
-// rho_legs = B phi + e_l, so the Markov combination of its inputs' marginals is the Gaussian itself.
-GaussianParams<Walking>
-walking()
-{
-    Eigen::Matrix<double, 12, 12> root = Eigen::Matrix<double, 12, 12>::Zero();
-    root.topLeftCorner<3, 3>() = Eigen::Vector3d{0.3, 0.2, 0.4}.asDiagonal();
-    for (int i = 0; i < 9; ++i)
-    {
-        for (int j = 0; j < 3; ++j)
-        {
-            root(3 + i, j) = 0.1 * std::sin(1.0 + 2.0 * i + 5.0 * j);
-        }
-    }
-    root.block<3, 3>(3, 3) = 0.2 * Eigen::Matrix3d::Identity();
-    root.block<6, 6>(6, 6) = 0.15 * Eigen::Matrix<double, 6, 6>::Identity();
-    root(7, 6) = 0.05;
-    root(10, 8) = -0.04;
-    Emrys::ValueVector<Walking> mean;
-    mean << UnitQuaternion<>::exp(Eigen::Vector3d{0.4, -0.7, 0.9}).coeffs(), 1.5, -2.0, 0.5, 0.3, 0.2, -1.0, -0.3, 0.2,
-        -1.0;
-    return GaussianParams<Walking>{mean, root * root.transpose()};
-}
-
-// marginal<>() of a Join's input is a Gaussian over the input, and join() of the two puts them back, exactly at equal
-// rotation means ([pose-parts]).
-TEST(GroupParts, JoinPutsTheMarginalsOfAJoinsInputsBackTogether)
-{
-    auto const whole = walking();
-    auto const trunk = whole.marginal<Trunk>();
-    auto const legs = whole.marginal<Legs>();
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(trunk.space())>, Trunk>);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(legs.space())>, Legs>);
-    Eigen::Matrix<double, 12, 12> const p = whole.covarianceLower().selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 9, 9> const legsCov = legs.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 9, 9> expectedLegs;
-    expectedLegs << p.topLeftCorner<3, 3>(), p.block<3, 6>(0, 6), p.block<6, 3>(6, 0), p.block<6, 6>(6, 6);
-    EXPECT_LT((legsCov - expectedLegs).norm(), 1e-15);
-
-    auto const joined = Emrys::join(trunk, legs);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(joined.space())>, Emrys::Join<Trunk, Legs>>);
-    EXPECT_LT((joined.mean() - whole.mean()).norm(), 1e-15);
-    Eigen::Matrix<double, 12, 12> const cov = joined.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((cov - p).norm(), 1e-13);
-
-    // With legs about another attitude, the rotation's marginal is the trunk's, and the feet's mean moves by their
-    // regression on the attitude, as their conditional given the trunk's attitude does to first order.
-    auto const legsElsewhere = GaussianParams<Legs>{
-        Emrys::ValueVector<Legs>{Emrys::plus<Legs>(
-            legs.mean(),
-            Emrys::DifferenceVector<Legs>{Emrys::DifferenceVector<Legs>{{0.01, -0.005, 0.008, 0, 0, 0, 0, 0, 0}}}
-        )},
-        legsCov
-    };
-    auto const near = Emrys::join(trunk, legsElsewhere);
-    Eigen::Matrix<double, 12, 12> const nearCov = near.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 6, 6> const trunkPart = nearCov.topLeftCorner<6, 6>();
-    Eigen::Matrix<double, 6, 6> const trunkCov = trunk.covarianceLower().template selfadjointView<Eigen::Lower>();
-    EXPECT_LT((trunkPart - trunkCov).norm(), 1e-15);
-    Eigen::Matrix<double, 6, 1> const feet = near.mean().tail<6>();
-    Eigen::Matrix<double, 6, 1> const given =
-        legsElsewhere.conditional<Attitude>(Eigen::Vector4d{trunk.mean().head<4>()}).mean();
-    EXPECT_LT((feet - given).norm(), 1e-3);
-    EXPECT_GT((feet - whole.mean().tail<6>()).norm(), 1e-3);
-}
-
-// independent() of siblings is their product density over the Composite of their spaces.
-TEST(GroupParts, IndependentPutsSiblingsSideBySide)
-{
-    auto const whole = walking();
-    auto const trunk = whole.marginal<Trunk>();
-    auto const bias = GaussianParams<Bias>{Eigen::Vector3d{0.1, 0.2, 0.3}, 0.01 * Eigen::Matrix3d::Identity()};
-    auto const both = Emrys::independent(trunk, bias);
-    static_assert(std::is_same_v<std::remove_cvref_t<decltype(both.space())>, Composite<Trunk, Bias>>);
-    Eigen::Matrix<double, 10, 1> const mean = both.mean();
-    EXPECT_EQ(mean.head<7>(), trunk.mean());
-    EXPECT_EQ(mean.tail<3>(), bias.mean());
-    Eigen::Matrix<double, 9, 9> const cov = both.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 6, 6> const trunkCov = trunk.covarianceLower().template selfadjointView<Eigen::Lower>();
-    Eigen::Matrix<double, 6, 6> const trunkPart = cov.topLeftCorner<6, 6>();
-    Eigen::Matrix<double, 6, 3> const between = cov.topRightCorner<6, 3>();
-    Eigen::Matrix3d const biasPart = cov.bottomRightCorner<3, 3>();
-    EXPECT_EQ((trunkPart - trunkCov).norm(), 0.0);
-    EXPECT_EQ(between.norm(), 0.0);
-    EXPECT_EQ((biasPart - 0.01 * Eigen::Matrix3d::Identity()).norm(), 0.0);
-}
 
 // additiveNoise() placed by path on an output whose differences have other sizes than its values: the pose's 12
 // rows and one of its parts' 3, each given as a covariance over the block's differences. A part's is in the pose's

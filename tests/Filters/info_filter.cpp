@@ -1,11 +1,11 @@
 // The information filter (decisions.md [filters-and-recursions], [gaussian-forms]): InfoFilter deduces
 // its type and runs the Kalman recursion's steps on an InfoGaussianParams; on an affine model and on a range-bearing
-// measurement it equals KalmanFilter, spread from the form's axes ([sigma-point-axes]), under Linearized, Unscented,
-// and Cubature, which stands for the point sets, with a fixed-step model too, in state,
-// log-likelihood, and NIS; several measurements add their information in any order; from no information it takes
-// Linearized updates at its reference and refuses a propagation and a sigma-point update until every direction is
-// determined; and on a state with a unit quaternion its reference moves by the reset Jacobian, so that it equals the
-// Kalman filter's reset. Headers under test: Filters/InfoFilter.h, Models/FormSteps.h.
+// measurement it equals KalmanFilter under Linearized, with a fixed-step model too, in state, log-likelihood, and NIS;
+// several measurements add their information in any order; from no information it takes Linearized updates at its
+// reference and refuses a propagation and a sigma-point update until every direction is determined; and on a state
+// with a unit quaternion its reference moves by the reset Jacobian, so that it equals the Kalman filter's reset. The
+// sigma-point methods are in info_filter_sigma_points.cpp. Headers under test: Filters/InfoFilter.h,
+// Models/FormSteps.h.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
@@ -37,16 +37,16 @@ namespace
 {
 
 template <typename Method>
-class InfoFilterMethodTest : public ::testing::Test
+class InfoFilterLinearizedTest : public ::testing::Test
 {};
 
 // One method of each transform: Linearized, Unscented, and Cubature for the point sets, which share one transform
 // (Cubature, SphericalSimplex, GaussHermite) and differ only in their points and weights.
-using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>, Emrys::methods::Cubature>;
+using Methods = ::testing::Types<methods::Linearized>;
 
 }  // namespace
 
-TYPED_TEST_SUITE(InfoFilterMethodTest, Methods);
+TYPED_TEST_SUITE(InfoFilterLinearizedTest, Methods);
 
 // The deduction guide picks the space, model, and method, with a fixed-step model's own; state(),
 // model(), and method() are accessible; and the state is the information form.
@@ -69,7 +69,7 @@ TEST(InfoFilter, DeducesItsTypeAndHoldsItsParts)
 // Over five fixes, each method's propagate() and update() equal the Kalman filter's state,
 // log-likelihood, and NIS to rounding: the propagation goes through the same moments, and the
 // update adds the information the Kalman gain conditions on.
-TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
+TYPED_TEST(InfoFilterLinearizedTest, MatchesTheKalmanFilterOnAnAffineModel)
 {
     auto kalman = KalmanFilter{makeModel(), makeInitial(), TypeParam{}};
     auto info = InfoFilter{makeModel(), toInfo(makeInitial()).value(), TypeParam{}};
@@ -92,7 +92,7 @@ TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnAnAffineModel)
 // linearization the information update takes is the one the Kalman gain is made of, and both spread their sigma points
 // from the upper-triangular root of the same covariance, R^-1, the information form's own axes ([sigma-point-axes]),
 // the covariance form by naming them and the information form from the root it holds.
-TYPED_TEST(InfoFilterMethodTest, MatchesTheKalmanFilterOnRangeBearing)
+TYPED_TEST(InfoFilterLinearizedTest, MatchesTheKalmanFilterOnRangeBearing)
 {
     double const tolerance = 1e-9;
     auto const spread = spreadAsIn<InfoGaussianParams<State>>(TypeParam{});

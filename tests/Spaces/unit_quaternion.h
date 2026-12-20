@@ -6,7 +6,7 @@
 // Jacobian in closed form; AutoDiffQuaternion is the same space without it, so its reset comes from
 // automatic differentiation, and the two are the two paths of [covariance-reset]. Used by
 // tests/unequal_dimensions.h and its tests, tests/Spaces/reset.cpp, tests/Spaces/unit_quaternion.cpp,
-// and tests/allocation.cpp.
+// and tests/allocation*.cpp.
 
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Space.h>

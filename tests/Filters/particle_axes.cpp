@@ -114,7 +114,8 @@ template <typename Scalar>
 class ParticleFilterScalars : public ::testing::Test
 {};
 
-using Scalars = ::testing::Types<float, double>;
+// Every other particle filter test runs in double (#139).
+using Scalars = ::testing::Types<float>;
 TYPED_TEST_SUITE(ParticleFilterScalars, Scalars);
 
 TYPED_TEST(ParticleFilterScalars, TrackAKalmanFilterInDistribution)

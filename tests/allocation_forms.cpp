@@ -1,9 +1,8 @@
 // Allocation control [allocation] for the square-root, information, and U-D forms of the Gaussian (decisions.md
 // [gaussian-forms]): on a bounded space the accessors, the conversions between forms, the density, multiply(), the
-// marginals and conditionals, and moving the reference, on a unit quaternion too, allocate nothing, and neither do the
-// steps of the square-root, information, square-root information, and U-D filters under Linearized and Unscented and
-// with a fixed-step model. Part of the allocation test target, built with EIGEN_RUNTIME_NO_MALLOC; allocation.cpp
-// replaces the global operator new.
+// marginals and conditionals, and moving the reference, on a unit quaternion too, allocate nothing. The filters are
+// in allocation_form_filters.cpp, allocation_info_filters.cpp, and allocation_form_blocks.cpp. Part of the allocation
+// test target, built with EIGEN_RUNTIME_NO_MALLOC; allocation.cpp replaces the global operator new.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
@@ -19,32 +18,12 @@
 
 #include "Spaces/unit_quaternion.h"
 #include "allocation.h"
+#include "allocation_forms_problem.h"
 
 using namespace EmrysTest::Allocation;
-
-using Emrys::FixedStepModel;
-using Emrys::InfoFilter;
 using Emrys::InfoGaussianParams;
-using Emrys::SqrtInfoFilter;
 using Emrys::SqrtInfoGaussianParams;
-using Emrys::SqrtKalmanFilter;
-using Emrys::UdKalmanFilter;
-
-namespace methods = Emrys::methods;
-
-namespace
-{
-
-// Reads a result so that nothing is optimized away, without allocating.
-template <typename T>
-void
-use(T const & value)
-{
-    static double volatile sink = 0;
-    sink = double(value) + sink;
-}
-
-}  // namespace
+using namespace EmrysTest::AllocationForms;
 
 // The four accessors of every form, the conversions between them, and the densities on the
 // bounded four-dimensional state allocate nothing.
@@ -108,91 +87,6 @@ TEST(Allocation, GaussianFormsFactorOperationsAllocateNothing)
         use(info->conditional<Velocity>(values).mean().value()(0));
         use(rootInfo->conditional<Position>(values).mean().value()(0));
     });
-}
-
-// The four filters over the forms propagate and update without allocating, under Linearized,
-// Iterated over Linearized and over Cubature, Unscented, and the sigma-point sets, and
-// with a fixed-step model under Linearized and Unscented, as the Kalman filter does.
-TEST(Allocation, FormFiltersStepWithoutAllocating)
-{
-    auto const check = [](auto & filter, auto const & method) {
-        using Model = typename std::remove_cvref_t<decltype(filter)>::ModelType;
-        expectStepsAllocateNothing([&](int k) {
-            auto const propagated = [&] {
-                if constexpr (Emrys::isFixedStep<Model>)
-                {
-                    return filter.propagate();
-                }
-                else
-                {
-                    return filter.propagate(timeStep);
-                }
-            }();
-            use(propagated.has_value());
-            auto const updated = filter.update(makeFix(fixAt(k), method));
-            if constexpr (requires { updated.has_value(); })
-            {
-                use(updated.has_value());
-            }
-            else
-            {
-                use(updated.accepted);
-            }
-        });
-    };
-    auto const checkAll = [&](auto const & model, auto const & method, auto const &... methodArgument) {
-        auto root = SqrtKalmanFilter{model, Emrys::toSqrt(makeInitial()).value(), methodArgument...};
-        check(root, method);
-        auto info = InfoFilter{model, Emrys::toInfo(makeInitial()).value(), methodArgument...};
-        check(info, method);
-        auto rootInfo = SqrtInfoFilter{model, Emrys::toSqrtInfo(makeInitial()).value(), methodArgument...};
-        check(rootInfo, method);
-        auto ud = UdKalmanFilter{model, Emrys::toUd(makeInitial()).value(), methodArgument...};
-        check(ud, method);
-    };
-    checkAll(makeModel(), methods::linearized(), methods::linearized());
-    checkAll(
-        makeModel(),
-        Emrys::methods::iterated(methods::linearized(), {.tolerance = 0.0, .maxIterations = 4}),
-        methods::linearized()
-    );
-    checkAll(makeModel(), methods::unscented(), methods::unscented());
-    checkAll(makeModel(), Emrys::methods::cubature(), Emrys::methods::cubature());
-    checkAll(makeModel(), Emrys::methods::sphericalSimplex<0.2>(), Emrys::methods::sphericalSimplex<0.2>());
-    checkAll(makeModel(), Emrys::methods::gaussHermite<3>(), Emrys::methods::gaussHermite<3>());
-    checkAll(
-        makeModel(),
-        Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4}),
-        methods::linearized()
-    );
-    checkAll(FixedStepModel{makeModel(), State{}, timeStep}, methods::linearized());
-    checkAll(FixedStepModel{makeModel(), State{}, timeStep, methods::unscented()}, methods::unscented());
-}
-
-// The four filters over the forms step without allocating on a bounded state too, with a user's
-// process model and a user's measurement that reads the bounded block, linearized and iterated over
-// Cubature (issue #42): the iterated update moves the blocks read by a selection of the step.
-TEST(Allocation, FormFiltersStepOverABoundedBlockWithoutAllocating)
-{
-    auto const check = [](auto & filter, auto const & method) {
-        expectStepsAllocateNothing([&](int k) {
-            use(filter.propagate(timeStep).has_value());
-            auto const updated = filter.update(makeOffsetFix(fixAt(k), method));
-            use(updated.has_value());
-        });
-    };
-    auto const checkAll = [&](auto const & method) {
-        auto root = SqrtKalmanFilter{makeDriftModel(), Emrys::toSqrt(makeBoundedInitial()).value()};
-        check(root, method);
-        auto info = InfoFilter{makeDriftModel(), Emrys::toInfo(makeBoundedInitial()).value()};
-        check(info, method);
-        auto rootInfo = SqrtInfoFilter{makeDriftModel(), Emrys::toSqrtInfo(makeBoundedInitial()).value()};
-        check(rootInfo, method);
-        auto ud = UdKalmanFilter{makeDriftModel(), Emrys::toUd(makeBoundedInitial()).value()};
-        check(ud, method);
-    };
-    checkAll(methods::linearized());
-    checkAll(Emrys::methods::iterated(Emrys::methods::cubature(), {.tolerance = 0.0, .maxIterations = 4}));
 }
 
 namespace

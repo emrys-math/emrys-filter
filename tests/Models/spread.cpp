@@ -1,9 +1,9 @@
 // methods::spread() of Models/Methods.h ([sigma-point-axes]): a rule spread by the default axes is the
 // rule; along(d) puts the first pair of points on the line through the mean along d; the axes leave a linear
-// function's moments alone and move a nonlinear one's; the axes of the user's own in tests/user_axes.h spread a
-// transform's points; and a spread rule is a method wherever a rule is, in an update and as the method an Iterated
-// relinearizes. That each form spreads from its own axes when a rule names none is in sqrt_filter_methods.cpp,
-// info_filter.cpp, ud_filter_methods.cpp, and iterated_forms.cpp, whose Kalman tolerances are rounding.
+// function's moments alone and move a nonlinear one's; and the axes of the user's own in tests/user_axes.h spread a
+// transform's points. A spread rule as an update's method, and as the method an Iterated relinearizes, is in
+// spread_updates.cpp. That each form spreads from its own axes when a rule names none is in sqrt_filter_unscented.cpp,
+// info_filter_sigma_points.cpp, ud_filter_methods.cpp, and iterated_forms.cpp, whose Kalman tolerances are rounding.
 
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/Transform.h>
@@ -14,9 +14,8 @@
 
 #include <cmath>
 #include <vector>
-
-#include "Models/iterated_problem.h"
 #include "user_axes.h"
+#include "Models/iterated_problem.h"
 
 namespace methods = Emrys::methods;
 namespace roots = Emrys::roots;
@@ -120,84 +119,4 @@ TEST(Spread, TheAxesMoveANonlinearFunctionsMomentsAndNotAnAffineOnes)
     check(roots::symmetric());
     check(roots::along(Eigen::Vector3d{0.0, 1.0, 1.0}, roots::pivoted()));
     check(roots::withFallbacks(EmrysTest::ReversedCholesky{}, roots::pivoted()));
-}
-
-TEST(Spread, ASpreadRuleIsAnUpdatesMethodAndIteratedRelinearizesIt)
-{
-    using namespace EmrysTest::IteratedProblem;
-    // The poor prior with its position correlated, so that its principal axes are not its Cholesky factor's.
-    Matrix4 cov = makePoorPrior().covarianceLower();
-    cov(1, 0) = 1.5;
-    auto const prior = GaussianParams<State>{State{}, makePoorPrior().mean(), cov};
-    auto const spread = methods::spread(methods::cubature(), roots::principal());
-    auto const once = Emrys::update(prior, makeRangeBearing(rangeAndBearing, spread));
-    auto const iteratedOnce = Emrys::update(
-        prior,
-        makeRangeBearing(rangeAndBearing, methods::iterated(spread, {.tolerance = 0.0, .maxIterations = 1}))
-    );
-    auto const plain = Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::cubature()));
-    ASSERT_TRUE(once && iteratedOnce && plain);
-    auto const & posterior = once->branches.front().posterior;
-    EXPECT_LE((iteratedOnce->branches.front().posterior.mean() - posterior.mean()).norm(), 1e-12);
-    EXPECT_LE((iteratedOnce->branches.front().posterior.covarianceLower() - posterior.covarianceLower()).norm(), 1e-12);
-    EXPECT_GT((plain->branches.front().posterior.mean() - posterior.mean()).norm(), 1e-9);
-    // Iterated to convergence under the principal axes too.
-    auto const converged = Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::iterated(spread)));
-    ASSERT_TRUE(converged);
-    EXPECT_TRUE(converged->branches.front().converged);
-}
-
-TEST(Spread, AnUpdateReportsAxesThatFailAsNotPositiveDefinite)
-{
-    using namespace EmrysTest::IteratedProblem;
-    auto const spread = methods::spread(methods::cubature(), roots::cholesky());
-    // The position, the block the range and bearing read, known exactly across (1, 1): its Cholesky factorization meets
-    // a pivot of exactly zero.
-    Matrix4 cov = makePoorPrior().covarianceLower();
-    cov.topLeftCorner<2, 2>().setConstant(1.0);
-    cov(2, 0) = cov(3, 1) = 0.0;
-    auto const singular = GaussianParams<State>{State{}, makePoorPrior().mean(), cov};
-    auto const expectFails = [](auto const & outcome) {
-        ASSERT_FALSE(outcome);
-        EXPECT_EQ(outcome.error(), Emrys::GaussianError::NotPositiveDefinite);
-    };
-    expectFails(Emrys::update(singular, makeRangeBearing(rangeAndBearing, spread)));
-    expectFails(Emrys::update(singular, makeRangeBearing(rangeAndBearing, methods::iterated(spread))));
-    expectFails(Emrys::update(singular, makeRangeBearing(rangeAndBearing, spread), Emrys::linearizedAbout(singular)));
-    // The default axes fall back to a pivoted root, and the update goes through.
-    EXPECT_TRUE(Emrys::update(singular, makeRangeBearing(rangeAndBearing, methods::cubature())));
-}
-
-TEST(Spread, AnUpdateByCholeskyAxesOnAPositiveDefinitePriorIsTheRules)
-{
-    using namespace EmrysTest::IteratedProblem;
-    auto const spread = methods::spread(methods::cubature(), roots::cholesky());
-    auto const prior = makePoorPrior();
-    auto const expectSame = [](auto const & fromSpread, auto const & fromRule) {
-        ASSERT_TRUE(fromSpread && fromRule);
-        auto const & a = fromSpread->branches.front();
-        auto const & b = fromRule->branches.front();
-        EXPECT_EQ(a.posterior.mean(), b.posterior.mean());
-        EXPECT_EQ(a.posterior.covarianceLower(), b.posterior.covarianceLower());
-        EXPECT_EQ(a.logLikelihood(), b.logLikelihood());
-        EXPECT_EQ(a.iterations, b.iterations);
-    };
-    expectSame(
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, spread)),
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::cubature()))
-    );
-    expectSame(
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::iterated(spread))),
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::iterated(methods::cubature())))
-    );
-    expectSame(
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, spread), Emrys::linearizedAbout(prior)),
-        Emrys::update(prior, makeRangeBearing(rangeAndBearing, methods::cubature()), Emrys::linearizedAbout(prior))
-    );
-    // The square-root and information forms take the spread too, and equal the Kalman filter under it.
-    auto const byMethod = [](int k, auto const & by) {
-        return makeRangeBearing(rangeBearingAt(k), by);
-    };
-    expectFormsEqualKalman(makeModel(), makeInitial(), spread, byMethod);
-    expectFormsEqualKalman(makeModel(), makeInitial(), methods::iterated(spread), byMethod);
 }

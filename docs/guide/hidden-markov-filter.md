@@ -2,7 +2,7 @@
 
 Review notes on the hidden Markov model filter: the row of the table in [filter-structure.md](../filter-structure.md) with nothing left Gaussian. The state is a `CategoricalParams`, a `MarkovChain` or a `ContinuousTimeMarkovChain` moves it, and an emission model updates it. The document covers the forward recursion, the emission models for discrete and continuous observations, the continuous-time chain and its transition over an interval, the Markov-modulated Poisson process that the propagation observes, and where the smoother and the most probable sequence come in. Questions are marked **Q*n*** and collected at the end.
 
-Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/smoothing.cpp`, `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`.
+Headers reviewed: `Filters/HiddenMarkovFilter.h`, `Models/Emission.h`, and `Distributions/ContinuousTimeMarkovChain.h`. Tests: `tests/Filters/hidden_markov_filter.cpp`, `tests/Models/emission.cpp`, `tests/Distributions/continuous_time_markov_chain.cpp`, and the cases that touch these headers in `tests/Smoothers/hidden_markov_smoothing.cpp`, `tests/Filters/time_steps.cpp`, and `tests/allocation.cpp`.
 
 Other documents own the pieces this one uses. `CategoricalParams` and `Categorical` are `Distributions/Categorical.h`'s [categorical-params], the discrete spaces (`Named`, `Finite`, `DiscreteProduct`) are `Spaces/Discrete.h`'s, and `MarkovChain`, with its persistent and Kronecker-product constructions, is `Distributions/Categorical.h`'s. The smoother over a `CategoricalHistory` belongs to smoothing.md, and how a `TimeStep` converts to a scalar [time-steps] to `Core/Time.h`. This document says what the filter does with them.
 
@@ -20,7 +20,7 @@ These are recorded in decisions.md and taken as given here.
 - **[time-steps]: a time step is any type with a conversion to the filter's scalar**, so `propagate(250ms)` and `propagate(0.25)` are the same step, bit for bit (`tests/Filters/time_steps.cpp`).
 - **[smoothing]: smoothing is a backward pass over a record the caller keeps.** `propagateJoint()` returns a `CategoricalPropagatedJoint`, and a `CategoricalHistory` keeps them.
 - **[space-storage]: a fixed-size space is named, not passed.** A discrete space such as `Named<Rain, Dry>` is an empty type, so `CategoricalParams<Load>::fromWeights(weights)` takes the weights alone, beside `fromWeights(space, weights)`, which a resizable `Finite` still needs.
-- **[allocation]: nothing sized by a bounded space allocates.** The filter's steps under both chains, the arrival step included, and a fixed-lag smoother allocate nothing once warm (`tests/allocation.cpp`, `HiddenMarkovFilterAndSmootherStepWithoutAllocating`).
+- **[allocation]: nothing sized by a bounded space allocates.** The filter's steps under both chains, the arrival step included, and a fixed-lag smoother allocate nothing once warm (`tests/allocation_smoothers.cpp`, `HiddenMarkovFilterAndSmootherStepWithoutAllocating`).
 
 ## 1. Differences from the Kalman filter
 
@@ -359,7 +359,7 @@ auto const path = mostProbableSequence(history, filter.state());
 // Viterbi: 0 0 1, probability 0.564905
 ```
 
-By hand, with Rabiner's backward variables: $\beta_3 = (1, 1)$, $\beta_2 = \Pi\, (b(\text{none}) \circ \beta_3) = (0.31, 0.59)$, and $\beta_1 = \Pi\, (b(\text{umbrella}) \circ \beta_2) = (0.2307, 0.1663)$. The smoothed probabilities of rain are $\alpha_2 \beta_2 = 0.3105 \cdot 0.31 / 0.120445 = 0.799161$ and $0.45 \cdot 0.2307 / 0.120445 = 0.861929$. Rain, rain, dry has joint probability $0.5 \cdot 0.9 \cdot 0.7 \cdot 0.9 \cdot 0.3 \cdot 0.8 = 0.06804$, the largest of the eight sequences, and $0.06804 / 0.120445 = 0.564905$. `tests/Smoothers/smoothing.cpp` checks the smoother, the transition posteriors, and Viterbi against enumeration of every sequence, over a discrete chain and over the arrival process.
+By hand, with Rabiner's backward variables: $\beta_3 = (1, 1)$, $\beta_2 = \Pi\, (b(\text{none}) \circ \beta_3) = (0.31, 0.59)$, and $\beta_1 = \Pi\, (b(\text{umbrella}) \circ \beta_2) = (0.2307, 0.1663)$. The smoothed probabilities of rain are $\alpha_2 \beta_2 = 0.3105 \cdot 0.31 / 0.120445 = 0.799161$ and $0.45 \cdot 0.2307 / 0.120445 = 0.861929$. Rain, rain, dry has joint probability $0.5 \cdot 0.9 \cdot 0.7 \cdot 0.9 \cdot 0.3 \cdot 0.8 = 0.06804$, the largest of the eight sequences, and $0.06804 / 0.120445 = 0.564905$. `tests/Smoothers/hidden_markov_smoothing.cpp` checks the smoother, the transition posteriors, and Viterbi against enumeration of every sequence, over a discrete chain and over the arrival process.
 
 ## 7. What misuse looks like
 

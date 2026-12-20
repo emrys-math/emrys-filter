@@ -3,7 +3,7 @@
 // constant-velocity state: with Linearized they equal the Kalman filter (decisions.md [iterated-update]), with Cubature
 // they equal the Kalman filter spread from each form's own axes ([sigma-point-sets], [sigma-point-axes]), and an
 // information form with no information has nothing to spread its points by. The same comparisons on an attitude are in
-// iterated_forms_attitude.cpp.
+// iterated_*attitude.cpp, a file for each form and method.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Models/Transform.h>

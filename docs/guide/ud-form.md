@@ -2,7 +2,7 @@
 
 Review notes on the fifth form of the Gaussian and the filter over it: a mean and the factors $U$ and $D$ of the covariance, $\Sigma = U D U^T$, with $U$ unit upper triangular and $D$ diagonal. The document covers the parameters type and its conversions, the three kernels the form is built on, the filter's two steps, the accuracy the form buys beside the covariance and square-root forms, and what a misuse looks like. Questions are marked **Q*n*** and collected at the end.
 
-Headers reviewed: `Core/UdFactorization.h`, `Distributions/UdGaussian.h`, `Models/UdSteps.h`, and `Filters/UdKalmanFilter.h`, with the trait `rootTriangle` in `Distributions/GaussianForm.h` and the code that reads it in `SqrtGaussian.h`, `SqrtInfoGaussian.h`, and `Divergence.h`, and the form's `ComponentTraits` and the input it gives in `Models/Linearization.h`. Tests: `tests/Core/ud_factorization.cpp`, `tests/Distributions/ud_gaussian.cpp`, `tests/Distributions/component.cpp`, `tests/Models/transform.cpp`, `tests/Filters/mixture_filter.cpp`, `tests/Filters/ud_filter.cpp`, `ud_filter_methods.cpp`, and `ud_filter_attitude.cpp`, and the cases that name the form in `tests/Distributions/divergence.cpp`, `tests/printing.cpp`, `tests/allocation_forms.cpp`, and the `compile_errors.cpp` files.
+Headers reviewed: `Core/UdFactorization.h`, `Distributions/UdGaussian.h`, `Models/UdSteps.h`, and `Filters/UdKalmanFilter.h`, with the trait `rootTriangle` in `Distributions/GaussianForm.h` and the code that reads it in `SqrtGaussian.h`, `SqrtInfoGaussian.h`, and `Divergence.h`, and the form's `ComponentTraits` and the input it gives in `Models/Linearization.h`. Tests: `tests/Core/ud_factorization.cpp`, `tests/Distributions/ud_gaussian.cpp`, `tests/Distributions/component.cpp`, `tests/Models/transform.cpp`, `tests/Filters/mixture_filter.cpp`, `tests/Filters/ud_filter.cpp`, `ud_filter_methods.cpp`, `ud_filter_attitude.cpp`, and `ud_filter_returned_jacobian.cpp`, and the cases that name the form in `tests/Distributions/divergence.cpp`, `tests/printing.cpp`, `tests/allocation_form*.cpp`, and the `compile_errors.cpp` files.
 
 Other documents own the pieces this one uses. The forms' shared accessors, their densities, and the names of roots are decided in [gaussian-forms], [form-densities], and [roots-and-factors]; the Kalman recursion and its filters in [filters-and-recursions]; and the linearization every form folds in, in [linearization-forms] and [covariance-update-forms]. This document says what the U-D form does with them.
 
@@ -259,10 +259,10 @@ A density of a temporary, `UdGaussianParams<Pair>{}.toDensity()`, selects a dele
 
 ## 6. Smaller notes
 
-- **Allocation.** On a fixed-size or bounded space the accessors, the conversions, the density, the marginals, and the filter's steps under every method allocate nothing (`tests/allocation_forms.cpp`).
-- **Selections of a repeated block.** `tests/Filters/selected_filters.cpp` runs the other four forms' filters through models that read or write `path<Landmarks>[k]`; this form is not among them yet.
+- **Allocation.** On a fixed-size or bounded space the accessors, the conversions, the density, the marginals, and the filter's steps under every method allocate nothing (`tests/allocation_form*.cpp`).
+- **Selections of a repeated block.** `tests/Filters/selected_*.cpp` run the other four forms' filters through models that read or write `path<Landmarks>[k]`; this form is not among them yet.
 - **The fixed-step model's cache.** The filter reads `noiseRoot()` and gives its columns unit weights. A cache of the noise's own U-D factors would add a value to `StepCaches` for no gain: the algorithm takes a root's columns with unit weights as it takes the factors' columns with theirs.
-- **Compile cost.** The filter's tests are in `tests/Filters/ud_filter.cpp`, `ud_filter_methods.cpp`, and `ud_filter_attitude.cpp`, because as one file they took nearly the memory of `tests/Filters/sqrt_filters.cpp`, the largest test file, to compile, and a test file's memory follows the filters it instantiates (#54). `tools/compile_cost.py` measures them.
+- **Compile cost.** The filter's tests are in `tests/Filters/ud_filter*.cpp`, apart because the memory a test file takes to compile follows the filters it instantiates (#54). `tools/compile_cost.py` measures them.
 
 ## Questions
 

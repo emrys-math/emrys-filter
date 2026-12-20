@@ -4,9 +4,9 @@
 // log-likelihood, NIS, and innovation covariance, under an Unscented with a negative center weight, about a
 // linearizedAbout() reference, and under an Iterated method, the Kalman filter spreading its points from the U-D
 // form's axes where the model is not affine ([sigma-point-axes]); and with the lower axes named it spreads the Kalman
-// filter's own points. The other cases are in ud_filter.cpp and
-// ud_filter_attitude.cpp, apart because the memory a test file takes to compile follows the filters it instantiates.
-// Headers under test: Filters/UdKalmanFilter.h and Models/UdSteps.h.
+// filter's own points. The other cases are in ud_filter.cpp,
+// ud_filter_attitude.cpp, and ud_filter_returned_jacobian.cpp, apart because the memory a test file takes to compile
+// follows the filters it instantiates. Headers under test: Filters/UdKalmanFilter.h and Models/UdSteps.h.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/UdKalmanFilter.h>

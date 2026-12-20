@@ -55,7 +55,10 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     unequal_dimensions_distributions.cpp
     unequal_dimensions_filters.cpp
     unequal_dimensions_transforms.cpp
-    parallel.cpp
+    parallel_distributions.cpp
+    parallel_particles.cpp
+    parallel_rao_blackwell.cpp
+    parallel_mixtures.cpp
     printing.cpp
     no_io.cpp
     policies.cpp
@@ -65,6 +68,10 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Core/triangularization.cpp
     Core/ud_factorization.cpp
     Core/cholesky.cpp
+    Core/cholesky_solves.cpp
+    Core/cholesky_solves_float.cpp
+    Core/cholesky_scalars.cpp
+    Core/cholesky_fixed_sizes.cpp
     Core/solve.cpp
     Core/multiply.cpp
     Core/chi_squared.cpp
@@ -115,17 +122,37 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/kalman_filter.cpp
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
+    Filters/info_filter_sigma_points.cpp
     Filters/sqrt_filters.cpp
-    Filters/sqrt_filter_methods.cpp
+    Filters/sqrt_filter_conditioning.cpp
+    Filters/sqrt_filter_singular.cpp
+    Filters/sqrt_filter_mixtures.cpp
+    Filters/sqrt_filter_linearized.cpp
+    Filters/sqrt_filter_unscented.cpp
+    Filters/sqrt_filter_cubature.cpp
     Filters/sqrt_filter_attitude.cpp
+    Filters/sqrt_info_filter_attitude.cpp
+    Filters/sqrt_filter_returned_jacobian.cpp
+    Filters/sqrt_info_filter_returned_jacobian.cpp
+    Filters/sqrt_filter_fixed_step.cpp
+    Filters/sqrt_filter_fixed_step_models.cpp
     Filters/ud_filter.cpp
     Filters/ud_filter_methods.cpp
     Filters/ud_filter_attitude.cpp
+    Filters/ud_filter_returned_jacobian.cpp
     Filters/second_order_forms.cpp
     Filters/divided_difference_forms.cpp
     Filters/filter_axes.cpp
+    Filters/filter_axes_mixtures.cpp
+    Filters/filter_axes_imm.cpp
+    Filters/filter_axes_amm.cpp
     Filters/precise_input_noise.cpp
     Filters/correlated_inputs.cpp
+    Filters/correlated_inputs_continuous.cpp
+    Filters/correlated_input_sqrt.cpp
+    Filters/correlated_input_ud.cpp
+    Filters/correlated_input_info.cpp
+    Filters/correlated_input_sqrt_info.cpp
     Filters/gaussian_mixture_filter.cpp
     Filters/imm_filter.cpp
     Filters/amm_filter.cpp
@@ -133,10 +160,13 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/particle_axes.cpp
     Filters/particle_proposals.cpp
     Filters/rb_point_mass_filter.cpp
+    Filters/point_mass_filter.cpp
+    Filters/rb_point_mass_hybrid.cpp
     Filters/rb_hybrid_updates.cpp
     Filters/rb_propagation.cpp
     Filters/rb_axes.cpp
     Filters/rb_particle_filter.cpp
+    Filters/rb_particle_hybrid.cpp
     Filters/rb_particle_steps.cpp
     Filters/second_order_particles.cpp
     Filters/divided_difference_particles.cpp
@@ -148,17 +178,32 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/update_failure.cpp
     Filters/update_outcomes.cpp
     Filters/large_fixed.cpp
+    Filters/large_fixed_iterated.cpp
+    Filters/large_fixed_forms.cpp
+    Filters/large_fixed_unscented.cpp
+    Filters/large_fixed_sqrt_info.cpp
+    Filters/large_fixed_info.cpp
     Filters/selected_filters.cpp
+    Filters/selected_rb_filter.cpp
+    Filters/selected_particle_filters.cpp
+    Filters/selected_imm_filter.cpp
     Filters/model_moves.cpp
     Smoothers/gaussian_smoothers.cpp
-    Smoothers/smoothing.cpp
+    Smoothers/kalman_smoothing.cpp
+    Smoothers/gaussian_history.cpp
+    Smoothers/particle_smoothing.cpp
+    Smoothers/imm_smoothing.cpp
+    Smoothers/hybrid_history.cpp
+    Smoothers/hidden_markov_smoothing.cpp
     Smoothers/mixture_smoothing.cpp
+    Smoothers/mixture_history.cpp
   )
 endif()
 
 if(EMRYS_FILTER_TEST_SHARD_models)
   emrys_filter_unit_tests(emrys_filter_model_tests
     Models/spread.cpp
+    Models/spread_updates.cpp
     Models/second_differences.cpp
     Models/hessians.cpp
     Models/second_order.cpp
@@ -166,26 +211,59 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/nonlinear_split.cpp
     Models/transform.cpp
     Models/affine_coordinates.cpp
+    Models/affine_coordinate_routes.cpp
+    Models/affine_jacobians.cpp
+    Models/constant_items.cpp
+    Models/constant_items_unscented.cpp
     Models/covariance_updates.cpp
     Models/consider.cpp
+    Models/consider_mixtures.cpp
+    Models/consider_root_forms.cpp
+    Models/consider_ud_form.cpp
+    Models/consider_selections.cpp
     Models/linearization_forms.cpp
     Models/iterated.cpp
     Models/iterated_posterior_linearization.cpp
     Models/iterated_forms.cpp
     Models/iterated_forms_attitude.cpp
+    Models/iterated_info_attitude.cpp
+    Models/iterated_sqrt_info_attitude.cpp
+    Models/iterated_posterior_attitude.cpp
+    Models/iterated_posterior_info_attitude.cpp
     Models/linearized_about.cpp
+    Models/linearized_about_forms.cpp
+    Models/linearized_about_quaternion.cpp
+    Models/linearized_about_cubature.cpp
+    Models/linearized_about_filters.cpp
     Models/sigma_points.cpp
     Models/models.cpp
+    Models/model_measurements.cpp
+    Models/model_methods.cpp
+    Models/model_methods_unscented.cpp
+    Models/ornstein_uhlenbeck_unscented.cpp
     Models/model_arguments.cpp
     Models/batched.cpp
+    Models/batched_updates.cpp
+    Models/batched_placement.cpp
+    Models/batched_particles.cpp
     Models/batched_contract.cpp
-    Models/batched_across.cpp
+    Models/batched_contract_particles.cpp
+    Models/batched_across_mixtures.cpp
+    Models/batched_across_mixture_propagation.cpp
+    Models/batched_across_mixture_updates.cpp
+    Models/batched_across_rb.cpp
+    Models/batched_across_rb_particles.cpp
     Models/batched_forms.cpp
+    Models/batched_form_updates.cpp
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
+    Models/diagonal_noise_filters.cpp
     Models/whole_state_models.cpp
     Models/increment_models.cpp
+    Models/increment_affine.cpp
+    Models/increment_batched.cpp
     Models/time_derivative_models.cpp
+    Models/time_derivative_noise.cpp
     Models/placement.cpp
     Models/placement_jacobians.cpp
     Models/transform_models.cpp
@@ -194,11 +272,18 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/float_scalar.cpp
     Models/computed_space.cpp
     Models/linear_measurement.cpp
+    Models/linear_measurement_forms.cpp
+    Models/linear_measurement_form_repeats.cpp
+    Models/linear_measurement_repeats.cpp
     Models/per_measurement.cpp
     Models/selected_reads.cpp
+    Models/selected_read_jacobians.cpp
     Models/placed_repetitions.cpp
+    Models/placed_repetition_reads.cpp
     Models/selected_placement.cpp
+    Models/selected_placed_models.cpp
     Models/selected_writes.cpp
+    Models/selected_write_jacobians.cpp
     Models/fixed_step_model.cpp
     Models/consistency.cpp
     Models/cramer_rao.cpp
@@ -206,11 +291,26 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/emission.cpp
     Models/carries.cpp
     Models/carries_forms.cpp
+    Models/carries_sigma_points.cpp
+    Models/carries_iterated.cpp
+    Models/carries_iterated_ud.cpp
     Models/group_parts.cpp
+    Models/group_part_marginals.cpp
+    Models/group_part_trees.cpp
     Models/group_run_time.cpp
     Models/form_insertion.cpp
     Models/group_models.cpp
+    Models/group_model_noise.cpp
+    Models/group_model_forms.cpp
+    Models/group_model_info_forms.cpp
+    Models/group_model_sigma_points.cpp
+    Models/group_measurements.cpp
+    Models/group_steps.cpp
+    Models/group_smoothing.cpp
   )
+  # group_model_info_forms.cpp compares with the covariance form's propagation that group_model_forms.cpp defines, so
+  # that each file compiles the propagation of its own forms alone; its program of its own links that object too.
+  target_link_libraries(test.Models.group_model_info_forms PRIVATE test_objects.Models.group_model_forms)
 endif()
 
 # The code that the user's pages show (docs/usage.md lists the pages): each C++ block of a page is a
@@ -257,7 +357,14 @@ endif()
 if(EMRYS_FILTER_TEST_SHARD_distributions)
   add_executable(emrys_filter_allocation_tests
     allocation.cpp
+    allocation_point_sets.cpp
+    allocation_smoothers.cpp
+    allocation_iterated.cpp
+    allocation_numerics.cpp
     allocation_forms.cpp
+    allocation_form_filters.cpp
+    allocation_info_filters.cpp
+    allocation_form_blocks.cpp
     allocation_mixtures.cpp
     allocation_particles.cpp
   )

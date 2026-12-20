@@ -6,8 +6,8 @@
 // an update whose innovation has no variance or whose noise has no factorization fails with the state unchanged, as
 // does one whose later scalar has no variance after its first has folded into the factors.
 // A process noise of deficient rank propagates as the Kalman filter's does. Its agreement with KalmanFilter under
-// each method is in ud_filter_methods.cpp, and on an attitude in ud_filter_attitude.cpp. Headers under test:
-// Filters/UdKalmanFilter.h and Models/UdSteps.h.
+// each method is in ud_filter_methods.cpp, and on an attitude in ud_filter_attitude.cpp and
+// ud_filter_returned_jacobian.cpp. Headers under test: Filters/UdKalmanFilter.h and Models/UdSteps.h.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>

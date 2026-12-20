@@ -279,7 +279,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** The upper triangle as the one whose values count: Eigen stores a matrix by columns, and a column's update uses its lower part. Copying the lower triangle into zeros first, so that nothing above the diagonal is loaded: 36 ns in place of 13 for a 4×4 alone, for the same bits. Waiting on Eigen: users have Eigen 5.0 as released; the report upstream (#125) waits on GCC, MSVC, and ARM.
 
-**Evidence.** `tests/Core/cholesky.cpp`; the timings in [benchmarks.md](benchmarks.md), claim 9.
+**Evidence.** `tests/Core/cholesky*.cpp`; the timings in [benchmarks.md](benchmarks.md), claim 9.
 
 **Where.** `Core/Cholesky.h`, `Models/Linearization.h`, `Distributions/Roots.h`, `Gaussian.h`.
 
@@ -293,7 +293,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A chunk size set by a macro: results would depend on the build, and translation units that disagreed would break the one-definition rule. A policy adaptor would set it.
 
-**Evidence.** `tests/parallel.cpp`, every overload against `Sequential`; `tests/allocation*.cpp`.
+**Evidence.** `tests/parallel_*.cpp`, every overload against `Sequential`; `tests/allocation*.cpp`.
 
 **Where.** `Core/Execution.h`; the roadmap's GPU backend for a device policy.
 
@@ -349,7 +349,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Recording a step's calls in a dry run and replaying it once the batch is evaluated: the step would run twice and hold every Gaussian's intermediate state between the runs, and a step that branches on a value would need the value before the call that gives it. Detecting whether a function accepts a matrix: a generic lambda accepts anything, and a one-column body can compile for many and be wrong (`x.norm()` of a block). The name `columnwise`, which reads as mapping a one-column function. Returning the results, which allocates [allocation]. A Jacobian argument, which an argument count can't tell from one more space. A mark around the function, `batched(f)`, with `jacobians::perColumn()` for its Jacobians, the form until 2026-12-08 [argument-wrappers].
 
-**Evidence.** Tests that count calls or compare with the per-point form, and that compare each staged Gaussian with its step alone, to within rounding (`tests/Models/batched_across.cpp`, and for the square-root form `tests/Models/batched_forms.cpp`); a function that assumes of its columns only the bound gives the per-point results under every filter (`tests/Models/batched_contract.cpp`); negative compile tests. For the cost to unbatched functions, the examples, whose models are not batched, built at `-O2` before and after a change to staging, print the same and run the same instructions under callgrind.
+**Evidence.** Tests that count calls or compare with the per-point form, and that compare each staged Gaussian with its step alone, to within rounding (`tests/Models/batched_across_mixture*.cpp` and `tests/Models/batched_across_rb*.cpp`, and for the square-root form `tests/Models/batched_form*.cpp`); a function that assumes of its columns only the bound gives the per-point results under every filter (`tests/Models/batched_contract*.cpp`); negative compile tests. For the cost to unbatched functions, the examples, whose models are not batched, built at `-O2` before and after a change to staging, print the same and run the same instructions under callgrind.
 
 **Where.** `Models/Batched.h`, `Transform::evaluateEach()`, the resolvers' `ResolvedFunction`, `ProcessStep`, `ModelTransform`, `PinnedMeasurement`, `PinnedStep`, `Blockwise`, and `EachStep` in `Placement.h`; the staged steps, `evaluateEachForStep()`, `evaluateEachForUpdate()`, `GivenEvaluation`, and `transformGiven()`, and `GivenLinearization`; for the square-root form `propagateRootsEach()`, `evaluateRootsForUpdate()`, `finishRoot()`, and `applyRootDeviations()`; for `Iterated`, `iterateEachForUpdate()`, `iterateRootsForUpdate()`, `RootIteration`, `StagedIterates`, and `GivenIterate`; for sigma points `preparePoints()`, `finishPoints()`, `withFactoredPoints()`, `evaluatePointsForEach()` with the layouts `ProcessColumns` and `MeasurementColumns`, `factoringAffine()`, `SizedOutput`, `GivenPoints`, and `transformGivenPoints()`.
 
@@ -488,7 +488,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A carry on the space; the frame is the space's [lie-groups], and which error to keep is a choice per measurement. A carry on the filter. Axes that named a frame, `roots::local()` and `roots::parent()`, with the update spreading in its carry's frame by default and a pair of frame and carry that no paper describes compiled only when both were named, the design until 2026-12-15: the space's frame gives the spread its frame, and those axes turned the covariance by the adjoint at every spread. Carrying each iterate's spread by the update's carry, which applies the carry at every iterate rather than once. The names `none()` and `adjoint()`, for what each does to the matrix and not which error it keeps, and `leftInvariant()` and `rightInvariant()`, whose sides the papers name in crossed ways. Refusing the pairs without a source, which the user may assemble. The carry applied after the last iterate under `Iterated`, which no source examines.
 
-**Evidence.** `tests/Models/carries.cpp`; `tests/Models/group_models.cpp`, the iterated update and the smoother; `tests/Models/carries_forms.cpp`, the square-root and U-D forms against the covariance form; `examples/invariant_ekf.cpp`.
+**Evidence.** `tests/Models/carries.cpp`; `tests/Models/group_measurements.cpp`, the iterated update, and `tests/Models/group_smoothing.cpp`, the smoother; `tests/Models/carries_forms.cpp`, `tests/Models/carries_sigma_points.cpp`, and `tests/Models/carries_iterated*.cpp`, the square-root and U-D forms against the covariance form; `examples/invariant_ekf.cpp`.
 
 **Where.** `Spaces/Reset.h` (`carries`), `Distributions/Roots.h` (`roots::Local`, `roots::Parent`), `Models/Condition.h`, `Models/IteratedUpdate.h`, `Models/GroupModels.h`, `Smoothers/GaussianHistory.h`.
 
@@ -528,7 +528,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** `times()` for the product, which is not the field's name and reads oddly on `Linear`; `composeGroups()` or `composeSpaces()`, which would mean building a product space, as `Composite` does. One frame for every group, the local frame, with the parent frame's filters turned into it by the adjoint at every step, the design until 2026-12-15. Left and right copies of each group, which double the types for one parameter. A frame held at run time, which leaves a Jacobian's frame unknown to the type that uses it. The names left and right for the frames, which say where $\mathrm{Exp}(\delta)$ sits in a product and which the papers cross. `hasIdentityAdjoint<S>`, the name until question 14, which names a consequence of a commuting product rather than the property. $SE(3)$ and $SE_2(3)$ as types of their own, which the pose family covers with any number of vectors [pose-groups]. `times()` for the product, which is not the field's name and reads oddly on `Linear`. Body and world in the API's names. The groups in EmrysNavigation, launched alongside this library. A base project for the spaces now, with one consumer. Leaving every group to the user, which hands each one the small-angle series and Jacobians that [unit-quaternion] exists to spare them.
 
-**Evidence.** `tests/Spaces/group.cpp`, which checks each group's members against each other in each frame, a pose against homogeneous matrices, and a group of run-time size; `tests/Models/group_models.cpp`, where filters on a pose in each frame give covariances related by the adjoint after a step, through the model and through a fixed step.
+**Evidence.** `tests/Spaces/group.cpp`, which checks each group's members against each other in each frame, a pose against homogeneous matrices, and a group of run-time size; `tests/Models/group_model*.cpp`, where filters on a pose in each frame give covariances related by the adjoint after a step, through the model and through a fixed step.
 
 **Where.** `Spaces/Group.h`, `Spaces/UnitQuaternion.h`, `Spaces/PoseGroup.h`, `Checks/GroupChecks.h`.
 
@@ -556,7 +556,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Reading the whole pose for a part's model, which mixes the rotation's differences into every vector's under the adjoint and charges each measurement for the state. A marginal of vectors without the rotation, in their own coordinates, which is not a part. A matrix of noise on a pose with no frame named. Turning noise in the other frame at the prior mean, where the step's noise has not entered. A fixed step that caches the turned noise, which changes with the mean.
 
-**Evidence.** `tests/Models/group_parts.cpp`, `tests/Models/group_run_time.cpp`, and `tests/Distributions/compile_errors.cpp` and `tests/Models/compile_errors.cpp`, the cases of the vectors without their rotation and of noise placed without a frame.
+**Evidence.** `tests/Models/group_part*.cpp`, `tests/Models/group_run_time.cpp`, and `tests/Distributions/compile_errors.cpp` and `tests/Models/compile_errors.cpp`, the cases of the vectors without their rotation and of noise placed without a frame.
 
 **Where.** `Spaces/PoseGroup.h`, `Distributions/PoseConversion.h`, `Models/NamedArguments.h` (`localFrame()`), `Models/Insertion.h`.
 
@@ -792,7 +792,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A form flag on `GaussianParams`: the invariant differs, and every member would check it. One triangle for every root, which factorizes twice in the crossing accessors. A trait `hasUpperRoots` beside `IsInfoForm` and `IsSqrtForm`, which still left the triangle to be inferred. A U-D collapse that forms the covariance and factorizes it, which gives up what the form is for. Views for the information forms' marginals, which would own their matrices anyway. Caching every derived matrix: three $n \times n$ caches more in each parameters type. Refusing a sigma-point method in the U-D form: the points need only a root, which the factors give as $U D^{1/2}$, and the filter would otherwise serve affine and linearized models alone.
 
-**Evidence.** `tests/Distributions/gaussian_forms.cpp`, `tests/Distributions/ud_gaussian.cpp`, `tests/Core/ud_factorization.cpp`, `tests/Filters/info_filter.cpp`, `tests/Filters/sqrt_filters.cpp`, `tests/Filters/sqrt_filter_methods.cpp`, `tests/Filters/ud_filter.cpp`, whose test of Thornton's example compares the three covariance-side filters in `float`, `tests/Filters/ud_filter_methods.cpp`, `tests/Filters/ud_filter_attitude.cpp`, and `tests/allocation_forms.cpp`.
+**Evidence.** `tests/Distributions/gaussian_forms.cpp`, `tests/Distributions/ud_gaussian.cpp`, `tests/Core/ud_factorization.cpp`, `tests/Filters/info_filter.cpp`, `tests/Filters/sqrt_filter*.cpp`, `tests/Filters/sqrt_info_filter*.cpp`, `tests/Filters/ud_filter.cpp`, whose test of Thornton's example compares the three covariance-side filters in `float`, `tests/Filters/ud_filter_methods.cpp`, `tests/Filters/ud_filter_attitude.cpp`, `tests/Filters/ud_filter_returned_jacobian.cpp`, `tests/allocation_form*.cpp`, and `tests/allocation_info_filters.cpp`.
 
 **Where.** `Distributions/GaussianForm.h` and the form headers beside it, `Models/FormSteps.h`, `Models/UdSteps.h`, `Core/UdFactorization.h`.
 
@@ -896,7 +896,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** One default for every form, the lower Cholesky factor, so that every form spreads the same points: the U-D and information forms triangularized their roots at every sigma-point step for it, and forms whose rounding differs anyway gain nothing from agreeing in their points; a caller who wants them names `cholesky(pivoted())`. A pivoted default: its root turns by a large rotation when two pivots swap, moving a filter's moments for no reason in the data. `symmetric`, the one basis-independent root, at an eigensolve per root. Nested fallbacks. Axes that name a group's frame [covariance-carries]. Reports on transforms and filters: a caller diagnosing one calls `squareRootWithReport()` on the same covariance with the same axes.
 
-**Where.** `Distributions/Roots.h`, each form's `Axes` and `Distributions/GaussianForm.h`, `Models/Methods.h` (`spread()`), `Models/Linearization.h` (`InputAxes`), `Models/TransformArgs.h`, `Models/Transform.h`, `Models/MeasurementReads.h`; tests in `tests/Distributions/roots.cpp`, `tests/Models/spread.cpp`, the form filters against the Kalman filter spread from their axes in `tests/Filters/sqrt_filter_methods.cpp`, `tests/Filters/info_filter.cpp`, `tests/Filters/ud_filter_methods.cpp`, and `tests/Models/iterated_forms.cpp`, the frames in `tests/Models/carries.cpp`, and `tests/user_axes.h`.
+**Where.** `Distributions/Roots.h`, each form's `Axes` and `Distributions/GaussianForm.h`, `Models/Methods.h` (`spread()`), `Models/Linearization.h` (`InputAxes`), `Models/TransformArgs.h`, `Models/Transform.h`, `Models/MeasurementReads.h`; tests in `tests/Distributions/roots.cpp`, `tests/Models/spread*.cpp`, the form filters against the Kalman filter spread from their axes in `tests/Filters/sqrt_filter_unscented.cpp`, `tests/Filters/sqrt_filter_cubature.cpp`, `tests/Filters/info_filter_sigma_points.cpp`, `tests/Filters/ud_filter_methods.cpp`, and `tests/Models/iterated_forms.cpp`, the frames in `tests/Models/carries.cpp`, and `tests/user_axes.h`.
 
 ### conditional-evidence
 
@@ -972,7 +972,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A distribution of the library's own for diagonal noise, whose accessors would mimic `GaussianParams`'s: it saves no reader any code that an overload on Eigen's type doesn't. A covariance storage parameter of `GaussianParams`: a state's covariance is dense after its first update, so it would reach every use of a Gaussian to serve only the noise. A run-time check for a diagonal: the storage and copies stay dense, and every path gains a branch. An isotropic case, $\sigma^2 I$: it would save storing the other variances, and a scalar alone reads as a standard deviation as easily as a variance [additive-noise].
 
-**Evidence.** `tests/Models/diagonal_noise.cpp`.
+**Evidence.** `tests/Models/diagonal_noise*.cpp`.
 
 **Where.** `Spaces/TagPath.h` (`internal::HeldOf`), `Models/NamedArguments.h` (`internal::placeNoise()` and the overloads after it), `Models/MeasurementReads.h` (`innovationCovariancePlus()`), `Models/FormSteps.h` (`internal::assembleLinearization()`), `Models/UdSteps.h` (`internal::foldIntoUd()`), `Core/Cholesky.h` (`internal::DiagonalFactorization`), `Models/ProcessModel.h` (`noiseOver()`, `internal::processNoise()`, `FixedStepModel`), `Distributions/Roots.h` (`internal::defaultRoot()`), `Models/Simulation.h`.
 
@@ -1022,7 +1022,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Holding every unused block. `OrnsteinUhlenbeck` with a short $\tau$ as the reset: it keeps $e^{-\Delta t / \tau}$ of the block, nearly all of it over a short step. Filling the block at mixing from the modes that use it, as IMMs on states of unequal dimension do: a mode's model writes its whole component, and mixing knows no blocks.
 
-**Evidence.** `ImmFilter.ACruiseModeResetsTheAccelerationItDoesNotUse`; `ModelMethodTest.ZeroResetsItsBlockWhateverTheStep` in `tests/Models/models.cpp`.
+**Evidence.** `ImmFilter.ACruiseModeResetsTheAccelerationItDoesNotUse`; `ModelMethodTest.ZeroResetsItsBlockWhateverTheStep` in `tests/Models/model_methods.cpp`.
 
 **Where.** `Models/ProcessModel.h` (`Zero`), `Models/SwitchingModel.h`.
 
@@ -1048,7 +1048,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A measurement that supplies its innovation $z \boxminus h(x)$: each autodiff innovation cast the observation, each hand Jacobian was $-H$, simulation and the bound needed $h$ again, and an innovation could not live in a space whose values and differences differ. A hand-written model contract, or a block per parameter of `h` in order, a second place to err. `observe(method, prior, model, z)` returning the posterior: a measurement is applied to any prior.
 
-**Evidence.** `tests/Models/measurement_model.cpp`, `tests/Models/models.cpp`, `tests/Filters/*`.
+**Evidence.** `tests/Models/measurement_model.cpp`, `tests/Models/models.cpp`, `tests/Models/model_*.cpp`, `tests/Filters/*`.
 
 **Where.** `Models/MeasurementModel.h`, `Models/MeasurementReads.h`, `Models/Measurement.h`.
 
@@ -1062,7 +1062,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A method such as `Exact{}` asserting the function is affine: nothing can check it. A default method for every model, which would hide an approximation; only a model without a function defaults, to `Linearized`. A separate `linearModel()`, where the matrix already says it is linear. `measurementModel(H, reads(...))` and `Columns{...}`, the forms before 17zt: two spellings of `affine()` alone. One container for `Factors` and the columns: a product's paths name rows and columns of one space, a model's only the state's columns of $H$. $H$ on a quaternion's tangent space, where no function of the value has a constant Jacobian.
 
-**Evidence.** `tests/Models/linear_measurement.cpp`, `tests/allocation.cpp`.
+**Evidence.** `tests/Models/linear_measurement*.cpp`, `tests/allocation.cpp`.
 
 **Where.** `Models/MeasurementModel.h` (`LinearFunction`, `ColumnsFunction`).
 
@@ -1124,7 +1124,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Deducing `T` from a constrained `x`, which C++ does not do. An argument carrying the type, which adds a parameter to every function. Mixing `AutoDiffScalar` with `double` operands to spare the casts, which silently drops the derivatives where a result takes its scalar from a `double` operand. `vectorIn(outSpace, x)`, which took its scalar from `x` and read as a copy of `x`.
 
-**Evidence.** `tests/Models/whole_state_models.cpp` tells each form with and without the parameter and checks the scalar the call supplies; `tests/Models/simulation.cpp` and `tests/Models/batched.cpp` cover `sample()` and `logLikelihood()`.
+**Evidence.** `tests/Models/whole_state_models.cpp` tells each form with and without the parameter and checks the scalar the call supplies; `tests/Models/simulation.cpp` and `tests/Models/batched_particles.cpp` cover `sample()` and `logLikelihood()`.
 
 **Where.** `Models/Methods.h` (`internal::WithScalar`, `internal::callForm()`), `Models/TransformArgs.h`, `Models/MeasurementReads.h`, `Models/Placement.h`; `Spaces/TagPath.h` (`zeros()`).
 
@@ -1150,7 +1150,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** The selection given at the call that uses the model, `observe(method, model, z, element<Landmarks>(k))`: every call would supply it, a filter's process model at every propagation, and two selections of one block would need named indices. A count for the output inferred from the selection: a count is never inferred from what a model reads [several-resizable-blocks].
 
-**Evidence.** `tests/Models/selected_reads.cpp`: each update equals the update on a state written with one tag per repetition, which has the same coordinates.
+**Evidence.** `tests/Models/selected_read*.cpp`: each update equals the update on a state written with one tag per repetition, which has the same coordinates.
 
 **Where.** `Models/NamedArguments.h` (`ReadItem`, `Reads`), `Models/ResolvedReads.h` (`ReadBlocks`).
 
@@ -1162,7 +1162,7 @@ Read the index, then the decisions your change touches.
 
 **Why.** A blockwise model must write every coordinate once, so a part that moves one landmark needs a part that carries the others; a part that writes the whole block would write that landmark twice, and one that reads it beside the first reads it twice [composed-selections]. One repetition and a sequence whose increment is one are one run of rows, which the block code writes as it is. A list is written through the indices of its coordinates, in code compiled only for a model that writes one.
 
-**Evidence.** `tests/Models/selected_writes.cpp`: each propagation equals the one on a state written with one tag per repetition, and writes that do not partition assert.
+**Evidence.** `tests/Models/selected_write*.cpp`: each propagation equals the one on a state written with one tag per repetition, and writes that do not partition assert.
 
 **Where.** `Models/NamedArguments.h` (`WritesItems`), `Models/ProcessModel.h` (`outputOf()`, `writesPartition()`, `ResolvedProcess`), `Models/Placement.h` (`placedWrites()`).
 
@@ -1174,7 +1174,7 @@ Read the index, then the decisions your change touches.
 
 **Why.** One spelling places a model and a value on repetitions [placed-repetitions]. A product's factors partition its space, which its constructor asserts, so selections that place two factors on one repetition, or leave one uncovered, assert there when the space is known. Continuous noise is a sum of its parts, as it is for blocks.
 
-**Evidence.** `tests/Distributions/product.cpp`, `tests/Models/linear_measurement.cpp`, `tests/Models/selected_writes.cpp`, and `tests/Models/consider.cpp`: each equals its form on the blocks or the hand-built matrices, and a coordinate considered twice asserts.
+**Evidence.** `tests/Distributions/product.cpp`, `tests/Models/linear_measurement*.cpp`, `tests/Models/selected_write*.cpp`, and `tests/Models/consider_selections.cpp`: each equals its form on the blocks or the hand-built matrices, and a coordinate considered twice asserts.
 
 **Where.** `Spaces/TagPath.h` (`OnPath`, `OnEach` with a selection), `Distributions/Product.h` (`PlacedFactor`), `Models/MeasurementModel.h` (`ColumnsOf`, `repeatedColumnsSpace()`), `Models/NamedArguments.h` (`noiseFactor()`, `ConsiderItems`), `Models/ProcessModel.h` (`addContinuousPart()`), `Models/Condition.h` (`ConsideredRows`), `Models/Measurement.h` (`GivenBlock`, `PinnedMeasurement`).
 
@@ -1188,7 +1188,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** `on<Fleet>(k, model)`: the selection as a separate argument, beside a path that `reads()` spells differently.
 
-**Evidence.** `tests/Models/placed_repetitions.cpp`: each propagation and update equals that of the model placed on the block written with one tag per repetition.
+**Evidence.** `tests/Models/placed_repetition*.cpp`: each propagation and update equals that of the model placed on the block written with one tag per repetition.
 
 **Where.** `Models/Placement.h` (`placeProcess()`, `placeMeasurement()`, `placeEach()`).
 
@@ -1204,7 +1204,7 @@ Read the index, then the decisions your change touches.
 
 **Not yet.** Overlapping reads, which change every method that forms the joint (2026-11-23).
 
-**Evidence.** `tests/Models/selected_placement.cpp`: each update and each propagation equals the one on a state written with one tag per repetition, and parts that disagree assert, in a blockwise model and in one that is placed.
+**Evidence.** `tests/Models/selected_placement.cpp` and `tests/Models/selected_placed_models.cpp`: each update and each propagation equals the one on a state written with one tag per repetition, and parts that disagree assert, in a blockwise model and in one that is placed.
 
 **Where.** `Models/ProcessModel.h` (`ReadUnion`, `unionReads()`, `partsSelectionsAgree()`), `Models/Placement.h` (`Placement`), `Models/ResolvedReads.h` (`selectionsAgree()`).
 
@@ -1258,7 +1258,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** Differentiating the library's own models as a user's are. `bodyVelocity()`, `observedInWorld()`, and `observedInBody()`, names that fit only a pose from body to world coordinates [lie-groups].
 
-**Evidence.** `tests/Models/group_models.cpp`, which counts the differentiations of an invariant filter and checks each model against its function; `examples/invariant_ekf.cpp`.
+**Evidence.** `tests/Models/group_steps.cpp`, which counts the differentiations of an invariant filter, and `tests/Models/group_model*.cpp` and `tests/Models/group_measurements.cpp`, which check each model against its function; `examples/invariant_ekf.cpp`.
 
 **Where.** `Models/GroupModels.h`.
 
@@ -1342,7 +1342,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** `increment(f)`, a wrapper of the function: it would stack with `writesJacobians()` in an order the user must remember [argument-wrappers]. An object of its own around the function, built apart from the one that `batched()` and `writesJacobians()` make, the form until 2026-12-13: it hid a batched function from the code that looks for one, and an object that holds no storage could not write a batch's increments anywhere. A buffer of the increments beside the batch's values: the batch would take storage it does not need. Moving each column's increment where every path calls a batched function: those paths are many, and each would have to know of it. Blocks written and read without being named in `reads()`: the function's input would hold a block it did not ask for, and nothing would check that the block read is the one written. A written Jacobian of the new values: a function that returns the increment would differentiate the group's `plus()` by hand. The name "step", which the library uses for the time step.
 
-**Evidence.** `tests/Models/increment_models.cpp`: each model propagates as its value form under every method, on a unit quaternion, an angle, linear blocks, the whole state, and a selected repetition, with and without a written Jacobian, and batched, in calls of every size, with several blocks' increments moved in place, over a mixture's components in one call, and with `shared()` Jacobians; the refusals are cases of `tests/Models/compile_errors.cpp`.
+**Evidence.** `tests/Models/increment_*.cpp`: each model propagates as its value form under every method, on a unit quaternion, an angle, linear blocks, the whole state, and a selected repetition, with and without a written Jacobian, and batched, in calls of every size, with several blocks' increments moved in place, over a mixture's components in one call, and with `shared()` Jacobians; the refusals are cases of `tests/Models/compile_errors.cpp`.
 
 **Where.** `Models/Increments.h`, `Models/IncrementBlocks.h`, `Models/Batched.h` (`IncrementBatchBody`, `moveByIncrements()`), `Models/NamedArguments.h` (`returnsIncrement()`, `withFunctionCall()`), `Spaces/TagPath.h` (`zeroDifferences()`).
 
@@ -1356,7 +1356,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A fixed count of steps of the integrator: a step that varies would need a count per propagation, where a longest step gives the same accuracy at every step. A step of the integrator that adapts to an error estimate: its count would vary with the state, and so would the cost and the Jacobian's smoothness, which a filter's linearization needs. The time since the step's start as an argument of the function: an input read by tag holds over the step, and a function of time is not planned. $L(x)$ as a second function or a second return: a second Jacobian to write or differentiate, and two functions to keep in step. $Q$ from the covariance equation at the step's midpoint, or $Q_c \, \Delta t$ turned by the transition: the stages already hold $A$ along the path, and the integration is exact on a linear system to the integrator's order where those are not. Integrating the Fokker-Planck equation for the density itself: a grid filter's work, not a Gaussian filter's. A sigma-point method's propagation of its points through the discretized step as the only form: the user asked for both, and the moment equations are the continuous-discrete filters of the literature, which `discretized()` leaves beside the step. Refusing a transform method that has no continuous-discrete form in the literature: each method's form is its expectations in the same moment equations. The cross-covariance by the transition's Jacobian: a sigma-point method computes no Jacobian, and $\dot D = D P^{-1} C$ follows from the moment equations with the method's own $C$. Van Loan's $Q$ for the linear block of a nonlinear model: the block's $A$ varies with the state the other blocks hold, so a linear model is given whole by `linearTimeDerivative()`.
 
-**Evidence.** `tests/Models/time_derivative_models.cpp`: on a linear system the step is the fourth-order Taylor polynomial of the exact transition, step by step of the integrator, and the linearized propagation $F P F^T + Q$ with it; on an oscillator the error falls as the fourth power of the step; a written Jacobian gives the propagation that automatic differentiation gives, over one step of the integrator and four; a unit quaternion at a constant rate turns as the increment model of the same turn turns it, with the noise of its spin integrated into its attitude; a whole-state model integrates as one with `reads()` and `writes()`; on a linear system the integrated $Q$ is Van Loan's, its error falling as the fourth power of the step; noise read by tag gives the propagation the same noise on the block it enters gives; a noise input that depends on the state is its column of the Jacobian at each stage, written or differentiated; a part of a blockwise model and a model on each repetition integrate their noise from their own inputs; on a linear system the moment equations of each sigma-point method converge to the exact propagation as the fourth power of the step, with the cross-covariance; on a forced pendulum the cubature method's moments are the continuous-discrete cubature Kalman filter written by hand, and differ from the discretized step's; draws have the continuous-time model's moments, and a particle filter draws each particle from its own state, in parallel as in sequence; `linearTimeDerivative()` propagates exactly, under each method, with the cross-covariance; the refusals are cases of `tests/Models/compile_errors.cpp`, among them `DERIVATIVE_BESIDE_STEP`, a blockwise model of a continuous-time model beside a step; `tests/Filters/correlated_inputs.cpp`, a continuous-time model beside a `Constant` in a `step()` that carries an input. `tests/Smoothers/smoothing.cpp`: the smoothers over a continuous-time model, its moment equations, its discretized step, and `linearTimeDerivative()` are the batch posterior's.
+**Evidence.** `tests/Models/time_derivative_models.cpp` and `tests/Models/time_derivative_noise.cpp`: on a linear system the step is the fourth-order Taylor polynomial of the exact transition, step by step of the integrator, and the linearized propagation $F P F^T + Q$ with it; on an oscillator the error falls as the fourth power of the step; a written Jacobian gives the propagation that automatic differentiation gives, over one step of the integrator and four; a unit quaternion at a constant rate turns as the increment model of the same turn turns it, with the noise of its spin integrated into its attitude; a whole-state model integrates as one with `reads()` and `writes()`; on a linear system the integrated $Q$ is Van Loan's, its error falling as the fourth power of the step; noise read by tag gives the propagation the same noise on the block it enters gives; a noise input that depends on the state is its column of the Jacobian at each stage, written or differentiated; a part of a blockwise model and a model on each repetition integrate their noise from their own inputs; on a linear system the moment equations of each sigma-point method converge to the exact propagation as the fourth power of the step, with the cross-covariance; on a forced pendulum the cubature method's moments are the continuous-discrete cubature Kalman filter written by hand, and differ from the discretized step's; draws have the continuous-time model's moments, and a particle filter draws each particle from its own state, in parallel as in sequence; `linearTimeDerivative()` propagates exactly, under each method, with the cross-covariance; the refusals are cases of `tests/Models/compile_errors.cpp`, among them `DERIVATIVE_BESIDE_STEP`, a blockwise model of a continuous-time model beside a step; `tests/Filters/correlated_inputs.cpp`, a continuous-time model beside a `Constant` in a `step()` that carries an input. `tests/Smoothers/kalman_smoothing.cpp`: the smoothers over a continuous-time model, its moment equations, its discretized step, and `linearTimeDerivative()` are the batch posterior's.
 
 **Where.** `Models/TimeDerivatives.h`, `Models/NamedArguments.h` (`withFunctionCall()`), `Models/ProcessModel.h` (`ProcessFunction::noiseFrom()`, `ResolvedProcess::noise()`, `ResolvedProcess::sampleWithNormals()`, `propagateByMoments()`, `discretized()`, `linearTimeDerivative()`), `Models/Placement.h`, `Models/Simulation.h`, `Filters/ParticleFilter.h`.
 
@@ -1394,7 +1394,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** `Iterated` in `transform()`, which has nothing to converge to: it would be one linearization or need a second argument, which is this one. A reference carried by the measurement, which a step that does not linearize, such as a particle filter's, would ignore silently. A reference that is always a distribution, which would make a Linearized caller invent a covariance it never reads. An Iterated update started at the reference, until a problem needs it. A reference given right before the input it is for, and first among a propagation's arguments, the form until 2026-12-08: the only arguments the library told apart by their position [argument-wrappers].
 
-**Where.** `Models/TransformArgs.h`, `Models/Transform.h`, `Models/ProcessModel.h`, `Models/Measurement.h`, `Models/FormSteps.h`, `Filters/KalmanFilter.h`; `tests/Models/linearized_about.cpp`.
+**Where.** `Models/TransformArgs.h`, `Models/Transform.h`, `Models/ProcessModel.h`, `Models/Measurement.h`, `Models/FormSteps.h`, `Filters/KalmanFilter.h`; `tests/Models/linearized_about*.cpp`.
 
 ### sigma-point-sets
 
@@ -1612,7 +1612,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A matrix $S$ given beside the models, which needs a name for the noise inside a process model and covers only additive noise. One pass of sigma points through the dynamics and the measurement together, which needs one method for both and an argument to choose it. Carrying the input in the filter between a `propagate()` and the next `update()`, which is state hidden in the filter with a rule for every call between them. The particle and Rao-Blackwellized filters' forms, which need the proposal of Saha and Gustafsson (2012), not yet read (#69).
 
-**Evidence.** `tests/Filters/correlated_inputs.cpp`, the covariance form against the augmented filter and the other forms against the covariance form, the information forms with the measurement noise regressed on the process noise; a continuous-time model against the filter whose state holds the input, under each method; a measurement alone reading the input against the two calls, bitwise; a fixed-step model in every form against the augmented filter with its $Q$, dense and diagonal; no copy of the process model made by a step, under a time step or a fixed step; the case `STEP_CARRIES_INTO_NO_COMPOSITE` of `tests/Filters/compile_errors.cpp`.
+**Evidence.** `tests/Filters/correlated_inputs.cpp` and `tests/Filters/correlated_input_*.cpp`, every form against the augmented filter and against the filter whose gain takes the noises' cross-covariance, with the measurement noise regressed on the process noise; `tests/Filters/correlated_inputs_continuous.cpp`, a continuous-time model against the filter whose state holds the input, under each method; a measurement alone reading the input against the two calls, bitwise; a fixed-step model in every form against the augmented filter with its $Q$, dense and diagonal; no copy of the process model made by a step, under a time step or a fixed step; the case `STEP_CARRIES_INTO_NO_COMPOSITE` of `tests/Filters/compile_errors.cpp`.
 
 **Where.** `Filters/KalmanFilter.h`.
 
@@ -1690,9 +1690,9 @@ A feature's review is done when its area's design review in `docs/guide/` has no
 
 *Full coverage is instantiation, region, and axis coverage, measured per instantiation.*
 
-**Rule.** Coverage is measured with Clang's source-based coverage per instantiation, restricted to the library's headers, and "full" means three things: every public entity is instantiated by the tests (checked against the Doxygen entity list); every region executes in at least one instantiation; and each generic component is instantiated across its axes (plain and manifold spaces, fixed and dynamic sizes, `float`, `double`, and an autodiff scalar, default and custom allocators), a checklist enforced by typed test suites. Each claimed compile-time error has a negative compile test, counted separately. A region inside a macro's expansion is not counted: it is almost always the failure path of an assertion, which correct code never takes. Nor is code the compiler evaluates and never runs: a function only evaluated at compile time is `consteval`, which the entity check leaves out, and a `constexpr` variable's initializer is left out. A branch no input reaches is not kept: one that guards an invariant becomes an assertion, one that a compile-time value rules out `if constexpr`.
+**Rule.** Coverage is measured with Clang's source-based coverage per instantiation, restricted to the library's headers, and "full" means three things: every public entity is instantiated by the tests (checked against the Doxygen entity list); every region executes in at least one instantiation; and each axis (plain and manifold spaces, fixed and dynamic sizes, `float`, `double`, and an autodiff scalar, default and custom allocators, the Gaussian forms, the methods, the execution policies) is instantiated once against a reference on a standard problem, and in a component only where that component has code of its own for it, since a test pays per instantiation (#139). Each claimed compile-time error has a negative compile test, counted separately. A region inside a macro's expansion is not counted: it is almost always the failure path of an assertion, which correct code never takes. Nor is code the compiler evaluates and never runs: a function only evaluated at compile time is `consteval`, which the entity check leaves out, and a `constexpr` variable's initializer is left out. A branch no input reaches is not kept: one that guards an invariant becomes an assertion, one that a compile-time value rules out `if constexpr`.
 
-**Why.** Line coverage misleads in a template library: a line counts if any instantiation runs it, so a branch exercised only for `Linear<3>` counts for a quaternion, and a template nothing instantiates produces no code and is invisible rather than zero. Instantiation coverage is also what makes the no-exceptions build [embedded-builds] evidence, since a compiler vouches only for what it instantiates.
+**Why.** Line coverage misleads in a template library: a line counts if any instantiation runs it, so a branch exercised only for `Linear<3>` counts for a quaternion, and a template nothing instantiates produces no code and is invisible rather than zero. An axis is run once rather than in every component because a component's code for an axis value is either its own, which a test of that component runs, or shared, which a test anywhere runs: the cost of a test file grows with the distinct types that reach a step, and a grid of axes multiplies them without reaching more code. Instantiation coverage is also what makes the no-exceptions build [embedded-builds] evidence, since a compiler vouches only for what it instantiates.
 
 **Where.** `tools/coverage.py` runs the tests of a `clang-coverage` or `clang-checked` build and reports regions, branch outcomes, lines, functions, and instantiations run, by layer; given the Doxygen XML, it checks the public functions against the instantiations. Regions merge across programs by where they start, as the assertion override's ends some elsewhere, and across the shards of a build by the same key, instantiations by their mangled name, and lines by llvm-cov's count of each. A claimed compile error is a static_assert with a message or a deleted function; its negative compile test is a case in `tests/<Layer>/compile_errors.cpp`, run by the compile-errors workflows [check-stages] and counted by the report, and `tools/check_compile_errors.py` checks that each claim has one or a reason no misuse reaches it. CI's `clang` jobs run the tests of each shard under the sanitizers and keep what they covered, its `coverage` job merges the shards and reports, and the `layers` job runs the check. The axis checklist is not built yet (roadmap, Verification).
 

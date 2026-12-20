@@ -1,9 +1,6 @@
-// The square-root filters under each method (decisions.md [filters-and-recursions], [gaussian-forms]): on an affine
-// model and on a range-bearing measurement SqrtKalmanFilter and SqrtInfoFilter equal KalmanFilter under Linearized,
-// Unscented, and Cubature, which stands for the point sets, spread from each form's axes
-// ([sigma-point-axes]), in state, log-likelihood, and NIS. The other cases are in sqrt_filters.cpp and
-// sqrt_filter_attitude.cpp, apart because the memory a test file takes to compile follows the filters it instantiates.
-// Headers under test: Filters/SqrtKalmanFilter.h, Filters/SqrtInfoFilter.h, Models/FormSteps.h.
+// The square-root filters under Cubature, which stands for the point sets (decisions.md [filters-and-recursions],
+// [gaussian-forms]), spread from each form's axes ([sigma-point-axes]): on an affine model and on a range-bearing
+// measurement SqrtKalmanFilter and SqrtInfoFilter equal KalmanFilter in state, log-likelihood, and NIS.
 
 #include <EmrysFilter/Filters/InfoFilter.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
@@ -37,22 +34,21 @@ namespace
 {
 
 template <typename Method>
-class SqrtFilterMethodTest : public ::testing::Test
+class SqrtFilterCubatureTest : public ::testing::Test
 {};
 
 // One method of each transform: Linearized, Unscented, and Cubature for the point sets, which share one transform
 // (Cubature, SphericalSimplex, GaussHermite) and differ only in their points and weights.
-using Methods = ::testing::Types<methods::Linearized, methods::Unscented<>, Emrys::methods::Cubature>;
-
+using Methods = ::testing::Types<Emrys::methods::Cubature>;
 
 }  // namespace
 
-TYPED_TEST_SUITE(SqrtFilterMethodTest, Methods);
+TYPED_TEST_SUITE(SqrtFilterCubatureTest, Methods);
 
 // Over five fixes, each method's propagate() and update() in both square-root filters equal the
 // Kalman filter's state, log-likelihood, and NIS to rounding: the triangularizations factor the
 // same covariances the Kalman filter forms.
-TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnAnAffineModel)
+TYPED_TEST(SqrtFilterCubatureTest, MatchTheKalmanFilterOnAnAffineModel)
 {
     expectBothMatchOverTheStep(makeModel(), TypeParam{}, 5, 1e-10);
 }
@@ -63,7 +59,7 @@ TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnAnAffineModel)
 // which the covariance form factorizes and the square-root form holds; and the two information filters with the
 // Kalman filter spread from the upper-triangular root, R^-1, which they hold. The spherical simplex, whose result turns
 // with the root more than the symmetric sets' do, shows it most.
-TYPED_TEST(SqrtFilterMethodTest, MatchTheKalmanFilterOnRangeBearing)
+TYPED_TEST(SqrtFilterCubatureTest, MatchTheKalmanFilterOnRangeBearing)
 {
     double const kalmanTolerance = 1e-9;
     auto const upper = spreadAsIn<SqrtInfoGaussianParams<State>>(TypeParam{});

@@ -3,7 +3,7 @@
 // factorizations (decisions.md [innovation-cholesky]): column by column through an LLT or a pivoted
 // LDLT of a fixed size of at most eight, against Eigen's solve of the whole right-hand side, and the
 // whole solve unchanged for any other size. The library's own factorization has its own transposed
-// solve, which tests/Core/cholesky.cpp covers. internal::solveInPlace() through a triangular view
+// solve, which tests/Core/cholesky*.cpp cover. internal::solveInPlace() through a triangular view
 // of a small fixed size substitutes itself, against Eigen's triangular solve. internal::solveInPlace()
 // and internal::inverseFrom() on either side of unrolledSolveSize and at run-time sizes.
 
