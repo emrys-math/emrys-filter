@@ -1,6 +1,6 @@
 // Each method's propagation of a ProcessModel ([propagation-inputs], [additive-noise]) under Unscented, as
 // model_methods.cpp checks it under Linearized; the Ornstein-Uhlenbeck blocks under Unscented are in
-// ornstein_uhlenbeck_unscented.cpp.
+// ou_unscented.cpp.
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -30,7 +30,7 @@ using Emrys::ConstantVelocity;
 using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::logLikelihood;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::StationaryVariance;
 using Emrys::TimeConstant;
 using Emrys::Zero;
@@ -162,7 +162,7 @@ TYPED_TEST(ModelMethodUnscentedTest, PropagateTakesUncertainAndKnownInputs)
     auto const gravity = Eigen::Vector2d{0.0, -9.8};
     auto const model = blockwise(
         accelerometerDriven<Position, Velocity>(),
-        OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
+        OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
 
     auto const propagated =

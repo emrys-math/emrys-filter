@@ -770,15 +770,15 @@ updatedBy(Model const & model)
 #endif
 
 #if defined(OU_MEAN_SIZE)  // static_assert: ProcessModel.h: must have the size of its block
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OrnsteinUhlenbeck<Speed, Emrys::RevertingTo<Offset>>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Speed, Emrys::RevertingTo<Offset>>);
 #endif
 
 #if defined(OU_MEAN_NOT_LINEAR)  // static_assert: ProcessModel.h: a block and a mean whose values add
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OrnsteinUhlenbeck<Heading, Emrys::RevertingTo<Speed>>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Heading, Emrys::RevertingTo<Speed>>);
 #endif
 
 #if defined(OU_MEAN_SAME_TAG)  // static_assert: ProcessModel.h: must end in another tag than its block
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OrnsteinUhlenbeck<Speed, Emrys::RevertingTo<Speed>>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Speed, Emrys::RevertingTo<Speed>>);
 #endif
 
 #if defined(ZERO_QUATERNION)  // static_assert: ProcessModel.h: the block of a Zero model must have differences
@@ -2446,7 +2446,7 @@ using FleetPosition = Emrys::TagPath<Fleet, Position>;
     Emrys::methods::linearized(),
     makeFleetPrior(),
     Emrys::blockwise(
-        Emrys::OrnsteinUhlenbeck<FleetPosition>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
+        Emrys::OuProcess<FleetPosition>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
         Emrys::Constant<Emrys::TagPath<Fleet, Velocity>>{}
     ),
     1.0

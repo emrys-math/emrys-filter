@@ -27,7 +27,7 @@ using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
 using Emrys::Linear;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::path;
 using Emrys::reads;
 using Emrys::RevertingTo;
@@ -72,7 +72,7 @@ constexpr double driftVar = 0.3;  // its stationary variance about the offset
 inline auto
 driftAboutOffset()
 {
-    return OrnsteinUhlenbeck<Drift, RevertingTo<DriftOffset>>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
+    return OuProcess<Drift, RevertingTo<DriftOffset>>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
 }
 
 using DriftState = Composite<Drift>;

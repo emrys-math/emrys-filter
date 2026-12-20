@@ -111,7 +111,7 @@ main()
     auto const motion = Emrys::blockwise(
         unicycle(),
         Emrys::RandomWalk<Speed>{0.1},
-        Emrys::OrnsteinUhlenbeck<TurnRate>{Emrys::TimeConstant{10.0}, Emrys::StationaryVariance{0.01}},
+        Emrys::OuProcess<TurnRate>{Emrys::TimeConstant{10.0}, Emrys::StationaryVariance{0.01}},
         Emrys::Constant<Landmarks>{}
     );
 

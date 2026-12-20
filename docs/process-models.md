@@ -4,7 +4,7 @@ A process model says how the state moves over a step. It moves the whole state, 
 
 ## The built-in models
 
-A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OrnsteinUhlenbeck<B>{TimeConstant{tau}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `OrnsteinUhlenbeck<B, RevertingTo<M>>{TimeConstant{tau}, StationaryVariance{s}}` reverts to a mean instead of zero, the block `M`: read from the state where the state has it, such as a block that `Constant<M>{}` or `RandomWalk<M>{q}` models, and otherwise an input of the call, `Emrys::sure<M>(m)` or a Gaussian over `M`. Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
+A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `OuProcess<B, RevertingTo<M>>{TimeConstant{tau}, StationaryVariance{s}}` reverts to a mean instead of zero, the block `M`: read from the state where the state has it, such as a block that `Constant<M>{}` or `RandomWalk<M>{q}` models, and otherwise an input of the call, `Emrys::sure<M>(m)` or a Gaussian over `M`. Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
 
 The built-in models take their tags as template arguments and the scalar of their parameters last, `double` by default:
 
@@ -18,7 +18,7 @@ using State = Emrys::Composite<Position, Velocity, Acceleration, Bias>;
 
 auto const model = Emrys::blockwise(
     Emrys::ConstantAcceleration<Position, Velocity, Acceleration>{0.1},
-    Emrys::OrnsteinUhlenbeck<Bias>{
+    Emrys::OuProcess<Bias>{
         Emrys::TimeConstant{60.0},
         Emrys::StationaryVariance{0.25}});
 auto const propagated =

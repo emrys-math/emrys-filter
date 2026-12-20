@@ -19,7 +19,7 @@ using Emrys::ConstantVelocity;
 using Emrys::FixedStepModel;
 using Emrys::GaussianParams;
 using Emrys::Linear;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::RadiansPi;
 using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
@@ -78,7 +78,7 @@ makeModel()
 {
     return blockwise(
         ConstantAcceleration<Position, Velocity, Acceleration>{jerkDensity},
-        OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
+        OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
 }
 
@@ -259,7 +259,7 @@ TYPED_TEST(FixedStepMethodTest, PropagationTakesUncertainAndKnownInputs)
     auto const gravity = Emrys::sure<Gravity>(Eigen::Vector2d{0.0, -9.8});
     auto const continuous = blockwise(
         accelerometerDriven<Position, Velocity>(),
-        OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
+        OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
     auto const model = FixedStepModel{continuous, Inertial{}, timeStep, TypeParam{}};
 
@@ -342,11 +342,10 @@ struct BiasOffset : Linear<1>
 
 // An Ornstein-Uhlenbeck block about a mean propagates over a fixed step as over the same step given
 // to propagate(), under every method, with the mean a block of the state and with it a sure input.
-TYPED_TEST(FixedStepMethodTest, OrnsteinUhlenbeckAboutAMeanPropagatesAsTheContinuousModel)
+TYPED_TEST(FixedStepMethodTest, OuAboutAMeanPropagatesAsTheContinuousModel)
 {
     using Biased = Composite<Bias, BiasOffset>;
-    auto const reverting =
-        OrnsteinUhlenbeck<Bias, RevertingTo<BiasOffset>>{TimeConstant{tau}, StationaryVariance{biasVar}};
+    auto const reverting = OuProcess<Bias, RevertingTo<BiasOffset>>{TimeConstant{tau}, StationaryVariance{biasVar}};
     auto const x =
         GaussianParams<Biased>{Biased{}, Eigen::Vector2d{0.3, -0.5}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
     auto const continuous = blockwise(reverting, Emrys::Constant<BiasOffset>{});

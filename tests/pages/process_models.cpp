@@ -30,7 +30,7 @@ TEST(PagesProcessModels, BuiltInModelsComposeBlockwise) {
     // snippet: built-in
     auto const model = Emrys::blockwise(
         Emrys::ConstantAcceleration<Position, Velocity, Acceleration>{0.1},
-        Emrys::OrnsteinUhlenbeck<Bias>{
+        Emrys::OuProcess<Bias>{
             Emrys::TimeConstant{60.0},
             Emrys::StationaryVariance{0.25}});
     auto const propagated =

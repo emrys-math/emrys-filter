@@ -3,7 +3,7 @@
 // covariance form, a Zero block resets whatever the step, uncertain and known inputs are taken, and an
 // Ornstein-Uhlenbeck block about a mean that is a sure input, a block of the state, an uncertain input, or a block
 // outside the one it is placed on. Under Unscented they are in model_methods_unscented.cpp and
-// ornstein_uhlenbeck_unscented.cpp.
+// ou_unscented.cpp.
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -35,7 +35,7 @@ using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::logLikelihood;
 using Emrys::on;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
 using Emrys::TagPath;
@@ -169,7 +169,7 @@ TYPED_TEST(ModelMethodTest, PropagateTakesUncertainAndKnownInputs)
     auto const gravity = Eigen::Vector2d{0.0, -9.8};
     auto const model = blockwise(
         accelerometerDriven<Position, Velocity>(),
-        OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
+        OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
 
     auto const propagated =
@@ -195,12 +195,12 @@ TYPED_TEST(ModelMethodTest, PropagateTakesUncertainAndKnownInputs)
 }
 
 // About a sure mean m, the propagation is the zero-mean model's on x - m, moved back by m, under each method.
-TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutASureMeanIsTheZeroMeanOneShifted)
+TYPED_TEST(ModelMethodTest, OuAboutASureMeanIsTheZeroMeanOneShifted)
 {
     auto const x = makeDrift();
     Eigen::Vector2d const m{-2.0, 3.0};
     auto const shifted = GaussianParams<DriftState>{DriftState{}, x.mean() - m, x.covarianceLower()};
-    auto const zeroMean = OrnsteinUhlenbeck<Drift>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
+    auto const zeroMean = OuProcess<Drift>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
 
     auto const propagated = Emrys::propagate(TypeParam{}, x, driftAboutOffset(), timeStep, Emrys::sure<DriftOffset>(m));
     auto const expected = Emrys::propagate(TypeParam{}, shifted, zeroMean, timeStep);
@@ -215,7 +215,7 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutASureMeanIsTheZeroMeanOneShift
 // About a mean that a Constant block of the state holds, the joint propagation is the closed form:
 // x' = phi x + (1 - phi) m, P_xm' = phi P_xm + (1 - phi) P_mm, P_mm' = P_mm, and
 // P_xx' = phi^2 P_xx + phi (1 - phi) (P_xm + P_mx) + (1 - phi)^2 P_mm + sigma^2 (1 - phi^2).
-TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutABlockOfTheStateIsTheClosedForm)
+TYPED_TEST(ModelMethodTest, OuAboutABlockOfTheStateIsTheClosedForm)
 {
     using Joint = Composite<Drift, DriftOffset>;
     using Matrix4 = Eigen::Matrix4d;
@@ -253,7 +253,7 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutABlockOfTheStateIsTheClosedFor
 
 // About an uncertain mean, an input of the call, the mean's variance S reaches the block by (1 - phi)^2:
 // P' = phi^2 P + (1 - phi)^2 S + sigma^2 (1 - phi^2).
-TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutAnUncertainInputTakesItsVariance)
+TYPED_TEST(ModelMethodTest, OuAboutAnUncertainInputTakesItsVariance)
 {
     auto const x = makeDrift();
     auto const offset =
@@ -273,7 +273,7 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckAboutAnUncertainInputTakesItsVarian
 
 // Placed on the sensor, the model reads its mean from the state outside the block it is placed on
 // ([model-placement]), and propagates as the model written with the drift's whole path, under each method.
-TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckPlacedOnABlockReadsItsMeanOutsideIt)
+TYPED_TEST(ModelMethodTest, OuPlacedOnABlockReadsItsMeanOutsideIt)
 {
     using Rig = Composite<Sensor, DriftOffset>;
     Eigen::Matrix4d a;
@@ -291,7 +291,7 @@ TYPED_TEST(ModelMethodTest, OrnsteinUhlenbeckPlacedOnABlockReadsItsMeanOutsideIt
     };
     auto const placed = blockwise(on<Sensor>(driftAboutOffset()), Constant<DriftOffset>{});
     auto const whole = blockwise(
-        OrnsteinUhlenbeck<TagPath<Sensor, Drift>, RevertingTo<DriftOffset>>{
+        OuProcess<TagPath<Sensor, Drift>, RevertingTo<DriftOffset>>{
             TimeConstant{driftTau},
             StationaryVariance{driftVar}
         },

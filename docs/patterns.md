@@ -156,7 +156,7 @@ Where the types of a call's arguments do not say what the values mean, the libra
 |---|---|---|
 | Named arguments | The values are independent facts, each optional, given in many subsets | `processModel(f, reads(...), writes(...), continuousNoise(Qc))` |
 | Named functions | A type has a few complete ways to be built, each with a fixed set of required values | `Gamma<Speed>::fromShapeAndScale(shape, scale)`, `Gamma<Speed>::fromMeanAndStdDev(mean, stdDev)`, each named for its values in order |
-| Typed values | A fixed list holds values of one type that could be swapped | `OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{s}}` |
+| Typed values | A fixed list holds values of one type that could be swapped | `OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{s}}` |
 
 ## Telling the patterns apart
 

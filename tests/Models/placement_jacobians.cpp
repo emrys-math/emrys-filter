@@ -62,7 +62,7 @@ constexpr double timeStep = 0.5;
 [[nodiscard]] auto
 driftAboutOffset()
 {
-    return Emrys::OrnsteinUhlenbeck<Drift, Emrys::RevertingTo<DriftOffset>>{
+    return Emrys::OuProcess<Drift, Emrys::RevertingTo<DriftOffset>>{
         Emrys::TimeConstant{timeConstant},
         Emrys::StationaryVariance{stationaryVariance}
     };

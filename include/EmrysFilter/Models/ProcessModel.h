@@ -4,7 +4,7 @@
  * Process models as functions with reads and writes (decisions.md [model-arguments], [continuous-time-noise],
  * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its named
  * arguments; the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration,
- * OrnsteinUhlenbeck, Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the
+ * OuProcess, Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the
  * ProcessModel concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized
  * process noise added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance
  * with the propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free
@@ -1838,11 +1838,11 @@ struct KinematicNoise
     }
 };
 
-/** The function of an OrnsteinUhlenbeck model: \f$ y = \phi x \f$ with \f$ \phi = e^{-\Delta t / \tau} \f$,
+/** The function of an OuProcess model: \f$ y = \phi x \f$ with \f$ \phi = e^{-\Delta t / \tau} \f$,
  * and \f$ \phi \f$ on the diagonal as its Jacobian.
  */
 template <typename Scalar>
-struct OrnsteinUhlenbeckStep
+struct OuStep
 {
     Scalar timeConstant;  ///< \f$ \tau \f$
 
@@ -1870,12 +1870,12 @@ struct OrnsteinUhlenbeckStep
     }
 };
 
-/** The function of an OrnsteinUhlenbeck model about a mean: \f$ y = \phi x + (1 - \phi) m \f$ with
+/** The function of an OuProcess model about a mean: \f$ y = \phi x + (1 - \phi) m \f$ with
  * \f$ \phi = e^{-\Delta t / \tau} \f$, \f$ x \f$ the block read under \a Block and \f$ m \f$ the
  * mean read under \a Mean, and \f$ [\phi I, (1 - \phi) I] \f$ in their columns as its Jacobian.
  */
 template <typename Scalar, typename Block, typename Mean>
-struct OrnsteinUhlenbeckMeanStep
+struct OuMeanStep
 {
     Scalar timeConstant;  ///< \f$ \tau \f$
 
@@ -1892,7 +1892,7 @@ struct OrnsteinUhlenbeckMeanStep
         BlockRows const own = blockRows<Block>(inSpace);
         BlockRows const mean = blockRows<Mean>(inSpace);
         EMRYS_FILTER_ASSERT(
-            own.size == mean.size && "the mean an OrnsteinUhlenbeck model reverts to has the size of its block"
+            own.size == mean.size && "the mean an OuProcess model reverts to has the size of its block"
         );
         typename Moments<Out, T>::VectorType y{
             T(phi) * middleRowsOf<Values>(x, own.start, own.size)
@@ -1910,11 +1910,11 @@ struct OrnsteinUhlenbeckMeanStep
     }
 };
 
-/** The noise of an OrnsteinUhlenbeck model over a step: \f$ \sigma^2 (1 - \phi^2) \f$ on each
+/** The noise of an OuProcess model over a step: \f$ \sigma^2 (1 - \phi^2) \f$ on each
  * coordinate.
  */
 template <typename Scalar>
-struct OrnsteinUhlenbeckNoise
+struct OuNoise
 {
     Scalar timeConstant;  ///< \f$ \tau \f$
     Scalar variance;      ///< \f$ \sigma^2 \f$
@@ -2172,7 +2172,7 @@ template <typename Position, typename Velocity, typename Acceleration, RealScala
 using ConstantAcceleration = Kinematic<Scalar, Position, Velocity, Acceleration>;
 
 /** \ingroup Models
- * \brief The time constant \f$ \tau \f$ of an OrnsteinUhlenbeck model, named so that it cannot
+ * \brief The time constant \f$ \tau \f$ of an OuProcess model, named so that it cannot
  * be given in the place of its variance.
  */
 template <RealScalar Scalar = double>
@@ -2182,7 +2182,7 @@ struct TimeConstant
 };
 
 /** \ingroup Models
- * \brief The stationary variance \f$ \sigma^2 \f$ of an OrnsteinUhlenbeck model, named so that
+ * \brief The stationary variance \f$ \sigma^2 \f$ of an OuProcess model, named so that
  * it cannot be given in the place of its time constant.
  */
 template <RealScalar Scalar = double>
@@ -2203,8 +2203,8 @@ StationaryVariance(Value) -> StationaryVariance<internal::DeducedScalar<Value>>;
 /// \endcond
 
 /** \ingroup Models
- * \brief The mean \f$ m \f$ that an OrnsteinUhlenbeck model reverts to, the block named by
- * \a Mean: <tt>OrnsteinUhlenbeck<Bias, RevertingTo<Offset>></tt>.
+ * \brief The mean \f$ m \f$ that an OuProcess model reverts to, the block named by
+ * \a Mean: <tt>OuProcess<Bias, RevertingTo<Offset>></tt>.
  *
  * The model reads it under its last tag, from the state where the state has it, such as a block
  * that Constant or RandomWalk models, and otherwise as an input of the call, <tt>sure<Offset>(m)</tt>
@@ -2225,56 +2225,56 @@ inline constexpr bool isRevertingTo = false;
 template <typename Mean>
 inline constexpr bool isRevertingTo<RevertingTo<Mean>> = true;
 
-/** The scalar of an OrnsteinUhlenbeck model whose second argument is \a Second: \a Second itself,
+/** The scalar of an OuProcess model whose second argument is \a Second: \a Second itself,
  * or \c double after a RevertingTo.
  */
 template <typename Second>
-struct OrnsteinUhlenbeckScalar
+struct OuScalar
 {
     using type = Second;  ///< the scalar given
 };
 
 /** After a RevertingTo, \c double. */
 template <typename Mean>
-struct OrnsteinUhlenbeckScalar<RevertingTo<Mean>>
+struct OuScalar<RevertingTo<Mean>>
 {
     using type = double;  ///< the default scalar
 };
 
-/** The step, reads(), and affine() of an OrnsteinUhlenbeck model on \a Path whose second
+/** The step, reads(), and affine() of an OuProcess model on \a Path whose second
  * argument is \a Second: the form about zero, which reads its block alone.
  */
 template <typename Path, typename Second, typename Scalar>
-struct OrnsteinUhlenbeckForm
+struct OuForm
 {
-    using Step = OrnsteinUhlenbeckStep<Scalar>;    ///< \f$ y = \phi x \f$
+    using Step = OuStep<Scalar>;                   ///< \f$ y = \phi x \f$
     using ReadsType = ReadsOne<Path>;              ///< the block
     using AffineArgument = Affine<PathTag<Path>>;  ///< in the block
 };
 
 /** The form about the mean \a Mean, which reads the block and the mean and is affine in both. */
 template <typename Path, typename Mean, typename Scalar>
-struct OrnsteinUhlenbeckForm<Path, RevertingTo<Mean>, Scalar>
+struct OuForm<Path, RevertingTo<Mean>, Scalar>
 {
     static_assert(
         isLinear<PathTag<Path>> && isLinear<PathTag<Mean>>,
-        "an OrnsteinUhlenbeck model about a mean takes a block and a mean whose values add, a linear space each, "
+        "an OuProcess model about a mean takes a block and a mean whose values add, a linear space each, "
         "since phi x + (1 - phi) m is the exact step only there"
     );
     static_assert(
         valueDimensionAtCompileTime<PathTag<Path>> == valueDimensionAtCompileTime<PathTag<Mean>>
             && maxValueDimensionAtCompileTime<PathTag<Path>> == maxValueDimensionAtCompileTime<PathTag<Mean>>,
-        "the mean an OrnsteinUhlenbeck model reverts to must have the size of its block"
+        "the mean an OuProcess model reverts to must have the size of its block"
     );
     static_assert(
         !std::is_same_v<PathTag<Path>, PathTag<Mean>>,
-        "the mean an OrnsteinUhlenbeck model reverts to must end in another tag than its block, since the model "
+        "the mean an OuProcess model reverts to must end in another tag than its block, since the model "
         "reads each under its last tag"
     );
 
-    using Step = OrnsteinUhlenbeckMeanStep<Scalar, PathTag<Path>, PathTag<Mean>>;  ///< \f$ \phi x + (1 - \phi) m \f$
-    using ReadsType = ReadsOf<Path, Mean>;                                         ///< the block and the mean
-    using AffineArgument = Affine<PathTag<Path>, PathTag<Mean>>;                   ///< in both
+    using Step = OuMeanStep<Scalar, PathTag<Path>, PathTag<Mean>>;  ///< \f$ \phi x + (1 - \phi) m \f$
+    using ReadsType = ReadsOf<Path, Mean>;                          ///< the block and the mean
+    using AffineArgument = Affine<PathTag<Path>, PathTag<Mean>>;    ///< in both
 };
 
 }  // namespace internal
@@ -2292,12 +2292,12 @@ struct OrnsteinUhlenbeckForm<Path, RevertingTo<Mean>, Scalar>
  *
  * \a Scalar_ is the type of \f$ \tau \f$ and \f$ \sigma^2 \f$. The step computes in the scalar of
  * the step it is given, as Kinematic's does. The two are given by name,
- * <tt>OrnsteinUhlenbeck<Bias>{TimeConstant{60.0}, StationaryVariance{0.25}}</tt>, since as two
+ * <tt>OuProcess<Bias>{TimeConstant{60.0}, StationaryVariance{0.25}}</tt>, since as two
  * numbers of one type they would swap silently. Each coordinate of the block takes the same
  * \f$ \tau \f$ and \f$ \sigma^2 \f$; coordinates that differ are blocks of their own (decisions.md
  * [continuous-time-noise]).
  *
- * About a mean, <tt>OrnsteinUhlenbeck<Bias, RevertingTo<Offset>>{TimeConstant{60.0},
+ * About a mean, <tt>OuProcess<Bias, RevertingTo<Offset>>{TimeConstant{60.0},
  * StationaryVariance{0.25}}</tt> gives \f$ x' = m + \phi (x - m) = \phi x + (1 - \phi) m \f$ with
  * the same noise, so that \f$ \sigma^2 \f$ is the stationary variance about \f$ m \f$, such as a
  * bias that wanders about an unknown constant offset or a rate that returns to a commanded one.
@@ -2309,21 +2309,18 @@ struct OrnsteinUhlenbeckForm<Path, RevertingTo<Mean>, Scalar>
  * reverts the short way round, is a function of the user's: off a line, \f$ \sigma^2 (1 - \phi^2) \f$
  * is not the exact noise of the step.
  */
-template <
-    typename Path,
-    typename Second = double,
-    RealScalar Scalar_ = typename internal::OrnsteinUhlenbeckScalar<Second>::type>
+template <typename Path, typename Second = double, RealScalar Scalar_ = typename internal::OuScalar<Second>::type>
     requires(RealScalar<Second> && std::is_same_v<Second, Scalar_>) || internal::isRevertingTo<Second>
-class OrnsteinUhlenbeck
+class OuProcess
     : public ProcessFunction<
-          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::Step,
-          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::ReadsType,
+          typename internal::OuForm<Path, Second, Scalar_>::Step,
+          typename internal::OuForm<Path, Second, Scalar_>::ReadsType,
           internal::WritesOf<Path>,
-          typename internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>::AffineArgument,
-          internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>
+          typename internal::OuForm<Path, Second, Scalar_>::AffineArgument,
+          internal::DiscreteNoise<internal::OuNoise<Scalar_>>>
 {
     /** The step, reads(), and affine() of the form, about zero or about a mean. */
-    using Form = internal::OrnsteinUhlenbeckForm<Path, Second, Scalar_>;
+    using Form = internal::OuForm<Path, Second, Scalar_>;
 
     /** The model this is. */
     using Base = ProcessFunction<
@@ -2331,7 +2328,7 @@ class OrnsteinUhlenbeck
         typename Form::ReadsType,
         internal::WritesOf<Path>,
         typename Form::AffineArgument,
-        internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>>;
+        internal::DiscreteNoise<internal::OuNoise<Scalar_>>>;
 
 public:
 
@@ -2339,14 +2336,14 @@ public:
     using Scalar = Scalar_;
 
     /** Time constant \a timeConstant and stationary variance \a variance. */
-    OrnsteinUhlenbeck(TimeConstant<Scalar_> timeConstant, StationaryVariance<Scalar_> variance)
+    OuProcess(TimeConstant<Scalar_> timeConstant, StationaryVariance<Scalar_> variance)
         : Base{
               typename Form::Step{timeConstant.value},
               typename Form::ReadsType{},
               internal::WritesOf<Path>{},
               typename Form::AffineArgument{},
-              internal::DiscreteNoise<internal::OrnsteinUhlenbeckNoise<Scalar_>>{
-                  internal::OrnsteinUhlenbeckNoise<Scalar_>{timeConstant.value, variance.value}
+              internal::DiscreteNoise<internal::OuNoise<Scalar_>>{
+                  internal::OuNoise<Scalar_>{timeConstant.value, variance.value}
               }
           }
     {
@@ -2409,8 +2406,8 @@ public:
  * constant-velocity mode beside a constant-acceleration one (decisions.md [unused-blocks]).
  *
  * A step gives \f$ x' = 0 \f$ with noise \f$ \sigma^2 I \f$, whatever \f$ \Delta t \f$: the limit
- * of OrnsteinUhlenbeck as \f$ \tau \to 0 \f$, for any positive step, where an
- * OrnsteinUhlenbeck model with a short \f$ \tau \f$ keeps \f$ e^{-\Delta t / \tau} \f$ of its
+ * of OuProcess as \f$ \tau \to 0 \f$, for any positive step, where an
+ * OuProcess model with a short \f$ \tau \f$ keeps \f$ e^{-\Delta t / \tau} \f$ of its
  * block and nearly holds it over a short step. The step also resets the block when
  * \f$ \Delta t = 0 \f$. The model reads its block, which it ignores, and is affine in it, with the
  * zero matrix as its Jacobian, so it cuts the block's covariance with the rest of the state.
@@ -2423,7 +2420,7 @@ public:
  * their own. The block's differences must have the size of its values, as a Linear block's do,
  * so that zero is a value of it. \a Scalar_ is the type of \f$ \sigma^2 \f$.
  *
- * \sa Constant, OrnsteinUhlenbeck
+ * \sa Constant, OuProcess
  */
 template <typename Path, RealScalar Scalar_ = double>
 class Zero

@@ -32,7 +32,7 @@ using Emrys::Linear;
 using Emrys::logLikelihood;
 using Emrys::measurementModel;
 using Emrys::observe;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::path;
 using Emrys::reads;
 using Emrys::ScalarOf;
@@ -92,7 +92,7 @@ makeModel()
 {
     return blockwise(
         ConstantAcceleration<Position, Velocity, Acceleration>{jerkDensity},
-        OrnsteinUhlenbeck<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
+        OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}
     );
 }
 

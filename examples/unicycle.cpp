@@ -127,7 +127,7 @@ main()
     auto const motion = Emrys::blockwise(
         unicycle(),
         Emrys::RandomWalk<Speed>{speedDensity},
-        Emrys::OrnsteinUhlenbeck<TurnRate>{Emrys::TimeConstant{10.0}, Emrys::StationaryVariance{0.01}}
+        Emrys::OuProcess<TurnRate>{Emrys::TimeConstant{10.0}, Emrys::StationaryVariance{0.01}}
     );
     auto const models = landmarkModels();
 

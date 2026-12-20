@@ -2,7 +2,7 @@
 // noise and must partition the state, the partition is known from the types, a composition has its parts' scalar, a
 // constant-velocity block takes a density matrix, and a random walk on an attitude propagates. The measurements are
 // in model_measurements.cpp, and each method's propagation in model_methods.cpp, model_methods_unscented.cpp, and
-// ornstein_uhlenbeck_unscented.cpp.
+// ou_unscented.cpp.
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -33,7 +33,7 @@ using Emrys::ConstantAcceleration;
 using Emrys::ConstantVelocity;
 using Emrys::GaussianParams;
 using Emrys::Linear;
-using Emrys::OrnsteinUhlenbeck;
+using Emrys::OuProcess;
 using Emrys::path;
 using Emrys::RandomWalk;
 using Emrys::reads;
@@ -252,6 +252,6 @@ TEST(ProcessModel, RowsOutsideTheSpaceFailThePartition)
 }
 
 // The scalar of the form about zero is still its second argument, and the form about a mean takes it third.
-static_assert(std::is_same_v<OrnsteinUhlenbeck<Bias, float>::Scalar, float>);
-static_assert(std::is_same_v<OrnsteinUhlenbeck<Drift, RevertingTo<DriftOffset>>::Scalar, double>);
-static_assert(std::is_same_v<OrnsteinUhlenbeck<Drift, RevertingTo<DriftOffset>, float>::Scalar, float>);
+static_assert(std::is_same_v<OuProcess<Bias, float>::Scalar, float>);
+static_assert(std::is_same_v<OuProcess<Drift, RevertingTo<DriftOffset>>::Scalar, double>);
+static_assert(std::is_same_v<OuProcess<Drift, RevertingTo<DriftOffset>, float>::Scalar, float>);
