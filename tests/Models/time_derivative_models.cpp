@@ -19,6 +19,8 @@
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
 
+#include "standard_policies.h"
+
 #include <gtest/gtest.h>
 
 #include <unsupported/Eigen/MatrixFunctions>
@@ -963,16 +965,21 @@ TEST(TimeDerivativeModels, ParticlesAreDrawnFromEachParticlesState)
     auto const check = [&](auto const & model, double meanTolerance) {
         Eigen::Matrix<double, 2, Eigen::Dynamic> const start = x.replicate(1, count);
         auto filter = Emrys::ParticleFilter{model, Emrys::ParticleSet<Swinging>{Swinging{}, start}};
-        auto parallel = Emrys::ParticleFilter{model, Emrys::ParticleSet<Swinging>{Swinging{}, start}};
         std::mt19937 rng{20261218};
-        std::mt19937 parallelRng{20261218};
         filter.propagate(dt, rng);
+#if EMRYS_FILTER_TEST_STANDARD_POLICIES
+        auto parallel = Emrys::ParticleFilter{model, Emrys::ParticleSet<Swinging>{Swinging{}, start}};
+        std::mt19937 parallelRng{20261218};
         parallel.propagate(std::execution::par, dt, parallelRng);
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            ASSERT_TRUE(parallel.state().state(i) == filter.state().state(i));
+        }
+#endif
         Eigen::Matrix<double, 2, Eigen::Dynamic> draws(2, count);
         for (Eigen::Index i = 0; i < count; ++i)
         {
             draws.col(i) = filter.state().state(i);
-            ASSERT_TRUE(parallel.state().state(i) == filter.state().state(i));
         }
         Eigen::Vector2d const mean = draws.rowwise().mean();
         Eigen::Matrix<double, 2, Eigen::Dynamic> const centered = draws.colwise() - mean;
