@@ -21,7 +21,6 @@ using Emrys::GaussianParams;
 using Emrys::Linear;
 using Emrys::OuProcess;
 using Emrys::RadiansPi;
-using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
 using Emrys::StepCaches;
 using Emrys::TimeConstant;
@@ -345,7 +344,8 @@ struct BiasOffset : Linear<1>
 TYPED_TEST(FixedStepMethodTest, OuAboutAMeanPropagatesAsTheContinuousModel)
 {
     using Biased = Composite<Bias, BiasOffset>;
-    auto const reverting = OuProcess<Bias, RevertingTo<BiasOffset>>{TimeConstant{tau}, StationaryVariance{biasVar}};
+    auto const reverting =
+        Emrys::ouCascade(OuProcess<Bias>{TimeConstant{tau}, StationaryVariance{biasVar}}, Emrys::path<BiasOffset>);
     auto const x =
         GaussianParams<Biased>{Biased{}, Eigen::Vector2d{0.3, -0.5}, Eigen::Matrix2d{{0.2, 0.05}, {0.05, 0.1}}};
     auto const continuous = blockwise(reverting, Emrys::Constant<BiasOffset>{});

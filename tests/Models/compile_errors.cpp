@@ -769,16 +769,40 @@ updatedBy(Model const & model)
 [[maybe_unused]] auto const item = Emrys::shared(Emrys::path<Fixes, Fix>);
 #endif
 
-#if defined(OU_MEAN_SIZE)  // static_assert: ProcessModel.h: must have the size of its block
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Speed, Emrys::RevertingTo<Offset>>);
+#if defined(OU_CASCADE_SIZE)  // static_assert: ProcessModel.h: the blocks of an Ornstein-Uhlenbeck cascade have one
+                              // size
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::internal::RevertsToZero, Speed, Offset>);
 #endif
 
-#if defined(OU_MEAN_NOT_LINEAR)  // static_assert: ProcessModel.h: a block and a mean whose values add
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Heading, Emrys::RevertingTo<Speed>>);
+#if defined(OU_CASCADE_NOT_LINEAR)  // static_assert: ProcessModel.h: are linear spaces, whose values add
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::internal::RevertsToZero, Heading, Speed>);
 #endif
 
-#if defined(OU_MEAN_SAME_TAG)  // static_assert: ProcessModel.h: must end in another tag than its block
-[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuProcess<Speed, Emrys::RevertingTo<Speed>>);
+#if defined(OU_CASCADE_SAME_TAG)  // static_assert: ProcessModel.h: end in different tags
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::TagPath<Speed>, Speed>);
+#endif
+
+#if defined(OU_CASCADE_ONE_ITEM)  // static_assert: ProcessModel.h: takes two items at least
+[[maybe_unused]] auto const cascade =
+    Emrys::ouCascade(Emrys::OuProcess<Speed>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}});
+#endif
+
+#if defined(OU_CASCADE_LAYER)  // static_assert: ProcessModel.h: each item of an Ornstein-Uhlenbeck cascade but the last
+[[maybe_unused]] auto const cascade = Emrys::ouCascade(Emrys::RandomWalk<Speed>{1.0}, Emrys::path<Offset>);
+#endif
+
+#if defined(OU_CASCADE_BOTTOM)  // static_assert: ProcessModel.h: the last item of an Ornstein-Uhlenbeck cascade is
+[[maybe_unused]] auto const cascade = Emrys::ouCascade(
+    Emrys::OuProcess<Speed>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
+    Emrys::Zero<Offset>{1.0}
+);
+#endif
+
+#if defined(OU_CASCADE_SCALAR)  // static_assert: ProcessModel.h: take one scalar
+[[maybe_unused]] auto const cascade = Emrys::ouCascade(
+    Emrys::OuProcess<Speed>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
+    Emrys::OuProcess<Velocity, float>{Emrys::TimeConstant{1.0f}, Emrys::StationaryVariance{1.0f}}
+);
 #endif
 
 #if defined(ZERO_QUATERNION)  // static_assert: ProcessModel.h: the block of a Zero model must have differences

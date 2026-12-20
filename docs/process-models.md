@@ -4,7 +4,7 @@ A process model says how the state moves over a step. It moves the whole state, 
 
 ## The built-in models
 
-A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `OuProcess<B, RevertingTo<M>>{TimeConstant{tau}, StationaryVariance{s}}` reverts to a mean instead of zero, the block `M`: read from the state where the state has it, such as a block that `Constant<M>{}` or `RandomWalk<M>{q}` models, and otherwise an input of the call, `Emrys::sure<M>(m)` or a Gaussian over `M`. Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
+A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `Emrys::ouCascade(items...)` stacks `OuProcess` blocks that each revert to the next (below). Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
 
 The built-in models take their tags as template arguments and the scalar of their parameters last, `double` by default:
 
@@ -26,6 +26,29 @@ auto const propagated =
 ```
 
 Whether every coordinate is written exactly once is checked at compile time where the space is fixed-size. The blockwise model's noise is block-diagonal. The exact discretization of the continuous-time kinematic models is that of [Bar-Shalom, Li, and Kirubarajan (2001)](reference/bibliography.md#BarShalom2001).
+
+A block that reverts to a mean instead of zero, such as a bias that wanders about an offset that drifts in turn, is `Emrys::ouCascade(items...)`. Each item but the last is an `OuProcess` model of one block, and reverts to the block of the item after it. The last item says what the last layer reverts to: zero, where it is an `OuProcess` model too; a block read from the state where the state has it and otherwise an input of the call, `Emrys::path<M>`, given as `Emrys::sure<M>(m)` or a Gaussian over `M`; or the block of a `RandomWalk` or a `Constant`, which the cascade also writes:
+
+<!-- snippet: tests/pages/process_models.cpp ou-cascade-tags ou-cascade -->
+```cpp
+struct Bias : Emrys::Linear<1> {};
+struct Drift : Emrys::Linear<1> {};
+struct Offset : Emrys::Linear<1> {};
+using State = Emrys::Composite<Bias, Drift, Offset>;
+
+auto const bias = Emrys::ouCascade(
+    Emrys::OuProcess<Bias>{
+        Emrys::TimeConstant{60.0},
+        Emrys::StationaryVariance{0.25}},
+    Emrys::OuProcess<Drift>{
+        Emrys::TimeConstant{600.0},
+        Emrys::StationaryVariance{0.04}},
+    Emrys::RandomWalk<Offset>{1e-6});
+auto const propagated =
+    Emrys::propagate(Emrys::methods::linearized(), state, bias, dt);
+```
+
+The cascade is discretized as one process, exactly: each block's noise includes what the blocks below it add over the step, and the noises of the blocks are correlated. Each `StationaryVariance` is the variance of its block about the next block held fixed. A block named by `path<M>` is held fixed over the step, which is exact where `M` is an input of the call or a block that `Constant` writes; where another model in a `blockwise()` moves `M`, the step is right only to first order in $\Delta t / \tau$, so put that model at the bottom of the cascade instead.
 
 ## Writing a process model
 

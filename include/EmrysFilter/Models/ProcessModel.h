@@ -4,7 +4,8 @@
  * Process models as functions with reads and writes (decisions.md [model-arguments], [continuous-time-noise],
  * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its named
  * arguments; the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration,
- * OuProcess, Constant, and Zero, each the same object; blockwise(), which puts process models side by side; the
+ * OuProcess, Constant, and Zero, each the same object; ouCascade(), which stacks OuProcess
+ * blocks that each revert to the next, discretized exactly; blockwise(), which puts process models side by side; the
  * ProcessModel concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized
  * process noise added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance
  * with the propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free
@@ -1870,46 +1871,6 @@ struct OuStep
     }
 };
 
-/** The function of an OuProcess model about a mean: \f$ y = \phi x + (1 - \phi) m \f$ with
- * \f$ \phi = e^{-\Delta t / \tau} \f$, \f$ x \f$ the block read under \a Block and \f$ m \f$ the
- * mean read under \a Mean, and \f$ [\phi I, (1 - \phi) I] \f$ in their columns as its Jacobian.
- */
-template <typename Scalar, typename Block, typename Mean>
-struct OuMeanStep
-{
-    Scalar timeConstant;  ///< \f$ \tau \f$
-
-    /** \returns the block moved toward the mean, with its Jacobian over the input's differences */
-    template <typename In, typename Out, typename X, typename TimeScalar>
-    [[nodiscard]] auto
-    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
-    {
-        using T = ScalarOf<X>;
-        using JacobianMatrix = CrossMatrixOf<Out, In, TimeScalar>;
-        constexpr int Values = rowsAtCompileTime<false, Block>;
-        constexpr int Differences = rowsAtCompileTime<true, Block>;
-        TimeScalar const phi = Eigen::numext::exp(TimeScalar(-dt / TimeScalar(timeConstant)));
-        BlockRows const own = blockRows<Block>(inSpace);
-        BlockRows const mean = blockRows<Mean>(inSpace);
-        EMRYS_FILTER_ASSERT(
-            own.size == mean.size && "the mean an OuProcess model reverts to has the size of its block"
-        );
-        typename Moments<Out, T>::VectorType y{
-            T(phi) * middleRowsOf<Values>(x, own.start, own.size)
-            + T(1 - phi) * middleRowsOf<Values>(x, mean.start, mean.size)
-        };
-        Eigen::Index const n = differenceDimension(outSpace);
-        JacobianMatrix jacobian = JacobianMatrix::Zero(n, differenceDimension(inSpace));
-        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Block>(inSpace).start, n, n)
-            .diagonal()
-            .setConstant(phi);
-        blockOf<Differences, Differences>(jacobian, 0, differenceBlockRows<Mean>(inSpace).start, n, n)
-            .diagonal()
-            .setConstant(1 - phi);
-        return withJacobian(std::move(y), std::move(jacobian));
-    }
-};
-
 /** The noise of an OuProcess model over a step: \f$ \sigma^2 (1 - \phi^2) \f$ on each
  * coordinate.
  */
@@ -2203,85 +2164,8 @@ StationaryVariance(Value) -> StationaryVariance<internal::DeducedScalar<Value>>;
 /// \endcond
 
 /** \ingroup Models
- * \brief The mean \f$ m \f$ that an OuProcess model reverts to, the block named by
- * \a Mean: <tt>OuProcess<Bias, RevertingTo<Offset>></tt>.
- *
- * The model reads it under its last tag, from the state where the state has it, such as a block
- * that Constant or RandomWalk models, and otherwise as an input of the call, <tt>sure<Offset>(m)</tt>
- * or a %Gaussian over it (decisions.md [continuous-time-noise]).
- */
-template <typename Mean>
-struct RevertingTo
-{};
-
-namespace internal
-{
-
-/** Whether \a T is a RevertingTo. */
-template <typename T>
-inline constexpr bool isRevertingTo = false;
-
-/** A RevertingTo is one. */
-template <typename Mean>
-inline constexpr bool isRevertingTo<RevertingTo<Mean>> = true;
-
-/** The scalar of an OuProcess model whose second argument is \a Second: \a Second itself,
- * or \c double after a RevertingTo.
- */
-template <typename Second>
-struct OuScalar
-{
-    using type = Second;  ///< the scalar given
-};
-
-/** After a RevertingTo, \c double. */
-template <typename Mean>
-struct OuScalar<RevertingTo<Mean>>
-{
-    using type = double;  ///< the default scalar
-};
-
-/** The step, reads(), and affine() of an OuProcess model on \a Path whose second
- * argument is \a Second: the form about zero, which reads its block alone.
- */
-template <typename Path, typename Second, typename Scalar>
-struct OuForm
-{
-    using Step = OuStep<Scalar>;                   ///< \f$ y = \phi x \f$
-    using ReadsType = ReadsOne<Path>;              ///< the block
-    using AffineArgument = Affine<PathTag<Path>>;  ///< in the block
-};
-
-/** The form about the mean \a Mean, which reads the block and the mean and is affine in both. */
-template <typename Path, typename Mean, typename Scalar>
-struct OuForm<Path, RevertingTo<Mean>, Scalar>
-{
-    static_assert(
-        isLinear<PathTag<Path>> && isLinear<PathTag<Mean>>,
-        "an OuProcess model about a mean takes a block and a mean whose values add, a linear space each, "
-        "since phi x + (1 - phi) m is the exact step only there"
-    );
-    static_assert(
-        valueDimensionAtCompileTime<PathTag<Path>> == valueDimensionAtCompileTime<PathTag<Mean>>
-            && maxValueDimensionAtCompileTime<PathTag<Path>> == maxValueDimensionAtCompileTime<PathTag<Mean>>,
-        "the mean an OuProcess model reverts to must have the size of its block"
-    );
-    static_assert(
-        !std::is_same_v<PathTag<Path>, PathTag<Mean>>,
-        "the mean an OuProcess model reverts to must end in another tag than its block, since the model "
-        "reads each under its last tag"
-    );
-
-    using Step = OuMeanStep<Scalar, PathTag<Path>, PathTag<Mean>>;  ///< \f$ \phi x + (1 - \phi) m \f$
-    using ReadsType = ReadsOf<Path, Mean>;                          ///< the block and the mean
-    using AffineArgument = Affine<PathTag<Path>, PathTag<Mean>>;    ///< in both
-};
-
-}  // namespace internal
-
-/** \ingroup Models
  * \brief An Ornstein-Uhlenbeck (first-order Gauss-Markov) process on each coordinate of the block
- * named by \a Path, such as a slowly varying sensor bias, about zero or about a mean.
+ * named by \a Path, such as a slowly varying sensor bias, about zero.
  *
  * With time constant \f$ \tau \f$ and stationary variance \f$ \sigma^2 \f$, a step
  * \f$ \Delta t \f$ gives \f$ x' = \phi x \f$ with \f$ \phi = e^{-\Delta t / \tau} \f$ and noise
@@ -2297,37 +2181,24 @@ struct OuForm<Path, RevertingTo<Mean>, Scalar>
  * \f$ \tau \f$ and \f$ \sigma^2 \f$; coordinates that differ are blocks of their own (decisions.md
  * [continuous-time-noise]).
  *
- * About a mean, <tt>OuProcess<Bias, RevertingTo<Offset>>{TimeConstant{60.0},
- * StationaryVariance{0.25}}</tt> gives \f$ x' = m + \phi (x - m) = \phi x + (1 - \phi) m \f$ with
- * the same noise, so that \f$ \sigma^2 \f$ is the stationary variance about \f$ m \f$, such as a
- * bias that wanders about an unknown constant offset or a rate that returns to a commanded one.
- * The mean \f$ m \f$ is the block that \a Second names (RevertingTo), read from the state where
- * the state has it and otherwise an input of the call. The model reads both blocks, writes the
- * first, and is affine in both, with the Jacobian \f$ [\phi I, (1 - \phi) I] \f$. The block and the
- * mean are linear spaces of one size, ending in different tags, and \a Scalar_ follows the
- * RevertingTo, \c double by default. A block whose values do not add, such as a heading that
- * reverts the short way round, is a function of the user's: off a line, \f$ \sigma^2 (1 - \phi^2) \f$
- * is not the exact noise of the step.
+ * A block that reverts to a mean, such as a bias that wanders about an unknown offset, is an
+ * ouCascade() of this model and the mean, which may itself revert to another block.
  */
-template <typename Path, typename Second = double, RealScalar Scalar_ = typename internal::OuScalar<Second>::type>
-    requires(RealScalar<Second> && std::is_same_v<Second, Scalar_>) || internal::isRevertingTo<Second>
+template <typename Path, RealScalar Scalar_ = double>
 class OuProcess
     : public ProcessFunction<
-          typename internal::OuForm<Path, Second, Scalar_>::Step,
-          typename internal::OuForm<Path, Second, Scalar_>::ReadsType,
+          internal::OuStep<Scalar_>,
+          internal::ReadsOne<Path>,
           internal::WritesOf<Path>,
-          typename internal::OuForm<Path, Second, Scalar_>::AffineArgument,
+          Affine<internal::PathTag<Path>>,
           internal::DiscreteNoise<internal::OuNoise<Scalar_>>>
 {
-    /** The step, reads(), and affine() of the form, about zero or about a mean. */
-    using Form = internal::OuForm<Path, Second, Scalar_>;
-
     /** The model this is. */
     using Base = ProcessFunction<
-        typename Form::Step,
-        typename Form::ReadsType,
+        internal::OuStep<Scalar_>,
+        internal::ReadsOne<Path>,
         internal::WritesOf<Path>,
-        typename Form::AffineArgument,
+        Affine<internal::PathTag<Path>>,
         internal::DiscreteNoise<internal::OuNoise<Scalar_>>>;
 
 public:
@@ -2338,10 +2209,10 @@ public:
     /** Time constant \a timeConstant and stationary variance \a variance. */
     OuProcess(TimeConstant<Scalar_> timeConstant, StationaryVariance<Scalar_> variance)
         : Base{
-              typename Form::Step{timeConstant.value},
-              typename Form::ReadsType{},
+              internal::OuStep<Scalar_>{timeConstant.value},
+              internal::ReadsOne<Path>{},
               internal::WritesOf<Path>{},
-              typename Form::AffineArgument{},
+              Affine<internal::PathTag<Path>>{},
               internal::DiscreteNoise<internal::OuNoise<Scalar_>>{
                   internal::OuNoise<Scalar_>{timeConstant.value, variance.value}
               }
@@ -2469,6 +2340,677 @@ public:
         return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.variance;
     }
 };
+
+namespace internal
+{
+
+/** The bottom of an OuCascade whose last layer reverts to zero. */
+struct RevertsToZero
+{};
+
+/** The spectral density of the bottom of an OuCascade whose bottom has no noise. */
+struct NoSpectralDensity
+{};
+
+/** Whether \a T is an OuProcess model, a layer of an ouCascade(). */
+template <typename T>
+inline constexpr bool isOuProcess = false;
+
+/** An OuProcess model is one. */
+template <typename P, typename S>
+inline constexpr bool isOuProcess<OuProcess<P, S>> = true;
+
+/** Whether \a T is a RandomWalk model. */
+template <typename T>
+inline constexpr bool isRandomWalk = false;
+
+/** A RandomWalk model is one. */
+template <typename P, typename S>
+inline constexpr bool isRandomWalk<RandomWalk<P, S>> = true;
+
+/** Whether \a T is a Constant model. */
+template <typename T>
+inline constexpr bool isConstant = false;
+
+/** A Constant model is one. */
+template <typename P>
+inline constexpr bool isConstant<Constant<P>> = true;
+
+/** The path of the block that the OuProcess or RandomWalk model \a T writes. */
+template <typename T>
+struct ModelPathOf;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename P, typename S>
+struct ModelPathOf<OuProcess<P, S>>
+{
+    using type = P;
+};
+
+template <typename P, typename S>
+struct ModelPathOf<RandomWalk<P, S>>
+{
+    using type = P;
+};
+
+/// \endcond
+
+/** The path of the block that the model \a T writes (ModelPathOf). */
+template <typename T>
+using ModelPath = typename ModelPathOf<T>::type;
+
+/** \returns whether no two of \a Tags are the same type */
+template <typename First, typename... Rest>
+[[nodiscard]] consteval bool
+distinctTags()
+{
+    if constexpr (sizeof...(Rest) == 0)
+    {
+        return true;
+    }
+    else
+    {
+        return (!std::is_same_v<First, Rest> && ...) && distinctTags<Rest...>();
+    }
+}
+
+/** \returns the generator \f$ A \f$ of each coordinate of an OuCascade over \a Blocks blocks, of which
+ * the first \a Layers are its layers with time constants \a timeConstants: \f$ A_{kk} = -1/\tau_k \f$ and
+ * \f$ A_{k,k+1} = 1/\tau_k \f$ for each layer \f$ k \f$, and a last row of zeros for a bottom block, which holds still
+ * but for its noise
+ */
+template <int Layers, int Blocks, typename TimeScalar, typename Scalar>
+[[nodiscard]] Eigen::Matrix<TimeScalar, Blocks, Blocks>
+ouGenerator(std::array<Scalar, std::size_t(Layers)> const & timeConstants)
+{
+    using Matrix = Eigen::Matrix<TimeScalar, Blocks, Blocks>;
+    Matrix generator = Matrix::Zero();
+    for (int k = 0; k < Layers; ++k)
+    {
+        TimeScalar const rate = TimeScalar(1) / TimeScalar(timeConstants[std::size_t(k)]);
+        generator(k, k) = -rate;
+        if (k + 1 < Blocks)
+        {
+            generator(k, k + 1) = rate;
+        }
+    }
+    return generator;
+}
+
+/** The function of an OuCascade over the blocks read under \a Tags, its \a Layers layers and then its
+ * bottom block where it has one, of which it writes the first \a Written: each block written moves by the transition
+ * \f$ \Phi = e^{A \Delta t} \f$ of the cascade's generator (ouGenerator()),
+ * \f$ y_i = \sum_{j \ge i} \Phi_{ij} x_j \f$, with \f$ \Phi_{ij} I \f$ in its columns of block \f$ j \f$ as its
+ * Jacobian. One layer above a bottom block takes the closed form, \f$ \Phi_{00} = \phi = e^{-\Delta t / \tau} \f$ and
+ * \f$ \Phi_{01} = 1 - \phi \f$.
+ */
+template <typename Scalar, int Layers, int Written, typename... Tags>
+struct OuCascadeStep
+{
+    static constexpr int Blocks = int(sizeof...(Tags));  ///< the blocks read: the layers, then the bottom's
+
+    std::array<Scalar, std::size_t(Layers)> timeConstants;  ///< \f$ \tau_k \f$ of each layer
+
+    /** \returns the transition \f$ \Phi = e^{A \Delta t} \f$ of each coordinate over \a dt, in the scalar of \a dt */
+    template <typename TimeScalar>
+    [[nodiscard]] Eigen::Matrix<TimeScalar, Blocks, Blocks>
+    transition(TimeScalar dt) const
+    {
+        using Matrix = Eigen::Matrix<TimeScalar, Blocks, Blocks>;
+        if constexpr (Layers == 1 && Blocks == 2)
+        {
+            TimeScalar const phi = Eigen::numext::exp(TimeScalar(-dt / TimeScalar(timeConstants[0])));
+            Matrix result = Matrix::Zero();
+            result(0, 0) = phi;
+            result(0, 1) = 1 - phi;
+            result(1, 1) = 1;
+            return result;
+        }
+        else
+        {
+            Matrix const scaled = dt * ouGenerator<Layers, Blocks, TimeScalar>(timeConstants);
+            Matrix result = scaled.exp();
+            return result;
+        }
+    }
+
+    /** \returns the blocks written moved over \a dt, with their Jacobian over the input's differences */
+    template <typename In, typename Out, typename X, typename TimeScalar>
+    [[nodiscard]] auto
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
+    {
+        using T = ScalarOf<X>;
+        using JacobianMatrix = CrossMatrixOf<Out, In, TimeScalar>;
+        using First = std::tuple_element_t<0, std::tuple<Tags...>>;
+        constexpr int Values = rowsAtCompileTime<false, First>;
+        constexpr int Differences = rowsAtCompileTime<true, First>;
+        auto const phi = transition(dt);
+        auto const in = std::array<BlockRows, std::size_t(Blocks)>{blockRows<Tags>(inSpace)...};
+        auto const inDifferences = std::array<BlockRows, std::size_t(Blocks)>{differenceBlockRows<Tags>(inSpace)...};
+        auto const [out, outDifferences] = [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return std::pair{
+                std::array<BlockRows, std::size_t(Written)>{
+                    blockRows<std::tuple_element_t<I, std::tuple<Tags...>>>(outSpace)...
+                },
+                std::array<BlockRows, std::size_t(Written)>{
+                    differenceBlockRows<std::tuple_element_t<I, std::tuple<Tags...>>>(outSpace)...
+                }
+            };
+        }(std::make_index_sequence<std::size_t(Written)>{});
+        for (std::size_t j = 1; j < std::size_t(Blocks); ++j)
+        {
+            EMRYS_FILTER_ASSERT(
+                in[j].size == in[0].size && "the blocks of an Ornstein-Uhlenbeck cascade have one size"
+            );
+        }
+        typename Moments<Out, T>::VectorType y = zeros<T>(outSpace);
+        JacobianMatrix jacobian = JacobianMatrix::Zero(differenceDimension(outSpace), differenceDimension(inSpace));
+        for (std::size_t i = 0; i < std::size_t(Written); ++i)
+        {
+            for (std::size_t j = i; j < std::size_t(Blocks); ++j)
+            {
+                TimeScalar const coefficient = phi(Eigen::Index(i), Eigen::Index(j));
+                middleRowsOf<Values>(y, out[i].start, out[i].size) +=
+                    T(coefficient) * middleRowsOf<Values>(x, in[j].start, in[j].size);
+                blockOf<Differences, Differences>(
+                    jacobian,
+                    outDifferences[i].start,
+                    inDifferences[j].start,
+                    outDifferences[i].size,
+                    inDifferences[j].size
+                )
+                    .diagonal()
+                    .setConstant(coefficient);
+            }
+        }
+        return withJacobian(std::move(y), std::move(jacobian));
+    }
+};
+
+/** The noise of an OuCascade over a step, over the blocks written under \a WrittenTags, of the
+ * \a Blocks blocks of its generator: \f$ Q = G \otimes I + G_b \otimes Q_c \f$ by block, with \f$ G \f$ and
+ * \f$ G_b \f$ the Gramians \f$ \int_0^{\Delta t} e^{A s} D e^{A^T s}\,ds \f$ of the generator \f$ A \f$
+ * (ouGenerator()) for the layers' diffusion \f$ D = \operatorname{diag}(2 \sigma_k^2 / \tau_k) \f$ and
+ * for a unit diffusion on a bottom that walks, with spectral density \f$ Q_c \f$, a matrix of \a SpectralDensity, or
+ * NoSpectralDensity where the bottom has no noise.
+ */
+template <typename Scalar, int Layers, int Blocks, typename SpectralDensity, typename... WrittenTags>
+struct OuCascadeNoise
+{
+    static constexpr int Written = int(sizeof...(WrittenTags));                         ///< the blocks written
+    static constexpr bool Walks = !std::is_same_v<SpectralDensity, NoSpectralDensity>;  ///< the bottom has noise
+
+    /// how many times a step is halved at most, past which the cascade has long forgotten where it started
+    static constexpr int MaxHalvings = 128;
+
+    std::array<Scalar, std::size_t(Layers)> timeConstants;           ///< \f$ \tau_k \f$ of each layer
+    std::array<Scalar, std::size_t(Layers)> variances;               ///< \f$ \sigma_k^2 \f$ of each layer
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS SpectralDensity spectralDensity;  ///< \f$ Q_c \f$ of a bottom that walks
+
+    /** \returns the Gramians \f$ G \f$ and \f$ G_b \f$ over \a dt, in the scalar of \a dt: one layer above a bottom
+     * with no noise in the closed form \f$ G_{00} = \sigma^2 (1 - \phi^2) \f$; otherwise from Van Loan's exponential
+     * over a step \f$ h = \Delta t / 2^j \f$ short beside the shortest time constant, doubled back \f$ j \f$ times
+     */
+    template <typename TimeScalar>
+    [[nodiscard]] auto
+    gramians(TimeScalar dt) const
+    {
+        using Small = Eigen::Matrix<TimeScalar, Blocks, Blocks>;
+        Small layers = Small::Zero();
+        Small bottom = Small::Zero();
+        if constexpr (Layers == 1 && !Walks)
+        {
+            TimeScalar const phi = Eigen::numext::exp(TimeScalar(-dt / TimeScalar(timeConstants[0])));
+            layers(0, 0) = TimeScalar(variances[0]) * (1 - phi * phi);
+        }
+        else
+        {
+            constexpr int Parts = Walks ? 3 : 2;
+            using Large = Eigen::Matrix<TimeScalar, Parts * Blocks, Parts * Blocks>;
+            Small const generator = ouGenerator<Layers, Blocks, TimeScalar>(timeConstants);
+            Small diffusion = Small::Zero();
+            TimeScalar rate = 0;
+            TimeScalar largest = 0;
+            for (std::size_t k = 0; k < std::size_t(Layers); ++k)
+            {
+                TimeScalar const layerRate = TimeScalar(1) / TimeScalar(timeConstants[k]);
+                diffusion(Eigen::Index(k), Eigen::Index(k)) = 2 * TimeScalar(variances[k]) * layerRate;
+                rate = Eigen::numext::maxi(rate, layerRate);
+                largest = Eigen::numext::maxi(largest, diffusion(Eigen::Index(k), Eigen::Index(k)));
+            }
+            // The Gramian is linear in the diffusion, so each diffusion enters Van Loan's matrix scaled to the rate of
+            // the fastest layer, as large as the generator, and its Gramian is scaled back after.
+            TimeScalar const layerScale = largest > 0 ? largest / rate : TimeScalar(1);
+            // Over a step short beside the fastest layer, e^{-A h} in Van Loan's matrix stays near the identity, where
+            // over a long step it would grow as e^{dt / tau} and leave the noise in its rounding.
+            TimeScalar h = dt;
+            int halvings = 0;
+            while (rate * h > TimeScalar(0.5) && halvings < MaxHalvings)
+            {
+                h /= 2;
+                ++halvings;
+            }
+            Large c = Large::Zero();
+            c.template block<Blocks, Blocks>(0, 0) = -h * generator;
+            c.template block<Blocks, Blocks>(0, Blocks) = (h / layerScale) * diffusion;
+            c.template block<Blocks, Blocks>(Blocks, Blocks) = h * generator.transpose();
+            if constexpr (Walks)
+            {
+                c(Blocks - 1, 3 * Blocks - 1) = h * rate;
+                c.template block<Blocks, Blocks>(2 * Blocks, 2 * Blocks) = h * generator.transpose();
+            }
+            Large const e = c.exp();
+            Small phi = e.template block<Blocks, Blocks>(Blocks, Blocks).transpose();
+            layers = layerScale * (phi * e.template block<Blocks, Blocks>(0, Blocks));
+            if constexpr (Walks)
+            {
+                bottom = (phi * e.template block<Blocks, Blocks>(0, 2 * Blocks)) / rate;
+            }
+            // Two steps of h compose into one of 2h: Q(2h) = Q(h) + Phi(h) Q(h) Phi(h)^T, a sum of positive
+            // semidefinite terms.
+            for (int i = 0; i < halvings; ++i)
+            {
+                layers += phi * layers * phi.transpose();
+                if constexpr (Walks)
+                {
+                    bottom += phi * bottom * phi.transpose();
+                }
+                phi = phi * phi;
+            }
+            Small const symmetricLayers = (layers + layers.transpose()) / TimeScalar(2);
+            layers = symmetricLayers;
+            if constexpr (Walks)
+            {
+                Small const symmetricBottom = (bottom + bottom.transpose()) / TimeScalar(2);
+                bottom = symmetricBottom;
+            }
+        }
+        return std::pair{layers, bottom};
+    }
+
+    /** \returns \f$ Q \f$ over \a dt, over the differences of \a outSpace */
+    template <typename Out, typename TimeScalar>
+    [[nodiscard]] typename Moments<Out, TimeScalar>::MatrixType
+    operator()(Out const & outSpace, TimeScalar dt) const
+    {
+        using Matrix = typename Moments<Out, TimeScalar>::MatrixType;
+        using First = std::tuple_element_t<0, std::tuple<WrittenTags...>>;
+        constexpr int Differences = rowsAtCompileTime<true, First>;
+        [[maybe_unused]] auto const [layers, bottom] = gramians(dt);
+        auto const rows = std::array<BlockRows, std::size_t(Written)>{differenceBlockRows<WrittenTags>(outSpace)...};
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix q = Matrix::Zero(n, n);
+        for (std::size_t i = 0; i < std::size_t(Written); ++i)
+        {
+            for (std::size_t j = 0; j < std::size_t(Written); ++j)
+            {
+                blockOf<Differences, Differences>(q, rows[i].start, rows[j].start, rows[i].size, rows[j].size)
+                    .diagonal()
+                    .setConstant(layers(Eigen::Index(i), Eigen::Index(j)));
+                if constexpr (Walks)
+                {
+                    blockOf<Differences, Differences>(q, rows[i].start, rows[j].start, rows[i].size, rows[j].size) +=
+                        bottom(Eigen::Index(i), Eigen::Index(j)) * spectralDensity.template cast<TimeScalar>();
+                }
+            }
+        }
+        return q;
+    }
+};
+
+/** What the bottom \a Bottom of an OuCascade adds to its layers' paths: the paths read and written, each
+ * a template of the layers' paths, and the spectral density of its noise.
+ */
+template <typename Bottom>
+struct OuBottom;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <>
+struct OuBottom<RevertsToZero>
+{
+    template <typename... Paths>
+    using Read = std::tuple<Paths...>;
+
+    template <typename... Paths>
+    using Written = std::tuple<Paths...>;
+
+    using SpectralDensity = NoSpectralDensity;
+};
+
+template <typename... Tags>
+struct OuBottom<TagPath<Tags...>>
+{
+    template <typename... Paths>
+    using Read = std::tuple<Paths..., TagPath<Tags...>>;
+
+    template <typename... Paths>
+    using Written = std::tuple<Paths...>;
+
+    using SpectralDensity = NoSpectralDensity;
+};
+
+template <typename P>
+struct OuBottom<Constant<P>>
+{
+    template <typename... Paths>
+    using Read = std::tuple<Paths..., P>;
+
+    template <typename... Paths>
+    using Written = std::tuple<Paths..., P>;
+
+    using SpectralDensity = NoSpectralDensity;
+};
+
+template <typename P, typename S>
+struct OuBottom<RandomWalk<P, S>>
+{
+    template <typename... Paths>
+    using Read = std::tuple<Paths..., P>;
+
+    template <typename... Paths>
+    using Written = std::tuple<Paths..., P>;
+
+    using SpectralDensity = typename RandomWalk<P, S>::SpectralDensityMatrix;
+};
+
+/// \endcond
+
+/** The step, noise, reads(), writes(), and affine() of an OuCascade of \a Layers layers in \a Scalar,
+ * reading the paths of the tuple \a Read and writing those of \a Written, with a bottom whose noise has the spectral
+ * density \a SpectralDensity.
+ */
+template <typename Scalar, typename SpectralDensity, int Layers, typename Read, typename Written>
+struct OuCascadeParts;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Scalar, typename SpectralDensity, int Layers, typename... Read, typename... Written>
+struct OuCascadeParts<Scalar, SpectralDensity, Layers, std::tuple<Read...>, std::tuple<Written...>>
+{
+    using First = PathTag<std::tuple_element_t<0, std::tuple<Read...>>>;
+
+    static_assert(
+        (isLinear<PathTag<Read>> && ...),
+        "the blocks of an Ornstein-Uhlenbeck cascade are linear spaces, whose values add, since the cascade moves each "
+        "by "
+        "a sum of the blocks below it"
+    );
+    static_assert(
+        ((valueDimensionAtCompileTime<PathTag<Read>> == valueDimensionAtCompileTime<First>
+          && maxValueDimensionAtCompileTime<PathTag<Read>> == maxValueDimensionAtCompileTime<First>)
+         && ...),
+        "the blocks of an Ornstein-Uhlenbeck cascade have one size"
+    );
+    static_assert(
+        distinctTags<PathTag<Read>...>(),
+        "the blocks of an Ornstein-Uhlenbeck cascade end in different tags, since the cascade reads each under its "
+        "last tag"
+    );
+
+    using Step = OuCascadeStep<Scalar, Layers, int(sizeof...(Written)), PathTag<Read>...>;
+    using Noise = OuCascadeNoise<Scalar, Layers, int(sizeof...(Read)), SpectralDensity, PathTag<Written>...>;
+    using ReadsType = ReadsOf<Read...>;
+    using WritesType = WritesOf<Written...>;
+    using AffineArgument = Affine<PathTag<Read>...>;
+};
+
+/// \endcond
+
+/** The parts of the OuCascade in \a Scalar with the bottom \a Bottom and the layers \a Paths. */
+template <typename Scalar, typename Bottom, typename... Paths>
+using OuCascadeForm = OuCascadeParts<
+    Scalar,
+    typename OuBottom<Bottom>::SpectralDensity,
+    int(sizeof...(Paths)),
+    typename OuBottom<Bottom>::template Read<Paths...>,
+    typename OuBottom<Bottom>::template Written<Paths...>>;
+
+}  // namespace internal
+
+/** \ingroup Models
+ * \brief A cascade of Ornstein-Uhlenbeck blocks, each reverting to the next, discretized exactly as one process: what
+ * ouCascade() returns, whose type a user never spells.
+ *
+ * Layer \f$ k \f$, the block named by the \f$ k \f$-th of \a Paths, with time constant \f$ \tau_k \f$ and variance
+ * \f$ \sigma_k^2 \f$, moves on each coordinate by
+ * \f[ dx_k = \tfrac{1}{\tau_k} (x_{k+1} - x_k)\,dt + \sqrt{2 \sigma_k^2 / \tau_k}\,dW_k, \f]
+ * so that \f$ \sigma_k^2 \f$ is its stationary variance about the next block held fixed, as an OuProcess
+ * model's is about zero. The block after the last layer is its \a Bottom: zero (internal::RevertsToZero); a block that
+ * the cascade reads and does not write, named by a TagPath, from the state where the state has it and otherwise an
+ * input of the call; or a block that the cascade writes, as the RandomWalk or Constant model \a Bottom does, with
+ * \f$ dx_b = dW_b \f$ of spectral density \f$ Q_c \f$ or \f$ dx_b = 0 \f$.
+ *
+ * Together the blocks' coordinates are a multivariate
+ * [Ornstein-Uhlenbeck process](https://en.wikipedia.org/wiki/Ornstein%E2%80%93Uhlenbeck_process),
+ * \f$ dX = A X\,dt + B\,dW \f$, with \f$ A \f$ upper bidiagonal, \f$ A_{kk} = -1/\tau_k \f$ and
+ * \f$ A_{k,k+1} = 1/\tau_k \f$. Over a step \f$ \Delta t \f$ the transition is \f$ \Phi = e^{A \Delta t} \f$ and the
+ * noise \f$ \int_0^{\Delta t} e^{A s} B B^T e^{A^T s}\,ds \f$, from one exponential of the block matrix of
+ * \ref VanLoan1978 "Van Loan (1978)", both exact, so the noise of each block includes what the blocks below it add over
+ * the step, and the blocks' noises are correlated. Van Loan's matrix holds \f$ e^{-A \Delta t} \f$, which grows as
+ * \f$ e^{\Delta t / \tau} \f$ and over a step long beside a time constant leaves the noise in its rounding, so the
+ * exponential is taken over \f$ h = \Delta t / 2^j \le \tau_{\min} / 2 \f$ and doubled back \f$ j \f$ times, as two
+ * steps of the process compose into one: \f$ Q(2h) = Q(h) + \Phi(h) Q(h) \Phi(h)^T \f$. One layer above a block that
+ * it reads or that holds still takes the closed forms, \f$ x' = \phi x + (1 - \phi) m \f$ with
+ * \f$ \phi = e^{-\Delta t / \tau} \f$ and noise \f$ \sigma^2 (1 - \phi^2) \f$.
+ *
+ * The model is affine in every block it reads, with \f$ \Phi_{ij} I \f$ as its Jacobian. The blocks are linear spaces
+ * of one size, each ending in its own tag, and \a Scalar_ is the type of the parameters, the layers' and the random
+ * walk's. The step computes in the scalar of the step it is given, as OuProcess's does.
+ *
+ * \sa ouCascade(), OuProcess
+ */
+template <RealScalar Scalar_, typename Bottom, typename... Paths>
+class OuCascade
+    : public ProcessFunction<
+          typename internal::OuCascadeForm<Scalar_, Bottom, Paths...>::Step,
+          typename internal::OuCascadeForm<Scalar_, Bottom, Paths...>::ReadsType,
+          typename internal::OuCascadeForm<Scalar_, Bottom, Paths...>::WritesType,
+          typename internal::OuCascadeForm<Scalar_, Bottom, Paths...>::AffineArgument,
+          internal::DiscreteNoise<typename internal::OuCascadeForm<Scalar_, Bottom, Paths...>::Noise>>
+{
+    /** The step, noise, reads(), writes(), and affine() of the cascade. */
+    using Form = internal::OuCascadeForm<Scalar_, Bottom, Paths...>;
+
+    /** The model this is. */
+    using Base = ProcessFunction<
+        typename Form::Step,
+        typename Form::ReadsType,
+        typename Form::WritesType,
+        typename Form::AffineArgument,
+        internal::DiscreteNoise<typename Form::Noise>>;
+
+public:
+
+    /** the scalar type of the parameters */
+    using Scalar = Scalar_;
+
+    /** Number of layers. */
+    static constexpr int Layers = int(sizeof...(Paths));
+
+    /** The spectral density's type: that of the RandomWalk at the bottom, or internal::NoSpectralDensity. */
+    using SpectralDensityMatrix = typename internal::OuBottom<Bottom>::SpectralDensity;
+
+    /** Time constants \a timeConstants and variances \a variances of the layers in order, over a bottom with no
+     * noise.
+     */
+    OuCascade(
+        std::array<Scalar_, std::size_t(Layers)> const & timeConstants,
+        std::array<Scalar_, std::size_t(Layers)> const & variances
+    )
+        requires(!internal::isRandomWalk<Bottom>)
+        : OuCascade{timeConstants, variances, SpectralDensityMatrix{}, std::in_place}
+    {}
+
+    /** Time constants \a timeConstants and variances \a variances of the layers in order, over a RandomWalk at the
+     * bottom of spectral density \a spectralDensity.
+     */
+    OuCascade(
+        std::array<Scalar_, std::size_t(Layers)> const & timeConstants,
+        std::array<Scalar_, std::size_t(Layers)> const & variances,
+        SpectralDensityMatrix const & spectralDensity
+    )
+        requires(internal::isRandomWalk<Bottom>)
+        : OuCascade{timeConstants, variances, spectralDensity, std::in_place}
+    {}
+
+private:
+
+    /** The constructor of every parameter, which the public constructors delegate to. */
+    OuCascade(
+        std::array<Scalar_, std::size_t(Layers)> const & timeConstants,
+        std::array<Scalar_, std::size_t(Layers)> const & variances,
+        SpectralDensityMatrix const & spectralDensity,
+        std::in_place_t
+    )
+        : Base{
+              typename Form::Step{timeConstants},
+              typename Form::ReadsType{},
+              typename Form::WritesType{},
+              typename Form::AffineArgument{},
+              internal::DiscreteNoise<typename Form::Noise>{
+                  typename Form::Noise{timeConstants, variances, spectralDensity}
+              }
+          }
+    {
+        for (std::size_t k = 0; k < std::size_t(Layers); ++k)
+        {
+            EMRYS_FILTER_ASSERT(timeConstants[k] > 0 && "the time constant must be positive");
+            EMRYS_FILTER_ASSERT(variances[k] >= 0 && "the variance must be nonnegative");
+        }
+    }
+
+public:
+
+    /** \returns the time constants \f$ \tau_k \f$ of the layers, in order */
+    [[nodiscard]] std::array<Scalar_, std::size_t(Layers)> const &
+    timeConstants() const
+    {
+        return this->function().timeConstants;
+    }
+
+    /** \returns the variances \f$ \sigma_k^2 \f$ of the layers about the next block, in order */
+    [[nodiscard]] std::array<Scalar_, std::size_t(Layers)> const &
+    variances() const
+    {
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.variances;
+    }
+
+    /** \returns the spectral density \f$ Q_c \f$ of the RandomWalk at the bottom */
+    [[nodiscard]] SpectralDensityMatrix const &
+    spectralDensity() const
+        requires(internal::isRandomWalk<Bottom>)
+    {
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.spectralDensity;
+    }
+};
+
+/** \ingroup Combinators
+ * \returns the OuCascade of \a items: each OuProcess model a layer that reverts to the block of
+ * the item after it, all discretized exactly as one process (decisions.md [continuous-time-noise]).
+ *
+ * The last item says what the last layer reverts to: zero, where it is an OuProcess model too; the block that
+ * a path names, <tt>path<Offset></tt>, read from the state where the state has it and otherwise an input of the call,
+ * <tt>sure<Offset>(m)</tt> or a %Gaussian over it; or the block of a RandomWalk or a Constant model, which the cascade
+ * then writes as that model would.
+ *
+ * \code
+ * auto const bias = ouCascade(
+ *     OuProcess<Bias>{TimeConstant{60.0}, StationaryVariance{0.25}},
+ *     OuProcess<Drift>{TimeConstant{600.0}, StationaryVariance{0.04}},
+ *     RandomWalk<Offset>{1e-6});
+ * \endcode
+ *
+ * A path holds its block fixed over the step, which is exact where the block is an input of the call or a block that
+ * Constant writes. Where another model moves it, such as a RandomWalk beside the cascade in a blockwise(), the step is
+ * right only to first order in \f$ \Delta t / \tau \f$, and the model that moves the block belongs in the cascade.
+ */
+template <typename... Items>
+[[nodiscard]] auto
+ouCascade(Items const &... items)
+{
+    using List = std::tuple<Items...>;
+    constexpr std::size_t Count = sizeof...(Items);
+    if constexpr (Count < 2)
+    {
+        static_assert(
+            internal::alwaysFalse<List>,
+            "an Ornstein-Uhlenbeck cascade takes two items at least, a layer and what it reverts to; one "
+            "OuProcess "
+            "model alone reverts to zero"
+        );
+        return internal::RevertsToZero{};
+    }
+    else
+    {
+        using Last = std::tuple_element_t<Count - 1, List>;
+        constexpr bool ToZero = internal::isOuProcess<Last>;
+        constexpr std::size_t Layers = ToZero ? Count : Count - 1;
+        constexpr bool layersAreModels = []<std::size_t... I>(std::index_sequence<I...>) {
+            return (internal::isOuProcess<std::tuple_element_t<I, List>> && ...);
+        }(std::make_index_sequence<Count - 1>{});
+        if constexpr (!layersAreModels)
+        {
+            static_assert(
+                internal::alwaysFalse<List>,
+                "each item of an Ornstein-Uhlenbeck cascade but the last is an OuProcess model, a layer that "
+                "reverts to the block of the next item"
+            );
+            return internal::RevertsToZero{};
+        }
+        else if constexpr (!ToZero && !internal::isTagPath<Last> && !internal::isRandomWalk<Last>
+                           && !internal::isConstant<Last>)
+        {
+            static_assert(
+                internal::alwaysFalse<List>,
+                "the last item of an Ornstein-Uhlenbeck cascade is an OuProcess model, which reverts to zero, a "
+                "path<Mean> to a block read, or a RandomWalk or Constant model, which the cascade writes"
+            );
+            return internal::RevertsToZero{};
+        }
+        else
+        {
+            using Scalar = typename std::tuple_element_t<0, List>::Scalar;
+            constexpr bool layersShareScalar = []<std::size_t... I>(std::index_sequence<I...>) {
+                return (std::is_same_v<typename std::tuple_element_t<I, List>::Scalar, Scalar> && ...);
+            }(std::make_index_sequence<Layers>{});
+            constexpr bool bottomSharesScalar = [] {
+                if constexpr (internal::isRandomWalk<Last>)
+                {
+                    return std::is_same_v<typename Last::Scalar, Scalar>;
+                }
+                else
+                {
+                    return true;
+                }
+            }();
+            if constexpr (!layersShareScalar || !bottomSharesScalar)
+            {
+                static_assert(
+                    internal::alwaysFalse<List>,
+                    "the models of an Ornstein-Uhlenbeck cascade take one scalar"
+                );
+                return internal::RevertsToZero{};
+            }
+            else
+            {
+                using Bottom = std::conditional_t<ToZero, internal::RevertsToZero, Last>;
+                auto const all = std::forward_as_tuple(items...);
+                return [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    using Cascade = OuCascade<Scalar, Bottom, internal::ModelPath<std::tuple_element_t<I, List>>...>;
+                    auto const timeConstants = std::array<Scalar, Layers>{std::get<I>(all).timeConstant()...};
+                    auto const variances = std::array<Scalar, Layers>{std::get<I>(all).variance()...};
+                    if constexpr (internal::isRandomWalk<Last>)
+                    {
+                        return Cascade{timeConstants, variances, std::get<Count - 1>(all).spectralDensity()};
+                    }
+                    else
+                    {
+                        return Cascade{timeConstants, variances};
+                    }
+                }(std::make_index_sequence<Layers>{});
+            }
+        }
+    }
+}
 
 namespace internal
 {

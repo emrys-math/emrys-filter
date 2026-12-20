@@ -62,10 +62,10 @@ constexpr double timeStep = 0.5;
 [[nodiscard]] auto
 driftAboutOffset()
 {
-    return Emrys::OuProcess<Drift, Emrys::RevertingTo<DriftOffset>>{
-        Emrys::TimeConstant{timeConstant},
-        Emrys::StationaryVariance{stationaryVariance}
-    };
+    return Emrys::ouCascade(
+        Emrys::OuProcess<Drift>{Emrys::TimeConstant{timeConstant}, Emrys::StationaryVariance{stationaryVariance}},
+        Emrys::path<DriftOffset>
+    );
 }
 
 // A Gaussian over a field of three drifts, correlated between the offset and the first, and between neighbors.

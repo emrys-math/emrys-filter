@@ -30,7 +30,6 @@ using Emrys::Linear;
 using Emrys::OuProcess;
 using Emrys::path;
 using Emrys::reads;
-using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
 using Emrys::TimeConstant;
 using namespace EmrysTest::Models;
@@ -72,7 +71,7 @@ constexpr double driftVar = 0.3;  // its stationary variance about the offset
 inline auto
 driftAboutOffset()
 {
-    return OuProcess<Drift, RevertingTo<DriftOffset>>{TimeConstant{driftTau}, StationaryVariance{driftVar}};
+    return Emrys::ouCascade(OuProcess<Drift>{TimeConstant{driftTau}, StationaryVariance{driftVar}}, path<DriftOffset>);
 }
 
 using DriftState = Composite<Drift>;

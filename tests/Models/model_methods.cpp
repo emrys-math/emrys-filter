@@ -36,7 +36,6 @@ using Emrys::Linear;
 using Emrys::logLikelihood;
 using Emrys::on;
 using Emrys::OuProcess;
-using Emrys::RevertingTo;
 using Emrys::StationaryVariance;
 using Emrys::TagPath;
 using Emrys::TimeConstant;
@@ -208,8 +207,8 @@ TYPED_TEST(ModelMethodTest, OuAboutASureMeanIsTheZeroMeanOneShifted)
     EXPECT_LT((propagated.mean() - (expected.mean() + m)).norm(), 1e-12);
     EXPECT_LT((propagated.covarianceLower() - expected.covarianceLower()).norm(), 1e-12);
     EXPECT_GT((propagated.mean() - x.mean()).norm(), 0.1);
-    EXPECT_EQ(driftAboutOffset().timeConstant(), driftTau);
-    EXPECT_EQ(driftAboutOffset().variance(), driftVar);
+    EXPECT_EQ(driftAboutOffset().timeConstants()[0], driftTau);
+    EXPECT_EQ(driftAboutOffset().variances()[0], driftVar);
 }
 
 // About a mean that a Constant block of the state holds, the joint propagation is the closed form:
@@ -291,10 +290,10 @@ TYPED_TEST(ModelMethodTest, OuPlacedOnABlockReadsItsMeanOutsideIt)
     };
     auto const placed = blockwise(on<Sensor>(driftAboutOffset()), Constant<DriftOffset>{});
     auto const whole = blockwise(
-        OuProcess<TagPath<Sensor, Drift>, RevertingTo<DriftOffset>>{
-            TimeConstant{driftTau},
-            StationaryVariance{driftVar}
-        },
+        Emrys::ouCascade(
+            OuProcess<TagPath<Sensor, Drift>>{TimeConstant{driftTau}, StationaryVariance{driftVar}},
+            Emrys::path<DriftOffset>
+        ),
         Constant<DriftOffset>{}
     );
 

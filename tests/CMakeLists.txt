@@ -245,6 +245,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/model_methods.cpp
     Models/model_methods_unscented.cpp
     Models/ou_unscented.cpp
+    Models/ou_cascade.cpp
     Models/model_arguments.cpp
     Models/batched.cpp
     Models/batched_updates.cpp

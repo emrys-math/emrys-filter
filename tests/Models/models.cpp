@@ -37,7 +37,6 @@ using Emrys::OuProcess;
 using Emrys::path;
 using Emrys::RandomWalk;
 using Emrys::reads;
-using Emrys::RevertingTo;
 using Emrys::TagPath;
 using Emrys::Zero;
 
@@ -251,7 +250,8 @@ TEST(ProcessModel, RowsOutsideTheSpaceFailThePartition)
     EXPECT_FALSE(coverage.partitioned());
 }
 
-// The scalar of the form about zero is still its second argument, and the form about a mean takes it third.
+// The scalar of an OuProcess model is its second argument, and a cascade takes its models'.
 static_assert(std::is_same_v<OuProcess<Bias, float>::Scalar, float>);
-static_assert(std::is_same_v<OuProcess<Drift, RevertingTo<DriftOffset>>::Scalar, double>);
-static_assert(std::is_same_v<OuProcess<Drift, RevertingTo<DriftOffset>, float>::Scalar, float>);
+static_assert(std::is_same_v<
+              decltype(Emrys::ouCascade(std::declval<OuProcess<Drift, float>>(), Emrys::path<DriftOffset>))::Scalar,
+              float>);

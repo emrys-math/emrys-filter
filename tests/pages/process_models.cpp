@@ -45,6 +45,42 @@ TEST(PagesProcessModels, BuiltInModelsComposeBlockwise) {
 
 }  // namespace builtIn
 
+namespace cascade {
+
+// snippet: ou-cascade-tags
+struct Bias : Emrys::Linear<1> {};
+struct Drift : Emrys::Linear<1> {};
+struct Offset : Emrys::Linear<1> {};
+using State = Emrys::Composite<Bias, Drift, Offset>;
+
+// end snippet: ou-cascade-tags
+
+TEST(PagesProcessModels, ACascadeOfBlocksRevertsEachToTheNext) {
+    double const dt = 5.0;
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{1.0, 0.0, 0.0},
+        Emrys::DifferenceMatrix<State>::Identity()};
+
+    // snippet: ou-cascade
+    auto const bias = Emrys::ouCascade(
+        Emrys::OuProcess<Bias>{
+            Emrys::TimeConstant{60.0},
+            Emrys::StationaryVariance{0.25}},
+        Emrys::OuProcess<Drift>{
+            Emrys::TimeConstant{600.0},
+            Emrys::StationaryVariance{0.04}},
+        Emrys::RandomWalk<Offset>{1e-6});
+    auto const propagated =
+        Emrys::propagate(Emrys::methods::linearized(), state, bias, dt);
+    // end snippet: ou-cascade
+
+    // The bias moves toward the drift, at zero, by e^{-dt / 60}.
+    EXPECT_NEAR(propagated.mean()(0), std::exp(-dt / 60.0), 1e-12);
+    EXPECT_EQ(propagated.mean()(2), 0.0);
+}
+
+}  // namespace cascade
+
 namespace written {
 
 struct Position : Emrys::Linear<2> {};
