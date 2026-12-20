@@ -45,7 +45,7 @@ auto rangeTo(Eigen::Vector2d const & beacon) {
         },
         Emrys::reads(Emrys::path<Position>),
         Emrys::writes(Emrys::path<Range>),
-        Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{1.0}));
+        Emrys::additiveNoise(Emrys::Variance{1.0}));
 }
 
 filter.propagate(dt);

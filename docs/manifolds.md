@@ -101,7 +101,7 @@ auto referenceModel(Eigen::Vector3d const & reference) {
     return Emrys::measurementModel(
         reading,
         Emrys::reads(Emrys::path<Attitude>),
-        Emrys::additiveNoise(4e-4 * Eigen::Matrix3d::Identity()));
+        Emrys::additiveNoise(Emrys::Variance{4e-4}));
 }
 ```
 
@@ -223,7 +223,7 @@ auto sighting(Eigen::Vector3d const & landmark) {
         landmark,
         Emrys::on<Position>(1.0),
         Emrys::outputSpace(Point{}),
-        Emrys::additiveNoise(0.01 * Eigen::Matrix3d::Identity()));
+        Emrys::additiveNoise(Emrys::Variance{0.01}));
 }
 
 // A satellite fix of an antenna fixed on the robot, at `antenna` in the
@@ -233,7 +233,7 @@ auto fix(Eigen::Vector3d const & antenna) {
         antenna,
         Emrys::on<Position>(1.0),
         Emrys::outputSpace(Point{}),
-        Emrys::additiveNoise(0.25 * Eigen::Matrix3d::Identity()));
+        Emrys::additiveNoise(Emrys::Variance{0.25}));
 }
 ```
 
@@ -398,7 +398,7 @@ auto const sensor = Emrys::measurementModel(
         return T{3.0 * Emrys::block<Gain>(inSpace, x)(0)};
     },
     Emrys::reads(Emrys::path<Gain>),
-    Emrys::additiveNoise(Eigen::Matrix<double, 1, 1>{0.01}));
+    Emrys::additiveNoise(Emrys::Variance{0.01}));
 auto filter = Emrys::KalmanFilter{Emrys::RandomWalk<Gain>{1e-4}, prior};
 filter.propagate(1.0);
 auto const updated = filter.update(

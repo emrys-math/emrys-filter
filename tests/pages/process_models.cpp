@@ -422,9 +422,7 @@ TEST(PagesProcessModels, AStepCarriesAnInputThroughTheUpdate) {
     noise.topRightCorner<2, 1>() = s;
     noise.bottomLeftCorner<1, 2>() = s.transpose();
     noise(2, 2) = 0.04;
-    auto const noises = Emrys::GaussianParams<Noises>{
-        Emrys::ValueVector<Noises>::Zero(),
-        noise};
+    auto const noises = Emrys::GaussianParams<Noises>{noise};
 
     auto const motion = Emrys::processModel(
         []<typename T>(

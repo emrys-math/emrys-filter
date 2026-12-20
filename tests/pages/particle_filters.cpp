@@ -45,15 +45,13 @@ TEST(PagesParticleFilters, TwoPeaks) {
                 (position - right).norm()};
         },
         Emrys::reads(Emrys::path<Position>),
-        Emrys::additiveNoise(Eigen::Matrix2d::Identity()));
+        Emrys::additiveNoise(Emrys::Variance{1.0}));
     // end snippet: models
 
     // snippet: filter
     auto rng = std::mt19937_64{1};
     // The particles start as draws from the prior, with equal weights.
-    auto const prior = Emrys::GaussianParams<State>{
-        Emrys::ValueVector<State>::Zero(),
-        9.0 * Emrys::DifferenceMatrix<State>::Identity()};
+    auto const prior = Emrys::GaussianParams<State>{Emrys::Variance{9.0}};
     auto const density = prior.toDensity();
     if (!density) {
         return;
@@ -115,7 +113,7 @@ TEST(PagesParticleFilters, TwoPeaks) {
     // A coarse fix of the position says which side the target is on.
     auto const fix = Emrys::measurementModel(
         Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
-        Emrys::additiveNoise(4.0 * Eigen::Matrix2d::Identity()));
+        Emrys::additiveNoise(Emrys::Variance{4.0}));
     auto const fixed = filter.update(Emrys::observe(fix, truth));
     // end snippet: fix
 
@@ -172,9 +170,7 @@ TEST(PagesParticleFilters, RaoBlackwellized) {
     // and each carries a Gaussian of the velocity, which is linear given
     // the position's path.
     auto const motion = Emrys::ConstantVelocity<Position, Velocity>{0.1};
-    auto const prior = Emrys::GaussianParams<State>{
-        Emrys::ValueVector<State>::Zero(),
-        Emrys::DifferenceMatrix<State>::Identity()};
+    auto const prior = Emrys::GaussianParams<State>{Emrys::Variance{1.0}};
     // Draws each particle's position from the prior, and gives it the
     // Gaussian of the velocity given that position.
     auto filter = Emrys::RbParticleFilter{
