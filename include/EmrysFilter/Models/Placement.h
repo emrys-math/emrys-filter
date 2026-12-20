@@ -911,15 +911,7 @@ public:
                 auto result = vectorReturned(callForm(m_model.function(), innerIn, innerOut, xi, dt));
                 auto const & value = valueOf(result);
                 [&]<std::size_t... W>(std::index_sequence<W...>) {
-                    ((y.segment(
-                          outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
-                          blockRows<WritePathAt<Model, W>>(Block{}).size
-                      ) =
-                          value.segment(
-                              blockRows<WriteNameAt<Model, W>>(innerOut).start,
-                              blockRows<WriteNameAt<Model, W>>(innerOut).size
-                          )),
-                     ...);
+                    (valueRows<W, 1>(y, outRows.start + i * BlockSize, innerOut, value, 0, 1), ...);
                 }(std::make_index_sequence<writeCount<Model>>{});
                 if constexpr (ReturnsJacobian)
                 {
@@ -1251,19 +1243,7 @@ private:
         BlockRows const outRows = blockRows<RepeatedTag>(outSpace);
         auto & values = Emrys::values(y);
         [&]<std::size_t... W>(std::index_sequence<W...>) {
-            ((values.block(
-                  outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
-                  0,
-                  blockRows<WritePathAt<Model, W>>(Block{}).size,
-                  points
-              ) =
-                  yi.block(
-                      blockRows<WriteNameAt<Model, W>>(innerOut).start,
-                      from,
-                      blockRows<WriteNameAt<Model, W>>(innerOut).size,
-                      points
-                  )),
-             ...);
+            (valueRows<W, Eigen::Dynamic>(values, outRows.start + i * BlockSize, innerOut, yi, from, points), ...);
         }(std::make_index_sequence<writeCount<Model>>{});
         if constexpr (Forwards)
         {
@@ -1277,8 +1257,16 @@ private:
                             BlockRows const innerRows = differenceBlockRows<WriteNameAt<Model, W>>(innerOut);
                             Eigen::Index const row =
                                 firstRow + differenceBlockRows<WritePathAt<Model, W>>(Block{}).start;
-                            target.block(row, column, innerRows.size, size) =
-                                pj.block(innerRows.start, source, innerRows.size, size);
+                            assignBlock<writtenSize<true, W>(), Eigen::Dynamic>(
+                                target,
+                                row,
+                                column,
+                                pj,
+                                innerRows.start,
+                                source,
+                                innerRows.size,
+                                size
+                            );
                         }(),
                         ...
                     );
@@ -1396,15 +1384,7 @@ private:
         for (Eigen::Index i = 0; i < count; ++i)
         {
             [&]<std::size_t... W>(std::index_sequence<W...>) {
-                ((y.segment(
-                      outRows.start + i * BlockSize + blockRows<WritePathAt<Model, W>>(Block{}).start,
-                      blockRows<WritePathAt<Model, W>>(Block{}).size
-                  ) =
-                      yi.col(i).segment(
-                          blockRows<WriteNameAt<Model, W>>(innerOut).start,
-                          blockRows<WriteNameAt<Model, W>>(innerOut).size
-                      )),
-                 ...);
+                (valueRows<W, 1>(y, outRows.start + i * BlockSize, innerOut, yi, i, 1), ...);
             }(std::make_index_sequence<writeCount<Model>>{});
             if constexpr (Writes)
             {
@@ -1430,26 +1410,114 @@ private:
         }
     }
 
+    /** \returns the number of rows of the block that \a Path names in \a Space, in values or, if
+     * \a Difference, in differences, where it is fixed when the code is compiled (staticRows()), and
+     * Eigen::Dynamic otherwise
+     */
+    template <bool Difference, typename Space, typename Path>
+    [[nodiscard]] static consteval int
+    fixedRows()
+    {
+        constexpr StaticRows rows = staticRows<Difference, Space, Path>();
+        return rows.known() ? rows.size : Eigen::Dynamic;
+    }
+
+    /** \returns the number of rows of the block written at position \a W, in values or, if
+     * \a Difference, in differences, where its place in a repetition or in the model's output fixes it
+     * when the code is compiled, and Eigen::Dynamic otherwise
+     */
+    template <bool Difference, std::size_t W>
+    [[nodiscard]] static consteval int
+    writtenSize()
+    {
+        constexpr int inBlock = fixedRows<Difference, Block, WritePathAt<Model, W>>();
+        return inBlock != Eigen::Dynamic ? inBlock : fixedRows<Difference, InnerOut, WriteNameAt<Model, W>>();
+    }
+
+    /** \returns the number of rows of item \a K of one repetition's input, where its place in the
+     * model's input, or in a repetition for a block of the repetition, fixes it when the code is
+     * compiled, and Eigen::Dynamic otherwise
+     */
+    template <bool Difference, std::size_t K>
+    [[nodiscard]] static consteval int
+    itemSize()
+    {
+        using Item = typename P::template InnerItem<K>;
+        constexpr int inInput = fixedRows<Difference, InnerIn, typename Item::NameType>();
+        if constexpr (inInput == Eigen::Dynamic && P::template kind<K>() == EachKind::state)
+        {
+            return fixedRows<Difference, Block, typename Item::PathType>();
+        }
+        else
+        {
+            return inInput;
+        }
+    }
+
+    /** Assigns the \a rows by \a cols block of \a source from (\a sourceRow, \a sourceCol) to \a target
+     * at (\a row, \a col): a block of \a Rows by \a Cols where those are fixed, so that Eigen copies it
+     * without the vectorized loop of a block sized at run time, whose packet branches GCC at -O2 reads
+     * past a small matrix's end (#133).
+     */
+    template <int Rows, int Cols, typename Target, typename Source>
+    static void
+    assignBlock(
+        Target && target,
+        Eigen::Index row,
+        Eigen::Index col,
+        Source const & source,
+        Eigen::Index sourceRow,
+        Eigen::Index sourceCol,
+        Eigen::Index rows,
+        Eigen::Index cols
+    )
+    {
+        target.template block<Rows, Cols>(row, col, rows, cols) =
+            source.template block<Rows, Cols>(sourceRow, sourceCol, rows, cols);
+    }
+
+    /** Writes the block written at position \a W of a repetition's values, \a points columns of \a value
+     * from column \a from, into \a y's rows of the repetition, which start at row \a first.
+     */
+    template <std::size_t W, int Cols, typename Y, typename V>
+    static void
+    valueRows(
+        Y & y,
+        Eigen::Index first,
+        InnerOut const & innerOut,
+        V const & value,
+        Eigen::Index from,
+        Eigen::Index points
+    )
+    {
+        BlockRows const to = blockRows<WritePathAt<Model, W>>(Block{});
+        BlockRows const source = blockRows<WriteNameAt<Model, W>>(innerOut);
+        assignBlock<writtenSize<false, W>(), Cols>(y, first + to.start, 0, value, source.start, from, to.size, points);
+    }
+
     /** Writes item \a K of repetition \a i's input into \a xi, from \a x over \a inSpace. */
     template <std::size_t K, typename In, typename X, typename XI>
     static void
     gather(In const & inSpace, X const & x, Eigen::Index i, BlockRows const & inRows, InnerIn const & innerIn, XI & xi)
     {
         using Item = typename P::template InnerItem<K>;
+        constexpr int Size = itemSize<false, K>();
         BlockRows const rows = blockRows<typename Item::NameType>(innerIn);
         if constexpr (P::template kind<K>() == EachKind::state)
         {
             BlockRows const within = blockRows<typename Item::PathType>(Block{});
-            xi.segment(rows.start, rows.size) = x.segment(inRows.start + i * BlockSize + within.start, within.size);
+            xi.template segment<Size>(rows.start, rows.size) =
+                x.template segment<Size>(inRows.start + i * BlockSize + within.start, within.size);
         }
         else if constexpr (P::template kind<K>() == EachKind::repeated)
         {
-            xi.segment(rows.start, rows.size) =
-                block<typename P::template NewName<K>>(inSpace, x).segment(i * rows.size, rows.size);
+            xi.template segment<Size>(rows.start, rows.size) =
+                block<typename P::template NewName<K>>(inSpace, x).template segment<Size>(i * rows.size, rows.size);
         }
         else
         {
-            xi.segment(rows.start, rows.size) = block<typename P::template NewName<K>>(inSpace, x);
+            xi.template segment<Size>(rows.start, rows.size) =
+                block<typename P::template NewName<K>>(inSpace, x).template segment<Size>(0, rows.size);
         }
     }
 
@@ -1491,8 +1559,16 @@ private:
                     {
                         column = differenceBlockRows<typename P::template NewName<K>>(inSpace).start;
                     }
-                    jacobian.block(row, column, innerRows.size, innerColumns.size) =
-                        inner.block(innerRows.start, innerColumns.start, innerRows.size, innerColumns.size);
+                    assignBlock<writtenSize<true, W>(), itemSize<true, K>()>(
+                        jacobian,
+                        row,
+                        column,
+                        inner,
+                        innerRows.start,
+                        innerColumns.start,
+                        innerRows.size,
+                        innerColumns.size
+                    );
                 }(),
                 ...
             );
@@ -1513,8 +1589,16 @@ private:
                 [&] {
                     BlockRows const innerColumns = differenceBlockRows<WriteNameAt<Model, V>>(innerOut);
                     Eigen::Index const column = start + differenceBlockRows<WritePathAt<Model, V>>(Block{}).start;
-                    q.block(row, column, innerRows.size, innerColumns.size) =
-                        inner.block(innerRows.start, innerColumns.start, innerRows.size, innerColumns.size);
+                    assignBlock<writtenSize<true, W>(), writtenSize<true, V>()>(
+                        q,
+                        row,
+                        column,
+                        inner,
+                        innerRows.start,
+                        innerColumns.start,
+                        innerRows.size,
+                        innerColumns.size
+                    );
                 }(),
                 ...
             );
