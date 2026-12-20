@@ -199,6 +199,8 @@ def tables(export, lcov):
         # A function is keyed by its body, the region of its file that ends last: the copy of a constructor that no
         # program calls has no regions for its member initializers, so its first region is the body.
         body = min((r for r in code if r[5] == first[5]), key=lambda r: (-r[2], -r[3], r[0], r[1]))
+        if declared_consteval(home, body[0]):
+            continue
         key = f'{home}:{body[0]}:{body[1]}'
         functions[key] = functions.get(key, False) or function['count'] > 0
         name = function['name']
@@ -288,7 +290,25 @@ def public_functions(xml):
             body = source_lines(file)[first - 1:last]
             if any(marker in line for line in body for marker in ALWAYS_FALSE):
                 continue
+            # Doxygen 1.18 leaves consteval out of the definition of a free function.
+            if member.get('consteval') == 'yes' or declared_consteval(file.relative_to(REPOSITORY).as_posix(), first):
+                continue
             yield file, first, last, name + member.findtext('argsstring')
+
+
+def declared_consteval(home, line):
+    """Returns whether the function whose body starts at the line `line` of the header `home` is declared
+    consteval: Clang maps the body of a consteval member function of a class that is not a
+    template, though nothing calls it when the program runs. The declaration is read back from the
+    body to the end of the declaration or comment before it."""
+    lines = source_lines(REPOSITORY / home)
+    for number in range(line, max(line - 8, 0), -1):
+        text = lines[number - 1].strip()
+        if number < line and (text.endswith((';', '}', '*/')) or text.startswith(('//', '*'))):
+            return False
+        if 'consteval' in text.replace('(', ' ').split():
+            return True
+    return False
 
 
 @functools.cache
