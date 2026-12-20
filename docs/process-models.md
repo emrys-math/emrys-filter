@@ -4,7 +4,7 @@ A process model says how the state moves over a step. It moves the whole state, 
 
 ## The built-in models
 
-A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `Emrys::ouCascade(items...)` stacks `OuProcess` blocks that each revert to the next (below). Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
+A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `DampedOscillator<B, R>{NaturalFrequency{w0}, DampingRatio{zeta}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `Emrys::ouCascade(items...)` stacks `OuProcess` blocks that each revert to the next, and `DampedOscillator` gives a block whose correlation swings past zero (both below). Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
 
 The built-in models take their tags as template arguments and the scalar of their parameters last, `double` by default:
 
@@ -49,6 +49,26 @@ auto const propagated =
 ```
 
 The cascade is discretized as one process, exactly: each block's noise includes what the blocks below it add over the step, and the noises of the blocks are correlated. Each `StationaryVariance` is the variance of its block about the next block held fixed. A block named by `path<M>` is held fixed over the step, which is exact where `M` is an input of the call or a block that `Constant` writes; where another model in a `blockwise()` moves `M`, the step is right only to first order in $\Delta t / \tau$, so put that model at the bottom of the cascade instead.
+
+`OuProcess` and its cascades have real poles only: their correlations are positive and fall as the lag grows, and an `OuProcess` path is rough, with no rate. A quantity whose correlation swings negative, or whose spectrum has a peak, such as structural vibration or a sensor error with a periodic part, is `Emrys::DampedOscillator<Value, Rate>`, the stochastic damped harmonic oscillator $x'' + 2 \zeta \omega_0 x' + \omega_0^2 x = w$ on a block and its rate, given its natural frequency $\omega_0$, its damping ratio $\zeta$, and the stationary variance of the value:
+
+<!-- snippet: tests/pages/process_models.cpp damped-oscillator-tags damped-oscillator -->
+```cpp
+struct Bias : Emrys::Linear<1> {};
+struct BiasRate : Emrys::Linear<1> {};
+using State = Emrys::Composite<Bias, BiasRate>;
+
+// A bias with a period near 10 s, lightly damped, of standard
+// deviation 0.5.
+auto const bias = Emrys::DampedOscillator<Bias, BiasRate>{
+    Emrys::NaturalFrequency{0.63},
+    Emrys::DampingRatio{0.1},
+    Emrys::StationaryVariance{0.25}};
+auto const propagated =
+    Emrys::propagate(Emrys::methods::linearized(), state, bias, dt);
+```
+
+Below $\zeta = 1$ the correlation is $\sigma^2 e^{-\zeta \omega_0 |\tau|} (\cos \omega_d \tau + \frac{\zeta \omega_0}{\omega_d} \sin \omega_d |\tau|)$ with $\omega_d = \omega_0 \sqrt{1 - \zeta^2}$: it swings past zero once a period, and the smaller $\zeta$, the longer it rings and the sharper the spectrum's peak near $\omega_d$. From $\zeta = 1$ up the correlation no longer swings, and falls smoothly, flat at zero lag. Choose it over `OuProcess` when the correlation swings or the value is smooth with its rate a block of the state; an `OuProcess` takes one block fewer. The step is the exact discretization of the spring model of [Särkkä and Solin (2019)](reference/bibliography.md#Sarkka2019), for every $\zeta$ and step; over a step far shorter than $1 / \omega_0$ the value's noise loses its digits, in float all of them ([#163](https://github.com/emrys-math/emrys-filter/issues/163)).
 
 ## Writing a process model
 

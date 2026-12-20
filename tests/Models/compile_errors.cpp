@@ -774,11 +774,11 @@ updatedBy(Model const & model)
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::internal::RevertsToZero, Speed, Offset>);
 #endif
 
-#if defined(OU_CASCADE_NOT_LINEAR)  // static_assert: ProcessModel.h: are linear spaces, whose values add
+#if defined(OU_CASCADE_NOT_LINEAR)  // static_assert: ProcessModel.h: cascade are linear spaces
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::internal::RevertsToZero, Heading, Speed>);
 #endif
 
-#if defined(OU_CASCADE_SAME_TAG)  // static_assert: ProcessModel.h: end in different tags
+#if defined(OU_CASCADE_SAME_TAG)  // static_assert: ProcessModel.h: cascade end in different tags
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::OuCascade<double, Emrys::TagPath<Speed>, Speed>);
 #endif
 
@@ -803,6 +803,18 @@ updatedBy(Model const & model)
     Emrys::OuProcess<Speed>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
     Emrys::OuProcess<Velocity, float>{Emrys::TimeConstant{1.0f}, Emrys::StationaryVariance{1.0f}}
 );
+#endif
+
+#if defined(DAMPED_OSCILLATOR_NOT_LINEAR)  // static_assert: ProcessModel.h: damped oscillator are linear spaces
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::DampedOscillator<Heading, Speed>);
+#endif
+
+#if defined(DAMPED_OSCILLATOR_SIZE)  // static_assert: ProcessModel.h: rate of a damped oscillator have one size
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::DampedOscillator<Speed, Velocity>);
+#endif
+
+#if defined(DAMPED_OSCILLATOR_SAME_TAG)  // static_assert: ProcessModel.h: damped oscillator end in different tags
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::DampedOscillator<Position, Emrys::TagPath<Speed, Position>>);
 #endif
 
 #if defined(ZERO_QUATERNION)  // static_assert: ProcessModel.h: the block of a Zero model must have differences

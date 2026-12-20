@@ -81,6 +81,43 @@ TEST(PagesProcessModels, ACascadeOfBlocksRevertsEachToTheNext) {
 
 }  // namespace cascade
 
+namespace oscillator {
+
+// snippet: damped-oscillator-tags
+struct Bias : Emrys::Linear<1> {};
+struct BiasRate : Emrys::Linear<1> {};
+using State = Emrys::Composite<Bias, BiasRate>;
+
+// end snippet: damped-oscillator-tags
+
+TEST(PagesProcessModels, ADampedOscillatorSwingsPastZero) {
+    double const dt = 0.1;
+    auto const state = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{1.0, 0.0},
+        Emrys::DifferenceMatrix<State>::Identity()};
+
+    // snippet: damped-oscillator
+    // A bias with a period near 10 s, lightly damped, of standard
+    // deviation 0.5.
+    auto const bias = Emrys::DampedOscillator<Bias, BiasRate>{
+        Emrys::NaturalFrequency{0.63},
+        Emrys::DampingRatio{0.1},
+        Emrys::StationaryVariance{0.25}};
+    auto const propagated =
+        Emrys::propagate(Emrys::methods::linearized(), state, bias, dt);
+    // end snippet: damped-oscillator
+
+    // Released from rest above zero, the bias falls toward it.
+    EXPECT_LT(propagated.mean()(0), 1.0);
+    EXPECT_LT(propagated.mean()(1), 0.0);
+    // Half a period later it is below zero.
+    auto const halfPeriod =
+        Emrys::propagate(Emrys::methods::linearized(), state, bias, 5.0);
+    EXPECT_LT(halfPeriod.mean()(0), 0.0);
+}
+
+}  // namespace oscillator
+
 namespace written {
 
 struct Position : Emrys::Linear<2> {};

@@ -2143,13 +2143,33 @@ struct TimeConstant
 };
 
 /** \ingroup Models
- * \brief The stationary variance \f$ \sigma^2 \f$ of an OuProcess model, named so that
- * it cannot be given in the place of its time constant.
+ * \brief The stationary variance \f$ \sigma^2 \f$ of an OuProcess or DampedOscillator model, named so that
+ * it cannot be given in the place of its other parameters.
  */
 template <RealScalar Scalar = double>
 struct StationaryVariance
 {
     Scalar value;  ///< \f$ \sigma^2 \f$, nonnegative
+};
+
+/** \ingroup Models
+ * \brief The natural frequency \f$ \omega_0 \f$ of a DampedOscillator model, named so that it cannot be given in the
+ * place of its damping ratio or its variance.
+ */
+template <RealScalar Scalar = double>
+struct NaturalFrequency
+{
+    Scalar value;  ///< \f$ \omega_0 \f$, positive, in radians per unit of the time steps
+};
+
+/** \ingroup Models
+ * \brief The damping ratio \f$ \zeta \f$ of a DampedOscillator model, named so that it cannot be given in the place of
+ * its natural frequency or its variance.
+ */
+template <RealScalar Scalar = double>
+struct DampingRatio
+{
+    Scalar value;  ///< \f$ \zeta \f$, positive: below 1 underdamped, 1 critically damped, above 1 overdamped
 };
 
 /// \cond DEDUCTION_GUIDES
@@ -2160,6 +2180,14 @@ TimeConstant(Value) -> TimeConstant<internal::DeducedScalar<Value>>;
 template <typename Value>
     requires std::is_arithmetic_v<Value>
 StationaryVariance(Value) -> StationaryVariance<internal::DeducedScalar<Value>>;
+
+template <typename Value>
+    requires std::is_arithmetic_v<Value>
+NaturalFrequency(Value) -> NaturalFrequency<internal::DeducedScalar<Value>>;
+
+template <typename Value>
+    requires std::is_arithmetic_v<Value>
+DampingRatio(Value) -> DampingRatio<internal::DeducedScalar<Value>>;
 
 /// \endcond
 
@@ -3011,6 +3039,311 @@ ouCascade(Items const &... items)
         }
     }
 }
+
+namespace internal
+{
+
+/** \returns the transition \f$ \Phi = e^{F \Delta t} \f$ over \a dt, in the scalar of \a dt, of each coordinate of a
+ * DampedOscillator with natural frequency \a naturalFrequency \f$ \omega_0 \f$ and damping ratio \a dampingRatio
+ * \f$ \zeta \f$:
+ * \f[ \Phi = e^{-a \Delta t} \begin{bmatrix} c + a s & s \\ -\omega_0^2 s & c - a s \end{bmatrix}, \f]
+ * with \f$ a = \zeta \omega_0 \f$, \f$ c = \cos \omega_d \Delta t \f$, and \f$ s = \sin(\omega_d \Delta t) / \omega_d
+ * \f$ for \f$ \omega_d^2 = \omega_0^2 (1 - \zeta^2) \f$; with \f$ \omega_d^2 < 0 \f$, \f$ \cosh \f$ and \f$ \sinh \f$
+ * of
+ * \f$ \sqrt{-\omega_d^2}\,\Delta t \f$, and near \f$ \omega_d^2 \Delta t^2 = 0 \f$, from either side, their series in
+ * \f$ \omega_d^2 \Delta t^2 \f$, in which \f$ c \f$ and \f$ s \f$ are analytic
+ */
+template <typename TimeScalar, typename Scalar>
+[[nodiscard]] Eigen::Matrix<TimeScalar, 2, 2>
+oscillatorTransition(Scalar naturalFrequency, Scalar dampingRatio, TimeScalar dt)
+{
+    TimeScalar const w0 = TimeScalar(naturalFrequency);
+    TimeScalar const zeta = TimeScalar(dampingRatio);
+    TimeScalar const a = zeta * w0;
+    // 1 - zeta^2 as (1 - zeta)(1 + zeta), which keeps its digits near critical damping
+    TimeScalar const u = w0 * w0 * (1 - zeta) * (1 + zeta) * dt * dt;
+    TimeScalar cosine;  // e^{-a dt} c
+    TimeScalar sine;    // e^{-a dt} s
+    if (Eigen::numext::abs(u) <= TimeScalar(0.25))
+    {
+        // c = sum_k (-u)^k / (2k)! and s / dt = sum_k (-u)^k / (2k + 1)!, by Horner's rule through k = 7; with
+        // |u| <= 1/4 the first term left out is below 10^-18 of the sum.
+        TimeScalar c = 1;
+        TimeScalar s = 1;
+        for (int k = 7; k >= 1; --k)
+        {
+            c = 1 - u * c / TimeScalar((2 * k - 1) * (2 * k));
+            s = 1 - u * s / TimeScalar((2 * k) * (2 * k + 1));
+        }
+        TimeScalar const decay = Eigen::numext::exp(TimeScalar(-a * dt));
+        cosine = decay * c;
+        sine = decay * s * dt;
+    }
+    else if (u > 0)
+    {
+        TimeScalar const wd = w0 * Eigen::numext::sqrt(TimeScalar((1 - zeta) * (1 + zeta)));
+        TimeScalar const decay = Eigen::numext::exp(TimeScalar(-a * dt));
+        cosine = decay * Eigen::numext::cos(TimeScalar(wd * dt));
+        sine = decay * Eigen::numext::sin(TimeScalar(wd * dt)) / wd;
+    }
+    else
+    {
+        // e^{-a dt} cosh(r dt) and e^{-a dt} sinh(r dt) / r as sums of the two poles' exponentials, which neither
+        // overflow over a long step; the slow pole r - a = -w0 / (zeta + sqrt(zeta^2 - 1)), without the difference of
+        // two nearly equal numbers.
+        TimeScalar const root = Eigen::numext::sqrt(TimeScalar((zeta - 1) * (zeta + 1)));
+        TimeScalar const r = w0 * root;
+        TimeScalar const slow = Eigen::numext::exp(TimeScalar(-w0 * dt / (zeta + root)));
+        TimeScalar const fast = Eigen::numext::exp(TimeScalar(-(a + r) * dt));
+        cosine = (slow + fast) / 2;
+        sine = (slow - fast) / (2 * r);
+    }
+    Eigen::Matrix<TimeScalar, 2, 2> result;
+    result << cosine + a * sine, sine, -w0 * w0 * sine, cosine - a * sine;
+    return result;
+}
+
+/** \returns the noise over \a dt, in the scalar of \a dt, of each coordinate of a DampedOscillator with natural
+ * frequency \a naturalFrequency, damping ratio \a dampingRatio, and stationary variance \a variance:
+ * \f$ Q = P_\infty - \Phi P_\infty \Phi^T \f$, (6.71) of \ref Sarkka2019 "Särkkä and Solin (2019)", for the
+ * stationary covariance \f$ P_\infty = \operatorname{diag}(\sigma^2, \omega_0^2 \sigma^2) \f$, symmetrized. Over a step
+ * short beside \f$ 1 / \omega_0 \f$, the value's entry, of the order of \f$ \zeta (\omega_0 \Delta t)^3 \sigma^2 \f$,
+ * keeps only the absolute accuracy of the rounding of \f$ \sigma^2 \f$ (#163).
+ */
+template <typename TimeScalar, typename Scalar>
+[[nodiscard]] Eigen::Matrix<TimeScalar, 2, 2>
+oscillatorNoise(Scalar naturalFrequency, Scalar dampingRatio, Scalar variance, TimeScalar dt)
+{
+    using Matrix = Eigen::Matrix<TimeScalar, 2, 2>;
+    TimeScalar const w0 = TimeScalar(naturalFrequency);
+    Matrix stationary = Matrix::Zero();
+    stationary(0, 0) = TimeScalar(variance);
+    stationary(1, 1) = w0 * w0 * TimeScalar(variance);
+    Matrix const phi = oscillatorTransition(naturalFrequency, dampingRatio, dt);
+    Matrix const noise = stationary - phi * stationary * phi.transpose();
+    return (noise + noise.transpose()) / TimeScalar(2);
+}
+
+/** The function of a DampedOscillator over its value and rate blocks under \a ValueTag and \a RateTag: each coordinate
+ * moves by oscillatorTransition(), with \f$ \Phi_{ij} I \f$ in its block \f$ (i, j) \f$ as its Jacobian.
+ */
+template <typename Scalar, typename ValueTag, typename RateTag>
+struct DampedOscillatorStep
+{
+    Scalar naturalFrequency;  ///< \f$ \omega_0 \f$
+    Scalar dampingRatio;      ///< \f$ \zeta \f$
+
+    /** \returns the value and rate moved over \a dt, with their Jacobian over the input's differences */
+    template <typename In, typename Out, typename X, typename TimeScalar>
+    [[nodiscard]] auto
+    operator()(In const & inSpace, Out const & outSpace, X const & x, TimeScalar dt) const
+    {
+        using T = ScalarOf<X>;
+        using JacobianMatrix = CrossMatrixOf<Out, In, TimeScalar>;
+        constexpr int Values = rowsAtCompileTime<false, ValueTag>;
+        constexpr int Differences = rowsAtCompileTime<true, ValueTag>;
+        auto const phi = oscillatorTransition(naturalFrequency, dampingRatio, dt);
+        auto const in = std::array<BlockRows, 2>{blockRows<ValueTag>(inSpace), blockRows<RateTag>(inSpace)};
+        auto const inDifferences =
+            std::array<BlockRows, 2>{differenceBlockRows<ValueTag>(inSpace), differenceBlockRows<RateTag>(inSpace)};
+        auto const out = std::array<BlockRows, 2>{blockRows<ValueTag>(outSpace), blockRows<RateTag>(outSpace)};
+        auto const outDifferences =
+            std::array<BlockRows, 2>{differenceBlockRows<ValueTag>(outSpace), differenceBlockRows<RateTag>(outSpace)};
+        EMRYS_FILTER_ASSERT(in[1].size == in[0].size && "the value and the rate of a damped oscillator have one size");
+        typename Moments<Out, T>::VectorType y = zeros<T>(outSpace);
+        JacobianMatrix jacobian = JacobianMatrix::Zero(differenceDimension(outSpace), differenceDimension(inSpace));
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            for (std::size_t j = 0; j < 2; ++j)
+            {
+                TimeScalar const coefficient = phi(Eigen::Index(i), Eigen::Index(j));
+                middleRowsOf<Values>(y, out[i].start, out[i].size) +=
+                    T(coefficient) * middleRowsOf<Values>(x, in[j].start, in[j].size);
+                blockOf<Differences, Differences>(
+                    jacobian,
+                    outDifferences[i].start,
+                    inDifferences[j].start,
+                    outDifferences[i].size,
+                    inDifferences[j].size
+                )
+                    .diagonal()
+                    .setConstant(coefficient);
+            }
+        }
+        return withJacobian(std::move(y), std::move(jacobian));
+    }
+};
+
+/** The noise of a DampedOscillator over a step: oscillatorNoise() on each coordinate, \f$ Q_{ij} I \f$ in its block
+ * \f$ (i, j) \f$ of the value and rate blocks under \a ValueTag and \a RateTag.
+ */
+template <typename Scalar, typename ValueTag, typename RateTag>
+struct DampedOscillatorNoise
+{
+    Scalar naturalFrequency;  ///< \f$ \omega_0 \f$
+    Scalar dampingRatio;      ///< \f$ \zeta \f$
+    Scalar variance;          ///< \f$ \sigma^2 \f$
+
+    /** \returns \f$ Q \f$ over \a dt, over the differences of \a outSpace */
+    template <typename Out, typename TimeScalar>
+    [[nodiscard]] typename Moments<Out, TimeScalar>::MatrixType
+    operator()(Out const & outSpace, TimeScalar dt) const
+    {
+        using Matrix = typename Moments<Out, TimeScalar>::MatrixType;
+        constexpr int Differences = rowsAtCompileTime<true, ValueTag>;
+        auto const noise = oscillatorNoise(naturalFrequency, dampingRatio, variance, dt);
+        auto const rows =
+            std::array<BlockRows, 2>{differenceBlockRows<ValueTag>(outSpace), differenceBlockRows<RateTag>(outSpace)};
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix q = Matrix::Zero(n, n);
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            for (std::size_t j = 0; j < 2; ++j)
+            {
+                blockOf<Differences, Differences>(q, rows[i].start, rows[j].start, rows[i].size, rows[j].size)
+                    .diagonal()
+                    .setConstant(noise(Eigen::Index(i), Eigen::Index(j)));
+            }
+        }
+        return q;
+    }
+};
+
+/** The step, noise, and checks of a DampedOscillator in \a Scalar over the value \a Value and the rate \a Rate. */
+template <typename Scalar, typename Value, typename Rate>
+struct DampedOscillatorParts
+{
+    static_assert(
+        isLinear<PathTag<Value>> && isLinear<PathTag<Rate>>,
+        "the value and the rate of a damped oscillator are linear spaces, whose values add, since the oscillator moves "
+        "each by a sum of both"
+    );
+    static_assert(
+        valueDimensionAtCompileTime<PathTag<Value>> == valueDimensionAtCompileTime<PathTag<Rate>>
+            && maxValueDimensionAtCompileTime<PathTag<Value>> == maxValueDimensionAtCompileTime<PathTag<Rate>>,
+        "the value and the rate of a damped oscillator have one size"
+    );
+    static_assert(
+        distinctTags<PathTag<Value>, PathTag<Rate>>(),
+        "the value and the rate of a damped oscillator end in different tags, since the model reads each under its "
+        "last tag"
+    );
+
+    /// the transition of one step
+    using Step = DampedOscillatorStep<Scalar, PathTag<Value>, PathTag<Rate>>;
+    /// the noise of one step
+    using Noise = DampedOscillatorNoise<Scalar, PathTag<Value>, PathTag<Rate>>;
+};
+
+}  // namespace internal
+
+/** \ingroup Models
+ * \brief A stochastic damped harmonic oscillator on each coordinate of the block named by \a Value, whose rate is the
+ * block named by \a Rate: a quantity whose correlation has negative lobes or whose spectrum has a peak, such as
+ * structural vibration or a sensor error with a periodic part.
+ *
+ * Each coordinate follows \f$ x'' + 2 \zeta \omega_0 x' + \omega_0^2 x = w(t) \f$, with natural frequency
+ * \f$ \omega_0 > 0 \f$, damping ratio \f$ \zeta > 0 \f$, and \f$ w \f$ white noise of spectral density
+ * \f$ q = 4 \zeta \omega_0^3 \sigma^2 \f$, so that \f$ \sigma^2 \f$ is the stationary variance of \f$ x \f$; the
+ * stationary variance of \f$ x' \f$ is \f$ \omega_0^2 \sigma^2 \f$, and the two are uncorrelated. Underdamped,
+ * \f$ \zeta < 1 \f$, its autocorrelation is
+ * \f[ R(\tau) = \sigma^2 e^{-\zeta \omega_0 |\tau|}
+ *     \left( \cos \omega_d \tau + \frac{\zeta \omega_0}{\omega_d} \sin \omega_d |\tau| \right), \qquad
+ *     \omega_d = \omega_0 \sqrt{1 - \zeta^2}, \f]
+ * smooth at \f$ \tau = 0 \f$, with a peak in its spectrum near \f$ \omega_d \f$ that sharpens as \f$ \zeta \f$ falls.
+ * From \f$ \zeta = 1 \f$ up its poles are real, and it takes the smooth shapes of two first-order stages in a row.
+ * The model is the spring model of \ref Sarkka2019 "Särkkä and Solin (2019)", Example 3.10, with
+ * \f$ \gamma = 2 \zeta \omega_0 \f$ and \f$ \nu = \omega_0 \f$.
+ *
+ * Over a step \f$ \Delta t \f$ the transition and noise are the exact discretization of §6.2, (6.24) and (6.25):
+ * \f[ \Phi = e^{-a \Delta t} \begin{bmatrix} c + a s & s \\ -\omega_0^2 s & c - a s \end{bmatrix}, \f]
+ * with \f$ a = \zeta \omega_0 \f$, \f$ c = \cos \omega_d \Delta t \f$, and \f$ s = \sin(\omega_d \Delta t) / \omega_d
+ * \f$, which become \f$ \cosh \f$ and \f$ \sinh \f$ above critical damping and are taken from their series in
+ * \f$ \omega_d^2 \Delta t^2 \f$ near it, so that one formula holds for every \f$ \zeta \f$. The noise is the
+ * \f$ Q = P_\infty - \Phi P_\infty \Phi^T \f$ of §6.5, (6.71), for the stationary covariance
+ * \f$ P_\infty = \operatorname{diag}(\sigma^2, \omega_0^2 \sigma^2) \f$. Over a step short beside \f$ 1 / \omega_0 \f$
+ * its value entry, of the order of \f$ \zeta (\omega_0 \Delta t)^3 \sigma^2 \f$, keeps only the absolute accuracy of
+ * the rounding of \f$ \sigma^2 \f$: in double it has lost half its digits by \f$ \omega_0 \Delta t = 10^{-3} \f$, and
+ * in float it is then zero or negative (#163).
+ *
+ * The model is affine in both blocks, with \f$ \Phi_{ij} I \f$ as its Jacobian. The blocks are linear spaces of one
+ * size, each ending in its own tag, and each coordinate takes the same parameters; coordinates that differ are blocks
+ * of their own (decisions.md [continuous-time-noise]). \a Scalar_ is the type of the parameters, given by name,
+ * <tt>DampedOscillator<Bias, BiasRate>{NaturalFrequency{0.6}, DampingRatio{0.1}, StationaryVariance{0.25}}</tt>,
+ * since as three numbers of one type they would swap silently. The step computes in the scalar of the step it is
+ * given, as OuProcess's does.
+ *
+ * \sa OuProcess, ouCascade()
+ */
+template <typename Value, typename Rate, RealScalar Scalar_ = double>
+class DampedOscillator
+    : public ProcessFunction<
+          typename internal::DampedOscillatorParts<Scalar_, Value, Rate>::Step,
+          internal::ReadsOf<Value, Rate>,
+          internal::WritesOf<Value, Rate>,
+          Affine<internal::PathTag<Value>, internal::PathTag<Rate>>,
+          internal::DiscreteNoise<typename internal::DampedOscillatorParts<Scalar_, Value, Rate>::Noise>>
+{
+    /** The step and noise of the oscillator. */
+    using Parts = internal::DampedOscillatorParts<Scalar_, Value, Rate>;
+
+    /** The model this is. */
+    using Base = ProcessFunction<
+        typename Parts::Step,
+        internal::ReadsOf<Value, Rate>,
+        internal::WritesOf<Value, Rate>,
+        Affine<internal::PathTag<Value>, internal::PathTag<Rate>>,
+        internal::DiscreteNoise<typename Parts::Noise>>;
+
+public:
+
+    /** the scalar type of the parameters */
+    using Scalar = Scalar_;
+
+    /** Natural frequency \a naturalFrequency, damping ratio \a dampingRatio, and stationary variance \a variance of the
+     * value.
+     */
+    DampedOscillator(
+        NaturalFrequency<Scalar_> naturalFrequency,
+        DampingRatio<Scalar_> dampingRatio,
+        StationaryVariance<Scalar_> variance
+    )
+        : Base{
+              typename Parts::Step{naturalFrequency.value, dampingRatio.value},
+              internal::ReadsOf<Value, Rate>{},
+              internal::WritesOf<Value, Rate>{},
+              Affine<internal::PathTag<Value>, internal::PathTag<Rate>>{},
+              internal::DiscreteNoise<typename Parts::Noise>{
+                  typename Parts::Noise{naturalFrequency.value, dampingRatio.value, variance.value}
+              }
+          }
+    {
+        EMRYS_FILTER_ASSERT(naturalFrequency.value > 0 && "the natural frequency must be positive");
+        EMRYS_FILTER_ASSERT(dampingRatio.value > 0 && "the damping ratio must be positive");
+        EMRYS_FILTER_ASSERT(variance.value >= 0 && "the variance must be nonnegative");
+    }
+
+    /** \returns the natural frequency \f$ \omega_0 \f$ */
+    [[nodiscard]] Scalar_
+    naturalFrequency() const
+    {
+        return this->function().naturalFrequency;
+    }
+
+    /** \returns the damping ratio \f$ \zeta \f$ */
+    [[nodiscard]] Scalar_
+    dampingRatio() const
+    {
+        return this->function().dampingRatio;
+    }
+
+    /** \returns the stationary variance \f$ \sigma^2 \f$ of the value */
+    [[nodiscard]] Scalar_
+    variance() const
+    {
+        return this->template namedArgument<internal::NamedArgumentKind::discreteNoise>().function.variance;
+    }
+};
 
 namespace internal
 {

@@ -301,6 +301,9 @@ S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackw
 \anchor Sarkka2013
 S. Särkkä. *Bayesian Filtering and Smoothing*. Cambridge University Press, 2013. [doi:10.1017/cbo9781139344203](https://doi.org/10.1017/cbo9781139344203). Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/cup_book_online_20131111.pdf).
 
+\anchor Sarkka2019
+S. Särkkä and A. Solin. *Applied Stochastic Differential Equations*. Cambridge University Press, 2019. [doi:10.1017/9781108186735](https://doi.org/10.1017/9781108186735). Free: [authors' PDF](https://users.aalto.fi/~ssarkka/pub/sde_book.pdf). Example 3.10 is the stochastic spring model that DampedOscillator is; §6.2, (6.24) and (6.25), its exact discretization; §6.5, (6.69) to (6.71), the stationary covariance and the noise as its difference, which DampedOscillator computes; and Example 6.6, (6.49) and (6.50), the published values its test checks.
+
 \anchor Schmidt1966
 S. F. Schmidt. Application of state-space methods to navigation problems. In C. T. Leondes, editor, *Advances in Control Systems*, volume 3, pages 293–340. Academic Press, 1966. [doi:10.1016/b978-1-4831-6716-9.50011-4](https://doi.org/10.1016/b978-1-4831-6716-9.50011-4). The consider, or Schmidt-Kalman, update. No free copy found.
 
