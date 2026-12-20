@@ -1554,7 +1554,7 @@ Read the index, then the decisions your change touches.
 
 **Why.** The use is a coarse position with a linear remainder, over thousands to tens of thousands of cells. With the points fixed, the cell weights are exact for any measurement nonlinear in the fixed block, and the shared covariance makes the linear case cost little more than evaluating the measurement once per cell. Motion belongs in the Gaussian part, or in the particles [rb-particle-filter]. A grid filter is then exactly this filter with an empty rest, so a second filter would only duplicate it.
 
-**Rejected.** Moving probability between cells by a transition kernel, as the published point-mass filters propagate (roadmap, Deferred): it costs a convolution over the whole grid every step, smears the density by the cell spacing, and revives the cells that pruning removed. Refining only the cells near the probability mass, which needs a covariance per cell [rao-blackwellized-core]. Correlating successive innovations through the untracked offset from a cell's center, left as an approximation.
+**Rejected.** Moving probability between cells by a transition kernel, as the published point-mass filters propagate (#159): it costs a convolution over the whole grid every step, smears the density by the cell spacing, and revives the cells that pruning removed. Refining only the cells near the probability mass, which needs a covariance per cell [rao-blackwellized-core]. Correlating successive innovations through the untracked offset from a cell's center, left as an approximation.
 
 **Where.** `Filters/RbPointMassFilter.h`, `Distributions/GridGaussian.h`.
 
