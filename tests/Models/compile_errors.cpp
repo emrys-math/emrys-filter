@@ -3136,6 +3136,12 @@ derivativeFixedStep()
 [[maybe_unused]] auto const derivativeInBlockwise = Emrys::blockwise(Emrys::on<Velocity>(CONTINUOUS_DECAY));
 #endif
 
+#if defined(DERIVATIVE_BESIDE_STEP)  // static_assert: ProcessModel.h: beside Constant parts alone
+// A blockwise model holds the blocks of its Constant parts over a continuous-time part's integration; another step's
+// blocks would move at the step's end alone.
+[[maybe_unused]] auto const derivativeBesideStep = Emrys::blockwise(CONTINUOUS_DECAY, Emrys::RandomWalk<Position>{0.1});
+#endif
+
 #if defined(DERIVATIVE_MOMENTS_ABOUT)  // static_assert: ProcessModel.h: of a Gaussian's covariance form
 [[maybe_unused]] void
 derivativeMomentsAbout()

@@ -572,7 +572,7 @@ inline constexpr bool hasStateNoise = requires { requires Model::HasStateNoise; 
 template <typename T>
 inline constexpr bool isContinuousTime = requires { requires T::ContinuousTime; };
 
-/** Checks at compile time that a blockwise model or a placement takes \a Model, a step of the state:
+/** Checks at compile time that a placement takes \a Model, a step of the state:
  * \returns true, for a static_assert.
  */
 template <typename Model>
@@ -581,8 +581,8 @@ composesAsStep()
 {
     static_assert(
         !isContinuousTime<Model>,
-        "a model given returnsTimeDerivative() is a continuous-time model, which a blockwise model or a placement "
-        "takes only as a step: give it as discretized(model)"
+        "a model given returnsTimeDerivative() is a continuous-time model, which a placement takes only as a step: "
+        "give it as discretized(model)"
     );
     return true;
 }
@@ -1513,7 +1513,8 @@ processModel(LinearTimeDerivative<Matrix, Input> derivative, NamedArguments &&..
  * whose process noise is the covariance equation integrated through them from the state the step starts from
  * (decisions.md [time-derivative-models]). Every method takes it as it takes any model: <tt>methods::unscented()</tt>
  * propagates its sigma points through the integrated step, where on \a model itself it integrates the moment
- * equations of the continuous-discrete filter. A blockwise model or a placement takes \a model only discretized.
+ * equations of the continuous-discrete filter. A placement takes \a model only discretized, and a blockwise model
+ * takes it as it is only beside Constant parts.
  *
  * \code
  * auto const step = discretized(processModel(f, returnsTimeDerivative(IntegrationStep{0.01}), reads(...),
@@ -2875,7 +2876,7 @@ pairSelectionsAgree([[maybe_unused]] Space const & space, [[maybe_unused]] std::
 {
     if constexpr (P < Q)
     {
-        using A = std::tuple_element_t<P, std::tuple<Parts...>>;
+        using A = std::remove_cvref_t<std::tuple_element_t<P, std::tuple<Parts...>>>;
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
             return (itemSelectionAgrees<I>(space, std::get<P>(parts), std::get<Q>(parts)) && ... && true);
         }(std::make_index_sequence<std::tuple_size_v<ReadItemsOf<A>>>{});
@@ -3012,7 +3013,7 @@ stepPart(
     Extra const &... extra
 )
 {
-    using Part = std::tuple_element_t<I, Parts>;
+    using Part = std::remove_cvref_t<std::tuple_element_t<I, Parts>>;
     auto const pin = partIn<Part>(inSpace);
     auto const pout = partOut<Part>(outSpace);
     auto const px = partVector<Part>(inSpace, pin, x);
@@ -3096,7 +3097,7 @@ stepPartsWanted(
     Extra const &... extra
 )
 {
-    constexpr bool AllJacobians = (returnsJacobianWith<Models, JacobianScalar, Extra...> && ...);
+    constexpr bool AllJacobians = (returnsJacobianWith<std::remove_cvref_t<Models>, JacobianScalar, Extra...> && ...);
     auto y = zeros<typename X::Scalar>(outSpace);
     auto jacobian = [&] {
         if constexpr (AllJacobians)
@@ -3383,7 +3384,7 @@ stepPartsBatch(
     [&]<std::size_t... I>(std::index_sequence<I...>) {
         (
             [&] {
-                using Part = std::tuple_element_t<I, std::tuple<Models...>>;
+                using Part = std::remove_cvref_t<std::tuple_element_t<I, std::tuple<Models...>>>;
                 auto const pin = partIn<Part>(inSpace);
                 auto const pout = partOut<Part>(outSpace);
                 using PIn = std::remove_cvref_t<decltype(pin)>;
@@ -3428,8 +3429,14 @@ stepPartsBatch(
 
 }  // namespace internal
 
+template <bool Borrows, typename... Models>
+class BlockwiseOf;
+
+/** \ingroup Models
+ * \brief Process models side by side, each held: what blockwise() returns (see BlockwiseOf).
+ */
 template <typename... Models>
-class Blockwise;
+using Blockwise = BlockwiseOf<false, Models...>;
 
 namespace internal
 {
@@ -3439,9 +3446,9 @@ template <typename Model>
 inline constexpr bool isBlockwise = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-/** A Blockwise is one. */
-template <typename... Models>
-inline constexpr bool isBlockwise<Blockwise<Models...>> = true;
+/** A Blockwise is one, holding its parts or borrowing them. */
+template <bool Borrows, typename... Models>
+inline constexpr bool isBlockwise<BlockwiseOf<Borrows, Models...>> = true;
 
 /// \endcond
 
@@ -3464,8 +3471,8 @@ struct DeclaredScalars<Model>
 };
 
 /** A blockwise model states its parts' scalars, not the \c double it takes when they state none. */
-template <typename... Models>
-struct DeclaredScalars<Blockwise<Models...>>
+template <bool Borrows, typename... Models>
+struct DeclaredScalars<BlockwiseOf<Borrows, Models...>>
 {
     using type = decltype(std::tuple_cat(std::declval<typename DeclaredScalars<Models>::type>()...));  ///< theirs
 };
@@ -3511,6 +3518,41 @@ struct FirstScalarOr<std::tuple<First, Rest...>>
 
 /// \endcond
 
+/** Whether \a Model is a Constant, whose block holds its value as well over an integration as over a step. */
+template <typename Model>
+inline constexpr bool isConstantModel = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+/** A Constant is one. */
+template <typename Path>
+inline constexpr bool isConstantModel<Constant<Path>> = true;
+
+/// \endcond
+
+/** Checks at compile time that a blockwise model takes the parts \a Models: steps, or one continuous-time model
+ * beside Constant parts, whose blocks it reads as held over its integration (decisions.md [time-derivative-models]).
+ * \returns true, for a static_assert.
+ */
+template <typename... Models>
+consteval bool
+composesBlockwise()
+{
+    constexpr std::size_t continuous = (std::size_t{isContinuousTime<Models>} + ...);
+    if constexpr (continuous == 0)
+    {
+        return true;
+    }
+    else
+    {
+        static_assert(
+            continuous == 1 && ((isContinuousTime<Models> || isConstantModel<Models>) && ...),
+            "a blockwise model takes a model given returnsTimeDerivative() beside Constant parts alone, whose blocks "
+            "its integration holds: give the model as discretized(model) to compose it with other steps"
+        );
+        return true;
+    }
+}
+
 }  // namespace internal
 
 /** \ingroup Models
@@ -3528,15 +3570,20 @@ struct FirstScalarOr<std::tuple<First, Rest...>>
  * one, which is the composition's; a composition of parts that state none, such as Constant, has
  * \c double.
  *
- * \tparam Models  the parts, each a ProcessModel
+ * Blockwise, which blockwise() returns, holds its parts. With \a Borrows it holds references to them instead, which
+ * must outlive it: what a step() that carries an input makes over the filter's own model for the step alone, so that
+ * no model is copied (internal::borrowedBlockwise(), decisions.md [carried-inputs]).
+ *
+ * \tparam Borrows  whether the parts are held by reference
+ * \tparam Models   the parts, each a ProcessModel
  *
  * \sa blockwise(), processModel()
  */
-template <typename... Models>
-class Blockwise
+template <bool Borrows, typename... Models>
+class BlockwiseOf
 {
     static_assert(sizeof...(Models) > 0, "a blockwise model needs a process model");
-    static_assert((internal::composesAsStep<Models>() && ...));
+    static_assert(internal::composesBlockwise<Models...>());
 
 public:
 
@@ -3560,6 +3607,9 @@ private:
     using AllPaths =
         decltype(std::tuple_cat(std::declval<typename internal::PathsOf<typename Models::WritePaths>::type>()...));
 
+    /** The parts as held: by value, or by reference where the whole borrows them. */
+    using PartsType = std::conditional_t<Borrows, std::tuple<Models const &...>, std::tuple<Models...>>;
+
     /** The names of the parts' written blocks, concatenated. */
     using AllNames =
         decltype(std::tuple_cat(std::declval<internal::CompositeBlocks<typename Models::OutputSpace>>()...));
@@ -3569,7 +3619,7 @@ public:
     /// the scalar type: the one its parts state, or \c double where none states one
     using Scalar = typename internal::FirstScalarOr<internal::DeclaredScalarsOf<Models...>>::type;
 
-    using FunctionType = Blockwise;  ///< the function: the composition itself
+    using FunctionType = BlockwiseOf;  ///< the function: the composition itself
 
     static constexpr bool IsModel = true;      ///< a model, for internal::isModel
     static constexpr bool HasFunction = true;  ///< a process model always has a function
@@ -3625,8 +3675,8 @@ public:
 
     /** The blockwise model of \a models, each moved in or copied once [moved-models]. */
     template <typename... Parts>
-        requires(internal::constructsEach<std::tuple<Models...>, Parts...>)
-    explicit Blockwise(Parts &&... models)
+        requires(!Borrows && internal::constructsEach<std::tuple<Models...>, Parts...>)
+    explicit BlockwiseOf(Parts &&... models)
         : m_parts{std::forward<Parts>(models)...}
         , m_reads{std::apply(
               [](Models const &... parts) {
@@ -3642,8 +3692,26 @@ public:
           )}
     {}
 
+    /** The blockwise model of \a models, borrowed: each must outlive it. */
+    explicit BlockwiseOf(Models const &... models)
+        requires Borrows
+        : m_parts{models...}
+        , m_reads{std::apply(
+              [](Models const &... parts) {
+                  return internal::unionReads<ReadsArgument>(parts...);
+              },
+              m_parts
+          )}
+        , m_writes{std::apply(
+              [](Models const &... parts) {
+                  return internal::compositionWrites<WritesArgument>(parts...);
+              },
+              m_parts
+          )}
+    {}
+
     /** \returns the function: the blockwise model itself */
-    [[nodiscard]] Blockwise const &
+    [[nodiscard]] BlockwiseOf const &
     function() const
     {
         return *this;
@@ -3684,7 +3752,7 @@ public:
     }
 
     /** \returns the parts, in order */
-    [[nodiscard]] std::tuple<Models...> const &
+    [[nodiscard]] PartsType const &
     parts() const
     {
         return m_parts;
@@ -3804,6 +3872,66 @@ public:
     /// whether a part's process noise depends on the state its step starts from (internal::hasStateNoise)
     static constexpr bool HasStateNoise = (internal::hasStateNoise<Models> || ...);
 
+    /// whether the whole is a continuous-time model: one part given returnsTimeDerivative(), beside Constant parts
+    /// (internal::composesBlockwise()), whose time derivative is the part's and zero on the Constant blocks
+    static constexpr bool ContinuousTime = (internal::isContinuousTime<Models> || ...);
+
+    /** \returns how many equal steps of its integrator the continuous-time part takes over \a dt */
+    template <typename TimeScalar>
+        requires ContinuousTime
+    [[nodiscard]] Eigen::Index
+    stepsOver(TimeScalar dt) const
+    {
+        return std::get<continuousIndex()>(m_parts).stepsOver(dt);
+    }
+
+    /** \returns the time derivative at \a x, a vector in the input space instance \a inSpace, with the noise at zero:
+     * the continuous-time part's on its blocks of the output space instance \a outSpace, from its own input, and zero
+     * on the Constant blocks, a vector in the differences of \a outSpace
+     */
+    template <typename In, typename Out, typename X>
+        requires ContinuousTime
+    [[nodiscard]] auto
+    timeDerivativeAt(In const & inSpace, Out const & outSpace, X const & x) const
+    {
+        constexpr std::size_t I = continuousIndex();
+        using T = ScalarOf<X>;
+        auto const pin = internal::partIn<Part<I>>(inSpace);
+        auto const pout = internal::partOut<Part<I>>(outSpace);
+        auto const px = internal::partVector<Part<I>>(inSpace, pin, x);
+        auto const partial = std::get<I>(m_parts).timeDerivativeAt(pin, pout, px);
+        DifferenceVector<Out, T> result = DifferenceVector<Out, T>::Zero(differenceDimension(outSpace));
+        using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
+        [&]<typename... Rows>(std::tuple<Rows...> *) {
+            ((diffBlock<Rows>(outSpace, result) = diffBlock<Rows>(pout, partial)), ...);
+        }(static_cast<Names *>(nullptr));
+        return result;
+    }
+
+    /** \returns \f$ L(x) Q_c L(x)^T + Q_w \f$ at \a x, a vector in the input space instance \a inSpace, over the
+     * differences of the output space instance \a outSpace, a matrix in \a Scalar: the continuous-time part's on its
+     * blocks, from its own input, and zero on the Constant blocks
+     */
+    template <typename Scalar, typename In, typename Out, typename X>
+        requires ContinuousTime
+    [[nodiscard]] auto
+    diffusionAt(In const & inSpace, Out const & outSpace, X const & x) const
+    {
+        constexpr std::size_t I = continuousIndex();
+        using Matrix = typename Moments<Out, Scalar>::MatrixType;
+        Eigen::Index const n = differenceDimension(outSpace);
+        Matrix q = Matrix::Zero(n, n);
+        auto const pin = internal::partIn<Part<I>>(inSpace);
+        auto const pout = internal::partOut<Part<I>>(outSpace);
+        auto const px = internal::partVector<Part<I>>(inSpace, pin, x);
+        auto const partDiffusion = internal::denseOf(std::get<I>(m_parts).template diffusionAt<Scalar>(pin, pout, px));
+        using Names = internal::CompositeBlocks<typename Part<I>::OutputSpace>;
+        [&]<typename... Rows>(std::tuple<Rows...> *) {
+            (noiseRow<Rows>(outSpace, q, pout, partDiffusion, static_cast<Names *>(nullptr)), ...);
+        }(static_cast<Names *>(nullptr));
+        return q;
+    }
+
     /** \returns the process noise \f$ Q \f$ of the step \a dt from \a x, a vector in the input space instance
      * \a inSpace, over the differences of the output space instance \a outSpace: block-diagonal, each part's
      * over its own blocks, from the part's input where its noise depends on it
@@ -3852,7 +3980,7 @@ public:
     [[nodiscard]] static consteval internal::StaticPartition
     staticPartition()
     {
-        return internal::staticPartitionOfModel<Blockwise, Space>();
+        return internal::staticPartitionOfModel<BlockwiseOf, Space>();
     }
 
     /** \returns whether the whole writes every coordinate of \a space exactly once */
@@ -3868,6 +3996,16 @@ private:
     /** Part \a I's type. */
     template <std::size_t I>
     using Part = std::tuple_element_t<I, std::tuple<Models...>>;
+
+    /** \returns the index of the part given returnsTimeDerivative(), of a continuous-time whole */
+    [[nodiscard]] static consteval std::size_t
+    continuousIndex()
+    {
+        std::size_t index = 0;
+        std::size_t k = 0;
+        ((internal::isContinuousTime<Models> ? (index = k, ++k) : ++k), ...);
+        return index;
+    }
 
     /** The type of part \a I's noise over the output space instance \a Out, in \a Scalar. */
     template <std::size_t I, typename Scalar, typename Out>
@@ -3939,7 +4077,7 @@ private:
         }
     }
 
-    std::tuple<Models...> m_parts;                           ///< the parts, in order
+    PartsType m_parts;                                       ///< the parts, in order, held or borrowed
     EMRYS_FILTER_NO_UNIQUE_ADDRESS ReadsArgument m_reads;    ///< the reads() of the whole, with its selections
     EMRYS_FILTER_NO_UNIQUE_ADDRESS WritesArgument m_writes;  ///< the writes() of the whole, with its selections
 };
@@ -3948,9 +4086,9 @@ namespace internal
 {
 
 /** Declared, never defined: true for a pointer to a Blockwise. */
-template <typename... Models>
+template <bool Borrows, typename... Models>
 std::true_type
-compositionBase(Blockwise<Models...> const *);
+compositionBase(BlockwiseOf<Borrows, Models...> const *);
 
 /** The fallback for anything else. */
 std::false_type
@@ -4014,6 +4152,20 @@ blockwise(Models &&... models)
     static_assert((internal::wholeStateRefused<std::remove_cvref_t<Models>> && ...));
     return Blockwise<std::remove_cvref_t<Models>...>{std::forward<Models>(models)...};
 }
+
+namespace internal
+{
+
+/** \returns the blockwise model of \a models, borrowed: each must outlive it (BlockwiseOf) */
+template <ProcessModel... Models>
+[[nodiscard]] BlockwiseOf<true, Models...>
+borrowedBlockwise(Models const &... models)
+{
+    static_assert((wholeStateRefused<Models> && ...));
+    return BlockwiseOf<true, Models...>{models...};
+}
+
+}  // namespace internal
 
 namespace internal
 {
@@ -7862,6 +8014,12 @@ struct NoTransition
 struct NoCache
 {};
 
+/** The tag of a FixedStepModel constructor that takes its process noise and its factor given, rather than computing
+ * them: what a step() that carries an input makes from a filter's fixed-step model (decisions.md [carried-inputs]).
+ */
+struct GivenNoise
+{};
+
 /** The source of the space a FixedStepModel converted without one computes a missing cache over: the
  * space's one instance.
  */
@@ -8524,6 +8682,53 @@ private:
         , m_transitionInverse{inverseOf(m_transition)}
     {
         internal::assertPartitions(m_model, space);
+    }
+
+public:
+
+    /** \a model taken over the step \a dt in \a space, propagating by \a method, with \a noise as its \f$ Q \f$ and
+     * \a noiseRoot as its factor where its caches name them, given rather than computed; its other caches are
+     * computed. A step() that carries an input makes one over the state with the input appended from a filter's
+     * fixed-step model, its \f$ Q \f$ padded with zeros on the input (decisions.md [carried-inputs]). Where the
+     * caches name no factor, \a noiseRoot is not read.
+     */
+    template <typename M, typename N>
+    FixedStepModel(
+        internal::GivenNoise,
+        M && model,
+        Space_ const & space,
+        Scalar_ dt,
+        N && method,
+        NoiseMatrix noise,
+        NoiseMatrix noiseRoot
+    )
+        : m_model{std::forward<M>(model)}
+        , m_method{std::forward<N>(method)}
+        , m_timeStep{dt}
+        , m_noise{givenOr<HoldsNoise>(std::move(noise))}
+        , m_noiseRoot{givenOr<HoldsNoiseRoot>(std::move(noiseRoot))}
+        , m_framed{framedOf(m_model, space, m_timeStep)}
+        , m_transition{transitionOf(m_model, space, m_timeStep)}
+        , m_transitionInverse{inverseOf(m_transition)}
+    {
+        internal::assertPartitions(m_model, space);
+    }
+
+private:
+
+    /** \returns \a given where the model holds the matrix, \a Holds, or nothing */
+    template <bool Holds>
+    [[nodiscard]] static auto
+    givenOr([[maybe_unused]] NoiseMatrix && given)
+    {
+        if constexpr (Holds)
+        {
+            return std::move(given);
+        }
+        else
+        {
+            return internal::NoCache{};
+        }
     }
 
     /** \returns the noise of \a model over the step \a dt in \a space, or nothing where the model

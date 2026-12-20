@@ -128,6 +128,102 @@ inputsWhere(Inputs const &... inputs)
     return std::tuple_cat(inputWhere<Carried>(inputs)...);
 }
 
+/** Whether the process model \a Model reads \a Input, an input of a step() that it carries (isCarriedInput), by its
+ * tag. A model with no reads() reads the state alone.
+ */
+template <typename Model, typename Input>
+[[nodiscard]] consteval bool
+readsCarried()
+{
+    if constexpr (!isCarriedInput<Input>)
+    {
+        return false;
+    }
+    else if constexpr (!requires { typename ReadItemsOf<Model>; })
+    {
+        return false;
+    }
+    else
+    {
+        using Items = ReadItemsOf<Model>;
+        return itemNamed<Items, typename Input::SpaceType>() < std::tuple_size_v<Items>;
+    }
+}
+
+/** Whether a step() through the process model \a Model with the inputs \a Inputs carries one that the model reads,
+ * so that the propagation needs it beside the state; otherwise the step is the propagation and then the update
+ * with the carried inputs given to the measurement, which is the same posterior.
+ */
+template <typename Model, typename... Inputs>
+inline constexpr bool propagationReadsCarried = (readsCarried<Model, Inputs>() || ...);
+
+/** Whether a step() can give the inputs it carries to the measurement \a M, an observe() whose arguments it
+ * extends.
+ */
+template <typename M>
+inline constexpr bool extendsMeasurement = requires(M const & measurement) {
+    measurement.method();
+    measurement.model();
+    measurement.observation();
+    measurement.arguments();
+};
+
+/** \returns \a measurement, an observe(), with the inputs among \a inputs that a step() carries (isCarriedInput)
+ * after its own arguments, and its model by reference
+ */
+template <typename M, typename... Inputs>
+[[nodiscard]] auto
+measurementWithCarried(M const & measurement, Inputs const &... inputs)
+{
+    return std::apply(
+        [&](auto const &... arguments) {
+            return std::apply(
+                [&](auto const &... carried) {
+                    return observe(
+                        measurement.method(),
+                        std::cref(measurement.model()),
+                        measurement.observation(),
+                        arguments...,
+                        carried...
+                    );
+                },
+                inputsWhere<true>(inputs...)
+            );
+        },
+        measurement.arguments()
+    );
+}
+
+/** Whether a step() that carries an input through the fixed-step model \a Fixed, or \c std::nullptr_t for a model
+ * of no fixed step, keeps its \f$ Q \f$ and its factor, padded with zeros on the inputs, rather than computing them
+ * again: where the model holds them, as a filter's does. Noise turned to each step's mean is turned over the state
+ * with the inputs appended. A model whose process noise is one step's, additiveNoise(), is propagated so alone.
+ */
+template <typename Fixed>
+inline constexpr bool reusesFixedNoise = requires { requires Fixed::HoldsNoise; };
+
+/** \returns \a given, a process noise or its factor over the state's differences, as \a Target over \a size
+ * differences, with \a given's at \a offset and zero on the rest: a dense matrix, or a diagonal where \a Target is
+ */
+template <typename Target, typename Given>
+[[nodiscard]] Target
+paddedNoise(Given const & given, Eigen::Index size, Eigen::Index offset)
+{
+    if constexpr (requires { typename Target::DiagonalVectorType; })
+    {
+        Target padded;
+        padded.diagonal().setZero(size);
+        padded.diagonal().segment(offset, given.rows()) = given.diagonal();
+        return padded;
+    }
+    else
+    {
+        Target padded = Target::Zero(size, size);
+        padded.block(offset, offset, given.rows(), given.cols()) = denseOf(given);
+        return padded;
+    }
+}
+
 /** Whether a step() over the form of the %Gaussian \a Params puts the inputs it carries before the state's blocks
  * rather than after them: in the U-D and the square-root information forms, whose upper-triangular factors then hold
  * the state's marginal in their trailing rows, as their erase() keeps the rows after the entries it removes. The
@@ -757,6 +853,11 @@ public:
      * is the process noise \f$ w \f$ alone, carried, and the measurement noise its regression on it,
      * \f$ S^T Q^{-1} w \f$, plus noise of covariance \f$ R - S^T Q^{-1} S \f$ independent of \f$ w \f$.
      *
+     * Where the process model reads none of the inputs the step carries, so that only the measurement reads them,
+     * the step is propagate() and then the update with those inputs given to the measurement, which is the same
+     * posterior and moves no augmented state. A continuous-time model is carried as blockwise() holds a Constant
+     * beside it: its moment equations integrate the state and the inputs together, with the inputs' derivative zero.
+     *
      * \returns as update(state, measurement) does. Where the update fails or is rejected, \a state is left
      *          propagated, as the two calls leave it.
      */
@@ -777,15 +878,29 @@ public:
                 return propagate(state, time, inputs...);
             });
         }
+        else if constexpr (!internal::propagationReadsCarried<Model_, Inputs...> && internal::extendsMeasurement<M>)
+        {
+            return updateAfter(state, internal::measurementWithCarried(measurement, inputs...), [&] {
+                return std::apply(
+                    [&](auto const &... sure) {
+                        return propagate(state, time, sure...);
+                    },
+                    internal::inputsWhere<false>(inputs...)
+                );
+            });
+        }
         else
         {
-            return stepCarrying(state, m_model, m_method, time, measurement, inputs...);
+            return stepCarrying(state, m_model, m_method, time, nullptr, measurement, inputs...);
         }
     }
 
     /** Moves \a state forward by the fixed-step model's step and conditions it on \a measurement, as
-     * step(state, dt, measurement, inputs...) does. A step that carries an input takes the fixed-step model's
-     * model over its step, since the matrices it holds are over the state alone.
+     * step(state, dt, measurement, inputs...) does. Where the process model reads an input the step carries, the
+     * propagation is a fixed step over the state with the inputs appended, which keeps the model's \f$ Q \f$ and its
+     * factor, padded with zeros on the inputs, and computes its transition, as propagate() does for a model that
+     * reads an input of the call; where it reads none, the step is propagate() and then the update with the inputs
+     * given to the measurement, and the matrices are used.
      *
      * \returns as step(state, dt, measurement, inputs...) does
      */
@@ -794,15 +909,36 @@ public:
     [[nodiscard]] auto
     step(Params<Component_> & state, M const & measurement, Inputs const &... inputs) const
     {
+        using Stepped = std::remove_cvref_t<decltype(m_model.model())>;
         if constexpr (internal::carriedInputCount<Inputs...> == 0)
         {
             return updateAfter(state, measurement, [&] {
                 return propagate(state, inputs...);
             });
         }
+        else if constexpr (!internal::propagationReadsCarried<Stepped, Inputs...> && internal::extendsMeasurement<M>)
+        {
+            // The fixed-step model's matrices stay in use: the propagation reads no carried input.
+            return updateAfter(state, internal::measurementWithCarried(measurement, inputs...), [&] {
+                return std::apply(
+                    [&](auto const &... sure) {
+                        return propagate(state, sure...);
+                    },
+                    internal::inputsWhere<false>(inputs...)
+                );
+            });
+        }
         else
         {
-            return stepCarrying(state, m_model.model(), m_model.method(), m_model.timeStep(), measurement, inputs...);
+            return stepCarrying(
+                state,
+                m_model.model(),
+                m_model.method(),
+                m_model.timeStep(),
+                m_model,
+                measurement,
+                inputs...
+            );
         }
     }
 
@@ -1007,15 +1143,18 @@ private:
 
     /** The body of a step() that carries the uncertain inputs among \a inputs: \a state with them appended,
      * propagated by \a dt through \a model, with each input held constant, by \a method, updated by
-     * \a measurement, and cut back to the state's own blocks.
+     * \a measurement, and cut back to the state's own blocks. \a fixed is the fixed-step model \a model was taken
+     * from, or \c nullptr: where it holds its \f$ Q \f$, the propagation is over a fixed step with that \f$ Q \f$
+     * and its factor padded with zeros on the inputs (internal::reusesFixedNoise).
      */
-    template <Measurement M, typename Model, typename Method, typename... Inputs>
+    template <Measurement M, typename Model, typename Method, typename Fixed, typename... Inputs>
     [[nodiscard]] auto
     stepCarrying(
         Params<Component_> & state,
         Model const & model,
         Method const & method,
         Scalar dt,
+        Fixed const & fixed,
         M const & measurement,
         Inputs const &... inputs
     ) const
@@ -1034,11 +1173,19 @@ private:
                 },
                 internal::inputsWhere<true>(inputs...)
             );
-            auto carryingModel = std::apply(
-                [&]<typename... Each>(Each const &...) {
-                    return Emrys::blockwise(model, Constant<typename Each::value_type::SpaceType>{}...);
+            // The filter's model is borrowed for the step, not copied, beside a Constant for each input, which this
+            // scope holds.
+            auto const constants = std::apply(
+                []<typename... Each>(Each const &...) {
+                    return std::tuple<Constant<typename Each::value_type::SpaceType>...>{};
                 },
                 carried
+            );
+            auto carryingModel = std::apply(
+                [&](auto const &... constant) {
+                    return internal::borrowedBlockwise(model, constant...);
+                },
+                constants
             );
             using CarryingParams = decltype(std::apply(
                 [&](auto const &... each) {
@@ -1046,11 +1193,9 @@ private:
                 },
                 carried
             ));
-            auto const recursion = KalmanRecursion<Density<CarryingParams>, decltype(carryingModel), Method>{
-                std::move(carryingModel),
-                method
-            };
-            using Result = decltype(recursion.update(std::declval<CarryingParams &>(), measurement));
+            using Recursion = KalmanRecursion<Density<CarryingParams>, decltype(carryingModel), Method>;
+            using Result =
+                decltype(std::declval<Recursion const &>().update(std::declval<CarryingParams &>(), measurement));
             // An input that the form cannot take, such as one with no information for an information form, fails
             // the step before the state is touched.
             auto failed = std::optional<GaussianError>{};
@@ -1070,35 +1215,67 @@ private:
                 },
                 carried
             );
-            using Propagated = decltype(std::apply(
-                [&](auto const &... rest) {
-                    return recursion.propagate(carrying, dt, rest...);
-                },
-                internal::inputsWhere<false>(inputs...)
-            ));
-            if constexpr (std::is_void_v<Propagated>)
-            {
-                std::apply(
-                    [&](auto const &... rest) {
-                        recursion.propagate(carrying, dt, rest...);
-                    },
-                    internal::inputsWhere<false>(inputs...)
-                );
-            }
-            else
-            {
-                auto const propagated = std::apply(
-                    [&](auto const &... rest) {
-                        return recursion.propagate(carrying, dt, rest...);
-                    },
-                    internal::inputsWhere<false>(inputs...)
-                );
-                if (!propagated)
+            // Propagates the carrying state through \a recursion, with \a step, which holds \a dt unless the model
+            // holds its step, before the inputs that are not carried, and updates it: the result, or the
+            // propagation's error. The step comes in a tuple, so no lambda below expands a pack of this one.
+            auto const finish = [&](auto const & recursion, auto const & step) -> Result {
+                auto const arguments = std::tuple_cat(step, internal::inputsWhere<false>(inputs...));
+                auto const propagate = [&](auto const &... argument) {
+                    return recursion.propagate(carrying, argument...);
+                };
+                if constexpr (std::is_void_v<decltype(std::apply(propagate, arguments))>)
                 {
-                    return Result{std::unexpected{propagated.error()}};
+                    std::apply(propagate, arguments);
                 }
-            }
-            auto result = recursion.update(carrying, measurement);
+                else
+                {
+                    auto const propagated = std::apply(propagate, arguments);
+                    if (!propagated)
+                    {
+                        return Result{std::unexpected{propagated.error()}};
+                    }
+                }
+                return recursion.update(carrying, measurement);
+            };
+            auto const result = [&]() -> Result {
+                if constexpr (internal::reusesFixedNoise<Fixed>)
+                {
+                    using Stepped = FixedStepModel<
+                        typename CarryingParams::SpaceType,
+                        decltype(carryingModel),
+                        typename Fixed::MethodType,
+                        Scalar,
+                        Fixed::Caches>;
+                    using NoiseMatrix = typename Stepped::NoiseMatrix;
+                    Eigen::Index const size = carrying.differenceDimension();
+                    Eigen::Index const offset =
+                        internal::carriesInputsFirst<Params<Component_>> ? size - state.differenceDimension() : 0;
+                    auto noiseRoot = [&] {
+                        if constexpr (Stepped::HoldsNoiseRoot)
+                        {
+                            return internal::paddedNoise<NoiseMatrix>(fixed.rawNoiseRoot(), size, offset);
+                        }
+                        else
+                        {
+                            return NoiseMatrix{};
+                        }
+                    }();
+                    auto const stepped = KalmanRecursion<Density<CarryingParams>, Stepped>{Stepped{
+                        internal::GivenNoise{},
+                        std::move(carryingModel),
+                        carrying.space(),
+                        dt,
+                        method,
+                        internal::paddedNoise<NoiseMatrix>(fixed.rawNoise(), size, offset),
+                        std::move(noiseRoot)
+                    }};
+                    return finish(stepped, std::tuple{});
+                }
+                else
+                {
+                    return finish(Recursion{std::move(carryingModel), method}, std::tuple<Scalar const &>{dt});
+                }
+            }();
             // An update that fails or is rejected leaves the carrying state as propagated, so the state is the
             // propagation then, as propagate() and update() in turn leave it.
             state = internal::carriedBack(state, carrying);
