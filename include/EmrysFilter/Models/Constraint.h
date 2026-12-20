@@ -1128,7 +1128,7 @@ std::expected<void, NumericError>
 constrain(State &, Constraint const &)
 {
     static_assert(
-        !internal::isRefusedInfoForm<State>,
+        internal::alwaysFalse<State>,
         "an information form takes no constraint: an equality makes its precision infinite, and it holds no "
         "covariance to truncate; convert the state with toGaussian() or toSqrt(), constrain it, and convert it back "
         "(decisions.md [state-constraints])"
