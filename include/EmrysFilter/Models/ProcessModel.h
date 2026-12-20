@@ -1331,8 +1331,8 @@ private:
             using Placed = std::remove_cvref_t<decltype(placed)>;
             static_assert(
                 !internal::isGaussianMixture<typename Placed::Distribution>,
-                "a process model's additive noise is one Gaussian; a mixture over the step would be a mixture "
-                "argument of propagate(), which is not built yet (issue #72)"
+                "a process model's additive noise is one Gaussian; for noise drawn from a mixture at each step, "
+                "write a byMode() of process models, one per component, under a chain whose rows are the weights"
             );
             internal::addNoiseCovariance(q, placed.distribution());
         }

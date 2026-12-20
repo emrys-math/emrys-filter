@@ -106,7 +106,7 @@ Where no recursion, reduction policy, or sigma-point rule of the library fits, w
 ## Known issues
 
 - **MSVC 19.50.** MSVC 19.50, the first of Visual Studio 2026, at `/O2` on x64 without `/arch:AVX2`, computes one in four of the column norms of a `float` matrix with 8 or 12 columns and copies it over the other three, where the norms are kept in a column, copied, and read again ([#27](https://github.com/emrys-math/emrys-filter/issues/27)). The library's own code avoids that pattern, but a model function such as `(anchors.colwise() - p).colwise().norm()` can meet it. MSVC 19.52 computes the norms correctly, so use it or a later one: every header stops an older MSVC with a message that names 19.52.
-- **Process noise is Gaussian.** Every filter's propagation, the particle filter's included, draws or propagates Gaussian process noise. A Gaussian mixture as a process model's noise is [#72](https://github.com/emrys-math/emrys-filter/issues/72).
+- **Process noise is Gaussian.** Every filter's propagation, the particle filter's included, draws or propagates Gaussian process noise. Process noise drawn from a Gaussian mixture at each step is a switching model: an `ImmFilter` or `MixtureFilter` with a `byMode()` of process models, one per component, under a chain each of whose rows is the components' weights.
 - **Parts of a blockwise model read no coordinate twice.** A part that reads `path<Landmarks>[k]` beside one that reads all of `path<Landmarks>`, or two selections of one block that share a repetition, stop at an assertion when the blockwise model meets a state. A process model carries the other repetitions by a part that writes their list.
 
 ## Sources
