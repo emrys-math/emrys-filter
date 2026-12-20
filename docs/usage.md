@@ -66,6 +66,7 @@ A filter owns a process model and a state, propagates the state through time, an
 | Resample, roughen, prune, or repair a filter's state between steps | [upkeep.md](upkeep.md) |
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
 | Update without estimating a block, the Schmidt-Kalman update | [considering.md](considering.md) |
+| Hold a filter's state to linear equalities or bounds that its model doesn't keep | [constraints.md](constraints.md) |
 
 ### Smoothers
 

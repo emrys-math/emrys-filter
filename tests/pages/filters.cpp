@@ -1,12 +1,14 @@
 // The code that docs/first-filter.md, docs/patterns.md, docs/filters.md,
-// docs/filter-structure.md, docs/linearizing-about.md, and docs/considering.md
-// show: tools/page_snippets.py copies each region into its page.
+// docs/filter-structure.md, docs/linearizing-about.md, docs/considering.md, and
+// docs/constraints.md show: tools/page_snippets.py copies each region into its
+// page.
 
 #include <EmrysFilter/EmrysFilter.h>
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -264,5 +266,69 @@ TEST(PagesFilters, AConsideredBlockKeepsItsMeanAndVariance) {
 }
 
 }  // namespace considering
+
+namespace constraining {
+
+// snippet: constrain-tags
+struct Position : Emrys::Linear<2> {};
+struct Velocity : Emrys::Linear<2> {};
+using State = Emrys::Composite<Position, Velocity>;
+
+// end snippet: constrain-tags
+
+TEST(PagesFilters, AConstraintHoldsAfterItIsApplied) {
+    auto const motion =
+        Emrys::fixedStep(Emrys::ConstantVelocity<Position, Velocity>{0.1}, 0.5);
+    auto const prior = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{2.0, 1.5, 1.0, 0.25},
+        Emrys::DifferenceMatrix<State>{
+            {4.0, 1.0, 0.5, 0.0},
+            {1.0, 3.0, 0.0, 0.5},
+            {0.5, 0.0, 1.0, 0.2},
+            {0.0, 0.5, 0.2, 1.0}}};
+    auto filter = Emrys::KalmanFilter{motion, prior};
+    filter.propagate();
+
+    // snippet: constrain-equality
+    // The car is on the road y = x / 2.
+    auto const onRoad = Emrys::equality<Position>(
+        Eigen::RowVector2d{0.5, -1.0},
+        Eigen::Matrix<double, 1, 1>{0.0});
+    auto const projected = Emrys::constrain(filter.state(), onRoad);
+    // end snippet: constrain-equality
+
+    ASSERT_TRUE(projected);
+    Eigen::Vector2d const p = filter.state().mean().head<2>();
+    EXPECT_NEAR(0.5 * p(0) - p(1), 0.0, 1e-12);
+
+    // snippet: constrain-inequality
+    // It never drives backward along the road, (2, 1).
+    double const inf = std::numeric_limits<double>::infinity();
+    auto const forward = Emrys::inequality<Velocity>(
+        Eigen::RowVector2d{2.0, 1.0},
+        Eigen::Matrix<double, 1, 1>{0.0},
+        Eigen::Matrix<double, 1, 1>{inf});
+    auto const truncated = Emrys::constrain(filter.state(), forward);
+    // end snippet: constrain-inequality
+
+    ASSERT_TRUE(truncated);
+    Eigen::Vector2d const v = filter.state().mean().tail<2>();
+    EXPECT_GT(2.0 * v(0) + v(1), 0.0);
+    // The equality still holds: the rows the state is certain of are met.
+    ASSERT_TRUE(Emrys::constrain(filter.state(), onRoad));
+
+    // snippet: constrain-across
+    // Half a second ahead, p + v / 2, it is on the road too.
+    auto const ahead = Emrys::equality<Position, Velocity>(
+        Eigen::RowVector4d{0.5, -1.0, 0.25, -0.5},
+        Eigen::Matrix<double, 1, 1>{0.0});
+    // end snippet: constrain-across
+
+    ASSERT_TRUE(Emrys::constrain(filter.state(), ahead));
+    Eigen::Vector4d const x = filter.state().mean();
+    EXPECT_NEAR(0.5 * (x(0) + 0.5 * x(2)) - (x(1) + 0.5 * x(3)), 0.0, 1e-12);
+}
+
+}  // namespace constraining
 
 }  // namespace

@@ -6,7 +6,7 @@
  * the ReductionPolicy and MixtureReductionPolicy concepts a filter's update() requires of its policy, which a
  * policy of the user's own meets [user-extension-points], and
  * filterUpdate(), which turns an update into the FilterUpdate a filter returns. Read
- * Consistency.h next.
+ * Constraint.h next.
  */
 
 #include <array>

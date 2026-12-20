@@ -1,5 +1,5 @@
 // The constants and scalar functions of Core/Math.h: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(),
-// erfcOf(), floorOf(), isFinite(), and isNaN() in each scalar kind they serve, a floating-point type, Eigen's
+// erfcOf(), erfOf(), floorOf(), isFinite(), and isNaN() in each scalar kind they serve, a floating-point type, Eigen's
 // AutoDiffScalar, and a scalar whose literal type is itself, standing in for a multiprecision type; and
 // compileTimeSqrt(), in double.
 
@@ -81,6 +81,15 @@ erfc(Extended x)
 {
     ++erfcCalls;
     return Extended{std::erfc(x.value)};
+}
+
+int erfCalls = 0;
+
+Extended
+erf(Extended x)
+{
+    ++erfCalls;
+    return Extended{std::erf(x.value)};
 }
 
 }  // namespace
@@ -260,6 +269,30 @@ TEST(Math, ErfcOfInEachScalarKind)
     Dual const value = Emrys::erfcOf<Dual>(x + y);
     double const slope = -2 / std::sqrt(std::numbers::pi) * std::exp(-0.75 * 0.75);
     EXPECT_EQ(value.value(), std::erfc(atRunTime(0.75)));
+    EXPECT_NEAR(value.derivatives()(0), slope, 1e-16);
+    EXPECT_NEAR(value.derivatives()(1), 2 * slope, 1e-16);
+}
+
+// erfOf() is std::erf for floating-point scalars, the scalar's own erf otherwise, and for an AutoDiffScalar the
+// value's erf with derivatives scaled by 2 exp(-x^2) / sqrt(pi), an expression of Duals converting to a Dual first.
+TEST(Math, ErfOfInEachScalarKind)
+{
+    double const tiny = atRunTime(1e-20);
+    float const negative = atRunTime(-1.5f);
+    long double const half = atRunTime(0.5L);
+    EXPECT_EQ(Emrys::erfOf<double>(tiny), std::erf(tiny));
+    EXPECT_EQ(Emrys::erfOf<float>(negative), std::erf(negative));
+    EXPECT_EQ(Emrys::erfOf<long double>(half), std::erf(half));
+
+    erfCalls = 0;
+    EXPECT_EQ(Emrys::erfOf<Extended>(Extended{half}).value, std::erf(half));
+    EXPECT_EQ(erfCalls, 1);
+
+    auto const x = Dual{atRunTime(0.25), Eigen::Vector2d{1.0, 0.0}};
+    auto const y = Dual{atRunTime(0.5), Eigen::Vector2d{0.0, 2.0}};
+    Dual const value = Emrys::erfOf<Dual>(x + y);
+    double const slope = 2 / std::sqrt(std::numbers::pi) * std::exp(-0.75 * 0.75);
+    EXPECT_EQ(value.value(), std::erf(atRunTime(0.75)));
     EXPECT_NEAR(value.derivatives()(0), slope, 1e-16);
     EXPECT_NEAR(value.derivatives()(1), 2 * slope, 1e-16);
 }

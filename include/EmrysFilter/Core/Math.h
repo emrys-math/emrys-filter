@@ -5,7 +5,7 @@
  * accepts, where the standard library and Eigen serve only some of them. Library code calls these
  * rather than their \c std:: or \c Eigen::numext:: counterparts, and they are public so that a
  * user's function evaluated in such a scalar, such as a measurement under \c methods::linearized(), can
- * too: pi(), log2Pi(), logGamma(), logOnePlus(), erfcOf(), isFinite(), isNaN(), and allFinite().
+ * too: pi(), log2Pi(), logGamma(), logOnePlus(), erfcOf(), erfOf(), isFinite(), isNaN(), and allFinite().
  *
  * <b>Why this header exists.</b> Every distribution, model, and filter takes a \c Scalar, and
  * RealScalar admits any real number type, not only \c float, \c double, and <tt>long
@@ -291,6 +291,38 @@ erfcOf(std::type_identity_t<Scalar> const & x)
     else
     {
         return erfc(x);
+    }
+}
+
+/** \ingroup Core
+ * \returns \f$ \operatorname{erf}(x) \f$, the [error function](https://en.wikipedia.org/wiki/Error_function), as a
+ * \a Scalar, accurate where it is small, as <tt>1 - erfcOf(x)</tt> is not.
+ *
+ * In place of \c Eigen::numext::erf, which \c AutoDiffScalar lacks. A floating-point \a Scalar takes \c std::erf. An
+ * \c Eigen::AutoDiffScalar takes its value's and carries the derivatives by
+ * \f$ \tfrac{d}{dx} \operatorname{erf}(x) = \tfrac{2}{\sqrt\pi} e^{-x^2} \f$. Any other scalar calls its own \c erf,
+ * found by argument-dependent lookup.
+ *
+ * \a Scalar is not deduced, as for logGamma(): a call names it, as in <tt>erfOf<Scalar>(x)</tt>.
+ */
+template <typename Scalar>
+[[nodiscard]] Scalar
+erfOf(std::type_identity_t<Scalar> const & x)
+{
+    if constexpr (std::floating_point<Scalar>)
+    {
+        return std::erf(x);
+    }
+    else if constexpr (internal::isAutoDiffScalar<Scalar>)
+    {
+        using Real = typename Scalar::Real;
+        Real const v = x.value();
+        Real const slope = Real(2) / std::sqrt(std::numbers::pi_v<Real>) * std::exp(-v * v);
+        return Scalar{erfOf<Real>(v), slope * x.derivatives()};
+    }
+    else
+    {
+        return erf(x);
     }
 }
 

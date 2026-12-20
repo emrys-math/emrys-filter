@@ -221,6 +221,8 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/consider_root_forms.cpp
     Models/consider_ud_form.cpp
     Models/consider_selections.cpp
+    Models/constraints.cpp
+    Models/constraints_particles.cpp
     Models/linearization_forms.cpp
     Models/iterated.cpp
     Models/iterated_posterior_linearization.cpp

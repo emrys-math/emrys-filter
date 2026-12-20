@@ -46,6 +46,11 @@ namespace Emrys
 template <typename Grid_, typename Model_, typename Covariance_, typename Method_, typename Upkeep_>
 class RbPointMassFilter;
 
+namespace internal
+{
+struct ConstraintAccess;
+}  // namespace internal
+
 template <
     typename Grid_,
     typename Covariance_ = SharedCovariance,
@@ -505,6 +510,8 @@ public:
     }
 
 private:
+
+    friend struct internal::ConstraintAccess;  ///< constrain() projects a point grid's centers
 
     /** Tags the constructor that takes the covariances as a list, whatever the form. */
     struct Parts
@@ -1360,6 +1367,8 @@ private:
     /** A density checks the stamp. */
     template <typename>
     friend class internal::ValuesCheck;
+
+    friend struct internal::ConstraintAccess;  ///< constrain() weights the cells and conditions their Gaussians
 
     /** The cells' distributions' store. */
     using ConditionalsType = internal::Conditionals<RestSpace, Covariance_, Scalar, allocator_type, ConditionalType>;

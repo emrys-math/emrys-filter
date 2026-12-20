@@ -1,11 +1,11 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
 // NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
-// TimeDerivatives.h): each case
+// TimeDerivatives.h, Constraint.h): each case
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
-// [consider-states].
+// [consider-states] and [state-constraints].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -3748,6 +3748,136 @@ insertByIterated()
         Emrys::outputSpace(Landmark{})
     );
     Emrys::insert<Landmarks>(state, 0, methods::iterated(), placed);
+}
+#endif
+
+// Constraints on a filter's state (Constraint.h, decisions.md [state-constraints]). Each case takes its state by
+// reference, so that it constructs none.
+
+struct Limb : Emrys::Composite<Position, Velocity>
+{};
+
+using Moving = Emrys::Composite<Position, Velocity>;
+using Limbed = Emrys::Composite<Limb, Speed>;
+using TurningBody = Emrys::Composite<Position, Velocity, Attitude>;
+using Row2 = Eigen::RowVector2d;
+using Row4 = Eigen::RowVector4d;
+using One = Eigen::Matrix<double, 1, 1>;
+
+#if defined(CONSTRAINT_OF_NO_BLOCK)  // static_assert: Constraint.h: a constraint names at least one block of the state
+[[maybe_unused]] auto const none = Emrys::equality<>(Row2{1.0, 1.0}, One{0.0});
+#endif
+
+#if defined(CONSTRAINT_OF_A_BLOCK_TWICE)  // static_assert: Constraint.h: a constraint names each block once
+[[maybe_unused]] auto const twice = Emrys::equality<Position, Position>(Row4{1.0, 0.0, -1.0, 0.0}, One{0.0});
+#endif
+
+#if defined(CONSTRAINT_IN_EACH_REPETITION)  // static_assert: Constraint.h: a constraint names a whole block, not a
+                                            // block inside each repetition of a repeated one
+[[maybe_unused]] auto const each = Emrys::equality<Emrys::TagPath<Fixes, Fix>>(Row2{1.0, 0.0}, One{0.0});
+#endif
+
+#if defined(CONSTRAINT_ON_A_PERIODIC_BLOCK)  // static_assert: Constraint.h: a constraint names only blocks whose
+                                             // values form a vector space
+[[maybe_unused]] auto const periodic = Emrys::equality<Heading>(One{1.0}, One{0.0});
+#endif
+
+#if defined(CONSTRAINT_ON_A_GROUP_BLOCK)  // static_assert: Constraint.h: a constraint names only blocks whose values
+                                          // form a vector space
+[[maybe_unused]] auto const group = Emrys::equality<Attitude>(Eigen::RowVector3d{1.0, 0.0, 0.0}, One{0.0});
+#endif
+
+#if defined(CONSTRAINT_VALUES_IN_A_ROW)  // static_assert: Constraint.h: a constraint's values are a column vector
+[[maybe_unused]] auto const valuesInARow = Emrys::equality<Position>(Eigen::Matrix2d::Identity(), Row2{0.0, 0.0});
+#endif
+
+#if defined(CONSTRAINT_BOUNDS_IN_A_ROW)  // static_assert: Constraint.h: a constraint's bounds are column vectors
+[[maybe_unused]] auto const boundsInARow =
+    Emrys::inequality<Position>(Eigen::Matrix2d::Identity(), Row2{0.0, 0.0}, Row2{1.0, 1.0});
+#endif
+
+#if defined(CONSTRAINT_ON_A_BLOCK_NOT_IN_THE_STATE)  // static_assert: Constraint.h: a path of a constraint names no
+                                                     // block of the state
+[[maybe_unused]] void
+constrainABlockNotInTheState(Emrys::GaussianParams<Moving> & state)
+{
+    [[maybe_unused]] auto const constrained = Emrys::constrain(state, Emrys::equality<Speed>(One{1.0}, One{0.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_ON_A_BLOCK_AND_ITS_PART)  // static_assert: Constraint.h: a block of a constraint lies in
+                                                 // another it names
+[[maybe_unused]] void
+constrainABlockAndItsPart(Emrys::GaussianParams<Limbed> & state)
+{
+    [[maybe_unused]] auto const constrained = Emrys::constrain(
+        state,
+        Emrys::equality<Limb, Emrys::TagPath<Limb, Position>>(Eigen::Matrix<double, 1, 6>::Ones(), One{0.0})
+    );
+}
+#endif
+
+#if defined(CONSTRAINT_ON_AN_INFORMATION_FORM)  // static_assert: Constraint.h: an information form takes no
+                                                // constraint
+[[maybe_unused]] void
+constrainAnInformationForm(Emrys::InfoGaussianParams<Moving> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, 1.0}, One{0.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_ON_A_SQRT_INFORMATION_FORM)  // static_assert: Constraint.h: an information form takes no
+                                                    // constraint
+[[maybe_unused]] void
+constrainASqrtInformationForm(Emrys::SqrtInfoGaussianParams<Moving> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::inequality<Position>(Row2{1.0, 1.0}, One{0.0}, One{1.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_ACROSS_THE_SAMPLED_BLOCK)  // static_assert: Constraint.h: a constraint on a
+                                                  // Rao-Blackwellized state names blocks of its sampled or gridded
+                                                  // block alone, or of the rest alone
+[[maybe_unused]] void
+constrainAcrossTheSampledBlock(Emrys::ParticleGaussianParams<Moving, Position> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::equality<Position, Velocity>(Row4{1.0, 0.0, -1.0, 0.0}, One{0.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_INEQUALITY_ON_A_SHARED_REST)  // static_assert: Constraint.h: a truncation gives each point a
+                                                     // covariance of its own
+[[maybe_unused]] void
+constrainASharedRestByAnInequality(Emrys::ParticleGaussianParams<Moving, Position, Emrys::SharedCovariance> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::inequality<Velocity>(Row2{1.0, 0.0}, One{0.0}, One{1.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_ON_A_SHARED_REST_WITH_A_RESET)  // static_assert: Constraint.h: the reset after a projection
+                                                       // depends on each point's step
+[[maybe_unused]] void
+constrainASharedRestWithAReset(Emrys::ParticleGaussianParams<TurningBody, Position, Emrys::SharedCovariance> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::equality<Velocity>(Row2{1.0, -1.0}, One{0.0}));
+}
+#endif
+
+#if defined(CONSTRAINT_EQUALITY_ON_A_REGULAR_GRID)  // static_assert: Constraint.h: a regular grid's centers are
+                                                    // fixed by its first center, its spacing, and its counts
+using RegularGrid =
+    decltype(Emrys::regularGrid<Moving, Position>(Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {2, 2}));
+
+[[maybe_unused]] void
+constrainTheCentersOfARegularGrid(Emrys::GridGaussianParams<RegularGrid> & state)
+{
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, -1.0}, One{0.0}));
 }
 #endif
 

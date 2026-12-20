@@ -57,6 +57,8 @@ class RbParticleFilter;
 namespace internal
 {
 
+struct ConstraintAccess;
+
 /** The particles of a ParticleGaussianParams, as the points of a Rao-Blackwellized state (see withPoint()). */
 template <typename Space_, typename Split, typename Particles>
 class ParticlePoints
@@ -635,6 +637,8 @@ private:
     /** A density checks the stamp. */
     template <typename>
     friend class internal::ValuesCheck;
+
+    friend struct internal::ConstraintAccess;  ///< constrain() moves the particles and conditions their Gaussians
 
     /** The particles' distributions' store. */
     using ConditionalsType = internal::Conditionals<RestSpace, Covariance_, Scalar_, Allocator_, ConditionalType>;

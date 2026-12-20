@@ -31,6 +31,7 @@ set(EMRYS_FILTER_USER_PAGES
   upkeep.md
   linearizing-about.md
   considering.md
+  constraints.md
   smoothers.md
   checking.md
   trust.md

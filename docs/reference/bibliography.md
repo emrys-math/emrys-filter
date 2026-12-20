@@ -148,6 +148,9 @@ N. J. Gordon, D. J. Salmond, and A. F. M. Smith. Novel approach to nonlinear/non
 \anchor Grassmann1985
 W. K. Grassmann, M. I. Taksar, and D. P. Heyman. Regenerative analysis and steady state distributions for Markov chains. *Operations Research*, 33(5):1107–1116, 1985. [doi:10.1287/opre.33.5.1107](https://doi.org/10.1287/opre.33.5.1107). **Not read.** The GTH algorithm, as the code implements it (%Gaussian elimination of the states from the last, the diagonal never read), is described in Q. Bu and Y. Q. Zhao, GTH algorithm, censored Markov chains, and RG-factorization in block-form, [arXiv:2604.14347](https://arxiv.org/abs/2604.14347), §2. No free copy found.
 
+\anchor Gupta2007
+N. Gupta and R. Hauser. Kalman filtering with equality and inequality state constraints. Technical Report NA-07/18, Oxford University Computing Laboratory, 2007. No DOI. The projection of a state estimate onto linear equality constraints in the metric of the inverse covariance, and its covariance, §3.1, eqs. (3.4)–(3.9), which constrain() applies to an equality; footnote 9 gives its equivalence to a measurement with no noise. Free: [PDF](https://www.cs.ox.ac.uk/files/728/NA-07-18.pdf).
+
 \anchor Hartley2020
 R. Hartley, M. Ghaffari, R. M. Eustice, and J. W. Grizzle. Contact-aided invariant extended Kalman filtering for robot state estimation. *The International Journal of Robotics Research*, 39(4):402–430, 2020. [doi:10.1177/0278364919894385](https://doi.org/10.1177/0278364919894385). The invariant filter of a legged robot, whose state keeps the position of each foot in contact inside the group, so that the group's size changes as feet touch down and lift. Free: [arXiv](https://arxiv.org/abs/1904.09251). **Not read.** The library takes no algorithm from it: it is the use that PoseGroup's run-time size is designed for [pose-groups].
 
@@ -309,6 +312,12 @@ J. H. Seago and D. A. Vallado. Goodness-of-fit tests for sequential orbit determ
 
 \anchor Silverman1986
 B. W. Silverman. *Density Estimation for Statistics and Data Analysis*. Chapman and Hall, 1986. [doi:10.1201/9781315140919](https://doi.org/10.1201/9781315140919). The DOI is the electronic edition of 2018. **Not read.** Described in [Multivariate kernel density estimation](https://en.wikipedia.org/wiki/Multivariate_kernel_density_estimation#Rule_of_thumb), with a diagonal bandwidth where the library takes the data's covariance. No free copy found.
+
+\anchor Simon2002
+D. Simon and T. L. Chia. Kalman filtering with state equality constraints. *IEEE Transactions on Aerospace and Electronic Systems*, 38(1):128–136, 2002. [doi:10.1109/7.993234](https://doi.org/10.1109/7.993234). The projection of a %Gaussian estimate onto linear equality constraints, which constrain() applies to an equality. **Not read.** As given in \ref Gupta2007 "Gupta and Hauser (2007)", §3.1. Free: [Cleveland State University](https://engagedscholarship.csuohio.edu/enece_facpub/158).
+
+\anchor Simon2010
+D. Simon and D. L. Simon. Constrained Kalman filtering via density function truncation for turbofan engine health estimation. *International Journal of Systems Science*, 41(2):159–171, 2010. [doi:10.1080/00207720903042970](https://doi.org/10.1080/00207720903042970). The truncation of a %Gaussian estimate at linear inequality constraints, one at a time, which constrain() applies to an inequality. The code was implemented from the NASA report of the same title (NASA/TM-2006-214129, 2006), eqs. (3)–(16), whose equation numbers the comments give; its eq. (11) writes \f$ e^{-t^2/2} \f$ where the error function has \f$ e^{-t^2} \f$. Free: [NASA report](https://ntrs.nasa.gov/api/citations/20060012173/downloads/20060012173.pdf).
 
 \anchor Smidl2013
 V. Šmídl and M. Gašperin. Rao-Blackwellized point mass filter for reliable state estimation. In *Proceedings of the 16th International Conference on Information Fusion*, pages 312–318, 2013. No DOI. **Not read.** Described in \ref Pocoma2023 "Pocoma et al. (2023)", §II-D. No free copy found.
