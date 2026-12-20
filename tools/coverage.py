@@ -33,9 +33,8 @@ With --doxygen, the XML directory of a Doxygen build of the headers (docs/CMakeL
 checks that the tests instantiate every public entity: each function with a body outside
 Emrys::internal, public in its class, is instantiated when some instantiation the programs hold
 begins inside its body. A class counts through its member functions, and a concept, alias, or
-variable has no code to measure. A function whose body is a static_assert of internal::alwaysFalse,
-or of internal::noSensorFor, sensor()'s variadic form of it, is a claimed compile error, the
-negative compile tests' to check, not the instantiations'.
+variable has no code to measure. A function whose body is a static_assert of internal::alwaysFalse
+is a claimed compile error, the negative compile tests' to check, not the instantiations'.
 
 Prints a Markdown table by layer, the files with the most regions not executed, and the number of
 negative compile tests in the sources, which the compile-errors presets run, and appends them to
@@ -62,7 +61,7 @@ HEADERS = REPOSITORY / 'include' / 'EmrysFilter'
 LAYERS = ['Core', 'Spaces', 'Distributions', 'Models', 'Filters', 'Smoothers', 'Checks']
 UMBRELLA = 'umbrella headers'
 # The variables that are false for every argument, whose static_assert makes a claimed compile error.
-ALWAYS_FALSE = ('internal::alwaysFalse<', 'internal::noSensorFor<')
+ALWAYS_FALSE = ('internal::alwaysFalse<',)
 # llvm-cov's RegionKind for code, as against gaps and skipped code, and for a macro's use.
 CODE_REGION = 0
 EXPANSION_REGION = 1
@@ -191,13 +190,16 @@ def tables(export, lcov):
         expansions, code = code_regions(function)
         if not code:
             continue
-        # A function's first code region is its body, in its own file.
+        # A function's first code region is in its own file: its body, or a constructor's first member initializer.
         first = code[0]
         home = filenames[first[5]]
         if area(home) is None:
             continue
         starts[home].add(first[0])
-        key = f'{home}:{first[0]}:{first[1]}'
+        # A function is keyed by its body, the region of its file that ends last: the copy of a constructor that no
+        # program calls has no regions for its member initializers, so its first region is the body.
+        body = min((r for r in code if r[5] == first[5]), key=lambda r: (-r[2], -r[3], r[0], r[1]))
+        key = f'{home}:{body[0]}:{body[1]}'
         functions[key] = functions.get(key, False) or function['count'] > 0
         name = function['name']
         instantiations[name] = [area(home), (name in instantiations and instantiations[name][1])
