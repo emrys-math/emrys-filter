@@ -219,10 +219,6 @@ private:
 namespace internal
 {
 
-/** False for every type: makes a static_assert in a template depend on its parameter. */
-template <typename>
-inline constexpr bool alwaysFalse = false;
-
 /** What a divergence with no closed form returns. It converts to any type, so that a call that
  * keeps the result fails only at the static_assert that names the estimator, and it names no
  * scalar, so that a \c float build holds no \c double [embedded-builds]. The conversion is

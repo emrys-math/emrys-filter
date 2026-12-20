@@ -460,7 +460,7 @@ public:
     factorize(R const & /*repair*/) const
     {
         static_assert(
-            sizeof(R) == 0,
+            internal::alwaysFalse<R>,
             "a square-root form's root is positive semidefinite by construction and has no repair; repairing a "
             "covariance is the covariance form's (decisions.md [gaussian-forms])"
         );

@@ -419,7 +419,7 @@ class SwitchingModel
     using Leaves = internal::MotionLeaves<Motion_>;
 
     /** whether each model is fixed-step, bound to a space or not yet */
-    static constexpr auto LeavesFixed = []<typename... Ms>(std::tuple<Ms...> *) {
+    static constexpr auto LeavesFixed = []<typename... Ms>(std::tuple<Ms...> *) consteval {
         return std::array<bool, sizeof...(Ms)>{(isFixedStep<Ms> || isUnboundStep<Ms>)...};
     }(static_cast<Leaves *>(nullptr));
 
@@ -499,7 +499,7 @@ public:
         , m_motion{motion}
     {
         static_assert(
-            sizeof(Chain) == 0,
+            internal::alwaysFalse<Chain>,
             "a MarkovChain moves the mode one step whatever the time step: give models stepped by a time step a "
             "ContinuousTimeMarkovChain, or make them fixed-step with fixedStep(model, dt)"
         );

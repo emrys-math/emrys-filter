@@ -3674,14 +3674,14 @@ public:
      * those whose Jacobian the model shares; every block of a whole-input model's input, its one block
      */
     template <std::size_t Blocks, bool Shared = true>
-    [[nodiscard]] static constexpr std::array<bool, Blocks>
+    [[nodiscard]] static consteval std::array<bool, Blocks>
     factoredBlocks()
     {
         std::array<bool, Blocks> wanted{};
         if constexpr (!Whole && Blocks == ItemCount)
         {
             using SharedArgument = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
-            [&]<std::size_t... I>(std::index_sequence<I...>) {
+            [&]<std::size_t... I>(std::index_sequence<I...>) consteval {
                 ((wanted[I] = itemFactored<I>() && (Shared || !sharedNames<SharedArgument, Name<I>>)), ...);
             }(std::make_index_sequence<ItemCount>{});
         }
@@ -3842,7 +3842,7 @@ public:
     affineShared() const
     {
         auto result = noSharedCoordinates<affineSize(), affineMaxSize()>();
-        constexpr bool Any = []<std::size_t... I>(std::index_sequence<I...>) {
+        constexpr bool Any = []<std::size_t... I>(std::index_sequence<I...>) consteval {
             return ((itemFactored<I>() && sameJacobianAtEachPoint<Model, Name<I>>) || ... || false);
         }(std::make_index_sequence<ItemCount>{});
         if constexpr (Any)

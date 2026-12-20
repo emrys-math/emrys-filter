@@ -707,7 +707,7 @@ public:
     mixedSecondDifferences(Eigen::Index /*k*/ = 0) const
     {
         static_assert(
-            !std::is_same_v<Unused, Unused>,
+            internal::alwaysFalse<Unused>,
             "mixedSecondDifferences() is kept by a transform whose model declares affine(), whose points carry its "
             "Jacobian in those coordinates; without affine() there is no mixed block"
         );

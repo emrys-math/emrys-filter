@@ -335,7 +335,7 @@ struct StaticLayout
     bool known = Size != Eigen::Dynamic;  ///< whether every coordinate is known
 
     /** Takes \a rows after the coordinates taken, or marks the layout not known if they are not known */
-    constexpr void
+    consteval void
     take(StaticRows rows)
     {
         if (!known || !rows.known() || count + std::size_t(rows.size) > indices.size())
@@ -383,7 +383,7 @@ struct StaticReadLayout<Space, std::tuple<Items...>>
 
     /** Takes into \a layout the rows of item \a Item, a block named by its path. */
     template <bool Difference, typename It, int N>
-    static constexpr void
+    static consteval void
     takeBlock(StaticLayout<N> & layout)
     {
         if constexpr (It::Selected)
@@ -399,7 +399,7 @@ struct StaticReadLayout<Space, std::tuple<Items...>>
 
     /** Takes into \a layout the rows of item \a J, if it is a vector of the pose that is item \a K's unit. */
     template <bool Difference, std::size_t K, std::size_t J, int N>
-    static constexpr void
+    static consteval void
     takeVector(StaticLayout<N> & layout)
     {
         if constexpr (SameUnit<J, K> && itemPosePart<Space, Item<J>>() == PosePart::vectors)
@@ -410,7 +410,7 @@ struct StaticReadLayout<Space, std::tuple<Items...>>
 
     /** Takes into \a layout the rows of item \a K's unit, where \a K is the first item of it. */
     template <bool Difference, std::size_t K, int N>
-    static constexpr void
+    static consteval void
     takeUnit(StaticLayout<N> & layout)
     {
         using Unit = UnitOfItem<K>;
@@ -425,7 +425,7 @@ struct StaticReadLayout<Space, std::tuple<Items...>>
             constexpr int rotation =
                 Difference ? Smaller::RotationDifferenceDimension : Smaller::RotationValueDimension;
             layout.take(pose.known() ? StaticRows{pose.start, rotation} : StaticRows{});
-            [&]<std::size_t... J>(std::index_sequence<J...>) {
+            [&]<std::size_t... J>(std::index_sequence<J...>) consteval {
                 (takeVector<Difference, K, J>(layout), ...);
             }(std::make_index_sequence<sizeof...(Items)>{});
         }
@@ -433,13 +433,13 @@ struct StaticReadLayout<Space, std::tuple<Items...>>
 
     /** \returns the layout of the \a N coordinates read, in values or, if \a Difference, in differences */
     template <bool Difference, int N>
-    [[nodiscard]] static constexpr StaticLayout<N>
+    [[nodiscard]] static consteval StaticLayout<N>
     compute()
     {
         StaticLayout<N> layout;
         if constexpr (N != Eigen::Dynamic)
         {
-            [&]<std::size_t... K>(std::index_sequence<K...>) {
+            [&]<std::size_t... K>(std::index_sequence<K...>) consteval {
                 (takeUnit<Difference, K>(layout), ...);
             }(std::make_index_sequence<sizeof...(Items)>{});
             layout.known = layout.known && layout.count == layout.indices.size();
@@ -1807,14 +1807,14 @@ public:
      * whole-state model's input, which is its one block
      */
     template <std::size_t Blocks, bool Shared = true>
-    [[nodiscard]] static constexpr std::array<bool, Blocks>
+    [[nodiscard]] static consteval std::array<bool, Blocks>
     factoredBlocks()
     {
         std::array<bool, Blocks> wanted{};
         if constexpr (Blocks == ItemCount)
         {
             using SharedArgument = typename Model::template NamedArgumentType<NamedArgumentKind::sharedJacobians>;
-            [&]<std::size_t... I>(std::index_sequence<I...>) {
+            [&]<std::size_t... I>(std::index_sequence<I...>) consteval {
                 ((wanted[I] =
                       itemFactored<I>() && (Shared || !sharedNames<SharedArgument, typename Item<I>::NameType>)),
                  ...);
@@ -1832,13 +1832,13 @@ public:
      * whole-state model's input, which is its one block
      */
     template <std::size_t Blocks>
-    [[nodiscard]] static constexpr std::array<bool, Blocks>
+    [[nodiscard]] static consteval std::array<bool, Blocks>
     spreadBlocks()
     {
         std::array<bool, Blocks> wanted{};
         if constexpr (Blocks == ItemCount)
         {
-            [&]<std::size_t... I>(std::index_sequence<I...>) {
+            [&]<std::size_t... I>(std::index_sequence<I...>) consteval {
                 ((wanted[I] = inState(I) || argumentIsUncertain(I)), ...);
             }(std::make_index_sequence<ItemCount>{});
         }
@@ -2152,7 +2152,7 @@ public:
     affineShared() const
     {
         auto result = noSharedCoordinates<affineSize(), affineMaxSize()>();
-        constexpr bool Any = []<std::size_t... I>(std::index_sequence<I...>) {
+        constexpr bool Any = []<std::size_t... I>(std::index_sequence<I...>) consteval {
             return ((itemFactored<I>() && sameJacobianAtEachPoint<Model, typename Item<I>::NameType>) || ... || false);
         }(std::make_index_sequence<ItemCount>{});
         if constexpr (Any)

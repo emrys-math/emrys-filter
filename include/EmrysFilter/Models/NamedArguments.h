@@ -720,7 +720,7 @@ inline constexpr bool isAffineOffset<AffineOffset<Parts...>> = true;
  * path value, and nothing for a constant item or an offset
  */
 template <typename Item>
-[[nodiscard]] auto
+[[nodiscard]] consteval auto
 pointNameOf(Item const *)
 {
     if constexpr (PathValue<Item>)
@@ -905,12 +905,12 @@ inline constexpr bool isSharedItem<SharedItem<Name>> = true;
 
 /** \returns \a item as the tuple of the shared names it gives affine() */
 template <typename Item>
-[[nodiscard]] auto
+[[nodiscard]] consteval auto
 sharedNameOf(Item const *)
 {
     if constexpr (isSharedItem<Item>)
     {
-        return []<typename Name>(SharedItem<Name> const *) {
+        return []<typename Name>(SharedItem<Name> const *) consteval {
             return std::tuple<Name>{};
         }(static_cast<Item const *>(nullptr));
     }

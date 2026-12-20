@@ -714,23 +714,24 @@ rewrittenArgument(Named const & named)
     }
 }
 
-/** \returns the reads() named argument among \a namedArguments */
+/** \returns the position of the reads() named argument among \a NamedArguments */
 template <typename... NamedArguments>
-[[nodiscard]] auto const &
-readsAmong(NamedArguments const &... namedArguments)
+[[nodiscard]] consteval std::size_t
+readsArgumentPosition()
 {
-    auto const all = std::tie(namedArguments...);
-    constexpr std::size_t I = [] {
-        constexpr bool found[] = {isReadsArgument<NamedArguments>...};
-        std::size_t i = 0;
-        while (!found[i])
-        {
-            ++i;
-        }
-        return i;
-    }();
-    return std::get<I>(all);
+    constexpr bool found[] = {isReadsArgument<NamedArguments>...};
+    std::size_t i = 0;
+    while (!found[i])
+    {
+        ++i;
+    }
+    return i;
 }
+
+/** The type of the reads() named argument among \a NamedArguments. */
+template <typename... NamedArguments>
+using ReadsArgumentAmong =
+    std::tuple_element_t<readsArgumentPosition<NamedArguments...>(), std::tuple<NamedArguments...>>;
 
 /** \returns the affine() named argument with constant items among \a namedArguments */
 template <typename... NamedArguments>
@@ -769,7 +770,7 @@ withAffineConstants(Make const & make, F && function, NamedArguments const &... 
         "a model with a function takes on<Name>(H) of one input in affine(); onEach() and a selection of "
         "repetitions are a model's without one"
     );
-    using InnerIn = typename std::remove_cvref_t<decltype(readsAmong(namedArguments...))>::InputSpace;
+    using InnerIn = typename ReadsArgumentAmong<NamedArguments...>::InputSpace;
     using Function = typename AffineArgument::template FunctionOf<std::decay_t<F>, InnerIn>;
     return make(
         Function{std::forward<F>(function), affineArgument.constants, affineArgument.offset},

@@ -1480,7 +1480,7 @@ struct StaticRows
     int size = 0;    ///< the number of rows
 
     /** \returns whether the rows are known */
-    [[nodiscard]] constexpr bool
+    [[nodiscard]] consteval bool
     known() const
     {
         return start >= 0;

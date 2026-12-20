@@ -551,11 +551,17 @@ tagConditional(Space const & space, Condition condition, Choice const & repetiti
     return condition(target, given, rest, pathChoiceSubspace<GivenPath>(space, repetitions));
 }
 
+/** Whether the TagPath \a Path runs through a repeated block: one of its tags is one. */
+template <typename Path>
+inline constexpr bool tagsRunThroughRepeated = false;
+
+/** Whether the TagPath of \a Tags runs through a repeated block: one of \a Tags is one. */
+template <typename... Tags>
+inline constexpr bool tagsRunThroughRepeated<TagPath<Tags...>> = (IsRepeated<Tags> || ...);
+
 /** Whether the path \a P (a tag or a TagPath) runs through a repeated block: one of its tags is one. */
 template <typename P>
-inline constexpr bool runsThroughRepeated = withPathTags<P>([]<typename... Tags>() {
-    return (IsRepeated<Tags> || ...);
-});
+inline constexpr bool runsThroughRepeated = tagsRunThroughRepeated<AsTagPath<P>>;
 
 /** \returns the difference indices in \a space of the blocks named by the paths \a RowPath and
  * \a ColPath, as a pair, where \a choices select repetitions: one choice for each of the two paths

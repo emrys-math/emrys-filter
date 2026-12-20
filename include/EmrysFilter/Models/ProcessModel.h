@@ -3847,7 +3847,7 @@ public:
     {
         using Matrix = typename Moments<Out, Scalar>::MatrixType;
         Eigen::Index const n = differenceDimension(outSpace);
-        constexpr bool Diagonal = []<std::size_t... I>(std::index_sequence<I...>) {
+        constexpr bool Diagonal = []<std::size_t... I>(std::index_sequence<I...>) consteval {
             return (DiagonalExpression<PartNoise<I, Scalar, Out>> && ...);
         }(std::index_sequence_for<Models...>{});
         if constexpr (Diagonal)
@@ -6367,9 +6367,10 @@ private:
             // state's, in the columns of each block read through the read indices. The loops are plain
             // ones over the items of reads() behind the blocks read: MSVC 19.5x fails with an internal
             // error on a lambda per block in a pack expansion here.
-            std::array<std::size_t, StateCount> const items = []<std::size_t... I>(std::index_sequence<I...>) {
-                return std::array<std::size_t, StateCount>{stateItems(I)...};
-            }(std::make_index_sequence<StateCount>{});
+            constexpr std::array<std::size_t, StateCount> items =
+                []<std::size_t... I>(std::index_sequence<I...>) consteval {
+                    return std::array<std::size_t, StateCount>{stateItems(I)...};
+                }(std::make_index_sequence<StateCount>{});
             for (Eigen::Index r = 0; r < m_writeDifferenceIndices.size(); ++r)
             {
                 f.row(m_writeDifferenceIndices(r)).setZero();
@@ -6800,7 +6801,7 @@ enum class StepCaches : unsigned char
 /** \ingroup Models
  * \returns the caches of \a a and of \a b together
  */
-[[nodiscard]] constexpr StepCaches
+[[nodiscard]] consteval StepCaches
 operator|(StepCaches a, StepCaches b)
 {
     return StepCaches(static_cast<unsigned char>(a) | static_cast<unsigned char>(b));
@@ -6810,7 +6811,7 @@ namespace internal
 {
 
 /** \returns whether the set \a caches has \a cache */
-[[nodiscard]] constexpr bool
+[[nodiscard]] consteval bool
 holds(StepCaches caches, StepCaches cache)
 {
     return (static_cast<unsigned char>(caches) & static_cast<unsigned char>(cache)) != 0;
@@ -8568,7 +8569,7 @@ public:
         requires(!HoldsNoise)
     {
         static_assert(
-            HoldsNoise,
+            internal::alwaysFalse<Model_>,
             "the model holds no process noise to read: name it, FixedStepModel{model, space, dt, "
             "stepCaches<StepCaches::Noise>}"
         );
@@ -8590,7 +8591,7 @@ public:
         requires(!CachesTransition)
     {
         static_assert(
-            CachesTransition,
+            internal::alwaysFalse<Model_>,
             "the model holds no transition to read: name it, FixedStepModel{model, space, dt, "
             "stepCaches<StepCaches::Transition>}, for a model whose transition is fixed (FixesTransition)"
         );

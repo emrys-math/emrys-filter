@@ -89,6 +89,13 @@ concept RealScalar =
 namespace internal
 {
 
+/** False for every type: makes a static_assert in a template depend on its parameter, as a refused
+ * overload's does. tools/coverage.py counts a function whose body asserts it as a claimed compile
+ * error, not as code the tests must instantiate.
+ */
+template <typename>
+inline constexpr bool alwaysFalse = false;
+
 /** Whether \a T is an \c Eigen::AutoDiffScalar, plain or an expression.
  *
  * The functions here special-case it because it is the autodiff scalar the library itself uses

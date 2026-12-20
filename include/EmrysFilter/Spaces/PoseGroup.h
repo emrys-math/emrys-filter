@@ -640,19 +640,17 @@ public:
     }
 
     /** \returns whether the pose has children among its members */
-    [[nodiscard]] static constexpr bool
+    [[nodiscard]] static consteval bool
     hasChildren()
     {
-        return [] {
-            for (bool const child : Children)
+        for (bool const child : Children)
+        {
+            if (child)
             {
-                if (child)
-                {
-                    return true;
-                }
+                return true;
             }
-            return false;
-        }();
+        }
+        return false;
     }
 
     /** Writes \f$ x \boxplus d \f$ through \a out, column by column: \f$ x \cdot \mathrm{Exp}(d) \f$ in the local

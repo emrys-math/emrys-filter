@@ -528,7 +528,7 @@ public:
     factorize(R const & /*repair*/) const
     {
         static_assert(
-            sizeof(R) == 0,
+            internal::alwaysFalse<R>,
             "a U-D form's factors stand for a positive semidefinite covariance by construction and have no repair; "
             "repairing a covariance is the covariance form's (decisions.md [gaussian-forms])"
         );

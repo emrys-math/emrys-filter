@@ -298,7 +298,7 @@ class ByMode
     static constexpr std::size_t OtherCount = (std::size_t{0} + ... + std::size_t{isOther<Alternatives>});
 
     /// fails to compile unless the alternatives give each value of the axis exactly one alternative
-    static constexpr bool
+    static consteval bool
     checkLabels()
     {
         if constexpr (NamedAxis)

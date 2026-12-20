@@ -1388,7 +1388,7 @@ public:
     conditional(Eigen::MatrixBase<Derived> const &, Choice const &) const
     {
         static_assert(
-            std::is_void_v<Derived>,
+            internal::alwaysFalse<Derived>,
             "a product conditions on blocks, not on selected repetitions of a repeated block; convert it to a "
             "Gaussian first"
         );

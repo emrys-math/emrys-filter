@@ -1869,7 +1869,7 @@ private:
      * particle's points.
      */
     template <typename Propagate, typename... Inputs>
-    [[nodiscard]] static constexpr bool
+    [[nodiscard]] static consteval bool
     stagesPropagation()
     {
         if constexpr (Shared || (internal::cachesTransition<Model_> && sizeof...(Inputs) == 0))
