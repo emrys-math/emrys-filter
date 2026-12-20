@@ -334,6 +334,10 @@ TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
         filter.update(makeFix(z, methods::iterated(methods::linearized()), indefinite)).error(),
         GaussianError::NotPositiveDefinite
     );
+    // The unscented transform's innovation covariance, factorized as U and D, fails as well.
+    auto const unscentedIndefinite = filter.update(makeFix(z, methods::unscented(), indefinite));
+    ASSERT_FALSE(unscentedIndefinite);
+    EXPECT_EQ(unscentedIndefinite.error(), GaussianError::NotPositiveDefinite);
     // A diagonal noise's variances are the update's own factors, checked as a factorization checks its pivots.
     auto const diagonalFix = [&](Eigen::Vector2d const & variances) {
         auto const read = [](auto const & inSpace, auto const &, auto const & x) {
@@ -353,6 +357,28 @@ TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
     EXPECT_TRUE(filter.state().mean() == before.mean());
     EXPECT_TRUE(filter.state().unitUpper() == before.unitUpper());
     EXPECT_TRUE(filter.state().diagonal() == before.diagonal());
+
+    // A reading so steep that the variance of a scalar's innovation is not finite fails with NonFinite, here of a
+    // position that is uncertain, and leaves that state too.
+    auto const steep = observe(
+        methods::linearized(),
+        measurementModel(
+            [](auto const & inSpace, auto const &, auto const & x) {
+                return (1e200 * block<Position>(inSpace, x)).eval();
+            },
+            reads(path<Position>),
+            additiveNoise(Eigen::Vector2d{1.0, 1.0}.asDiagonal())
+        ),
+        z
+    );
+    auto uncertain = UdKalmanFilter{makeModel(), toUd(makeInitial()).value()};
+    auto const atFirst = uncertain.state();
+    auto const steepResult = uncertain.update(steep);
+    ASSERT_FALSE(steepResult);
+    EXPECT_EQ(steepResult.error(), GaussianError::NonFinite);
+    EXPECT_TRUE(uncertain.state().mean() == atFirst.mean());
+    EXPECT_TRUE(uncertain.state().unitUpper() == atFirst.unitUpper());
+    EXPECT_TRUE(uncertain.state().diagonal() == atFirst.diagonal());
 }
 
 // Two noiseless readings of the same coordinate: the first scalar folds into the factors, which the update changes

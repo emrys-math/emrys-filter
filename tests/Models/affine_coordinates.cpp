@@ -223,3 +223,44 @@ TEST(AffineCoordinates, AnAffineNoiseInputMatchesAdditiveNoise)
         1e-12
     );
 }
+
+// A row of the output that does not depend on the affine coordinates carries no derivatives in them, and its columns
+// of the factored Jacobian are zero: a constant second row, read at its value with noise of its own, adds nothing to
+// the update of the first.
+TEST(AffineCoordinates, AnOutputRowThatIgnoresTheAffineCoordinatesAddsNothing)
+{
+    double const r = 0.04;
+    auto const withConstantRow = measurementModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = zeros<T>(outSpace);
+            y(0) = T(block<Planar>(inSpace, x).norm()) + block<Velocity>(inSpace, x)(0);
+            y(1) = T(1.0);
+            return y;
+        },
+        reads(path<Planar>, path<Velocity>),
+        Emrys::outputSpace(Linear<2>{}),
+        additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Vector2d{r, r}.asDiagonal()}),
+        affine(path<Velocity>)
+    );
+    auto const oneRow = measurementModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return T{T(block<Planar>(inSpace, x).norm()) + block<Velocity>(inSpace, x)(0)};
+        },
+        reads(path<Planar>, path<Velocity>),
+        writes(path<Range>),
+        additiveNoise(GaussianParams<Range>{Eigen::Matrix<double, 1, 1>::Zero(), Eigen::Matrix<double, 1, 1>{r}}),
+        affine(path<Velocity>)
+    );
+    Eigen::Vector4d const mean{3.0, 4.0, 0.5, -0.2};
+    Eigen::Matrix4d root = Eigen::Matrix4d::Identity();
+    root(1, 0) = 0.3;
+    auto const prior = GaussianParams<Plane>{Plane{}, mean, root * root.transpose()};
+    auto const a = update(prior, observe(methods::unscented(), withConstantRow, Eigen::Vector2d{5.2, 1.0}));
+    auto const b = update(prior, observe(methods::unscented(), oneRow, Eigen::Matrix<double, 1, 1>{5.2}));
+    ASSERT_TRUE(a && b);
+    EXPECT_LT((a->branches.front().posterior.mean() - b->branches.front().posterior.mean()).norm(), 1e-12);
+    EXPECT_LT(
+        (a->branches.front().posterior.covarianceLower() - b->branches.front().posterior.covarianceLower()).norm(),
+        1e-12
+    );
+}

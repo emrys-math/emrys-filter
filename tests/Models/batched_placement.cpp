@@ -125,6 +125,52 @@ TEST(Batched, OnEachForwardsItsModelsJacobians)
     check(Emrys::methods::unscented(), "unscented");
 }
 
+// onEach() of a batched model whose affine() names the velocity alone: the factored unscented transform spreads its
+// points over the positions and asks each repetition for the Jacobian of its velocity alone, so the calls at the points
+// do not ask for its position's, and the linear model propagates as the per-point models do.
+TEST(Batched, OnEachAsksForTheJacobiansOfTheAffineBlocksAlone)
+{
+    auto const flight = Flight{Lead{}, Escorts{Craft{}, 3}};
+    auto const prior = spreadPrior(flight);
+    int positionUnasked = 0;
+    auto const velocityAffine = Emrys::processModel(
+        [&positionUnasked](auto const & inSpace, auto const & outSpace, auto const & x, double dt, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            Emrys::block<Position>(outSpace, Emrys::values(y)) =
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, Emrys::values(y)) = Emrys::block<Velocity>(inSpace, x);
+            Eigen::Matrix<double, 4, 2> velocity = Eigen::Matrix<double, 4, 2>::Zero();
+            velocity.topRows<2>() = dt * Eigen::Matrix2d::Identity();
+            velocity.bottomRows<2>().setIdentity();
+            Eigen::Matrix<double, 4, 2> position = Eigen::Matrix<double, 4, 2>::Zero();
+            position.topRows<2>().setIdentity();
+            positionUnasked += Emrys::wantsJacobian<Position>(y) ? 0 : 1;
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                if (Emrys::wantsJacobian<Position>(y))
+                {
+                    Emrys::jacobian<Position>(y, j) = position.cast<T>();
+                }
+                if (Emrys::wantsJacobian<Velocity>(y))
+                {
+                    Emrys::jacobian<Velocity>(y, j) = velocity.cast<T>();
+                }
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::continuousNoise(Emrys::on<Velocity>(0.05)),
+        Emrys::affine(Emrys::path<Velocity>)
+    );
+    auto const byPoint = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityModel()));
+    auto const byBatch = Emrys::blockwise(Emrys::on<Lead>(velocityModel()), Emrys::onEach<Escorts>(velocityAffine));
+    auto const propagated = Emrys::propagate(Emrys::methods::unscented(), prior, byBatch, 0.5);
+    EXPECT_GT(positionUnasked, 0);
+    expectSameGaussian(propagated, Emrys::propagate(Emrys::methods::unscented(), prior, byPoint, 0.5));
+}
+
 // onEach() places a model whose affine() names shared(path<Name>) ([affine-coordinates]): the model
 // shares the Jacobian of every block of a repetition, so the placed model shares the repeated block's,
 // which each repetition writes once; the flight is never differentiated, and propagates as the per-point

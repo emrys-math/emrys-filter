@@ -174,3 +174,179 @@ TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
     check(methods::iterated(methods::unscented(), {.tolerance = 1e-9, .maxIterations = 8}), 5);
     check(methods::iterated(methods::cubature(), {.tolerance = 1e-9, .maxIterations = 3}), 4);
 }
+
+namespace
+{
+
+// The drift of a reading: a constant item of affine() on the velocity, which the batched functions below never read.
+Eigen::Matrix<double, 1, 2> const driftColumns{{0.3, -0.2}};
+
+// The range from the origin plus the velocity's drift, batched with each point's Jacobian of the position, and the
+// drift a constant item.
+auto
+driftingRangeModel()
+{
+    return Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                double const range = p.col(j).norm();
+                Emrys::values(y)(0, j) = range;
+                if (Emrys::wantsJacobian<Position>(y))
+                {
+                    Emrys::jacobian<Position>(y, j) = (p.col(j) / range).transpose();
+                }
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::writes(Emrys::path<Range>),
+        Emrys::additiveNoise(rangeNoise()),
+        Emrys::affine(Emrys::on<Velocity>(driftColumns))
+    );
+}
+
+// A sight along a fixed line plus the velocity's drift, batched with the one Jacobian of the position written once for
+// every column, shared(path<Position>), and the drift a constant item.
+auto
+driftingSightModel()
+{
+    return Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                Emrys::values(y)(0, j) = p(0, j) - 0.5 * p(1, j);
+            }
+            if (Emrys::wantsJacobian<Position>(y))
+            {
+                Emrys::jacobian<Position>(y) = Eigen::Matrix<double, 1, 2>{{1.0, -0.5}};
+            }
+        },
+        Emrys::batched(),
+        Emrys::writesJacobians(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::writes(Emrys::path<Range>),
+        Emrys::additiveNoise(rangeNoise()),
+        Emrys::affine(Emrys::shared(Emrys::path<Position>), Emrys::on<Velocity>(driftColumns))
+    );
+}
+
+// The range from the origin and a constant second row, batched and generic in its scalar, so that Linearized
+// differentiates it: the constant row carries no derivatives.
+auto
+rangeAndConstantModel()
+{
+    return Emrys::measurementModel(
+        [](auto const & inSpace, auto const &, auto const & x, auto & y) {
+            using T = typename std::remove_cvref_t<decltype(x)>::Scalar;
+            auto const p = Emrys::block<Position>(inSpace, x);
+            for (Eigen::Index j = 0; j < x.cols(); ++j)
+            {
+                Emrys::values(y)(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
+                Emrys::values(y)(1, j) = T(1.0);
+            }
+        },
+        Emrys::batched(),
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Linear<2>{}),
+        Emrys::additiveNoise(
+            GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Vector2d{0.25, 0.01}.asDiagonal()}
+        )
+    );
+}
+
+// The two models above written as one function of a point, which reads the velocity and declares it affine, as the
+// constant item makes it in theirs, so that a sigma-point method factors it out of both alike.
+template <bool Sight>
+auto
+wholeDriftModel()
+{
+    return Emrys::measurementModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto y = Emrys::zeros<T>(outSpace);
+            auto const p = Emrys::block<Position>(inSpace, x);
+            auto const v = Emrys::block<Velocity>(inSpace, x);
+            T const seen = Sight ? T(p(0) - T(0.5) * p(1)) : T(Eigen::numext::sqrt(T(p.squaredNorm())));
+            y(0) = seen + T(0.3) * v(0) - T(0.2) * v(1);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Range>),
+        Emrys::additiveNoise(rangeNoise()),
+        Emrys::affine(Emrys::path<Velocity>)
+    );
+}
+
+}  // namespace
+
+// A batched model with a constant item of affine() updates a mixture's components in one call as the model written as
+// one function does: by Linearized, with the Jacobian of the position written per column or once for every column, and
+// the constant columns added at each column; by the unscented transform, which wants no Jacobian of either.
+TEST(BatchedAcross, MixtureFilterUpdatesThroughABatchedModelWithConstantItems)
+{
+    auto const z = Eigen::Matrix<double, 1, 1>{3.0};
+    auto const check = [&](auto const & method, auto const & batchedModel, auto const & wholeModel, char const * name) {
+        auto batchedFilter =
+            Emrys::GaussianMixtureFilter{quadraticDragModel(Emrys::batched()), makeMixture(), methods::linearized()};
+        auto wholeFilter =
+            Emrys::GaussianMixtureFilter{quadraticDragModel(Emrys::batched()), makeMixture(), methods::linearized()};
+        auto const updated = batchedFilter.update(observe(method, batchedModel, z));
+        auto const expected = wholeFilter.update(observe(method, wholeModel, z));
+        ASSERT_TRUE(updated.has_value()) << name;
+        ASSERT_TRUE(expected.has_value()) << name;
+        EXPECT_TRUE(agreesToRounding(updated->logLikelihood(), expected->logLikelihood())) << name;
+        for (Eigen::Index i = 0; i < batchedFilter.state().size(); ++i)
+        {
+            auto const & component = batchedFilter.state()[i].component;
+            auto const & reference = wholeFilter.state()[i].component;
+            EXPECT_TRUE(agreesToRounding(component.mean(), reference.mean())) << name << ' ' << i;
+            EXPECT_TRUE(agreesToRounding(component.covarianceLower(), reference.covarianceLower())) << name << ' ' << i;
+        }
+    };
+    check(methods::linearized(), driftingRangeModel(), wholeDriftModel<false>(), "range, linearized");
+    check(methods::linearized(), driftingSightModel(), wholeDriftModel<true>(), "sight, linearized");
+    check(methods::unscented(), driftingRangeModel(), wholeDriftModel<false>(), "range, unscented");
+}
+
+// The iterated update of a mixture fails with the component it cannot linearize: a range at the origin has no
+// Jacobian, so the round that evaluates that component records its failure, and the update reports it.
+TEST(BatchedAcross, MixtureFilterIteratedUpdateFailsWithAComponentItCannotLinearize)
+{
+    auto mixture = makeMixture();
+    auto atOrigin = Emrys::GaussianMixtureParams<State>{State{}};
+    for (auto const & entry : mixture)
+    {
+        atOrigin.add(entry.logWeight, entry.component.mean(), entry.component.covarianceLower());
+    }
+    atOrigin.add(std::log(0.1), Vector4{0.0, 0.0, 1.0, 1.0}, mixture[0].component.covarianceLower());
+    auto filter = Emrys::GaussianMixtureFilter{quadraticDragModel(Emrys::batched()), atOrigin, methods::linearized()};
+    auto const method = methods::iterated(methods::linearized(), {.tolerance = 1e-9, .maxIterations = 8});
+    EXPECT_FALSE(filter.update(observe(method, rangeModel(Emrys::batched()), Eigen::Matrix<double, 1, 1>{3.0})));
+}
+
+// A batched model that Linearized differentiates, with a row of its output that depends on nothing it reads, updates a
+// mixture as the model without that row does: the row has no derivatives, so its Jacobian is zero, and read at its
+// value it adds nothing.
+TEST(BatchedAcross, MixtureFilterUpdatesThroughABatchedModelWithAConstantRow)
+{
+    auto withRow =
+        Emrys::GaussianMixtureFilter{quadraticDragModel(Emrys::batched()), makeMixture(), methods::linearized()};
+    auto without =
+        Emrys::GaussianMixtureFilter{quadraticDragModel(Emrys::batched()), makeMixture(), methods::linearized()};
+    ASSERT_TRUE(withRow.update(observe(methods::linearized(), rangeAndConstantModel(), Eigen::Vector2d{3.0, 1.0})));
+    ASSERT_TRUE(
+        without.update(observe(methods::linearized(), rangeModel(Emrys::batched()), Eigen::Matrix<double, 1, 1>{3.0}))
+    );
+    for (Eigen::Index i = 0; i < withRow.state().size(); ++i)
+    {
+        EXPECT_TRUE(agreesToRounding(withRow.state()[i].logWeight, without.state()[i].logWeight)) << i;
+        EXPECT_TRUE(agreesToRounding(withRow.state()[i].component.mean(), without.state()[i].component.mean())) << i;
+        EXPECT_TRUE(agreesToRounding(
+            withRow.state()[i].component.covarianceLower(),
+            without.state()[i].component.covarianceLower()
+        )) << i;
+    }
+}
