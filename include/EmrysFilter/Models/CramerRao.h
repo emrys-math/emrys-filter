@@ -252,66 +252,13 @@ public:
         Inputs const &... inputs
     )
     {
-        static_assert(
-            (!UncertainInput<Inputs> && ...),
-            "the bound takes a model's true inputs, as simulate() does; an uncertain input adds noise that the "
-            "transition density of the bound does not model (decisions.md [cramer-rao-bound])"
+        return propagateOver<false>(
+            std::forward<P>(policy),
+            model,
+            truths,
+            internal::toScalarTime<Scalar_>(dt),
+            inputs...
         );
-        internal::assertPartitions(model, m_space);
-        Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
-        auto const call = internal::modelWith(std::cref(model), inputs...);
-        auto const resolved = internal::resolveProcess(call, m_space);
-        using R = std::remove_cvref_t<decltype(resolved)>;
-        static_assert(
-            !internal::isFramedNoise<std::remove_cvref_t<decltype(resolved.template noise<Scalar_>(step))>>,
-            "the bound takes process noise in its group's frame: noise placed in the other frame by localFrame(Q) or "
-            "parentFrame(Q) turns with the true state, and a transition density whose covariance depends on the state "
-            "adds terms that the bound's recursion does not have (decisions.md [cramer-rao-bound])"
-        );
-        auto const noise = internal::symmetricFromLower<MatrixType>(resolved.template noise<Scalar_>(step));
-        auto const noiseCholesky = CholeskyFactorization<MatrixType>{noise};
-        if constexpr (R::Affine && R::ReturnsJacobian && R::InputCount == 0)
-        {
-            MatrixType const transition = resolved.template transition<Scalar_>(step);
-            if (!noiseCholesky.isPositiveDefinite())
-            {
-                return propagateCovariance(noise, transition);
-            }
-            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
-                internal::InfoSums<MatrixType> sums{whiten(transition), MatrixType{}, true};
-                sums.second.noalias() = internal::multiply(sums.first.transpose(), sums.first);
-                return sums;
-            });
-        }
-        else
-        {
-            if (!noiseCholesky.isPositiveDefinite())
-            {
-                return std::unexpected{GaussianError::NotPositiveDefinite};
-            }
-            assertTruths(truths);
-            auto const f = [&](auto const & x) {
-                return resolved.propagate(x, step);
-            };
-            using Input = internal::PointInput<Space_, Scalar_>;
-            using Problem = internal::Transform<decltype(f) const, Space_, Input>;
-            Eigen::Index const count = truths.cols();
-            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
-                return averageOver(
-                    std::forward<P>(policy),
-                    count,
-                    [&](Eigen::Index i, internal::InfoSums<MatrixType> & sums) {
-                        // The problem holds its inputs by reference, so the point is named first.
-                        auto const point = Input{m_space, VectorType{truths.col(i)}};
-                        auto const problem = Problem{f, m_space, point};
-                        auto const linearized = internal::linearizeAt(methods::linearized(), problem);
-                        MatrixType const whitened = whiten(linearized.jacobian.leftCols(differenceDimension(m_space)));
-                        sums.first += whitened;
-                        sums.second.noalias() += internal::multiply(whitened.transpose(), whitened);
-                    }
-                );
-            });
-        }
     }
 
     /** propagate() over the step of the fixed-step model \a model, or of fixedStep()'s result, with
@@ -325,7 +272,13 @@ public:
     [[nodiscard]] std::expected<void, GaussianError>
     propagate(Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
     {
-        return propagate(execution::sequential, model.model(), truths, model.timeStep(), inputs...);
+        return propagateOver<true>(
+            execution::sequential,
+            model.model(),
+            truths,
+            internal::toScalarTime<Scalar_>(model.timeStep()),
+            inputs...
+        );
     }
 
     /** propagate(model, truths, inputs...) over a fixed-step model's step under \a policy. */
@@ -334,7 +287,13 @@ public:
     [[nodiscard]] std::expected<void, GaussianError>
     propagate(P && policy, Model const & model, Eigen::MatrixBase<Truths> const & truths, Inputs const &... inputs)
     {
-        return propagate(std::forward<P>(policy), model.model(), truths, model.timeStep(), inputs...);
+        return propagateOver<true>(
+            std::forward<P>(policy),
+            model.model(),
+            truths,
+            internal::toScalarTime<Scalar_>(model.timeStep()),
+            inputs...
+        );
     }
 
     /** Adds the information that a measurement at the true states \a truths, a column each,
@@ -461,6 +420,100 @@ private:
         cholesky.whitenInPlace(root);
         MatrixType result = internal::multiply(root.transpose(), root);
         return symmetric(std::move(result));
+    }
+
+    /** propagate() of \a model over the step \a step, in the bound's scalar: with the Q of a model that holds one
+     * step (internal::holdsOneStep) where \a HeldStep, as fixedStep() takes the model, and from the resolved call
+     * over the step otherwise
+     */
+    template <bool HeldStep, ExecutionPolicy P, ProcessModel Model, typename Truths, typename... Inputs>
+    [[nodiscard]] std::expected<void, GaussianError>
+    propagateOver(
+        P && policy,
+        Model const & model,
+        Eigen::MatrixBase<Truths> const & truths,
+        Scalar_ const step,
+        Inputs const &... inputs
+    )
+    {
+        static_assert(
+            (!UncertainInput<Inputs> && ...),
+            "the bound takes a model's true inputs, as simulate() does; an uncertain input adds noise that the "
+            "transition density of the bound does not model (decisions.md [cramer-rao-bound])"
+        );
+        internal::assertPartitions(model, m_space);
+        auto const call = internal::modelWith(std::cref(model), inputs...);
+        auto const resolved = internal::resolveProcess(call, m_space);
+        using R = std::remove_cvref_t<decltype(resolved)>;
+        // A model that holds one step, as fixedStep() takes it, has its Q from processNoise(), which a fixed-step
+        // model computes too, and any other from its resolved call over the step.
+        auto const noise = [&] {
+            if constexpr (HeldStep)
+            {
+                static_assert(
+                    !internal::turnsNoise<Model, Space_>,
+                    "the bound takes process noise in its group's frame: noise placed in the other frame by "
+                    "localFrame(Q) or "
+                    "parentFrame(Q) turns with the true state, and a transition density whose covariance depends on "
+                    "the state adds terms that the bound's recursion does not have (decisions.md [cramer-rao-bound])"
+                );
+                return internal::denseCovariance<MatrixType>(internal::processNoise<Scalar_>(model, m_space, step));
+            }
+            else
+            {
+                static_assert(
+                    !internal::isFramedNoise<std::remove_cvref_t<decltype(resolved.template noise<Scalar_>(step))>>,
+                    "the bound takes process noise in its group's frame: noise placed in the other frame by "
+                    "localFrame(Q) or "
+                    "parentFrame(Q) turns with the true state, and a transition density whose covariance depends on "
+                    "the state adds terms that the bound's recursion does not have (decisions.md [cramer-rao-bound])"
+                );
+                return internal::symmetricFromLower<MatrixType>(resolved.template noise<Scalar_>(step));
+            }
+        }();
+        auto const noiseCholesky = CholeskyFactorization<MatrixType>{noise};
+        if constexpr (R::Affine && R::ReturnsJacobian && R::InputCount == 0)
+        {
+            MatrixType const transition = resolved.template transition<Scalar_>(step);
+            if (!noiseCholesky.isPositiveDefinite())
+            {
+                return propagateCovariance(noise, transition);
+            }
+            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
+                internal::InfoSums<MatrixType> sums{whiten(transition), MatrixType{}, true};
+                sums.second.noalias() = internal::multiply(sums.first.transpose(), sums.first);
+                return sums;
+            });
+        }
+        else
+        {
+            if (!noiseCholesky.isPositiveDefinite())
+            {
+                return std::unexpected{GaussianError::NotPositiveDefinite};
+            }
+            assertTruths(truths);
+            auto const f = [&](auto const & x) {
+                return resolved.propagate(x, step);
+            };
+            using Input = internal::PointInput<Space_, Scalar_>;
+            using Problem = internal::Transform<decltype(f) const, Space_, Input>;
+            Eigen::Index const count = truths.cols();
+            return propagateFrom(noiseCholesky, [&](auto const & whiten) {
+                return averageOver(
+                    std::forward<P>(policy),
+                    count,
+                    [&](Eigen::Index i, internal::InfoSums<MatrixType> & sums) {
+                        // The problem holds its inputs by reference, so the point is named first.
+                        auto const point = Input{m_space, VectorType{truths.col(i)}};
+                        auto const problem = Problem{f, m_space, point};
+                        auto const linearized = internal::linearizeAt(methods::linearized(), problem);
+                        MatrixType const whitened = whiten(linearized.jacobian.leftCols(differenceDimension(m_space)));
+                        sums.first += whitened;
+                        sums.second.noalias() += internal::multiply(whitened.transpose(), whitened);
+                    }
+                );
+            });
+        }
     }
 
     /** The propagation through the transition matrix \a transition, \f$ F \f$, with the process

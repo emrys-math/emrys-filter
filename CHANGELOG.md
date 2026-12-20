@@ -26,6 +26,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 
 ### Fixed
 
+- `PosteriorCramerRaoBound::propagate()` takes a fixed-step model whose process model holds one step, such as one given `additiveNoise(Q)` or `affine(F)` with a matrix: it reads the Q of the step as the fixed-step model computes it, where it had refused such a model with the static assertion that asks for `fixedStep()`.
 - GCC no longer warns from the headers at `-O2` ([#133](https://github.com/emrys-math/emrys-filter/issues/133)): `-Warray-bounds` when a transform's result in the root form, over an input of one coordinate, gives its Jacobian, when a Kalman update reads part of a small state, when `affine()` gathers its function's input or forms its Jacobian, and when a process model's blocks are checked to partition the state; and `-Wstringop-overflow` on the mean of a marginal of a selection sized at run time.
 
 ## [0.3.0] - 2026-12-17

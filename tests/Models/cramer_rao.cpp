@@ -435,7 +435,8 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
 // Through a singular Q the propagation inverts J, so it needs information in every direction: from
 // none it is refused and the bound is left as it was. A model with no noise at all and the identity
 // transition leaves J as it was. A model that gives no transition matrix has only Tichavsky et al.'s
-// limit for a singular Q (Section IV, eq. (79)) and is refused.
+// limit for a singular Q (Section IV, eq. (79)) and is refused. A transition that loses a direction
+// with no noise in it leaves no information to invert.
 TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
 {
     Vector4 const truth = Vector4::Zero();
@@ -458,6 +459,12 @@ TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
         Emrys::writes(path<Cubic>)
     );
     EXPECT_EQ(drag.propagate(still, Eigen::Vector2d{1.0, 0.5}, 1.0).error(), GaussianError::NotPositiveDefinite);
+    EXPECT_EQ(drag.info(), Eigen::Matrix2d::Identity());
+
+    // A transition to zero with no noise propagates J^-1 to F J^-1 F^T + Q = 0, which has no inverse.
+    auto const stop =
+        Emrys::fixedStep(Emrys::processModel(Emrys::affine(Eigen::Matrix2d{Eigen::Matrix2d::Zero()})), 1.0);
+    EXPECT_EQ(drag.propagate(stop, Eigen::Vector2d{1.0, 0.5}).error(), GaussianError::Singular);
     EXPECT_EQ(drag.info(), Eigen::Matrix2d::Identity());
 }
 
