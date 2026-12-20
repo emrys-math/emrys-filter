@@ -19,8 +19,8 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `continuousNoise()` | | `on()` | | |
 | `on()` | | `localFrame()`, `parentFrame()` | | |
 | `byMode()` | | `when()`, `otherwise()` | | |
-| `observe()` | `consider()`, `linearizedAbout()` | `sure()` | `methods::`, `updates::`, `roots::` | |
-| `propagate()` | `linearizedAbout()` | `sure()` | `methods::`, `execution::` | |
+| `observe()` | `consider()`, `linearizedAbout()`, `measurementNoise()`, `uncertainPrediction()` | `sure()` | `methods::`, `updates::`, `roots::` | `processNoise()` |
+| `propagate()` | `linearizedAbout()`, `processNoise()` | `sure()` | `methods::`, `execution::` | |
 | `update()` | `linearizedAbout()` | | `reductions::`, `execution::` | |
 | `fixedStep()` | | | `methods::` | |
 | `withMethod()` | | | `methods::` | |
@@ -30,6 +30,9 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `toDensity()` | | | `roots::` | |
 | `methods::iterated()` | | | `methods::` | |
 | `methods::spread()` | | | `methods::`, `roots::` | |
+| `methods::variationalBayes()` | | | `methods::` | |
+| `methods::mEstimator()` | | | `losses::`, `methods::` | |
+| `measurementNoise()` | `forgetting()` | | | |
 | `reductions::gate()` | | | `reductions::` | |
 | `upkeep::resample()` | | | `resamplers::`, `execution::` | |
 | `upkeep::whenEss()` | | | `upkeep::`, `execution::` | |
@@ -51,14 +54,18 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `batched()` | `processModel()`, `measurementModel()`, `transform()`, `logLikelihood()` | |
 | `consider()` | `observe()` | |
 | `continuousNoise()` | `processModel()` | `measurementModel()` |
+| `forgetting()` | `measurementNoise()` | |
 | `linearizedAbout()` | `observe()`, `propagate()`, `update()` | |
 | `logLikelihood()` | `measurementModel()` | `processModel()` |
+| `measurementNoise()` | `observe()` | |
 | `offset()` | `affine()` | |
 | `outputSpace()` | `measurementModel()`, `transform()` | `processModel()` |
+| `processNoise()` | `propagate()` | `observe()` |
 | `reads()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `returnsIncrement()` | `processModel()` | `measurementModel()` |
 | `returnsTimeDerivative()` | `processModel()` | `measurementModel()` |
 | `sample()` | `measurementModel()` | `processModel()` |
+| `uncertainPrediction()` | `observe()` | |
 | `writes()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `writesHessians()` | `processModel()`, `measurementModel()` | |
 | `writesJacobians()` | `processModel()`, `measurementModel()`, `transform()` | |
@@ -95,7 +102,8 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | Policies of | Given to |
 |---|---|
 | `execution::` | `propagate()`, `update()`, `upkeep::resample()`, `upkeep::whenEss()` |
-| `methods::` | `transform()`, `observe()`, `propagate()`, `fixedStep()`, `withMethod()`, `KalmanFilter{}`, `methods::iterated()`, `methods::spread()` |
+| `losses::` | `methods::mEstimator()` |
+| `methods::` | `transform()`, `observe()`, `propagate()`, `fixedStep()`, `withMethod()`, `KalmanFilter{}`, `methods::iterated()`, `methods::spread()`, `methods::variationalBayes()`, `methods::mEstimator()` |
 | `reductions::` | `update()`, `reductions::gate()` |
 | `resamplers::` | `upkeep::resample()` |
 | `roots::` | `observe()`, `toDensity()`, `methods::spread()`, `upkeep::repairCovariance()`, `roots::withFallbacks()` |

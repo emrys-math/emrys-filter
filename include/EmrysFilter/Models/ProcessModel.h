@@ -6124,6 +6124,33 @@ public:
     [[nodiscard]] auto
     noise(Scalar dt) const
     {
+        if constexpr (holdsArgumentOfKind<ArgumentKind::processNoise, typename Call::ArgumentsType>)
+        {
+            // The call's processNoise() in place of the model's (decisions.md [adaptive-noise]).
+            using Matrix = typename Moments<Space, Scalar>::MatrixType;
+            Matrix result = std::apply(
+                [](auto const &... args) {
+                    return processNoiseOr<Matrix>(std::monostate{}, args...);
+                },
+                m_call.arguments()
+            );
+            EMRYS_FILTER_ASSERT(
+                result.rows() == m_stateDifferenceSize && result.cols() == m_stateDifferenceSize
+                && "processNoise() is over the whole state's differences"
+            );
+            return result;
+        }
+        else
+        {
+            return modelNoise(dt);
+        }
+    }
+
+    /** noise() of the model's own noise, which a call's processNoise() replaces. */
+    template <typename Scalar>
+    [[nodiscard]] auto
+    modelNoise(Scalar dt) const
+    {
         static_assert(
             !hasStateNoise<Model>,
             "the process noise of a model given returnsTimeDerivative() and continuousNoise() is integrated from "
@@ -6152,7 +6179,8 @@ public:
     [[nodiscard]] auto
     noise(Scalar dt, Mean const & mean) const
     {
-        if constexpr (hasStateNoise<Model>)
+        if constexpr (hasStateNoise<Model>
+                      && !holdsArgumentOfKind<ArgumentKind::processNoise, typename Call::ArgumentsType>)
         {
             static_assert(
                 !turnsNoise<Model, Space>,
@@ -10092,7 +10120,10 @@ propagate(
                         prior,
                         resolved,
                         model.timeStep(),
-                        model.noise(),
+                        internal::processNoiseOr<typename Moments<Space_, Scalar_>::MatrixType>(
+                            model.noise(),
+                            inputs...
+                        ),
                         reference
                     );
                 },
@@ -10156,7 +10187,10 @@ propagateJoint(
                         prior,
                         resolved,
                         model.timeStep(),
-                        model.noise(),
+                        internal::processNoiseOr<typename Moments<Space_, Scalar_>::MatrixType>(
+                            model.noise(),
+                            inputs...
+                        ),
                         reference
                     );
                 },
@@ -10303,7 +10337,13 @@ propagateInPlace(
                         resolved,
                         model.timeStep(),
                         [&](auto & cov, auto const & next) {
-                            cov += internal::noiseAt(model.noise(), next);
+                            cov += internal::noiseAt(
+                                internal::processNoiseOr<typename Moments<Space_, Scalar_>::MatrixType>(
+                                    model.noise(),
+                                    inputs...
+                                ),
+                                next
+                            );
                         }
                     );
                 }

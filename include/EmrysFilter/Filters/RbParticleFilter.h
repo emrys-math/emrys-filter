@@ -860,6 +860,7 @@ public:
     [[nodiscard]] std::expected<void, NumericError>
     update(P && executionPolicy, M const & measurement, RbParticleFilterUpdate<Scalar, ResultAllocator> & result)
     {
+        static_assert(internal::checkOneNoisePosterior<M>());
         static_assert(
             Switching || !internal::isByModePart<M>,
             "a measurement per value of a mode axis, byMode<Axis>(), updates the modes of a hybrid, so it takes a "

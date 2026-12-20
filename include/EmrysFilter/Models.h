@@ -28,12 +28,15 @@
  * derivative, which it integrates over the step [time-derivative-models]; and
  * Hessians.h gives a function's Hessians at its inputs' means, which NonlinearSplit.h reads to split a mixture's
  * components before a measurement's update by how far the measurement is from affine over each [splitting-hooks];
- * and Constraint.h applies linear equality and inequality constraints that the model does not enforce to a filter's
- * state after an update [state-constraints].
+ * Constraint.h applies linear equality and inequality constraints that the model does not enforce to a filter's
+ * state after an update [state-constraints]; and AdaptiveNoise.h gives a measurement's noise or a step's process
+ * noise for one call, and the prior of an adapted noise, which the fixed-point methods of Methods.h update
+ * [adaptive-noise].
  *
  * docs/process-models.md and docs/measurement-models.md say how to use and write the models, docs/transforms.md
  * how transform() carries a distribution through a function, docs/batched-functions.md how a function takes
- * every point at once, docs/constraints.md how a filter's state is constrained, and docs/checking.md how a filter is
+ * every point at once, docs/constraints.md how a filter's state is constrained, docs/adaptive-noise.md how a
+ * measurement's noise is adapted or made robust to outliers, and docs/checking.md how a filter is
  * checked in simulation and bounded by the posterior Cramér-Rao bound. The decisions behind those are
  * [innovation-statistics], [likelihood-measurements], [returned-jacobians], and [whole-state-models]. Read \ref Filters
  * next.
@@ -66,6 +69,7 @@
  * one is.
  */
 
+#include <EmrysFilter/Models/AdaptiveNoise.h>
 #include <EmrysFilter/Models/AffineConstants.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>

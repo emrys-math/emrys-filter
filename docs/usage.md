@@ -67,6 +67,7 @@ A filter owns a process model and a state, propagates the state through time, an
 | Linearize a step about another estimate, as a shadow filter does | [linearizing-about.md](linearizing-about.md) |
 | Update without estimating a block, the Schmidt-Kalman update | [considering.md](considering.md) |
 | Hold a filter's state to linear equalities or bounds that its model doesn't keep | [constraints.md](constraints.md) |
+| Adapt a measurement's noise when it is unknown, take outliers by Student-t noise or an M-estimator, or estimate both noises by Sage-Husa | [adaptive-noise.md](adaptive-noise.md) |
 
 ### Smoothers
 

@@ -169,6 +169,12 @@ N. J. Higham. The scaling and squaring method for the matrix exponential revisit
 \anchor Hol2006
 J. D. Hol, T. B. Schön, and F. Gustafsson. On resampling algorithms for particle filters. In *IEEE Nonlinear Statistical Signal Processing Workshop*, pages 79–82, 2006. [doi:10.1109/nsspw.2006.4378824](https://doi.org/10.1109/nsspw.2006.4378824). Free: [PDF, archived](https://web.archive.org/web/20251228053436/https://people.isy.liu.se/en/rt/schon/Publications/HolSG2006.pdf).
 
+\anchor Huang2018
+Y. Huang, Y. Zhang, Z. Wu, N. Li, and J. Chambers. A novel adaptive Kalman filter with inaccurate process and measurement noise covariance matrices. *IEEE Transactions on Automatic Control*, 63(2):594–601, 2018. [doi:10.1109/tac.2017.2730480](https://doi.org/10.1109/tac.2017.2730480). The variational Bayes update that infers the predicted covariance, with an inverse-Wishart prior of \f$ \tau \f$ degrees of freedom about the nominal one (eqs. 9 to 11), beside the measurement noise carried by a forgetting factor (eqs. 14 and 15), Algorithm 1, which uncertainPrediction() with methods::variationalBayes() gives. It infers the predicted covariance and not the process noise. Free: [accepted manuscript](https://eprints.ncl.ac.uk/239604).
+
+\anchor Huber1964
+P. J. Huber. Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1):73–101, 1964. [doi:10.1214/aoms/1177703732](https://doi.org/10.1214/aoms/1177703732). Huber's loss, which losses::Huber gives, credited. **Not read.** Its efficiency at %Gaussian noise, which losses::Huber::fromEfficiency() inverts, is the asymptotic variance of an M-estimator of location with Huber's \f$ \psi \f$, written out in losses::Huber. Free: [Project Euclid](https://projecteuclid.org/journals/annals-of-mathematical-statistics/volume-35/issue-1/Robust-Estimation-of-a-Location-Parameter/10.1214/aoms/1177703732.full).
+
 \anchor Huber2008
 M. F. Huber, T. Bailey, H. Durrant-Whyte, and U. D. Hanebeck. On entropy approximation for %Gaussian mixture random vectors. In *IEEE International Conference on Multisensor Fusion and Integration for Intelligent Systems (MFI)*, pages 181–188, 2008. [doi:10.1109/mfi.2008.4648062](https://doi.org/10.1109/mfi.2008.4648062). The upper bound on a mixture's entropy, the components' weighted entropies plus the entropy of the weights, which bounds the lower end of kullbackLeiblerCollapseBounds(). Free: [KITopen](https://doi.org/10.5445/ir/1000034848).
 
@@ -217,6 +223,9 @@ W. J. Lentz. Generating Bessel functions in Mie scattering calculations using co
 \anchor Li2013
 T. Li, S. Sun, and T. P. Sattar. Adapting sample size in particle filters through KLD-resampling. *Electronics Letters*, 49(12):740–742, 2013. [doi:10.1049/el.2013.0233](https://doi.org/10.1049/el.2013.0233). KLD-sampling run as the particles are resampled rather than as they are propagated, with the bins counted over the resampled particles: Algorithm 1, with Fox's bound in eq. (4). Free: [arXiv:1306.3172](https://arxiv.org/abs/1306.3172).
 
+\anchor Li2025
+W. Li, M. Zhan, and H. Feng. Sage–Husa algorithm based on adaptive double forgetting factors. *Applied Sciences*, 15(4):1731, 2025. [doi:10.3390/app15041731](https://doi.org/10.3390/app15041731). The Sage-Husa estimates of the process and measurement noise (eqs. 3 to 11), and the guards that keep them positive definite (eqs. 12, 18, 24, and 25), which SageHusa implements with a fixed forgetting factor, leaving out the adaptive one of eqs. 19 to 21. Free: [open access](https://www.mdpi.com/2076-3417/15/4/1731).
+
 \anchor Lin1991
 J. Lin. Divergence measures based on the Shannon entropy. *IEEE Transactions on Information Theory*, 37(1):145–151, 1991. [doi:10.1109/18.61115](https://doi.org/10.1109/18.61115). **Not read.** Described in [Jensen-Shannon divergence](https://en.wikipedia.org/wiki/Jensen%E2%80%93Shannon_divergence#Definition). No free copy found.
 
@@ -262,6 +271,9 @@ X. Pennec. Intrinsic statistics on Riemannian manifolds: basic tools for geometr
 \anchor Petovello2009
 M. G. Petovello, K. O'Keefe, G. Lachapelle, and M. E. Cannon. Consideration of time-correlated errors in a Kalman filter applicable to GNSS. *Journal of Geodesy*, 83(1):51–56, 2009. [doi:10.1007/s00190-008-0231-z](https://doi.org/10.1007/s00190-008-0231-z). Measurement differencing for noise correlated in time, without the delay of \ref Bryson1968 "Bryson and Henrikson (1968)", and with the update that takes the cross-covariance of the process and the differenced measurement noise. **Not read.** Described in \ref Miller2010 "Miller (2010)", chapter 3. No free copy found.
 
+\anchor Piche2012
+R. Piché, S. Särkkä, and J. Hartikainen. Recursive outlier-robust filtering and smoothing for nonlinear systems using the multivariate Student-t distribution. In *2012 IEEE International Workshop on Machine Learning for Signal Processing (MLSP)*, 2012. [doi:10.1109/mlsp.2012.6349794](https://doi.org/10.1109/mlsp.2012.6349794). The variational Bayes update of a %Gaussian filter given Student-t measurement noise, eqs. 2 to 4 and Algorithm 1, which methods::variationalBayes() gives StudentT noise. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/studentFiltering_MLSP.pdf).
+
 \anchor Pitt1999
 M. K. Pitt and N. Shephard. Filtering via simulation: auxiliary particle filters. *Journal of the American Statistical Association*, 94(446):590–599, 1999. [doi:10.1080/01621459.1999.10474153](https://doi.org/10.1080/01621459.1999.10474153). The auxiliary particle filter: the particles are resampled by weights that look ahead to the next observation, before they are moved. **Not read.** \ref Arulampalam2002 "Arulampalam et al. (2002)" describes it. Free: [PDF, working paper](https://www.nuff.ox.ac.uk/economics/papers/1997/w13/sir.pdf).
 
@@ -292,14 +304,23 @@ H. E. Rauch, F. Tung, and C. T. Striebel. Maximum likelihood estimates of linear
 \anchor Runnalls2007
 A. R. Runnalls. Kullback-Leibler approach to %Gaussian mixture reduction. *IEEE Transactions on Aerospace and Electronic Systems*, 43(3):989–999, 2007. [doi:10.1109/taes.2007.4383588](https://doi.org/10.1109/taes.2007.4383588). The cost of merging two components of a %Gaussian mixture, eqs. (19) and (21), which runnallsMergeCost() gives, and the greedy reduction by it of Sec. II-C, which MixtureParams::mergeToSize() and mergeBelow() make. Free: [preprint](https://www.cs.kent.ac.uk/pubs/2007/2797/content.pdf).
 
+\anchor Sage1969
+A. P. Sage and G. W. Husa. Algorithms for sequential adaptive estimation of prior statistics. In *1969 IEEE Symposium on Adaptive Processes (8th): Decision and Control*, 1969. [doi:10.1109/sap.1969.269927](https://doi.org/10.1109/sap.1969.269927). The Sage-Husa estimates of the noise, credited. **Not read.** \ref Li2025 "Li, Zhan, and Feng (2025)", eqs. 3 to 11, describes them. No free copy found.
+
 \anchor Sarkka2007
 S. Särkkä. On unscented Kalman filtering for state estimation of continuous-time nonlinear systems. *IEEE Transactions on Automatic Control*, 52(9):1631–1641, 2007. [doi:10.1109/tac.2007.904453](https://doi.org/10.1109/tac.2007.904453). Free: [author's preprint](https://users.aalto.fi/~ssarkka/pub/ukf-preprint.pdf). The continuous-discrete unscented Kalman filter, the moment equations that propagate() integrates for a model given returnsTimeDerivative(). **Not read.** The moment equations were derived from the first two moments of the Itô equation, as decisions.md [time-derivative-models] gives them.
+
+\anchor Sarkka2009
+S. Särkkä and A. Nummenmaa. Recursive noise adaptive Kalman filtering by variational Bayesian approximations. *IEEE Transactions on Automatic Control*, 54(3):596–600, 2009. [doi:10.1109/tac.2008.2008348](https://doi.org/10.1109/tac.2008.2008348). The variational Bayes update with independent inverse-gamma variances of the measurement noise, carried by a forgetting factor (eqs. 7 and 8, Algorithm 1), which methods::variationalBayes() gives an InverseGamma prior. Free: [author's preprint](https://users.aalto.fi/~ssarkka/pub/vb-akf-ieee.pdf).
 
 \anchor Sarkka2012
 S. Särkkä, P. Bunch, and S. J. Godsill. A backward-simulation based Rao-Blackwellized particle smoother for conditionally linear %Gaussian models. In *16th IFAC Symposium on System Identification (SYSID)*, 2012. [doi:10.3182/20120711-3-be-2027.00115](https://doi.org/10.3182/20120711-3-be-2027.00115). The Rao-Blackwellized smoother that decisions.md [smoothing] defers. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/rb-smoother-sysid.pdf).
 
 \anchor Sarkka2013
 S. Särkkä. *Bayesian Filtering and Smoothing*. Cambridge University Press, 2013. [doi:10.1017/cbo9781139344203](https://doi.org/10.1017/cbo9781139344203). Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/cup_book_online_20131111.pdf).
+
+\anchor Sarkka2013b
+S. Särkkä and J. Hartikainen. Non-linear noise adaptive Kalman filtering via variational Bayes. In *2013 IEEE International Workshop on Machine Learning for Signal Processing (MLSP)*, 2013. [doi:10.1109/mlsp.2013.6661935](https://doi.org/10.1109/mlsp.2013.6661935). The variational Bayes update with an inverse-Wishart measurement noise, carried by a forgetting factor, for linear and nonlinear %Gaussian filters (eqs. 11 to 17, Algorithms 1 and 2), which methods::variationalBayes() gives an InverseWishart prior. Free: [author's PDF](https://users.aalto.fi/~ssarkka/pub/mvb-akf-mlsp.pdf).
 
 \anchor Sarkka2019
 S. Särkkä and A. Solin. *Applied Stochastic Differential Equations*. Cambridge University Press, 2019. [doi:10.1017/9781108186735](https://doi.org/10.1017/9781108186735). Free: [authors' PDF](https://users.aalto.fi/~ssarkka/pub/sde_book.pdf). Example 3.10 is the stochastic spring model that DampedOscillator is; §6.2, (6.24) and (6.25), its exact discretization; §6.5, (6.69) to (6.71), the stationary covariance and the noise as its difference, which DampedOscillator computes; and Example 6.6, (6.49) and (6.50), the published values its test checks.
@@ -363,6 +384,9 @@ N. Vasconcelos and A. Lippman. Learning mixture hierarchies. In *Advances in Neu
 
 \anchor Viterbi1967
 A. J. Viterbi. Error bounds for convolutional codes and an asymptotically optimum decoding algorithm. *IEEE Transactions on Information Theory*, 13(2):260–269, 1967. [doi:10.1109/tit.1967.1054010](https://doi.org/10.1109/tit.1967.1054010). **Not read.** Described in \ref Rabiner1989 "Rabiner (1989)", §III-B. No free copy found.
+
+\anchor Watson2019
+R. M. Watson, J. N. Gross, C. N. Taylor, and R. C. Leishman. Enabling robust state estimation through measurement error covariance adaptation. arXiv:1906.04055, 2019. [doi:10.48550/arXiv.1906.04055](https://doi.org/10.48550/arXiv.1906.04055). The M-estimator as a reweighting of the noise covariance by the loss's weight of the whitened residual, eq. 8 and Table I, which methods::mEstimator() iterates. Free: [arXiv](https://arxiv.org/abs/1906.04055).
 
 \anchor Welford1962
 B. P. Welford. Note on a method for calculating corrected sums of squares and products. *Technometrics*, 4(3):419–420, 1962. [doi:10.1080/00401706.1962.10490022](https://doi.org/10.1080/00401706.1962.10490022). **Not read.** Described in [Algorithms for calculating variance](https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance#Welford's_online_algorithm). No free copy found.

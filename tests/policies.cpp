@@ -1,5 +1,5 @@
 // The policy namespaces of decisions.md [policy-factories]: every type and factory in
-// Emrys::methods, updates, reductions, resamplers, upkeep, and execution meets its kind's concept, which
+// Emrys::methods, losses, updates, reductions, resamplers, upkeep, and execution meets its kind's concept, which
 // tools/check_policies.py checks is asserted here for every member the Doxygen XML lists, since C++ can't
 // enumerate a namespace. Also that iterated<float>() holds a float and iterated() a double [embedded-builds],
 // that a factory given a run-time value holds it in the scalar it was written in, an integer as double, and
@@ -39,6 +39,7 @@
 #include <utility>
 
 namespace execution = Emrys::execution;
+namespace losses = Emrys::losses;
 namespace methods = Emrys::methods;
 namespace reductions = Emrys::reductions;
 namespace resamplers = Emrys::resamplers;
@@ -48,6 +49,7 @@ namespace upkeep = Emrys::upkeep;
 
 using Emrys::CovarianceUpdate;
 using Emrys::ExecutionPolicy;
+using Emrys::LossFunction;
 using Emrys::MixtureReductionPolicy;
 using Emrys::ReductionPolicy;
 using Emrys::Resampler;
@@ -117,6 +119,8 @@ static_assert(TransformMethod<methods::Iterated<>>);
 static_assert(TransformMethod<methods::SecondOrder<>>);
 static_assert(TransformMethod<methods::DividedDifference<2>>);
 static_assert(TransformMethod<methods::Spread<methods::Cubature, Emrys::roots::Principal>>);
+static_assert(TransformMethod<methods::VariationalBayes<>>);
+static_assert(TransformMethod<methods::MEstimator<>>);
 static_assert(TransformMethod<decltype(methods::linearized())>);
 static_assert(TransformMethod<decltype(methods::unscented<0.5>())>);
 static_assert(TransformMethod<decltype(methods::fourthMomentUnscented())>);
@@ -127,6 +131,12 @@ static_assert(TransformMethod<decltype(methods::iterated(methods::cubature()))>)
 static_assert(TransformMethod<decltype(methods::secondOrder())>);
 static_assert(TransformMethod<decltype(methods::dividedDifference<1>())>);
 static_assert(TransformMethod<decltype(methods::spread(methods::cubature(), Emrys::roots::principal()))>);
+static_assert(TransformMethod<decltype(methods::variationalBayes(methods::cubature()))>);
+static_assert(TransformMethod<decltype(methods::mEstimator(losses::huber()))>);
+
+// losses: the type and its factory, each a LossFunction.
+static_assert(LossFunction<losses::Huber>);
+static_assert(LossFunction<decltype(losses::huber())>);
 
 // updates: each a CovarianceUpdate.
 static_assert(CovarianceUpdate<updates::Standard>);
@@ -274,6 +284,8 @@ static_assert(std::same_as<decltype(methods::unscented<0.5>()), methods::Unscent
 static_assert(std::same_as<decltype(methods::fourthMomentUnscented()), methods::FourthMomentUnscented>);
 static_assert(std::same_as<decltype(methods::iterated()), methods::Iterated<>>);
 static_assert(std::same_as<decltype(methods::iterated(methods::cubature())), methods::Iterated<methods::Cubature>>);
+static_assert(std::same_as<decltype(methods::variationalBayes()), methods::VariationalBayes<>>);
+static_assert(std::same_as<decltype(methods::mEstimator(losses::huber())), methods::MEstimator<>>);
 static_assert(std::same_as<decltype(reductions::gate(0.997)), reductions::Gate<>>);
 static_assert(std::same_as<decltype(resamplers::residual()), resamplers::Residual<resamplers::Multinomial>>);
 static_assert(std::same_as<

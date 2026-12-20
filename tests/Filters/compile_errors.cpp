@@ -4,7 +4,7 @@
 // file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, for the policies and methods of [filters-and-recursions] and [gaussian-forms], and for
 // the filters that take a likelihood and those that refuse one [likelihood-measurements], and for the
-// refusals of [consider-states].
+// refusals of [consider-states] and [adaptive-noise].
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -958,6 +958,30 @@ stepCarriesIntoNoComposite()
         1.0,
         Emrys::observe(fix, Eigen::Vector2d::Zero()),
         Emrys::GaussianParams<Odometry>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
+}
+#endif
+
+#if defined(MIXTURE_ADAPTED_NOISE)  // static_assert: MeasurementModel.h: is updated with one filter state, which a
+[[maybe_unused]] void
+mixtureAdaptedNoise()
+{
+    auto mixture = Emrys::GaussianMixtureParams<State>{State{}};
+    mixture.add(0.0, makeInitial());
+    auto filter = Emrys::GaussianMixtureFilter{makeModel(), std::move(mixture)};
+    auto noise =
+        Emrys::InverseGamma<Emrys::Linear<2>>::fromMeanAndDegreesOfFreedom(Eigen::Vector2d::Ones().eval(), 5.0);
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            Emrys::methods::variationalBayes(),
+            Emrys::measurementModel(
+                readPosition,
+                Emrys::reads(Emrys::path<Position>),
+                Emrys::outputSpace(Emrys::Linear<2>{})
+            ),
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(noise)
+        )
     );
 }
 #endif

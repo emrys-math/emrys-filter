@@ -109,6 +109,7 @@ Read the index, then the decisions your change touches.
 | [covariance-update-forms](#covariance-update-forms) | The measurement chooses the form of the covariance update, and Joseph rests on the statistical linearization |
 | [consider-states](#consider-states) | A measurement can consider blocks of the state rather than estimate them, by an argument of `observe()` |
 | [state-constraints](#state-constraints) | A linear constraint the model doesn't enforce is applied to a filter's state by `constrain()`, after the update |
+| [adaptive-noise](#adaptive-noise) | A noise of unknown spread is the model's, given as its distribution, and the method names the approximation |
 | [linearization-forms](#linearization-forms) | A transform's result keeps its linearization in the form its method computes, with the parts of its covariance apart |
 | [fixed-step-models](#fixed-step-models) | A fixed time step is a model, which caches what the step fixes |
 | [innovation-statistics](#innovation-statistics) | An update's statistics are derived from its innovation, when asked for |
@@ -382,7 +383,7 @@ Read the index, then the decisions your change touches.
 
 *A policy is made by a factory in the namespace of its kind, and a parameter that sets how much work is done is a run-time value.*
 
-**Rule.** A policy chooses how an algorithm runs and holds none of the problem's data; a call that states a fact of the problem, such as `reads()` or `additiveNoise(R)`, is a named argument and not a policy [argument-wrappers]. Every policy is made by a factory in a lower-case namespace per kind: `methods` (`linearized()`, `cubature()`, ...), `updates`, `reductions`, `resamplers`, `upkeep`, `splits` (`binomial()`, a `UnivariateSplit`), and `execution` (whose `sequential` is a constant, as `std::execution::par` is); the axes and repairs are [sigma-point-axes]. A policy's type sits beside its factory (`methods::Cubature`); the concepts stay in `Emrys`. A parameter that defines the algorithm is a template parameter (`Unscented<Alpha, Beta, Kappa>`); one that sets when or how much work is done, such as a threshold, a count, or a budget, is a run-time value (`gate(0.997)`, `iterated(method, {.tolerance = 1e-6})`).
+**Rule.** A policy chooses how an algorithm runs and holds none of the problem's data; a call that states a fact of the problem, such as `reads()` or `additiveNoise(R)`, is a named argument and not a policy [argument-wrappers]. Every policy is made by a factory in a lower-case namespace per kind: `methods` (`linearized()`, `cubature()`, ...), `losses` (`huber()`, a `LossFunction`), `updates`, `reductions`, `resamplers`, `upkeep`, `splits` (`binomial()`, a `UnivariateSplit`), and `execution` (whose `sequential` is a constant, as `std::execution::par` is); the axes and repairs are [sigma-point-axes]. A policy's type sits beside its factory (`methods::Cubature`); the concepts stay in `Emrys`. A parameter that defines the algorithm is a template parameter (`Unscented<Alpha, Beta, Kappa>`); one that sets when or how much work is done, such as a threshold, a count, or a budget, is a run-time value (`gate(0.997)`, `iterated(method, {.tolerance = 1e-6})`).
 
 **Why.** No one has to guess which policy takes braces and which a function, and a factory can name some template arguments while deducing the rest, refuse an argument with a message, and return what its arguments call for, where braces need a deduction guide per deduced scalar. A braced argument deduces nothing, so `iterated()` names its scalar, `double` unless written, and a `float` filter writes `iterated<float>(...)` [embedded-builds]. A run-time value can come from a configuration file.
 
@@ -1311,6 +1312,20 @@ Read the index, then the decisions your change touches.
 **Rejected.** A step a filter runs after each update. Indices for the blocks. A repair argument. Clamping an inequality's mean, which is inconsistent. A constraint as a measurement with a small $R$. Refusing an equality on particles, the user's choice over a narrow inequality band.
 
 **Where.** `Models/Constraint.h`; tests in `tests/Models/constraints.cpp`.
+
+### adaptive-noise
+
+*A noise whose spread is unknown is the model's, given as its distribution; the method names the approximation, and the call's noise and posterior are named arguments of `observe()` and `propagate()`.*
+
+**Rule.** A measurement's noise for one call is `measurementNoise(...)`, an argument of `observe()`: a covariance, a `Variance`, or a `StandardDeviation` replaces the model's under any method, and an `InverseGamma` (independent variances) or an `InverseWishart` (a full matrix), given by reference with `forgetting(rho)`, is the prior of an adapted noise, which the update conditions and into which it writes the posterior. A step's Q for one call is `processNoise(Q)`, an argument of `propagate()`. Heavy-tailed noise is the model's, `additiveNoise(StudentT)`, which particle and grid filters weigh by its density. The approximation is the method: `methods::variationalBayes(inner)` is Särkkä and Nummenmaa's, Särkkä and Hartikainen's, or Piché et al.'s algorithm by the noise, and the default for `StudentT` noise; with `uncertainPrediction(tau)` it is Huang et al.'s, which also infers the predicted covariance. `methods::mEstimator(loss, inner)` reweights Gaussian noise by a loss in `losses`, Huber's by default, made by its threshold or its efficiency at Gaussian noise, 95%. `SageHusa` keeps estimates of Q and R beside a filter and gives them by the two named arguments. These are the covariance form's: the other forms, an IMM, a mixture, and a Rao-Blackwellized filter refuse them at compile time, and a propagation or update of several states in batches runs them one state at a time.
+
+**Why.** The noise's distribution is a fact of the sensor, which the same measurement gives to every filter, and the approximation a choice of the algorithm, as with every other method [policy-factories]. The posterior is written back through the reference, an output parameter, so `FilterUpdate` and every filter's result keep one type. Each algorithm is one a source states [published-compositions]; one factor on a known matrix, which would suit differenced measurements, has no source yet and waits in #44.
+
+**Rejected.** The posterior as a member of the update's result, which every filter's result type would carry. A method holding the estimate, which would make a method hold the problem's data. `methods::studentT(nu)` on Gaussian noise, which puts a sensor's parameter in the algorithm and gives the particle filters a second spelling of one sensor. A Student-t filter state (Roth, Özkan, and Gustafsson), which is not a variational method.
+
+**Evidence.** `tests/Models/adaptive_noise.cpp` checks each algorithm against hand code of the paper's equations, `tests/Filters/sage_husa.cpp` the Sage-Husa recursion, `tests/Distributions/noise_priors.cpp` the priors, and the refusals are negative compile tests.
+
+**Where.** `Models/AdaptiveNoise.h`, `Models/Methods.h`, `Models/Measurement.h`, `Distributions/InverseGamma.h`, `Distributions/InverseWishart.h`, `Filters/SageHusa.h`.
 
 ### linearization-forms
 

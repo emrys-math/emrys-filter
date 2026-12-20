@@ -1,7 +1,7 @@
 """Checks that each policy namespace holds only its kind (decisions.md [policy-factories]).
 
-Emrys::methods holds transform methods, updates covariance update forms, carries covariance
-carries, reductions reduction policies, resamplers resamplers, splits univariate splits, upkeep
+Emrys::methods holds transform methods, losses the losses of an M-estimator, updates covariance
+update forms, carries covariance carries, reductions reduction policies, resamplers resamplers, splits univariate splits, upkeep
 upkeep operations, execution execution policies, frames the frames of a group's differences, charts the
 charts of a rotation's differences, and jacobians the marks of a batched function's Jacobians, and
 each kind has a concept. C++ can't enumerate a namespace, so this reads the Doxygen XML of a build
@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEST = ROOT / 'tests' / 'policies.cpp'
 CONCEPTS = {
     'methods': ['TransformMethod'],
+    'losses': ['LossFunction'],
     'updates': ['CovarianceUpdate'],
     'carries': ['CovarianceCarry'],
     'frames': ['GroupFrame'],

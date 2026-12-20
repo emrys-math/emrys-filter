@@ -1,7 +1,7 @@
 // The code that docs/first-filter.md, docs/patterns.md, docs/filters.md,
-// docs/filter-structure.md, docs/linearizing-about.md, docs/considering.md, and
-// docs/constraints.md show: tools/page_snippets.py copies each region into its
-// page.
+// docs/filter-structure.md, docs/linearizing-about.md, docs/considering.md,
+// docs/constraints.md, and docs/adaptive-noise.md show: tools/page_snippets.py
+// copies each region into its page.
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -330,5 +330,131 @@ TEST(PagesFilters, AConstraintHoldsAfterItIsApplied) {
 }
 
 }  // namespace constraining
+
+namespace adapting {
+
+struct Position : Emrys::Linear<2> {};
+struct Velocity : Emrys::Linear<2> {};
+using State = Emrys::Composite<Position, Velocity>;
+
+auto makeFilter() {
+    auto const prior = Emrys::GaussianParams<State>{
+        Emrys::ValueVector<State>{0.0, 0.0, 1.0, 0.5},
+        Emrys::DifferenceMatrix<State>{
+            {4.0, 0.0, 0.0, 0.0},
+            {0.0, 4.0, 0.0, 0.0},
+            {0.0, 0.0, 1.0, 0.0},
+            {0.0, 0.0, 0.0, 1.0}}};
+    return Emrys::KalmanFilter{
+        Emrys::ConstantVelocity<Position, Velocity>{0.1},
+        prior};
+}
+
+auto const readPosition = []<typename T>(auto const & inSpace, auto const & x) {
+    return Emrys::ValueVector<Position, T>{Emrys::block<Position>(inSpace, x)};
+};
+
+TEST(PagesFilters, AnAdaptedNoiseCarriesItsPosterior) {
+    auto filter = makeFilter();
+    auto const z = Emrys::ValueVector<Position>{1.2, 0.4};
+
+    // snippet: adapt-noise
+    // The fix's noise is unknown: its model gives none.
+    auto const gps = Emrys::measurementModel(
+        readPosition,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Position{}));
+    // About 1 m^2 per axis, worth 10 fixes, unknown off the diagonal too.
+    auto noise = Emrys::InverseWishart<Position>::fromMeanAndDegreesOfFreedom(
+                     Eigen::Matrix2d::Identity(),
+                     10.0)
+                     .value();
+    filter.propagate(1.0);
+    // The update writes the noise's posterior into noise.
+    auto const updated = filter.update(
+        Emrys::observe(
+            Emrys::methods::variationalBayes(),
+            gps,
+            z,
+            Emrys::measurementNoise(noise, Emrys::forgetting(0.98))));
+    // end snippet: adapt-noise
+
+    ASSERT_TRUE(updated);
+    EXPECT_GT(noise.degreesOfFreedom(), 10.0);
+}
+
+TEST(PagesFilters, StudentTNoiseIsUpdatedByVariationalBayes) {
+    auto filter = makeFilter();
+    filter.propagate(1.0);
+
+    // snippet: student-t
+    // An occasional fix is far off: a Student-t of 4 degrees of freedom.
+    auto const noise = Emrys::StudentT<Position>::create(
+                           Eigen::Vector2d::Zero(),
+                           Eigen::Matrix2d::Identity(),
+                           4.0)
+                           .value();
+    auto const gps = Emrys::measurementModel(
+        readPosition,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(noise));
+    // Variational Bayes by default; a particle filter weighs its density.
+    auto const far = Emrys::ValueVector<Position>{25.0, 0.4};
+    auto const updated =
+        filter.update(Emrys::observe(Emrys::methods::linearized(), gps, far));
+    // end snippet: student-t
+
+    ASSERT_TRUE(updated);
+    // The outlier moves the estimate less than a Gaussian's update would.
+    EXPECT_LT(filter.state().mean()(0), 20.0);
+}
+
+TEST(PagesFilters, AnMEstimatorReweightsAnOutlier) {
+    auto filter = makeFilter();
+    filter.propagate(1.0);
+    auto const gps = Emrys::measurementModel(
+        readPosition,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(Emrys::Variance{1.0}));
+    auto const z = Emrys::ValueVector<Position>{25.0, 0.4};
+
+    // snippet: m-estimator
+    // Huber's loss, 95% as efficient as least squares at Gaussian noise.
+    auto const robust = Emrys::methods::mEstimator(Emrys::losses::huber());
+    auto const updated = filter.update(Emrys::observe(robust, gps, z));
+    // Or set by its threshold, as a paper gives it, or its efficiency.
+    constexpr auto paper = Emrys::losses::Huber::fromThreshold(1.5);
+    auto const tighter = Emrys::losses::Huber::fromEfficiency(0.9);
+    // end snippet: m-estimator
+
+    ASSERT_TRUE(updated);
+    EXPECT_EQ(paper.threshold(), 1.5);
+    EXPECT_LT(tighter.threshold(), Emrys::losses::huber().threshold());
+}
+
+TEST(PagesFilters, SageHusaEstimatesBothNoises) {
+    auto filter = makeFilter();
+    auto const gps = Emrys::measurementModel(
+        readPosition,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Position{}));
+    Eigen::Matrix4d const q0 =
+        Eigen::Vector4d{0.01, 0.01, 0.1, 0.1}.asDiagonal();
+    Eigen::Matrix2d const r0 = Eigen::Matrix2d::Identity();
+    auto const z = Emrys::ValueVector<Position>{1.2, 0.4};
+
+    // snippet: sage-husa
+    auto adaptive = Emrys::SageHusa<State, Position>{q0, r0, 0.97};
+    // Each step takes the estimates, and each update refines them.
+    filter.propagate(1.0, Emrys::processNoise(adaptive.processNoise()));
+    auto const updated =
+        adaptive.update(filter, Emrys::methods::linearized(), gps, z);
+    // end snippet: sage-husa
+
+    ASSERT_TRUE(updated);
+    EXPECT_EQ(adaptive.updates(), 1U);
+}
+
+}  // namespace adapting
 
 }  // namespace

@@ -1,11 +1,11 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
 // NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
-// TimeDerivatives.h, Constraint.h): each case
+// TimeDerivatives.h, Constraint.h, AdaptiveNoise.h): each case
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
-// [consider-states] and [state-constraints].
+// [consider-states], [state-constraints], and [adaptive-noise].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -3924,5 +3924,274 @@ constrainTheCentersOfARegularGrid(Emrys::GridGaussianParams<RegularGrid> & state
         Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, -1.0}, One{0.0}));
 }
 #endif
+
+// Adapted noise (decisions.md [adaptive-noise]): the fix's position with the noise given by the call, its priors, and
+// the update of the fix with each.
+
+[[maybe_unused]] auto
+makeBareFix()
+{
+    return Emrys::measurementModel(
+        positionOf,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::outputSpace(Emrys::Linear<2>{})
+    );
+}
+
+[[maybe_unused]] auto
+makeVariances()
+{
+    return Emrys::InverseGamma<Emrys::Linear<2>>::fromMeanAndDegreesOfFreedom(Eigen::Vector2d::Ones(), 5.0);
+}
+
+[[maybe_unused]] auto
+makeWishart()
+{
+    return Emrys::InverseWishart<Emrys::Linear<2>>::fromMeanAndDegreesOfFreedom(Eigen::Matrix2d::Identity(), 5.0)
+        .value();
+}
+
+[[maybe_unused]] auto
+makeStudentTFix()
+{
+    return Emrys::measurementModel(
+        positionOf,
+        Emrys::reads(Emrys::path<Position>),
+        Emrys::additiveNoise(
+            Emrys::StudentT<Emrys::Linear<2>>::create(Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity(), 4.0).value()
+        )
+    );
+}
+
+#if defined(PRIOR_BY_VALUE)  // deleted: AdaptiveNoise.h: measurementNoise(Prior const &&, Forgetting<Scalar> = {})
+[[maybe_unused]] auto const noise = Emrys::measurementNoise(makeVariances());
+#endif
+
+#if defined(MEASUREMENT_NOISE_OF_A_SCALAR)  // static_assert: AdaptiveNoise.h: measurementNoise() takes a covariance
+[[maybe_unused]] auto const noise = Emrys::measurementNoise(1.0);
+#endif
+
+#if defined(PROCESS_NOISE_OF_A_SCALAR)  // static_assert: AdaptiveNoise.h: processNoise() takes a covariance over the
+[[maybe_unused]] auto const noise = Emrys::processNoise(1.0);
+#endif
+
+#if defined(PROCESS_NOISE_TWICE)  // static_assert: AdaptiveNoise.h: give the step's processNoise() once
+[[maybe_unused]] auto const propagated = Emrys::propagate(
+    makeInitial(),
+    makeFixed(),
+    Emrys::processNoise(Eigen::Matrix4d::Identity().eval()),
+    Emrys::processNoise(Eigen::Matrix4d::Identity().eval())
+);
+#endif
+
+#if defined(PROCESS_NOISE_IN_A_MEASUREMENT)  // static_assert: MeasurementModel.h: processNoise() is a propagation's
+[[maybe_unused]] auto const fix = Emrys::observe(
+    methods::linearized(),
+    makeFixModel(),
+    Eigen::Vector2d::Zero(),
+    Emrys::processNoise(Eigen::Matrix4d::Identity().eval())
+);
+#endif
+
+#if defined(MEASUREMENT_NOISE_TWICE)  // static_assert: MeasurementModel.h: give the call's measurementNoise() once
+[[maybe_unused]] auto const fix = Emrys::observe(
+    methods::linearized(),
+    makeBareFix(),
+    Eigen::Vector2d::Zero(),
+    Emrys::measurementNoise(Eigen::Matrix2d::Identity().eval()),
+    Emrys::measurementNoise(Eigen::Matrix2d::Identity().eval())
+);
+#endif
+
+#if defined(UNCERTAIN_PREDICTION_TWICE)  // static_assert: MeasurementModel.h: give uncertainPrediction() once
+[[maybe_unused]] auto const fix = Emrys::observe(
+    methods::variationalBayes(),
+    makeBareFix(),
+    Eigen::Vector2d::Zero(),
+    Emrys::uncertainPrediction(),
+    Emrys::uncertainPrediction()
+);
+#endif
+
+#if defined(SQUARE_ROOT_PROCESS_NOISE)  // static_assert: FormSteps.h: processNoise() is the covariance form's
+[[maybe_unused]] void
+squareRootProcessNoise()
+{
+    auto filter = Emrys::SqrtKalmanFilter{
+        makeModel(),
+        Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+    };
+    filter.propagate(1.0, Emrys::processNoise(Eigen::Matrix4d::Identity().eval()));
+}
+#endif
+
+#if defined(UD_PROCESS_NOISE)  // static_assert: UdSteps.h: processNoise() is the covariance form's
+[[maybe_unused]] void
+udProcessNoise()
+{
+    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
+    filter.propagate(1.0, Emrys::processNoise(Eigen::Matrix4d::Identity().eval()));
+}
+#endif
+
+#if defined(SQUARE_ROOT_MEASUREMENT_NOISE)  // static_assert: MeasurementModel.h: and StudentT noise are the covariance
+[[maybe_unused]] void
+squareRootMeasurementNoise()
+{
+    auto filter = Emrys::SqrtKalmanFilter{
+        makeModel(),
+        Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+    };
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            methods::linearized(),
+            makeBareFix(),
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(Eigen::Matrix2d::Identity().eval())
+        )
+    );
+}
+#endif
+
+#if defined(PRIOR_BY_LINEARIZED)  // static_assert: Measurement.h: are updated by methods::variationalBayes()
+[[maybe_unused]] void
+adaptedPriorWithoutVariationalBayes()
+{
+    auto noise = makeVariances();
+    [[maybe_unused]] auto const updated = Emrys::update(
+        makeInitial(),
+        Emrys::observe(methods::linearized(), makeBareFix(), Eigen::Vector2d::Zero(), Emrys::measurementNoise(noise))
+    );
+}
+#endif
+
+#if defined(M_ESTIMATOR_OF_STUDENT_T)  // static_assert: Measurement.h: mEstimator() reweights Gaussian noise
+[[maybe_unused]] auto const updated = Emrys::update(
+    makeInitial(),
+    Emrys::observe(methods::mEstimator(Emrys::losses::huber()), makeStudentTFix(), Eigen::Vector2d::Zero())
+);
+#endif
+
+#if defined(STUDENT_T_WITH_A_PRIOR)  // static_assert: Measurement.h: StudentT noise is its own model of the noise's
+[[maybe_unused]] void
+studentTWithAPrior()
+{
+    auto noise = makeVariances();
+    [[maybe_unused]] auto const updated = Emrys::update(
+        makeInitial(),
+        Emrys::observe(
+            methods::variationalBayes(),
+            makeStudentTFix(),
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(noise)
+        )
+    );
+}
+#endif
+
+#if defined(VARIATIONAL_BAYES_OF_A_KNOWN_NOISE)  // static_assert: Measurement.h: variationalBayes() needs a noise of
+[[maybe_unused]] auto const updated =
+    Emrys::update(makeInitial(), Emrys::observe(methods::variationalBayes(), makeFixModel(), Eigen::Vector2d::Zero()));
+#endif
+
+#if defined(STUDENT_T_BY_SECOND_ORDER)  // static_assert: Measurement.h: StudentT noise is conditioned on by
+[[maybe_unused]] auto const updated =
+    Emrys::update(makeInitial(), Emrys::observe(methods::secondOrder(), makeStudentTFix(), Eigen::Vector2d::Zero()));
+#endif
+
+#if defined(MEASUREMENT_NOISE_ABOUT_A_REFERENCE)  // static_assert: Measurement.h: a linearizedAbout() reference is not
+[[maybe_unused]] void
+measurementNoiseAboutAReference()
+{
+    auto filter = Emrys::KalmanFilter{makeModel(), makeInitial()};
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            methods::linearized(),
+            makeBareFix(),
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(Eigen::Matrix2d::Identity().eval())
+        ),
+        Emrys::linearizedAbout(makeInitial().mean())
+    );
+}
+#endif
+
+#if defined(UNCERTAIN_PREDICTION_NONLINEAR)  // static_assert: Measurement.h: uncertainPrediction() is Huang2018's
+[[maybe_unused]] void
+uncertainPredictionNonlinear()
+{
+    auto noise = makeWishart();
+    [[maybe_unused]] auto const updated = Emrys::update(
+        makeInitial(),
+        Emrys::observe(
+            methods::variationalBayes(),
+            makeBareFix(),
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(noise),
+            Emrys::uncertainPrediction()
+        )
+    );
+}
+#endif
+
+#if defined(UNCERTAIN_PREDICTION_WITH_VARIANCES)  // static_assert: Measurement.h: uncertainPrediction() takes an
+                                                  // InverseWishart prior of the noise
+[[maybe_unused]] void
+uncertainPredictionWithVariances()
+{
+    auto noise = makeVariances();
+    auto const affineFix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity().eval())),
+        Emrys::outputSpace(Emrys::Linear<2>{})
+    );
+    [[maybe_unused]] auto const updated = Emrys::update(
+        makeInitial(),
+        Emrys::observe(
+            methods::variationalBayes(),
+            affineFix,
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(noise),
+            Emrys::uncertainPrediction()
+        )
+    );
+}
+#endif
+
+#if defined(UNCERTAIN_PREDICTION_OF_A_DENSITY)  // static_assert: Measurement.h: uncertainPrediction() conditions a
+                                                // Gaussian's covariance
+[[maybe_unused]] void
+uncertainPredictionOfADensity()
+{
+    auto noise = makeWishart();
+    auto const affineFix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity().eval())),
+        Emrys::outputSpace(Emrys::Linear<2>{})
+    );
+    auto const prior = makeInitial();
+    [[maybe_unused]] auto const updated = Emrys::update(
+        prior.toDensity().value(),
+        Emrys::observe(
+            methods::variationalBayes(),
+            affineFix,
+            Eigen::Vector2d::Zero(),
+            Emrys::measurementNoise(noise),
+            Emrys::uncertainPrediction()
+        )
+    );
+}
+#endif
+
+#if defined(VARIATIONAL_BAYES_OF_SECOND_ORDER)  // static_assert: Methods.h: variationalBayes() repeats the update of
+[[maybe_unused]] auto const method = methods::variationalBayes(methods::secondOrder());
+#endif
+
+#if defined(M_ESTIMATOR_WITHOUT_A_LOSS)  // static_assert: Methods.h: mEstimator() takes a loss such as losses::huber()
+[[maybe_unused]] auto const method = methods::mEstimator(1.345);
+#endif
+
+#if defined(M_ESTIMATOR_OF_SECOND_ORDER)  // static_assert: Methods.h: mEstimator() repeats the update of Linearized
+[[maybe_unused]] auto const method = methods::mEstimator(Emrys::losses::huber(), methods::secondOrder());
+#endif
+
 
 }  // namespace

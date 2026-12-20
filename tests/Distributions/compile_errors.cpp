@@ -176,6 +176,31 @@ drawGamma()
 }
 #endif
 
+#if defined(INVERSE_GAMMA_SAMPLES_IN_DUAL)  // static_assert: InverseGamma.h: sampling requires a standard
+                                            // floating-point
+[[maybe_unused]] void
+drawInverseGamma()
+{
+    auto const inverseGamma = Emrys::InverseGamma<Speed, Dual>::fromShapeAndScale(
+        Eigen::Vector<Dual, 1>{Dual{3.0}},
+        Eigen::Vector<Dual, 1>{Dual{1.0}}
+    );
+    [[maybe_unused]] auto const x = Emrys::drawSamples(inverseGamma, 3, rng);
+}
+#endif
+
+#if defined(INVERSE_WISHART_SAMPLE_IN_DUAL)  // static_assert: InverseWishart.h: sampling requires a standard
+[[maybe_unused]] void
+drawInverseWishart()
+{
+    auto const inverseWishart = Emrys::InverseWishart<Speed, Dual>::fromScaleAndDegreesOfFreedom(
+        Eigen::Matrix<Dual, 1, 1>{Dual{1.0}},
+        Dual{4.0}
+    );
+    [[maybe_unused]] auto const x = Emrys::drawSample(inverseWishart.value(), rng);
+}
+#endif
+
 #if defined(UNIFORM_SAMPLE_IN_DUAL)  // static_assert: Uniform.h: sampling requires a standard floating-point scalar
 [[maybe_unused]] void
 drawUniform()
@@ -500,6 +525,12 @@ squareRootDistanceOfMatrix()
         .logDensity(Eigen::Matrix2d::Ones());
 #endif
 
+#if defined(INVERSE_GAMMA_DENSITY_OF_MATRIX)  // static_assert: InverseGamma.h: logDensity() expects a vector
+[[maybe_unused]] auto const p =
+    Emrys::InverseGamma<Position>::fromShapeAndScale(Eigen::Vector2d::Ones(), Eigen::Vector2d::Ones())
+        .logDensity(Eigen::Matrix2d::Ones());
+#endif
+
 #if defined(MIXTURE_DENSITY_OF_MATRIX)  // static_assert: Mixture.h: logDensity() expects a vector
 [[maybe_unused]] void
 mixtureOfMatrix()
@@ -576,6 +607,14 @@ kernelOfMatrix()
 
 #if defined(GAMMA_ON_ANGLE)  // static_assert: Gamma.h: a gamma distribution needs every coordinate to contain [0, inf)
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::Gamma<Heading>);
+#endif
+
+#if defined(INVERSE_GAMMA_ON_QUATERNION)  // static_assert: InverseGamma.h: an inverse-gamma distribution needs a space
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::InverseGamma<Attitude>);
+#endif
+
+#if defined(INVERSE_GAMMA_ON_ANGLE)  // static_assert: InverseGamma.h: an inverse-gamma distribution needs every
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::InverseGamma<Heading>);
 #endif
 
 // Products.

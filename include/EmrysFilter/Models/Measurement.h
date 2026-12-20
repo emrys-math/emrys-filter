@@ -152,6 +152,434 @@ stateReadCovarianceAt(Eigen::MatrixBase<Lower> const & lower, Indices const & in
     return result;
 }
 
+/** \returns \a cov, a symmetric matrix of which only the lower triangle is read, whole */
+template <typename Matrix, typename Lower>
+[[nodiscard]] Matrix
+wholeSymmetric(Lower const & cov)
+{
+    if constexpr (DiagonalExpression<Lower>)
+    {
+        return Matrix{cov.toDenseMatrix()};
+    }
+    else
+    {
+        return Matrix{cov.template selfadjointView<Eigen::Lower>()};
+    }
+}
+
+/** \returns the covariance of \a noise, a component of a fixed-point update, whole */
+template <typename Matrix, typename Noise>
+[[nodiscard]] Matrix
+componentCovariance(Noise const & noise)
+{
+    if constexpr (DiagonalExpression<Noise>)
+    {
+        return wholeSymmetric<Matrix>(noise);
+    }
+    else
+    {
+        return wholeSymmetric<Matrix>(noise.covarianceLower());
+    }
+}
+
+/** The update of \a prior by \a resolved under a fixed-point method (decisions.md [adaptive-noise]):
+ * VariationalBayes, which StudentT noise takes by default with the measurement's own method inside, or
+ * MEstimator. Each iteration is an inner update by the inner method with a noise of one %Gaussian
+ * component (WithMethodAndNoise) into new posteriors; the next iteration's noise comes from the
+ * expectation \f$ E[(y - h)(y - h)^T] \f$ over the posterior, which an update of that posterior gives as its
+ * innovation, \f$ r r^T + S - R \f$. The last iteration's update is made again into \a sink, so that the
+ * result is what the caller asked for, and an adapted noise's posterior is written back to the caller's
+ * prior, measurementNoise()'s, if the update succeeded and was accepted.
+ */
+template <bool Statistics, UncertainInput Prior, typename R, typename Sink>
+[[nodiscard]] decltype(auto)
+fixedPointUpdate(Prior const & prior, R const & resolved, Sink sink)
+{
+    using Scalar = typename Prior::Scalar;
+    using Observed = typename R::ObservedType;
+    using Args = typename Observed::ArgumentsType;
+    using Method = typename R::Method;
+    using Out = typename R::Out;
+    using Differences = DifferenceSpace<Out>;
+    constexpr int Rows = valueDimensionAtCompileTime<Differences>;
+    constexpr int MaxRows = maxValueDimensionAtCompileTime<Differences>;
+    using Matrix = MatrixOf<Scalar, Rows, Rows, MaxRows, MaxRows>;
+    using Vector = MatrixOf<Scalar, Rows, 1, MaxRows, 1>;
+    using ZeroMeanNoise = GaussianParams<Linear<Rows, MaxRows>, Scalar>;
+    using Diagonal = Eigen::DiagonalMatrix<Scalar, Rows, MaxRows>;
+
+    constexpr bool GivesNoise = holdsArgumentOfKind<ArgumentKind::noise, Args>;
+    constexpr bool Huang = holdsArgumentOfKind<ArgumentKind::prediction, Args>;
+    constexpr bool StudentTNoise = hasStudentTNoise<typename R::Model>;
+    using Given = std::remove_cvref_t<
+        decltype(argumentOfKind<ArgumentKind::noise>(std::declval<Args const &>(), std::monostate{}))>;
+    constexpr bool AdaptivePrior = [] {
+        if constexpr (GivesNoise)
+        {
+            return Given::Adaptive;
+        }
+        else
+        {
+            return false;
+        }
+    }();
+
+    static_assert(
+        isFixedPointMethod<Method> || StudentTNoise,
+        "measurementNoise() of an InverseGamma or an InverseWishart, and uncertainPrediction(), are updated by "
+        "methods::variationalBayes(); give it as the measurement's method"
+    );
+    static_assert(
+        !(isMEstimator<Method> && (AdaptivePrior || Huang || StudentTNoise)),
+        "mEstimator() reweights Gaussian noise; StudentT noise and an adapted noise's prior are variationalBayes()'s"
+    );
+    static_assert(
+        !(StudentTNoise && (AdaptivePrior || Huang)),
+        "StudentT noise is its own model of the noise's spread, so it takes no measurementNoise() prior or "
+        "uncertainPrediction()"
+    );
+    static_assert(
+        !isVariationalBayes<Method> || AdaptivePrior || StudentTNoise,
+        "variationalBayes() needs a noise of unknown spread: StudentT noise, or measurementNoise() of an InverseGamma "
+        "or "
+        "an InverseWishart"
+    );
+
+    auto const & observed = resolved.observed();
+    auto const & inner = [&]() -> auto const & {
+        if constexpr (isFixedPointMethod<Method>)
+        {
+            return resolved.method().method;
+        }
+        else
+        {
+            return resolved.method();
+        }
+    }();
+    using Inner = std::remove_cvref_t<decltype(inner)>;
+    static_assert(
+        isFixedPointMethod<Method> || isLinearMethod<Inner> || isSigmaPointMethod<Inner> || isIterated<Inner>,
+        "StudentT noise is conditioned on by variationalBayes() around the measurement's method, which must be "
+        "Linearized or a sigma-point method, alone or iterated"
+    );
+    std::size_t const iterations = [&] {
+        if constexpr (isFixedPointMethod<Method>)
+        {
+            return resolved.method().iterations;
+        }
+        else
+        {
+            return FixedPointOptions{}.iterations;
+        }
+    }();
+    Eigen::Index const m = differenceDimension(resolved.space());
+
+    // The inner update of the state given by a noise component.
+    auto const innerUpdate = [&](auto const & state, auto const & component) {
+        using Component = std::remove_cvref_t<decltype(component)>;
+        auto const step = WithMethodAndNoise<Observed, Inner, Component>{observed, inner, component};
+        return updateInto<true>(state, step, NewPosteriors{});
+    };
+    // E[(y - h)(y - h)^T] over the state, by an update of it with the noise component: r r^T + S - R.
+    auto const expectedOuter = [&](auto const & state, auto const & component) -> std::optional<Matrix> {
+        auto const update = innerUpdate(state, component);
+        if (!update)
+        {
+            return std::nullopt;
+        }
+        auto const & innovation = update->branches.front().innovation;
+        Vector const r = innovation.residual().template cast<Scalar>();
+        Matrix result = wholeSymmetric<Matrix>(innovation.covarianceLower());
+        result -= componentCovariance<Matrix>(component);
+        result.noalias() += r * r.transpose();
+        return result;
+    };
+    // The update into the caller's sink, from the state with the noise component, the last iteration's.
+    auto const finalUpdate = [&](auto const & state, auto const & component) -> decltype(auto) {
+        using Component = std::remove_cvref_t<decltype(component)>;
+        auto const step = WithMethodAndNoise<Observed, Inner, Component>{observed, inner, component};
+        return updateInto<Statistics>(state, step, std::move(sink));
+    };
+    // Whether the final update succeeded and, where it was asked whether to accept, was accepted.
+    auto const succeeded = [](auto const & result) {
+        if constexpr (requires { result->accepted; })
+        {
+            return bool(result) && result->accepted;
+        }
+        else
+        {
+            return bool(result);
+        }
+    };
+
+    if constexpr (isMEstimator<Method>)
+    {
+        // Iteratively reweighted least squares: the noise's variance along each whitened residual component
+        // divided by its weight [Watson2019].
+        auto const & base = [&]() -> auto const & {
+            if constexpr (GivesNoise)
+            {
+                return argumentOfKind<ArgumentKind::noise>(observed.arguments(), std::monostate{});
+            }
+            else
+            {
+                return resolved.noise().distribution();
+            }
+        }();
+        Matrix const baseCov = [&] {
+            if constexpr (GivesNoise)
+            {
+                return componentCovariance<Matrix>(placeNoise(resolved.space(), base.additive()).distribution());
+            }
+            else
+            {
+                return componentCovariance<Matrix>(base);
+            }
+        }();
+        Vector const baseMean = [&] {
+            if constexpr (!GivesNoise && !isNoiseCovariance<std::remove_cvref_t<decltype(base)>>
+                          && !DiagonalExpression<std::remove_cvref_t<decltype(base)>>)
+            {
+                return Vector{base.mean().template cast<Scalar>()};
+            }
+            else
+            {
+                return Vector{Vector::Zero(m)};
+            }
+        }();
+        auto const lower = CholeskyFactorization<Matrix>{baseCov};
+        EMRYS_FILTER_ASSERT(lower.isPositiveDefinite() && "mEstimator() needs a positive definite noise covariance");
+        Matrix const root = lower.lower();
+        auto noise = ZeroMeanNoise{baseMean, baseCov};
+        for (std::size_t i = 1; i < iterations; ++i)
+        {
+            auto const update = innerUpdate(prior, noise);
+            if (!update)
+            {
+                break;
+            }
+            auto const & posterior = update->branches.front().posterior;
+            auto const at = innerUpdate(posterior, noise);
+            if (!at)
+            {
+                break;
+            }
+            Vector const residual = at->branches.front().innovation.residual().template cast<Scalar>();
+            Vector const whitened = root.template triangularView<Eigen::Lower>().solve(residual);
+            Vector inverseWeights(m);
+            for (Eigen::Index j = 0; j < m; ++j)
+            {
+                inverseWeights(j) = Scalar(1) / resolved.method().loss.weight(whitened(j));
+            }
+            Matrix const weighted = root * inverseWeights.asDiagonal() * root.transpose();
+            noise = ZeroMeanNoise{baseMean, weighted};
+        }
+        return finalUpdate(prior, noise);
+    }
+    else if constexpr (StudentTNoise)
+    {
+        // Piche2012, algorithm 1: the scale R divided by the expected precision, lambda = (nu + d) / (nu + gamma),
+        // gamma = tr(E[(y - h)(y - h)^T] R^-1), from lambda = 1.
+        auto const & studentT = resolved.noise().distribution();
+        using NoiseSpace = typename std::remove_cvref_t<decltype(studentT)>::SpaceType;
+        using StudentNoise = GaussianParams<NoiseSpace, Scalar>;
+        Matrix const scale = wholeSymmetric<Matrix>(studentT.scale().template cast<Scalar>());
+        auto const scaleFactor = CholeskyFactorization<Matrix>{scale};
+        Scalar const nu = Scalar(studentT.dof());
+        auto const location = studentT.location().template cast<Scalar>().eval();
+        Scalar lambda = 1;
+        auto noise = StudentNoise{studentT.space(), location, Matrix{scale / lambda}};
+        for (std::size_t i = 1; i < iterations; ++i)
+        {
+            auto const update = innerUpdate(prior, noise);
+            if (!update)
+            {
+                break;
+            }
+            auto const outer = expectedOuter(update->branches.front().posterior, noise);
+            if (!outer)
+            {
+                break;
+            }
+            Matrix const solved = scaleFactor.solve(*outer);
+            Scalar const gamma = solved.trace();
+            lambda = (nu + Scalar(m)) / (nu + gamma);
+            noise = StudentNoise{studentT.space(), location, Matrix{scale / lambda}};
+        }
+        return finalUpdate(prior, noise);
+    }
+    else
+    {
+        std::monostate const none;
+        auto const & given = argumentOfKind<ArgumentKind::noise>(observed.arguments(), none);
+        auto & noisePrior = given.part();
+        using NoisePrior = std::remove_cvref_t<decltype(noisePrior)>;
+        using PriorScalar = typename NoisePrior::Scalar;
+        Scalar const rho = Scalar(given.forgetting());
+        EMRYS_FILTER_ASSERT(
+            noisePrior.differenceDimension() == m && "an adapted noise's prior is over the measurement's differences"
+        );
+        if constexpr (isInverseGamma<NoisePrior>)
+        {
+            static_assert(!Huang, "uncertainPrediction() takes an InverseWishart prior of the noise, as Huang2018's");
+            // Sarkka2009, eqs. 7 and 8, algorithm 1: alpha = 1/2 + rho alpha once, beta from rho beta.
+            Vector const shape = (rho * noisePrior.shape().template cast<Scalar>().array() + Scalar(0.5)).matrix();
+            Vector const predictedScale = (rho * noisePrior.scale().template cast<Scalar>()).eval();
+            Vector scaleNow = predictedScale;
+            auto noise = Diagonal{Vector{scaleNow.cwiseQuotient(shape)}};
+            for (std::size_t i = 0; i < iterations; ++i)
+            {
+                auto const update = innerUpdate(prior, noise);
+                if (!update)
+                {
+                    break;
+                }
+                auto const outer = expectedOuter(update->branches.front().posterior, noise);
+                if (!outer)
+                {
+                    break;
+                }
+                scaleNow = predictedScale + Scalar(0.5) * outer->diagonal();
+                if (i + 1 < iterations)
+                {
+                    noise = Diagonal{Vector{scaleNow.cwiseQuotient(shape)}};
+                }
+            }
+            decltype(auto) result = finalUpdate(prior, noise);
+            if (succeeded(result))
+            {
+                using PriorVector = typename NoisePrior::VectorType;
+                noisePrior = NoisePrior::fromShapeAndScale(
+                    noisePrior.space(),
+                    PriorVector{shape.template cast<PriorScalar>()},
+                    PriorVector{scaleNow.template cast<PriorScalar>()}
+                );
+            }
+            return result;
+        }
+        else
+        {
+            // Sarkka2013b, eqs. 11 to 17, algorithms 1 and 2: nu = 1 + rho (nu - p - 1) + p + 1, V from rho V, and the
+            // noise V / (nu - p - 1); with uncertainPrediction(), Huang2018's algorithm 1.
+            Scalar const p = Scalar(m);
+            Scalar const predictedDof = rho * (Scalar(noisePrior.degreesOfFreedom()) - p - Scalar(1)) + p + Scalar(1);
+            Scalar const dof = predictedDof + Scalar(1);
+            Matrix const predictedScale = rho * noisePrior.scaleMatrix().template cast<Scalar>();
+            Matrix scaleNow = predictedScale;
+            Vector const zero = Vector::Zero(m);
+            auto noise = ZeroMeanNoise{zero, Matrix{scaleNow / (dof - p - Scalar(1))}};
+            auto const write = [&](auto const & result) {
+                if (succeeded(result))
+                {
+                    using PriorMatrix = typename NoisePrior::MatrixType;
+                    auto posterior = NoisePrior::fromScaleAndDegreesOfFreedom(
+                        noisePrior.space(),
+                        PriorMatrix{scaleNow.template cast<PriorScalar>()},
+                        PriorScalar(dof)
+                    );
+                    if (posterior)
+                    {
+                        noisePrior = std::move(*posterior);
+                    }
+                }
+            };
+            if constexpr (Huang)
+            {
+                static_assert(
+                    isLinearMethod<Inner>
+                        && (affineInEverything<typename R::Model>()
+                            || isLinearFunction<typename R::Model::FunctionType>),
+                    "uncertainPrediction() is Huang2018's filter, for a linear measurement: an affine() model by "
+                    "Linearized inside variationalBayes()"
+                );
+                static_assert(
+                    std::is_same_v<Prior, GaussianParams<typename Prior::SpaceType, Scalar>>,
+                    "uncertainPrediction() conditions a Gaussian's covariance, the covariance form's"
+                );
+                // Huang2018, algorithm 1: q(P) and q(R) from the current q(x), the prior's first, then q(x).
+                Scalar const tau =
+                    Scalar(argumentOfKind<ArgumentKind::prediction>(observed.arguments(), std::monostate{}).tau);
+                using StateMatrix = typename Prior::MatrixType;
+                StateMatrix const nominal = wholeSymmetric<StateMatrix>(prior.covarianceLower());
+                Prior current = prior;
+                StateMatrix currentCov = nominal;
+                auto predicted = prior;
+                for (std::size_t i = 0; i < iterations; ++i)
+                {
+                    auto const outer = expectedOuter(current, noise);
+                    if (!outer)
+                    {
+                        break;
+                    }
+                    auto const moved = Emrys::minus(prior.space(), current.mean(), prior.mean()).eval();
+                    StateMatrix spread = currentCov;
+                    spread.noalias() += moved * moved.transpose();
+                    // E[P^-1]^-1 = T / (t - n - 1), T = A + tau P~, t - n - 1 = tau + 1.
+                    StateMatrix const predictedCov = (spread + tau * nominal) / (tau + Scalar(1));
+                    GaussianAccess::moments(predicted).covarianceLower() = predictedCov;
+                    scaleNow = predictedScale + *outer;
+                    noise = ZeroMeanNoise{zero, Matrix{scaleNow / (dof - p - Scalar(1))}};
+                    auto const update = innerUpdate(predicted, noise);
+                    if (!update)
+                    {
+                        break;
+                    }
+                    current = update->branches.front().posterior;
+                    currentCov = wholeSymmetric<StateMatrix>(current.covarianceLower());
+                }
+                if constexpr (isIntoPrior<Sink>)
+                {
+                    // The update conditions a copy, with the inferred predicted covariance, which replaces the state
+                    // if accepted.
+                    auto into = predicted;
+                    auto const step = WithMethodAndNoise<Observed, Inner, ZeroMeanNoise>{observed, inner, noise};
+                    auto result = updateInto<Statistics>(
+                        predicted,
+                        step,
+                        IntoPrior<Prior, decltype(sink.accept)>{into, sink.accept}
+                    );
+                    if (succeeded(result))
+                    {
+                        sink.state = into;
+                    }
+                    write(result);
+                    return result;
+                }
+                else
+                {
+                    decltype(auto) result = finalUpdate(predicted, noise);
+                    write(result);
+                    return result;
+                }
+            }
+            else
+            {
+                for (std::size_t i = 0; i < iterations; ++i)
+                {
+                    auto const update = innerUpdate(prior, noise);
+                    if (!update)
+                    {
+                        break;
+                    }
+                    auto const outer = expectedOuter(update->branches.front().posterior, noise);
+                    if (!outer)
+                    {
+                        break;
+                    }
+                    scaleNow = predictedScale + *outer;
+                    if (i + 1 < iterations)
+                    {
+                        noise = ZeroMeanNoise{zero, Matrix{scaleNow / (dof - p - Scalar(1))}};
+                    }
+                }
+                decltype(auto) result = finalUpdate(prior, noise);
+                write(result);
+                return result;
+            }
+        }
+    }
+}
+
 /** The body of updateInto(): the update of \a prior by \a resolved, its measurement resolved against
  * the prior's space (ResolvedMeasurement), with the posteriors put where \a sink says, each branch's
  * NIS and log-likelihood computed with the gain when \a Statistics (decisions.md
@@ -177,68 +605,278 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
         "a Kalman update needs the model's function; a model known by its likelihood alone serves the filters that "
         "weight points"
     );
-    auto const & reads = resolved.reads();
-    auto const read = GaussianMarginal<Prior, typename Reads::Selection, typename Reads::JointSpace>{
-        prior,
-        reads.selection(),
-        reads.space()
-    };
-    auto const f = ResolvedFunction{resolved};
-    auto const & method = resolved.method();
-    using Method = std::remove_cvref_t<decltype(method)>;
-    // The covariance of the whole state with the blocks read, P_xS.
-    using StateReadMatrix = internal::MatrixOf<Scalar, N, Reads::DifferenceSize, NMax, Reads::DifferenceMaxSize>;
-    StateReadMatrix const stateRead = stateReadCovariance<StateReadMatrix>(covarianceLowerOf(prior), reads);
-
-    if constexpr (isLinearizedAbout<Reference>)
+    if constexpr (!R::OwnNoise && adaptsNoise<typename R::ObservedType>)
     {
-        // One linearization about the reference serves every noise component, which conditionOnPredictedMeasurement()
-        // then branches on as it does for one at the prior.
-        static_assert(checkReference<Method, Reference, Space>());
-        using Vector = typename GaussianParams<Space, Scalar>::VectorType;
-        using Difference = typename GaussianParams<Space, Scalar>::DifferenceVectorType;
-        using ReadVector = typename MovedInput<std::remove_cvref_t<decltype(read)>>::VectorType;
-        using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
-        Vector const point = reference.mean();
-        EMRYS_FILTER_ASSERT(
-            point.size() == prior.valueDimension() && "a point to linearize about must have the prior's value dimension"
+        // The call's noise in place of the model's, or a fixed-point update (decisions.md [adaptive-noise]).
+        using CallArgs = typename R::ObservedType::ArgumentsType;
+        using Given = std::remove_cvref_t<
+            decltype(argumentOfKind<ArgumentKind::noise>(std::declval<CallArgs const &>(), std::monostate{}))>;
+        static_assert(
+            std::is_same_v<Reference, NoReference>,
+            "a linearizedAbout() reference is not taken with measurementNoise(), uncertainPrediction(), a fixed-point "
+            "method, or StudentT noise"
         );
-        Difference const step = Emrys::minus(prior.space(), point, prior.mean());
-        ReadVector const readMean = read.mean();
-        ReadDifference const readStep = step(reads.differenceIndices());
-        auto const condition = [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
-            return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
-        };
-        if constexpr (isLinearMethod<Method>)
+        constexpr bool FixedGiven = [] {
+            if constexpr (holdsArgumentOfKind<ArgumentKind::noise, CallArgs>)
+            {
+                return !Given::Adaptive;
+            }
+            else
+            {
+                return false;
+            }
+        }();
+        if constexpr (FixedGiven && !isFixedPointMethod<typename R::Method> && !hasStudentTNoise<typename R::Model>
+                      && !holdsArgumentOfKind<ArgumentKind::prediction, CallArgs>)
         {
-            return linearizeReadsAt<Space, Scalar>(
-                resolved,
-                method,
-                reads,
-                read,
-                f,
-                stateRead,
-                readMean,
-                true,
-                readStep,
-                std::monostate{},
-                condition
-            );
+            std::monostate const none;
+            auto const & given = argumentOfKind<ArgumentKind::noise>(resolved.observed().arguments(), none);
+            auto const placed = placeNoise(resolved.space(), given.additive());
+            using Placed = std::remove_cvref_t<decltype(placed.distribution())>;
+            auto const one =
+                WithNoiseComponent<typename R::ObservedType, Placed>{resolved.observed(), placed.distribution()};
+            return updateInto<Statistics>(prior, one, std::move(sink));
         }
-        else if constexpr (Reference::IsDistribution)
+        else
         {
+            return fixedPointUpdate<Statistics>(prior, resolved, std::move(sink));
+        }
+    }
+    else
+    {
+        auto const & reads = resolved.reads();
+        auto const read = GaussianMarginal<Prior, typename Reads::Selection, typename Reads::JointSpace>{
+            prior,
+            reads.selection(),
+            reads.space()
+        };
+        auto const f = ResolvedFunction{resolved};
+        auto const & method = resolved.method();
+        using Method = std::remove_cvref_t<decltype(method)>;
+        // The covariance of the whole state with the blocks read, P_xS.
+        using StateReadMatrix = internal::MatrixOf<Scalar, N, Reads::DifferenceSize, NMax, Reads::DifferenceMaxSize>;
+        StateReadMatrix const stateRead = stateReadCovariance<StateReadMatrix>(covarianceLowerOf(prior), reads);
+
+        if constexpr (isLinearizedAbout<Reference>)
+        {
+            // One linearization about the reference serves every noise component, which
+            // conditionOnPredictedMeasurement() then branches on as it does for one at the prior.
+            static_assert(checkReference<Method, Reference, Space>());
+            using Vector = typename GaussianParams<Space, Scalar>::VectorType;
+            using Difference = typename GaussianParams<Space, Scalar>::DifferenceVectorType;
+            using ReadVector = typename MovedInput<std::remove_cvref_t<decltype(read)>>::VectorType;
+            using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+            Vector const point = reference.mean();
+            EMRYS_FILTER_ASSERT(
+                point.size() == prior.valueDimension()
+                && "a point to linearize about must have the prior's value dimension"
+            );
+            Difference const step = Emrys::minus(prior.space(), point, prior.mean());
+            ReadVector const readMean = read.mean();
+            ReadDifference const readStep = step(reads.differenceIndices());
+            auto const condition =
+                [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
+                return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+            };
+            if constexpr (isLinearMethod<Method>)
+            {
+                return linearizeReadsAt<Space, Scalar>(
+                    resolved,
+                    method,
+                    reads,
+                    read,
+                    f,
+                    stateRead,
+                    readMean,
+                    true,
+                    readStep,
+                    std::monostate{},
+                    condition
+                );
+            }
+            else if constexpr (Reference::IsDistribution)
+            {
+                using ReadMatrix = internal::MatrixOf<
+                    Scalar,
+                    Reads::DifferenceSize,
+                    Reads::DifferenceSize,
+                    Reads::DifferenceMaxSize,
+                    Reads::DifferenceMaxSize>;
+                // The reference's spread over the blocks read, in its own chart, as an iterate's is in the iterate's.
+                ReadMatrix const spreadCov = internal::lowerSymmetricBlock(
+                    reference.reference.covarianceLower(),
+                    reads.differenceIndices(),
+                    reads.differenceIndices()
+                );
+                return linearizeReadsAt<Space, Scalar>(
+                    resolved,
+                    method,
+                    reads,
+                    read,
+                    f,
+                    stateRead,
+                    readMean,
+                    true,
+                    readStep,
+                    spreadCov,
+                    condition
+                );
+            }
+        }
+        else if constexpr (isIterated<Method>)
+        {
+            if constexpr (R::MixtureNoise)
+            {
+                // Each component's branch is its own Iterated update, weighted as conditionOnPredictedMeasurement()
+                // weights the branches of one linearization.
+                static_assert(!isIntoPrior<Sink>, "conditioning in place takes noise of one component");
+                auto const & noise = resolved.noise().distribution();
+                using Component = std::remove_cvref_t<decltype(noise.begin()->component)>;
+                using One = WithNoiseComponent<typename R::ObservedType, Component>;
+                using Single = typename decltype(updateInto<true>(
+                    prior,
+                    std::declval<One const &>(),
+                    NewPosteriors{}
+                ))::value_type;
+                using MeasurementSpace = typename Single::MeasurementSpaceType;
+                auto const total = noise.logTotalWeight();
+                decltype(auto) result = mixtureUpdateFor<Space, MeasurementSpace, Scalar>(sink);
+                using Outcome = MixtureOutcome<Sink, std::remove_cvref_t<decltype(result)>>;
+                if (!total)
+                {
+                    return Outcome{std::unexpected{total.error()}};
+                }
+                result.branches.reserve(std::size_t(noise.size()));
+                auto evidence = LogSumExp<Scalar>{};
+                Eigen::Index k = 0;
+                for (auto const & entry : noise)
+                {
+                    auto const one = One{resolved.observed(), entry.component};
+                    auto single = updateInto<true>(prior, one, NewPosteriors{});
+                    if (!single)
+                    {
+                        return Outcome{std::unexpected{single.error()}};
+                    }
+                    auto & branch = single->branches.front();
+                    branch.component = k++;
+                    branch.logWeight = entry.logWeight - *total + branch.logLikelihood();
+                    evidence.add(branch.logWeight);
+                    result.branches.push_back(std::move(branch));
+                }
+                auto const logEvidence = evidence.value();
+                MixtureEvidenceAccess::setMixtureLogLikelihood(result, logEvidence);
+                for (auto & branch : result.branches)
+                {
+                    branch.logWeight -= logEvidence;
+                }
+                return mixtureOutcome<Sink>(result);
+            }
+            else
+            {
+                if constexpr (isGivenIterate<Reference>)
+                {
+                    // A staged update iterated already, in batches (decisions.md [batched-functions]).
+                    return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink, reference);
+                }
+                else
+                {
+                    return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink);
+                }
+            }
+        }
+        else if constexpr (internal::isLinearMethod<Method> || isGivenEvaluation<Reference>)
+        {
+            // The method sees the measurement as affine in the blocks read, J_S (S - mu_S) plus terms
+            // independent of the state, so its cross-covariance with the whole state is P_xS J_S^T,
+            // with no solve against P_SS.
+            auto const condition = [&](auto const & problem, auto const & linearized) -> decltype(auto) {
+                using Problem = std::remove_cvref_t<decltype(problem)>;
+                using Predicted = OutputWithCross<Space, typename Problem::OutputSpaceType, JacobianForm, Scalar>;
+                auto const & jacobian = linearized.jacobian;
+                Eigen::Index const readSize = reads.differenceIndices().size();
+                auto const readJacobian = ReadLinearization{
+                    jacobian.template middleCols<Reads::DifferenceSize>(problem.differenceOffset(0), readSize),
+                    reads.differenceIndices(),
+                    [&] {
+                        using Error = typename Problem::OutputMatrix;
+                        return internal::inputsCovariance<Error>(resolved, problem, jacobian);
+                    }
+                };
+                auto cross = internal::uninitialized<typename Predicted::CrossMatrix>();
+                cross.noalias() = internal::multiply(stateRead, readJacobian.jacobian.transpose());
+                if constexpr (R::InputCount > 0)
+                {
+                    typename Problem::CrossMatrix const joint =
+                        internal::multiply(problem.covarianceLower(), jacobian.transpose());
+                    auto const y =
+                        internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
+                    return internal::conditionOnPredictedMeasurement<Statistics>(
+                        prior,
+                        resolved,
+                        y,
+                        cross,
+                        readJacobian,
+                        sink
+                    );
+                }
+                else
+                {
+                    // The blocks read are the only uncertain input, so P_SS J^T is the rows of
+                    // P_xS J^T at them, borrowed rather than formed again (decisions.md [borrowed-intermediates]).
+                    auto const joint = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
+                    auto const y =
+                        internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
+                    return internal::conditionOnPredictedMeasurement<Statistics>(
+                        prior,
+                        resolved,
+                        y,
+                        cross,
+                        readJacobian,
+                        sink
+                    );
+                }
+            };
+            if constexpr (isGivenEvaluation<Reference>)
+            {
+                // A staged update evaluated the function here already, in a batch (decisions.md
+                // [batched-functions]).
+                static_assert(std::is_same_v<Method, methods::Linearized>);
+                return internal::linearizeMeasurement(
+                    resolved,
+                    internal::GivenLinearization<R, Reference>{resolved, reference},
+                    f,
+                    read,
+                    condition
+                );
+            }
+            else
+            {
+                return internal::linearizeMeasurement(resolved, method, f, read, condition);
+            }
+        }
+        else if constexpr (isSecondOrderMethod<Method>)
+        {
+            // The second-order method's H is the Jacobian, so its cross-covariance with the whole state is P_xS H^T as
+            // Linearized's is, and its innovation covariance adds Omega (decisions.md [second-order-methods]): the
+            // moments over the blocks read with their own covariance, unmoved.
             using ReadMatrix = internal::MatrixOf<
                 Scalar,
                 Reads::DifferenceSize,
                 Reads::DifferenceSize,
                 Reads::DifferenceMaxSize,
                 Reads::DifferenceMaxSize>;
-            // The reference's spread over the blocks read, in its own chart, as an iterate's is in the iterate's.
-            ReadMatrix const spreadCov = internal::lowerSymmetricBlock(
-                reference.reference.covarianceLower(),
+            using ReadVector = typename MovedInput<std::remove_cvref_t<decltype(read)>>::VectorType;
+            using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
+            ReadMatrix const readCov = internal::lowerSymmetricBlock(
+                covarianceLowerOf(prior),
                 reads.differenceIndices(),
                 reads.differenceIndices()
             );
+            ReadVector const readMean = read.mean();
+            auto const condition =
+                [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
+                return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
+            };
             return linearizeReadsAt<Space, Scalar>(
                 resolved,
                 method,
@@ -247,231 +885,67 @@ updateResolved(Prior const & prior, R const & resolved, Sink sink, Reference con
                 f,
                 stateRead,
                 readMean,
-                true,
-                readStep,
-                spreadCov,
+                false,
+                ReadDifference{},
+                readCov,
                 condition
             );
         }
-    }
-    else if constexpr (isIterated<Method>)
-    {
-        if constexpr (R::MixtureNoise)
-        {
-            // Each component's branch is its own Iterated update, weighted as conditionOnPredictedMeasurement()
-            // weights the branches of one linearization.
-            static_assert(!isIntoPrior<Sink>, "conditioning in place takes noise of one component");
-            auto const & noise = resolved.noise().distribution();
-            using Component = std::remove_cvref_t<decltype(noise.begin()->component)>;
-            using One = WithNoiseComponent<typename R::ObservedType, Component>;
-            using Single =
-                typename decltype(updateInto<true>(prior, std::declval<One const &>(), NewPosteriors{}))::value_type;
-            using MeasurementSpace = typename Single::MeasurementSpaceType;
-            auto const total = noise.logTotalWeight();
-            decltype(auto) result = mixtureUpdateFor<Space, MeasurementSpace, Scalar>(sink);
-            using Outcome = MixtureOutcome<Sink, std::remove_cvref_t<decltype(result)>>;
-            if (!total)
-            {
-                return Outcome{std::unexpected{total.error()}};
-            }
-            result.branches.reserve(std::size_t(noise.size()));
-            auto evidence = LogSumExp<Scalar>{};
-            Eigen::Index k = 0;
-            for (auto const & entry : noise)
-            {
-                auto const one = One{resolved.observed(), entry.component};
-                auto single = updateInto<true>(prior, one, NewPosteriors{});
-                if (!single)
-                {
-                    return Outcome{std::unexpected{single.error()}};
-                }
-                auto & branch = single->branches.front();
-                branch.component = k++;
-                branch.logWeight = entry.logWeight - *total + branch.logLikelihood();
-                evidence.add(branch.logWeight);
-                result.branches.push_back(std::move(branch));
-            }
-            auto const logEvidence = evidence.value();
-            MixtureEvidenceAccess::setMixtureLogLikelihood(result, logEvidence);
-            for (auto & branch : result.branches)
-            {
-                branch.logWeight -= logEvidence;
-            }
-            return mixtureOutcome<Sink>(result);
-        }
         else
         {
-            if constexpr (isGivenIterate<Reference>)
-            {
-                // A staged update iterated already, in batches (decisions.md [batched-functions]).
-                return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink, reference);
-            }
-            else
-            {
-                return iteratedUpdate<Statistics>(prior, resolved, reads, read, f, stateRead, sink);
-            }
-        }
-    }
-    else if constexpr (internal::isLinearMethod<Method> || isGivenEvaluation<Reference>)
-    {
-        // The method sees the measurement as affine in the blocks read, J_S (S - mu_S) plus terms
-        // independent of the state, so its cross-covariance with the whole state is P_xS J_S^T,
-        // with no solve against P_SS.
-        auto const condition = [&](auto const & problem, auto const & linearized) -> decltype(auto) {
-            using Problem = std::remove_cvref_t<decltype(problem)>;
-            using Predicted = OutputWithCross<Space, typename Problem::OutputSpaceType, JacobianForm, Scalar>;
-            auto const & jacobian = linearized.jacobian;
-            Eigen::Index const readSize = reads.differenceIndices().size();
-            auto const readJacobian = ReadLinearization{
-                jacobian.template middleCols<Reads::DifferenceSize>(problem.differenceOffset(0), readSize),
-                reads.differenceIndices(),
-                [&] {
-                    using Error = typename Problem::OutputMatrix;
-                    return internal::inputsCovariance<Error>(resolved, problem, jacobian);
+            // Lift the cross-covariance from the blocks read to the full state: P_xS P_SS^-1 Sigma_Sy, which
+            // is P_xS S^-T Psi with S the root that spread the points, so P_SS is not factorized again
+            // (decisions.md [linearization-forms]).
+            // A spread by axes that can fail gives the update its error when their root does (decisions.md
+            // [sigma-point-axes]).
+            // A staged update evaluated the function at the points already, in a batch (decisions.md
+            // [batched-functions]).
+            auto const transformed = [&] {
+                if constexpr (isGivenPoints<Reference>)
+                {
+                    return std::apply(
+                        [&](auto const &... inputs) {
+                            return transformGivenPoints(
+                                factoringAffine<false>(method, resolved),
+                                reference,
+                                f,
+                                resolved.space(),
+                                withCross(read),
+                                inputs...
+                            );
+                        },
+                        resolved.inputs()
+                    );
+                }
+                else
+                {
+                    return internal::transformMeasurement(resolved, method, f, read);
                 }
             };
-            auto cross = internal::uninitialized<typename Predicted::CrossMatrix>();
-            cross.noalias() = internal::multiply(stateRead, readJacobian.jacobian.transpose());
-            if constexpr (R::InputCount > 0)
-            {
-                typename Problem::CrossMatrix const joint =
-                    internal::multiply(problem.covarianceLower(), jacobian.transpose());
-                auto const y =
-                    internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
+            return internal::withValue(transformed(), [&](auto const & predicted) -> decltype(auto) {
+                using Predicted = std::remove_cvref_t<decltype(predicted)>;
+                using Solved = typename Predicted::CrossMatrix;
+                Solved const solved = internal::solveWithRoot<Solved>(predicted.root(), predicted.whitenedCross());
+                using MeasurementSpace = std::remove_cvref_t<decltype(predicted.output().space())>;
+                typename OutputWithCross<Space, MeasurementSpace, JacobianForm, Scalar>::CrossMatrix const cross =
+                    internal::multiply(stateRead, solved);
+                // The measurement's Jacobian in the blocks read, Sigma_Sy^T P_SS^-1, and N + Omega, for
+                // updates::Joseph.
+                auto const readJacobian =
+                    internal::ReadLinearization{solved.transpose(), reads.differenceIndices(), [&] {
+                                                    using Error = typename Predicted::OutputMatrix;
+                                                    return Error{predicted.inputsAndUnexplainedCovariance()};
+                                                }};
                 return internal::conditionOnPredictedMeasurement<Statistics>(
                     prior,
                     resolved,
-                    y,
+                    predicted.output(),
                     cross,
                     readJacobian,
                     sink
                 );
-            }
-            else
-            {
-                // The blocks read are the only uncertain input, so P_SS J^T is the rows of
-                // P_xS J^T at them, borrowed rather than formed again (decisions.md [borrowed-intermediates]).
-                auto const joint = std::as_const(cross)(reads.differenceIndices(), Eigen::placeholders::all);
-                auto const y =
-                    internal::PredictedMeasurementMoments{problem.outputSpace(), linearized.mean, jacobian, joint};
-                return internal::conditionOnPredictedMeasurement<Statistics>(
-                    prior,
-                    resolved,
-                    y,
-                    cross,
-                    readJacobian,
-                    sink
-                );
-            }
-        };
-        if constexpr (isGivenEvaluation<Reference>)
-        {
-            // A staged update evaluated the function here already, in a batch (decisions.md
-            // [batched-functions]).
-            static_assert(std::is_same_v<Method, methods::Linearized>);
-            return internal::linearizeMeasurement(
-                resolved,
-                internal::GivenLinearization<R, Reference>{resolved, reference},
-                f,
-                read,
-                condition
-            );
+            });
         }
-        else
-        {
-            return internal::linearizeMeasurement(resolved, method, f, read, condition);
-        }
-    }
-    else if constexpr (isSecondOrderMethod<Method>)
-    {
-        // The second-order method's H is the Jacobian, so its cross-covariance with the whole state is P_xS H^T as
-        // Linearized's is, and its innovation covariance adds Omega (decisions.md [second-order-methods]): the
-        // moments over the blocks read with their own covariance, unmoved.
-        using ReadMatrix = internal::MatrixOf<
-            Scalar,
-            Reads::DifferenceSize,
-            Reads::DifferenceSize,
-            Reads::DifferenceMaxSize,
-            Reads::DifferenceMaxSize>;
-        using ReadVector = typename MovedInput<std::remove_cvref_t<decltype(read)>>::VectorType;
-        using ReadDifference = typename GaussianParams<typename Reads::JointSpace, Scalar>::DifferenceVectorType;
-        ReadMatrix const readCov = internal::lowerSymmetricBlock(
-            covarianceLowerOf(prior),
-            reads.differenceIndices(),
-            reads.differenceIndices()
-        );
-        ReadVector const readMean = read.mean();
-        auto const condition = [&](auto const & y, auto const & cross, auto const & readJacobian) -> decltype(auto) {
-            return conditionOnPredictedMeasurement<Statistics>(prior, resolved, y, cross, readJacobian, sink);
-        };
-        return linearizeReadsAt<Space, Scalar>(
-            resolved,
-            method,
-            reads,
-            read,
-            f,
-            stateRead,
-            readMean,
-            false,
-            ReadDifference{},
-            readCov,
-            condition
-        );
-    }
-    else
-    {
-        // Lift the cross-covariance from the blocks read to the full state: P_xS P_SS^-1 Sigma_Sy, which
-        // is P_xS S^-T Psi with S the root that spread the points, so P_SS is not factorized again
-        // (decisions.md [linearization-forms]).
-        // A spread by axes that can fail gives the update its error when their root does (decisions.md
-        // [sigma-point-axes]).
-        // A staged update evaluated the function at the points already, in a batch (decisions.md
-        // [batched-functions]).
-        auto const transformed = [&] {
-            if constexpr (isGivenPoints<Reference>)
-            {
-                return std::apply(
-                    [&](auto const &... inputs) {
-                        return transformGivenPoints(
-                            factoringAffine<false>(method, resolved),
-                            reference,
-                            f,
-                            resolved.space(),
-                            withCross(read),
-                            inputs...
-                        );
-                    },
-                    resolved.inputs()
-                );
-            }
-            else
-            {
-                return internal::transformMeasurement(resolved, method, f, read);
-            }
-        };
-        return internal::withValue(transformed(), [&](auto const & predicted) -> decltype(auto) {
-            using Predicted = std::remove_cvref_t<decltype(predicted)>;
-            using Solved = typename Predicted::CrossMatrix;
-            Solved const solved = internal::solveWithRoot<Solved>(predicted.root(), predicted.whitenedCross());
-            using MeasurementSpace = std::remove_cvref_t<decltype(predicted.output().space())>;
-            typename OutputWithCross<Space, MeasurementSpace, JacobianForm, Scalar>::CrossMatrix const cross =
-                internal::multiply(stateRead, solved);
-            // The measurement's Jacobian in the blocks read, Sigma_Sy^T P_SS^-1, and N + Omega, for
-            // updates::Joseph.
-            auto const readJacobian =
-                internal::ReadLinearization{solved.transpose(), reads.differenceIndices(), [&] {
-                                                using Error = typename Predicted::OutputMatrix;
-                                                return Error{predicted.inputsAndUnexplainedCovariance()};
-                                            }};
-            return internal::conditionOnPredictedMeasurement<Statistics>(
-                prior,
-                resolved,
-                predicted.output(),
-                cross,
-                readJacobian,
-                sink
-            );
-        });
     }
 }
 
@@ -542,7 +1016,8 @@ updateBranchesInto(
 template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesUpdate = [] {
     using R = ResolvedMeasurement<Scalar, M, Space>;
-    if constexpr (R::HasMethod && R::HasFunction)
+    // A call that adapts or replaces its noise updates one state at a time (decisions.md [adaptive-noise]).
+    if constexpr (R::HasMethod && R::HasFunction && !adaptsNoise<M>)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
         return std::is_same_v<Method, methods::Linearized> && R::InputCount == 0 && R::BatchedWithJacobians;
@@ -561,7 +1036,8 @@ inline constexpr bool stagesUpdate = [] {
 template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesIteratedUpdate = [] {
     using R = ResolvedMeasurement<Scalar, M, Space>;
-    if constexpr (R::HasMethod && R::HasFunction)
+    // A call that adapts or replaces its noise updates one state at a time (decisions.md [adaptive-noise]).
+    if constexpr (R::HasMethod && R::HasFunction && !adaptsNoise<M>)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
         if constexpr (isIterated<Method> && !R::MixtureNoise)
@@ -682,7 +1158,8 @@ evaluateEachForUpdate(
 template <typename Scalar, typename Space, typename M>
 inline constexpr bool stagesPointsUpdate = [] {
     using R = ResolvedMeasurement<Scalar, M, Space>;
-    if constexpr (R::HasMethod && R::HasFunction)
+    // A call that adapts or replaces its noise updates one state at a time (decisions.md [adaptive-noise]).
+    if constexpr (R::HasMethod && R::HasFunction && !adaptsNoise<M>)
     {
         using Method = std::remove_cvref_t<decltype(std::declval<R const &>().method())>;
         if constexpr (stagesPoints<Method>)

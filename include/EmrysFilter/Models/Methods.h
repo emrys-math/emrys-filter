@@ -1344,6 +1344,299 @@ inline constexpr bool isIterated<methods::Iterated<Method, Scalar>>{true};
 
 /// \endcond
 
+/** Called where losses::Huber::fromThreshold() is given a threshold that isn't positive in a constant
+ * evaluation: it isn't constexpr, so the evaluation fails to compile whether or not assertions are on.
+ */
+inline void
+huberThresholdMustBePositive()
+{}
+
+/** \returns the asymptotic efficiency at the standard normal of Huber's estimator of location with the
+ * threshold \a k, relative to the mean: \f$ (2\Phi(k) - 1)^2 / (2\Phi(k) - 1 - 2k\varphi(k) + 2k^2(1 - \Phi(k))) \f$
+ */
+template <typename Scalar>
+[[nodiscard]] Scalar
+huberEfficiency(Scalar k)
+{
+    using std::exp;
+    using std::sqrt;
+    Scalar const cdf = Scalar(0.5) * (Scalar(1) + erfOf<Scalar>(k / sqrt(Scalar(2))));
+    Scalar const pdf = exp(Scalar(-0.5) * k * k) / sqrt(Scalar(2) * pi<Scalar>());
+    Scalar const inside = Scalar(2) * cdf - Scalar(1);
+    return inside * inside / (inside - Scalar(2) * k * pdf + Scalar(2) * k * k * (Scalar(1) - cdf));
+}
+
+}  // namespace internal
+
+/** \ingroup Transforms
+ * \brief The run-time settings of a fixed-point update, given to methods::variationalBayes() and
+ * methods::mEstimator() as <tt>variationalBayes(method, {.iterations = 10})</tt> (decisions.md
+ * [policy-factories]).
+ */
+struct FixedPointOptions
+{
+    std::size_t iterations = 5;  ///< the inner updates it makes, at least 1
+};
+
+/** \ingroup Transforms
+ * \brief The losses of a robust update, each made by its factory (decisions.md [policy-factories]) and given to
+ * methods::mEstimator(): huber().
+ */
+namespace losses
+{
+
+/** \ingroup Transforms
+ * \brief Huber's loss, quadratic within a threshold \f$ k \f$ of whitened residual and linear beyond
+ * it, for methods::MEstimator: a residual component \f$ e \f$ beyond the threshold has its noise
+ * variance divided by the weight \f$ w(e) = k / |e| \f$, and one within it keeps its own,
+ * \f$ w(e) = 1 \f$.
+ *
+ * The threshold sets the estimator's efficiency at %Gaussian noise, its variance relative to least
+ * squares' where nothing is an outlier, for estimating a location from independent residuals
+ * (\ref Huber1964 "Huber 1964"): \f[ \mathrm{eff}(k) = \frac{(2\Phi(k) - 1)^2}{2\Phi(k) - 1 - 2k\varphi(k)
+ * + 2k^2 (1 - \Phi(k))}, \f] which rises from \f$ 2/\pi \f$ at \f$ k \to 0 \f$ to 1 as \f$ k \to \infty \f$,
+ * one threshold per efficiency. huber() gives 95%, \f$ k = 1.345 \f$; fromEfficiency() solves for another,
+ * and fromThreshold() takes \f$ k \f$ as a paper gives it. In a filter the loss applies to each whitened
+ * component of one update's residual, so the 95% is the usual convention, not a guarantee at each update.
+ *
+ * \code
+ * auto const loss = losses::Huber::fromEfficiency(0.99);  // k = 2.010
+ * constexpr auto paper = losses::Huber::fromThreshold(1.5);
+ * \endcode
+ */
+class Huber
+{
+public:
+
+    /** \returns the loss with threshold \a k, positive. Asserts it at run time; in a constant
+     * evaluation, a threshold that isn't positive fails to compile with or without assertions.
+     */
+    [[nodiscard]] static constexpr Huber
+    fromThreshold(double k)
+    {
+        if consteval
+        {
+            if (!(k > 0))
+            {
+                internal::huberThresholdMustBePositive();
+            }
+        }
+        EMRYS_FILTER_ASSERT(k > 0 && "Huber's threshold must be positive");
+        return Huber{k};
+    }
+
+    /** \returns the loss whose efficiency at %Gaussian noise is \a efficiency, in
+     * \f$ (2/\pi, 1) \f$, which it asserts: the threshold solved by bisection at construction.
+     */
+    [[nodiscard]] static Huber
+    fromEfficiency(double efficiency)
+    {
+        EMRYS_FILTER_ASSERT(
+            efficiency > 2 / pi<double>() && efficiency < 1 && "Huber's efficiency lies strictly between 2/pi and 1"
+        );
+        double low = 0;
+        double high = 1;
+        while (internal::huberEfficiency(high) < efficiency && high < 1e6)
+        {
+            high *= 2;
+        }
+        for (int i = 0; i < 200 && high - low > 1e-15 * high; ++i)
+        {
+            double const middle = 0.5 * (low + high);
+            (internal::huberEfficiency(middle) < efficiency ? low : high) = middle;
+        }
+        return Huber{0.5 * (low + high)};
+    }
+
+    /** \returns the threshold \f$ k \f$, in whitened residual */
+    [[nodiscard]] constexpr double
+    threshold() const
+    {
+        return m_threshold;
+    }
+
+    /** \returns the weight \f$ w(e) \f$ of the whitened residual component \a e: 1 within the
+     * threshold, \f$ k / |e| \f$ beyond it
+     */
+    template <typename Scalar>
+    [[nodiscard]] Scalar
+    weight(Scalar e) const
+    {
+        using std::abs;
+        Scalar const magnitude = abs(e);
+        return magnitude <= Scalar(m_threshold) ? Scalar(1) : Scalar(m_threshold) / magnitude;
+    }
+
+private:
+
+    /** The loss with threshold \a k. */
+    constexpr explicit Huber(double k)
+        : m_threshold{k}
+    {}
+
+    double m_threshold;  ///< the threshold \f$ k \f$
+};
+
+/** \ingroup Transforms
+ * \returns Huber's loss at 95% efficiency at %Gaussian noise, the threshold 1.3449975 (see Huber)
+ */
+[[nodiscard]] constexpr Huber
+huber()
+{
+    return Huber::fromThreshold(1.3449975085120447);
+}
+
+}  // namespace losses
+
+namespace internal
+{
+
+/** Whether \a T is a loss of methods::MEstimator. */
+template <typename T>
+inline constexpr bool isLoss = std::is_same_v<T, losses::Huber>;
+
+}  // namespace internal
+
+/** \ingroup Transforms
+ * \brief A loss methods::mEstimator() can take: losses::Huber.
+ */
+template <typename L>
+concept LossFunction = internal::isLoss<std::remove_cvref_t<L>>;
+
+namespace methods
+{
+
+/** \ingroup Transforms
+ * \brief Mean-field variational Bayes, for a measurement update with noise of unknown spread: the
+ * update of \a Method repeated with the noise's expected precision, which each repetition estimates
+ * again from the posterior the last gave, for a fixed number of iterations.
+ *
+ * It takes the noise as a distribution of its spread, and gives a %Gaussian state and the noise's
+ * posterior, \f$ q(x)\,q(\cdot) \f$:
+ * - additive StudentT noise, its scale \f$ R \f$ divided by a Gamma-distributed precision \f$ \lambda \f$
+ *   drawn afresh at each measurement, with \f$ \bar\lambda = (\nu + d) / (\nu + \bar\gamma) \f$ and
+ *   \f$ \bar\gamma = \operatorname{tr}(E[(y - h)(y - h)^T] R^{-1}) \f$ (\ref Piche2012 "Piché, Särkkä, and
+ *   Hartikainen 2012", eqs. 3 and 4 and algorithm 1). It is the update a %Gaussian filter gives StudentT
+ *   noise by default, with the measurement's own method inside.
+ * - measurementNoise() of an InverseGamma, each variance unknown (\ref Sarkka2009 "Särkkä and Nummenmaa
+ *   2009", eqs. 7 and 8 and algorithm 1), whose noise is \f$ \operatorname{diag}(\beta_i / \alpha_i) \f$
+ *   and whose posterior adds \f$ 1/2 \f$ to each shape and
+ *   \f$ \frac12 E[(y - h)_i^2] \f$ to each scale.
+ * - measurementNoise() of an InverseWishart, the whole covariance unknown (\ref Sarkka2013b "Särkkä and
+ *   Hartikainen 2013", eqs. 11 to 17 and algorithms 1 and 2), whose noise is \f$ V / (\nu - p - 1) \f$
+ *   and whose posterior adds 1 to \f$ \nu \f$ and \f$ E[(y - h)(y - h)^T] \f$ to \f$ V \f$. Given
+ *   uncertainPrediction() as well, the predicted covariance is unknown too, with an InverseWishart prior
+ *   about the filter's own (\ref Huang2018 "Huang et al. 2018", eqs. 9 to 15 and algorithm 1).
+ *
+ * The expectation \f$ E[(y - h)(y - h)^T] \f$ is over the posterior of the last iteration, by the
+ * method inside: the residual at the predicted measurement there and the method's covariance of the
+ * predicted measurement. The first iteration's noise is the prior's. Each source iterates a fixed number
+ * of times: Särkkä and Nummenmaa found 2 or 3 enough, Piché et al. used 5, which is the default, and
+ * Huang et al. 10.
+ *
+ * \code
+ * auto noise = InverseWishart<Linear<2>>::fromMeanAndDegreesOfFreedom(R0, 10.0).value();
+ * filter.update(observe(methods::variationalBayes(methods::cubature()), ranger, z, measurementNoise(noise,
+ * forgetting(0.98))));
+ * \endcode
+ *
+ * \tparam Method  the method inside: Linearized or a sigma-point method, alone or iterated
+ */
+template <typename Method = Linearized>
+struct VariationalBayes
+{
+    static_assert(
+        internal::isLinearMethod<Method> || internal::isSigmaPointMethod<Method> || internal::isIterated<Method>,
+        "variationalBayes() repeats the update of Linearized or a sigma-point method, alone or iterated"
+    );
+
+    Method method{};             ///< the method inside
+    std::size_t iterations = 5;  ///< the inner updates it makes, at least 1
+};
+
+/** \ingroup Transforms
+ * \returns a VariationalBayes method repeating \a method's update, Linearized by default, \a
+ * options.iterations times. Asserts that it makes at least one.
+ */
+template <typename Method = Linearized>
+[[nodiscard]] VariationalBayes<Method>
+variationalBayes(Method method = {}, FixedPointOptions options = {})
+{
+    EMRYS_FILTER_ASSERT(options.iterations >= 1 && "a fixed-point update makes at least one iteration");
+    return {std::move(method), options.iterations};
+}
+
+/** \ingroup Transforms
+ * \brief An M-estimator, for a measurement update robust to outliers: the update of \a Method repeated
+ * with each whitened residual component's noise variance divided by its weight under \a Loss, the
+ * residual taken at the posterior the last repetition gave, for a fixed number of iterations.
+ *
+ * With \f$ R = L L^T \f$ and \f$ e = L^{-1} (y - h) \f$ the whitened residual at the posterior mean,
+ * the next noise is \f$ L \operatorname{diag}(1 / w(e_i)) L^T \f$ (\ref Watson2019 "Watson et al. 2019",
+ * eq. 8 and table I), iteratively reweighted least squares; the first iteration's noise is the
+ * model's, so a residual within the loss's threshold everywhere gives \a Method's update unchanged.
+ *
+ * \code
+ * filter.update(observe(methods::mEstimator(losses::huber(), methods::linearized()), ranger, z));
+ * \endcode
+ *
+ * \tparam Loss    the loss, losses::Huber
+ * \tparam Method  the method inside: Linearized or a sigma-point method, alone or iterated
+ */
+template <typename Loss = losses::Huber, typename Method = Linearized>
+struct MEstimator
+{
+    static_assert(LossFunction<Loss>, "mEstimator() takes a loss such as losses::huber()");
+    static_assert(
+        internal::isLinearMethod<Method> || internal::isSigmaPointMethod<Method> || internal::isIterated<Method>,
+        "mEstimator() repeats the update of Linearized or a sigma-point method, alone or iterated"
+    );
+
+    Loss loss;                   ///< the loss
+    Method method{};             ///< the method inside
+    std::size_t iterations = 5;  ///< the inner updates it makes, at least 1
+};
+
+/** \ingroup Transforms
+ * \returns an MEstimator with \a loss repeating \a method's update, Linearized by default, \a
+ * options.iterations times. Asserts that it makes at least one.
+ */
+template <typename Loss, typename Method = Linearized>
+[[nodiscard]] MEstimator<Loss, Method>
+mEstimator(Loss loss, Method method = {}, FixedPointOptions options = {})
+{
+    EMRYS_FILTER_ASSERT(options.iterations >= 1 && "a fixed-point update makes at least one iteration");
+    return {std::move(loss), std::move(method), options.iterations};
+}
+
+}  // namespace methods
+
+namespace internal
+{
+
+/** Whether \a T is a VariationalBayes method. */
+template <typename T>
+inline constexpr bool isVariationalBayes = false;
+
+/** Whether \a T is an MEstimator method. */
+template <typename T>
+inline constexpr bool isMEstimator = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Method>
+inline constexpr bool isVariationalBayes<methods::VariationalBayes<Method>>{true};
+
+template <typename Loss, typename Method>
+inline constexpr bool isMEstimator<methods::MEstimator<Loss, Method>>{true};
+
+/// \endcond
+
+/** Whether \a T repeats an inner method's update with a new noise each time: VariationalBayes or
+ * MEstimator.
+ */
+template <typename T>
+inline constexpr bool isFixedPointMethod = isVariationalBayes<T> || isMEstimator<T>;
+
 }  // namespace internal
 
 /** \ingroup Transforms
@@ -1359,6 +1652,6 @@ template <typename M>
 concept TransformMethod =
     internal::isLinearMethod<std::remove_cvref_t<M>> || internal::isSecondOrderMethod<std::remove_cvref_t<M>>
     || internal::isDividedDifference<std::remove_cvref_t<M>> || internal::isSigmaPointMethod<std::remove_cvref_t<M>>
-    || internal::isIterated<std::remove_cvref_t<M>>;
+    || internal::isIterated<std::remove_cvref_t<M>> || internal::isFixedPointMethod<std::remove_cvref_t<M>>;
 
 }  // namespace Emrys

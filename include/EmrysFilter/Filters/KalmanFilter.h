@@ -687,6 +687,10 @@ public:
         {
             return false;
         }
+        else if constexpr (internal::givesProcessNoise<Inputs...>)
+        {
+            return false;  // processNoise() is one state's: each propagates alone (decisions.md [adaptive-noise])
+        }
         else if constexpr (isFixedStep<Model_>)
         {
             return internal::stagesFixedStepPropagation<SpaceType, Model_, Inputs...>;

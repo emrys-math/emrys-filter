@@ -232,9 +232,97 @@ private:
     NoiseType m_noise;        ///< the component, as its noise
 };
 
+/** The observation \a M (an Observed) with its method replaced by \a Method and its noise by the one
+ * %Gaussian or covariance \a Component: one inner update of a fixed-point method, VariationalBayes or
+ * MEstimator, which reads as WithNoiseComponent does (decisions.md [adaptive-noise]). Valid while the
+ * observation, the method, and the component are.
+ */
+template <typename M, typename Method, typename Component>
+class WithMethodAndNoise
+{
+public:
+
+    using MethodType = Method;                              ///< the inner method
+    using ModelType = typename M::ModelType;                ///< the model, as the observation's
+    using ArgumentsType = typename M::ArgumentsType;        ///< the call's arguments, as the observation's
+    using FormType = typename M::FormType;                  ///< the covariance update form, as the observation's
+    using InnovationRepair = typename M::InnovationRepair;  ///< the repair, as the observation's
+    using ConsiderType = typename M::ConsiderType;          ///< the blocks considered, as the observation's
+    using NoiseType = AdditiveNoise<Component const &>;     ///< the component, as additive noise
+
+    static constexpr bool HasMethod = true;                    ///< the inner method
+    static constexpr bool HasObservation = M::HasObservation;  ///< as the observation's
+    static constexpr bool OwnNoise = true;                     ///< the noise is this one's, not the model's
+
+    /** \a measurement with the method \a method and the noise \a component. */
+    WithMethodAndNoise(M const & measurement, Method const & method, Component const & component)
+        : m_measurement{measurement}
+        , m_method{method}
+        , m_noise{component}
+    {}
+
+    /** \returns the inner method */
+    [[nodiscard]] Method const &
+    method() const
+    {
+        return m_method;
+    }
+
+    /** \returns the model */
+    [[nodiscard]] ModelType const &
+    model() const
+    {
+        return m_measurement.model();
+    }
+
+    /** \returns the component, as additive noise */
+    [[nodiscard]] NoiseType const &
+    noise() const
+    {
+        return m_noise;
+    }
+
+    /** \returns the observed value */
+    [[nodiscard]] decltype(auto)
+    observation() const
+    {
+        return m_measurement.observation();
+    }
+
+    /** \returns the call's arguments */
+    [[nodiscard]] ArgumentsType const &
+    arguments() const
+    {
+        return m_measurement.arguments();
+    }
+
+    /** \returns the covariance update form */
+    [[nodiscard]] decltype(auto)
+    covarianceUpdate() const
+    {
+        return m_measurement.covarianceUpdate();
+    }
+
+    /** \returns what carries the covariance when the update moves the mean */
+    [[nodiscard]] auto
+    covarianceCarry() const
+    {
+        return m_measurement.covarianceCarry();
+    }
+
+private:
+
+    M const & m_measurement;  ///< the observation
+    Method const & m_method;  ///< the inner method
+    NoiseType m_noise;        ///< the component, as its noise
+};
+
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename M, typename Component>
 inline constexpr bool isObserved<WithNoiseComponent<M, Component>>{true};
+
+template <typename M, typename Method, typename Component>
+inline constexpr bool isObserved<WithMethodAndNoise<M, Method, Component>>{true};
 
 /// \endcond
 

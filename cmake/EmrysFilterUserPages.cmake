@@ -32,6 +32,7 @@ set(EMRYS_FILTER_USER_PAGES
   linearizing-about.md
   considering.md
   constraints.md
+  adaptive-noise.md
   smoothers.md
   checking.md
   trust.md

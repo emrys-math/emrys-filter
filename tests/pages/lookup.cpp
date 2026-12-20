@@ -120,4 +120,12 @@ TEST(PagesLookup, ObserveTakesAReference) {
         atTheUpdate.state().covarianceLower());
 }
 
+// mEstimator() takes the method it repeats after its loss.
+TEST(PagesLookup, AnMEstimatorTakesAMethod) {
+    auto const robust = Emrys::methods::mEstimator(
+        Emrys::losses::huber(),
+        Emrys::methods::cubature());
+    EXPECT_EQ(robust.loss.threshold(), Emrys::losses::huber().threshold());
+}
+
 }  // namespace

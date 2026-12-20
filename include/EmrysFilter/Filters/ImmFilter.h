@@ -795,6 +795,7 @@ public:
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
+        static_assert(internal::checkOneNoisePosterior<M>());
         static_assert(checkModeMeasurement<M>());
         // A gate's threshold is computed once here, not once per mode.
         auto const & reducing = internal::withThresholdsFor<Scalar>(policy, measurement, state.space());
@@ -862,6 +863,7 @@ public:
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
+        static_assert(internal::checkOneNoisePosterior<M>());
         static_assert(checkModeMeasurement<M, Space, P, Selection>());
         if constexpr (internal::dependsOnMode<M>)
         {

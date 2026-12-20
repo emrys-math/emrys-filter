@@ -738,6 +738,7 @@ public:
         MixtureFilterUpdate<typename ResultType<M>::ComponentUpdateType, Scalar, ResultAllocator> & result
     )
     {
+        static_assert(internal::checkOneNoisePosterior<M>());
         // A gate's threshold is computed once here, not once per component.
         auto const & reducing = [&]() -> decltype(auto) {
             if constexpr (isGaussian<ComponentType>)

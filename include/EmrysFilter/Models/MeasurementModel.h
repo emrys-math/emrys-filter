@@ -16,11 +16,13 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Roots.h>
+#include <EmrysFilter/Models/AdaptiveNoise.h>
 #include <EmrysFilter/Models/AffineConstants.h>
 #include <EmrysFilter/Models/Condition.h>
 #include <EmrysFilter/Models/Methods.h>
@@ -1290,14 +1292,17 @@ struct NoObservation
 /** The kinds of argument observe() and propagate() take after their fixed ones. */
 enum class ArgumentKind
 {
-    uncertain,  ///< an uncertain input, a distribution over a tagged space
-    sure,       ///< a sure input, sure<Tag>(value)
-    form,       ///< a covariance update form, updates::...
-    carry,      ///< what carries the covariance when the update moves the mean, carries::...
-    repair,     ///< a repair of the innovation covariance, roots::ridge()
-    consider,   ///< the blocks a Kalman update considers, consider()
-    reference,  ///< a linearizedAbout() reference, which a propagation's step linearizes about
-    other       ///< none of these
+    uncertain,     ///< an uncertain input, a distribution over a tagged space
+    sure,          ///< a sure input, sure<Tag>(value)
+    form,          ///< a covariance update form, updates::...
+    carry,         ///< what carries the covariance when the update moves the mean, carries::...
+    repair,        ///< a repair of the innovation covariance, roots::ridge()
+    consider,      ///< the blocks a Kalman update considers, consider()
+    reference,     ///< a linearizedAbout() reference, which a propagation's step linearizes about
+    noise,         ///< a measurement's noise for the call, measurementNoise()
+    prediction,    ///< an uncertain predicted covariance, uncertainPrediction()
+    processNoise,  ///< a process model's noise for the call, processNoise()
+    other          ///< none of these
 };
 
 /** \returns the uncertain input \a argument holds: itself */
@@ -1340,6 +1345,18 @@ inline constexpr ArgumentKind argumentKind = [] {
     else if constexpr (isConsider<Plain>)
     {
         return ArgumentKind::consider;
+    }
+    else if constexpr (isMeasurementNoise<Plain>)
+    {
+        return ArgumentKind::noise;
+    }
+    else if constexpr (isUncertainPrediction<Plain>)
+    {
+        return ArgumentKind::prediction;
+    }
+    else if constexpr (isProcessNoise<Plain>)
+    {
+        return ArgumentKind::processNoise;
     }
     else
     {
@@ -1386,8 +1403,10 @@ checkArguments()
         ((argumentKind<Args> != ArgumentKind::other) && ...),
         "an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), a covariance "
         "update form such as updates::joseph(), a carry such as carries::parent(), a repair of the innovation "
-        "covariance such as roots::ridge(), or the blocks to consider, consider(path<Bias>); after a propagation's "
-        "step, an uncertain or a sure input, or a linearizedAbout(reference)"
+        "covariance such as roots::ridge(), the blocks to consider, consider(path<Bias>), the call's "
+        "measurementNoise(), "
+        "or uncertainPrediction(); after a propagation's step, an uncertain or a sure input, processNoise(), or a "
+        "linearizedAbout(reference)"
     );
     static_assert(
         (std::size_t{argumentKind<Args> == ArgumentKind::reference} + ... + 0) <= 1,
@@ -1413,6 +1432,14 @@ checkArguments()
     static_assert(
         (std::size_t{argumentKind<Args> == ArgumentKind::consider} + ... + 0) <= 1,
         "give the blocks to consider in one consider()"
+    );
+    static_assert(
+        (std::size_t{argumentKind<Args> == ArgumentKind::noise} + ... + 0) <= 1,
+        "give the call's measurementNoise() once"
+    );
+    static_assert(
+        (std::size_t{argumentKind<Args> == ArgumentKind::prediction} + ... + 0) <= 1,
+        "give uncertainPrediction() once"
     );
     static_assert(
         distinctTypes<
@@ -1687,6 +1714,134 @@ inline constexpr bool hasInnovationRepair =
 template <typename M>
 inline constexpr bool hasConsider = std::remove_cvref_t<M>::ConsiderType::Count > 0;
 
+/** Whether the arguments \a Args hold one of the kind \a K. */
+template <ArgumentKind K, typename Args>
+inline constexpr bool holdsArgumentOfKind = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <ArgumentKind K, typename... Args>
+inline constexpr bool holdsArgumentOfKind<K, std::tuple<Args...>> = ((argumentKind<Args> == K) || ...);
+
+/// \endcond
+
+/** Whether the model \a Model's additive noise is a StudentT. */
+template <typename Model>
+inline constexpr bool hasStudentTNoise = [] {
+    if constexpr (Model::template has<NamedArgumentKind::additiveNoise>)
+    {
+        using Noise = typename Model::template NamedArgumentType<NamedArgumentKind::additiveNoise>;
+        if constexpr (!Noise::Placed)
+        {
+            return isStudentT<typename Noise::Distribution>;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** Whether \a T is a measurement observe() made, with its method, model, and call's arguments: the other measurements,
+ * such as one chosen by a mode axis, hold such measurements or none.
+ */
+template <typename T>
+inline constexpr bool isObservedMeasurement = requires {
+    typename T::ArgumentsType;
+    typename T::MethodType;
+    typename T::ModelType;
+};
+
+/** Whether the measurement \a M adapts or replaces its noise for the call: by a measurementNoise() or an
+ * uncertainPrediction() among its arguments, a VariationalBayes or MEstimator method, or StudentT noise,
+ * each the covariance form's alone (decisions.md [adaptive-noise]).
+ */
+template <typename M>
+inline constexpr bool adaptsNoise = [] {
+    using Plain = std::remove_cvref_t<M>;
+    if constexpr (isByModeOf<Plain>)
+    {
+        return []<typename Path, typename... Alternatives>(ByMode<Path, Alternatives...> const *) {
+            return (adaptsNoise<typename Alternatives::PartType> || ...);
+        }(static_cast<Plain const *>(nullptr));
+    }
+    else if constexpr (requires { Plain::OwnNoise; } || !isObservedMeasurement<Plain>)
+    {
+        return false;
+    }
+    else
+    {
+        using Args = typename Plain::ArgumentsType;
+        return holdsArgumentOfKind<ArgumentKind::noise, Args> || holdsArgumentOfKind<ArgumentKind::prediction, Args>
+            || isFixedPointMethod<typename Plain::MethodType> || hasStudentTNoise<typename Plain::ModelType>;
+    }
+}();
+
+/** Whether the measurement \a M gives measurementNoise() the prior of an adapted noise, whose posterior its update
+ * writes back: one filter state's alone, so a filter of several %Gaussians refuses it (decisions.md [adaptive-noise]).
+ */
+template <typename M>
+inline constexpr bool writesNoisePosterior = [] {
+    using Plain = std::remove_cvref_t<M>;
+    if constexpr (isByModeOf<Plain>)
+    {
+        return []<typename Path, typename... Alternatives>(ByMode<Path, Alternatives...> const *) {
+            return (writesNoisePosterior<typename Alternatives::PartType> || ...);
+        }(static_cast<Plain const *>(nullptr));
+    }
+    else if constexpr (requires { Plain::OwnNoise; } || !isObservedMeasurement<Plain>)
+    {
+        return false;
+    }
+    else
+    {
+        using Args = typename Plain::ArgumentsType;
+        if constexpr (holdsArgumentOfKind<ArgumentKind::noise, Args>)
+        {
+            using Given = std::remove_cvref_t<
+                decltype(argumentOfKind<ArgumentKind::noise>(std::declval<Args const &>(), std::monostate{}))>;
+            return Given::Adaptive;
+        }
+        else
+        {
+            return false;
+        }
+    }
+}();
+
+/** \returns true, when it compiles: a filter of several %Gaussians refuses an adapted noise's prior, which each
+ * would condition on and write back
+ */
+template <typename M>
+[[nodiscard]] consteval bool
+checkOneNoisePosterior()
+{
+    static_assert(
+        !writesNoisePosterior<M>,
+        "measurementNoise() of an InverseGamma or an InverseWishart is updated with one filter state, which a "
+        "KalmanFilter has; a filter of several Gaussians would condition each on it (decisions.md [adaptive-noise])"
+    );
+    return true;
+}
+
+/** \returns true, when it compiles: a square-root, information, or U-D form refuses a measurement that
+ * adapts or replaces its noise (adaptsNoise)
+ */
+template <typename M>
+[[nodiscard]] consteval bool
+checkNoiseFixedForForm()
+{
+    static_assert(
+        !adaptsNoise<M>,
+        "measurementNoise(), uncertainPrediction(), variationalBayes(), mEstimator(), and StudentT noise are the "
+        "covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
+    return true;
+}
+
 /** Whether \a F is the function of a model given its matrix, which every method takes exactly. */
 template <typename F>
 inline constexpr bool isLinearFunction = false;
@@ -1741,6 +1896,10 @@ template <TransformMethod Method, typename M, MatrixExpression Z, typename... Ar
 [[nodiscard]] auto
 observe(Method method, M && model, Z && observation, Args &&... args)
 {
+    static_assert(
+        !internal::givesProcessNoise<Args...>,
+        "processNoise() is a propagation's; a measurement's noise for one call is measurementNoise()"
+    );
     using Stored = std::unwrap_ref_decay_t<M>;
     using Observation = typename internal::CrtpDerived<Z>::PlainObject;
     return Observed<Method, Stored, Observation, std::unwrap_ref_decay_t<Args>...>{
@@ -1770,6 +1929,10 @@ template <typename M, MatrixExpression Z, typename... Args>
 [[nodiscard]] auto
 observe(M && model, Z && observation, Args &&... args)
 {
+    static_assert(
+        !internal::givesProcessNoise<Args...>,
+        "processNoise() is a propagation's; a measurement's noise for one call is measurementNoise()"
+    );
     using Stored = std::unwrap_ref_decay_t<M>;
     using Observation = typename internal::CrtpDerived<Z>::PlainObject;
     using Method = internal::MethodWithoutOne<Stored>;

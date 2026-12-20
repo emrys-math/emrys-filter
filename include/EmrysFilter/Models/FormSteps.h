@@ -1525,6 +1525,7 @@ updateInPlace(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
+    static_assert(internal::checkNoiseFixedForForm<M>());
     static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
@@ -1729,6 +1730,7 @@ updateInPlace(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
+    static_assert(internal::checkNoiseFixedForForm<M>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
@@ -1943,6 +1945,7 @@ updateInPlace(
         !hasInnovationRepair<M>,
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
+    static_assert(internal::checkNoiseFixedForForm<M>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
@@ -2296,6 +2299,10 @@ propagateInPlace(
     Args const &... args
 )
 {
+    static_assert(
+        !givesProcessNoise<Args...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     internal::assertPartitions(model, state.space());
     return withReference(
         [&](auto const & about, auto const &... inputs) {
@@ -2336,6 +2343,10 @@ propagateInPlace(
     Args const &... args
 )
 {
+    static_assert(
+        !givesProcessNoise<Args...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
@@ -2409,6 +2420,10 @@ propagateInPlace(
     Inputs const &... inputs
 )
 {
+    static_assert(
+        !givesProcessNoise<Inputs...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     auto const gaussian = toGaussian(state);
     if (!gaussian)
     {
@@ -2442,6 +2457,10 @@ propagateInPlace(
     Inputs const &... inputs
 )
 {
+    static_assert(
+        !givesProcessNoise<Inputs...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     auto const gaussian = toGaussian(state);
     if (!gaussian)
     {
@@ -2670,6 +2689,10 @@ propagateInPlace(
     Args const &... args
 )
 {
+    static_assert(
+        !givesProcessNoise<Args...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     internal::assertPartitions(model, state.space());
     return withReference(
         [&](auto const & about, auto const &... inputs) {
@@ -2737,6 +2760,10 @@ propagateInPlace(
     Args const &... args
 )
 {
+    static_assert(
+        !givesProcessNoise<Args...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     using Model = FixedStepModel<Space_, Model_, Method_, Scalar_, Caches_>;
     static_assert(std::is_same_v<Space, Space_>, "the model must be over the state's space");
     static_assert(std::is_same_v<Scalar, Scalar_>, "the model's scalar must be the state's");
@@ -2952,6 +2979,10 @@ propagateRootsEach(
     Inputs const &... inputs
 )
 {
+    static_assert(
+        !givesProcessNoise<Inputs...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     assertPartitions(model, space);
     auto const call = modelWith(std::cref(model), inputs...);
     auto const resolved = resolveProcess(call, space);
@@ -3000,6 +3031,10 @@ propagateRootsEach(
     Inputs const &... inputs
 )
 {
+    static_assert(
+        !givesProcessNoise<Inputs...>,
+        "processNoise() is the covariance form's (decisions.md [adaptive-noise]); filter in a Gaussian"
+    );
     assertPartitions(model, space);
     auto const call = modelWith(std::cref(model.model()), inputs...);
     auto const resolved = resolveProcess(call, space);

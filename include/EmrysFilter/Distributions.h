@@ -20,7 +20,8 @@
  * Gaussian (Gaussian.h) comes first, with its draws (Sampling.h) and its square-root, information, and U-D
  * forms SqrtGaussian, InfoGaussian, SqrtInfoGaussian, and UdGaussian, which GaussianForm.h ties
  * together [gaussian-forms]. The distributions that are their own parameters are Uniform, Gamma, StudentT,
- * and Product. CategoricalParams and Categorical are the distribution over a discrete space [discrete-spaces], and
+ * and Product, and InverseGamma and InverseWishart, the priors of a noise's variances and covariance
+ * [adaptive-noise]. CategoricalParams and Categorical are the distribution over a discrete space [discrete-spaces], and
  * ContinuousTimeMarkovChain.h moves one over an interval [emissions]. The containers of weighted
  * elements share the statistics in Statistics.h and, where the elements are Gaussians, the
  * Component concept (Component.h, [component-first]): GaussianMixture (Mixture.h), with splitAlongRoot()
@@ -50,6 +51,8 @@
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
+#include <EmrysFilter/Distributions/InverseGamma.h>
+#include <EmrysFilter/Distributions/InverseWishart.h>
 #include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>

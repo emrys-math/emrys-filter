@@ -105,6 +105,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/uniform_mixture.cpp
     Distributions/product.cpp
     Distributions/zero_mean.cpp
+    Distributions/noise_priors.cpp
     Distributions/categorical.cpp
     Distributions/continuous_time_markov_chain.cpp
     Distributions/divergence.cpp
@@ -122,6 +123,7 @@ endif()
 if(EMRYS_FILTER_TEST_SHARD_filters)
   emrys_filter_unit_tests(emrys_filter_filter_tests
     Filters/kalman_filter.cpp
+    Filters/sage_husa.cpp
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
     Filters/info_filter_sigma_points.cpp
@@ -264,6 +266,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
     Models/zero_mean_noise.cpp
+    Models/adaptive_noise.cpp
     Models/diagonal_noise_filters.cpp
     Models/whole_state_models.cpp
     Models/increment_models.cpp

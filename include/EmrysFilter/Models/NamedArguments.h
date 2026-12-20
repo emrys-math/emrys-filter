@@ -24,6 +24,7 @@
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Product.h>
+#include <EmrysFilter/Distributions/StudentT.h>
 #include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
@@ -2863,16 +2864,50 @@ struct DiagonalNoiseDensity
     }
 };
 
+/** Whether \a T is a StudentT, additive noise that a %Gaussian filter conditions on by
+ * methods::VariationalBayes and a filter that weights points by its density (decisions.md [adaptive-noise]).
+ */
+template <typename T>
+inline constexpr bool isStudentT = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename S, typename Scalar>
+inline constexpr bool isStudentT<StudentT<S, Scalar>> = true;
+
+/// \endcond
+
+/** The density of StudentT additive noise at a residual, as noiseDensity() gives it: the residual
+ * is the noise's value, its location included. Valid while the noise is.
+ */
+template <typename Noise>
+struct StudentTNoiseDensity
+{
+    Noise const & noise;  ///< the noise
+
+    /** \returns the log of the noise's density at \a residual */
+    template <typename Derived>
+    [[nodiscard]] typename Noise::Scalar
+    logDensity(Eigen::MatrixBase<Derived> const & residual) const
+    {
+        return noise.logDensity(residual);
+    }
+};
+
 /** \returns the density of \a noise, the distribution of a placed additive noise, factored once to
  * be evaluated at many residuals, as an object that converts to \c bool and reads through
  * <tt>-></tt>: for a diagonal covariance, the DiagonalNoiseDensity of its variances, or nothing
- * where one of them is not positive and finite; for a %Gaussian, its toDensity()
+ * where one of them is not positive and finite; for a StudentT, its own density, factored when it
+ * was created; for a %Gaussian, its toDensity()
  */
 template <typename Noise>
 [[nodiscard]] auto
 noiseDensity(Noise const & noise)
 {
-    if constexpr (DiagonalExpression<Noise>)
+    if constexpr (isStudentT<Noise>)
+    {
+        return std::optional<StudentTNoiseDensity<Noise>>{StudentTNoiseDensity<Noise>{noise}};
+    }
+    else if constexpr (DiagonalExpression<Noise>)
     {
         using Vector = typename Noise::PlainObject::DiagonalVectorType;
         using Scalar = typename Vector::Scalar;
