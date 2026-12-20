@@ -80,4 +80,46 @@ TEST(PagesDistributions, ADensityIsHeldByValue) {
     static_cast<void>(first);
 }
 
+
+struct Position : Emrys::Linear<2> {};
+struct Attitude : Emrys::UnitQuaternion<> {};
+struct GyroBias : Emrys::Linear<3> {};
+struct Landmark : Emrys::Linear<2> {};
+struct Landmarks : Emrys::Repeated<Landmark, 8> {
+    using Repeated::Repeated;
+};
+using State = Emrys::Composite<Position, Attitude, GyroBias, Landmarks>;
+
+TEST(PagesDistributions, AZeroMeanGaussianIsGivenByItsSpread) {
+    auto const space =
+        State{Position{}, Attitude{}, GyroBias{}, Landmarks{Landmark{}, 3}};
+    Eigen::Vector2d const fix{4.0, -2.0};
+    Eigen::Matrix2d const fixCovariance{{1.0, 0.2}, {0.2, 2.0}};
+    Eigen::Matrix2d const landmarkCovariance{{9.0, 0.0}, {0.0, 4.0}};
+
+    // snippet: zero-mean
+    // A bias of 0.01 rad/s on each axis, with a zero mean.
+    auto const bias =
+        Emrys::GaussianParams<GyroBias>{Emrys::StandardDeviation{0.01}};
+    auto const prior = Emrys::Product{
+        space,
+        // The arguments of GaussianParams: a mean and a covariance.
+        Emrys::on<Position>(fix, fixCovariance),
+        // The identity attitude, 0.1 rad on each axis.
+        Emrys::on<Attitude>(Emrys::StandardDeviation{0.1}),
+        Emrys::on<GyroBias>(bias),
+        // A covariance alone: every landmark at the origin.
+        Emrys::onEach<Landmarks>(landmarkCovariance)};
+    // end snippet: zero-mean
+
+    auto const moments = prior.moments();
+    EXPECT_EQ(moments.mean().head<2>(), fix);
+    EXPECT_EQ(moments.mean().segment<4>(2), Emrys::identity(Attitude{}));
+    EXPECT_TRUE(moments.mean().tail<9>().isZero());
+    EXPECT_EQ(bias.mean(), Eigen::Vector3d::Zero());
+    EXPECT_NEAR(moments.covarianceLower()(2, 2), 0.01, 1e-15);
+    EXPECT_NEAR(moments.covarianceLower()(5, 5), 1e-4, 1e-18);
+    EXPECT_EQ(moments.covarianceLower()(11, 11), 4.0);
+}
+
 }  // namespace

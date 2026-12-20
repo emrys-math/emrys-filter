@@ -20,9 +20,11 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/Variance.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Product.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
 #include <EmrysFilter/Models/Increments.h>
@@ -664,6 +666,21 @@ struct OnPathParts<OnEach<X, Path, Selection>>
     static constexpr bool Unselected = false;  ///< never an offset() part
 };
 
+/** \returns true, and refuses at compile time a part \a T, one of \a Parts, placed by on() or onEach() of several
+ * arguments, which build a %Gaussian that only a Product and additiveNoise() place (decisions.md [zero-mean-gaussians])
+ */
+template <typename... Parts>
+consteval bool
+refusesPlacedArguments()
+{
+    static_assert(
+        (!isPlacedArguments<std::remove_cvref_t<Parts>> && ...),
+        "on<Path>() and onEach<Path>() of several arguments build a Gaussian, which a Product and additiveNoise() "
+        "place; this call takes one value placed by path ([zero-mean-gaussians])"
+    );
+    return true;
+}
+
 /** Whether \a T is a constant item of affine(), <tt>on<Name>(H)</tt> or <tt>onEach<Block>(H)</tt>,
  * or either of a selection: a matrix placed on an input, dense or diagonal.
  */
@@ -977,10 +994,11 @@ affine(Matrix const & matrix)
  * <tt>on<Block>(c)</tt> a vector over the block's differences
  */
 template <typename... Parts>
-    requires(sizeof...(Parts) > 0 && (internal::isOffsetPart<Parts> && ...))
+    requires(sizeof...(Parts) > 0 && ((internal::isOffsetPart<Parts> || internal::isPlacedArguments<Parts>) && ...))
 [[nodiscard]] AffineOffset<Parts...>
 offset(Parts const &... parts)
 {
+    static_assert(internal::refusesPlacedArguments<Parts...>());
     static_assert(
         (internal::OnPathParts<Parts>::Plain && ...),
         "offset() places each part on a block of the output by its one tag, on<Block>(c)"
@@ -1016,12 +1034,13 @@ template <typename... Items>
     requires(
         !(PathValue<Items> && ...)
         && ((PathValue<Items> || internal::isConstantItem<Items> || internal::isAffineOffset<Items>
-             || internal::isSharedItem<Items>)
+             || internal::isSharedItem<Items> || internal::isPlacedArguments<Items>)
             && ...)
     )
 [[nodiscard]] auto
 affine(Items const &... items)
 {
+    static_assert(internal::refusesPlacedArguments<Items...>());
     using SharedNames = decltype(std::tuple_cat(internal::sharedNameOf(static_cast<Items const *>(nullptr))...));
     using PointNames = decltype(std::tuple_cat(
         internal::pointNameOf(static_cast<Items const *>(nullptr))...,
@@ -1095,10 +1114,11 @@ inline constexpr bool isGaussianMixture<GaussianMixtureParams<Space, Scalar, All
 /// \endcond
 
 /** Whether \a T, a part of additiveNoise() as held, is a covariance alone: zero-mean %Gaussian
- * noise over the differences of what it covers, whose space the model's output gives.
+ * noise over the differences of what it covers, whose space the model's output gives. A Variance or a
+ * StandardDeviation is one, a diagonal sized by what it covers (decisions.md [zero-mean-gaussians]).
  */
 template <typename T>
-inline constexpr bool isNoiseCovariance = CovarianceExpression<T>;
+inline constexpr bool isNoiseCovariance = CovarianceExpression<T> || VarianceArgument<T>;
 
 /** Whether \a T places a covariance alone by tag path, <tt>on<Path>(R)</tt> or <tt>onEach<Path>(R)</tt>. */
 template <typename T>
@@ -1118,6 +1138,24 @@ inline constexpr bool placesCovariance<OnEach<X, Path, Selection>> = isNoiseCova
 template <typename T>
 inline constexpr bool isPlacedNoise =
     isPlacedFactor<std::remove_cvref_t<T>> || placesCovariance<std::remove_cvref_t<T>>;
+
+/** \returns true, and refuses at compile time the part \a T of additiveNoise(), or the value it places, where it is
+ * a bare scalar or vector (checkZeroMeanArgument())
+ */
+template <typename T>
+consteval bool
+checkNoiseValue()
+{
+    using Part = std::remove_cvref_t<T>;
+    if constexpr (requires { typename OnPathParts<Part>::PathType; })
+    {
+        return checkZeroMeanArgument<std::remove_cvref_t<typename OnPathParts<Part>::Value>>();
+    }
+    else
+    {
+        return checkZeroMeanArgument<Part>();
+    }
+}
 
 /** Whether the part \a T of additiveNoise() places a mixture, which a product of factors cannot
  * hold.
@@ -1141,10 +1179,12 @@ inline constexpr bool placesMixture<OnEach<X, Path, Selection>> = isGaussianMixt
  * noise only widens and shifts the result.
  *
  * One unplaced part covers the whole output space: a covariance matrix \f$ R \f$ over the output's
- * differences, zero-mean %Gaussian noise, as additive noise nearly always is; a GaussianParams or a
+ * differences, or a Variance or a StandardDeviation, zero-mean %Gaussian noise, as additive noise nearly always is
+ * (decisions.md [zero-mean-gaussians]); a GaussianParams or a
  * GaussianMixtureParams over them, such as a biased sensor's or a narrow inlier and a wide outlier
- * component; or a const reference to one that outlives the model. Parts placed by tag path,
- * <tt>on<Range>(r)</tt> and <tt>onEach<Offsets>(r)</tt>, each a covariance or a GaussianParams, are
+ * component; or a const reference to one that outlives the model. A bare scalar or vector is refused at compile
+ * time. Parts placed by tag path, <tt>on<Range>(r)</tt> and <tt>onEach<Offsets>(r)</tt>, each a covariance, a
+ * Variance, a StandardDeviation, a GaussianParams, or the arguments of one, <tt>on<Range>(bias, r)</tt>, are
  * independent Gaussians on blocks of the output, placed in its space instance when the model meets
  * a state, as the factors of a Product are (decisions.md [product-factors]); a placed mixture is
  * refused. A covariance has no space of its own, so a model whose output space would come from its
@@ -1158,6 +1198,7 @@ template <typename... Parts>
 class AdditiveNoise
 {
     static_assert(sizeof...(Parts) > 0, "additiveNoise() takes a distribution, or parts placed by tag path");
+    static_assert((internal::checkNoiseValue<Parts>() && ...));
     static_assert(
         (internal::isPlacedNoise<Parts> && ...) || (sizeof...(Parts) == 1 && !(internal::isPlacedNoise<Parts> || ...)),
         "additiveNoise() with no placement covers the whole output space, so it takes one distribution alone; place "
@@ -1336,7 +1377,9 @@ additiveNoise(ByMode<P, Alternatives...> const & noise)
  *
  * \code
  * additiveNoise(R)  // zero-mean, R over the output's differences
+ * additiveNoise(StandardDeviation{0.5})  // zero-mean, 0.25 times the identity
  * additiveNoise(on<Range>(r), on<Bearing>(b))
+ * additiveNoise(on<Range>(bias, r), on<Bearing>(Variance{b}))
  * additiveNoise(onEach<Offsets>(r))
  * additiveNoise(GaussianParams<Linear<2>>{bias, R})
  * additiveNoise(std::cref(mixture))
@@ -1351,6 +1394,25 @@ additiveNoise(Parts &&... parts)
         std::forward<Parts>(parts)...
     };
 }
+
+namespace internal
+{
+
+/** Whether \a T, a part of continuousNoise(), is a Variance or a StandardDeviation, or places one. */
+template <typename T>
+inline constexpr bool holdsVarianceArgument = [] {
+    using Part = std::remove_cvref_t<T>;
+    if constexpr (requires { typename OnPathParts<Part>::PathType; })
+    {
+        return VarianceArgument<typename OnPathParts<Part>::Value>;
+    }
+    else
+    {
+        return VarianceArgument<Part>;
+    }
+}();
+
+}  // namespace internal
 
 /** \ingroup Models
  * \brief A process model's white-noise spectral density, as continuousNoise() declares it, placed
@@ -1369,6 +1431,12 @@ template <typename... Parts>
 class ContinuousNoise
 {
     static_assert(sizeof...(Parts) > 0, "continuousNoise() takes a spectral density, or parts placed by tag path");
+    static_assert(internal::refusesPlacedArguments<Parts...>());
+    static_assert(
+        (!internal::holdsVarianceArgument<Parts> && ...),
+        "continuousNoise() takes spectral densities, a scalar or a matrix of a rate; a Variance or a StandardDeviation "
+        "is the spread of a zero-mean Gaussian, which additiveNoise() takes ([zero-mean-gaussians])"
+    );
     static_assert(
         (internal::isPlacedByPath<std::remove_cvref_t<Parts>> && ...)
             || (sizeof...(Parts) == 1 && !(internal::isPlacedByPath<std::remove_cvref_t<Parts>> || ...)),
@@ -2280,60 +2348,77 @@ noiseFactor(Space const &, Part const & part)
     return part;
 }
 
-/** The zero mean of a covariance of type \a X, as a column vector. */
-template <typename X>
-using ZeroMeanOf =
-    Eigen::Matrix<typename X::Scalar, X::RowsAtCompileTime, 1, Eigen::ColMajor, X::MaxRowsAtCompileTime, 1>;
-
-/** \returns the covariance \a part placed on a block as a zero-mean %Gaussian in the block's space */
-template <typename Space, CovarianceExpression X, typename Path>
-[[nodiscard]] auto
-noiseFactor(Space const & space, OnPath<X, Path> const & part)
-{
-    auto block = pathSubspace<Path>(space);
-    using Noise = GaussianParams<decltype(block), typename X::Scalar>;
-    return OnPath<Noise, Path>{Noise{std::move(block), ZeroMeanOf<X>::Zero(part.value.rows()), part.value}};
-}
-
-/** \returns the covariance \a part placed on the repetitions it selects as a zero-mean %Gaussian in
- * their space: the block that is repeated for one, or a repeated block of their count for several
+/** \returns the covariance, a Variance, or a StandardDeviation \a value of additive noise as a %Gaussian in \a block,
+ * the space of the block it is placed on, with the zero difference as its mean: noise moves a value by a difference, so
+ * its mean is no value of the block, such as a group's identity ([zero-mean-gaussians])
  */
-template <typename Space, CovarianceExpression X, typename Path, typename Selection>
+template <typename Block, typename X>
 [[nodiscard]] auto
-noiseFactor(Space const & space, OnPath<X, Path, Selection> const & part)
+zeroMeanNoiseIn(Block block, X const & value)
 {
-    auto block = pathChoiceSubspace<Path>(space, part.selection);
-    using Noise = GaussianParams<decltype(block), typename X::Scalar>;
-    return OnPath<Noise, Path, Selection>{
-        Noise{std::move(block), ZeroMeanOf<X>::Zero(part.value.rows()), part.value},
-        part.selection
+    using Scalar = typename BuiltScalarOf<X>::type;
+    using Noise = GaussianParams<Block, Scalar>;
+    Eigen::Index const n = differenceDimension(block);
+    return Noise{
+        std::move(block),
+        Noise::VectorType::Zero(n),
+        zeroMeanCovariance<Scalar, Noise::DifferenceDimensionAtCompileTime, Noise::MaxDifferenceDimensionAtCompileTime>(
+            value,
+            n
+        )
     };
 }
 
-/** \returns the covariance \a part placed on each repetition it selects as a zero-mean %Gaussian in
- * one repetition's space
+/** \returns the covariance, Variance, or StandardDeviation \a part placed on a block as a zero-mean %Gaussian in the
+ * block's space
  */
-template <typename Space, CovarianceExpression X, typename Path, typename Selection>
+template <typename Space, typename X, typename Path>
+    requires isNoiseCovariance<X>
 [[nodiscard]] auto
-noiseFactor(Space const &, OnEach<X, Path, Selection> const & part)
+noiseFactor(Space const & space, OnPath<X, Path> const & part)
 {
-    using Block = decltype(pathRepetitionsSubspace<Path>(std::declval<Space const &>(), Eigen::Index{}));
-    using Noise = GaussianParams<typename Block::BlockType, typename X::Scalar>;
-    return OnEach<Noise, Path, Selection>{Noise{ZeroMeanOf<X>::Zero(part.value.rows()), part.value}, part.selection};
+    auto noise = zeroMeanNoiseIn(pathSubspace<Path>(space), part.value);
+    return OnPath<decltype(noise), Path>{std::move(noise)};
 }
 
-/** \returns the covariance \a part placed on each repetition of a block as a zero-mean %Gaussian in
- * one repetition's space
+/** \returns the covariance, Variance, or StandardDeviation \a part placed on the repetitions it selects as a
+ * zero-mean %Gaussian in their space: the block that is repeated for one, or a repeated block of their count for
+ * several
  */
-template <typename Space, CovarianceExpression X, typename Path>
+template <typename Space, typename X, typename Path, typename Selection>
+    requires isNoiseCovariance<X>
 [[nodiscard]] auto
-noiseFactor(Space const &, OnEach<X, Path> const & part)
+noiseFactor(Space const & space, OnPath<X, Path, Selection> const & part)
+{
+    auto noise = zeroMeanNoiseIn(pathChoiceSubspace<Path>(space, part.selection), part.value);
+    return OnPath<decltype(noise), Path, Selection>{std::move(noise), part.selection};
+}
+
+/** \returns the covariance, Variance, or StandardDeviation \a part placed on each repetition it selects as a
+ * zero-mean %Gaussian in one repetition's space
+ */
+template <typename Space, typename X, typename Path, typename Selection>
+    requires isNoiseCovariance<X>
+[[nodiscard]] auto
+noiseFactor(Space const & space, OnEach<X, Path, Selection> const & part)
+{
+    auto noise = zeroMeanNoiseIn(pathSubspace<Path>(space).block(), part.value);
+    return OnEach<decltype(noise), Path, Selection>{std::move(noise), part.selection};
+}
+
+/** \returns the covariance, Variance, or StandardDeviation \a part placed on each repetition of a block as a
+ * zero-mean %Gaussian in one repetition's space
+ */
+template <typename Space, typename X, typename Path>
+    requires isNoiseCovariance<X>
+[[nodiscard]] auto
+noiseFactor(Space const & space, OnEach<X, Path> const & part)
 {
     using Block = typename EachBlockOf<Space, Path>::type;
     if constexpr (requires { typename Block::BlockType; })
     {
-        using Noise = GaussianParams<typename Block::BlockType, typename X::Scalar>;
-        return OnEach<Noise, Path>{Noise{ZeroMeanOf<X>::Zero(part.value.rows()), part.value}};
+        auto noise = zeroMeanNoiseIn(EachBlockOf<Space, Path>::in(space).block(), part.value);
+        return OnEach<decltype(noise), Path>{std::move(noise)};
     }
     else
     {
@@ -2344,16 +2429,18 @@ noiseFactor(Space const &, OnEach<X, Path> const & part)
     }
 }
 
-/** Whether \a T, a part of additiveNoise(), places a diagonal covariance by tag path. */
+/** Whether \a T, a part of additiveNoise(), places a diagonal covariance by tag path: a diagonal matrix, or a Variance
+ * or a StandardDeviation.
+ */
 template <typename T>
 inline constexpr bool placesDiagonal = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename X, typename Path, typename Selection>
-inline constexpr bool placesDiagonal<OnPath<X, Path, Selection>> = DiagonalExpression<X>;
+inline constexpr bool placesDiagonal<OnPath<X, Path, Selection>> = DiagonalExpression<X> || VarianceArgument<X>;
 
 template <typename X, typename Path, typename Selection>
-inline constexpr bool placesDiagonal<OnEach<X, Path, Selection>> = DiagonalExpression<X>;
+inline constexpr bool placesDiagonal<OnEach<X, Path, Selection>> = DiagonalExpression<X> || VarianceArgument<X>;
 
 /// \endcond
 
@@ -2365,13 +2452,13 @@ struct PlacedScalarOf;
 template <typename X, typename Path, typename Selection>
 struct PlacedScalarOf<OnPath<X, Path, Selection>>
 {
-    using type = typename X::Scalar;
+    using type = typename BuiltScalarOf<X>::type;
 };
 
 template <typename X, typename Path, typename Selection>
 struct PlacedScalarOf<OnEach<X, Path, Selection>>
 {
-    using type = typename X::Scalar;
+    using type = typename BuiltScalarOf<X>::type;
 };
 
 /// \endcond
@@ -2384,11 +2471,23 @@ void
 placeCovariance(Space const & space, OnPath<X, Path> const & part, Cov & cov)
 {
     BlockRows const rows = differenceBlockRows<Path>(space);
-    EMRYS_FILTER_ASSERT(
-        part.value.rows() == rows.size && part.value.cols() == rows.size
-        && "a covariance placed on a block is square over the block's differences"
-    );
-    if constexpr (DiagonalExpression<X>)
+    if constexpr (!VarianceArgument<X>)
+    {
+        EMRYS_FILTER_ASSERT(
+            part.value.rows() == rows.size && part.value.cols() == rows.size
+            && "a covariance placed on a block is square over the block's differences"
+        );
+    }
+    if constexpr (VarianceArgument<X>)
+    {
+        cov.block(rows.start, rows.start, rows.size, rows.size).diagonal() =
+            diagonalFrom<DiagonalOf::variances, typename Cov::Scalar, Eigen::Dynamic, Eigen::Dynamic>(
+                part.value,
+                rows.size
+            )
+                .diagonal();
+    }
+    else if constexpr (DiagonalExpression<X>)
     {
         cov.block(rows.start, rows.start, rows.size, rows.size).diagonal() =
             part.value.diagonal().template cast<typename Cov::Scalar>();
@@ -2416,14 +2515,35 @@ placeCovariance(Space const & space, OnEach<X, Path> const & part, Cov & cov)
             return differenceBlockRows<Path>(space);
         }
     }();
-    Eigen::Index const each = part.value.rows();
-    EMRYS_FILTER_ASSERT(
-        each > 0 && part.value.cols() == each && rows.size % each == 0
-        && "a covariance placed on each repetition is square over one repetition's differences"
-    );
+    Eigen::Index const each = [&] {
+        if constexpr (VarianceArgument<X>)
+        {
+            return differenceDimension(EachBlockOf<Space, Path>::in(space).block());
+        }
+        else
+        {
+            return part.value.rows();
+        }
+    }();
+    if constexpr (!VarianceArgument<X>)
+    {
+        EMRYS_FILTER_ASSERT(
+            each > 0 && part.value.cols() == each && rows.size % each == 0
+            && "a covariance placed on each repetition is square over one repetition's differences"
+        );
+    }
     for (Eigen::Index start = rows.start; start < rows.start + rows.size; start += each)
     {
-        if constexpr (DiagonalExpression<X>)
+        if constexpr (VarianceArgument<X>)
+        {
+            cov.block(start, start, each, each).diagonal() =
+                diagonalFrom<DiagonalOf::variances, typename Cov::Scalar, Eigen::Dynamic, Eigen::Dynamic>(
+                    part.value,
+                    each
+                )
+                    .diagonal();
+        }
+        else if constexpr (DiagonalExpression<X>)
         {
             cov.block(start, start, each, each).diagonal() =
                 part.value.diagonal().template cast<typename Cov::Scalar>();
@@ -2485,7 +2605,7 @@ checkNoiseFrame()
                 "coordinates, and Q is placed plain, on<Path>(Q) ([pose-parts], [lie-groups])"
             );
         }
-        else if constexpr (CovarianceExpression<X>)
+        else if constexpr (CovarianceExpression<X> || (VarianceArgument<X> && !holdsScalar<X>))
         {
             static_assert(
                 !onVector,
@@ -2499,7 +2619,8 @@ checkNoiseFrame()
 
 /** \returns the additive noise \a noise placed in \a space, the output space instance, as one
  * AdditiveNoise over the whole space (decisions.md [diagonal-noise]): the unplaced distribution
- * itself, by reference; a diagonal covariance alone itself, by reference; a dense covariance alone
+ * itself, by reference; a diagonal covariance alone itself, by reference; a Variance or a StandardDeviation alone as
+ * the diagonal of its variances over the space's differences; a dense covariance alone
  * as a zero-mean %Gaussian over the space's differences in a Linear space; parts that are all
  * diagonal covariances as the diagonal covariance they place together; or the Product of other
  * placed parts, each a distribution or a zero-mean %Gaussian of a covariance in its block's space,
@@ -2510,7 +2631,19 @@ template <typename Space, typename... Parts>
 placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
 {
     (checkNoiseFrame<Space, Parts>(), ...);
-    if constexpr (AdditiveNoise<Parts...>::ZeroMean)
+    if constexpr (AdditiveNoise<Parts...>::ZeroMean && VarianceArgument<typename AdditiveNoise<Parts...>::Distribution>)
+    {
+        using Given = typename AdditiveNoise<Parts...>::Distribution;
+        using Differences = DifferenceSpace<Space>;
+        constexpr int Rows = valueDimensionAtCompileTime<Differences>;
+        constexpr int MaxRows = maxValueDimensionAtCompileTime<Differences>;
+        using Noise = Eigen::DiagonalMatrix<VarianceScalar<Given>, Rows, MaxRows>;
+        return AdditiveNoise<Noise>{diagonalFrom<DiagonalOf::variances, VarianceScalar<Given>, Rows, MaxRows>(
+            noise.distribution(),
+            differenceDimension(space)
+        )};
+    }
+    else if constexpr (AdditiveNoise<Parts...>::ZeroMean)
     {
         auto const & cov = noise.distribution();
         using Cov = typename AdditiveNoise<Parts...>::Distribution;
@@ -2532,7 +2665,7 @@ placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
         {
             using Noise =
                 GaussianParams<Linear<Rows, maxValueDimensionAtCompileTime<Differences>>, typename Cov::Scalar>;
-            return AdditiveNoise<Noise>{Noise{ZeroMeanOf<Cov>::Zero(cov.rows()), cov}};
+            return AdditiveNoise<Noise>{Noise{Noise::VectorType::Zero(cov.rows()), cov}};
         }
     }
     else if constexpr (AdditiveNoise<Parts...>::Placed && !hasEqualSizes<Space>)

@@ -30,6 +30,7 @@
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 
 namespace Emrys
 {
@@ -169,6 +170,29 @@ public:
     {
         fitSpace();
     }
+
+    /** Constructs the zero-mean %Gaussian of the factors \a given, in a default space sized by them (decisions.md
+     * [zero-mean-gaussians]); or of a Variance or a StandardDeviation, with \f$ U = I \f$ and \f$ D \f$ the
+     * variances. The mean is the space's identity(), as GaussianParams(Given &&) has it. A covariance is factorized by
+     * toUd(), which can fail.
+     */
+    template <typename Given>
+        requires(std::same_as<std::remove_cvref_t<Given>, UdType> || internal::ZeroMeanSpread<Given>
+                 || internal::BareVector<Given>)
+             && internal::SizedByLength<Space_>
+    explicit UdGaussianParams(Given && given)
+        : UdGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
+    {}
+
+    /** The zero-mean %Gaussian of \a given in \a space, which is resized to fit it if it has one resizable block
+     * (see UdGaussianParams(Given &&)).
+     */
+    template <typename Given>
+        requires std::same_as<std::remove_cvref_t<Given>, UdType> || internal::ZeroMeanSpread<Given>
+              || internal::BareVector<Given>
+    UdGaussianParams(Space_ space, Given && given)
+        : UdGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
+    {}
 
     /** \returns the number of coordinates of the mean (see \ref Spaces) */
     [[nodiscard]] Index
@@ -531,6 +555,42 @@ public:
     toDensity() const && = delete;
 
 private:
+
+    /** \returns \a given, the only argument of a zero-mean %Gaussian, as its factors over \a n difference coordinates:
+     * factors forwarded as they are, and a Variance or a StandardDeviation as \f$ U = I \f$ and \f$ D \f$ its
+     * variances
+     */
+    template <typename Given>
+    [[nodiscard]] static decltype(auto)
+    udOf(Given && given, [[maybe_unused]] Index n)
+    {
+        if constexpr (internal::VarianceArgument<Given>)
+        {
+            return UdType{
+                MatrixType::Identity(n, n),
+                internal::diagonalFrom<
+                    internal::DiagonalOf::variances,
+                    Scalar,
+                    DifferenceDimensionAtCompileTime,
+                    MaxDifferenceDimensionAtCompileTime>(given, n)
+                    .diagonal()
+            };
+        }
+        else
+        {
+            return std::forward<Given>(given);
+        }
+    }
+
+    /** The zero-mean %Gaussian of \a given in \a space, already sized for it. */
+    template <typename Given>
+    UdGaussianParams(std::in_place_t, Space_ space, Given && given)
+        : m_mean{internal::zeroMeanIn<Scalar_>(space)}
+        , m_ud{udOf(std::forward<Given>(given), Emrys::differenceDimension(space))}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
 
     friend DensityType;  ///< the view reads the mean, the log-determinant, and the factors
 

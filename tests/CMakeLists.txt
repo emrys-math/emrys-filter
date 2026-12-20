@@ -77,6 +77,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Core/chi_squared.cpp
     Core/allocation.cpp
     Core/time.cpp
+    Core/variance.cpp
     Spaces/space.cpp
     Spaces/blocks.cpp
     Spaces/reset.cpp
@@ -103,6 +104,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/densities.cpp
     Distributions/uniform_mixture.cpp
     Distributions/product.cpp
+    Distributions/zero_mean.cpp
     Distributions/categorical.cpp
     Distributions/continuous_time_markov_chain.cpp
     Distributions/divergence.cpp
@@ -259,6 +261,7 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/batched_form_updates.cpp
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
+    Models/zero_mean_noise.cpp
     Models/diagonal_noise_filters.cpp
     Models/whole_state_models.cpp
     Models/increment_models.cpp

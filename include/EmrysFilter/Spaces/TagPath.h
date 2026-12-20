@@ -641,6 +641,36 @@ struct OnEach<X, Path, NoSelection>
     X value;  ///< the factor or matrix of one repetition
 };
 
+/** The arguments \a Args of a factor that on() or onEach() of several arguments builds where it is placed, held by
+ * value, each as HeldOf holds a value: a GaussianParams over the block's space, built from the block's space and
+ * them (decisions.md [zero-mean-gaussians]).
+ */
+template <typename... Args>
+struct ConstructorArguments
+{
+    std::tuple<Args...> values;  ///< the arguments, after the block's space
+};
+
+/** Whether \a T is a ConstructorArguments. */
+template <typename T>
+inline constexpr bool isConstructorArguments = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Args>
+inline constexpr bool isConstructorArguments<ConstructorArguments<Args...>>{true};
+
+/// \endcond
+
+/** \returns \a args, each held as HeldOf holds a value, as the ConstructorArguments of a factor built where it is
+ * placed
+ */
+template <typename... Args>
+[[nodiscard]] ConstructorArguments<typename HeldOf<Args>::type...>
+heldArguments(Args... args)
+{
+    return {{typename HeldOf<Args>::type(std::move(args))...}};
+}
+
 /** Whether \a X is a model, which declares <tt>static constexpr bool IsModel = true</tt>: on() and
  * onEach() of a model place the model, in Models/Placement.h, not a value.
  */
@@ -657,6 +687,18 @@ inline constexpr bool isPlacedByPath<OnPath<X, Path, Selection>>{true};
 
 template <typename X, typename Path, typename Selection>
 inline constexpr bool isPlacedByPath<OnEach<X, Path, Selection>>{true};
+/// \endcond
+
+/** Whether \a T places the arguments of a factor built where it is placed: on() or onEach() of several arguments. */
+template <typename T>
+inline constexpr bool isPlacedArguments = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X, typename Path, typename Selection>
+inline constexpr bool isPlacedArguments<OnPath<X, Path, Selection>> = isConstructorArguments<X>;
+
+template <typename X, typename Path, typename Selection>
+inline constexpr bool isPlacedArguments<OnEach<X, Path, Selection>> = isConstructorArguments<X>;
 /// \endcond
 
 }  // namespace internal
@@ -798,7 +840,10 @@ parentFrame(X q)
  * \returns \a x placed on the block that the path \a Path (a tag or a TagPath) names, in a space
  * that is given later: a factor of a Product or of Factors, such as <tt>on<Heading>(uniform)</tt>,
  * or a sensor's matrix columns for the block's coordinates, in Columns (decisions.md
- * [product-factors]). A matrix expression is evaluated here. Given a path value, it names that path
+ * [product-factors]). A matrix expression is evaluated here. Where a Product or additiveNoise() places
+ * \a x that is no density or parameters, such as a covariance, a Variance, or a StandardDeviation, it
+ * builds the zero-mean GaussianParams of \a x in the block's space, as on() of several arguments does
+ * (decisions.md [zero-mean-gaussians]). Given a path value, it names that path
  * by the tag \a Path where a list of paths takes each under a name:
  * <tt>on<SensorPosition>(path<Ownship, Position>)</tt> is the ownship's position under the name
  * SensorPosition (decisions.md [tag-addressing]).
@@ -809,6 +854,25 @@ template <typename Path, typename X>
 on(X x)
 {
     return {std::move(x)};
+}
+
+/** \ingroup Marks
+ * \returns the arguments \a first, \a second, \a rest..., held by value, of the GaussianParams that a Product or
+ * additiveNoise() builds on the block that the path \a Path names, in a space that is given later, from the block's
+ * space and them: <tt>on<Attitude>(q0, P)</tt> is <tt>GaussianParams<Block>{block, q0, P}</tt>, so the call never
+ * names the block's space (decisions.md [zero-mean-gaussians]). The other calls that take on() take one value.
+ */
+template <typename Path, typename First, typename Second, typename... Rest>
+    requires(!internal::PlacesModel<First>)
+[[nodiscard]] internal::OnPath<
+    internal::ConstructorArguments<
+        typename internal::HeldOf<First>::type,
+        typename internal::HeldOf<Second>::type,
+        typename internal::HeldOf<Rest>::type...>,
+    Path>
+on(First first, Second second, Rest... rest)
+{
+    return {internal::heldArguments(std::move(first), std::move(second), std::move(rest)...)};
 }
 
 /** \ingroup Marks
@@ -828,6 +892,25 @@ onEach(X x)
     return {std::move(x)};
 }
 
+/** \ingroup Marks
+ * \returns the arguments \a first, \a second, \a rest..., held by value, of the GaussianParams of one repetition
+ * that a Product or additiveNoise() builds on every repetition of the repeated block that the path \a Path names, from
+ * the space of one repetition and them, as on() of several arguments does on one block (decisions.md
+ * [zero-mean-gaussians]).
+ */
+template <typename Path = internal::WholeSpace, typename First, typename Second, typename... Rest>
+    requires(!internal::PlacesModel<First>)
+[[nodiscard]] internal::OnEach<
+    internal::ConstructorArguments<
+        typename internal::HeldOf<First>::type,
+        typename internal::HeldOf<Second>::type,
+        typename internal::HeldOf<Rest>::type...>,
+    Path>
+onEach(First first, Second second, Rest... rest)
+{
+    return {internal::heldArguments(std::move(first), std::move(second), std::move(rest)...)};
+}
+
 namespace internal
 {
 
@@ -839,7 +922,28 @@ inline constexpr bool endsAtRepeated = false;
 template <typename... Tags>
 inline constexpr bool endsAtRepeated<TagPath<Tags...>> =
     IsRepeated<std::tuple_element_t<sizeof...(Tags) - 1, std::tuple<Tags...>>>;
+
 /// \endcond
+
+/** \returns true, and refuses at compile time a selection \a Selection of the path \a Path that onEach() cannot place
+ * a value on: one repetition, which on() places a value on, or a path that does not end at a repeated block
+ */
+template <typename Path, typename Selection>
+consteval bool
+checkEachSelection()
+{
+    static_assert(
+        !RepetitionIndex<Selection>,
+        "onEach(path<Block>[repetitions], x) places x on each of several repetitions, a sequence or a list; "
+        "on(path<Block>[k], x) places it on one"
+    );
+    static_assert(
+        endsAtRepeated<Path>,
+        "onEach(path<Block>[repetitions], x) places x on repetitions of the repeated block the path names, so the "
+        "path ends at it"
+    );
+    return true;
+}
 
 }  // namespace internal
 
@@ -859,6 +963,25 @@ on(SelectedPath<Path, Selection> const & where, X x)
 }
 
 /** \ingroup Marks
+ * \returns the arguments \a first, \a second, \a rest... of the GaussianParams that a Product or additiveNoise()
+ * builds on the repetitions that \a where selects, as on() of several arguments does on one block, in the space of
+ * the repetitions selected (decisions.md [zero-mean-gaussians]).
+ */
+template <typename Path, typename Selection, typename First, typename Second, typename... Rest>
+    requires(!internal::PlacesModel<First>)
+[[nodiscard]] internal::OnPath<
+    internal::ConstructorArguments<
+        typename internal::HeldOf<First>::type,
+        typename internal::HeldOf<Second>::type,
+        typename internal::HeldOf<Rest>::type...>,
+    Path,
+    Selection>
+on(SelectedPath<Path, Selection> const & where, First first, Second second, Rest... rest)
+{
+    return {internal::heldArguments(std::move(first), std::move(second), std::move(rest)...), where.selection};
+}
+
+/** \ingroup Marks
  * \returns \a x, given for one repetition, placed on each repetition that \a where selects of a
  * repeated block, a sequence or a list, <tt>onEach(path<Landmarks>[seen], factor)</tt>, in a space
  * that is given later (decisions.md [placed-repetitions]): a factor of Factors on each repetition
@@ -870,17 +993,28 @@ template <typename Path, typename Selection, typename X>
 [[nodiscard]] internal::OnEach<typename internal::HeldOf<X>::type, Path, Selection>
 onEach(SelectedPath<Path, Selection> const & where, X x)
 {
-    static_assert(
-        !internal::RepetitionIndex<Selection>,
-        "onEach(path<Block>[repetitions], x) places x on each of several repetitions, a sequence or a list; "
-        "on(path<Block>[k], x) places it on one"
-    );
-    static_assert(
-        internal::endsAtRepeated<Path>,
-        "onEach(path<Block>[repetitions], x) places x on repetitions of the repeated block the path names, so the "
-        "path ends at it"
-    );
+    static_assert(internal::checkEachSelection<Path, Selection>());
     return {std::move(x), where.selection};
+}
+
+/** \ingroup Marks
+ * \returns the arguments \a first, \a second, \a rest... of the GaussianParams of one repetition that a Product or
+ * additiveNoise() builds on each repetition that \a where selects of a repeated block, as onEach() of several
+ * arguments does on every repetition (decisions.md [zero-mean-gaussians]).
+ */
+template <typename Path, typename Selection, typename First, typename Second, typename... Rest>
+    requires(!internal::PlacesModel<First>)
+[[nodiscard]] internal::OnEach<
+    internal::ConstructorArguments<
+        typename internal::HeldOf<First>::type,
+        typename internal::HeldOf<Second>::type,
+        typename internal::HeldOf<Rest>::type...>,
+    Path,
+    Selection>
+onEach(SelectedPath<Path, Selection> const & where, First first, Second second, Rest... rest)
+{
+    static_assert(internal::checkEachSelection<Path, Selection>());
+    return {internal::heldArguments(std::move(first), std::move(second), std::move(rest)...), where.selection};
 }
 
 namespace internal

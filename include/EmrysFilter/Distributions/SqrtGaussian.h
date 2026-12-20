@@ -27,6 +27,7 @@
 #include <EmrysFilter/Spaces/Reset.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 
 namespace Emrys
 {
@@ -165,6 +166,26 @@ public:
     {
         fitSpace();
     }
+
+    /** Constructs the zero-mean %Gaussian whose root is \a given, in a default space sized by it (decisions.md
+     * [zero-mean-gaussians]): the lower triangle of a matrix, or a Variance or a StandardDeviation, whose root is the
+     * diagonal of its standard deviations, a StandardDeviation's as given. The mean is the space's identity(), as
+     * GaussianParams(Given &&) has it. A covariance is converted by toSqrt(), since its factorization can fail.
+     */
+    template <typename Given>
+        requires(MatrixExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
+    explicit SqrtGaussianParams(Given && given)
+        : SqrtGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
+    {}
+
+    /** The zero-mean %Gaussian of \a given in \a space, which is resized to fit it if it has one resizable block
+     * (see SqrtGaussianParams(Given &&)).
+     */
+    template <typename Given>
+        requires MatrixExpression<Given> || internal::ZeroMeanSpread<Given>
+    SqrtGaussianParams(Space_ space, Given && given)
+        : SqrtGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
+    {}
 
     /** \returns the number of coordinates of the mean (see \ref Spaces) */
     [[nodiscard]] Index
@@ -467,6 +488,19 @@ public:
     toDensity() const && = delete;
 
 private:
+
+    /** The zero-mean %Gaussian of \a given in \a space, already sized for it. */
+    template <typename Given>
+    SqrtGaussianParams(std::in_place_t, Space_ space, Given && given)
+        : m_mean{internal::zeroMeanIn<Scalar_>(space)}
+        , m_root{internal::zeroMeanMatrix<internal::DiagonalOf::standardDeviations, MatrixType>(
+              std::forward<Given>(given),
+              Emrys::differenceDimension(space)
+          )}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
 
     friend DensityType;  ///< the view reads the mean, the log-determinant, and the root
 

@@ -89,8 +89,9 @@ The types below are built with braces and no template arguments, which they dedu
 | `CategoricalParams` | `{space, logWeights}` | A discrete space, such as `Maneuver{}`, and a log-weight per value; `CategoricalParams<Maneuver>{}` is the uniform distribution |
 | `HybridParams` | `{modes, component, [allocator]}`, `{modes, components}` | A `CategoricalParams` over the modes, and one component for every mode or a `std::vector` of one per mode |
 | `GridGaussianParams` | `{grid, conditional, [covariance]}` | As for `RbPointMassFilter`; a `HybridParams` conditional takes `PerPointCovariance{}` alone |
-| `Product` | `{space, placed...}`, `{space, Factors{placed...}}` | Factors placed with `on<Block>()` or `onEach<Block>()`, which together cover the space |
+| `Product` | `{space, placed...}`, `{space, Factors{placed...}}` | Factors placed with `on<Block>()` or `onEach<Block>()`, which together cover the space: a distribution, a covariance, a `Variance`, or a `StandardDeviation`, or the arguments of `GaussianParams` |
 | `TimeConstant`, `StationaryVariance`, `NisThreshold` | `{value}` | A scalar, whose type the value's sets: `NisThreshold{9.21f}` is a `float` |
+| `Variance`, `StandardDeviation` | `{value}` | A scalar for every axis, whose type the value's sets, or a vector of one entry per axis |
 
 ## Policies
 

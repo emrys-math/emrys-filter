@@ -67,6 +67,26 @@ Each row is one distribution, with the type that holds its parameters and the ty
 | The multivariate Student-t distribution | `StudentT` | `StudentT` | [choosing.md](choosing.md) |
 | A product of independent densities, each on its own coordinates | `Product` | `Product` | [mixture-filters.md](mixture-filters.md) |
 
+## A zero-mean Gaussian
+
+Each form of the Gaussian takes one argument for a zero mean: the matrix it holds, such as a covariance, or the spread on each axis, named as `Emrys::Variance{x}` or `Emrys::StandardDeviation{x}`, with `x` a scalar for every axis or a vector of one entry per axis. A bare number is refused, since it reads as a variance and as a standard deviation alike, and a bare vector, which reads as a mean too; a vector of variances is also the covariance `v.asDiagonal()`. The mean is the identity of the space, the identity rotation for an attitude, and a space that is no group has none, so its mean is given. `on()` and `onEach()` build the factor of a `Product` from what they are given, in the block's space: one argument that is no distribution is a zero-mean Gaussian, several are the arguments of `GaussianParams`, and a distribution is placed as it is. `additiveNoise()` takes the same arguments, the spread alone as a diagonal.
+
+<!-- snippet: tests/pages/distributions.cpp zero-mean -->
+```cpp
+// A bias of 0.01 rad/s on each axis, with a zero mean.
+auto const bias =
+    Emrys::GaussianParams<GyroBias>{Emrys::StandardDeviation{0.01}};
+auto const prior = Emrys::Product{
+    space,
+    // The arguments of GaussianParams: a mean and a covariance.
+    Emrys::on<Position>(fix, fixCovariance),
+    // The identity attitude, 0.1 rad on each axis.
+    Emrys::on<Attitude>(Emrys::StandardDeviation{0.1}),
+    Emrys::on<GyroBias>(bias),
+    // A covariance alone: every landmark at the origin.
+    Emrys::onEach<Landmarks>(landmarkCovariance)};
+```
+
 ## What a view's check catches
 
 A density is a view of its parameters, and so is a marginal. A view's check of its parameters detects a change after the fact and prevents nothing: it blocks no mutator and makes nothing wait. It records the parameters' modification stamp when the view is made, and reading the view after the parameters have changed is a programmer error that `EMRYS_FILTER_ASSERT` catches. The stamp is a plain counter, so changing parameters on one thread while another reads a view of them is a data race that no check catches.

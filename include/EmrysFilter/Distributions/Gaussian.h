@@ -28,6 +28,7 @@
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/Roots.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
@@ -537,6 +538,29 @@ public:
     {
         fitSpace();
     }
+
+    /** Constructs the zero-mean %Gaussian of \a given, in a default space sized by it (decisions.md
+     * [zero-mean-gaussians]): a covariance, dense or diagonal, or a Variance or a StandardDeviation, of a scalar for
+     * every axis or a vector of one entry per axis, as <tt>GaussianParams<Bias>{Variance{1e-4}}</tt>. The mean is the
+     * space's identity(), zero in Linear, and a space that is no group is refused at compile time. A space with a
+     * resizable block is sized by \a given, which a scalar cannot do, so such a space is given first. A bare scalar
+     * or vector is refused at compile time: the one reads as a variance or a standard deviation alike, the other as
+     * a mean or variances alike.
+     */
+    template <typename Given>
+        requires(CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
+    explicit GaussianParams(Given && given)
+        : GaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
+    {}
+
+    /** The zero-mean %Gaussian of \a given in \a space, which is resized to fit it if it has one resizable block
+     * (see GaussianParams(Given &&)).
+     */
+    template <typename Given>
+        requires CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>
+    GaussianParams(Space_ space, Given && given)
+        : GaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
+    {}
 
     /** Copies the data and any valid factorization. Views of \a other do not see the copy. */
     GaussianParams(GaussianParams const & other)
@@ -1175,6 +1199,15 @@ public:
     toDensity(R const &) && = delete;
 
 private:
+
+    /** The zero-mean %Gaussian of \a given in \a space, already sized for it. */
+    template <typename Given>
+    GaussianParams(std::in_place_t, Space_ space, Given && given)
+        : m_moments{internal::zeroMeanIn<Scalar_>(space), internal::zeroMeanCovariance<Scalar_, DifferenceDimensionAtCompileTime, MaxDifferenceDimensionAtCompileTime>(std::forward<Given>(given), Emrys::differenceDimension(space))}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
 
     friend DensityType;                          ///< the view reads the factorization cache
     friend struct internal::FactorizedGaussian;  ///< reads the factorization cache without a view

@@ -3,9 +3,9 @@
 /** \file
  * Everything in the Core layer, which depends on Eigen alone: the version, the configuration
  * macros, the mathematical constants and scalar concept, how matrix arguments are forwarded, the
- * allocator conventions, execution policies, log-weight arithmetic, resamplers, the chi-squared
- * distribution, triangularization, products of fixed-size matrices, the Cholesky factorization,
- * solving by a small factorization, the modification stamp that views check, and printing.
+ * variance or standard deviation of a zero-mean Gaussian, the allocator conventions, execution policies, log-weight
+ * arithmetic, resamplers, the chi-squared distribution, triangularization, products of fixed-size matrices, the
+ * Cholesky factorization, solving by a small factorization, the modification stamp that views check, and printing.
  */
 
 /** \defgroup Core Core
@@ -13,7 +13,9 @@
  * The first layer (decisions.md [layered-headers]): what the rest of the library builds on and what depends
  * on nothing but Eigen. It holds the version (Version.h), the macros (Macros.h), the RealScalar
  * concept and constants and scalar functions in any such scalar (Math.h), the concept that lets
- * a function move a matrix argument it stores (Forwarding.h, [forwarded-matrices]), the allocator conventions and
+ * a function move a matrix argument it stores (Forwarding.h, [forwarded-matrices]), the variance or standard
+ * deviation of a zero-mean %Gaussian on each axis, given by name (Variance.h, [zero-mean-gaussians]), the allocator
+ * conventions and
  * buffers (Allocation.h, [allocation]), the execution policies and the primitives that run loops over a
  * count under them (Execution.h, [execution-policies]), the time steps a propagation takes and their conversion to
  * a scalar (Time.h, [time-steps]), log-weights and their normalization (Weights.h), the resamplers
@@ -44,5 +46,6 @@
 #include <EmrysFilter/Core/Time.h>
 #include <EmrysFilter/Core/Triangularization.h>
 #include <EmrysFilter/Core/UdFactorization.h>
+#include <EmrysFilter/Core/Variance.h>
 #include <EmrysFilter/Core/Version.h>
 #include <EmrysFilter/Core/Weights.h>

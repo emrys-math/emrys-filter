@@ -2,7 +2,8 @@
 
 /** \file
  * Product: the product of independent densities, each on its own block of a space, built
- * with on<Path>() or onEach<Path>() or from Factors (decisions.md [product-factors]), with marginals
+ * with on<Path>() or onEach<Path>() or from Factors (decisions.md [product-factors]), a factor that is no density built
+ * as a GaussianParams in its block's space (decisions.md [zero-mean-gaussians]), with marginals
  * and conditionals that work factor by factor, and its draws, on any space, one whose values and
  * differences differ in size included; EachRepetition; the HasLogDensity and ProductFactor concepts.
  * Read Categorical.h next.
@@ -23,9 +24,11 @@
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/NumericError.h>
+#include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -165,6 +168,145 @@ struct PlacedFactor<OnPath<F, Path, Selection>>
     static constexpr bool fitsIn = factorFits<
         typename F::SpaceType,
         decltype(pathChoiceSubspace<Path>(std::declval<Space const &>(), std::declval<Selection const &>()))>;
+};
+
+/** Whether a Product builds its factor where it places it from \a X, held by on() or onEach(): the arguments of
+ * on() of several, or one value that is no density or parameters, such as a covariance, a Variance, or a
+ * StandardDeviation, built as a GaussianParams in the block's space (decisions.md [zero-mean-gaussians]). A bare
+ * scalar or vector is one, which checkZeroMeanArgument() refuses with a message.
+ */
+template <typename X>
+concept BuiltFactor =
+    isConstructorArguments<X>
+    || (!ProductFactor<X> && (CovarianceExpression<X> || VarianceArgument<X> || std::is_arithmetic_v<X>));
+
+/** The scalar of the GaussianParams a Product builds from \a X (BuiltFactor): a matrix's, or a Variance's or a
+ * StandardDeviation's, or the first argument's of several; \c double for a bare scalar, which is refused.
+ */
+template <typename X>
+struct BuiltScalarOf
+{
+    /** A bare scalar's, which is refused. */
+    using type = double;
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename X>
+    requires requires { typename X::Scalar; }
+struct BuiltScalarOf<X>
+{
+    using type = typename X::Scalar;
+};
+
+template <VarianceArgument X>
+struct BuiltScalarOf<X>
+{
+    using type = VarianceScalar<X>;
+};
+
+template <typename First, typename... Rest>
+struct BuiltScalarOf<ConstructorArguments<First, Rest...>> : BuiltScalarOf<First>
+{};
+
+/// \endcond
+
+/** \returns the GaussianParams \a Factor built in \a space from \a value, held by on() or onEach(): from the
+ * space and the arguments of several, or the zero-mean %Gaussian of one (decisions.md [zero-mean-gaussians])
+ */
+template <typename Factor, typename X>
+[[nodiscard]] Factor
+buildFactor(typename Factor::SpaceType space, X && value)
+{
+    if constexpr (isConstructorArguments<std::remove_cvref_t<X>>)
+    {
+        return std::apply(
+            [&]<typename... Args>(Args &&... args) {
+                return Factor{std::move(space), std::forward<Args>(args)...};
+            },
+            std::forward<X>(value).values
+        );
+    }
+    else
+    {
+        return Factor{std::move(space), std::forward<X>(value)};
+    }
+}
+
+/** \returns the block that the path \a Path names in \a space, or the repetitions of it that \a selection
+ * selects, a space of their count: the space of a factor placed on them by on()
+ */
+template <typename Path, typename Space, typename Selection>
+[[nodiscard]] auto
+placedBlock(Space const & space, [[maybe_unused]] Selection const & selection)
+{
+    if constexpr (std::is_same_v<Selection, NoSelection>)
+    {
+        return pathSubspace<Path>(space);
+    }
+    else
+    {
+        return pathChoiceSubspace<Path>(space, selection);
+    }
+}
+
+/** \returns the repetitions \a placed selects, or NoSelection where it places its value on a whole block */
+template <typename Placed>
+[[nodiscard]] auto
+selectionOf(Placed const & placed)
+{
+    if constexpr (requires { placed.selection; })
+    {
+        return placed.selection;
+    }
+    else
+    {
+        return NoSelection{};
+    }
+}
+
+/** A factor that a Product builds where it places it on the block the path \a Path names, or on the repetitions
+ * \a Selection selects of it, as one block (BuiltFactor): a GaussianParams in that block's space.
+ */
+template <BuiltFactor X, typename Path, typename Selection>
+struct PlacedFactor<OnPath<X, Path, Selection>>
+{
+    static_assert(isConstructorArguments<X> || checkZeroMeanArgument<X>());
+
+    /** The factor's type in a product over \a Space: a GaussianParams over the block. */
+    template <typename Space>
+    using TypeIn = GaussianParams<
+        decltype(placedBlock<Path>(std::declval<Space const &>(), std::declval<Selection const &>())),
+        typename BuiltScalarOf<X>::type>;
+
+    /** \returns the factor built from \a placed in its block of \a space */
+    template <typename Space>
+    [[nodiscard]] static TypeIn<Space>
+    factorIn(OnPath<X, Path, Selection> && placed, Space const & space)
+    {
+        return buildFactor<TypeIn<Space>>(placedBlock<Path>(space, selectionOf(placed)), std::move(placed.value));
+    }
+
+    /** \returns the coordinates of \a space that \a placed covers, as index sets */
+    template <typename Space>
+    [[nodiscard]] static auto
+    coordinatesIn([[maybe_unused]] OnPath<X, Path, Selection> const & placed, Space const & space)
+    {
+        if constexpr (std::is_same_v<Selection, NoSelection>)
+        {
+            return Coordinates{asIndexSet(idx<Path>(space)), asIndexSet(diffIdx<Path>(space))};
+        }
+        else
+        {
+            return Coordinates{
+                asIndexSet(marginalIdx<false, Path>(space, placed.selection)),
+                asIndexSet(marginalIdx<true, Path>(space, placed.selection))
+            };
+        }
+    }
+
+    /** Always true: the factor is built in the space of the block it covers. */
+    template <typename Space>
+    static constexpr bool fitsIn = true;
 };
 
 /** A factor for a Product on the coordinates \a coordinates, a Coordinates of its values and its
@@ -423,11 +565,16 @@ class EachRepetition
 
 public:
 
-    using Scalar = typename F::Scalar;                    ///< the scalar type
-    using Index = Eigen::Index;                           ///< Eigen's index type
-    using SpaceType = BlockSpace;                         ///< the space the values live in
-    using MomentsType = Moments<BlockSpace, Scalar>;      ///< a mean and covariance together
-    using VectorType = typename MomentsType::VectorType;  ///< a value
+    /// the scalar type
+    using Scalar = typename F::Scalar;
+    /// Eigen's index type
+    using Index = Eigen::Index;
+    /// the space the values live in
+    using SpaceType = BlockSpace;
+    /// a mean and covariance together
+    using MomentsType = Moments<BlockSpace, Scalar>;
+    /// a value
+    using VectorType = typename MomentsType::VectorType;
 
     /// the length of a value, or Eigen::Dynamic
     static constexpr int ValueDimensionAtCompileTime = MomentsType::ValueDimensionAtCompileTime;
@@ -762,7 +909,84 @@ struct PlacedFactor<OnEach<F, Path, Selection>>
     static constexpr bool fitsIn = factorFits<typename F::SpaceType, typename Block<Space>::BlockType>;
 };
 
-/** Whether \a T places a factor by tag path: on() or onEach() of a ProductFactor. */
+/** The space of one repetition of \a Block, which onEach() places a factor on each repetition of. */
+template <typename Block>
+struct RepetitionOf
+{
+    static_assert(requires { typename Block::BlockType; }, "onEach<Path>() places a factor on a repeated block");
+
+    /** The repetition's space. */
+    using type = typename Block::BlockType;
+};
+
+/** A factor that a Product builds where it places it, as a GaussianParams in the space of one repetition, on each
+ * repetition of the repeated block the path \a Path names, or on those \a Selection selects (BuiltFactor): an
+ * EachRepetition of it, as for a factor given built.
+ */
+template <BuiltFactor X, typename Path, typename Selection>
+struct PlacedFactor<OnEach<X, Path, Selection>>
+{
+    static_assert(isConstructorArguments<X> || checkZeroMeanArgument<X>());
+
+    /** The GaussianParams built over one repetition of the block in \a Space. */
+    template <typename Space>
+    using Factor = GaussianParams<
+        typename RepetitionOf<typename EachBlockOf<Space, Path>::type>::type,
+        typename BuiltScalarOf<X>::type>;
+
+    /** How a product places the factor once built. */
+    template <typename Space>
+    using Built = PlacedFactor<OnEach<Factor<Space>, Path, Selection>>;
+
+    /** The factor's type in a product over \a Space: an EachRepetition of the GaussianParams built. */
+    template <typename Space>
+    using TypeIn = typename Built<Space>::template TypeIn<Space>;
+
+    /** \returns the factor built from \a placed in the space of one repetition, on each repetition in \a space */
+    template <typename Space>
+    [[nodiscard]] static TypeIn<Space>
+    factorIn(OnEach<X, Path, Selection> && placed, Space const & space)
+    {
+        auto factor = buildFactor<Factor<Space>>(EachBlockOf<Space, Path>::in(space).block(), std::move(placed.value));
+        if constexpr (std::is_same_v<Selection, NoSelection>)
+        {
+            return Built<Space>::factorIn(OnEach<Factor<Space>, Path>{std::move(factor)}, space);
+        }
+        else
+        {
+            return Built<Space>::factorIn(
+                OnEach<Factor<Space>, Path, Selection>{std::move(factor), std::move(placed.selection)},
+                space
+            );
+        }
+    }
+
+    /** \returns the coordinates of \a space that \a placed covers, as index sets */
+    template <typename Space>
+    [[nodiscard]] static auto
+    coordinatesIn([[maybe_unused]] OnEach<X, Path, Selection> const & placed, Space const & space)
+    {
+        if constexpr (std::is_same_v<Selection, NoSelection>)
+        {
+            return EachBlockOf<Space, Path>::coordinatesIn(space);
+        }
+        else
+        {
+            return Coordinates{
+                asIndexSet(marginalIdx<false, Path>(space, placed.selection)),
+                asIndexSet(marginalIdx<true, Path>(space, placed.selection))
+            };
+        }
+    }
+
+    /** Always true: the factor is built in the space of one repetition. */
+    template <typename Space>
+    static constexpr bool fitsIn = true;
+};
+
+/** Whether \a T places a factor by tag path: on() or onEach() of a ProductFactor, or of what a product builds one
+ * from (BuiltFactor).
+ */
 template <typename T>
 inline constexpr bool isPlacedFactor = false;
 
@@ -772,6 +996,12 @@ inline constexpr bool isPlacedFactor<OnPath<F, Path, Selection>>{true};
 
 template <ProductFactor F, typename Path, typename Selection>
 inline constexpr bool isPlacedFactor<OnEach<F, Path, Selection>>{true};
+
+template <BuiltFactor X, typename Path, typename Selection>
+inline constexpr bool isPlacedFactor<OnPath<X, Path, Selection>>{true};
+
+template <BuiltFactor X, typename Path, typename Selection>
+inline constexpr bool isPlacedFactor<OnEach<X, Path, Selection>>{true};
 /// \endcond
 
 }  // namespace internal
@@ -863,6 +1093,13 @@ inline constexpr bool isFactors<Factors<Placed...>>{true};
  * %Gaussian factors over a pose's parts are not a %Gaussian over the pose. A filter's prior over a
  * pose is built by independent() over the Composite of its blocks, then asPose<>(). A marginal over
  * a pose's vector is its factor, without the rotation ([pose-parts]).
+ *
+ * A factor placed by on() or onEach() that is no density or parameters is built where the product places it, as a
+ * GaussianParams in the space of the block it covers, so the call never names that space (decisions.md
+ * [zero-mean-gaussians]): <tt>on<Attitude>(q0, P)</tt> is <tt>GaussianParams<Block>{block, q0, P}</tt>, and one
+ * argument, <tt>on<Bias>(P)</tt>, <tt>on<Bias>(Variance{1e-4})</tt>, or <tt>on<Bias>(StandardDeviation{sigmas})</tt>,
+ * is the zero-mean %Gaussian GaussianParams(Space_, Given &&) builds. Arguments that fit no constructor fail to
+ * compile where the product is built.
  *
  * A factor is a density or parameters (see ProductFactor), held by value. The product checks
  * parameters with toDensity() when it is built, and asserts that this succeeds; call their

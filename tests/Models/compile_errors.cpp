@@ -619,6 +619,14 @@ updatedBy(Model const & model)
     Emrys::offset(Emrys::on<Fix>(Eigen::Vector2d::Zero()), Emrys::on<Fix>(Eigen::Vector2d::Zero()));
 #endif
 
+#if defined(OFFSET_OF_SEVERAL_ARGUMENTS)  // static_assert: NamedArguments.h: on<Path>() and onEach<Path>() of several
+[[maybe_unused]] auto const parts = Emrys::offset(Emrys::on<Fix>(Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()));
+#endif
+
+#if defined(CONTINUOUS_NOISE_OF_A_VARIANCE)  // static_assert: NamedArguments.h: continuousNoise() takes spectral
+[[maybe_unused]] auto const noise = Emrys::continuousNoise(Emrys::on<Position>(Emrys::Variance{0.1}));
+#endif
+
 #if defined(OFFSET_BY_PATH)  // static_assert: NamedArguments.h: on a block of the output by its one tag, on<Block>(c)
 [[maybe_unused]] auto const parts = Emrys::offset(Emrys::on<Emrys::TagPath<Position, Fix>>(Eigen::Vector2d::Zero()));
 #endif

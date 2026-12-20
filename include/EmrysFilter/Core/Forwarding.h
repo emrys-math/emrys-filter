@@ -7,7 +7,7 @@
  * internal::castScalar(), which forwards a matrix that already has the scalar
  * rather than copying it; internal::forwardLike(), std::forward_like for every standard
  * library; and internal::constructsEach, the constraint on a constructor that forwards a model to
- * its member (decisions.md [moved-models]). Read Allocation.h next.
+ * its member (decisions.md [moved-models]). Read Variance.h next.
  */
 
 #include <concepts>

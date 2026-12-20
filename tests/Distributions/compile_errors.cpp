@@ -1240,4 +1240,66 @@ joinOfARunTimeSize(Emrys::GaussianParams<Arm> const & arm, Emrys::GaussianParams
 }
 #endif
 
+
+// A zero-mean Gaussian of one argument ([zero-mean-gaussians]): a bare scalar or vector reads two ways, a space with
+// no group has no identity to be the mean, and a Variance of a scalar sets no size.
+
+#if defined(ZERO_MEAN_OF_A_BARE_SCALAR)  // static_assert: ZeroMean.h: a bare scalar is not taken as the spread of
+[[maybe_unused]] auto const zeroMean = Emrys::GaussianParams<Position>{1.0};
+#endif
+
+#if defined(ZERO_MEAN_OF_A_BARE_VECTOR)  // static_assert: ZeroMean.h: a bare vector is not taken as the spread of
+[[maybe_unused]] auto const product =
+    Emrys::Product{Pose{}, Emrys::on<Position>(Eigen::Vector2f{1.0F, 2.0F}), Emrys::on<Heading>(Emrys::Variance{0.5F})};
+#endif
+
+#if defined(ZERO_MEAN_WITHOUT_A_GROUP)  // static_assert: ZeroMean.h: a zero-mean Gaussian has the identity of its
+/// a space with a plus() of its own that is no group, as a unit direction would be
+struct NoGroup
+{
+    static constexpr int FixedValueDimension = 1;
+    static constexpr int ValueDimensionStep = 0;
+    static constexpr int MaxValueDimension = 1;
+
+    [[nodiscard]] static constexpr Eigen::Index
+    valueDimension()
+    {
+        return 1;
+    }
+
+    [[nodiscard]] Emrys::Linear<1>
+    difference() const
+    {
+        return {};
+    }
+
+    template <typename X, typename D, Emrys::WritableMatrix Out>
+    void
+    plus(Eigen::MatrixBase<X> const & x, Eigen::MatrixBase<D> const & d, Out && out) const
+    {
+        out = x + d;
+    }
+
+    template <typename A, typename B, Emrys::WritableMatrix Out>
+    void
+    minus(Eigen::MatrixBase<A> const & a, Eigen::MatrixBase<B> const & b, Out && out) const
+    {
+        out = a - b;
+    }
+
+    [[maybe_unused]] friend bool
+    operator==(NoGroup const &, NoGroup const &) = default;
+};
+
+[[maybe_unused]] auto const zeroMean = Emrys::GaussianParams<NoGroup>{Emrys::Variance{1.0}};
+#endif
+
+#if defined(ZERO_MEAN_SCALAR_SIZES_NO_SPACE)  // static_assert: ZeroMean.h: a Variance or a StandardDeviation of a
+[[maybe_unused]] auto const zeroMean = Emrys::GaussianParams<Landmarks>{Emrys::StandardDeviation{2.0}};
+#endif
+
+#if defined(PRODUCT_EACH_BUILT_ON_FIXED_BLOCK)  // static_assert: Product.h: onEach<Path>() places a factor on a
+[[maybe_unused]] auto const product = Emrys::Product{Pose{}, Emrys::onEach<Position>(Emrys::Variance{3.0})};
+#endif
+
 }  // namespace
