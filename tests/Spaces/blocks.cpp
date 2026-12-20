@@ -291,7 +291,7 @@ TEST(Blocks, PathSubscripts)
 
 // A repetition is reached through the tags that hold its repeated block, as through the block's
 // own tag where that is unique: in Campaign the position is at 0, vehicle k at 2 + 3 k with its
-// heading last, and the bias at 11.
+// heading last, and the bias at 11. A sequence of none selects nothing.
 TEST(Blocks, RepeatedBlockInsideATag)
 {
     auto const campaign = Campaign{Position{}, Theater{Fleet{Vehicle{}, 3}, Bias{}}};
@@ -313,6 +313,11 @@ TEST(Blocks, RepeatedBlockInsideATag)
     auto const run = idx<TagPath<Theater, Fleet>>(campaign, Eigen::seqN(1, 2));
     EXPECT_EQ(run.first(), 5);
     EXPECT_EQ(run.size(), 6);
+    // A sequence of no repetitions selects no rows, of the whole repetitions or of a block inside each.
+    Eigen::Index const none = 0;
+    EXPECT_EQ((idx<TagPath<Theater, Fleet>>(campaign, Eigen::seqN(1, none)).size()), 0);
+    EXPECT_EQ((block<TagPath<Theater, Fleet>>(campaign, x, Eigen::seqN(1, none)).size()), 0);
+    EXPECT_EQ(block<Fleet>(campaign, x, Eigen::seqN(0, none)).size(), 0);
 }
 
 // idx() and block() take several repetitions as an Eigen sequence or as a list. Whole repetitions

@@ -17,6 +17,7 @@
 #include <EmrysFilter/Smoothers/FixedPointSmoother.h>
 #include <EmrysFilter/Smoothers/GaussianHistory.h>
 #include <EmrysFilter/Smoothers/IteratedSmoother.h>
+#include <EmrysFilter/Smoothers/Lag.h>
 
 #include <gtest/gtest.h>
 
@@ -28,6 +29,7 @@
 #include <expected>
 #include <iterator>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "Models/iterated_problem.h"
@@ -255,7 +257,8 @@ TEST(TwoFilterSmoother, EqualsRauchTungStriebelOnAnAffineModel)
 
 // The backward step with no information gives none, and with information only on the position it
 // carries it to the velocity through the transition; a backward update that fails stops the pass
-// with its error, the steps it had not reached left as they were.
+// with its error, the steps it had not reached left as they were, and so does a step whose filtered
+// estimate has no information form.
 TEST(TwoFilterSmoother, StepsNoInformationAndPassesAnErrorOut)
 {
     auto const joint = Emrys::propagateJoint(methods::linearized(), makeInitial(), makeModel(), timeStep);
@@ -291,6 +294,21 @@ TEST(TwoFilterSmoother, StepsNoInformationAndPassesAnErrorOut)
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error(), GaussianError::NotPositiveDefinite);
     EXPECT_EQ(history.front().smoothed.mean(), history.front().joint.filtered.mean());
+
+    // A fold that fails at the latest state stops the pass before its first step.
+    auto const atLatest = history.smoothByTwoFilters(filter.state(), backward, [&](auto &, Eigen::Index k) {
+        return k == 4 ? std::expected<void, GaussianError>{std::unexpected{GaussianError::Singular}}
+                      : std::expected<void, GaussianError>{};
+    });
+    ASSERT_FALSE(atLatest);
+    EXPECT_EQ(atLatest.error(), GaussianError::Singular);
+
+    // A step whose filtered estimate has no covariance has no information form to combine.
+    auto certain = GaussianHistory<State>{};
+    auto const exact = GaussianParams<State>{State{}, makeInitial().mean(), Matrix4::Zero()};
+    certain.push(Emrys::propagateJoint(methods::linearized(), exact, makeModel(), timeStep));
+    auto const unsmoothed = certain.smoothByTwoFilters(filter.state(), backward, [](auto &, Eigen::Index) {});
+    EXPECT_FALSE(unsmoothed);
 }
 
 // On an affine model one more pass linearized about the smoothed estimates is the same pass, so the
@@ -356,6 +374,29 @@ TEST(IteratedSmoother, GaussNewtonReachesAStationaryPointOfTheBatchPosterior)
     double const after = batchGradient(smoothedOf(history, result->latest)).norm();
     EXPECT_GT(before, 1e-2);
     EXPECT_LT(after, 1e-7);
+}
+
+// A history with a lag records the passes again with that lag, and a run stopped by maxIterations
+// before the tolerance says it did not converge: one Gauss-Newton pass leaves the smoothed means
+// moving, as above.
+TEST(IteratedSmoother, KeepsTheLagAndSaysWhenItStoppedShort)
+{
+    auto history = GaussianHistory<State>{Emrys::Lag{1000}};
+    GaussianParams<State> const first = rangeBearingPass(methods::linearized(), history);
+    auto const recorded = history.size();
+    auto const result = Emrys::smoothIterated(
+        history,
+        first,
+        [](auto & next, auto const & about) {
+            return rangeBearingPass(methods::linearized(), next, about);
+        },
+        {.tolerance = 1e-10, .maxIterations = 1}
+    );
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(result->converged);
+    EXPECT_EQ(result->iterations, 1U);
+    EXPECT_EQ(history.lag(), std::optional<Eigen::Index>{1000});
+    EXPECT_EQ(history.size(), recorded);
 }
 
 // Under cubature each pass takes the statistical linear regressions over the smoothed Gaussians,

@@ -181,7 +181,8 @@ TEST(Constraint, AnEqualityProjectsEachParticle)
 }
 
 // Particles that all agree on a value of D x that an equality contradicts cannot be moved onto it; the set is left
-// as it was. Particles that all agree on the value it gives are already on it.
+// as it was. Particles that all agree on the value it gives are already on it, and particles with no weight cannot be
+// projected.
 TEST(Constraint, AnEqualityTheParticlesAllContradictIsAnError)
 {
     Eigen::MatrixXd states = spread(4, 0.7);
@@ -194,6 +195,12 @@ TEST(Constraint, AnEqualityTheParticlesAllContradictIsAnError)
     EXPECT_EQ(agreeing.states(), before.states());
     ASSERT_TRUE(constrain(agreeing, equality<Position>(Row2{1.0, 0.0}, Vector1{1.0})));
     EXPECT_LT((agreeing.states() - before.states()).cwiseAbs().maxCoeff(), 1e-14);
+
+    // Particles with no weight have no moments to project in.
+    auto weightless = ParticleSet<Moving>{Moving{}, spread(4, 0.7)};
+    weightless.setLogWeights(Eigen::ArrayXd::Constant(particleCount, -inf));
+    EXPECT_FALSE(constrain(weightless, equality<Position>(Row2{1.0, 0.0}, Vector1{0.0})));
+    EXPECT_EQ(weightless.states(), spread(4, 0.7));
 }
 
 namespace
@@ -300,6 +307,48 @@ TEST(Constraint, ARaoBlackwellizedStateConstrainsEachGaussianOnTheRest)
     }
 }
 
+// A particle whose Gaussian is certain of a row of the constraint keeps its weight if it meets the row and loses it
+// if not, so that only the particles that meet it are left; when none do, the constraint is an error and the state is
+// left as it was. Here the second velocity is certain: 0.25 for the even particles, 0.9 for the odd.
+TEST(Constraint, ARaoBlackwellizedStateKeepsTheParticlesThatMeetACertainRow)
+{
+    Eigen::MatrixXd means = spread(2, 1.9);
+    for (Eigen::Index j = 0; j < particleCount; ++j)
+    {
+        means(1, j) = j % 2 == 0 ? 0.25 : 0.9;
+    }
+    Eigen::Matrix2d const certain{{0.5, 0.0}, {0.0, 0.0}};
+    auto const make = [&]<typename Covariance>(Covariance) {
+        auto particles = typename RbState<Covariance>::ParticlesType{spread(2, 0.7)};
+        particles.setLogWeights(unequalLogWeights());
+        return RbState<Covariance>{Moving{}, std::move(particles), means, certain, Covariance{}};
+    };
+
+    auto shared = make(Emrys::SharedCovariance{});
+    ASSERT_TRUE(constrain(shared, equality<Velocity>(Row2{0.0, 1.0}, Vector1{0.25})));
+    auto perPoint = make(Emrys::PerPointCovariance{});
+    ASSERT_TRUE(constrain(perPoint, inequality<Velocity>(Row2{0.0, 1.0}, Vector1{0.5}, Vector1{inf})));
+    for (Eigen::Index j = 0; j < particleCount; ++j)
+    {
+        EXPECT_EQ(shared.logWeight(j) == -inf, j % 2 == 1) << j;
+        EXPECT_EQ(perPoint.logWeight(j) == -inf, j % 2 == 0) << j;
+    }
+
+    auto none = make(Emrys::SharedCovariance{});
+    auto const sharedRefused = constrain(none, equality<Velocity>(Row2{0.0, 1.0}, Vector1{2.0}));
+    ASSERT_FALSE(sharedRefused);
+    EXPECT_EQ(sharedRefused.error(), Emrys::NumericError::ZeroSum);
+    auto noPoint = make(Emrys::PerPointCovariance{});
+    auto const perPointRefused = constrain(noPoint, inequality<Velocity>(Row2{0.0, 1.0}, Vector1{2.0}, Vector1{inf}));
+    ASSERT_FALSE(perPointRefused);
+    EXPECT_EQ(perPointRefused.error(), Emrys::NumericError::ZeroSum);
+    for (Eigen::Index j = 0; j < particleCount; ++j)
+    {
+        EXPECT_EQ(none.logWeight(j), make(Emrys::SharedCovariance{}).logWeight(j)) << j;
+        EXPECT_EQ(noPoint.conditional(j).mean(), means.col(j)) << j;
+    }
+}
+
 namespace
 {
 
@@ -346,7 +395,7 @@ TEST(Constraint, AGridConstrainsItsCellsAndItsGaussians)
 }
 
 // A grid of points stores its centers, so an equality on the gridded block projects them, as a particle set's
-// particles are projected.
+// particles are projected, and an inequality zeroes the weights of the centers outside it.
 TEST(Constraint, AGridOfPointsProjectsItsCenters)
 {
     auto const grid = Emrys::pointGrid<Moving, Position>(spread(2, 0.7));
@@ -359,4 +408,20 @@ TEST(Constraint, AGridOfPointsProjectsItsCenters)
     {
         EXPECT_NEAR(state.center(i)(0) + 2.0 * state.center(i)(1), 0.5, 1e-13) << i;
     }
+
+    // Centers that all agree on a value the equality contradicts cannot be projected, and bounds that no center meets
+    // leave no weight: both are errors.
+    Eigen::MatrixXd agreeing = spread(2, 0.7);
+    agreeing.row(0).setConstant(1.0);
+    auto contradicted = Emrys::GridGaussianParams<Grid>{Emrys::pointGrid<Moving, Position>(agreeing), rest};
+    EXPECT_EQ(
+        constrain(contradicted, equality<Position>(Row2{1.0, 0.0}, Vector1{2.0})).error(),
+        Emrys::NumericError::NotPositiveDefinite
+    );
+    auto outside = Emrys::GridGaussianParams<Grid>{grid, rest};
+    EXPECT_EQ(
+        constrain(outside, inequality<Position>(Row2{1.0, 0.0}, Vector1{10.0}, Vector1{inf})).error(),
+        Emrys::NumericError::ZeroSum
+    );
+    EXPECT_EQ(outside.size(), particleCount);
 }

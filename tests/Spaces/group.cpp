@@ -430,6 +430,11 @@ TEST(Group, RunTimeSizedGroup)
     b << UnitQuaternion<>::exp(Eigen::Vector3d{-1.1, 0.3, 0.2}).coeffs(), 0.2, -0.4, 1, 2, 2, -3, 1, 1, 1, -2, 0, 3;
     Eigen::VectorXd const d = Eigen::VectorXd::LinSpaced(15, -0.5, 0.6);
     EXPECT_LT(checkGroup(space, a, b, d).largestResidual(), 1e-11);
+    // At a zero difference, where the attitude's exp() and log() take their small-angle branches.
+    EXPECT_LT(checkGroup(space, a, b, Eigen::VectorXd::Zero(15)).largestResidual(), 1e-11);
+    // A group with no coordinates has nothing to check.
+    Eigen::VectorXd const none(0);
+    EXPECT_EQ(checkGroup(Feet{Foot{}, 0}, none, none, none).largestResidual(), 0);
 
     // The second foot by its path, and its part of a difference.
     EXPECT_TRUE(block<Feet>(space, a, 1).isApprox(Eigen::Vector3d{4, 5, 6}));

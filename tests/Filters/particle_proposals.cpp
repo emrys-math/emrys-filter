@@ -88,6 +88,20 @@ fixModel(double variance)
     );
 }
 
+// fixModel() as a function the library cannot see through: with no method it gives no linearization, so an
+// auxiliary step looks ahead by the likelihood at the moved particle alone.
+auto
+blindFixModel(double variance)
+{
+    return Emrys::measurementModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            return Eigen::Matrix<T, 2, 1>{Emrys::block<Position>(inSpace, x)};
+        },
+        Emrys::reads(Emrys::path<Position>),
+        additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), variance * Eigen::Matrix2d::Identity()})
+    );
+}
+
 // Range from a point off the track, with a standard deviation of 0.2.
 auto
 rangeModel()
@@ -236,10 +250,12 @@ TEST(ParticleProposals, EveryStepApproachesTheKalmanFilterOnALinearModel)
         guided,
         auxiliary,
         auxiliaryPrior,
+        auxiliaryBlind,
         moved,
         movedGuided
     };
-    for (Way const way : {Way::guided, Way::auxiliary, Way::auxiliaryPrior, Way::moved, Way::movedGuided})
+    for (Way const way :
+         {Way::guided, Way::auxiliary, Way::auxiliaryPrior, Way::auxiliaryBlind, Way::moved, Way::movedGuided})
     {
         SCOPED_TRACE(int(way));
         auto seed = std::mt19937_64{4};
@@ -271,6 +287,11 @@ TEST(ParticleProposals, EveryStepApproachesTheKalmanFilterOnALinearModel)
             else if (way == Way::auxiliaryPrior)
             {
                 logLikelihood += filter.auxiliaryStep(1.0, weighed, rng)->logLikelihood();
+            }
+            else if (way == Way::auxiliaryBlind)
+            {
+                logLikelihood +=
+                    filter.auxiliaryStep(1.0, observe(blindFixModel(0.25), fixAt(k)), rng)->logLikelihood();
             }
             else if (way == Way::moved)
             {
@@ -491,6 +512,56 @@ TEST(ParticleProposals, ARejectedStepIsAPropagation)
     EXPECT_EQ(result->logLikelihood(), -std::numeric_limits<double>::infinity());
     EXPECT_EQ(stepped.state().states(), propagated.state().states());
     EXPECT_TRUE((stepped.state().logWeights() == particles.logWeights()).all());
+}
+
+// Particles with no weight cannot be stepped: step() and auxiliaryStep() say why, and leave them as they were.
+TEST(ParticleProposals, ParticlesWithNoWeightAreAnError)
+{
+    auto seed = std::mt19937_64{12};
+    auto particles = drawParticles(50, seed);
+    particles.setLogWeights(Eigen::ArrayXd::Constant(50, -std::numeric_limits<double>::infinity()));
+    auto filter = ParticleFilter{makeModel(), particles};
+    auto rng = std::mt19937_64{13};
+    auto const fix = observe(Emrys::methods::linearized(), fixModel(0.25), fixAt(1));
+    EXPECT_EQ(filter.step(1.0, fix, rng).error(), Emrys::NumericError::ZeroSum);
+    EXPECT_EQ(filter.auxiliaryStep(1.0, fix, rng).error(), Emrys::NumericError::ZeroSum);
+    EXPECT_EQ(filter.state().states(), particles.states());
+}
+
+// An auxiliary step whose first stage the look-ahead likelihoods pass but whose second stage no particle explains is
+// rejected as a step is: the particles move as propagate() moves them, and the look-ahead likelihoods are divided out
+// of the weights again. The likelihood is called once per particle at each stage: at the first stage's centers, at
+// the proposals, and at the centers again to divide the look-ahead out. It gives no proposal anything, and the
+// centers the same finite value both times.
+TEST(ParticleProposals, ARejectedAuxiliaryStepDividesItsLookAheadOut)
+{
+    auto seed = std::mt19937_64{10};
+    auto const particles = drawParticles(300, seed);
+    auto stepped = ParticleFilter{makeModel(), particles};
+    auto propagated = ParticleFilter{makeModel(), particles};
+    int calls = 0;
+    auto const lookAheadOnly = observe(
+        Emrys::measurementModel(
+            Emrys::reads(Emrys::path<Position>),
+            Emrys::logLikelihood([&calls](auto const &, auto const &, auto const & x) {
+                int const call = calls++;
+                return call >= 300 && call < 600 ? -std::numeric_limits<double>::infinity()
+                                                 : -0.5 * double(x.squaredNorm());
+            })
+        ),
+        fixAt(1)
+    );
+    auto a = std::mt19937_64{19};
+    auto b = std::mt19937_64{19};
+    auto const result = stepped.auxiliaryStep(1.0, lookAheadOnly, a);
+    propagated.propagate(1.0, b);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->accepted);
+    EXPECT_EQ(calls, 900);
+    EXPECT_LT((stepped.state().states() - propagated.state().states()).cwiseAbs().maxCoeff(), 1e-12);
+    Eigen::ArrayXd const before = particles.logWeights();
+    Eigen::ArrayXd const normalized = before - std::log(before.exp().sum());
+    EXPECT_LT((stepped.state().logWeights() - normalized).abs().maxCoeff(), 1e-12);
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)

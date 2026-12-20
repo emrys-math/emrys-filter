@@ -35,6 +35,7 @@
 #include <concepts>
 #include <functional>
 #include <random>
+#include <type_traits>
 #include <utility>
 
 namespace execution = Emrys::execution;
@@ -326,7 +327,7 @@ TEST(Policies, IteratedHoldsItsOptions)
     EXPECT_EQ(inFloat.maxIterations, 10u);
 }
 
-// The factories that take a value hold it: a gate's threshold, a roughening scale and generator, an action's
+// The factories that take a value hold it: a gate's threshold, a roughening scale, generator, and policy, an action's
 // probability or factor, and a trigger's limit.
 TEST(Policies, FactoriesHoldTheirValues)
 {
@@ -334,6 +335,10 @@ TEST(Policies, FactoriesHoldTheirValues)
     EXPECT_EQ(reductions::gate(Emrys::NisThreshold{9.21}).threshold(2), 9.21);
     EXPECT_EQ(upkeep::roughen(rng, 0.25).scale(), 0.25);
     EXPECT_EQ(&upkeep::roughen(rng).generator(), &rng);
+    auto const kernel = upkeep::roughen(execution::sequential, rng, 0.25);
+    EXPECT_TRUE((std::is_same_v<std::remove_cvref_t<decltype(kernel.policy())>, execution::Sequential>));
+    auto const * const policy = &kernel.policy();
+    EXPECT_EQ(policy, &kernel.policy());
     EXPECT_EQ(&upkeep::resample(rng).generator(), &rng);
     EXPECT_EQ(upkeep::pruneBelow(1e-6).probability, 1e-6);
     EXPECT_EQ(upkeep::pruneTail(1e-3).fraction, 1e-3);

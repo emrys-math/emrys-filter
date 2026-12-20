@@ -171,7 +171,8 @@ TEST(RotationCharts, ChartVectorIsTheGeneratingFunctionAlongTheAxis)
     );
 }
 
-// The closed forms of Built and the generic path of Generic, the same chart, agree map by map.
+// The closed forms of Built and the generic path of Generic, the same chart, agree map by map, at the
+// zero step too.
 template <typename Built, typename Generic>
 void
 expectClosedFormsMatchGeneric(double tolerance)
@@ -188,6 +189,9 @@ expectClosedFormsMatchGeneric(double tolerance)
         EXPECT_LT(largest(B::chartActionRightJacobian(d, rho) - G::chartActionRightJacobian(d, rho)), tolerance)
             << d.transpose();
     }
+    // At the zero step the generic path's chart has no second derivative, as every chart's is odd.
+    Eigen::Vector3d const zero = Eigen::Vector3d::Zero();
+    EXPECT_LT(largest(B::chartActionRightJacobian(zero, rho) - G::chartActionRightJacobian(zero, rho)), tolerance);
 }
 
 TEST(RotationCharts, ClosedFormsMatchTheGenericPath)

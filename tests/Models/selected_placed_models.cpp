@@ -149,6 +149,24 @@ TEST(SelectedPlacement, APlacedProcessModelSelectsInItsBlock)
     );
 }
 
+// selectionsAgree() tells parts that read the same repetitions under one name from parts that read others: two
+// integers, and two lists of the same repetitions in another order.
+TEST(SelectedPlacement, SelectionsAgreeWhenThePartsReadTheSameRepetitions)
+{
+    auto const space = mapPrior().space();
+    using Emrys::internal::selectionsAgree;
+    EXPECT_TRUE(selectionsAgree(blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[1])), space));
+    EXPECT_FALSE(selectionsAgree(blockwise(rangeTo(path<Landmarks>[1]), bearingTo(path<Landmarks>[2])), space));
+    EXPECT_TRUE(selectionsAgree(
+        blockwise(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[std::array{1, 2}])),
+        space
+    ));
+    EXPECT_FALSE(selectionsAgree(
+        blockwise(twoRanges(path<Landmarks>[Eigen::seqN(1, 2)]), spreadOf(path<Landmarks>[std::array{2, 1}])),
+        space
+    ));
+}
+
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
 // Parts that read different repetitions under one name are refused when the blockwise model meets the
 // state: two integers, two lists of the same repetitions in another order, and the parts of a

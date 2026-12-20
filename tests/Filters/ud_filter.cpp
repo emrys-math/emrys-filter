@@ -26,6 +26,7 @@
 #include "relative_difference.h"
 
 #include <expected>
+#include <limits>
 #include <tuple>
 #include <type_traits>
 
@@ -301,7 +302,8 @@ TEST(UdFilter, AGateDecidesBeforeTheStateIsWritten)
 
 // A noiseless fix of a position the state knows exactly has an innovation with no variance, and a noise that is
 // not positive semidefinite has no factorization, whether diagonal, which the update takes as its own factors, or
-// correlated, which it factorizes: each update fails with NotPositiveDefinite and leaves the state as it was. A
+// correlated, which it factorizes: each update fails with NotPositiveDefinite, or NonFinite for a NaN variance, and
+// leaves the state as it was. A
 // noiseless fix of an uncertain position is taken, and leaves the position with no variance, as the covariance form
 // computes.
 TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
@@ -332,6 +334,22 @@ TEST(UdFilter, AnUpdateThatCannotBeMadeLeavesTheState)
         filter.update(makeFix(z, methods::iterated(methods::linearized()), indefinite)).error(),
         GaussianError::NotPositiveDefinite
     );
+    // A diagonal noise's variances are the update's own factors, checked as a factorization checks its pivots.
+    auto const diagonalFix = [&](Eigen::Vector2d const & variances) {
+        auto const read = [](auto const & inSpace, auto const &, auto const & x) {
+            return block<Position>(inSpace, x);
+        };
+        return observe(
+            methods::linearized(),
+            measurementModel(read, reads(path<Position>), additiveNoise(variances.asDiagonal())),
+            z
+        );
+    };
+    EXPECT_EQ(
+        filter.update(diagonalFix(Eigen::Vector2d{1.0, std::numeric_limits<double>::quiet_NaN()})).error(),
+        GaussianError::NonFinite
+    );
+    EXPECT_EQ(filter.update(diagonalFix(Eigen::Vector2d{1.0, -1.0})).error(), GaussianError::NotPositiveDefinite);
     EXPECT_TRUE(filter.state().mean() == before.mean());
     EXPECT_TRUE(filter.state().unitUpper() == before.unitUpper());
     EXPECT_TRUE(filter.state().diagonal() == before.diagonal());

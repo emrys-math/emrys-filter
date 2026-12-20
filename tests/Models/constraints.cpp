@@ -449,7 +449,8 @@ TEST(Constraint, AMixtureRemovesTheComponentsThatCannotMeetIt)
     }
 }
 
-// A hybrid's modes are reweighted as a mixture's components are, and each mode keeps its component, constrained.
+// A hybrid's modes are reweighted as a mixture's components are, and each mode keeps its component, constrained;
+// modes that all fail it leave the hybrid as it was.
 TEST(Constraint, AHybridReweightsItsModes)
 {
     struct Slow
@@ -488,6 +489,21 @@ TEST(Constraint, AHybridReweightsItsModes)
     {
         EXPECT_NEAR(std::exp(hybrid.modes().logWeight(k)) / normalizer, expected[std::size_t(k)] / total, 1e-12) << k;
     }
+
+    // Modes that are all certain of a bias outside the bounds cannot meet them, and leave the hybrid as it was.
+    Matrix5 certain = priorCovariance();
+    certain.row(4).setZero();
+    certain.col(4).setZero();
+    auto excluded = Emrys::HybridGaussianParams<State, Mode>{
+        Emrys::CategoricalParams<Mode>::fromWeights(Mode{}, Eigen::Array2d{0.3, 0.7}),
+        GaussianParams<State>{State{}, priorMean(), certain}
+    };
+    double const bias = priorMean()(4);
+    auto const refused = constrain(excluded, inequality<Bias>(Vector1{1.0}, Vector1{bias + 1.0}, Vector1{inf}));
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), Emrys::NumericError::ZeroSum);
+    EXPECT_NEAR(std::exp(excluded.modes().logWeight(0)), 0.3, 1e-15);
+    expectMoments(momentsOf(excluded.conditional(1)), Moments{priorMean(), certain}, 0.0);
 }
 
 // On a state with a unit quaternion, a constraint on the position moves the attitude too, through their

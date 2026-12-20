@@ -341,6 +341,38 @@ TEST(Nees, NeedsAPositiveDefiniteCovariance)
     EXPECT_EQ(value.error(), Emrys::GaussianError::NotPositiveDefinite);
 }
 
+// A block whose marginal fails has no NEES: an information form of zero precision has no Schur
+// complement to give, and a covariance of a negative definite selection no Cholesky factor. The
+// monitor adds NaN for either, as it does for a whole estimate without one.
+TEST(Nees, OfABlockNeedsItsMarginal)
+{
+    auto const truth = Eigen::Vector3d{1.5, -1, 0.3};
+    auto const flat =
+        Emrys::InfoGaussianParams<Track>{Eigen::Vector3d::Zero(), Eigen::Matrix3d::Zero(), Eigen::Vector3d::Zero()};
+    EXPECT_FALSE(Emrys::nees<Rate>(truth, flat));
+    auto monitor = Emrys::NeesMonitor<2>{};
+    monitor.add<Rate>(truth, flat);
+    EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::NonFinite);
+
+    struct Tracks : Emrys::Repeated<Rate, 4>
+    {
+        using Repeated::Repeated;
+    };
+
+    using Scene = Emrys::Composite<Range, Tracks>;
+    auto const broken = Emrys::GaussianParams<Scene>{
+        Scene{Range{}, Tracks{Rate{}, 2}},
+        Eigen::VectorXd::Zero(5),
+        -Eigen::MatrixXd::Identity(5, 5)
+    };
+    Eigen::VectorXd const at = Eigen::VectorXd::Ones(5);
+    EXPECT_EQ(Emrys::nees<Tracks>(at, broken, 1).error(), Emrys::GaussianError::NotPositiveDefinite);
+    auto selected = Emrys::NeesMonitor<2>{};
+    selected.add<Tracks>(at, broken, 1);
+    EXPECT_EQ(selected.count(), 1);
+    EXPECT_EQ(selected.verdict(0.99).error(), Emrys::NumericError::NonFinite);
+}
+
 // The NEES monitor shares the NIS monitor's window, adds each estimate's NEES with its difference
 // dimension as the degrees of freedom, and adds NaN for an estimate without one, which leaves
 // the monitor with no verdict until it leaves the window.
@@ -422,6 +454,7 @@ TEST(WhitenessMonitor, IsTheAutocorrelationOfTheWhitenedInnovations)
     EXPECT_TRUE(monitor.autocorrelation(2));
     EXPECT_EQ(monitor.autocorrelation(3).error(), Emrys::NumericError::Empty);
     EXPECT_EQ(monitor.statistic().error(), Emrys::NumericError::Empty);
+    EXPECT_EQ(monitor.autocorrelationBound(3, 0.95).error(), Emrys::NumericError::Empty);
     for (std::size_t k = 3; k < innovations.size(); ++k)
     {
         monitor.add(innovations[k]);

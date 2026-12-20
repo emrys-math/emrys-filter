@@ -151,7 +151,7 @@ TEST(ZeroMeanGaussian, EachFormTakesItsOwnMatrix)
 }
 
 // The mean is the identity of the space, the identity quaternion for an attitude; a resizable space takes its size from
-// a vector or a matrix, and from the space given with a scalar.
+// a vector or a matrix, and from the space given with a scalar, in every form.
 TEST(ZeroMeanGaussian, TheMeanIsTheIdentityOfTheSpace)
 {
     auto const attitude = GaussianParams<Attitude>{Variance{0.01}};
@@ -167,6 +167,16 @@ TEST(ZeroMeanGaussian, TheMeanIsTheIdentityOfTheSpace)
     auto const fromSpace = UdGaussianParams<Landmarks>{Landmarks{3}, StandardDeviation{2.0}};
     EXPECT_EQ(fromSpace.valueDimension(), 3);
     EXPECT_EQ(covarianceOf(fromSpace), Eigen::MatrixXd(4.0 * Eigen::Matrix3d::Identity()));
+    auto const rootFromSpace = SqrtGaussianParams<Landmarks>{Landmarks{3}, StandardDeviation{2.0}};
+    EXPECT_EQ(covarianceOf(rootFromSpace), Eigen::MatrixXd(4.0 * Eigen::Matrix3d::Identity()));
+    auto const infoFromSpace = InfoGaussianParams<Landmarks>{Landmarks{3}, Variance{4.0}};
+    EXPECT_LT(
+        relativeDifference(covarianceOf(infoFromSpace), Eigen::MatrixXd(4.0 * Eigen::Matrix3d::Identity())),
+        1e-15
+    );
+    auto const sqrtInfoFromSpace = SqrtInfoGaussianParams<Landmarks>{Landmarks{2}, Eigen::MatrixXd::Identity(2, 2)};
+    EXPECT_EQ(sqrtInfoFromSpace.valueDimension(), 2);
+    EXPECT_EQ(covarianceOf(sqrtInfoFromSpace), Eigen::MatrixXd::Identity(2, 2));
 }
 
 // on() of one argument gives a Product the zero-mean Gaussian of it, in the block's space, beside a factor of its own;
@@ -194,7 +204,8 @@ TEST(ZeroMeanGaussian, AProductBuildsItsFactors)
 }
 
 // onEach() of one argument places the zero-mean Gaussian on every repetition, and on() and onEach() of selected
-// repetitions on those; Factors place them in each space they are given.
+// repetitions on those; Factors place them in each space they are given. onEach() of several arguments builds the
+// GaussianParams of one repetition from them.
 TEST(ZeroMeanGaussian, AProductBuildsFactorsOnRepetitions)
 {
     using Survey = Composite<Position, Map>;
@@ -227,4 +238,48 @@ TEST(ZeroMeanGaussian, AProductBuildsFactorsOnRepetitions)
     auto variances = Eigen::VectorXd(10);
     variances << 1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 9.0, 9.0, 2.0, 3.0;
     EXPECT_EQ(lowerOf(selectedMoments), Eigen::MatrixXd(variances.asDiagonal()));
+
+    // onEach() of several arguments builds the GaussianParams of one repetition from them, on every repetition or on
+    // those selected.
+    auto const placed = Product{
+        space,
+        on<Position>(Variance{1.0}),
+        onEach<Map>(Eigen::Vector2d{1.0, 2.0}, Eigen::Matrix2d{{2.0, 0.5}, {0.5, 1.0}})
+    };
+    auto const placedMoments = placed.moments();
+    auto placedMean = Eigen::VectorXd::Zero(8).eval();
+    auto placedCovariance = Eigen::MatrixXd::Identity(8, 8).eval();
+    for (Eigen::Index r = 0; r < 3; ++r)
+    {
+        placedMean.segment<2>(2 + 2 * r) = Eigen::Vector2d{1.0, 2.0};
+        placedCovariance.block<2, 2>(2 + 2 * r, 2 + 2 * r) = Eigen::Matrix2d{{2.0, 0.5}, {0.5, 1.0}};
+    }
+    EXPECT_EQ(placedMoments.mean(), placedMean);
+    EXPECT_EQ(lowerOf(placedMoments), placedCovariance);
+
+    auto const placedOnSome = Product{
+        Survey{Position{}, Map{Landmark{}, 4}},
+        Emrys::Factors{
+            on<Position>(Variance{1.0}),
+            onEach(
+                path<Map>[std::array{1, 3}],
+                Eigen::Vector2d {
+                    5.0, 6.0
+                },
+                Eigen::Matrix2d::Identity()
+            ),
+            onEach(
+                path<Map>[std::array{0, 2}],
+                Variance {
+                    1.0
+                }
+            )
+        }
+    };
+    auto someMean = Eigen::VectorXd::Zero(10).eval();
+    someMean.segment<2>(4) = Eigen::Vector2d{5.0, 6.0};
+    someMean.segment<2>(8) = Eigen::Vector2d{5.0, 6.0};
+    auto const someMoments = placedOnSome.moments();
+    EXPECT_EQ(someMoments.mean(), someMean);
+    EXPECT_EQ(lowerOf(someMoments), Eigen::MatrixXd::Identity(10, 10));
 }

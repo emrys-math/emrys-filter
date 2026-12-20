@@ -100,8 +100,9 @@ momentsOf(Children const & children)
 
 TEST(Splitting, BinomialWeightsAndOffsetsAreThePapers)
 {
-    // Child k of 5: weight C(4, k) / 16, offset (2k - 4) / sqrt(5).
-    auto const binomial = Emrys::splits::binomial();
+    // Child k of 5: weight C(4, k) / 16, offset (2k - 4) / sqrt(5). Not const, so that binomial() is called when the
+    // test runs rather than folded into a constant.
+    auto binomial = Emrys::splits::binomial();
     double const choose[5] = {1, 4, 6, 4, 1};
     for (Eigen::Index k = 0; k < 5; ++k)
     {

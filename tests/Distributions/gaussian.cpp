@@ -189,7 +189,8 @@ TYPED_TEST(GaussianTest, NotPositiveDefinite)
     EXPECT_EQ(g.error(), GaussianError::NotPositiveDefinite);
 }
 
-// toDensity() fails with NonFinite when the covariance holds a NaN.
+// toDensity() fails with NonFinite when the covariance holds a NaN, which fails the factorization, or an infinite
+// variance, which passes it and fails at the log-determinant.
 TYPED_TEST(GaussianTest, NonFinite)
 {
     using Scalar = typename TestFixture::Scalar;
@@ -200,6 +201,11 @@ TYPED_TEST(GaussianTest, NonFinite)
     auto const g = mg.toDensity();
     ASSERT_FALSE(g.has_value());
     EXPECT_EQ(g.error(), GaussianError::NonFinite);
+
+    cov = this->make().covarianceLower();
+    cov(0, 0) = std::numeric_limits<Scalar>::infinity();
+    mg.setCovariance(cov);
+    EXPECT_EQ(mg.toDensity().error(), GaussianError::NonFinite);
 }
 
 // After a failed factorization, a valid covariance factorizes again.
@@ -332,7 +338,7 @@ TYPED_TEST(GaussianTest, RidgeRepairLeavesPositiveDefiniteCovariance)
     EXPECT_EQ(mg.covarianceLower(), cov);
 }
 
-// A failed repair leaves the covariance as it was.
+// A failed repair leaves the covariance as it was, and the factorization says why the repair failed.
 TYPED_TEST(GaussianTest, RidgeRepairFailureLeavesCovariance)
 {
     using Scalar = typename TestFixture::Scalar;
@@ -347,6 +353,18 @@ TYPED_TEST(GaussianTest, RidgeRepairFailureLeavesCovariance)
     mg.setCovariance(cov);
     EXPECT_EQ(mg.toDensity(roots::ridge()).error(), GaussianError::NonFinite);
     EXPECT_TRUE((mg.covarianceLower().array() == cov.array() || cov.array().isNaN()).all());
+
+    // Finite entries that are not positive definite reach the repair, and two off the diagonal of one row whose sum
+    // overflows leave the ridge no finite shift.
+    if (this->n >= 3)
+    {
+        MatrixType huge = MatrixType::Identity(this->n, this->n);
+        huge(1, 0) = Eigen::NumTraits<Scalar>::highest();
+        huge(2, 1) = Eigen::NumTraits<Scalar>::highest();
+        mg.setCovariance(huge);
+        EXPECT_EQ(mg.factorize(roots::ridge()).error(), GaussianError::NonFinite);
+        EXPECT_EQ(mg.covarianceLower(), huge);
+    }
 }
 
 // A repair of the user's own, an eigenvalue floor, is a Repair: the density repaired by it holds the

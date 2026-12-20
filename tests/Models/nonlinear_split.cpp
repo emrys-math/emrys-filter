@@ -17,6 +17,7 @@
 #include <Eigen/Core>
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <utility>
@@ -78,6 +79,10 @@ TEST(NonlinearSplit, CountsFollowAlgorithm1)
     EXPECT_EQ(Emrys::splitCounts(curvatures, 1.0, 1), (Counts{1, 1}));
     // A looser limit asks for fewer children.
     EXPECT_EQ(Emrys::splitCounts(curvatures, 4.0, 100), (Counts{1, 2}));
+    // Equal curvatures keep their order: 2 takes ceil(2 sqrt(2)) = 3, leaving 5/9 of the limit, and so does the other.
+    EXPECT_EQ(Emrys::splitCounts(Eigen::Vector2d{2.0, 2.0}, 1.0, 100), (Counts{3, 3}));
+    // Within a budget, a flat direction keeps one child and the curved ones share the budget as above.
+    EXPECT_EQ(Emrys::splitCounts(Eigen::Vector3d{0.0, 1.0, 3.0}, 1.0, 4), (Eigen::Matrix<Eigen::Index, 3, 1>{1, 1, 4}));
 }
 
 TEST(NonlinearSplit, CountsStayWithinTheBudget)
@@ -155,6 +160,18 @@ TEST(NonlinearSplit, TheActionSharesTheBudgetByWeight)
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error(), Emrys::NumericError::NotPositiveDefinite);
     EXPECT_EQ(broken.size(), 2);
+
+    // A mixture whose weights are all zero has no shares to give.
+    auto weightless = Emrys::GaussianMixtureParams<Plane>{};
+    weightless.add(-std::numeric_limits<double>::infinity(), prior);
+    EXPECT_EQ(split(weightless).error(), Emrys::NumericError::ZeroSum);
+
+    // chooseSplit() of a component without a Cholesky factor says so.
+    auto const flat = GaussianParams<Plane>{Eigen::Vector2d{5.0, 0.0}, Eigen::Matrix2d::Zero()};
+    EXPECT_EQ(
+        Emrys::chooseSplit(flat, range, 0.1, 8, Emrys::hessiansAtMean()).error(),
+        Emrys::NumericError::NotPositiveDefinite
+    );
 }
 
 namespace

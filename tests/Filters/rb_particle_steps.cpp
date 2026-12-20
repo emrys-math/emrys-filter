@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <random>
 
 using Emrys::additiveNoise;
@@ -400,7 +401,8 @@ TEST(RbParticleSteps, AGuidedStepKeepsTheParticlesUnderAPreciseFix)
     EXPECT_GT(guided.state().ess().value(), 10 * plain.state().ess().value());
 }
 
-// A step by a likelihood alone takes no proposal: it is propagate() and update() with the same draws.
+// A step by a likelihood alone takes no proposal: it is propagate() and update() with the same draws, and a
+// Metropolis move after it rejects some proposals.
 TEST(RbParticleSteps, AStepByALikelihoodIsPropagateThenUpdate)
 {
     auto seed = std::mt19937_64{8};
@@ -421,6 +423,12 @@ TEST(RbParticleSteps, AStepByALikelihoodIsPropagateThenUpdate)
         EXPECT_EQ(stepping.state().logWeight(i), separate.state().logWeight(i)) << i;
         EXPECT_EQ(stepping.state().conditional(i).mean(), separate.state().conditional(i).mean()) << i;
     }
+
+    // A Metropolis move after it proposes from the process model, so it takes a proposal by the ratio of the
+    // likelihoods, and keeps some particles where they were.
+    auto const moves = stepping.metropolisMove(fix, steppingRng);
+    EXPECT_GT(moves, 0);
+    EXPECT_LT(moves, initial.size());
 }
 
 // Without upkeep, the auxiliary step's first stage multiplies each weight by the look-ahead likelihood
@@ -443,6 +451,28 @@ TEST(RbParticleSteps, AnAuxiliaryStepWithoutUpkeepIsAStep)
         EXPECT_EQ(stepping.state().particle(i), auxiliary.state().particle(i)) << i;
         EXPECT_NEAR(stepping.state().logWeight(i), auxiliary.state().logWeight(i), 1e-9) << i;
     }
+}
+
+// Particles with no weight cannot be stepped: the auxiliary step says why before its first stage.
+TEST(RbParticleSteps, ParticlesWithNoWeightAreAnError)
+{
+    using Particles = Emrys::ParticleGaussianParams<State, Position>;
+    auto particles = Particles::ParticlesType{Eigen::Matrix<double, 2, 10>{Eigen::Matrix<double, 2, 10>::Zero()}};
+    particles.setLogWeights(Eigen::ArrayXd::Constant(10, -std::numeric_limits<double>::infinity()));
+    auto filter = RbParticleFilter{
+        makeModel(),
+        Particles{
+            State{},
+            std::move(particles),
+            Eigen::Matrix<double, 2, 10>{Eigen::Matrix<double, 2, 10>::Zero()},
+            Eigen::Matrix2d{Eigen::Matrix2d::Identity()},
+            SharedCovariance{}
+        }
+    };
+    auto rng = std::mt19937_64{14};
+    auto const looked = filter.auxiliaryStep(timeStep, makeFix(Eigen::Vector2d{1.0, 0.5}), rng);
+    ASSERT_FALSE(looked.has_value());
+    EXPECT_EQ(looked.error(), Emrys::NumericError::ZeroSum);
 }
 
 // A fix with no noise pins the position, so the guided proposal's marginal is singular: the step and

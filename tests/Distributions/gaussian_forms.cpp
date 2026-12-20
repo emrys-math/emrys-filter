@@ -170,6 +170,12 @@ TEST(GaussianForms, GaussianMarginalAccessors)
     cov(2, 2) = std::numeric_limits<double>::quiet_NaN();
     auto const nonFinite = GaussianParams<Pose>{Eigen::Vector3d{1.0, 2.0, 3.0}, cov};
     EXPECT_EQ(nonFinite.marginal<Heading>().precisionRoot().error(), GaussianError::NonFinite);
+
+    // An infinite variance passes the factorization and fails at its log-determinant.
+    cov = makeCov();
+    cov(2, 2) = std::numeric_limits<double>::infinity();
+    auto const infinite = GaussianParams<Pose>{Eigen::Vector3d{1.0, 2.0, 3.0}, cov};
+    EXPECT_EQ(infinite.marginal<Heading>().precision().error(), GaussianError::NonFinite);
 }
 
 namespace

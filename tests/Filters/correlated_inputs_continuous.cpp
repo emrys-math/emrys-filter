@@ -69,4 +69,23 @@ TEST(CorrelatedInputs, ContinuousTimeModelCarriesTheInput)
     check(methods::linearized(), "linearized");
     check(methods::unscented(), "unscented");
     check(methods::cubature(), "cubature");
+
+    // An odometry known exactly has no spread, so the linearization through the integrator takes no Jacobian of its
+    // block: the propagation is the held filter's with the odometry's variance zero.
+    Eigen::Matrix3d sureCov = heldCov;
+    sureCov(2, 2) = 0.0;
+    auto sureHeld = Emrys::KalmanFilter{holding, GaussianParams<Held>{Held{}, heldMean, sureCov}};
+    sureHeld.propagate(timeStep);
+    auto const sureHeldState = sureHeld.state();
+    auto sureFilter = Emrys::KalmanFilter{accelerated, makePrior()};
+    sureFilter.propagate(timeStep, Emrys::sure<Odometry>(odometry.mean()));
+    expectNear(
+        sureFilter.state(),
+        GaussianParams<State>{
+            State{},
+            sureHeldState.mean().template head<2>(),
+            sureHeldState.covarianceLower().template topLeftCorner<2, 2>()
+        },
+        "sure"
+    );
 }

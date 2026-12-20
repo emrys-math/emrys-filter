@@ -113,6 +113,14 @@ TEST(Smoothing, ParticleHistoryAssignsIntoTheStepsItHolds)
     assigned = std::move(source);
     ASSERT_EQ(assigned.size(), 2);
     EXPECT_EQ(assigned.front().particles.states(), Row4(0, 1, 2, 3));
+
+    // One step is assigned from another, copied and moved, as its members are.
+    auto step = history.front();
+    step = assigned.back();
+    EXPECT_EQ(step.particles.states(), Row4(0, 1, 2, 3));
+    auto taken = history.back();
+    step = std::move(taken);
+    EXPECT_EQ(step.smoothed.states(), Row4(0, 1, 2, 3));
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
@@ -343,7 +351,8 @@ errorFrom(ParticleSet<State> const & particles, GaussianParams<State> const & sm
 // with weights of its own, draws the pair of indices at the two steps with the probability that
 // enumeration over the latest index gives (Särkkä 2013, Algorithm 11.2):
 // P(i0, i1) = sum_i2 w2(i2) P(i1 | i2) P(i0 | i1), with P(i | j) proportional to w(i) p(x_j | x_i).
-// 40,000 trajectories put each frequency within 0.01 of it, four times the largest standard error.
+// An empty history is left as it is. 40,000 trajectories put each frequency within 0.01 of it, four times the largest
+// standard error.
 TEST(Smoothing, BackwardSimulationDrawsByTheBackwardWeights)
 {
     using Row3 = Eigen::Matrix<double, 1, 3>;
@@ -361,6 +370,12 @@ TEST(Smoothing, BackwardSimulationDrawsByTheBackwardWeights)
         double const r = to(0) - from(0) - 1.0;
         return -0.5 * r * r / 0.25;
     };
+    // A history with no steps has nothing to smooth.
+    auto none = ParticleHistory<Line>{};
+    auto unused = std::mt19937_64{3};
+    none.smoothByBackwardSimulation(unused, sets[2], 10, logTransition);
+    EXPECT_TRUE(none.empty());
+
     auto history = ParticleHistory<Line>{};
     history.push(sets[0]);
     history.push(sets[1]);

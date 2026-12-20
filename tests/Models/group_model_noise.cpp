@@ -9,7 +9,8 @@ using namespace EmrysTest::GroupModels;
 // Noise in the other frame than a pose's is turned as by the whole adjoint, Ad Q Ad^T at the new pose, whether it is
 // placed on the pose's blocks or on the pose whole, and given as a matrix, turned block by block, or as a scalar, noise
 // equal on every axis, of which only the rotation's moves the vectors: on a pose in the parent frame by localFrame(),
-// and on one in the local frame by parentFrame(), with the inverse adjoint.
+// and on one in the local frame by parentFrame(), with the inverse adjoint. A matrix with blocks that couple the
+// rotation and the vectors is turned whole.
 TEST(GroupModels, NoiseOnAPosesBlocksTurnsAsByTheWholeAdjoint)
 {
     Eigen::Matrix<double, 9, 1> twist;
@@ -77,6 +78,22 @@ TEST(GroupModels, NoiseOnAPosesBlocksTurnsAsByTheWholeAdjoint)
         Emrys::continuousNoise(Emrys::on<Attitude>(Emrys::parentFrame(0.03)), Emrys::on<Position>(0.2)),
         adInverse,
         blocks(0.03 * i3, 0.2 * i3)
+    );
+    // A matrix on the pose whole that couples the rotation with a vector, or two vectors, is not turned block by
+    // block, and is turned by the whole adjoint all the same.
+    Eigen::Matrix<double, 9, 9> turnsAVector = 0.05 * Eigen::Matrix<double, 9, 9>::Identity();
+    turnsAVector(3, 0) = turnsAVector(0, 3) = 0.01;
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(Emrys::on<WorldBody>(Emrys::localFrame(turnsAVector))),
+        ad,
+        dt * turnsAVector
+    );
+    Eigen::Matrix<double, 9, 9> couplesVectors = 0.05 * Eigen::Matrix<double, 9, 9>::Identity();
+    couplesVectors(6, 3) = couplesVectors(3, 6) = 0.01;
+    expectTurned.operator()<WorldBody>(
+        Emrys::continuousNoise(Emrys::on<WorldBody>(Emrys::localFrame(couplesVectors))),
+        ad,
+        dt * couplesVectors
     );
 }
 

@@ -367,6 +367,13 @@ TEST(InfoGaussianParams, MarginalOverNoInfoIsSingular)
     nan(3, 3) = std::numeric_limits<double>::quiet_NaN();
     auto const n = InfoGaussianParams<Track>{mean4, nan, Eigen::Vector4d::Zero()};
     EXPECT_EQ(n.marginal<Position>().error(), GaussianError::NonFinite);
+
+    // An infinity passes it, and fails at the log-determinant, of the block summed out and of the whole.
+    Eigen::Matrix4d infinite = Eigen::Matrix4d::Identity();
+    infinite(3, 3) = std::numeric_limits<double>::infinity();
+    auto const i = InfoGaussianParams<Track>{mean4, infinite, Eigen::Vector4d::Zero()};
+    EXPECT_EQ(i.marginal<Position>().error(), GaussianError::NonFinite);
+    EXPECT_EQ(i.toDensity().error(), GaussianError::NonFinite);
 }
 
 // Moving or copying parameters keeps their factorization when it is valid, so the copy evaluates

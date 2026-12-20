@@ -268,6 +268,26 @@ TEST(Upkeep, KldResampleStopsAtTheMinimumAndTheCapacity)
     fine.setCapacity(300);
     ASSERT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{1e-6, 1e-6}, 0.05, 0.01, 40)(fine));
     EXPECT_EQ(fine.size(), 300);
+
+    // Particles so far out that their bins lie past the table's keys fall in the bins at its edges, two bins, so the
+    // draws stop at Fox's bound for two.
+    Eigen::Matrix2Xd farStates(2, 2);
+    farStates << 1e300, -1e300, -1e300, 1e300;
+    auto far = ParticleSet<Linear<2>>{farStates};
+    far.setCapacity(100);
+    ASSERT_TRUE(upkeep::kldResample(rng, Eigen::Vector2d{1.0, 1.0}, 0.05, 0.01, 40)(far));
+    EXPECT_EQ(far.size(), Eigen::Index(std::ceil(foxBound(2))));
+}
+
+// Pruning particles whose weights do not sum fails with the weights' error and removes none.
+TEST(Upkeep, PruningParticlesWithNoWeightFails)
+{
+    auto particles = binCenters(2, 2, 1, 10);
+    particles.setLogWeights(Eigen::ArrayXd::Constant(4, -std::numeric_limits<double>::infinity()));
+    EXPECT_FALSE(particles.pruneBelow(-1.0));
+    EXPECT_FALSE(particles.pruneTail(-1.0));
+    EXPECT_FALSE(particles.pruneToSize(2));
+    EXPECT_EQ(particles.size(), 4);
 }
 
 // The count follows the spread: from 4000 draws of a Gaussian with standard deviations of 4, KLD-sampling
@@ -965,6 +985,23 @@ TEST(Upkeep, TheParticleAndGridDensitiesReadTheirParameters)
     EXPECT_EQ(particles.particle(3)(0), 13.0);
     EXPECT_EQ(particles.logWeight(3), logWeight);
     EXPECT_EQ(particles.conditional(3).mean()(0), 3.0);
+
+    // Resampled to fewer particles, each keeps its ancestor's Gaussian; a copy assigned over another takes its
+    // particles and Gaussians.
+    auto rng = std::mt19937_64{5};
+    auto fewer = RbParticleStates::make();
+    ASSERT_TRUE(fewer.resample(rng, 3));
+    ASSERT_EQ(fewer.size(), 3);
+    auto const before = RbParticleStates::make();
+    for (Eigen::Index i = 0; i < 3; ++i)
+    {
+        Eigen::Index const ancestor = fewer.particles().ancestors()[std::size_t(i)];
+        EXPECT_EQ(fewer.conditional(i).mean(), before.conditional(ancestor).mean()) << i;
+    }
+    auto assigned = RbParticleStates::make();
+    assigned = fewer;
+    ASSERT_EQ(assigned.size(), 3);
+    EXPECT_EQ(assigned.conditional(2).mean(), fewer.conditional(2).mean());
 }
 
 TEST(Upkeep, PrunesApplyToAMixtureOfAnyComponent)
