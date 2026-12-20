@@ -7327,7 +7327,7 @@ evaluateEachForStep(
  * \a meanAt(i), by evaluateEachForStep() into \a scratch, and each state, reached by
  * \a forEachState(policy, f), which calls <tt>f(i, state)</tt> for each under \a policy, takes its step
  * (applyStepByJacobian()), \f$ Q \f$ added by \a addNoise. Each state's result is the one
- * propagateInPlaceByJacobianWithNoise() gives it, bitwise, since a column depends only on its own input. The
+ * propagateInPlaceByJacobianWithNoise() gives it, to within rounding, since a column depends only on its own input. The
  * first \a kept scalars of \a scratch are the caller's, kept.
  */
 template <
@@ -7538,7 +7538,7 @@ struct ProcessColumns
  * points (evaluatePointsForEach()), into \a scratch; each state, reached by \a forEachState(policy, f),
  * which calls <tt>f(i, state)</tt> for each under \a policy, then takes its moments from its own outputs
  * (transformGivenPoints()), with the process noise \a noise added. Each state's result is the one
- * propagate() gives it, bitwise, since a column depends only on its own point. The first \a kept scalars of
+ * propagate() gives it, to within rounding, since a column depends only on its own point. The first \a kept scalars of
  * \a scratch are the caller's, kept.
  */
 template <

@@ -645,8 +645,8 @@ evaluateEachForUpdateBy(
  * gathered into a column, and the function called once per batch of its batchSize() columns under
  * \a policy, writing each column's value and Jacobian into \a scratch, a buffer of \a Scalar from the
  * filter's allocator, after its first \a kept, which are the caller's and kept. Each state's update then takes
- * its StagedEvaluations::given() in place of a reference, and is, bitwise, the one that evaluates the function
- * there itself.
+ * its StagedEvaluations::given() in place of a reference, and is, to within rounding, the one that evaluates the
+ * function there itself.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename MeanAt, typename Scratch>
     requires stagesUpdate<Scalar, Space, M>
@@ -873,9 +873,9 @@ struct PointsProblem<F, OutputSpace, Read, std::tuple<Inputs...>>
  * UncertainInput, and spreads its points over them, and the function is called once per batch of every state's
  * points under \a policy, into \a scratch, a buffer of \a Scalar from the filter's allocator, after its first
  * \a kept, which are the caller's and kept (evaluatePointsForEach()). Each state's update then takes its
- * StagedPoints::given() in place of a reference, and is, bitwise, the one that evaluates the function at its points
- * itself, from the same read of its blocks: a GaussianMarginal for the covariance form, a RootInput of its factor
- * for the square-root form, and a RespreadInput at an Iterated update's iterate (iterateEachForUpdate()).
+ * StagedPoints::given() in place of a reference, and is, to within rounding, the one that evaluates the function at its
+ * points itself, from the same read of its blocks: a GaussianMarginal for the covariance form, a RootInput of its
+ * factor for the square-root form, and a RespreadInput at an Iterated update's iterate (iterateEachForUpdate()).
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename ReadAt, typename Scratch>
     requires(stagesPointsUpdate<Scalar, Space, M> || stagesIteratedUpdate<Scalar, Space, M>)
@@ -973,7 +973,7 @@ evaluatePointsForUpdate(
  * method (evaluatePointsForUpdateOf()), and taking each one's step from its evaluation (iterateFrom()); a last round
  * evaluates every state at its last iterate. Each state's iteration is kept in \a scratch, a buffer of \a Scalar
  * from the filter's allocator, before the evaluations, under \a policy. \returns the staged iterates, whose given(i)
- * state \a i's update takes in place of a reference, and is, bitwise, the update that iterates itself.
+ * state \a i's update takes in place of a reference, and is, to within rounding, the update that iterates itself.
  */
 template <typename Scalar, typename P, Measurement M, typename Space, typename StateAt, typename Scratch>
     requires stagesIteratedUpdate<Scalar, Space, M>

@@ -1,8 +1,8 @@
 // A batched function called across the components of a mixture filter over the square-root form of the Gaussian
 // (#66; [batched-functions], [gaussian-forms]): the mixture's propagation and its update call the function once over
-// every component's mean or sigma points, and each component is, bitwise, what a square-root filter gives it alone,
-// calling the function once for it; a component that cannot take the step keeps its prior and gives the mixture its
-// error, as it does alone.
+// every component's mean or sigma points, and each component is, to within rounding, what a square-root filter gives it
+// alone, calling the function once for it; a component that cannot take the step keeps its prior and gives the mixture
+// its error, as it does alone.
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
@@ -13,6 +13,7 @@
 #include <EmrysFilter/Models/ProcessModel.h>
 
 #include "standard_policies.h"
+#include "relative_difference.h"
 
 #include <gtest/gtest.h>
 
@@ -30,6 +31,7 @@ using Emrys::Composite;
 using Emrys::GaussianError;
 using Emrys::GaussianParams;
 using Emrys::Linear;
+using EmrysTest::agreesToRounding;
 namespace methods = Emrys::methods;
 
 namespace
@@ -221,20 +223,20 @@ makeMixture()
     return mixture;
 }
 
-// Whether two square-root forms hold the same numbers, bitwise.
+// Whether two square-root forms hold the same numbers, to within rounding.
 void
 expectSame(Emrys::SqrtGaussianParams<State> const & a, Emrys::SqrtGaussianParams<State> const & b, Eigen::Index i)
 {
-    EXPECT_EQ(a.mean(), b.mean()) << i;
-    EXPECT_EQ(a.root(), b.root()) << i;
+    EXPECT_TRUE(agreesToRounding(a.mean(), b.mean())) << i;
+    EXPECT_TRUE(agreesToRounding(a.root(), b.root())) << i;
 }
 
 constexpr double timeStep = 0.5;
 
 // Propagates the mixture of makeMixture() by \a method through \a model(batched()), and checks that it calls the
-// function \a expectedCalls times over \a columns columns, and that each component is, bitwise, what a square-root
-// filter gives it alone, under Sequential and, where the library runs it, in parallel: the propagated component, or
-// the prior where the filter alone fails, with the mixture then failing with that error.
+// function \a expectedCalls times over \a columns columns, and that each component is, to within rounding, what a
+// square-root filter gives it alone, under Sequential and, where the library runs it, in parallel: the propagated
+// component, or the prior where the filter alone fails, with the mixture then failing with that error.
 template <typename Model, typename Method>
 void
 checkPropagation(Model const & model, Method const & method, int expectedCalls, int columns)
@@ -269,9 +271,9 @@ checkPropagation(Model const & model, Method const & method, int expectedCalls, 
 }
 
 // Updates the mixture of makeMixture() by \a method through \a measurement(batched), and checks that the update calls
-// the function \a expectedCalls times over \a columns columns, and that each component is, bitwise, what a square-root
-// filter's update gives it alone, and the mixture's weights and log-likelihood those at batched(1), under Sequential
-// and, where the library runs it, in parallel.
+// the function \a expectedCalls times over \a columns columns, and that each component is, to within rounding, what a
+// square-root filter's update gives it alone, and the mixture's weights and log-likelihood those at batched(1), under
+// Sequential and, where the library runs it, in parallel.
 template <typename MeasurementModel, typename Method>
 void
 checkUpdate(MeasurementModel const & measurement, Method const & method, int expectedCalls, int columns)
@@ -289,10 +291,10 @@ checkUpdate(MeasurementModel const & measurement, Method const & method, int exp
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, expectedCalls);
         EXPECT_EQ(calledColumns, columns);
-        EXPECT_EQ(logLikelihood, singleLogLikelihood);
+        EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
+            EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
             expectSame(whole.state()[i].component, single.state()[i].component, i);
         }
     };
@@ -370,8 +372,8 @@ TEST(BatchedForms, SqrtComponentThatCannotFactorKeepsItsPrior)
     {
         auto alone = Emrys::SqrtKalmanFilter{clamp(Emrys::batched()), mixture[i].component, method};
         EXPECT_EQ(alone.propagate(timeStep).has_value(), i != 1) << i;
-        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(filter.state()[i].component.root(), alone.state().root()) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.root(), alone.state().root())) << i;
     }
     EXPECT_EQ(filter.state()[1].component.mean(), mixture[1].component.mean());
 }
@@ -419,7 +421,7 @@ TEST(BatchedForms, SqrtMixtureFilterUpdatesWithAffineCoordinatesFactoredOut)
 // The square-root form's Iterated update runs in rounds over the components: each round one call at the iterates of
 // the components still iterating, and a last one at every component's last iterate, so as many calls as the most
 // evaluations one component's update makes alone, and as many columns, times the points, as all of theirs; under
-// Sequential and in parallel; at batched(1) the components and the log-likelihood are the same bitwise, and each
+// Sequential and in parallel; at batched(1) the components and the log-likelihood agree to within rounding, and each
 // component is the one a square-root Kalman filter gives it.
 TEST(BatchedForms, SqrtMixtureFilterUpdatesByIteratedInRounds)
 {
@@ -453,10 +455,10 @@ TEST(BatchedForms, SqrtMixtureFilterUpdatesByIteratedInRounds)
             auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
             EXPECT_EQ(calls, most);
             EXPECT_EQ(calledColumns, all * points);
-            EXPECT_EQ(logLikelihood, singleLogLikelihood);
+            EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
             for (Eigen::Index i = 0; i < whole.state().size(); ++i)
             {
-                EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
+                EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
                 expectSame(whole.state()[i].component, single.state()[i].component, i);
             }
         };

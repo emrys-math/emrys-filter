@@ -792,9 +792,9 @@ transformRoot(Rule const & method, Problem const & problem, A const & axes = {})
 
 /** The last stage of transformRoot() by an UnscentedRule, where a staged step evaluated its points with
  * other transforms' (evaluatePointsForEach(), decisions.md [batched-functions]): its result from \a given,
- * the function's values at the points preparePoints() gave, a column per point in its order. Bitwise
- * transformRoot()'s, since it copies the outputs into the matrices that would have held them and goes on
- * as it does. The root that spread the points is not read.
+ * the function's values at the points preparePoints() gave, a column per point in its order.
+ * transformRoot()'s to within rounding, since it copies the outputs into the matrices that would have held them and
+ * goes on as it does. The root that spread the points is not read.
  */
 template <UnscentedRule Rule, typename Problem, typename Root, typename Given>
 [[nodiscard]] SigmaRoot<Problem>
@@ -1022,8 +1022,8 @@ preparePoints(
 
 /** The last stage of dividedDifferenceRoot() by a DividedDifference method, where a staged step evaluated its points
  * with other transforms' (evaluatePointsForEach(), decisions.md [batched-functions]): its DividedDifferenceRootAt from
- * \a given, the function's values at the points preparePoints() gave, a column per point in its order. Bitwise
- * dividedDifferenceRoot()'s over the root that spread them, which is not read.
+ * \a given, the function's values at the points preparePoints() gave, a column per point in its order.
+ * dividedDifferenceRoot()'s to within rounding, over the root that spread them, which is not read.
  */
 template <int Order, double IntervalSquared, typename Problem, typename Root, typename Given>
 [[nodiscard]] DividedDifferenceRootAt<Problem, Order>
@@ -1040,7 +1040,7 @@ finishRootMoments(
 
 /** The last stage of transformResult() by a DividedDifference method: its result from the root \a root that
  * preparePoints() returned and the function's values at the points, \a given, a column per point in its order.
- * Bitwise transformResult()'s.
+ * transformResult()'s, to within rounding.
  */
 template <int Order, double IntervalSquared, typename Problem, typename Root, typename Given>
 [[nodiscard]] typename Problem::RootResult
@@ -1105,7 +1105,7 @@ preparePoints(Rule const & method, Problem const & problem, A const & axes, Put 
 
 /** The last stage of transformResult() by an UnscentedRule: its result from the root \a root that
  * preparePoints() returned and the function's values at the points, \a given, a column per point in
- * its order. Bitwise transformResult()'s, since it copies the outputs into the matrix that would have
+ * its order. transformResult()'s to within rounding, since it copies the outputs into the matrix that would have
  * held them and goes on as it does.
  */
 template <UnscentedRule Rule, typename Problem, typename Root, typename Given>
@@ -1373,9 +1373,9 @@ transformRoot(Points const & set, Problem const & problem, A const & axes = {})
     return pointRootFrom<Result>(problem, unit, inputRoot, evaluatePoints(problem, unit, spread));
 }
 
-/** The last stage of transformRoot() by a point set, as finishRoot() by an UnscentedRule: bitwise
- * transformRoot()'s from the root \a root that spread the points and the outputs \a given, a column per
- * point.
+/** The last stage of transformRoot() by a point set, as finishRoot() by an UnscentedRule:
+ * transformRoot()'s, to within rounding, from the root \a root that spread the points and the outputs \a given, a
+ * column per point.
  */
 template <typename Points, typename Problem, typename Root, typename Given>
     requires isPointSet<Points>
@@ -1456,8 +1456,8 @@ preparePoints(Points const & set, Problem const & problem, A const & axes, Put c
     return root;
 }
 
-/** The last stage of transformResult() by a point set, as finishPoints() by an UnscentedRule: bitwise
- * transformResult()'s from the root \a root and the outputs \a given, a column per point.
+/** The last stage of transformResult() by a point set, as finishPoints() by an UnscentedRule:
+ * transformResult()'s, to within rounding, from the root \a root and the outputs \a given, a column per point.
  */
 template <typename Points, typename Problem, typename Root, typename Given>
     requires isPointSet<Points>
@@ -2318,7 +2318,7 @@ preparePoints(FactoredAt<AffineSize, AffineMaxSize, Points> const & method, Prob
 
 /** The last stage of the factored transform, from \a given's outputs and Jacobians in the affine
  * coordinates, a block of columns per point, copied into the matrices transformResult() evaluates them into,
- * so that the result is, bitwise, the one it gives.
+ * so that the result is, to within rounding, the one it gives.
  */
 template <int AffineSize, int AffineMaxSize, typename Points, typename Problem, typename Root, typename Given>
 [[nodiscard]] auto
@@ -2869,7 +2869,7 @@ transformBy(Method const & method, F && f, OutputSpace const & outputSpace, Args
 
 /** transformBy() by Linearized of \a f over \a args from \a given, a GivenEvaluation of the function
  * at the means made before, in a batch of points (decisions.md [batched-functions]): \a f's
- * <tt>returnedFrom(value, jacobian)</tt> gives what its call there returns, and the result is, bitwise,
+ * <tt>returnedFrom(value, jacobian)</tt> gives what its call there returns, and the result is, to within rounding,
  * transformBy() of the same call.
  */
 template <typename Given, typename F, typename OutputSpace, typename... Args>
@@ -2909,7 +2909,7 @@ factoringAffine(Method const & method, R const & resolved)
 /** transformBy() by the sigma-point \a method of \a f over \a args from \a given, a GivenPoints: the
  * root that spread the points and the function's values at them, evaluated before in a batch of
  * several transforms' points (evaluatePointsForEach(), decisions.md [batched-functions]). The result
- * is, bitwise, transformBy() of the same call. \a f is not called: an output space of a size not fixed
+ * is, to within rounding, transformBy() of the same call. \a f is not called: an output space of a size not fixed
  * at compile time takes the outputs' rows.
  */
 template <typename Method, typename Given, typename F, typename OutputSpace, typename... Args>

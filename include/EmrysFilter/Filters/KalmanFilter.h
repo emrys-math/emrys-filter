@@ -1084,7 +1084,7 @@ public:
 
     /** update(state, measurement, policy), with the function evaluated at the state already, \a given,
      * a StagedEvaluations::given(), a StagedPoints::given(), or a StagedIterates::given() of
-     * internal::evaluateForUpdate(), in place of evaluating it: the same update, bitwise.
+     * internal::evaluateForUpdate(), in place of evaluating it: the same update to within rounding.
      */
     template <Measurement M, typename Given, typename Policy>
         requires(

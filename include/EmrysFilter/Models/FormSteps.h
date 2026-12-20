@@ -708,7 +708,7 @@ public:
     /** \returns the linearization about the iterate, carried to the prior's chart at \f$ \delta = 0 \f$, or, by
      * axes that can fail, a \c std::expected of it (decisions.md [sigma-point-axes]): by Linearized at the
      * iterate or by a sigma-point method over its posterior, or from \a evaluation, a staged update's
-     * GivenEvaluation or GivenPoints there, in place of evaluating the function, the same bitwise.
+     * GivenEvaluation or GivenPoints there, in place of evaluating the function, the same to within rounding.
      */
     template <typename Evaluation = std::monostate>
     [[nodiscard]] auto
@@ -886,7 +886,7 @@ public:
  * \f$ H P H^T + S_0 \f$ that is not positive definite ends the iteration with
  * GaussianError::NotPositiveDefinite (decisions.md [innovation-cholesky]). \a given, a GivenIterate from a staged
  * update (iterateRootsForUpdate()), gives where the iteration ended and the function's evaluation there, and only
- * the last linearization is made, from it, the same bitwise.
+ * the last linearization is made, from it, the same to within rounding.
  */
 template <typename Scalar, typename Space, typename Spread, typename R, typename Given = std::monostate>
 [[nodiscard]] auto
@@ -1031,8 +1031,9 @@ linearizeMeasurementAtRoot(
 
 /** linearizeMeasurementAtRoot() of \a read by the measurement's own sigma-point method from \a given, a
  * GivenPoints: the root that spread its points and the function's values there, from a staged update's batch
- * (evaluateRootsForUpdate(), decisions.md [batched-functions]), in place of evaluating the function. Bitwise
- * linearizeMeasurementAtRoot()'s, with the coordinates affine() names factored out as it factors them.
+ * (evaluateRootsForUpdate(), decisions.md [batched-functions]), in place of evaluating the function.
+ * linearizeMeasurementAtRoot()'s to within rounding, with the coordinates affine() names factored out as it factors
+ * them.
  */
 template <typename Scalar, typename Space, typename Reads, typename Read, typename R, typename Given>
 [[nodiscard]] auto
@@ -1493,7 +1494,7 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
  * about it instead, in the mean's chart (linearizeMeasurementAbout(), [linearization-reference]). Given a
  * GivenEvaluation or a GivenPoints, a staged update's evaluation of the function at the mean or at the
  * points (evaluateRootsForUpdate(), decisions.md [batched-functions]), the update takes it in place of
- * calling the function, and is the same, bitwise. A measurement that considers blocks is folded by
+ * calling the function, and is the same to within rounding. A measurement that considers blocks is folded by
  * the Joseph form with the gain's rows there zeroed, and an Iterated method's iterates keep them at
  * the prior (foldIntoSqrt(), RootIteration, decisions.md [consider-states]). An Iterated update under
  * keepsPriorJacobian takes the root of the linearization at the prior, carried once over the whole step, as the
@@ -2806,7 +2807,7 @@ propagateInPlace(
  * (finishRootMoments(), applyRootMoments()). \a stateAt(i) gives state \a i, and
  * \a forEachState(policy, f) calls <tt>f(i, state)</tt> for each under \a policy, where \a f returns a
  * \c std::expected that holds a state's error, with the state unchanged. Each state's result is the one
- * propagateRootWithNoise() gives it, bitwise.
+ * propagateRootWithNoise() gives it, to within rounding.
  */
 template <
     typename P,

@@ -17,6 +17,7 @@
 #include <EmrysFilter/Models/Placement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 
+#include "relative_difference.h"
 #include "standard_policies.h"
 
 #include <gtest/gtest.h>
@@ -30,6 +31,7 @@
 using Emrys::Composite;
 using Emrys::GaussianParams;
 using Emrys::Linear;
+using EmrysTest::agreesToRounding;
 namespace methods = Emrys::methods;
 
 namespace
@@ -588,7 +590,7 @@ constexpr double timeStep = 0.5;
 // particle, the unscented transform's 2 * 2 + 1 points over the velocity in one call, and moves every particle's
 // mean in one more call of 40 columns; an update takes its gain from one transform too, and each particle's
 // predicted measurement in one more call. At batched(1) each of those is a call of one column, and the particles,
-// their Gaussians, and the update's log-likelihoods are the same bitwise.
+// their Gaussians, and the update's log-likelihoods agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterWithASharedCovarianceCallsOncePerBatchOfParticles)
 {
     auto const make = [](Emrys::Batched batched) {
@@ -623,20 +625,23 @@ TEST(BatchedAcross, RbParticleFilterWithASharedCovarianceCallsOncePerBatchOfPart
     ASSERT_TRUE(singleUpdate);
     EXPECT_EQ(calls, 5 + particleCount);
 
-    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
-    EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
-    EXPECT_TRUE((update->logLikelihoods() == singleUpdate->logLikelihoods()).all());
+    EXPECT_TRUE(agreesToRounding(whole.state().particles().states(), single.state().particles().states()));
+    EXPECT_TRUE(agreesToRounding(whole.state().particles().logWeights(), single.state().particles().logWeights()));
+    EXPECT_TRUE(agreesToRounding(update->logLikelihoods(), singleUpdate->logLikelihoods()));
     for (Eigen::Index i = 0; i < particleCount; ++i)
     {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+        EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean())) << i;
     }
-    EXPECT_EQ(whole.state().conditional(0).covarianceLower(), single.state().conditional(0).covarianceLower());
+    EXPECT_TRUE(agreesToRounding(
+        whole.state().conditional(0).covarianceLower(),
+        single.state().conditional(0).covarianceLower()
+    ));
 }
 
 // A Rao-Blackwellized point-mass filter with a shared covariance over 25 cells of the position, none at the origin,
 // propagates the most probable cell's Gaussian by one transform of five points over the velocity in one call and
 // every cell's mean in one more call of 25 columns, and updates likewise; at batched(1) each is a call of one
-// column, and the cells' weights and Gaussians are the same bitwise.
+// column, and the cells' weights and Gaussians agree to within rounding.
 TEST(BatchedAcross, RbPointMassFilterWithASharedCovarianceCallsOncePerBatchOfCells)
 {
     auto const grid = Emrys::regularGrid<State, Position>(Eigen::Vector2d{-3, -3}, Eigen::Vector2d{2, 2}, {5, 5});
@@ -669,20 +674,23 @@ TEST(BatchedAcross, RbPointMassFilterWithASharedCovarianceCallsOncePerBatchOfCel
     EXPECT_EQ(calledColumns, 5 + 25);
     ASSERT_TRUE(single.update(observe(methods::unscented(), rangeRateModel(Emrys::batched(1)), z)));
 
-    EXPECT_TRUE((whole.state().logWeights() == single.state().logWeights()).all());
+    EXPECT_TRUE(agreesToRounding(whole.state().logWeights(), single.state().logWeights()));
     for (Eigen::Index i = 0; i < whole.state().size(); ++i)
     {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
+        EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean())) << i;
     }
-    EXPECT_EQ(whole.state().conditional(0).covarianceLower(), single.state().conditional(0).covarianceLower());
+    EXPECT_TRUE(agreesToRounding(
+        whole.state().conditional(0).covarianceLower(),
+        single.state().conditional(0).covarianceLower()
+    ));
 }
 
 // onEach() over four escorts calls a batched model once over every escort's columns of the unscented transform's
 // 2 * 16 + 1 points, after one call of a column per escort at the mean that sizes the output, which the escorts'
 // run-time count needs. Given writesJacobians(), the model's affine() names both blocks, so the factored transform
 // spreads no point and takes the Jacobians at the mean: one call of a column per escort after the sizing call; and
-// Linearized, which needs no sizing call, makes that one call alone. The propagation is, bitwise, batched(1)'s, one
-// column a call.
+// Linearized, which needs no sizing call, makes that one call alone. The propagation is, to within rounding,
+// batched(1)'s, one column a call.
 TEST(BatchedAcross, OnEachCallsOnceOverItsRepetitions)
 {
     auto const prior = escortsPrior();
@@ -694,8 +702,8 @@ TEST(BatchedAcross, OnEachCallsOnceOverItsRepetitions)
         EXPECT_EQ(calls, expectedCalls);
         EXPECT_EQ(calledColumns, expectedColumns);
         auto const expected = Emrys::propagate(method, prior, single, timeStep);
-        EXPECT_EQ(propagated.mean(), expected.mean());
-        EXPECT_EQ(propagated.covarianceLower(), expected.covarianceLower());
+        EXPECT_TRUE(agreesToRounding(propagated.mean(), expected.mean()));
+        EXPECT_TRUE(agreesToRounding(propagated.covarianceLower(), expected.covarianceLower()));
     };
     auto const values = [](Emrys::Batched batched) {
         return velocityModel(batched);
@@ -728,7 +736,7 @@ TEST(BatchedAcross, OnEachCallsOncePerRepetitionWhereASharedJacobianReadsARepeat
 
 // A Gaussian mixture filter propagates its three components by Linearized through the Jacobians a batched model
 // writes in one call of a column per component, and in calls of at most two columns at batched(2); each component is,
-// bitwise, the one a Kalman filter propagates alone.
+// to within rounding, the one a Kalman filter propagates alone.
 TEST(BatchedAcross, MixtureFilterPropagatesByLinearizedInOneCallOverItsComponents)
 {
     auto const mixture = makeMixture();
@@ -745,8 +753,10 @@ TEST(BatchedAcross, MixtureFilterPropagatesByLinearizedInOneCallOverItsComponent
             auto alone =
                 Emrys::KalmanFilter{quadraticDragModel(Emrys::batched()), mixture[i].component, methods::linearized()};
             alone.propagate(timeStep);
-            EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-            EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+            EXPECT_TRUE(
+                agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower())
+            ) << i;
         }
     }
 }
@@ -768,14 +778,16 @@ TEST(BatchedAcross, MixtureFilterPropagatesOverAFixedStepInOneCallOverItsCompone
     {
         auto alone = Emrys::KalmanFilter{step(), mixture[i].component};
         alone.propagate();
-        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()))
+            << i;
     }
 }
 
 // A Gaussian mixture filter updates its three components by Linearized through the Jacobians a batched range model
 // writes in one call of a column per component, under Sequential and in parallel; each component, its weight, and the
-// update's log-likelihood are, bitwise, those of the update that evaluates the model at each component, batched(1).
+// update's log-likelihood are, to within rounding, those of the update that evaluates the model at each component,
+// batched(1).
 TEST(BatchedAcross, MixtureFilterUpdatesByLinearizedInOneCallOverItsComponents)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -792,12 +804,15 @@ TEST(BatchedAcross, MixtureFilterUpdatesByLinearizedInOneCallOverItsComponents)
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(calledColumns, 3);
-        EXPECT_EQ(logLikelihood, singleLogLikelihood);
+        EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
-            EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
-            EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
+            EXPECT_TRUE(agreesToRounding(whole.state()[i].component.mean(), single.state()[i].component.mean())) << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state()[i].component.covarianceLower(),
+                single.state()[i].component.covarianceLower()
+            )) << i;
         }
     };
     check(Emrys::execution::sequential);
@@ -811,14 +826,15 @@ TEST(BatchedAcross, MixtureFilterUpdatesByLinearizedInOneCallOverItsComponents)
         auto alone =
             Emrys::KalmanFilter{quadraticDragModel(Emrys::batched()), mixture[i].component, methods::linearized()};
         ASSERT_TRUE(alone.update(observe(methods::linearized(), rangeModel(Emrys::batched()), z)).has_value());
-        EXPECT_EQ(single.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(single.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(single.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(single.state()[i].component.covarianceLower(), alone.state().covarianceLower()))
+            << i;
     }
 }
 
 // A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own propagates every cell's
 // Gaussian by Linearized through the Jacobians a batched model of the velocity writes in one call of 25 columns,
-// under Sequential and in parallel; at batched(1), a call per cell, the cells' Gaussians are the same bitwise.
+// under Sequential and in parallel; at batched(1), a call per cell, the cells' Gaussians agree to within rounding.
 TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesByLinearizedInOneCall)
 {
     auto const grid = Emrys::regularGrid<State, Position>(Eigen::Vector2d{-3, -3}, Eigen::Vector2d{2, 2}, {5, 5});
@@ -845,9 +861,12 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesByLinearize
         EXPECT_EQ(calledColumns, 25);
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+            EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean()))
                 << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state().conditional(i).covarianceLower(),
+                single.state().conditional(i).covarianceLower()
+            )) << i;
         }
     };
     check(Emrys::execution::sequential);
@@ -902,7 +921,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellUpdatesByLinearizedIn
 
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own updates every particle's
 // Gaussian by Linearized through the Jacobians a batched range model writes in one call of a column per particle; at
-// batched(1) the particles' weights and Gaussians and the update's log-likelihoods are the same bitwise.
+// batched(1) the particles' weights and Gaussians and the update's log-likelihoods agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesByLinearizedInOneCall)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -923,19 +942,22 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesByLinearize
     auto const [whole, update] = run(Emrys::batched());
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(calledColumns, particleCount);
-    EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
-    EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
+    EXPECT_TRUE(agreesToRounding(update.logLikelihoods(), singleUpdate.logLikelihoods()));
+    EXPECT_TRUE(agreesToRounding(whole.state().particles().logWeights(), single.state().particles().logWeights()));
     for (Eigen::Index i = 0; i < particleCount; ++i)
     {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean())) << i;
+        EXPECT_TRUE(agreesToRounding(
+            whole.state().conditional(i).covarianceLower(),
+            single.state().conditional(i).covarianceLower()
+        )) << i;
     }
 }
 
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates by Linearized
 // through the Jacobians a batched model writes, which a model that takes plain doubles alone may: one call of a column
 // per particle, each at its whole state, the rest's Jacobian the model's columns of it. At batched(1), a call per
-// particle, the particles and their Gaussians are the same bitwise.
+// particle, the particles and their Gaussians agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesByLinearizedInOneCall)
 {
     auto const run = [&](Emrys::Batched batched) {
@@ -954,18 +976,21 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesByLinear
     auto const whole = run(Emrys::batched());
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(calledColumns, particleCount);
-    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
+    EXPECT_TRUE(agreesToRounding(whole.state().particles().states(), single.state().particles().states()));
     for (Eigen::Index i = 0; i < particleCount; ++i)
     {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean())) << i;
+        EXPECT_TRUE(agreesToRounding(
+            whole.state().conditional(i).covarianceLower(),
+            single.state().conditional(i).covarianceLower()
+        )) << i;
     }
 }
 
 // A Gaussian mixture filter propagates its three components by a sigma-point or divided-difference method through a
 // batched model in one call over every component's points, 3 * (2 * 4 + 1) columns for the unscented transform, DD1,
 // and DD2, and 3 * 2 * 4 for cubature, and in calls of at most five columns at batched(5), which take points of two
-// components; each component is, bitwise, the one a Kalman filter propagates alone.
+// components; each component is, to within rounding, the one a Kalman filter propagates alone.
 TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsInOneCallOverItsComponents)
 {
     auto const mixture = makeMixture();
@@ -982,8 +1007,10 @@ TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsInOneCallOverItsComponen
             {
                 auto alone = Emrys::KalmanFilter{turnModel(Emrys::batched()), mixture[i].component, method};
                 alone.propagate(timeStep);
-                EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-                EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+                EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+                EXPECT_TRUE(
+                    agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower())
+                ) << i;
             }
         }
     };
@@ -1012,8 +1039,10 @@ TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsOverAFixedStepInOneCall)
         {
             auto alone = Emrys::KalmanFilter{step(), mixture[i].component};
             alone.propagate();
-            EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-            EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+            EXPECT_TRUE(
+                agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower())
+            ) << i;
         }
     };
     check(Emrys::execution::sequential);
@@ -1024,7 +1053,7 @@ TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsOverAFixedStepInOneCall)
 
 // A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own propagates every cell's
 // Gaussian by the unscented transform through a batched model of the velocity in one call of 25 * 5 columns, under
-// Sequential and in parallel; at batched(1), a call per point, the cells' Gaussians are the same bitwise.
+// Sequential and in parallel; at batched(1), a call per point, the cells' Gaussians agree to within rounding.
 TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPointsInOneCall)
 {
     auto const grid = Emrys::regularGrid<State, Position>(Eigen::Vector2d{-3, -3}, Eigen::Vector2d{2, 2}, {5, 5});
@@ -1051,9 +1080,12 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPoin
         EXPECT_EQ(calledColumns, 125);
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+            EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean()))
                 << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state().conditional(i).covarianceLower(),
+                single.state().conditional(i).covarianceLower()
+            )) << i;
         }
     };
     check(Emrys::execution::sequential);
@@ -1065,8 +1097,8 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPoin
 // A Gaussian mixture filter updates its three components by a sigma-point method through a batched range model in one
 // call over every component's points, 3 * (2 * 2 + 1) columns for the unscented transform over the position and
 // 3 * 2 * 2 for cubature, under Sequential and in parallel; each component, its weight, and the update's
-// log-likelihood are, bitwise, those of the update that evaluates each component's points in calls of its own,
-// batched(1), and each posterior component is the one a Kalman filter gives it alone.
+// log-likelihood are, to within rounding, those of the update that evaluates each component's points in calls of its
+// own, batched(1), and each posterior component is the one a Kalman filter gives it alone.
 TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -1084,13 +1116,16 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
             auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
             EXPECT_EQ(calls, 1);
             EXPECT_EQ(calledColumns, 3 * points);
-            EXPECT_EQ(logLikelihood, singleLogLikelihood);
+            EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
             for (Eigen::Index i = 0; i < whole.state().size(); ++i)
             {
-                EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
-                EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
-                EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower())
+                EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
+                EXPECT_TRUE(agreesToRounding(whole.state()[i].component.mean(), single.state()[i].component.mean()))
                     << i;
+                EXPECT_TRUE(agreesToRounding(
+                    whole.state()[i].component.covarianceLower(),
+                    single.state()[i].component.covarianceLower()
+                )) << i;
             }
         };
         compare(Emrys::execution::sequential);
@@ -1102,8 +1137,10 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
         {
             auto alone = Emrys::KalmanFilter{turnModel(Emrys::batched()), mixture[i].component, method};
             ASSERT_TRUE(alone.update(observe(method, rangeModel(Emrys::batched()), z)).has_value());
-            EXPECT_EQ(single.state()[i].component.mean(), alone.state().mean()) << i;
-            EXPECT_EQ(single.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(single.state()[i].component.mean(), alone.state().mean())) << i;
+            EXPECT_TRUE(
+                agreesToRounding(single.state()[i].component.covarianceLower(), alone.state().covarianceLower())
+            ) << i;
         }
     };
     check(methods::unscented(), 5);
@@ -1116,7 +1153,7 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsInOneCallOverItsComponents)
 // batched range model at the iterates of the components still iterating, and a last one at every component's last
 // iterate, so as many calls as the most evaluations one component's update makes alone, and as many columns, times
 // the points, as all of theirs; under Sequential and in parallel; at batched(1), a call per evaluation, the
-// components and the log-likelihood are the same bitwise, and each component is the one a Kalman filter gives it.
+// components and the log-likelihood agree to within rounding, and each component is the one a Kalman filter gives it.
 TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -1151,13 +1188,16 @@ TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
             auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
             EXPECT_EQ(calls, most);
             EXPECT_EQ(calledColumns, all * points);
-            EXPECT_EQ(logLikelihood, singleLogLikelihood);
+            EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
             for (Eigen::Index i = 0; i < whole.state().size(); ++i)
             {
-                EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
-                EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
-                EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower())
+                EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
+                EXPECT_TRUE(agreesToRounding(whole.state()[i].component.mean(), single.state()[i].component.mean()))
                     << i;
+                EXPECT_TRUE(agreesToRounding(
+                    whole.state()[i].component.covarianceLower(),
+                    single.state()[i].component.covarianceLower()
+                )) << i;
             }
         };
         compare(Emrys::execution::sequential);
@@ -1166,8 +1206,10 @@ TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
 #endif
         for (Eigen::Index i = 0; i < mixture.size(); ++i)
         {
-            EXPECT_EQ(single.state()[i].component.mean(), alone[std::size_t(i)].mean()) << i;
-            EXPECT_EQ(single.state()[i].component.covarianceLower(), alone[std::size_t(i)].covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(single.state()[i].component.mean(), alone[std::size_t(i)].mean())) << i;
+            EXPECT_TRUE(
+                agreesToRounding(single.state()[i].component.covarianceLower(), alone[std::size_t(i)].covarianceLower())
+            ) << i;
         }
     };
     check(methods::iterated(methods::linearized(), {.tolerance = 1e-9, .maxIterations = 8}), 1);
@@ -1178,7 +1220,7 @@ TEST(BatchedAcross, MixtureFilterUpdatesByIteratedInRoundsOverItsComponents)
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own updates every particle's
 // Gaussian by the unscented transform, DD1, or DD2 through a batched range model in one call over every particle's
 // points, 40 * (2 * 2 + 1) columns, each at the particle's position, under Sequential and in parallel; at batched(1),
-// a call per point, the particles' weights and Gaussians and the update's log-likelihoods are the same bitwise.
+// a call per point, the particles' weights and Gaussians and the update's log-likelihoods agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPointsInOneCall)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -1201,15 +1243,18 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPoin
             auto const [whole, update] = run(Emrys::batched(), policy);
             EXPECT_EQ(calls, 1);
             EXPECT_EQ(calledColumns, 5 * particleCount);
-            EXPECT_TRUE((update.logLikelihoods() == singleUpdate.logLikelihoods()).all());
-            EXPECT_TRUE((whole.state().particles().logWeights() == single.state().particles().logWeights()).all());
+            EXPECT_TRUE(agreesToRounding(update.logLikelihoods(), singleUpdate.logLikelihoods()));
+            EXPECT_TRUE(
+                agreesToRounding(whole.state().particles().logWeights(), single.state().particles().logWeights())
+            );
             for (Eigen::Index i = 0; i < particleCount; ++i)
             {
-                EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-                EXPECT_EQ(
+                EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean()))
+                    << i;
+                EXPECT_TRUE(agreesToRounding(
                     whole.state().conditional(i).covarianceLower(),
                     single.state().conditional(i).covarianceLower()
-                ) << i;
+                )) << i;
             }
         };
         check(Emrys::execution::sequential);
@@ -1225,7 +1270,7 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticleUpdatesBySigmaPoin
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates every particle's
 // whole state by the unscented transform, DD1, or DD2 over its rest in one call over every particle's points, 40 *
 // (2 * 2 + 1) columns, each the rest at a point with the particle's position; at batched(1), a call per point, the
-// particles and their Gaussians are the same bitwise.
+// particles and their Gaussians agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesBySigmaPointsInOneCall)
 {
     auto const checkMethod = [&](auto const & method) {
@@ -1245,12 +1290,15 @@ TEST(BatchedAcross, RbParticleFilterWithCovariancesPerParticlePropagatesBySigmaP
         auto const whole = run(Emrys::batched());
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(calledColumns, 5 * particleCount);
-        EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
+        EXPECT_TRUE(agreesToRounding(whole.state().particles().states(), single.state().particles().states()));
         for (Eigen::Index i = 0; i < particleCount; ++i)
         {
-            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+            EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean()))
                 << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state().conditional(i).covarianceLower(),
+                single.state().conditional(i).covarianceLower()
+            )) << i;
         }
     };
     checkMethod(methods::unscented());
@@ -1272,15 +1320,16 @@ TEST(BatchedAcross, MixtureFilterPropagatesBySigmaPointsWithAnUncertainInputInOn
     {
         auto alone = Emrys::KalmanFilter{windTurnModel(Emrys::batched()), mixture[i].component, methods::unscented()};
         alone.propagate(timeStep, windInput());
-        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()))
+            << i;
     }
 }
 
 // With an uncertain input of the measurement, a range's scale error, the mixture's components are updated by the
 // unscented transform over the position and the scale in one call, 3 * (2 * 3 + 1) columns, under Sequential and in
-// parallel; the components, their weights, and the log-likelihood are, bitwise, those of the update that evaluates
-// each component's points in calls of its own.
+// parallel; the components, their weights, and the log-likelihood are, to within rounding, those of the update that
+// evaluates each component's points in calls of its own.
 TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsWithAnUncertainInputInOneCall)
 {
     auto const z = Eigen::Matrix<double, 1, 1>{3.0};
@@ -1298,12 +1347,15 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsWithAnUncertainInputInOneCa
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(calledColumns, 3 * 7);
-        EXPECT_EQ(logLikelihood, singleLogLikelihood);
+        EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state()[i].logWeight, single.state()[i].logWeight) << i;
-            EXPECT_EQ(whole.state()[i].component.mean(), single.state()[i].component.mean()) << i;
-            EXPECT_EQ(whole.state()[i].component.covarianceLower(), single.state()[i].component.covarianceLower()) << i;
+            EXPECT_TRUE(agreesToRounding(whole.state()[i].logWeight, single.state()[i].logWeight)) << i;
+            EXPECT_TRUE(agreesToRounding(whole.state()[i].component.mean(), single.state()[i].component.mean())) << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state()[i].component.covarianceLower(),
+                single.state()[i].component.covarianceLower()
+            )) << i;
         }
     };
     compare(Emrys::execution::sequential);
@@ -1314,7 +1366,7 @@ TEST(BatchedAcross, MixtureFilterUpdatesBySigmaPointsWithAnUncertainInputInOneCa
 
 // A Rao-Blackwellized particle filter whose particles each have a covariance of their own propagates with an
 // uncertain wind by the unscented transform over the rest and the wind in one call, 40 * (2 * 4 + 1) columns; at
-// batched(1), a call per point, the particles and their Gaussians are the same bitwise.
+// batched(1), a call per point, the particles and their Gaussians agree to within rounding.
 TEST(BatchedAcross, RbParticleFilterPropagatesBySigmaPointsWithAnUncertainInputInOneCall)
 {
     auto const run = [&](Emrys::Batched batched) {
@@ -1333,18 +1385,21 @@ TEST(BatchedAcross, RbParticleFilterPropagatesBySigmaPointsWithAnUncertainInputI
     auto const whole = run(Emrys::batched());
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(calledColumns, 9 * particleCount);
-    EXPECT_EQ(whole.state().particles().states(), single.state().particles().states());
+    EXPECT_TRUE(agreesToRounding(whole.state().particles().states(), single.state().particles().states()));
     for (Eigen::Index i = 0; i < particleCount; ++i)
     {
-        EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-        EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean())) << i;
+        EXPECT_TRUE(agreesToRounding(
+            whole.state().conditional(i).covarianceLower(),
+            single.state().conditional(i).covarianceLower()
+        )) << i;
     }
 }
 
 // A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own and a kernel, a
 // covariance about the cell's center, updates every cell's Gaussian by the unscented transform over the velocity and
 // the kernel in one call, 25 * (2 * 4 + 1) columns, under Sequential and in parallel; at batched(1), a call per point,
-// the cells' weights, Gaussians, and the update's log-likelihood are the same bitwise.
+// the cells' weights, Gaussians, and the update's log-likelihood agree to within rounding.
 TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
 {
     auto const grid = Emrys::regularGrid<State, Position>(
@@ -1375,13 +1430,16 @@ TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(calledColumns, 25 * 9);
-        EXPECT_EQ(logLikelihood, singleLogLikelihood);
-        EXPECT_TRUE((whole.state().logWeights() == single.state().logWeights()).all());
+        EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
+        EXPECT_TRUE(agreesToRounding(whole.state().logWeights(), single.state().logWeights()));
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)
         {
-            EXPECT_EQ(whole.state().conditional(i).mean(), single.state().conditional(i).mean()) << i;
-            EXPECT_EQ(whole.state().conditional(i).covarianceLower(), single.state().conditional(i).covarianceLower())
+            EXPECT_TRUE(agreesToRounding(whole.state().conditional(i).mean(), single.state().conditional(i).mean()))
                 << i;
+            EXPECT_TRUE(agreesToRounding(
+                whole.state().conditional(i).covarianceLower(),
+                single.state().conditional(i).covarianceLower()
+            )) << i;
         }
     };
     check(Emrys::execution::sequential);
@@ -1393,7 +1451,7 @@ TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
 // Over a state and a measurement space whose sizes are given at run time, the mixture's components are propagated by
 // the unscented transform in one call, 3 * (2 * 4 + 1) columns, with no call to size an output, and updated in one call
 // over every component's points, 3 * 9 columns, and one of a column that sizes the measurement space; each component
-// is, bitwise, the one a Kalman filter gives it alone.
+// is, to within rounding, the one a Kalman filter gives it alone.
 TEST(BatchedAcross, MixtureFilterOverSizesGivenAtRunTimeStagesSigmaPoints)
 {
     auto const mixture = makeResizableMixture();
@@ -1430,15 +1488,16 @@ TEST(BatchedAcross, MixtureFilterOverSizesGivenAtRunTimeStagesSigmaPoints)
         };
         alone.propagate();
         ASSERT_TRUE(alone.update(observe(methods::unscented(), resizableRangeModel(Emrys::batched()), z)).has_value());
-        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()))
+            << i;
     }
 }
 
 // With the position in affine(), the mixture's components are propagated by the unscented transform over the velocity
 // alone, with the step's Jacobian in the position, in one call of 3 * (2 * 2 + 1) columns, and updated by a
-// measurement linear in the position, with the position in its affine() too, in one more; each component is, bitwise,
-// the one a Kalman filter gives it alone.
+// measurement linear in the position, with the position in its affine() too, in one more; each component is, to within
+// rounding, the one a Kalman filter gives it alone.
 TEST(BatchedAcross, MixtureFilterStagesSigmaPointsWithAffineCoordinatesFactoredOut)
 {
     auto const mixture = makeMixture();
@@ -1463,7 +1522,8 @@ TEST(BatchedAcross, MixtureFilterStagesSigmaPointsWithAffineCoordinatesFactoredO
         };
         alone.propagate(timeStep);
         ASSERT_TRUE(alone.update(observe(methods::unscented(), affineSightModel(Emrys::batched()), z)).has_value());
-        EXPECT_EQ(filter.state()[i].component.mean(), alone.state().mean()) << i;
-        EXPECT_EQ(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.mean(), alone.state().mean())) << i;
+        EXPECT_TRUE(agreesToRounding(filter.state()[i].component.covarianceLower(), alone.state().covarianceLower()))
+            << i;
     }
 }

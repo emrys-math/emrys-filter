@@ -361,7 +361,7 @@ updateGivenShared(
  * so, the function is first called once per batch of whole states, each point's assembled from its
  * %Gaussian's mean and the point, its values and Jacobians held in \a scratch, a buffer of scalars
  * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
- * point's update then linearizes from its own, and is, bitwise, the one that calls the function.
+ * point's update then linearizes from its own, and is, to within rounding, the one that calls the function.
  * Where stagesPointsUpdate says so, the function is called once per batch of every point's sigma points
  * instead (evaluatePointsForEach(), MeasurementColumns), over the rest and, for a cell with a kernel, the
  * kernel, which every cell of a grid has or none does, so that every point's transform has as many

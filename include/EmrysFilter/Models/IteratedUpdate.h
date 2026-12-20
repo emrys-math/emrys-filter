@@ -451,7 +451,7 @@ givenInner(R const & resolved, Inner const & inner, Evaluation const & evaluatio
  * \f$ A P_{SS} A^T + \Omega \f$, and the cross-covariance with the whole state \f$ P_{xS} A^T \f$, as
  * updateResolved() forms them for Linearized. Unmoved, these are the method's own update's moments. \a method may be
  * a GivenLinearization or a GivenPointsOf, a staged update's evaluation at the iterate (givenInner()), which it
- * takes in place of calling the function, the same bitwise.
+ * takes in place of calling the function, the same to within rounding.
  */
 template <
     typename Space,
@@ -735,7 +735,7 @@ inline constexpr bool keepsPriorJacobian = [] {
  * The blocks the measurement considers stay at the prior's mean at every iterate, and keep their
  * covariance block in the spread (decisions.md [consider-states]). \a given, a GivenIterate from a staged
  * update (iterateEachForUpdate()), gives where the iteration ended and the function's evaluation there, and the
- * update runs only the last linearization, from it, the same bitwise.
+ * update runs only the last linearization, from it, the same to within rounding.
  *
  * Where keepsPriorJacobian holds, the covariance is the one the linearization at the prior gives, \f$ (I - K_0 H_0) P
  * \f$, carried once over the whole step from the prior mean to the last iterate's: the iterated invariant EKF of
