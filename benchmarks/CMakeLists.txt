@@ -288,8 +288,6 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     target_link_libraries(${target} PRIVATE EmrysFilter::EmrysFilter)
     target_compile_options(${target} PRIVATE ${EMRYS_FILTER_WARNINGS})
     target_compile_definitions(${target} PRIVATE ${ARGN})
-    # Without module scanning, a unit's compile command depends on no scan step's output.
-    set_target_properties(${target} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
     set(compile_cost_units ${compile_cost_units}
       "{\"target\": \"${target}\", \"label\": \"${label}\", \"reference\": \"${reference}\"}" PARENT_SCOPE)
     set(compile_cost_targets ${compile_cost_targets} ${target} PARENT_SCOPE)

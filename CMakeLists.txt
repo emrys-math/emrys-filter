@@ -25,6 +25,13 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
 
+# The library, its tests, examples, and benchmarks use no C++ modules. CMake scans C++20 and later sources for
+# them unless told not to: a preprocessor pass more per file, and GCC flags (-fmodules-ts, -fmodule-mapper) that
+# ccache does not cache. Without the scan, a compile command depends on no scan step's output, so the negative
+# compile tests and the compile-cost units can rerun it alone. The variable holds in this directory and those
+# below it, never in a project that includes this one.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
 # --- Compiler cache ---------------------------------------------------------
 # A test build compiles each translation unit for minutes in all, and most of a rebuild after a branch switch,
 # a rebase, or a fix in one test file compiles what an earlier build already compiled. When the project is

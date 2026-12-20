@@ -146,7 +146,9 @@ jobs:
   # Each job runs the same workflow preset as a local build. The presets name the compilers
   # `g++` and `clang++`, so the Linux jobs put the wanted versions first on PATH under those names.
   # `gcc` builds the tests at -O2 with assertions on, so GCC's front end, its warnings, those of its
-  # optimizer across inlined calls, and the assertions under GCC are all checked in one build.
+  # optimizer across inlined calls, and the assertions under GCC are all checked in one build, split
+  # in shards (EMRYS_FILTER_TEST_SHARD), a job each, `gcc-models` and so on, as clang-checked's and
+  # MSVC's are.
   # `gcc-no-exceptions` builds everything with -fno-exceptions
   # -fno-rtti [embedded-builds]; `gcc-optimized` builds and runs the tests at -O2 with NDEBUG, where GCC's
   # analysis across inlined calls warns of what a debug build does not [embedded-builds]; `clang-libcxx` builds with LLVM's library, as macOS does, but
@@ -175,10 +177,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [gcc, gcc-compile-errors, clang-compile-errors, gcc-no-exceptions, gcc-optimized, clang-libcxx,
-              gcc-arm64, clang-release, gcc-release]
+        job: [gcc-models, gcc-distributions, gcc-filters, gcc-programs, gcc-compile-errors, clang-compile-errors,
+              gcc-no-exceptions, gcc-optimized, clang-libcxx, gcc-arm64, clang-release, gcc-release]
         exclude:
-          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-models' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-distributions' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-filters' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).gcc && 'gcc-programs' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).compile_errors && 'gcc-compile-errors' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).clang && 'clang-compile-errors' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).gcc_no_exceptions && 'gcc-no-exceptions' || '' }}
@@ -190,11 +195,22 @@ jobs:
     env:
       # Two heavy template translation units at a time fit in the runner's memory.
       CMAKE_BUILD_PARALLEL_LEVEL: 2
-      PRESET: ${{ matrix.job == 'gcc-arm64' && 'gcc' || matrix.job }}
       JOB: ${{ matrix.job }}
       COMPILER: ${{ startsWith(matrix.job, 'gcc') && 'g++' || 'clang++' }}
     steps:
       - uses: actions/checkout@v7
+
+      # The preset is the job's name, but for the gcc preset's shard jobs and gcc-arm64; a shard job's
+      # shard is the rest of its name.
+      - name: Choose the preset
+        run: |
+          case "$JOB" in
+            gcc-models|gcc-distributions|gcc-filters|gcc-programs)
+              echo "PRESET=gcc" >> "$GITHUB_ENV"
+              echo "SHARD=${JOB#gcc-}" >> "$GITHUB_ENV" ;;
+            gcc-arm64) echo "PRESET=gcc" >> "$GITHUB_ENV" ;;
+            *) echo "PRESET=$JOB" >> "$GITHUB_ENV" ;;
+          esac
 
       - name: Install tools
         run: |
@@ -228,9 +244,13 @@ jobs:
           key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-${{ matrix.job }}-
 
+      # The workflow's own configure keeps the cached shard.
       - name: Build and test
         run: |
           ccache --zero-stats
+          if [ -n "$SHARD" ]; then
+            cmake --preset "$PRESET" "-DEMRYS_FILTER_TEST_SHARD=$SHARD"
+          fi
           cmake --workflow --preset "$PRESET"
 
       - name: Save the compiler cache

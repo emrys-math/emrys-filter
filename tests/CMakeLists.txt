@@ -432,8 +432,6 @@ if(EMRYS_FILTER_TEST_COMPILE_ERRORS)
   )
   add_library(emrys_filter_compile_errors OBJECT EXCLUDE_FROM_ALL ${EMRYS_FILTER_COMPILE_ERROR_SOURCES})
   target_link_libraries(emrys_filter_compile_errors PRIVATE EmrysFilter::EmrysFilter)
-  # The cases rerun the compile command alone, which a module scan's flags would tie to the build.
-  set_target_properties(emrys_filter_compile_errors PROPERTIES CXX_SCAN_FOR_MODULES OFF)
   target_compile_options(emrys_filter_compile_errors PRIVATE
     ${EMRYS_FILTER_WARNINGS}
   )
