@@ -129,7 +129,7 @@ if(EMRYS_FILTER_BENCHMARK_OPENCV)
   target_link_libraries(emrys_filter_opencv INTERFACE opencv_core opencv_video)
 endif()
 
-if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs)
+if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
   # Included here as well as in tests/: before CMake 3.29 the module keeps the path of its discovery
   # script in a variable of the directory that includes it, and without it gtest_discover_tests()
   # below registers only a failing placeholder.

@@ -8,12 +8,16 @@ name: CI
 # only dev.yml, for the README's badge. Dispatched with `all`, which ticks every job, the `ci`
 # stage before a release, its last job is `Release CI passed`, which the ruleset on main requires. A full run costs hours of runner time, so no run takes a job
 # the change doesn't need, and the jobs only a release needs, the `ci` stage, are dispatched by
-# hand. Every input defaults to off. From the command line:
+# hand. Every input defaults to off. A push to dev builds, without running the tests, what a pull
+# request builds most, and saves each job's compiler cache on dev, where a new pull request's run
+# finds it (a run restores only from its own pull request or from dev). From the command line:
 #
 #   gh workflow run CI --ref next -f clang=true -f format=true
 #   gh workflow run CI --ref next -f all=true
 on:
   pull_request:
+    branches: [dev]
+  push:
     branches: [dev]
   workflow_dispatch:
     inputs:
@@ -93,26 +97,28 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request's branch cancels the run of the one before.
+# A new push to a pull request's branch, or to dev, cancels the run of the one before.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && 'dev') || github.run_id }}
   cancel-in-progress: true
 
 env:
   LLVM_VERSION: 21
   # Every build compiles through ccache (EMRYS_FILTER_COMPILER_CACHE), whose directory each job
-  # restores from the last run of its pull request and saves when it ends, passed or
-  # failed: a fix pushed after a failure compiles again only what it changed. The compilers are
-  # installed afresh by each run, so ccache knows them by their content, not their time. The
-  # repository keeps 10 GB of caches over every job, so each job keeps at most 1 GB.
+  # restores from the last run of its pull request, or else from the last push to dev, and saves
+  # when it ends, passed or failed: a fix pushed after a failure compiles again only what it
+  # changed, and a new pull request starts from dev's objects. The compilers are installed afresh
+  # by each run, so ccache knows them by their content, not their time. The repository keeps 10 GB
+  # of caches, so each job keeps at most 1 GB, and prune-caches keeps one cache per job and ref.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_COMPILERCHECK: content
   CCACHE_MAXSIZE: 1G
 
 jobs:
   # The jobs to run, as a JSON object with one boolean per job input: the inputs ticked when
-  # dispatched, all of them with `all`, and on a pull request the checks required at `pr` for its
-  # change from the base. `all` is true when the object names every job.
+  # dispatched, all of them with `all`, on a pull request the checks required at `pr` for its
+  # change from the base, and on a push to dev the builds whose cache pull requests restore. `all`
+  # is true when the object names every job.
   plan:
     name: plan
     runs-on: ubuntu-24.04
@@ -132,7 +138,9 @@ jobs:
           INPUTS: ${{ toJSON(inputs) }}
           BASE: origin/${{ github.base_ref }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            run='{"gcc":true,"clang":true,"msvc":true,"release":true}'
+          elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             python3 tools/required_checks.py pr --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
             run=$(python3 tools/required_checks.py pr --base "$BASE" --ci-inputs)
           else
@@ -244,14 +252,19 @@ jobs:
           key: ccache-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-${{ matrix.job }}-
 
-      # The workflow's own configure keeps the cached shard.
+      # The workflow's own configure keeps the cached shard. On a push to dev a shard is built and
+      # not tested, which fills the cache; the other jobs' tests are short or none.
       - name: Build and test
         run: |
           ccache --zero-stats
           if [ -n "$SHARD" ]; then
             cmake --preset "$PRESET" "-DEMRYS_FILTER_TEST_SHARD=$SHARD"
           fi
-          cmake --workflow --preset "$PRESET"
+          if [ -n "$SHARD" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            cmake --build --preset "$PRESET"
+          else
+            cmake --workflow --preset "$PRESET"
+          fi
 
       - name: Save the compiler cache
         if: always()
@@ -268,7 +281,8 @@ jobs:
   # destroyed or reallocated under a view, and the Eigen maps and expressions over an owner
   # (decisions.md [view-stamp]); ASan's alloc_dealloc_mismatch is off, since the allocation tests
   # replace operator new and delete with malloc and free to count the heap. The build is split in
-  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own, as MSVC's is.
+  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own, as MSVC's is, with
+  # tests/Models/ in two, whose build under the sanitizers and coverage took an hour on one runner.
   # tools/coverage.py runs each shard's tests and keeps the tables of what they covered, which the
   # coverage job merges [coverage]. Each compile records its peak memory (tools/compile_memory.py),
   # and a test file the pull request adds or edits fails the job if it peaked over
@@ -282,7 +296,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [models, distributions, filters, programs]
+        shard: [models-1, models-2, distributions, filters, programs]
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 2
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:alloc_dealloc_mismatch=0
@@ -327,14 +341,16 @@ jobs:
             "-DEMRYS_FILTER_COMPILE_MEMORY_LOG=$PWD/compile-memory"
           cmake --workflow --preset clang-checked
 
+      # A push to dev only builds, for the cache.
       - name: Test and measure
+        if: github.event_name != 'push'
         run: >-
           python3 tools/coverage.py build/clang-checked -j 4 --save coverage-${{ matrix.shard }}.json
           --html coverage-html-${{ matrix.shard }}
 
       # On a pull request the files it adds or edits are held to the limit; a dispatched run reports.
       - name: Check the compiles' peak memory
-        if: always()
+        if: always() && github.event_name != 'push'
         env:
           BASE: origin/${{ github.base_ref || 'dev' }}
         run: >-
@@ -351,7 +367,7 @@ jobs:
           key: ccache-clang-checked-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Keep what the tests covered
-        if: always()
+        if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.shard }}
@@ -368,7 +384,9 @@ jobs:
   coverage:
     name: coverage (Linux)
     needs: [plan, clang]
-    if: always() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run).clang && needs.clang.result != 'cancelled'
+    if: >-
+      always() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.run).clang
+      && needs.clang.result != 'cancelled' && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -393,8 +411,8 @@ jobs:
 
       - name: Merge and report
         run: >-
-          python3 tools/coverage.py --merge shards/coverage-models.json shards/coverage-distributions.json
-          shards/coverage-filters.json shards/coverage-programs.json
+          python3 tools/coverage.py --merge shards/coverage-models-1.json shards/coverage-models-2.json
+          shards/coverage-distributions.json shards/coverage-filters.json shards/coverage-programs.json
           --summary "$GITHUB_STEP_SUMMARY" --doxygen build/docs/docs/xml --output .
 
       - name: Keep the report
@@ -501,10 +519,12 @@ jobs:
   # processors differ, and the same job took 76 minutes on one and 89 on another on 2026-11-16, so
   # the job names the processor it ran on. One runner compiles three test translation units at once
   # (below), and the whole build and test took 81 minutes on 2026-11-25, so the build is split in
-  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own: `models`, the
-  # tests of tests/Models/; `distributions` and `filters`, the rest of tests/, which took 52 minutes
-  # as one shard on 2026-12-04; and `programs`, the benchmarks' tests and the examples, the least to
-  # compile and the longest to run.
+  # shards (EMRYS_FILTER_TEST_SHARD in CMakeLists.txt), each a runner of its own: `models-1` and
+  # `models-2`, the tests of tests/Models/ in two halves, which took 34 to 41 minutes as one shard in
+  # December 2026; `distributions` and `filters`, the rest of tests/, which took 52 minutes as one
+  # shard on 2026-12-04; `programs-1`, the benchmarks' tests; and `programs-2`, the examples and the
+  # pages' code: the least to compile and the longest to run, which took 37 to 53 minutes as one shard,
+  # most of it the particle filters' consistency tests and examples in a Debug build.
   msvc:
     name: ${{ matrix.job }} (Windows)
     needs: plan
@@ -514,12 +534,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [msvc-models, msvc-distributions, msvc-filters, msvc-programs, msvc-compile-errors]
+        job: [msvc-models-1, msvc-models-2, msvc-distributions, msvc-filters, msvc-programs-1, msvc-programs-2,
+              msvc-compile-errors]
         exclude:
-          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-models' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-models-1' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-models-2' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-distributions' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-filters' || '' }}
-          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-programs' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-programs-1' || '' }}
+          - job: ${{ !fromJSON(needs.plan.outputs.run).msvc && 'msvc-programs-2' || '' }}
           - job: ${{ !fromJSON(needs.plan.outputs.run).compile_errors && 'msvc-compile-errors' || '' }}
     steps:
       - uses: actions/checkout@v7
@@ -549,7 +572,8 @@ jobs:
       # The runner has 4 logical processors and 16 GB, so Ninja runs 6 compiles at once. Six of the
       # heavy test and benchmark translation units ran MSVC out of heap space (C1060, 2026-11-25),
       # so three run at once here. The workflow's own configure
-      # keeps the cached values, the limit and the shard.
+      # keeps the cached values, the limit and the shard. On a push to dev a shard is built and not
+      # tested, which fills the cache.
       - name: Build and test
         env:
           JOB: ${{ matrix.job }}
@@ -563,7 +587,11 @@ jobs:
             $shard = $env:JOB -replace '^msvc-', ''
             cmake --preset msvc -DEMRYS_FILTER_TEST_COMPILE_JOBS=3 "-DEMRYS_FILTER_TEST_SHARD=$shard"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            cmake --workflow --preset msvc
+            if ($env:GITHUB_EVENT_NAME -eq 'push') {
+              cmake --build --preset msvc
+            } else {
+              cmake --workflow --preset msvc
+            }
           }
           exit $LASTEXITCODE
 
@@ -794,6 +822,32 @@ jobs:
         run: >-
           python3 tools/clang_tidy.py build/clang -j 2 --clang-tidy "clang-tidy-$LLVM_VERSION"
           --shard ${{ matrix.shard }}/4
+
+  # Keeps one compiler cache per job on this run's ref, the newest, since each run saves its own
+  # under a new key and the repository's 10 GB would otherwise fill with superseded ones; on a push
+  # to dev it also deletes the caches of pull requests no longer open, which no run can restore.
+  prune-caches:
+    name: prune caches
+    needs: [plan, linux, clang, macos, msvc]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/prune_caches.py
+          sparse-checkout-cone-mode: false
+
+      - name: Delete the superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 tools/prune_caches.py --ref "$GITHUB_REF"
+          ${{ github.event_name == 'push' && '--closed-pull-requests' || '' }}
 
   # The check that the ruleset on dev requires of a commit pushed there [check-stages]. It runs on
   # a pull request alone, since a dispatched run takes only the jobs ticked, and fails when any job

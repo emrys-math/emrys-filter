@@ -1,6 +1,7 @@
 name: CI on dev
 
-# Runs on each push to dev, for the README's badge, and builds nothing. dev moves only by
+# Runs on each push to dev, for the README's badge, and builds nothing (ci.yml's builds on the push fill
+# the compiler cache, and report no check the ruleset reads). dev moves only by
 # fast-forward to a commit whose pull request's CI run passed, and the ruleset on dev refuses any
 # other push through the check `CI passed` that ci.yml's last job reports [check-stages]. This job
 # passes when the commit pushed has that check passed, so the badge shows dev's own result without

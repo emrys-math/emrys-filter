@@ -18,8 +18,8 @@ include(GoogleTest)
 # must link it; without TBB it runs them on one thread. MSVC's are built in.
 find_package(TBB QUIET)
 
-# The unit tests, as three programs: those of tests/Models/, the heaviest to compile; those of
-# tests/Filters/ and tests/Smoothers/; and the rest, so that a test shard builds one
+# The unit tests, as four programs: those of tests/Models/, the heaviest to compile, in two halves; those
+# of tests/Filters/ and tests/Smoothers/; and the rest, so that a test shard builds one or two
 # (EMRYS_FILTER_TEST_SHARD). Test support shared between files, such as the unit quaternion space in
 # Spaces/, is in headers beside the tests. Each file is also a program of its own, outside `all`, named
 # test.<directory>.<file> (test.Filters.kalman_filter, test.smoke), which links the same object as the
@@ -204,7 +204,11 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
   )
 endif()
 
-if(EMRYS_FILTER_TEST_SHARD_models)
+# tests/Models/ in two halves of about equal compile time (EMRYS_FILTER_TEST_SHARD, in CMakeLists.txt): the
+# linearizations, the affine coordinates, consider and constraint updates, the iterated updates, the
+# model methods, and the batched models; then the noise, increments and time derivatives, placement and
+# selections, fixed steps and the bound, carries, and the group models.
+if(EMRYS_FILTER_TEST_SHARD_models_1)
   emrys_filter_unit_tests(emrys_filter_model_tests
     Models/spread.cpp
     Models/spread_updates.cpp
@@ -263,6 +267,11 @@ if(EMRYS_FILTER_TEST_SHARD_models)
     Models/batched_across_rb_particles.cpp
     Models/batched_forms.cpp
     Models/batched_form_updates.cpp
+  )
+endif()
+
+if(EMRYS_FILTER_TEST_SHARD_models_2)
+  emrys_filter_unit_tests(emrys_filter_model_tests_2
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
     Models/zero_mean_noise.cpp
@@ -326,7 +335,7 @@ endif()
 # The code that the user's pages show (docs/usage.md lists the pages): each C++ block of a page is a
 # region of one of these files, which tools/page_snippets.py copies into the page, so that what a
 # page shows compiles with every compiler and runs. tests/pages/.clang-format formats them for a page.
-if(EMRYS_FILTER_TEST_SHARD_programs)
+if(EMRYS_FILTER_TEST_SHARD_programs_2)
   emrys_filter_unit_tests(emrys_filter_page_tests
     pages/spaces.cpp
     pages/manifolds.cpp

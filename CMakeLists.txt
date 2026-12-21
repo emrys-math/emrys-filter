@@ -174,23 +174,33 @@ set(EMRYS_FILTER_WARNINGS
 )
 
 # --- Test shards ------------------------------------------------------------
-# CI splits the MSVC, clang-sanitize, and Apple Clang test builds across runners, since one runner compiles two
-# or three test translation units at once and took over an hour over them all. EMRYS_FILTER_TEST_SHARD
-# builds and registers one part: `models`, the tests of tests/Models/; `distributions`, the tests
-# of tests/Core/, tests/Spaces/, and tests/Distributions/, those at the top of tests/, and the
-# allocation and assertion programs; `filters`, the tests of tests/Filters/ and tests/Smoothers/;
-# or `programs`, the benchmarks' tests, the examples, the code of the user's pages (tests/pages/), and
-# the skills' install. Empty, the default, builds every part. The negative compile tests are in no part, since their workflows build them.
-set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING "The part of the tests to build: models, distributions, filters, programs, or empty for all")
-set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" models distributions filters programs)
-if(NOT EMRYS_FILTER_TEST_SHARD MATCHES "^(|models|distributions|filters|programs)$")
-  message(FATAL_ERROR "EMRYS_FILTER_TEST_SHARD is '${EMRYS_FILTER_TEST_SHARD}': give models, distributions, filters, programs, or nothing")
+# CI splits the test builds across runners, since one runner compiles two or three test translation
+# units at once and took over an hour over them all. EMRYS_FILTER_TEST_SHARD builds and registers one
+# part: `models-1` and `models-2`, the tests of tests/Models/ in two halves of about equal compile
+# time, or `models` for both; `distributions`, the tests of tests/Core/, tests/Spaces/, and
+# tests/Distributions/, those at the top of tests/, and the allocation and assertion programs;
+# `filters`, the tests of tests/Filters/ and tests/Smoothers/; `programs-1`, the benchmarks' tests;
+# `programs-2`, the examples, the code of the user's pages (tests/pages/), and the skills' install; or
+# `programs` for both. Empty, the default, builds every part. The negative compile tests are in no
+# part, since their workflows build them.
+set(EMRYS_FILTER_TEST_SHARD "" CACHE STRING
+  "The part of the tests to build: models, models-1, models-2, distributions, filters, programs, programs-1, programs-2, or empty for all")
+set(emrys_filter_test_shards models models-1 models-2 distributions filters programs programs-1 programs-2)
+set_property(CACHE EMRYS_FILTER_TEST_SHARD PROPERTY STRINGS "" ${emrys_filter_test_shards})
+if(NOT EMRYS_FILTER_TEST_SHARD STREQUAL "" AND NOT EMRYS_FILTER_TEST_SHARD IN_LIST emrys_filter_test_shards)
+  list(JOIN emrys_filter_test_shards ", " emrys_filter_test_shard_names)
+  message(FATAL_ERROR "EMRYS_FILTER_TEST_SHARD is '${EMRYS_FILTER_TEST_SHARD}': give one of ${emrys_filter_test_shard_names}, or nothing")
 endif()
-foreach(part IN ITEMS models distributions filters programs)
-  if(EMRYS_FILTER_TEST_SHARD STREQUAL "" OR EMRYS_FILTER_TEST_SHARD STREQUAL part)
-    set(EMRYS_FILTER_TEST_SHARD_${part} ON)
+# EMRYS_FILTER_TEST_SHARD_<part> is ON when the shard builds that part: models_1, models_2,
+# distributions, filters, programs_1, or programs_2.
+foreach(part IN ITEMS models-1 models-2 distributions filters programs-1 programs-2)
+  string(REPLACE "-" "_" variable "${part}")
+  string(REGEX REPLACE "-[12]$" "" whole "${part}")
+  if(EMRYS_FILTER_TEST_SHARD STREQUAL "" OR EMRYS_FILTER_TEST_SHARD STREQUAL part
+     OR EMRYS_FILTER_TEST_SHARD STREQUAL whole)
+    set(EMRYS_FILTER_TEST_SHARD_${variable} ON)
   else()
-    set(EMRYS_FILTER_TEST_SHARD_${part} OFF)
+    set(EMRYS_FILTER_TEST_SHARD_${variable} OFF)
   endif()
 endforeach()
 
@@ -233,7 +243,7 @@ if(EMRYS_FILTER_BUILD_TESTS)
 endif()
 
 # --- Examples ---------------------------------------------------------------
-if(EMRYS_FILTER_BUILD_EXAMPLES AND EMRYS_FILTER_TEST_SHARD_programs)
+if(EMRYS_FILTER_BUILD_EXAMPLES AND EMRYS_FILTER_TEST_SHARD_programs_2)
   enable_testing()
   add_subdirectory(examples)
   add_subdirectory(skills)
