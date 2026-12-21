@@ -1272,9 +1272,9 @@ foldedAtPrior(Form const & state, R const & resolved, Fold const & fold, Get con
  * carried to the new mean by the carry \a Carry's \f$ G \f$ (carryJacobian(), Emrys::carries), by default the
  * reset Jacobian [covariance-reset], applied to the factor and triangularized again, so that
  * \f$ (G L_{xx})(G L_{xx})^T = G P^+ G^T \f$ is the covariance form's carried posterior. This is the array form of the
- * Kalman update of
- * \ref Kaminski1971 "Kaminski, Bryson, and Schmidt (1971)", with \f$ H \f$ and \f$ S_0 \f$ the
- * statistical linearization of whatever method made them.
+ * Kalman update of \ref Kaminski1971 "Kaminski, Bryson, and Schmidt (1971)", whose eq. (61) is the array for one
+ * scalar measurement, taken over a vector one whitened by its noise's Cholesky factor, eqs. (49) to (51); with
+ * \f$ H \f$ and \f$ S_0 \f$ the statistical linearization of whatever method made them.
  *
  * \f$ L \f$ is \f$ W \f$ triangularized by reflections from the right, and \f$ W \f$'s shape
  * lets each reflection be small: with \f$ S_0^{1/2} \f$ lower triangular, column \f$ j \f$ of
@@ -2042,7 +2042,7 @@ updateInPlace(
  * process noise root \a noiseRoot (\f$ Q = G G^T \f$), and propagated mean \a mean:
  * \f$ S' = \mathrm{tri}([\,F S \;\; G\,]) \f$, the lower-triangular factor of
  * \f$ F P F^T + Q \f$ without forming it (\ref Kaminski1971 "Kaminski, Bryson, and Schmidt
- * (1971)").
+ * (1971)", eq. (53)).
  */
 template <typename Space, typename Scalar, typename Transition, typename NoiseRoot, typename Mean>
 void
@@ -2156,10 +2156,10 @@ applyRootMoments(SqrtGaussianParams<Space, Scalar> & state, Moments const & mome
  * (dividedDifferenceRoot()) so, as the DD filters of \ref Norgaard2000 "Nørgaard, Poulsen, and Ravn (2000)" do. A
  * sigma-point method (Unscented, Cubature, SphericalSimplex, GaussHermite) spreads its points from the factor itself
  * (Transform::root()) and triangularizes their weighted deviations with the noise root (\ref VanDerMerwe2001 "van der
- * Merwe and Wan (2001)"); a negative center weight, which only an Unscented with
+ * Merwe and Wan (2001)", Algorithm 3.1, eqs. (17) and (20)); a negative center weight, which only an Unscented with
  * \f$ \alpha < 1 \f$ and a small
  * \f$ \beta \f$ gives, has its term subtracted from the formed covariance, which is then
- * factorized and may fail. Any other method propagates through
+ * factorized and may fail, where their eq. (21) downdates the factor by it. Any other method propagates through
  * the covariance and factorizes the result, as does any step given a linearizedAbout() reference
  * first among \a inputs [linearization-reference].
  *

@@ -173,9 +173,9 @@ struct GaussianMixturePropagatedJoint
  * and reweighted by the IMM's likelihood \f$ \log \sum_m \mu_m \, p(z \mid m) \f$: a mixture of
  * IMM filters (decisions.md [filters-and-recursions]).
  *
- * The %Gaussian sum filter of \ref Alspach1972 "Alspach and Sorenson (1972)", with the component
- * reduction left to the caller (\ref Upkeep); with hybrid components, its components are
- * mode-matched as the %Gaussian mixture filter for jump Markov systems of
+ * The %Gaussian sum filter of \ref Alspach1972 "Alspach and Sorenson (1972)", §III, eqs. (3.3) and (3.4),
+ * under any method, with the component reduction left to the caller (\ref Upkeep); with hybrid components, its
+ * components are mode-matched as the %Gaussian mixture filter for jump Markov systems of
  * \ref Pasha2009 "Pasha, Vo, Tuan, and Ma (2009)" carries each target's.
  *
  * The policy reduces each component's branches, one per measurement-noise component. Collapse

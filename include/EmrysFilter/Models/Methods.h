@@ -622,7 +622,8 @@ unscented()
  * standard deviations along each column of the root whatever \f$ L \f$ is, and their fourth moment
  * along each column is a %Gaussian's, 3.
  *
- * The choice of \f$ \kappa \f$ for a %Gaussian input of \ref Julier2004 "Julier and Uhlmann (2004)"
+ * The choice of \f$ \kappa \f$ for a %Gaussian input of \ref Julier2004 "Julier and Uhlmann (2004)",
+ * whose Appendix II gives it as the center weight \f$ W^{(0)} = 1 - L / 3 \f$
  * (\ref Sarkka2013 "Särkkä (2013)", §6.5, at equation (6.45)).
  * The center point's weight is \f$ 1 - L / 3 \f$, negative over more than three coordinates, so the
  * covariance is a difference of positive terms there and can be indefinite; a square-root form
@@ -725,10 +726,10 @@ cubature()
  * symmetric sets match them.
  *
  * The spherical simplex set of \ref Julier2003 "Julier (2003)", by the construction of \ref Julier2004 "Julier and
- * Uhlmann (2004)", which places all but the center at one distance from it,
- * \f$ \sqrt{L / (1 - W_0)} \f$. No free description of the construction has been read, and the
- * original has not been. The output mean is a tangent-space mean about the center's output
- * (decisions.md [sigma-point-sets]). Its parameter is a compile-time constant, as Unscented's are.
+ * Uhlmann (2004)", Appendix III, which places all but the center at one distance from it,
+ * \f$ \sqrt{L / (1 - W_0)} \f$. No free source describes the construction. The output mean is a
+ * tangent-space mean about the center's output (decisions.md [sigma-point-sets]). Its parameter is a
+ * compile-time constant, as Unscented's are.
  *
  * \tparam CenterWeight  \f$ W_0 \f$, the center point's weight, in \f$ [0, 1) \f$
  */
@@ -747,7 +748,7 @@ struct SphericalSimplex
     }
 
     /** Fills \a points, \f$ n \times (n + 2) \f$, with the center, then the \f$ n + 1 \f$ points of the
-     * recursion of \ref Julier2004 "Julier and Uhlmann (2004)", whose coordinate
+     * recursion of \ref Julier2004 "Julier and Uhlmann (2004)", Appendix III, step 4, whose coordinate
      * \f$ j \f$ is \f$ -1 / \sqrt{j (j + 1) W_1} \f$ at points 1 to \f$ j \f$,
      * \f$ j / \sqrt{j (j + 1) W_1} \f$ at point \f$ j + 1 \f$, and zero after, and \a weights with
      * \f$ W_0 \f$ and \f$ W_1 = (1 - W_0) / (n + 1) \f$, over \f$ n > 0 \f$ coordinates.
