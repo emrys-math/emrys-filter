@@ -30,5 +30,10 @@ vcpkg_cmake_install()
 # the user's pages, and the examples [cmake-package].
 
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug")
-vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")
+# A release before NOTICE was added has only LICENSE.
+set(copyright_files "${SOURCE_PATH}/LICENSE")
+if(EXISTS "${SOURCE_PATH}/NOTICE")
+    list(APPEND copyright_files "${SOURCE_PATH}/NOTICE")
+endif()
+vcpkg_install_copyright(FILE_LIST ${copyright_files})
 file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")

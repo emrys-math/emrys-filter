@@ -161,4 +161,4 @@ The road to 1.0 implements a large set of features first, so that the API is sha
 
 To report a bug, open a [Bug report](https://github.com/emrys-math/emrys-filter/issues/new?template=bug-report.yml) issue with a short program that shows it. Report a vulnerability privately instead, as [SECURITY.md](SECURITY.md) says. The library implements algorithms from the public literature, so a feature request names the paper it would implement; see [CONTRIBUTING.md](CONTRIBUTING.md). To cite the library, use `CITATION.cff` or its DOI, [10.5281/zenodo.24195424](https://doi.org/10.5281/zenodo.24195424), which resolves to the latest release. To take the library to another language, or to C++20 or C++17, start from [docs/porting.md](docs/porting.md).
 
-Apache License 2.0 with LLVM Exceptions ([LICENSE](LICENSE)). Copyright (c) 2026 Jay Moore.
+Apache License 2.0 with LLVM Exceptions ([LICENSE](LICENSE)); [NOTICE](NOTICE) says who holds any copyright.
