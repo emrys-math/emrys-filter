@@ -4,7 +4,8 @@
  * Execution policies (decisions.md [execution-policies]): execution::sequential, the ExecutionPolicy concept, and the
  * `internal` primitives that every loop over a run-time count of elements runs through, a for-each
  * over indices or over chunks, a reduction, a scan, a gather, a compaction, and a fill, with the
- * iterators they run over, one over indices and one over elements a view makes when read. Nothing
+ * iterators they run over, one over indices and one over elements a view makes when read; and batched(), the named
+ * argument of a function that takes every element at once, which a model's function and a resampler's take. Nothing
  * here includes \c \<execution\>: where oneTBB is installed, GCC's library would then make every
  * program that includes this library link TBB, whether or not it passes a policy. Read Time.h
  * next.
@@ -398,6 +399,64 @@ concept UserPolicyWithAllocator =
 template <typename P>
 concept ExecutionPolicy = std::same_as<std::remove_cvref_t<P>, execution::Sequential>
                        || internal::UserExecutionPolicy<P> || internal::StandardExecutionPolicy<P>;
+
+namespace internal
+{
+
+/** The most points a batched function is given in one call where batched() is given no size:
+ * enough that a call's fixed cost is paid a few times over a million particles, few enough that a
+ * batch's input and output, tens of bytes a point, stay in cache.
+ */
+inline constexpr Eigen::Index defaultBatchSize = 65536;
+
+}  // namespace internal
+
+/** \ingroup Models
+ * \brief The named argument that a function takes every point at once, made by batched()
+ * (decisions.md [batched-functions], [argument-wrappers]).
+ */
+struct Batched
+{
+    Eigen::Index size = internal::defaultBatchSize;  ///< the most points of a call, at least one
+};
+
+/** \ingroup NamedArguments
+ * \returns the named argument that the function of the model, log-likelihood, or transform it is
+ * given to takes every point at once, at most 65536 in one call: a measurement model's
+ * <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>, or a
+ * log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
+ * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
+ * contract: the columns of one call may come from several sigma-point sets, mixture components,
+ * particles, or repetitions of onEach(), and their number is any from one to the most allowed. A
+ * method that needs a Jacobian differentiates the function in the autodiff scalar, or,
+ * with writesJacobians() beside it, reads the Jacobians the function writes.
+ *
+ * \code
+ * auto const range = Emrys::logLikelihood(
+ *     [](auto const & inSpace, auto const & X, auto const & z, auto & Y) {
+ *       values(Y) = -0.5 * (block<Position>(inSpace, X).colwise().norm().array() - z(0)).square().matrix()
+ *                   / variance;
+ *     },
+ *     Emrys::batched());
+ * \endcode
+ */
+[[nodiscard]] constexpr Batched
+batched()
+{
+    return {};
+}
+
+/** \ingroup NamedArguments
+ * \returns batched() with at most \a size points in one call: a run-time value, to be tuned to the
+ * function, larger where a call has a fixed cost such as a lock or a device's dispatch and smaller
+ * where a point's input and output are large
+ */
+[[nodiscard]] constexpr Batched
+batched(Eigen::Index size)
+{
+    EMRYS_FILTER_ASSERT(size > 0 && "a batch holds at least one point");
+    return Batched{size};
+}
 
 namespace internal
 {

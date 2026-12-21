@@ -29,6 +29,7 @@ Every change a user can see, newest first. Versions follow [Semantic Versioning]
 - After an assertion on an index's range where the index then reads or writes memory, the headers assume the bound with `[[assume]]` (decisions.md [assumed-preconditions], [#148](https://github.com/emrys-math/emrys-filter/issues/148)). Such a call with an out-of-range index was already undefined. A call that only computes with the index, such as `DiscreteProduct::coordinates()`, stays defined after a failed assertion under an `EMRYS_FILTER_ASSERT` hook that reports and returns, as does one after a failed assertion on a floating-point value.
 - A staged step, in which a mixture's components or a Rao-Blackwellized filter's particles or cells call a `batched()` function together, gives each the result its step alone gives to within rounding, where it was documented as bitwise the same (decisions.md [batched-functions]). The compiler may order or fuse the two paths' arithmetic differently, as GCC does on Arm at `-O2`.
 - **Breaking:** `operator|` on `StepCaches` and `PoseGroup::hasChildren()` are `consteval`: a set of caches is a template argument (`stepCaches<...>`, `FixedStepModel`), and whether a pose has children is fixed by its type. A call of either at run time is now a compile error; give it in a `constexpr` variable instead.
+- `batched()` is declared in `Core/Execution.h`, which `Models/Batched.h` includes, so that a resampler takes it as a model does. Its name and use are unchanged.
 
 ### Fixed
 

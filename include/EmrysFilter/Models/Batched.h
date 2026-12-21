@@ -1,9 +1,9 @@
 #pragma once
 
 /** \file
- * Batched functions (decisions.md [batched-functions]): batched(), the named argument of a model that its
- * function takes every point at once, as the columns of a matrix, and writes one output, with the most
- * points it is given in one call; internal::BatchedFunction, the function so called, which also carries
+ * Batched functions (decisions.md [batched-functions]), given batched() (Core/Execution.h), the named argument of a
+ * model that its function takes every point at once, as the columns of a matrix, and writes one output, with the
+ * most points it is given in one call: internal::BatchedFunction, the function so called, which also carries
  * writesJacobians() and returnsIncrement(); and BatchedOutput, the output the library provides, sized once for
  * the batch and for the blocks whose Jacobians it uses. Read NamedArguments.h next.
  */
@@ -19,6 +19,7 @@
 
 #include <unsupported/Eigen/AutoDiff>
 
+#include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
@@ -30,64 +31,6 @@
 
 namespace Emrys
 {
-
-namespace internal
-{
-
-/** The most points a batched function is given in one call where batched() is given no size:
- * enough that a call's fixed cost is paid a few times over a million particles, few enough that a
- * batch's input and output, tens of bytes a point, stay in cache.
- */
-inline constexpr Eigen::Index defaultBatchSize = 65536;
-
-}  // namespace internal
-
-/** \ingroup Models
- * \brief The named argument that a model's function takes every point at once, made by batched()
- * (decisions.md [batched-functions], [argument-wrappers]).
- */
-struct Batched
-{
-    Eigen::Index size = internal::defaultBatchSize;  ///< the most points of a call, at least one
-};
-
-/** \ingroup NamedArguments
- * \returns the named argument that the function of the model, log-likelihood, or transform it is
- * given to takes every point at once, at most 65536 in one call: a measurement model's
- * <tt>h(inSpace, outSpace, X, Y)</tt>, a process model's <tt>f(inSpace, outSpace, X, dt, Y)</tt>, or a
- * log-likelihood's <tt>g(inSpace, X, z, Y)</tt>, which writes one log-likelihood per column. Column
- * \f$ j \f$ of what it writes depends only on column \f$ j \f$ of \c X, which is the user's
- * contract: the columns of one call may come from several sigma-point sets, mixture components,
- * particles, or repetitions of onEach(), and their number is any from one to the most allowed. A
- * method that needs a Jacobian differentiates the function in the autodiff scalar, or,
- * with writesJacobians() beside it, reads the Jacobians the function writes.
- *
- * \code
- * auto const range = Emrys::logLikelihood(
- *     [](auto const & inSpace, auto const & X, auto const & z, auto & Y) {
- *       values(Y) = -0.5 * (block<Position>(inSpace, X).colwise().norm().array() - z(0)).square().matrix()
- *                   / variance;
- *     },
- *     Emrys::batched());
- * \endcode
- */
-[[nodiscard]] constexpr Batched
-batched()
-{
-    return {};
-}
-
-/** \ingroup NamedArguments
- * \returns batched() with at most \a size points in one call: a run-time value, to be tuned to the
- * function, larger where a call has a fixed cost such as a lock or a device's dispatch and smaller
- * where a point's input and output are large
- */
-[[nodiscard]] constexpr Batched
-batched(Eigen::Index size)
-{
-    EMRYS_FILTER_ASSERT(size > 0 && "a batch holds at least one point");
-    return Batched{size};
-}
 
 namespace internal
 {
