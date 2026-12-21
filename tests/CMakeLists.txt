@@ -125,6 +125,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
   emrys_filter_unit_tests(emrys_filter_filter_tests
     Filters/kalman_filter.cpp
     Filters/sage_husa.cpp
+    Filters/adaptive_noise_consistency.cpp
     Filters/consider_consistency.cpp
     Filters/info_filter.cpp
     Filters/info_filter_sigma_points.cpp
@@ -383,6 +384,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     allocation_point_sets.cpp
     allocation_smoothers.cpp
     allocation_iterated.cpp
+    allocation_adaptive.cpp
     allocation_numerics.cpp
     allocation_forms.cpp
     allocation_form_filters.cpp

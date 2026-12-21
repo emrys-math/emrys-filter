@@ -1337,7 +1337,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** The posterior as a member of the update's result, which every filter's result type would carry. A method holding the estimate, which would make a method hold the problem's data. `methods::studentT(nu)` on Gaussian noise, which puts a sensor's parameter in the algorithm and gives the particle filters a second spelling of one sensor. A Student-t filter state (Roth, Özkan, and Gustafsson), which is not a variational method.
 
-**Evidence.** `tests/Models/adaptive_noise.cpp` checks each algorithm against hand code of the paper's equations, `tests/Filters/sage_husa.cpp` the Sage-Husa recursion, `tests/Distributions/noise_priors.cpp` the priors, and the refusals are negative compile tests.
+**Evidence.** `tests/Models/adaptive_noise.cpp` checks each algorithm against hand code of the paper's equations, `tests/Filters/sage_husa.cpp` the Sage-Husa recursion and its guard, against the original's indefinite estimates, `tests/Filters/adaptive_noise_consistency.cpp` the consistency of the adapted filters over Monte Carlo runs, where Sage-Husa's is underconfident by its guard, `tests/allocation_adaptive.cpp` that they allocate nothing, `tests/Distributions/noise_priors.cpp` the priors, and the refusals are negative compile tests.
 
 **Where.** `Models/AdaptiveNoise.h`, `Models/Methods.h`, `Models/Measurement.h`, `Distributions/InverseGamma.h`, `Distributions/InverseWishart.h`, `Filters/SageHusa.h`.
 

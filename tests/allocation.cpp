@@ -3,12 +3,12 @@
 // allocate nothing once warmed up. Its steps under Linearized, Unscented, and the point sets, with a fixed-step model,
 // a user's models over a bounded block, and an update of one repetition of a bounded repeated block are in
 // allocation_point_sets.cpp, the smoothers and the hidden Markov filter in allocation_smoothers.cpp, the iterated
-// updates in allocation_iterated.cpp, the roots, solves, second differences, Hessians, splitting, bounds, and
-// divergences in allocation_numerics.cpp, the other forms in allocation_forms.cpp, allocation_form_filters.cpp,
-// allocation_info_filters.cpp, and allocation_form_blocks.cpp, the mixture filters in allocation_mixtures.cpp, and the
-// particle filters in allocation_particles.cpp. These files are their own test target, built with
-// EIGEN_RUNTIME_NO_MALLOC so that every translation unit sees the same Eigen, and this one replaces the global
-// operator new to count what the standard containers ask of the heap.
+// updates in allocation_iterated.cpp, the adapted noises in allocation_adaptive.cpp, the roots, solves, second
+// differences, Hessians, splitting, bounds, and divergences in allocation_numerics.cpp, the other forms in
+// allocation_forms.cpp, allocation_form_filters.cpp, allocation_info_filters.cpp, and allocation_form_blocks.cpp, the
+// mixture filters in allocation_mixtures.cpp, and the particle filters in allocation_particles.cpp. These files are
+// their own test target, built with EIGEN_RUNTIME_NO_MALLOC so that every translation unit sees the same Eigen, and
+// this one replaces the global operator new to count what the standard containers ask of the heap.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>

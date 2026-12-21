@@ -31,10 +31,11 @@ namespace Emrys
  * noise is scaled by the ratio of the two sides (eqs. 24 and 25). After the update,
  * \f[ Q_k = (1 - d_k) Q_{k-1} + d_k (K e_k e_k^T K^T + P_{k|k}) \f]
  * (eq. 12), with \f$ K e_k \f$ the step of the mean. Each of these drops a term the original recursion
- * subtracts (eqs. 6 and 10, of \ref Sage1969 "Sage and Husa 1969"), which can make it indefinite. The
- * first update keeps \f$ R_0 \f$. Li et al. also adapt \f$ b \f$ from the residuals (eqs. 19 to 21); this
- * keeps it fixed, as eq. 11 has it. \f$ H P H^T \f$ is the method's covariance of the predicted
- * measurement, from the innovation covariance less \f$ R \f$.
+ * subtracts (eqs. 6 and 10, of \ref Sage1969 "Sage and Husa 1969"), which can make it indefinite. Without
+ * the term \f$ F P_{k-1|k-1} F^T \f$ that eq. 10 subtracts, \f$ Q_k \f$ is too large and can keep growing over a
+ * long run, so the filter is underconfident. The first update keeps \f$ R_0 \f$. Li et al. also adapt
+ * \f$ b \f$ from the residuals (eqs. 19 to 21); this keeps it fixed, as eq. 11 has it. \f$ H P H^T \f$ is
+ * the method's covariance of the predicted measurement, from the innovation covariance less \f$ R \f$.
  *
  * \code
  * auto adaptive = SageHusa<State, Linear<2>>{Q0, R0, 0.97};

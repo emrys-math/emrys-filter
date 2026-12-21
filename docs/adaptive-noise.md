@@ -28,7 +28,7 @@ auto const updated = filter.update(
         Emrys::measurementNoise(noise, Emrys::forgetting(0.98))));
 ```
 
-`variationalBayes()` repeats the update of the method inside it, `Emrys::methods::linearized()` by default or a sigma-point method, five times by default. With an `InverseWishart` noise, `Emrys::uncertainPrediction(tau)` also takes the predicted covariance as uncertain, by `tau` degrees of freedom, which is Huang et al. (2018), for a linear model written by `Emrys::affine()`; it helps when the process noise is unknown too. A covariance given to `measurementNoise()` instead of a distribution replaces the model's noise for that update, under any method.
+`variationalBayes()` repeats the update of the method inside it, `Emrys::methods::linearized()` by default or a sigma-point method, five times by default. With an `InverseWishart` noise, `Emrys::uncertainPrediction(tau)` also takes the predicted covariance as uncertain, by `tau` degrees of freedom, which is Huang et al. (2018), for a linear model written by `Emrys::affine()`. It estimates no process noise, and needs the model's to be near the truth: where that is somewhat too small, the estimates of the state and of the measurement noise improve, but the filter's covariance stays too small, and where it is right, leave `uncertainPrediction()` out, since it then takes the measurement noise as smaller than it is. A covariance given to `measurementNoise()` instead of a distribution replaces the model's noise for that update, under any method.
 
 ## Outliers
 
@@ -76,5 +76,7 @@ filter.propagate(1.0, Emrys::processNoise(adaptive.processNoise()));
 auto const updated =
     adaptive.update(filter, Emrys::methods::linearized(), gps, z);
 ```
+
+The guards cost accuracy. The estimate of the process noise holds the propagated covariance as well, so it is too large and can keep growing over a long run, and the filter is underconfident: its covariance overstates its errors. Use `SageHusa` where the process noise could be far too small, which it corrects, and not where the process noise is roughly known; there, adapt the measurement noise alone, as above.
 
 Sage-Husa has no prior and no posterior to check, and can follow a wrong model as readily as a changed sensor, so check the filter's consistency ([checking.md](checking.md)) as with any other.

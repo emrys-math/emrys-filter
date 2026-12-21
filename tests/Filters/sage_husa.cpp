@@ -1,11 +1,13 @@
 // SageHusa (decisions.md [adaptive-noise]): the estimates of Q and R kept beside a KalmanFilter over steps of a
 // constant-velocity model with a position fix, against hand code of Li, Zhan, and Feng's eqs. 11, 12, 18, 24, and
-// 25, an outlier among the fixes to scale R; and a refused update leaving the estimates unchanged. Header under
-// test: Filters/SageHusa.h.
+// 25, an outlier among the fixes to scale R; the first update keeping the starting R; and the estimates staying
+// positive definite where the original recursion, eqs. 3 to 11, goes indefinite. Header under test: Filters/SageHusa.h.
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/SageHusa.h>
 #include <EmrysFilter/Models/AdaptiveNoise.h>
+
+#include <Eigen/Eigenvalues>
 
 #include <gtest/gtest.h>
 
@@ -98,6 +100,46 @@ struct Hand
     }
 };
 
+// The smallest eigenvalue of the symmetric m.
+template <typename Matrix>
+double
+smallestEigenvalue(Matrix const & m)
+{
+    return Eigen::SelfAdjointEigenSolver<Matrix>{m, Eigen::EigenvaluesOnly}.eigenvalues()(0);
+}
+
+// The original recursion, Li, Zhan, and Feng's eqs. 3 to 11, which subtracts H P H^T from R's term and F P F^T from
+// Q's; the gain takes the last R, as eq. 7 has it.
+struct Unguarded
+{
+    Vector4 mean;
+    Matrix4 cov;
+    Matrix4 q;
+    Eigen::Matrix2d r;
+    double b;
+    int count = 0;
+
+    void
+    step(Eigen::Vector2d const & z)
+    {
+        Matrix4 const f = transition();
+        Matrix4 const moved = f * cov * f.transpose();
+        Matrix4 const predicted = moved + q;
+        mean = f * mean;
+        ++count;
+        double const d = (1.0 - b) / (1.0 - std::pow(b, count));
+        Eigen::Vector2d const e = z - fixJacobian * mean;
+        Eigen::Matrix2d const explained = fixJacobian * predicted * fixJacobian.transpose();
+        Eigen::Matrix<double, 4, 2> const k = predicted * fixJacobian.transpose() * (explained + r).inverse();
+        r = (1.0 - d) * r + d * (e * e.transpose() - explained);
+        Matrix4 const left = Matrix4::Identity() - k * fixJacobian;
+        cov = left * predicted * left.transpose() + k * r * k.transpose();
+        Vector4 const step = k * e;
+        mean += step;
+        q = (1.0 - d) * q + d * (step * step.transpose() + cov - moved);
+    }
+};
+
 Matrix4 const q0 = Vector4{0.02, 0.02, 0.1, 0.1}.asDiagonal();
 double const forgettingFactor = 0.96;
 
@@ -143,4 +185,27 @@ TEST(SageHusa, TheFirstUpdateKeepsTheStartingR)
     filter.propagate(timeStep, processNoise(adaptive.processNoise()));
     ASSERT_TRUE(adaptive.update(filter, methods::linearized(), bareFix, fixes[0]));
     EXPECT_LT((adaptive.measurementNoise() - fixNoise).norm(), 1e-15);
+}
+
+// The original recursion makes R and Q indefinite at the first fix, where d_1 = 1 and R_1 = e e^T - H P H^T is a matrix
+// of rank one less a positive definite one, whatever the fix, and Q stays indefinite over the run. SageHusa's estimates
+// stay positive definite at every step of the same run.
+TEST(SageHusa, TheGuardHoldsWhereTheOriginalRecursionGoesIndefinite)
+{
+    auto adaptive = SageHusa<State, Linear<2>>{q0, fixNoise, forgettingFactor};
+    auto filter = KalmanFilter{makeModel(), makeInitial()};
+    Unguarded original{makeInitial().mean(), full(makeInitial()), q0, fixNoise, forgettingFactor};
+    for (auto const & z : fixes)
+    {
+        filter.propagate(timeStep, processNoise(adaptive.processNoise()));
+        ASSERT_TRUE(adaptive.update(filter, methods::linearized(), bareFix, z));
+        EXPECT_GT(smallestEigenvalue(adaptive.measurementNoise()), 0.0);
+        EXPECT_GT(smallestEigenvalue(adaptive.processNoise()), 0.0);
+        original.step(z);
+        if (original.count == 1)
+        {
+            EXPECT_LT(smallestEigenvalue(original.r), -1.0);
+        }
+        EXPECT_LT(smallestEigenvalue(original.q), -1.0);
+    }
 }
