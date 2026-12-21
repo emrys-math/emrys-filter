@@ -11,6 +11,7 @@ The steps of release X.Y.Z, in order. Replace X.Y.Z with the version and P.Q.R w
 
 - [ ] Open the three sweeps from their templates, put each in the milestone, and add each to this issue as a sub-issue: documentation, efficiency, and benchmarks. Each covers what changed since `vP.Q.R` (`git diff vP.Q.R..dev`) and what the previous release's sweep deferred.
 - [ ] **The `ci` stage** on `dev`'s head, as the sweeps open: `gh workflow run CI --ref dev -f all=true`. It runs what no pull request runs, among them clang-tidy, the Release builds, the build without exceptions, and macOS, so a failure there is found while the sweeps run, not after the version commit, and is fixed by a pull request of its own.
+- [ ] **Every test file under the memory limit.** A pull request holds to the limit `ci.yml` sets only the test files it adds or edits, so a header change can push another one over it. `python tools/compile_cost.py build/clang --match tests` compiles each test file without ccache and gives its peak memory; a file over the limit is split by what it instantiates, unless `EXEMPT` in `tools/compile_memory.py` names it with the issue that gives the reason.
 - [ ] Every other issue in the milestone is closed, or moved to a later one by the user.
 - [ ] The three sweeps are closed, in this order: efficiency, so that the benchmarks measure the library at its best; benchmarks, whose results may need documenting; and documentation last, after every change it describes.
 
