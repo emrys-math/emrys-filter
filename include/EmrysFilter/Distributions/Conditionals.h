@@ -692,33 +692,27 @@ private:
     Buffer<ConditionalType, Allocator> m_scratch;  ///< distributions being rebuilt by select(), swapped in when done
 };
 
-/** \returns \a f applied to point \a i of \a points: its value as a vector, or as a %Gaussian
- * with its kernel covariance if it has one.
+/** \returns \a f applied to point \a i of \a points: its value, as a vector.
+ *
+ * An update given the point takes the value alone, whatever the point's kernel: the measurement is evaluated at
+ * the point, as in the point-mass update of \ref Bucy1971 "Bucy and Senne (1971)", and a cell's extent enters no
+ * update (decisions.md [rb-point-mass]). A caller who wants it accounted for gives the rest a block of the offset
+ * within the cell and considers it, or widens the measurement's noise.
  *
  * \a Points describes the points of a Rao-Blackwellized state: <tt>space()</tt>,
  * <tt>pinnedSpace()</tt>, <tt>restSpace()</tt>, <tt>pinnedRows()</tt>, <tt>restIndices()</tt>,
  * <tt>pinnedDifferenceRows()</tt>, <tt>restDifferenceIndices()</tt>, <tt>size()</tt>,
  * and <tt>center(i)</tt>, with the types \c SpaceType, \c PathType, \c PinnedSpace, and \c Scalar,
- * and \c HasKernels, whether a point may have a kernel covariance. Points that may also have
- * <tt>pinnedSpace()</tt> and <tt>kernel(i)</tt>, a pointer to the point's covariance or null;
- * particles are point masses, known at compile time.
+ * and \c HasKernels, whether a point may have a kernel covariance, which the collapse reads. Points that may
+ * also have <tt>kernel(i)</tt>, a pointer to the point's covariance or null; particles are point masses, known at
+ * compile time.
  */
 template <typename Points, typename F>
 [[nodiscard]] auto
 withPoint(Points const & points, Eigen::Index i, F && f)
 {
-    using Scalar = typename Points::Scalar;
-    using PinnedVector = typename Moments<typename Points::PinnedSpace, Scalar>::VectorType;
-    PinnedVector center = points.center(i);
-    if constexpr (Points::HasKernels)
-    {
-        if (auto const * kernel = points.kernel(i))
-        {
-            return f(
-                GaussianParams<typename Points::PinnedSpace, Scalar>{points.pinnedSpace(), std::move(center), *kernel}
-            );
-        }
-    }
+    using PinnedVector = typename Moments<typename Points::PinnedSpace, typename Points::Scalar>::VectorType;
+    PinnedVector const center = points.center(i);
     return f(center);
 }
 

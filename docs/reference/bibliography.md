@@ -28,6 +28,9 @@ M. Athans, R. Wishner, and A. Bertolini. Suboptimal state estimation for continu
 \anchor Athans1977
 M. Athans, D. Castañon, K.-P. Dunn, C. S. Greene, W. H. Lee, N. R. Sandell, Jr., and A. S. Willsky. The stochastic control of the F-8C aircraft using a multiple model adaptive control (MMAC) method—Part I: Equilibrium flight. *IEEE Transactions on Automatic Control*, 22(5):768–780, 1977. [doi:10.1109/tac.1977.1101599](https://doi.org/10.1109/tac.1977.1101599). Free: [PDF, scan](https://willsky.lids.mit.edu/publ_pdfs/19_pub_IEEE.pdf).
 
+\anchor Aughenbaugh2010
+J. M. Aughenbaugh and B. R. La Cour. Measurement-guided likelihood sampling for grid-based Bayesian tracking. *Journal of Advances in Information Fusion*, 5(2):108–126, 2010. No DOI. §2.4, eq. (2), updates a grid cell's probability by the likelihood integrated over the cell, the density uniform within it, rather than evaluated at its center; the library evaluates at the center [rb-point-mass], and the integral is an open question of the Rao-Blackwellized filters' design review. Free: [PDF](https://confcats_isif.s3.amazonaws.com/web-files/journals/entries/309_1_art_10_4941.pdf).
+
 \anchor Barber2006
 D. Barber. Expectation correction for smoothed inference in switching linear dynamical systems. *Journal of Machine Learning Research*, 7:2515–2540, 2006. No DOI. Section 2.2 is the backward pass; (12) and (13) give the smoothed switch given the next one, and the mean approximation evaluates the average in (12) at the mean of the smoothed %Gaussian. Free: [JMLR](https://jmlr.org/papers/v7/barber06a.html).
 

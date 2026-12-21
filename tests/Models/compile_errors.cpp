@@ -2779,7 +2779,7 @@ squareRootInformationConsider()
 );
 #endif
 
-#if defined(GIVEN_BLOCK_CONSIDER)  // static_assert: Measurement.h: an update given a block, as a Rao-Blackwellized
+#if defined(GIVEN_BLOCK_CONSIDER)  // static_assert: Measurement.h: consider() names blocks of the rest
 [[maybe_unused]] void
 givenBlockConsider()
 {
@@ -2798,7 +2798,7 @@ givenBlockConsider()
             methods::linearized(),
             velocityOf,
             Eigen::Vector2d::Zero(),
-            Emrys::consider(Emrys::path<Velocity>)
+            Emrys::consider(Emrys::path<Position>)
         ),
         Emrys::given<Position>(State{}, position)
     );

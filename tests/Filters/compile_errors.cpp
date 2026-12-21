@@ -955,20 +955,44 @@ sqrtImmGates()
 
 // The consider update's refusals [consider-states].
 
-#if defined(RB_SHARED_CONSIDER)  // static_assert: RbUpdate.h: an update given a block, as a Rao-Blackwellized
+#if defined(RB_CONSIDER_GIVEN_BLOCK)  // static_assert: RbUpdate.h: consider() names blocks of the rest
 [[maybe_unused]] void
-rbSharedConsider()
+rbConsiderGivenBlock()
 {
     auto filter = makeRbParticle();
-    auto const velocityOf = []<typename T>(auto const & inSpace, auto const &, auto const & x) {
-        return Eigen::Matrix<T, 2, 1>{Emrys::block<Velocity>(inSpace, x)};
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            Emrys::methods::linearized(),
+            Emrys::measurementModel(
+                readPosition,
+                Emrys::reads(Emrys::path<Position>),
+                Emrys::additiveNoise(makeNoise())
+            ),
+            Eigen::Vector2d::Zero(),
+            Emrys::consider(Emrys::path<Position>)
+        )
+    );
+}
+#endif
+
+#if defined(POINT_MASS_CONSIDER)  // static_assert: RbPointMassFilter.h: a PointMassFilter has no Gaussian part
+[[maybe_unused]] void
+pointMassConsider()
+{
+    using Whole = Emrys::Composite<Position>;
+    auto filter = Emrys::PointMassFilter{
+        Emrys::regularGrid<Position>(Whole{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4})
     };
     [[maybe_unused]] auto const updated = filter.update(
         Emrys::observe(
             Emrys::methods::linearized(),
-            Emrys::measurementModel(velocityOf, Emrys::reads(Emrys::path<Velocity>), Emrys::additiveNoise(makeNoise())),
+            Emrys::measurementModel(
+                readPosition,
+                Emrys::reads(Emrys::path<Position>),
+                Emrys::additiveNoise(makeNoise())
+            ),
             Eigen::Vector2d::Zero(),
-            Emrys::consider(Emrys::path<Velocity>)
+            Emrys::consider(Emrys::path<Position>)
         )
     );
 }

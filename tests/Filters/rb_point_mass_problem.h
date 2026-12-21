@@ -119,9 +119,11 @@ makeRange(double z, Eigen::Vector2d const & beacon, Method const & method = {}, 
     return observe(method, range, Vector1{z}, args...);
 }
 
-// The same range for a known position, as a measurement of the bias alone.
-inline auto
-makeRangeAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p)
+// The same range for a known position, as a measurement of the bias alone, with any further arguments of
+// observe().
+template <typename... Args>
+auto
+makeRangeAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p, Args const &... args)
 {
     auto const range = Emrys::measurementModel(
         [r = (p - beacon).norm()]<typename T>(auto const & inSpace, auto const &, auto const & x) {
@@ -130,7 +132,7 @@ makeRangeAt(double z, Eigen::Vector2d const & beacon, Eigen::Vector2d const & p)
         Emrys::reads(Emrys::path<Bias>),
         additiveNoise(rangeNoise())
     );
-    return observe(methods::linearized(), range, Vector1{z});
+    return observe(methods::linearized(), range, Vector1{z}, args...);
 }
 
 inline GaussianParams<Rest>

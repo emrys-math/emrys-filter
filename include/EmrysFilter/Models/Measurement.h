@@ -2750,9 +2750,9 @@ updateBranchesWith(
     );
     static_assert(!internal::isIterated<typename R::Method>, "an update given a block does not support Iterated yet");
     static_assert(
-        !hasConsider<R>,
-        "an update given a block, as a Rao-Blackwellized filter's, does not consider blocks yet (decisions.md "
-        "[consider-states])"
+        !considersInto<typename R::ConsiderType, P>,
+        "consider() names blocks of the rest, the Gaussian part; the given block is known at each point, and "
+        "there is nothing of it to consider (decisions.md [consider-states])"
     );
     EMRYS_FILTER_ASSERT(
         prior.valueDimension() == f.restSize() && "the prior must cover the state outside the given block"

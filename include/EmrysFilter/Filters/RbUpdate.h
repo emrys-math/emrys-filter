@@ -203,17 +203,16 @@ updateGivenShared(
     );
     static_assert(!isIterated<typename R::Method>, "an update given a block does not support Iterated yet");
     static_assert(
-        !hasConsider<R>,
-        "an update given a block, as a Rao-Blackwellized filter's, does not consider blocks yet (decisions.md "
-        "[consider-states])"
+        !considersInto<typename R::ConsiderType, typename Points::PathType>,
+        "consider() names blocks of the rest, the Gaussian part; the given block is known at each point, and "
+        "there is nothing of it to consider (decisions.md [consider-states])"
     );
     EMRYS_FILTER_ASSERT(
         conditionals.size() == points.size() && conditionals.size() > 0
         && "give one Gaussian per point, and at least one point"
     );
     auto const prior = conditionals.conditional(reference);
-    // A point with a kernel is a second uncertain input, which holds the part of the output covariance it
-    // explains; one without has none, and is given it as zero, for one type.
+    // The reference point's value, its cell's center, given as known (decisions.md [rb-point-mass]).
     auto const predicted = withPoint(points, reference, [&](auto const & pinned) {
         return holdingInputs(transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), pinned));
     });
@@ -232,7 +231,7 @@ updateGivenShared(
     auto const & cholesky = *factored;
     // With nothing left Gaussian, only the likelihoods remain; MSVC can't form an empty gain.
     constexpr bool NothingLeft = std::remove_cvref_t<decltype(cross)>::RowsAtCompileTime == 0;
-    auto const gain = [&] {
+    auto const fullGain = [&] {
         if constexpr (NothingLeft)
         {
             return cross;
@@ -243,6 +242,22 @@ updateGivenShared(
                 cholesky,
                 predicted.crossCovariance().transpose()
             );
+        }
+    }();
+    // The blocks considered keep their prior mean and covariance: the means move by the gain with their
+    // rows zeroed, and the covariance is restored over them (decisions.md [consider-states]).
+    constexpr bool Considers = hasConsider<R> && !NothingLeft;
+    auto const considered = consideredRows(resolved, prior.space());
+    auto const & gain = [&]() -> decltype(auto) {
+        if constexpr (Considers)
+        {
+            auto zeroed = fullGain;
+            zeroConsideredRows(zeroed, considered);
+            return zeroed;
+        }
+        else
+        {
+            return (fullGain);
         }
     }();
     Eigen::Index const m = y.differenceDimension();
@@ -321,14 +336,29 @@ updateGivenShared(
             auto & shared = posterior.sharedCovariance();
             shared = prior.covarianceLower();
             shared.template triangularView<Eigen::StrictlyUpper>() = shared.transpose();
+            [[maybe_unused]] auto const symmetric = [&] {
+                if constexpr (Considers)
+                {
+                    return CovMatrix{shared};
+                }
+                else
+                {
+                    return NoReference{};
+                }
+            }();
+            // These forms subtract the whole gain's term, as Condition.h does, and restore the considered blocks.
             if constexpr (std::is_same_v<Form, updates::Standard>)
             {
-                shared.noalias() -= multiply(gain, cross.transpose());
+                shared.noalias() -= multiply(fullGain, cross.transpose());
             }
             else
             {
-                subtractSymmetricTerm(shared, gain, s);
+                subtractSymmetricTerm(shared, fullGain, s);
                 internal::symmetrize(shared);
+            }
+            if constexpr (Considers)
+            {
+                keepConsideredCovariance(shared, symmetric, considered);
             }
         }
         else
@@ -346,6 +376,10 @@ updateGivenShared(
                     std::move(unexplained)
                 };
             });
+            if constexpr (Considers)
+            {
+                keepConsideredCovariance(posterior.sharedCovariance(), symmetric, considered);
+            }
         }
     }
     return {};
@@ -363,9 +397,8 @@ updateGivenShared(
  * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
  * point's update then linearizes from its own, and is, to within rounding, the one that calls the function.
  * Where stagesPointsUpdate says so, the function is called once per batch of every point's sigma points
- * instead (evaluatePointsForEach(), MeasurementColumns), over the rest and, for a cell with a kernel, the
- * kernel, which every cell of a grid has or none does, so that every point's transform has as many
- * points; each point's update then takes its moments from its own outputs.
+ * instead (evaluatePointsForEach(), MeasurementColumns), over the rest, the point's value known, so that every
+ * point's transform has as many points; each point's update then takes its moments from its own outputs.
  *
  * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
  * through update(prior, measurement, given).
@@ -439,15 +472,7 @@ updateGivenEach(
         {
             auto const wholeStateAt = [&](Eigen::Index i) {
                 return withPoint(points, i, [&, i](auto const & pinned) {
-                    // A cell's point is its kernel, a distribution, evaluated at its mean, its center.
-                    if constexpr (UncertainInput<std::remove_cvref_t<decltype(pinned)>>)
-                    {
-                        return f.wholeState(conditionals.conditional(i).mean(), pinned.mean());
-                    }
-                    else
-                    {
-                        return f.wholeState(conditionals.conditional(i).mean(), pinned);
-                    }
+                    return f.wholeState(conditionals.conditional(i).mean(), pinned);
                 });
             };
             return evaluateEachForUpdate<Scalar>(
@@ -537,8 +562,8 @@ assertReadsPinned()
  *
  * Writes each point's log-likelihood to \a result, with NIS NaN and an innovation of size 0, and
  * nothing else, so that the filter reweights the points and keeps their Gaussians where they are
- * (decisions.md [update-outcomes]). The points are a for-each under \a policy. A point's kernel covariance is
- * ignored: the likelihood is evaluated at its center. A batched likelihood is called once over the
+ * (decisions.md [update-outcomes]). The points are a for-each under \a policy. The likelihood is evaluated
+ * at each point's value, its cell's center (decisions.md [rb-point-mass]). A batched likelihood is called once over the
  * points under Sequential and once per chunk otherwise (decisions.md [batched-functions]).
  *
  * The update of the point-mass filter of \ref Bucy1971 "Bucy and Senne (1971)", each cell's
@@ -598,7 +623,7 @@ updateGivenLikelihood(
 }
 
 /** Updates each point's hybrid in the per-point store \a hybrids where it is, by
- * \a updateOne(hybrid, pinned, oneResult), with the point's value or its kernel as \a pinned (see
+ * \a updateOne(hybrid, pinned, oneResult), with the point's value as \a pinned (see
  * withPoint()) and \a oneResult, an HybridFilterUpdate, reused from point to point, and records in
  * \a likelihoods each point's log-likelihood, the IMM's evidence, and the NIS of its most probable
  * mode after the update, of that mode's most probable branch. A point no mode accepts keeps its

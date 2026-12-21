@@ -1,7 +1,7 @@
 // A batched function called across points and repetitions (#66; [batched-functions]): a Rao-Blackwellized point-mass
 // filter with a shared covariance moves every cell's mean in one call of a batched process model and updates every
-// mean in one call of a batched measurement model, with covariances per cell and kernels too, and each gives, to
-// within rounding, what the same function gives called at one point a call, batched(1); and onEach() calls a batched
+// mean in one call of a batched measurement model, with covariances per cell too, and each gives, to within
+// rounding, what the same function gives called at one point a call, batched(1); and onEach() calls a batched
 // model once over every repetition's columns, with and without the Jacobians it writes, except where it shares a
 // Jacobian and reads an input with a value per repetition. The Rao-Blackwellized particle filter is in
 // batched_across_rb_particles.cpp.
@@ -193,18 +193,13 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPoin
 #endif
 }
 
-// A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own and a kernel, a
-// covariance about the cell's center, updates every cell's Gaussian by the unscented transform over the velocity and
-// the kernel in one call, 25 * (2 * 4 + 1) columns, under Sequential and in parallel; at batched(1), a call per point,
-// the cells' weights, Gaussians, and the update's log-likelihood agree to within rounding.
-TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
+// A Rao-Blackwellized point-mass filter whose 25 cells each have a covariance of their own updates every cell's
+// Gaussian by the unscented transform over the velocity, at the cell's center, in one call of 25 * (2 * 2 + 1)
+// columns, under Sequential and in parallel; at batched(1), a call per point, the cells' weights, Gaussians, and the
+// update's log-likelihood agree to within rounding.
+TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellUpdatesBySigmaPointsInOneCall)
 {
-    auto const grid = Emrys::regularGrid<State, Position>(
-        Eigen::Vector2d{-3, -3},
-        Eigen::Vector2d{2, 2},
-        {5, 5},
-        Eigen::Matrix2d{{0.3, 0.05}, {0.05, 0.2}}
-    );
+    auto const grid = Emrys::regularGrid<State, Position>(Eigen::Vector2d{-3, -3}, Eigen::Vector2d{2, 2}, {5, 5});
     auto const rest =
         GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}};
     auto const z = Eigen::Matrix<double, 1, 1>{0.8};
@@ -222,11 +217,11 @@ TEST(BatchedAcross, RbPointMassFilterWithKernelsUpdatesBySigmaPointsInOneCall)
         return std::pair{std::move(filter), updated.has_value() ? updated->logLikelihood() : 0.0};
     };
     auto const [single, singleLogLikelihood] = run(Emrys::batched(1), Emrys::execution::sequential);
-    EXPECT_EQ(calls, 25 * 9);
+    EXPECT_EQ(calls, 25 * 5);
     auto const check = [&](auto const & policy) {
         auto const [whole, logLikelihood] = run(Emrys::batched(), policy);
         EXPECT_EQ(calls, 1);
-        EXPECT_EQ(calledColumns, 25 * 9);
+        EXPECT_EQ(calledColumns, 25 * 5);
         EXPECT_TRUE(agreesToRounding(logLikelihood, singleLogLikelihood));
         EXPECT_TRUE(agreesToRounding(whole.state().logWeights(), single.state().logWeights()));
         for (Eigen::Index i = 0; i < whole.state().size(); ++i)

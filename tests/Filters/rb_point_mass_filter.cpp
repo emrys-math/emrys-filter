@@ -2,7 +2,8 @@
 // [fixed-step-models], [likelihood-measurements]): an update given a block matches the Kalman update, grids order their
 // cells, shared and per-point covariances match a Kalman filter per cell, a fixed-step model matches the step,
 // collapsing over cells, localization on a fine grid, cell-dependent Jacobians, gates reject contradicted cells, cells
-// with covariances of their own, and PointMassFilter matches the Bayes posterior under both covariance forms, takes a
+// with covariances of their own, which serve the collapse and no update, a range that considers a block of the rest
+// [consider-states], and PointMassFilter matches the Bayes posterior under both covariance forms, takes a
 // measurement known only by its likelihood, which leaves a Rao-Blackwellized grid's Gaussians alone, deduces its
 // defaults, and covers periodic and bounded coordinates. With a switching model, each cell holds a hybrid and is an
 // IMM filter given its center, through ImmRecursion's update given a block. The pure point-mass filter is in
@@ -191,6 +192,61 @@ TEST(RbPointMassFilter, SharedCovarianceMatchesAKalmanFilterPerCell)
 TEST(RbPointMassFilter, PerPointCovarianceMatchesAKalmanFilterPerCell)
 {
     expectMatchesKalmanFiltersPerCell<PerPointCovariance>();
+}
+
+// A range that considers the bias [consider-states], under the covariance form Covariance and the covariance update
+// form \a form: over six ranges every cell's Gaussian and likelihood match a KalmanFilter on the rest with the cell's
+// position built in and the same consider(), and each update leaves every cell's bias mean and variance as the
+// propagation left them.
+template <typename Covariance, typename Form>
+void
+expectConsiderMatchesKalmanFiltersPerCell(Form const & form)
+{
+    auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
+    auto kalman = std::vector<KalmanFilter<Gaussian<Rest>, decltype(makeModel())>>{};
+    for (Eigen::Index c = 0; c < grid.size(); ++c)
+    {
+        kalman.emplace_back(makeModel(), initialRest());
+    }
+    auto const considered = Emrys::consider(Emrys::path<Bias>);
+    auto const truth = Eigen::Vector2d{1.5, -2.0};
+    for (int k = 0; k < 6; ++k)
+    {
+        std::size_t const b = std::size_t(k) % beacons.size();
+        double const z = rangeFrom(truth, b, 1.0 + 0.1 * k) + 0.3 * std::sin(k);
+        filter.propagate(timeStep);
+        auto const before = filter.state();
+        auto const result = filter.update(makeRange(z, beacons[b], methods::linearized(), form, considered));
+        ASSERT_TRUE(result);
+        ASSERT_TRUE(result->accepted);
+        for (Eigen::Index c = 0; c < grid.size(); ++c)
+        {
+            kalman[std::size_t(c)].propagate(timeStep);
+            auto const cell =
+                kalman[std::size_t(c)].update(makeRangeAt(z, beacons[b], grid.center(c), form, considered));
+            ASSERT_TRUE(cell) << c;
+            EXPECT_NEAR(result->logLikelihoods()(c), cell->logLikelihood(), 1e-9) << c;
+            auto const & posterior = filter.state().conditional(c);
+            auto const & prior = before.conditional(c);
+            EXPECT_EQ(posterior.mean()(0), prior.mean()(0)) << c;
+            EXPECT_NEAR(posterior.covarianceLower()(0, 0), prior.covarianceLower()(0, 0), 1e-12) << c;
+            EXPECT_NE(posterior.mean()(1), prior.mean()(1)) << c;
+            EXPECT_TRUE(posterior.mean().isApprox(kalman[std::size_t(c)].state().mean(), 1e-9)) << c;
+            EXPECT_TRUE(posterior.covarianceLower().isApprox(kalman[std::size_t(c)].state().covarianceLower(), 1e-9))
+                << c;
+        }
+    }
+}
+
+// A Rao-Blackwellized grid takes consider() of a block of its rest [consider-states], as a Kalman filter per cell
+// does: with a covariance per cell, and with one shared covariance under each covariance update form.
+TEST(RbPointMassFilter, ConsidersABlockOfTheRest)
+{
+    expectConsiderMatchesKalmanFiltersPerCell<PerPointCovariance>(Emrys::updates::standard());
+    expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::standard());
+    expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::symmetric());
+    expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::joseph());
 }
 
 template <typename Covariance>
@@ -438,12 +494,12 @@ TEST(RbPointMassFilter, AGateRejectsCellsAMeasurementContradicts)
     EXPECT_EQ(filter.state().logWeight(0), 0.0);
 }
 
-// pointGrid() with a covariance per cell makes each cell's update the Kalman update given a
-// Gaussian position with that covariance, the probabilities follow, and collapsing weights each
-// cell's covariance by its probability.
+// pointGrid() with a covariance per cell leaves each cell's update the Kalman update given its center,
+// under either covariance form, the probabilities follow, and collapsing weights each cell's covariance
+// by its probability: a cell's extent enters the collapse and no update [rb-point-mass].
 TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
 {
-    // Three cells of different sizes; each widens its own innovation by its own covariance.
+    // Three cells of different sizes, each updated at its center whatever its size.
     auto const centers = Eigen::Matrix<double, 2, 3>{{-5, 0, 8}, {2, 0, -3}};
     auto const covariances = std::vector<Eigen::Matrix2d>{
         Eigen::Matrix2d{{0.1, 0.0}, {0.0, 0.1}},
@@ -473,7 +529,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     auto joint = Eigen::Array3d{};
     for (Eigen::Index c = 0; c < 3; ++c)
     {
-        auto const pinned = GaussianParams<Position>{Position{}, centers.col(c), covariances[std::size_t(c)]};
+        Eigen::Vector2d const pinned = centers.col(c);
         auto const expected =
             update(initialRest(), makeRange(z, beacons[1], methods::linearized()), given<Position>(State{}, pinned));
         ASSERT_TRUE(expected) << c;
@@ -487,6 +543,14 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     }
     Eigen::Array3d const p = joint / joint.sum();
     EXPECT_TRUE(filter.state().toCategorical().logWeights().exp().isApprox(p, 1e-12));
+
+    // One covariance for every cell takes the same grid: the range is affine in the rest with one Jacobian, so
+    // the shared update is each cell's own.
+    auto shared = RbPointMassFilter{makeModel(), grid, initialRest(), SharedCovariance{}};
+    auto const sharedResult = shared.update(makeRange(z, beacons[1], methods::linearized()));
+    ASSERT_TRUE(sharedResult);
+    EXPECT_TRUE(sharedResult->logLikelihoods().isApprox(result->logLikelihoods(), 1e-12));
+    EXPECT_TRUE(shared.state().toCategorical().logWeights().exp().isApprox(p, 1e-12));
 
     // Collapsing weights each cell's covariance by its probability.
     Eigen::Vector2d mean = Eigen::Vector2d::Zero();
@@ -516,9 +580,8 @@ checkLikelihoodLeavesTheRest()
     auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
     auto const truth = Eigen::Vector2d{17.3, -8.6};
     filter.propagate(timeStep);
-    // A range to a beacon off the grid: the first beacon lies on a grid point, where the range's
-    // Jacobian is undefined, so a cell with its own covariance has an innovation covariance of NaN
-    // there and the update fails [innovation-cholesky].
+    // A range to a beacon off the grid: the first beacon lies on a grid point, where the range is not
+    // differentiable.
     ASSERT_TRUE(filter.update(makeRange(rangeFrom(truth, 1, 0.5), beacons[1])));
     auto const before = filter.state();
     auto const range = quantizedRanges(truth)[1];

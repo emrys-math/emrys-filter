@@ -913,12 +913,6 @@ class GridGaussianParams
     static_assert(internal::CovarianceForm<Covariance_>, "the covariance is SharedCovariance or PerPointCovariance");
     static constexpr bool Shared = std::is_same_v<Covariance_, SharedCovariance>;  ///< one covariance for all cells
 
-    static_assert(
-        !Shared || std::is_same_v<typename Grid_::CellCovarianceType, SharedCovariance>,
-        "cells with covariances of their own give each cell its own innovation covariance, so the "
-        "filter needs PerPointCovariance"
-    );
-
     /** Whether each cell holds a hybrid of Gaussians rather than one %Gaussian. */
     static constexpr bool IsHybrid = internal::isGaussianHybrid<Params<Component_>>;
 

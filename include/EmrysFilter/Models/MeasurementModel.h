@@ -1714,6 +1714,37 @@ inline constexpr bool hasInnovationRepair =
 template <typename M>
 inline constexpr bool hasConsider = std::remove_cvref_t<M>::ConsiderType::Count > 0;
 
+/** Whether \a M, a measurement or a part of one, considers a block; false for one that names none
+ * or has no ConsiderType, as a measurement per mode.
+ */
+template <typename M>
+inline constexpr bool considersAny = [] {
+    if constexpr (requires { std::remove_cvref_t<M>::ConsiderType::Count; })
+    {
+        return std::remove_cvref_t<M>::ConsiderType::Count > 0;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** Whether a block that the Consider or ConsiderItems \a C names overlaps the block the path \a P
+ * names: lies in it or holds it.
+ */
+template <typename C, typename P>
+inline constexpr bool considersInto = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Paths, typename P>
+inline constexpr bool considersInto<Consider<Paths...>, P> = ((pathLiesIn<Paths, P> || pathLiesIn<P, Paths>) || ...);
+
+template <typename... Items, typename P>
+inline constexpr bool considersInto<ConsiderItems<Items...>, P> =
+    ((pathLiesIn<typename Items::PathType, P> || pathLiesIn<P, typename Items::PathType>) || ...);
+
+/// \endcond
+
 /** Whether the arguments \a Args hold one of the kind \a K. */
 template <ArgumentKind K, typename Args>
 inline constexpr bool holdsArgumentOfKind = false;

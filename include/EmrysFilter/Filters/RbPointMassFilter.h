@@ -161,16 +161,18 @@ private:
  * measurement known only by its likelihood of the fixed block (a model with logLikelihood(g) and
  * no function) multiplies each cell's probability by it and leaves the Gaussians alone.
  *
- * A cell's covariance about its center (see PointGrid) enters each update as an independent
- * uncertain input: it widens the innovation by the measurement's sensitivity to the fixed block,
- * which the measurement's method computes, so a measurement nonlinear in that block needs
- * Linearized or Unscented, as any measurement does. The offset from the center is not
- * tracked, so successive innovations are treated as independent although the offset they share
- * correlates them. Cells with covariances of their own (PointGrid with PerPointCovariance) widen
- * each cell's innovation differently, so they need a PerPointCovariance filter. With
- * SharedCovariance, one cell covariance shared by all is exact only if the measurement's
- * sensitivity to the fixed block is the same in every cell; otherwise the most probable cell's
- * stands for all.
+ * Each update evaluates the measurement at a cell's center, as the point-mass filter of
+ * \ref Bucy1971 "Bucy and Senne (1971)" does, and a cell's extent enters no update: its covariance
+ * about its center (see PointGrid) serves the collapse and moments alone (decisions.md
+ * [rb-point-mass]). A cell wide against the measurement's resolution then skews the weights, as a
+ * likelihood that varies across the cell is read at one point of it. A grid that fine is the
+ * remedy, and a cell wide enough to matter may need its offset estimated as a block of the rest.
+ * A measurement of a Rao-Blackwellized filter may consider() blocks of the rest (decisions.md
+ * [consider-states]), so an offset block held in the rest at its prior N(0, K), K the cell's
+ * covariance, and considered at each update widens the innovation by the cell's extent and carries
+ * its correlation with the rest. That use has no published source, and is imperfect: the offset is
+ * never updated, though successive measurements say something of it, and the weights are still read
+ * at the center. A PointMassFilter has no rest, so it takes no consider().
  *
  * Only live cells are stored, and a cell whose probability becomes zero is removed. The caller
  * keeps the number of live cells in bounds through state() (see \ref Upkeep): PruneBelow,
@@ -669,6 +671,11 @@ public:
     {
         static_assert(internal::checkOneNoisePosterior<M>());
         static_assert(
+            !(std::is_same_v<typename Grid_::RestSpace, Linear<0>> && internal::considersAny<M>),
+            "a PointMassFilter has no Gaussian part, so nothing to consider; consider() names a block of a "
+            "Rao-Blackwellized filter's rest (decisions.md [consider-states])"
+        );
+        static_assert(
             Switching || !internal::isByModePart<M>,
             "a measurement per value of a mode axis, byMode<Axis>(), updates the modes of a hybrid, so it takes a "
             "filter "
@@ -768,6 +775,11 @@ public:
     )
         requires(!Shared)
     {
+        static_assert(
+            !(std::is_same_v<typename Grid_::RestSpace, Linear<0>> && internal::considersAny<M>),
+            "a PointMassFilter has no Gaussian part, so nothing to consider; consider() names a block of a "
+            "Rao-Blackwellized filter's rest (decisions.md [consider-states])"
+        );
         static_assert(
             !internal::hasOwnLikelihood<M>,
             "a measurement weighted by its own logLikelihood() has no branches to reduce, so it takes no policy"
@@ -891,7 +903,7 @@ private:
     }
 
     /** Updates each live cell's hybrid where it is by \a updateCell(cell, pinned, cellResult), with
-     * the cell's center or its kernel as \a pinned and \a cellResult reused from cell to cell, then
+     * the cell's center as \a pinned and \a cellResult reused from cell to cell, then
      * reweights the cells by their evidence as finish() does. A cell no mode accepts keeps its
      * hybrid, which the recursion leaves as it was, and gets likelihood zero, so a measurement no
      * cell accepts leaves the state as it was. Nothing is copied to undo a failure (decisions.md

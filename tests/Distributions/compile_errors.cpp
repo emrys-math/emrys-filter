@@ -787,13 +787,6 @@ conditionalNotAFactor()
     sizeof(Emrys::GridGaussianParams<Emrys::PointGrid<State, Position, Emrys::Finite<4>>, int>);
 #endif
 
-#if defined(GRID_GAUSSIAN_SHARED_OVER_OWN)  // static_assert: GridGaussian.h: cells with covariances of their own give
-[[maybe_unused]] constexpr auto size =
-    sizeof(Emrys::GridGaussianParams<
-           Emrys::PointGrid<State, Position, Emrys::Finite<4>, Emrys::PerPointCovariance>,
-           Emrys::SharedCovariance>);
-#endif
-
 #if defined(GRID_GAUSSIAN_COMPONENT)  // static_assert: GridGaussian.h: a cell holds a Gaussian or a hybrid of
 using Cells = Emrys::PointGrid<State, Position, Emrys::Finite<4>>;
 [[maybe_unused]] constexpr auto size =
