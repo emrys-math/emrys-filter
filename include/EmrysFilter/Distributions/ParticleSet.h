@@ -2,8 +2,10 @@
 
 /** \file
  * The particle set: ParticleSet, the weighted samples, with resampling, upkeep of
- * weights and particles, insert() and erase() on a resizable block, and a kernel bandwidth; its
- * marginal view ParticleSetMarginal; and Silverman's bandwidth. KernelDensity.h completes
+ * weights and particles, insert() and erase() on a resizable block, and a kernel bandwidth shared by
+ * the particles (SharedKernel) or a kernel per particle (DiagonalKernels, FullKernels); the particles
+ * a resampler's function per child reads and writes, ParentParticle and ChildParticle, and their
+ * batches; its marginal view ParticleSetMarginal; and Silverman's bandwidth. KernelDensity.h completes
  * toDensity() and is included at the end. The particle filter's state [upkeep]. Read
  * KernelDensity.h next.
  */
@@ -40,7 +42,9 @@
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Moments.h>
+#include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
+#include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/Statistics.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Indexing.h>
@@ -51,8 +55,52 @@
 namespace Emrys
 {
 
-template <Space Space_, RealScalar Scalar_, typename Allocator_>
+/** \ingroup Distributions
+ * \brief The kernels of a ParticleSet whose particles share one, the bandwidth of its kernel density estimate:
+ * the default (decisions.md [resampler-shape]).
+ */
+struct SharedKernel
+{};
+
+/** \ingroup Distributions
+ * \brief The kernels of a ParticleSet whose particles each have one, a covariance about the particle with no
+ * correlation between differences, held as its variances, one per difference: the spread of a box along each axis,
+ * as a lattice's cells have (decisions.md [resampler-shape]).
+ */
+struct DiagonalKernels
+{};
+
+/** \ingroup Distributions
+ * \brief The kernels of a ParticleSet whose particles each have one, a covariance of its own about the particle
+ * (decisions.md [resampler-shape]).
+ */
+struct FullKernels
+{};
+
+namespace internal
+{
+
+/** SharedKernel, DiagonalKernels, or FullKernels. */
+template <typename K>
+concept KernelForm =
+    std::is_same_v<K, SharedKernel> || std::is_same_v<K, DiagonalKernels> || std::is_same_v<K, FullKernels>;
+
+}  // namespace internal
+
+template <Space Space_, typename Kernels_, RealScalar Scalar_, typename Allocator_>
 class ParticleSet;
+
+template <typename Set>
+class ParentParticle;
+
+template <typename Set, bool WritesWeights, bool WritesKernels>
+class ChildParticle;
+
+template <typename Set>
+class ParentBatch;
+
+template <typename Set, bool WritesWeights, bool WritesKernels>
+class ChildBatch;
 
 template <Space Space_, RealScalar Scalar_, typename Allocator_>
 class KernelDensity;
@@ -186,7 +234,7 @@ conditionalParticlesIn(
     using GivenOffsets = SampleSet<DifferenceSpace<GivenSpace>, Scalar>;
     using TargetStates = SampleSet<TargetSpace, Scalar>;
 
-    using Result = ParticleSet<TargetSpace, Scalar, typename Source::allocator_type>;
+    using Result = ParticleSet<TargetSpace, SharedKernel, Scalar, typename Source::allocator_type>;
 
     auto const cholesky = CholeskyFactorization<GivenMatrix>{
         GivenMatrix{lowerSymmetricBlock(bandwidth, given.differences, given.differences)}
@@ -261,12 +309,20 @@ tagConditionalParticles(
  * resample() uses, so that resampling and replacing particles at a steady size allocate nothing.
  * Holding more particles than the capacity is a precondition violation.
  *
- * A set may carry a kernel bandwidth: the shared covariance \f$ H \f$ of the
- * %Gaussian kernels in its kernel density estimate, with differenceDimension() rows.
+ * A set with \a Kernels_ SharedKernel, the default, may carry a kernel bandwidth: the shared covariance
+ * \f$ H \f$ of the %Gaussian kernels in its kernel density estimate, with differenceDimension() rows.
  * kdeBandwidth() is the stored bandwidth if there is one, and Silverman's rule otherwise.
  * Conditionals store their exact bandwidth this way. resample() clears a stored bandwidth, since
  * it describes the cloud before the draw; other changes of the states keep it, so it can go stale;
  * call clearBandwidth() to return to Silverman's rule.
+ *
+ * A set with DiagonalKernels or FullKernels instead keeps a kernel per particle, its covariance about the
+ * particle, read with kernel() and written with setKernel(), as the cells of a lattice each have a box of their own
+ * (decisions.md [resampler-shape]). A kernel follows its particle wherever the particle moves, and a particle
+ * added without one has a zero kernel, a point mass. The kernels shape the regularized resampler's draws and are
+ * what a resampler's function per child reads and writes; moments() leaves them out, as it leaves out a shared
+ * bandwidth. Such a set has no kernel density estimate of its own, so toDensity(), conditional(), and the bandwidth
+ * belong to a set with a shared kernel alone.
  *
  * A set of weighted points has no density of its own, so toDensity() returns its kernel density
  * estimate: it validates the weights, factorizes a bandwidth, and returns a KernelDensity, which
@@ -286,22 +342,38 @@ tagConditionalParticles(
  * \tparam Space_      space of the states, which sets their dimensions and storage bounds
  *                     (see \ref Spaces): states are normalized when stored, and moments
  *                     are tangent-space moments
+ * \tparam Kernels_    SharedKernel, the default, DiagonalKernels, or FullKernels
  * \tparam Scalar_     scalar type, \c double by default
- * \tparam Allocator_  allocator for the states, weights, and scratch (see \ref Allocation)
+ * \tparam Allocator_  allocator for the states, weights, kernels, and scratch (see \ref Allocation)
  *
  * \sa class KernelDensity, \ref Resamplers
  */
-template <Space Space_, RealScalar Scalar_ = double, typename Allocator_ = DefaultAllocator>
+template <
+    Space Space_,
+    typename Kernels_ = SharedKernel,
+    RealScalar Scalar_ = double,
+    typename Allocator_ = DefaultAllocator>
 class ParticleSet
 {
+    static_assert(
+        internal::KernelForm<Kernels_>,
+        "a particle set's kernels are SharedKernel, DiagonalKernels, or FullKernels"
+    );
+
 public:
 
-    using MomentsType = Moments<Space_, Scalar_>;                             ///< a mean and covariance together
-    using Scalar = typename MomentsType::Scalar;                              ///< the scalar type
-    using Index = typename MomentsType::Index;                                ///< Eigen's index type
-    using VectorType = typename MomentsType::VectorType;                      ///< a value, such as a state
-    using DifferenceVectorType = typename MomentsType::DifferenceVectorType;  ///< a difference
-    using MatrixType = typename MomentsType::MatrixType;  ///< a matrix over differences, such as a bandwidth
+    /** A mean and covariance together. */
+    using MomentsType = Moments<Space_, Scalar_>;
+    /** The scalar type. */
+    using Scalar = typename MomentsType::Scalar;
+    /** Eigen's index type. */
+    using Index = typename MomentsType::Index;
+    /** A value, such as a state. */
+    using VectorType = typename MomentsType::VectorType;
+    /** A difference. */
+    using DifferenceVectorType = typename MomentsType::DifferenceVectorType;
+    /** A matrix over differences, such as a bandwidth. */
+    using MatrixType = typename MomentsType::MatrixType;
 
     /** A plain matrix of particle states as columns, laid out as states() is. */
     using SampleSetType = SampleSet<Space_, Scalar_>;
@@ -312,14 +384,27 @@ public:
     /** One particle's state: a column of states(). */
     using ConstStateType = Eigen::Block<StatesType const, SampleSetType::RowsAtCompileTime, 1, true>;
 
-    using WeightArrayType = Eigen::Array<Scalar, Eigen::Dynamic, 1>;  ///< one entry per particle
+    /** An array of one entry per particle. */
+    using WeightArrayType = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
 
     /** The log-weights: a map over the set's storage. */
     using LogWeightsType = Eigen::Map<WeightArrayType const>;
 
-    using SpaceType = Space_;                                        ///< the states' space
-    using allocator_type = Allocator_;                               ///< the allocator, re-bound per buffer
-    using DensityType = KernelDensity<Space_, Scalar_, Allocator_>;  ///< the view toDensity() returns
+    /** The states' space. */
+    using SpaceType = Space_;
+    /** SharedKernel, DiagonalKernels, or FullKernels. */
+    using KernelsType = Kernels_;
+    /** The allocator, re-bound per buffer. */
+    using allocator_type = Allocator_;
+
+    /// whether the particles share one kernel, the bandwidth, rather than having one each
+    static constexpr bool HasSharedKernel = std::is_same_v<Kernels_, SharedKernel>;
+
+    /// whether each particle's kernel is held as its variances, DiagonalKernels
+    static constexpr bool HasDiagonalKernels = std::is_same_v<Kernels_, DiagonalKernels>;
+
+    /// the view toDensity() returns, a set with a shared kernel's; one with a kernel per particle has none
+    using DensityType = std::conditional_t<HasSharedKernel, KernelDensity<Space_, Scalar_, Allocator_>, void>;
 
     /// the length of a state, or Eigen::Dynamic
     static constexpr int ValueDimensionAtCompileTime = MomentsType::ValueDimensionAtCompileTime;
@@ -334,6 +419,18 @@ public:
     static constexpr int MaxDifferenceDimensionAtCompileTime = MomentsType::MaxDifferenceDimensionAtCompileTime;
 
     static constexpr bool IsParams = true;  ///< parameters, which views check
+
+    /** One particle's kernel: its variances, with DiagonalKernels, or its covariance, with FullKernels. */
+    using KernelType = std::conditional_t<
+        HasDiagonalKernels,
+        Eigen::Matrix<Scalar, DifferenceDimensionAtCompileTime, 1>,
+        Eigen::Matrix<Scalar, DifferenceDimensionAtCompileTime, DifferenceDimensionAtCompileTime>>;
+
+    /** One particle's kernel, a map over the set's storage. */
+    using ConstKernelType = Eigen::Map<KernelType const>;
+
+    /** One particle's kernel, writable, a map over the set's storage. */
+    using KernelMapType = Eigen::Map<KernelType>;
 
     /** Result of removeIf(): the log of the removed fraction of the total weight,
      * or nothing when \a ReturnRemovedWeight is false.
@@ -386,6 +483,23 @@ public:
             normalizeValues(m_set.m_space, m_set.statesMap().col(m_index));
         }
 
+        /** \returns the particle's kernel, in a set with a kernel per particle (see ParticleSet::kernel()) */
+        [[nodiscard]] ConstKernelType
+        kernel() const
+            requires(!HasSharedKernel)
+        {
+            return m_set.kernel(m_index);
+        }
+
+        /** Sets the particle's kernel, in a set with a kernel per particle (see ParticleSet::setKernel()). */
+        template <typename Kernel>
+        void
+        setKernel(Kernel const & kernel)
+            requires(!HasSharedKernel)
+        {
+            m_set.writeKernel(m_index, kernel);
+        }
+
     private:
 
         friend ParticleSet;  ///< the set makes these in forEach()
@@ -406,10 +520,15 @@ public:
     explicit ParticleSet(Allocator_ const & allocator)
         : m_states(StateAllocator(allocator))
         , m_logWeights(StateAllocator(allocator))
+        , m_kernels(StateAllocator(allocator))
         , m_stateScratch(StateAllocator(allocator))
         , m_weightScratch(StateAllocator(allocator))
+        , m_kernelScratch(StateAllocator(allocator))
         , m_resamplerScratch(StateAllocator(allocator))
         , m_ancestors(IndexAllocator(allocator))
+        , m_counts(IndexAllocator(allocator))
+        , m_batch(StateAllocator(allocator))
+        , m_rankScratch(IndexAllocator(allocator))
         , m_binTable(IndexAllocator(allocator))
     {
         m_rows = Emrys::valueDimension(m_space);
@@ -508,6 +627,28 @@ public:
         assign(states, logWeights);
     }
 
+    /** Constructs a set in \a space from the columns of \a states with the log-weights \a logWeights and the
+     * kernels \a kernels, in a set with a kernel per particle: with DiagonalKernels, a matrix whose column \c i
+     * holds particle \c i's variances, and with FullKernels, the particles' covariances side by side,
+     * differenceDimension() columns each, of which the lower triangles are read. A lattice of points with a box
+     * each is a prior this way (decisions.md [resampler-shape]).
+     */
+    template <typename StatesDerived, typename WeightsDerived, typename KernelsDerived>
+        requires(!HasSharedKernel)
+    ParticleSet(
+        Space_ space,
+        Eigen::MatrixBase<StatesDerived> const & states,
+        Eigen::DenseBase<WeightsDerived> const & logWeights,
+        Eigen::MatrixBase<KernelsDerived> const & kernels,
+        Allocator_ const & allocator = {}
+    )
+        : ParticleSet{allocator}
+    {
+        m_space = std::move(space);
+        assign(states, logWeights);
+        setKernels(kernels);
+    }
+
     /** Copies the particles and any stored bandwidth into storage from \a other's allocator, with
      * its capacity (see \ref Allocation). The copy has no resample record: it is a new set, which
      * views of \a other do not see, so its resampleCount() is zero and its ancestors() empty.
@@ -532,13 +673,18 @@ public:
         : m_rows{other.m_rows}
         , m_states{std::move(other.m_states)}
         , m_logWeights{std::move(other.m_logWeights)}
+        , m_kernels{std::move(other.m_kernels)}
         , m_space{std::move(other.m_space)}
         , m_bandwidth{std::move(other.m_bandwidth)}
         , m_capacity{other.m_capacity}
         , m_stateScratch{std::move(other.m_stateScratch)}
         , m_weightScratch{std::move(other.m_weightScratch)}
+        , m_kernelScratch{std::move(other.m_kernelScratch)}
         , m_resamplerScratch{std::move(other.m_resamplerScratch)}
         , m_ancestors{std::move(other.m_ancestors)}
+        , m_counts{std::move(other.m_counts)}
+        , m_batch{std::move(other.m_batch)}
+        , m_rankScratch{std::move(other.m_rankScratch)}
         , m_binTable{std::move(other.m_binTable)}
         , m_resampleCount{other.m_resampleCount}
         , m_logTotalWeight{other.m_logTotalWeight}
@@ -553,13 +699,18 @@ public:
         : m_rows{other.m_rows}
         , m_states{std::move(other.m_states), StateAllocator(allocator)}
         , m_logWeights{std::move(other.m_logWeights), StateAllocator(allocator)}
+        , m_kernels{std::move(other.m_kernels), StateAllocator(allocator)}
         , m_space{std::move(other.m_space)}
         , m_bandwidth{std::move(other.m_bandwidth)}
         , m_capacity{other.m_capacity}
         , m_stateScratch{std::move(other.m_stateScratch), StateAllocator(allocator)}
         , m_weightScratch{std::move(other.m_weightScratch), StateAllocator(allocator)}
+        , m_kernelScratch{std::move(other.m_kernelScratch), StateAllocator(allocator)}
         , m_resamplerScratch{std::move(other.m_resamplerScratch), StateAllocator(allocator)}
         , m_ancestors{std::move(other.m_ancestors), IndexAllocator(allocator)}
+        , m_counts{std::move(other.m_counts), IndexAllocator(allocator)}
+        , m_batch{std::move(other.m_batch), StateAllocator(allocator)}
+        , m_rankScratch{std::move(other.m_rankScratch), IndexAllocator(allocator)}
         , m_binTable{std::move(other.m_binTable), IndexAllocator(allocator)}
         , m_resampleCount{other.m_resampleCount}
         , m_logTotalWeight{other.m_logTotalWeight}
@@ -704,9 +855,74 @@ public:
         return m_logWeights[std::size_t(i)];
     }
 
-    /** \returns the stored kernel bandwidth, if any */
+    /** \returns particle \a i's kernel, in a set with a kernel per particle: its variances, with DiagonalKernels,
+     * or its covariance, with FullKernels, whose lower triangle is the one written
+     */
+    [[nodiscard]] ConstKernelType
+    kernel(Index i) const
+        requires(!HasSharedKernel)
+    {
+        assertIndex(i);
+        Index const d = differenceDimension();
+        if constexpr (HasDiagonalKernels)
+        {
+            return ConstKernelType{m_kernels.data() + kernelSize() * i, d};
+        }
+        else
+        {
+            return ConstKernelType{m_kernels.data() + kernelSize() * i, d, d};
+        }
+    }
+
+    /** Sets particle \a i's kernel to \a kernel, in a set with a kernel per particle: with DiagonalKernels,
+     * a vector of its variances or a diagonal matrix such as <tt>variances.asDiagonal()</tt>, and with FullKernels,
+     * a covariance, of which the lower triangle is read, or a diagonal matrix.
+     */
+    template <typename Kernel>
+    void
+    setKernel(Index i, Kernel const & kernel)
+        requires(!HasSharedKernel)
+    {
+        m_stamp.touchValues();
+        assertIndex(i);
+        writeKernel(i, kernel);
+    }
+
+    /** Sets every particle's kernel from \a kernels: with DiagonalKernels, a matrix whose column \c i holds
+     * particle \c i's variances, and with FullKernels, the particles' covariances side by side,
+     * differenceDimension() columns each, of which the lower triangles are read.
+     */
+    template <typename Derived>
+    void
+    setKernels(Eigen::MatrixBase<Derived> const & kernels)
+        requires(!HasSharedKernel)
+    {
+        m_stamp.touchValues();
+        Index const d = differenceDimension();
+        if constexpr (HasDiagonalKernels)
+        {
+            EMRYS_FILTER_ASSERT(
+                kernels.rows() == d && kernels.cols() == size() && "give each particle's variances as a column"
+            );
+            kernelColumns() = kernels;
+        }
+        else
+        {
+            EMRYS_FILTER_ASSERT(
+                kernels.rows() == d && kernels.cols() == d * size()
+                && "give each particle's covariance, its columns side by side"
+            );
+            for (Index i = 0; i < size(); ++i)
+            {
+                writeKernel(i, kernels.middleCols(d * i, d));
+            }
+        }
+    }
+
+    /** \returns the stored kernel bandwidth, if any, in a set with a shared kernel */
     [[nodiscard]] std::optional<MatrixType> const &
     bandwidth() const
+        requires HasSharedKernel
     {
         return m_bandwidth;
     }
@@ -717,6 +933,7 @@ public:
      */
     [[nodiscard]] std::expected<MatrixType, WeightError>
     kdeBandwidth() const
+        requires HasSharedKernel
     {
         return kdeBandwidth(execution::sequential);
     }
@@ -727,6 +944,7 @@ public:
     template <ExecutionPolicy P>
     [[nodiscard]] std::expected<MatrixType, WeightError>
     kdeBandwidth(P && policy) const
+        requires HasSharedKernel
     {
         if (m_bandwidth)
         {
@@ -739,6 +957,7 @@ public:
     template <MatrixExpression Bandwidth>
     void
     setBandwidth(Bandwidth && bandwidth)
+        requires HasSharedKernel
     {
         m_stamp.touchValues();
         EMRYS_FILTER_ASSERT(bandwidth.rows() == differenceDimension() && bandwidth.cols() == differenceDimension());
@@ -748,14 +967,15 @@ public:
     /** Forgets the stored bandwidth, so kdeBandwidth() returns to Silverman's rule. */
     void
     clearBandwidth()
+        requires HasSharedKernel
     {
         m_stamp.touchValues();
         m_bandwidth.reset();
     }
 
-    /** Resizes every particle state to \a n coordinates and clears the bandwidth.
-     * States are unspecified afterward. A space with several resizable blocks grows and shrinks
-     * through insert() and erase() instead.
+    /** Resizes every particle state to \a n coordinates and clears the bandwidth, or sets every kernel to zero
+     * in a set with a kernel per particle. States are unspecified afterward. A space with several resizable blocks
+     * grows and shrinks through insert() and erase() instead.
      */
     void
     resizeParticles(Index n)
@@ -767,12 +987,17 @@ public:
         reserveRows(m_rows);
         m_states.resize(std::size_t(m_rows * size()));
         m_bandwidth.reset();
+        if constexpr (!HasSharedKernel)
+        {
+            m_kernels.assign(std::size_t(kernelSize() * size()), Scalar(0));
+        }
     }
 
     /** Inserts the state entries \a states, one column per particle, into the resizable block
      * named by the tag path \a Path, before its element \a element. The space's block grows to
      * match. A stored bandwidth no longer fits and is cleared, so kdeBandwidth() returns to
-     * Silverman's rule. See GaussianParams::insert() for what an element is.
+     * Silverman's rule; a kernel per particle grows by zeros, so the inserted entries are exact.
+     * See GaussianParams::insert() for what an element is.
      */
     template <typename Path, typename Derived>
     void
@@ -788,16 +1013,25 @@ public:
         grown.topRows(rows.start) = this->states().topRows(rows.start);
         grown.middleRows(rows.start, rows.count) = states;
         grown.bottomRows(m_rows - rows.start) = this->states().bottomRows(m_rows - rows.start);
+        Index const oldDifferences = differenceDimension() - rows.differenceCount;
         m_states.swap(m_stateScratch);
         m_rows = newRows;
         normalizeValues(m_space, statesMap());
         m_bandwidth.reset();
+        if constexpr (!HasSharedKernel)
+        {
+            resizeKernels(oldDifferences, [&](Index k) {
+                return k < rows.differenceStart                        ? k
+                     : k < rows.differenceStart + rows.differenceCount ? Index(-1)
+                                                                       : k - rows.differenceCount;
+            });
+        }
     }
 
     /** Removes the elements \a elements of the resizable block named by the tag path \a Path from
      * every particle: one element's index, an Eigen sequence, or a list of indices, as
      * GaussianParams::erase() takes. A stored bandwidth is marginalized, which keeps the kernel
-     * density estimate exact.
+     * density estimate exact, and so is a kernel per particle.
      */
     template <typename Path, internal::RepetitionChoice Choice>
     void
@@ -817,6 +1051,12 @@ public:
             {
                 internal::eraseSymmetric(*m_bandwidth, rows.differenceStart, rows.differenceCount);
             }
+            if constexpr (!HasSharedKernel)
+            {
+                resizeKernels(differenceDimension() + rows.differenceCount, [&](Index k) {
+                    return k < rows.differenceStart ? k : k + rows.differenceCount;
+                });
+            }
         });
     }
 
@@ -827,10 +1067,11 @@ public:
         touchShape();
         m_states.clear();
         m_logWeights.clear();
+        m_kernels.clear();
     }
 
     /** Replaces the particles with the columns of \a states, with equal weights summing
-     * to one. Clears the bandwidth if the number of coordinates changes.
+     * to one. Clears the bandwidth if the number of coordinates changes; a kernel per particle is zero.
      */
     template <typename StatesDerived>
     void
@@ -840,10 +1081,11 @@ public:
         copyStates(states);
         logWeightsMap().setConstant(-Eigen::numext::log(Scalar(size())));
         fitSpace();
+        zeroKernels();
     }
 
     /** Replaces the particles and weights. Clears the bandwidth if the number of coordinates
-     * changes.
+     * changes; a kernel per particle is zero.
      */
     template <typename StatesDerived, typename WeightsDerived>
     void
@@ -854,9 +1096,11 @@ public:
         copyStates(states);
         logWeightsMap() = logWeights.derived().array();
         fitSpace();
+        zeroKernels();
     }
 
-    /** Appends a particle. Without a capacity it may grow the storage, which costs O(size()).
+    /** Appends a particle, with a zero kernel in a set with a kernel per particle. Without a capacity it may
+     * grow the storage, which costs O(size()).
      *
      * \returns the index of the new particle
      */
@@ -873,13 +1117,34 @@ public:
         statesMap().col(i) = value;
         normalizeValues(m_space, statesMap().col(i));
         m_logWeights[std::size_t(i)] = logWeight;
+        if constexpr (!HasSharedKernel)
+        {
+            std::fill_n(m_kernels.begin() + std::ptrdiff_t(kernelSize() * i), kernelSize(), Scalar(0));
+        }
+        return i;
+    }
+
+    /** Appends a particle with the kernel \a kernel, in a set with a kernel per particle, as setKernel() takes
+     * it.
+     *
+     * \returns the index of the new particle
+     */
+    template <typename Derived, typename Kernel>
+    Index
+    add(Scalar logWeight, Eigen::MatrixBase<Derived> const & state, Kernel const & kernel)
+        requires(!HasSharedKernel)
+    {
+        // Copied first, as add() copies the state.
+        KernelType const copied = kernelOf(kernel);
+        Index const i = add(logWeight, state);
+        writeKernel(i, copied);
         return i;
     }
 
     /** Appends copies of \a other's particles, which must be in the same space. */
     template <typename OtherAllocator>
     void
-    append(ParticleSet<Space_, Scalar_, OtherAllocator> const & other)
+    append(ParticleSet<Space_, Kernels_, Scalar_, OtherAllocator> const & other)
     {
         touchShape();
         EMRYS_FILTER_ASSERT(other.space() == m_space && "cannot append a set in a different space");
@@ -890,6 +1155,13 @@ public:
         setCount(n + m);
         statesMap().rightCols(m) = source->states().leftCols(m);
         logWeightsMap().tail(m) = source->logWeights().head(m);
+        if constexpr (!HasSharedKernel)
+        {
+            for (Index i = 0; i < m; ++i)
+            {
+                writeKernel(n + i, source->kernel(i));
+            }
+        }
     }
 
     /** Removes particle \a i by moving the last particle into its place. */
@@ -903,6 +1175,7 @@ public:
         {
             statesMap().col(i) = states().col(last);
             m_logWeights[std::size_t(i)] = m_logWeights[std::size_t(last)];
+            moveKernel(last, i);
         }
         setCount(last);
     }
@@ -1240,13 +1513,15 @@ public:
         return pruneParticles(internal::PruneToSizeRule{maxSize}, [](Index) {});
     }
 
-    /** Replaces the particles with \a newSize draws chosen by \a resampler in
-     * proportion to their weights, then sets every weight to \f$ 1/\mathrm{newSize} \f$.
-     * A stored bandwidth is cleared, since it describes the particles before the draw.
+    /** Replaces the particles with \a newSize children of particles chosen by \a resampler in proportion to their
+     * weights, each a copy of its parent with weight \f$ 1/\mathrm{newSize} \f$ unless \a resampler writes it (see
+     * \ref Resamplers). A stored bandwidth is cleared, since it describes the particles before the draw; a kernel per
+     * particle goes with its particle to each of its children. An offspring() resampler's number of children
+     * follows from its counts, so it is called without \a newSize.
      *
      * \a rng is used only during this call. Scratch storage is kept between calls, and passed to
      * a \a resampler that takes it (ResamplerWithScratch), so repeated resampling at a steady size
-     * does not allocate.
+     * does not allocate; a function per child given batched() has scratch made by the first call and reused.
      *
      * \returns nothing on success, or a WeightError (with the set unchanged) if
      *          the weights cannot be normalized.
@@ -1254,87 +1529,52 @@ public:
      * \sa \ref Resamplers
      */
     template <std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(G & rng, Index newSize, R const & resampler = {})
     {
         return resample(execution::sequential, rng, newSize, resampler);
     }
 
-    /** Resamples to the current size(). */
+    /** Resamples to the current size(), or, by an offspring() resampler, to as many children as its counts give. */
     template <std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(G & rng, R const & resampler = {})
     {
-        return resample(execution::sequential, rng, size(), resampler);
+        return resample(execution::sequential, rng, resampler);
     }
 
     /** resample() under \a policy: the total weight is a reduction, the linear weights a
      * whole-array expression on each chunk, the gather of the ancestors' states a for-each, and
      * \a resampler runs under \a policy if it
      * can (see ResamplerUnder), drawing from \a rng in the order the sequential form does. Its
-     * ancestors may differ from Sequential's by rounding (see \ref Resamplers).
+     * ancestors may differ from Sequential's by rounding (see \ref Resamplers). An offspring() resampler's counts
+     * are laid out by a scan, and a function per child runs as a for-each over the children, or over their
+     * batches given batched(); one that draws runs under Sequential alone.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(P && policy, G & rng, Index newSize, R const & resampler = {})
     {
-        touchShape();
-        EMRYS_FILTER_ASSERT(newSize > 0);
-        assertCapacity(newSize);
-        auto const total = logTotalWeight(policy);
-        if (!total)
-        {
-            return std::unexpected{total.error()};
-        }
-
-        m_weightScratch.resize(std::size_t(size()));
-        auto linearWeights = Eigen::Map<WeightArrayType>{m_weightScratch.data(), size()};
-        internal::forEachChunk(policy, size(), [&](Index begin, Index length) {
-            linearWeights.segment(begin, length) = (logWeights().segment(begin, length) - *total).exp();
-        });
-        m_ancestors.resize(std::size_t(newSize));
-        auto const weights = std::span<Scalar const>{m_weightScratch};
-        auto const ancestors = std::span<Index>{m_ancestors};
-        if constexpr (ResamplerUnder<R, P, Scalar, G> && !internal::isSequential<P>)
-        {
-            resampler(policy, weights, ancestors, rng);
-        }
-        else if constexpr (ResamplerWithScratch<R, Scalar, G>)
-        {
-            m_resamplerScratch.resize(std::size_t(size() + newSize));
-            resampler(weights, ancestors, rng, std::span<Scalar>{m_resamplerScratch});
-        }
-        else
-        {
-            resampler(weights, ancestors, rng);
-        }
-
-        m_stateScratch.resize(std::size_t(m_rows * newSize));
-        internal::gather(
-            policy,
-            std::span<Index const>{ancestors},
-            states(),
-            SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, newSize}
+        static_assert(
+            !ByOffspring<R>,
+            "an offspring() resampler's number of children follows from its counts: resample without a size"
         );
-        m_states.swap(m_stateScratch);
-        m_logWeights.resize(std::size_t(newSize));
-        internal::fill(std::forward<P>(policy), std::span<Scalar>{m_logWeights}, -Eigen::numext::log(Scalar(newSize)));
-        m_logTotalWeight = Scalar(0);
-        m_bandwidth.reset();
-        ++m_resampleCount;
-        return {};
+        EMRYS_FILTER_ASSERT(newSize > 0);
+        return resampleTo(std::forward<P>(policy), rng, newSize, resampler);
     }
 
-    /** resample() to the current size() under \a policy. */
+    /** resample() to the current size() under \a policy, or, by an offspring() resampler, to as many children as
+     * its counts give.
+     */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(P && policy, G & rng, R const & resampler = {})
     {
-        return resample(std::forward<P>(policy), rng, size(), resampler);
+        return resampleTo(std::forward<P>(policy), rng, size(), resampler);
     }
 
     /** Replaces the particles with as many draws, in proportion to their weights, as KLD-sampling
@@ -1445,7 +1685,9 @@ public:
             states(),
             SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, drawn}
         );
+        gatherKernels(execution::sequential, drawn);
         m_states.swap(m_stateScratch);
+        swapKernels();
         m_logWeights.resize(std::size_t(drawn));
         std::fill(m_logWeights.begin(), m_logWeights.end(), -Eigen::numext::log(Scalar(drawn)));
         m_logTotalWeight = Scalar(0);
@@ -1454,8 +1696,9 @@ public:
         return {};
     }
 
-    /** \returns the ancestor indices chosen by the last successful resample(): particle \a j became
-     * a copy of the particle at <tt>ancestors()[j]</tt> before it
+    /** \returns the ancestor indices chosen by the last successful resample(): particle \a j is a
+     * child of the particle at <tt>ancestors()[j]</tt> before it, a copy of it unless the resampler's
+     * function per child wrote it (see \ref Resamplers)
      */
     [[nodiscard]] std::span<Index const>
     ancestors() const
@@ -1518,7 +1761,7 @@ public:
      *          no bandwidth is stored and the weights cannot be normalized
      */
     template <typename GivenPath, typename Derived, internal::RepetitionChoice... Repetitions>
-        requires(sizeof...(Repetitions) <= 1)
+        requires(sizeof...(Repetitions) <= 1 && HasSharedKernel)
     [[nodiscard]] auto
     conditional(Eigen::MatrixBase<Derived> const & values, Repetitions const &... repetitions) const
     {
@@ -1542,6 +1785,7 @@ public:
      */
     [[nodiscard]] std::expected<DensityType, NumericError>
     toDensity() const &
+        requires HasSharedKernel
     {
         auto const total = logTotalWeight();
         if (!total)
@@ -1565,6 +1809,7 @@ public:
     template <MatrixExpression Bandwidth>
     [[nodiscard]] std::expected<DensityType, NumericError>
     toDensity(Bandwidth && bandwidth) const &
+        requires HasSharedKernel
     {
         auto const total = logTotalWeight();
         if (!total)
@@ -1591,6 +1836,639 @@ private:
 
     /** A filter's update records the log total weight it normalized to. */
     friend struct internal::ParticleSetAccess;
+
+    /** Whether \a R chooses its parents by offspring counts, which give the number of children. */
+    template <typename R>
+    static constexpr bool ByOffspring = internal::resamplesByOffspring<R>;
+
+    /** \returns the resampler of \a resampler's ancestors: its parents, its inner resampler, or itself. */
+    template <typename R>
+    [[nodiscard]] static auto const &
+    ancestorResamplerOf(R const & resampler)
+    {
+        if constexpr (internal::isComposedResampler<R>)
+        {
+            return resampler.parents();
+        }
+        else if constexpr (internal::isRegularized<R>)
+        {
+            return resampler.inner;
+        }
+        else
+        {
+            return resampler;
+        }
+    }
+
+    /** The form of \a R's function per child, given parents \a Parent and children \a Child, the batches where it
+     * is batched, and the generator \a G: the number of arguments it takes, 2 to 5, or 0 for none of the forms
+     * (see ComposedResampler).
+     */
+    template <typename R, typename G, typename Parent, typename Child, typename Rank>
+    static constexpr int ChildFormOf = [] {
+        using F = typename R::ChildType;
+        if constexpr (requires(F const & f, Parent const & p, Child & c, Rank const & r, G & g) { f(p, r, r, c, g); })
+        {
+            return 5;
+        }
+        else if constexpr (requires(F const & f, Parent const & p, Child & c, Rank const & r) { f(p, r, r, c); })
+        {
+            return 4;
+        }
+        else if constexpr (requires(F const & f, Parent const & p, Child & c, G & g) { f(p, c, g); })
+        {
+            return 3;
+        }
+        else if constexpr (requires(F const & f, Parent const & p, Child & c) { f(p, c); })
+        {
+            return 2;
+        }
+        else
+        {
+            return 0;
+        }
+    }();
+
+    /** The form of \a R's function per child with generator \a G (ChildFormOf), with the parent and child types
+     * it is called with, one at a time or in batches.
+     */
+    template <typename R, typename G>
+    static constexpr int ChildForm = [] {
+        if constexpr (!internal::isComposedResampler<R>)
+        {
+            return 0;
+        }
+        else if constexpr (!R::HasChild)
+        {
+            return 0;
+        }
+        else if constexpr (R::ChildIsBatched)
+        {
+            return ChildFormOf<
+                R,
+                G,
+                ParentBatch<ParticleSet>,
+                ChildBatch<ParticleSet, R::ChildWritesWeights, R::ChildWritesKernels>,
+                std::span<Index const>>;
+        }
+        else
+        {
+            return ChildFormOf<
+                R,
+                G,
+                ParentParticle<ParticleSet>,
+                ChildParticle<ParticleSet, R::ChildWritesWeights, R::ChildWritesKernels>,
+                Index>;
+        }
+    }();
+
+    /** The body of resample(): chooses the parents by \a resampler, \a newSize of them unless by offspring counts,
+     * gathers the children, and, where \a resampler says so, moves them by their kernels or writes them by its
+     * function per child.
+     */
+    template <ExecutionPolicy P, typename G, typename R>
+    [[nodiscard]] std::expected<void, WeightError>
+    resampleTo(P && policy, G & rng, Index newSize, R const & resampler)
+    {
+        constexpr bool Composed = internal::isComposedResampler<R>;
+        constexpr bool Regularizes = internal::isRegularized<R>;
+        constexpr int Form = ChildForm<R, G>;
+        static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
+        if constexpr (Composed)
+        {
+            static_assert(
+                !R::HasChild || Form != 0,
+                "a resampler's function per child is called as f(parent, child), f(parent, child, rng), "
+                "f(parent, rank, count, child), or f(parent, rank, count, child, rng), with batches of parents and "
+                "children given batched()"
+            );
+            static_assert(
+                !(Form == 3 || Form == 5) || internal::isSequential<P>,
+                "a function per child that draws takes the generator in the children's order: resample under "
+                "Sequential (drawing under another policy waits for a stream of draws per child, #74)"
+            );
+            static_assert(
+                !R::ChildWritesKernels || !HasSharedKernel,
+                "writesKernels() writes a kernel per particle, which a set with a shared kernel has not: give the set "
+                "DiagonalKernels or FullKernels"
+            );
+        }
+        touchShape();
+        auto const total = logTotalWeight(policy);
+        if (!total)
+        {
+            return std::unexpected{total.error()};
+        }
+        // The regularized resampler draws from the kernel of the set it resamples, before the draw
+        // (Arulampalam et al. 2002, Algorithm 6). The weights are valid, so the bandwidth is found.
+        using SharedRoot = std::conditional_t<Regularizes && HasSharedKernel, MatrixType, std::monostate>;
+        SharedRoot sharedRoot{};
+        if constexpr (Regularizes && HasSharedKernel)
+        {
+            sharedRoot = internal::defaultRoot(*(kdeBandwidth(policy)));
+        }
+
+        Index const count = size();
+        m_weightScratch.resize(std::size_t(count));
+        auto linearWeights = Eigen::Map<WeightArrayType>{m_weightScratch.data(), count};
+        internal::forEachChunk(policy, count, [&](Index begin, Index length) {
+            linearWeights.segment(begin, length) = (logWeights().segment(begin, length) - *total).exp();
+        });
+        auto const weights = std::span<Scalar const>{m_weightScratch};
+        Index children = newSize;
+        if constexpr (ByOffspring<R>)
+        {
+            children = layOffspring(policy, rng, weights, resampler.parents());
+        }
+        else
+        {
+            assertCapacity(newSize);
+            m_ancestors.resize(std::size_t(newSize));
+            auto const & ancestorResampler = ancestorResamplerOf(resampler);
+            using A = std::remove_cvref_t<decltype(ancestorResampler)>;
+            static_assert(
+                Resampler<A, Scalar, G>,
+                "a resampler's parents are chosen by a resampler called as r(weights, ancestors, rng), such as "
+                "resamplers::systematic(), or by offspring()"
+            );
+            auto const ancestors = std::span<Index>{m_ancestors};
+            if constexpr (ResamplerUnder<A, P, Scalar, G> && !internal::isSequential<P>)
+            {
+                ancestorResampler(policy, weights, ancestors, rng);
+            }
+            else if constexpr (ResamplerWithScratch<A, Scalar, G>)
+            {
+                m_resamplerScratch.resize(std::size_t(count + newSize));
+                ancestorResampler(weights, ancestors, rng, std::span<Scalar>{m_resamplerScratch});
+            }
+            else
+            {
+                ancestorResampler(weights, ancestors, rng);
+            }
+            // A child reads its rank among its siblings, which are then adjacent.
+            if constexpr (Form >= 4)
+            {
+                if (!std::is_sorted(m_ancestors.begin(), m_ancestors.end()))
+                {
+                    std::sort(m_ancestors.begin(), m_ancestors.end());
+                }
+            }
+        }
+
+        auto const ancestors = std::span<Index const>{m_ancestors.data(), std::size_t(children)};
+        m_stateScratch.resize(std::size_t(m_rows * children));
+        internal::gather(
+            policy,
+            ancestors,
+            states(),
+            SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, children}
+        );
+        gatherKernels(policy, children);
+        // The linear weights are read no more, so their storage takes the children's log-weights.
+        m_weightScratch.resize(std::size_t(children));
+        internal::fill(policy, std::span<Scalar>{m_weightScratch}, -Eigen::numext::log(Scalar(children)));
+        if constexpr (Regularizes)
+        {
+            moveByKernels(policy, rng, children, sharedRoot);
+        }
+        else if constexpr (Composed)
+        {
+            if constexpr (R::HasChild)
+            {
+                writeChildren<Form>(policy, rng, *total, children, resampler);
+            }
+        }
+        m_states.swap(m_stateScratch);
+        m_logWeights.swap(m_weightScratch);
+        swapKernels();
+        m_logTotalWeight.reset();
+        if constexpr (!Composed)
+        {
+            m_logTotalWeight = Scalar(0);
+        }
+        else if constexpr (!R::ChildWritesWeights)
+        {
+            m_logTotalWeight = Scalar(0);
+        }
+        m_bandwidth.reset();
+        ++m_resampleCount;
+        return {};
+    }
+
+    /** Writes each particle's number of children by \a offspring's function, from the normalized linear weights
+     * \a weights and, where it draws, \a rng, and lays the children out by a scan of the counts, each parent's
+     * adjacent and in the parents' order, into the ancestors.
+     *
+     * \returns the number of children
+     */
+    template <typename P, typename G, typename O>
+    [[nodiscard]] Index
+    layOffspring(P const & policy, G & rng, std::span<Scalar const> weights, O const & offspring)
+    {
+        Index const count = size();
+        m_counts.resize(std::size_t(count));
+        auto const counts = std::span<Index>{m_counts};
+        auto const & g = offspring.function;
+        StatesType const parents = states();
+        if constexpr (O::FunctionReadsStates)
+        {
+            if constexpr (requires { g(parents, weights, counts, rng); })
+            {
+                g(parents, weights, counts, rng);
+            }
+            else if constexpr (requires { g(parents, weights, counts); })
+            {
+                g(parents, weights, counts);
+            }
+            else
+            {
+                static_assert(
+                    internal::alwaysFalse<O>,
+                    "offspring() given readsStates() takes g(states, weights, counts) or g(states, weights, counts, "
+                    "rng)"
+                );
+            }
+        }
+        else
+        {
+            if constexpr (requires { g(weights, counts, rng); })
+            {
+                g(weights, counts, rng);
+            }
+            else if constexpr (requires { g(weights, counts); })
+            {
+                g(weights, counts);
+            }
+            else
+            {
+                static_assert(
+                    internal::alwaysFalse<O>,
+                    "offspring() takes g(weights, counts) or g(weights, counts, rng), or with readsStates() the "
+                    "states first"
+                );
+            }
+        }
+        // Each count becomes the end of its parent's children.
+        internal::cumulativeSum(policy, std::span<Index const>{m_counts}, counts);
+        Index const children = count == 0 ? Index{0} : m_counts.back();
+        EMRYS_FILTER_ASSERT(children > 0 && "the offspring counts sum to at least one");
+        assertCapacity(children);
+        m_ancestors.resize(std::size_t(children));
+        internal::forEachIndex(policy, count, [&](Index i) {
+            Index const begin = i == 0 ? Index{0} : m_counts[std::size_t(i - 1)];
+            Index const end = m_counts[std::size_t(i)];
+            EMRYS_FILTER_ASSERT(end >= begin && "an offspring count is at least zero");
+            for (Index k = begin; k < end; ++k)
+            {
+                m_ancestors[std::size_t(k)] = i;
+            }
+        });
+        return children;
+    }
+
+    /** Moves each of the \a children gathered in the scratch by a draw from its parent's kernel: of covariance
+     * \a sharedRoot's square in a set with a shared kernel, and its own otherwise. The normals are drawn first, in
+     * the children's order, and the moves are a for-each under \a policy.
+     */
+    template <typename P, typename G, typename SharedRoot>
+    void
+    moveByKernels(P const & policy, G & rng, Index children, SharedRoot const & sharedRoot)
+    {
+        static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
+        Index const d = differenceDimension();
+        m_resamplerScratch.resize(std::size_t(d * children));
+        using Normals = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+        auto normals = Eigen::Map<Normals>{m_resamplerScratch.data(), d, children};
+        internal::fillStandardNormal(normals, rng);
+        auto moved = SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, children};
+        internal::forEachIndex(policy, children, [&](Index j) {
+            DifferenceVectorType step = [&] {
+                if constexpr (HasSharedKernel)
+                {
+                    return DifferenceVectorType{internal::multiply(sharedRoot, normals.col(j))};
+                }
+                else if constexpr (HasDiagonalKernels)
+                {
+                    auto const variances = scratchKernel(j);
+                    return DifferenceVectorType{
+                        (variances.array().max(Scalar(0)).sqrt() * normals.col(j).array()).matrix()
+                    };
+                }
+                else
+                {
+                    return DifferenceVectorType{
+                        internal::multiply(internal::defaultRoot(scratchKernel(j)), normals.col(j))
+                    };
+                }
+            }();
+            VectorType const value = Emrys::plus(m_space, moved.col(j), step);
+            moved.col(j) = value;
+            normalizeValues(m_space, moved.col(j));
+        });
+    }
+
+    /** Writes each of the \a children gathered in the scratch by \a resampler's function per child, of form
+     * \a Form (ChildForm), its parent read from the set, whose log total weight is \a logTotal: one at a time
+     * under \a policy, or in batches given batched().
+     */
+    template <int Form, typename P, typename G, typename R>
+    void
+    writeChildren(P const & policy, G & rng, Scalar logTotal, Index children, R const & resampler)
+    {
+        constexpr bool W = R::ChildWritesWeights;
+        constexpr bool K = R::ChildWritesKernels;
+        auto const & f = resampler.child();
+        auto const ancestors = std::span<Index const>{m_ancestors.data(), std::size_t(children)};
+        // A child's first sibling and its parent's number of children, from the sorted ancestors.
+        auto const siblings = [&](Index j) {
+            Index const parent = ancestors[std::size_t(j)];
+            auto const first = std::lower_bound(ancestors.begin(), ancestors.end(), parent);
+            auto const last = std::upper_bound(first, ancestors.end(), parent);
+            return std::pair<Index, Index>{Index(first - ancestors.begin()), Index(last - first)};
+        };
+        Scalar * const kernels = HasSharedKernel ? nullptr : m_kernelScratch.data();
+        if constexpr (R::ChildIsBatched)
+        {
+            Index const size = resampler.batchSize();
+            Index const columns = internal::batchColumns<P>(children, size);
+            Index const k = kernelSize();
+            m_batch.resize(std::size_t((m_rows + 1 + k) * columns));
+            m_rankScratch.resize(std::size_t(Form >= 4 ? 2 * columns : 0));
+            internal::forEachBatch(policy, children, size, [&](Index begin, Index length, Index slot) {
+                auto parentValues = SampleSetMap<Space_, Scalar_>{m_batch.data() + m_rows * slot, m_rows, length};
+                Scalar * const parentLogWeights = m_batch.data() + m_rows * columns + slot;
+                Scalar * const parentKernels = m_batch.data() + (m_rows + 1) * columns + k * slot;
+                for (Index j = 0; j < length; ++j)
+                {
+                    Index const parent = ancestors[std::size_t(begin + j)];
+                    parentValues.col(j) = states().col(parent);
+                    parentLogWeights[j] = m_logWeights[std::size_t(parent)] - logTotal;
+                    if constexpr (!HasSharedKernel)
+                    {
+                        std::copy_n(m_kernels.data() + k * parent, k, parentKernels + k * j);
+                    }
+                }
+                auto const parents = ParentBatch<ParticleSet>{
+                    ConstSampleSetMap<Space_, Scalar_>{parentValues.data(), m_rows, length},
+                    parentLogWeights,
+                    parentKernels,
+                    differenceDimension()
+                };
+                auto batch = ChildBatch<ParticleSet, W, K>{
+                    SampleSetMap<Space_, Scalar_>{m_stateScratch.data() + m_rows * begin, m_rows, length},
+                    m_weightScratch.data() + begin,
+                    HasSharedKernel ? nullptr : kernels + k * begin,
+                    differenceDimension()
+                };
+                if constexpr (Form >= 4)
+                {
+                    Index * const ranks = m_rankScratch.data() + slot;
+                    Index * const counts = m_rankScratch.data() + columns + slot;
+                    for (Index j = 0; j < length; ++j)
+                    {
+                        auto const [first, n] = siblings(begin + j);
+                        ranks[j] = begin + j - first;
+                        counts[j] = n;
+                    }
+                    auto const rankSpan = std::span<Index const>{ranks, std::size_t(length)};
+                    auto const countSpan = std::span<Index const>{counts, std::size_t(length)};
+                    if constexpr (Form == 4)
+                    {
+                        f(parents, rankSpan, countSpan, batch);
+                    }
+                    else
+                    {
+                        f(parents, rankSpan, countSpan, batch, rng);
+                    }
+                }
+                else if constexpr (Form == 2)
+                {
+                    f(parents, batch);
+                }
+                else
+                {
+                    f(parents, batch, rng);
+                }
+                auto written = SampleSetMap<Space_, Scalar_>{m_stateScratch.data() + m_rows * begin, m_rows, length};
+                normalizeValues(m_space, written);
+            });
+        }
+        else
+        {
+            auto written = SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, children};
+            Index const k = kernelSize();
+            internal::forEachIndex(policy, children, [&](Index j) {
+                auto const parent = ParentParticle<ParticleSet>{*this, ancestors[std::size_t(j)], logTotal};
+                auto child = ChildParticle<ParticleSet, W, K>{
+                    written,
+                    j,
+                    m_weightScratch.data() + j,
+                    HasSharedKernel ? nullptr : kernels + k * j,
+                    differenceDimension()
+                };
+                if constexpr (Form == 2)
+                {
+                    f(parent, child);
+                }
+                else if constexpr (Form == 3)
+                {
+                    f(parent, child, rng);
+                }
+                else
+                {
+                    auto const [first, n] = siblings(j);
+                    if constexpr (Form == 4)
+                    {
+                        f(parent, j - first, n, child);
+                    }
+                    else
+                    {
+                        f(parent, j - first, n, child, rng);
+                    }
+                }
+                normalizeValues(m_space, written.col(j));
+            });
+        }
+    }
+
+    /** \returns the number of scalars of one particle's kernel: its variances or its covariance, or none for a
+     * shared kernel
+     */
+    [[nodiscard]] Index
+    kernelSize() const
+    {
+        if constexpr (HasSharedKernel)
+        {
+            return 0;
+        }
+        else if constexpr (HasDiagonalKernels)
+        {
+            return differenceDimension();
+        }
+        else
+        {
+            return differenceDimension() * differenceDimension();
+        }
+    }
+
+    /** \returns the kernels as a matrix with a particle's variances per column, with DiagonalKernels */
+    [[nodiscard]] auto
+    kernelColumns()
+        requires HasDiagonalKernels
+    {
+        using Columns = Eigen::Matrix<Scalar, DifferenceDimensionAtCompileTime, Eigen::Dynamic>;
+        return Eigen::Map<Columns>{m_kernels.data(), differenceDimension(), size()};
+    }
+
+    /** \returns the kernel \a i of the scratch the children are gathered into */
+    [[nodiscard]] KernelMapType
+    scratchKernel(Index i)
+        requires(!HasSharedKernel)
+    {
+        Index const d = differenceDimension();
+        if constexpr (HasDiagonalKernels)
+        {
+            return KernelMapType{m_kernelScratch.data() + kernelSize() * i, d};
+        }
+        else
+        {
+            return KernelMapType{m_kernelScratch.data() + kernelSize() * i, d, d};
+        }
+    }
+
+    /** \returns \a kernel as this set's kernel type: a vector of variances or a diagonal matrix's diagonal, with
+     * DiagonalKernels, or a covariance mirrored from its lower triangle or a diagonal matrix, with FullKernels
+     */
+    template <typename Kernel>
+    [[nodiscard]] KernelType
+    kernelOf(Kernel const & kernel) const
+    {
+        Index const d = differenceDimension();
+        constexpr bool GivenDiagonal = std::is_base_of_v<Eigen::DiagonalBase<Kernel>, Kernel>;
+        if constexpr (HasDiagonalKernels)
+        {
+            if constexpr (GivenDiagonal)
+            {
+                EMRYS_FILTER_ASSERT(kernel.rows() == d && "a kernel has a row per difference");
+                return KernelType{kernel.diagonal()};
+            }
+            else
+            {
+                EMRYS_FILTER_ASSERT(
+                    kernel.cols() == 1 && kernel.rows() == d
+                    && "a diagonal kernel is given as its variances, one per difference, or as a diagonal matrix"
+                );
+                return KernelType{kernel};
+            }
+        }
+        else
+        {
+            KernelType full = KernelType::Zero(d, d);
+            if constexpr (GivenDiagonal)
+            {
+                EMRYS_FILTER_ASSERT(kernel.rows() == d && "a kernel has a row per difference");
+                full.diagonal() = kernel.diagonal();
+            }
+            else
+            {
+                EMRYS_FILTER_ASSERT(kernel.rows() == d && kernel.cols() == d && "a kernel has a row per difference");
+                full.template triangularView<Eigen::Lower>() = kernel.template triangularView<Eigen::Lower>();
+                full.template triangularView<Eigen::StrictlyUpper>() =
+                    kernel.template triangularView<Eigen::StrictlyLower>().transpose();
+            }
+            return full;
+        }
+    }
+
+    /** Writes \a kernel as particle \a i's, as setKernel() takes it, without touching the stamp. */
+    template <typename Kernel>
+    void
+    writeKernel(Index i, Kernel const & kernel)
+    {
+        static_assert(!HasSharedKernel);
+        KernelType const value = kernelOf(kernel);
+        std::copy_n(value.data(), kernelSize(), m_kernels.data() + kernelSize() * i);
+    }
+
+    /** Sets every particle's kernel to zero, a point mass, for the space's current size. */
+    void
+    zeroKernels()
+    {
+        if constexpr (!HasSharedKernel)
+        {
+            m_kernels.assign(std::size_t(kernelSize() * size()), Scalar(0));
+        }
+    }
+
+    /** Copies particle \a from's kernel to particle \a to's. */
+    void
+    moveKernel([[maybe_unused]] Index from, [[maybe_unused]] Index to)
+    {
+        if constexpr (!HasSharedKernel)
+        {
+            Index const k = kernelSize();
+            std::copy_n(m_kernels.data() + k * from, k, m_kernels.data() + k * to);
+        }
+    }
+
+    /** Gathers the kernels of the first \a children ancestors into the kernel scratch, under \a policy. */
+    template <typename P>
+    void
+    gatherKernels([[maybe_unused]] P const & policy, [[maybe_unused]] Index children)
+    {
+        if constexpr (!HasSharedKernel)
+        {
+            Index const k = kernelSize();
+            m_kernelScratch.resize(std::size_t(k * children));
+            internal::forEachIndex(policy, children, [&](Index j) {
+                std::copy_n(m_kernels.data() + k * m_ancestors[std::size_t(j)], k, m_kernelScratch.data() + k * j);
+            });
+        }
+    }
+
+    /** Swaps the kernel scratch in, after gatherKernels(). */
+    void
+    swapKernels()
+    {
+        if constexpr (!HasSharedKernel)
+        {
+            m_kernels.swap(m_kernelScratch);
+        }
+    }
+
+    /** Rebuilds every kernel for the current difference dimension from kernels of \a oldDimension differences,
+     * difference \c k of the new taking \a oldIndex(k) of the old, or zero where that is negative.
+     */
+    template <typename OldIndex>
+    void
+    resizeKernels(Index oldDimension, OldIndex const & oldIndex)
+    {
+        Index const d = differenceDimension();
+        Index const oldSize = HasDiagonalKernels ? oldDimension : oldDimension * oldDimension;
+        m_kernelScratch.assign(std::size_t(kernelSize() * size()), Scalar(0));
+        for (Index i = 0; i < size(); ++i)
+        {
+            Scalar const * const from = m_kernels.data() + oldSize * i;
+            Scalar * const to = m_kernelScratch.data() + kernelSize() * i;
+            for (Index c = 0; c < (HasDiagonalKernels ? 1 : d); ++c)
+            {
+                Index const oldC = HasDiagonalKernels ? 0 : oldIndex(c);
+                if (oldC < 0)
+                {
+                    continue;
+                }
+                for (Index r = 0; r < d; ++r)
+                {
+                    Index const oldR = oldIndex(r);
+                    if (oldR >= 0)
+                    {
+                        to[r + d * c] = from[oldR + oldDimension * oldC];
+                    }
+                }
+            }
+        }
+        m_kernels.swap(m_kernelScratch);
+    }
 
     /** The body of removeIf(), returning the removed weight if \a ReturnRemovedWeight. */
     template <bool ReturnRemovedWeight, ExecutionPolicy P, typename Pred>
@@ -1734,6 +2612,10 @@ private:
         assertCapacity(count);
         m_states.resize(std::size_t(m_rows * count));
         m_logWeights.resize(std::size_t(count));
+        if constexpr (!HasSharedKernel)
+        {
+            m_kernels.resize(std::size_t(kernelSize() * count));
+        }
     }
 
     /** Reserves the capacity, if any, for states of \a rows coordinates, or of the space's
@@ -1756,6 +2638,16 @@ private:
         m_weightScratch.reserve(count);
         m_resamplerScratch.reserve(2 * count);
         m_ancestors.reserve(count);
+        m_counts.reserve(count);
+        if constexpr (!HasSharedKernel)
+        {
+            Index const differences = maxValueDimensionAtCompileTime<DifferenceSpace<Space_>> == Eigen::Dynamic
+                                        ? differenceDimension()
+                                        : Index(maxValueDimensionAtCompileTime<DifferenceSpace<Space_>>);
+            Index const k = HasDiagonalKernels ? differences : differences * differences;
+            m_kernels.reserve(std::size_t(k) * count);
+            m_kernelScratch.reserve(std::size_t(k) * count);
+        }
     }
 
     /** Replaces the states with the columns of \a states, clearing the bandwidth if their
@@ -1845,6 +2737,7 @@ private:
         setCount(other.size());
         m_states.assign(other.m_states.begin(), other.m_states.end());
         m_logWeights.assign(other.m_logWeights.begin(), other.m_logWeights.end());
+        m_kernels.assign(other.m_kernels.begin(), other.m_kernels.end());
         m_logTotalWeight = other.m_logTotalWeight;
         m_ancestors.clear();
         m_resampleCount = 0;
@@ -1857,14 +2750,19 @@ private:
         m_rows = other.m_rows;
         m_states = std::move(other.m_states);
         m_logWeights = std::move(other.m_logWeights);
+        m_kernels = std::move(other.m_kernels);
         m_logTotalWeight = other.m_logTotalWeight;
         m_space = std::move(other.m_space);
         m_bandwidth = std::move(other.m_bandwidth);
         m_capacity = other.m_capacity;
         m_stateScratch = std::move(other.m_stateScratch);
         m_weightScratch = std::move(other.m_weightScratch);
+        m_kernelScratch = std::move(other.m_kernelScratch);
         m_resamplerScratch = std::move(other.m_resamplerScratch);
         m_ancestors = std::move(other.m_ancestors);
+        m_counts = std::move(other.m_counts);
+        m_batch = std::move(other.m_batch);
+        m_rankScratch = std::move(other.m_rankScratch);
         m_binTable = std::move(other.m_binTable);
         m_resampleCount = other.m_resampleCount;
     }
@@ -1924,6 +2822,7 @@ private:
             {
                 statesMap().col(out) = states().col(i);
                 m_logWeights[std::size_t(out)] = m_logWeights[std::size_t(i)];
+                moveKernel(i, out);
             }
             ++out;
         }
@@ -1959,7 +2858,9 @@ private:
                                           : -Eigen::NumTraits<Scalar>::infinity();
         m_stateScratch.resize(m_states.size());
         m_weightScratch.resize(m_logWeights.size());
+        m_kernelScratch.resize(m_kernels.size());
         auto kept = SampleSetMap<Space_, Scalar_>{m_stateScratch.data(), m_rows, count};
+        Index const k = kernelSize();
         Index const keptCount = internal::copyIfIndex(
             std::forward<P>(policy),
             count,
@@ -1969,10 +2870,15 @@ private:
             [&](Index i, Index j) {
                 kept.col(j) = states().col(i);
                 m_weightScratch[std::size_t(j)] = m_logWeights[std::size_t(i)];
+                if constexpr (!HasSharedKernel)
+                {
+                    std::copy_n(m_kernels.data() + k * i, k, m_kernelScratch.data() + k * j);
+                }
             }
         );
         m_states.swap(m_stateScratch);
         m_logWeights.swap(m_weightScratch);
+        m_kernels.swap(m_kernelScratch);
         setCount(keptCount);
         return removed;
     }
@@ -1982,6 +2888,7 @@ private:
                      : valueDimensionAtCompileTime<Space_>;  ///< coordinates per state
     internal::Buffer<Scalar, Allocator_> m_states;           ///< valueDimension() by size(), column-major
     internal::Buffer<Scalar, Allocator_> m_logWeights;       ///< one per particle
+    internal::Buffer<Scalar, Allocator_> m_kernels;          ///< kernelSize() per particle, with a kernel per particle
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Space_ m_space;           ///< the states' space, kept in step with m_rows
     std::optional<MatrixType> m_bandwidth;                   ///< the stored kernel bandwidth, if any
     std::optional<Index> m_capacity;                         ///< the most particles allowed, if set
@@ -1990,13 +2897,477 @@ private:
     internal::Buffer<Scalar, Allocator_> m_stateScratch;  ///< states being rebuilt, swapped in when done
 
     internal::Buffer<Scalar, Allocator_> m_weightScratch;     ///< linear weights for the resampler
-    internal::Buffer<Scalar, Allocator_> m_resamplerScratch;  ///< scratch for a resampler that takes it
+    internal::Buffer<Scalar, Allocator_> m_kernelScratch;     ///< kernels being rebuilt, swapped in when done
+    internal::Buffer<Scalar, Allocator_> m_resamplerScratch;  ///< scratch for a resampler that takes it, and normals
     internal::Buffer<Index, Allocator_> m_ancestors;          ///< the last resample's ancestors
+    internal::Buffer<Index, Allocator_> m_counts;             ///< offspring counts, then their ends
+    internal::Buffer<Scalar, Allocator_> m_batch;             ///< the parents of a batched function per child
+    internal::Buffer<Index, Allocator_> m_rankScratch;        ///< ranks and counts of a batched function per child
     internal::Buffer<Index, Allocator_> m_binTable;           ///< kldResample()'s occupied bins, made by its first call
     Index m_resampleCount = 0;                                ///< successful resample() calls
     std::optional<Scalar> m_logTotalWeight;                   ///< the log total weight, where known without a pass
     internal::Stamp m_stamp;                                  ///< what views check [view-stamp]
 };
+
+namespace internal
+{
+
+/** The members of a resampler's views of its parents and children that the free functions on them reach. */
+struct ResampleViewAccess
+{
+    /** \returns the value of the view \a v, of one particle */
+    template <typename V>
+    [[nodiscard]] static decltype(auto)
+    value(V & v)
+    {
+        return v.value();
+    }
+
+    /** \returns the log-weight of the view \a v, of one particle */
+    template <typename V>
+    [[nodiscard]] static decltype(auto)
+    logWeight(V & v)
+    {
+        return v.logWeight();
+    }
+
+    /** \returns the values of the batch \a v */
+    template <typename V>
+    [[nodiscard]] static decltype(auto)
+    values(V & v)
+    {
+        return v.values();
+    }
+
+    /** \returns the log-weights of the batch \a v */
+    template <typename V>
+    [[nodiscard]] static decltype(auto)
+    logWeights(V & v)
+    {
+        return v.logWeights();
+    }
+
+    /** \returns the kernel of the view \a v, at \a j... */
+    template <typename V, typename... J>
+    [[nodiscard]] static decltype(auto)
+    kernel(V & v, J... j)
+    {
+        return v.kernel(j...);
+    }
+};
+
+}  // namespace internal
+
+/** \ingroup Resamplers
+ * \brief The parent a resampler's function per child reads (see ComposedResampler): a particle of the set before
+ * the draw, read through value(), logWeight(), and, in a set with a kernel per particle, kernel().
+ */
+template <typename Set>
+class ParentParticle
+{
+public:
+
+    using Scalar = typename Set::Scalar;  ///< the scalar type
+
+    /** Particle \a index of \a set, whose log total weight is \a logTotal; \a set outlives this. */
+    ParentParticle(Set const & set, Eigen::Index index, Scalar logTotal)
+        : m_set{set}
+        , m_index{index}
+        , m_logTotal{logTotal}
+    {}
+
+    /** \returns the parent's index in the set before the draw */
+    [[nodiscard]] Eigen::Index
+    index() const
+    {
+        return m_index;
+    }
+
+private:
+
+    friend struct internal::ResampleViewAccess;
+
+    /** \returns the parent's value */
+    [[nodiscard]] auto
+    value() const
+    {
+        return m_set.state(m_index);
+    }
+
+    /** \returns the parent's normalized log-weight */
+    [[nodiscard]] Scalar
+    logWeight() const
+    {
+        return m_set.logWeight(m_index) - m_logTotal;
+    }
+
+    /** \returns the parent's kernel */
+    [[nodiscard]] auto
+    kernel() const
+    {
+        return m_set.kernel(m_index);
+    }
+
+    Set const & m_set;     ///< the set before the draw
+    Eigen::Index m_index;  ///< the parent's index
+    Scalar m_logTotal;     ///< the set's log total weight
+};
+
+/** \ingroup Resamplers
+ * \brief The child a resampler's function per child writes (see ComposedResampler), which starts as a copy of its
+ * parent with a log-weight of \f$ -\log M \f$: its value through value(), and its log-weight through logWeight()
+ * given writesWeights() and its kernel through kernel() given writesKernels().
+ */
+template <typename Set, bool WritesWeights, bool WritesKernels>
+class ChildParticle
+{
+public:
+
+    using Scalar = typename Set::Scalar;  ///< the scalar type
+
+    /** Child \a index, of the children's states \a states, with its log-weight at \a logWeight and its kernel at
+     * \a kernel, null with a shared kernel, of \a differences differences; all outlive this.
+     */
+    ChildParticle(
+        SampleSetMap<typename Set::SpaceType, Scalar> const & states,
+        Eigen::Index index,
+        Scalar * logWeight,
+        Scalar * kernel,
+        Eigen::Index differences
+    )
+        : m_states{states}
+        , m_index{index}
+        , m_logWeight{logWeight}
+        , m_kernel{kernel}
+        , m_differences{differences}
+    {}
+
+    /** \returns the child's index among the children */
+    [[nodiscard]] Eigen::Index
+    index() const
+    {
+        return m_index;
+    }
+
+private:
+
+    friend struct internal::ResampleViewAccess;
+
+    /** \returns the child's value, writable */
+    [[nodiscard]] auto
+    value()
+    {
+        return m_states.col(m_index);
+    }
+
+    /** \returns the child's log-weight, writable */
+    [[nodiscard]] Scalar &
+    logWeight()
+    {
+        return *m_logWeight;
+    }
+
+    /** \returns the child's kernel, writable */
+    [[nodiscard]] auto
+    kernel()
+    {
+        if constexpr (Set::HasDiagonalKernels)
+        {
+            return typename Set::KernelMapType{m_kernel, m_differences};
+        }
+        else
+        {
+            return typename Set::KernelMapType{m_kernel, m_differences, m_differences};
+        }
+    }
+
+    SampleSetMap<typename Set::SpaceType, Scalar> m_states;  ///< the children's states
+    Eigen::Index m_index;                                    ///< the child's index
+    Scalar * m_logWeight;                                    ///< the child's log-weight
+    Scalar * m_kernel;                                       ///< the child's kernel, or null
+    Eigen::Index m_differences;                              ///< the differences of a kernel
+};
+
+/** \ingroup Resamplers
+ * \brief The parents of a batch of children a batched function per child reads (see ComposedResampler): column
+ * \c j is child \c j's parent, read through values(), logWeights(), and, in a set with a kernel per particle,
+ * kernel(parents, j).
+ */
+template <typename Set>
+class ParentBatch
+{
+public:
+
+    using Scalar = typename Set::Scalar;  ///< the scalar type
+
+    /** The parents with values \a values, normalized log-weights at \a logWeights, and kernels at \a kernels, of
+     * \a differences differences; all outlive this.
+     */
+    ParentBatch(
+        ConstSampleSetMap<typename Set::SpaceType, Scalar> const & values,
+        Scalar const * logWeights,
+        Scalar const * kernels,
+        Eigen::Index differences
+    )
+        : m_values{values}
+        , m_logWeights{logWeights}
+        , m_kernels{kernels}
+        , m_differences{differences}
+    {}
+
+    /** \returns the number of parents, one per child of the batch */
+    [[nodiscard]] Eigen::Index
+    size() const
+    {
+        return m_values.cols();
+    }
+
+private:
+
+    friend struct internal::ResampleViewAccess;
+
+    /** \returns the parents' values, a column each */
+    [[nodiscard]] ConstSampleSetMap<typename Set::SpaceType, Scalar> const &
+    values() const
+    {
+        return m_values;
+    }
+
+    /** \returns the parents' normalized log-weights */
+    [[nodiscard]] auto
+    logWeights() const
+    {
+        return Eigen::Map<typename Set::WeightArrayType const>{m_logWeights, size()};
+    }
+
+    /** \returns parent \a j's kernel */
+    [[nodiscard]] auto
+    kernel(Eigen::Index j) const
+    {
+        EMRYS_FILTER_ASSERT(j >= 0 && j < size() && "a batch's column out of range");
+        Eigen::Index const d = m_differences;
+        if constexpr (Set::HasDiagonalKernels)
+        {
+            return typename Set::ConstKernelType{m_kernels + d * j, d};
+        }
+        else
+        {
+            return typename Set::ConstKernelType{m_kernels + d * d * j, d, d};
+        }
+    }
+
+    ConstSampleSetMap<typename Set::SpaceType, Scalar> m_values;  ///< the parents' values
+    Scalar const * m_logWeights;                                  ///< their normalized log-weights
+    Scalar const * m_kernels;                                     ///< their kernels, or null
+    Eigen::Index m_differences;                                   ///< the differences of a kernel
+};
+
+/** \ingroup Resamplers
+ * \brief A batch of children a batched function per child writes (see ComposedResampler), each starting as a
+ * copy of its parent: their values through values(), and their log-weights through logWeights() given
+ * writesWeights() and child \c j's kernel through kernel(children, j) given writesKernels().
+ */
+template <typename Set, bool WritesWeights, bool WritesKernels>
+class ChildBatch
+{
+public:
+
+    using Scalar = typename Set::Scalar;  ///< the scalar type
+
+    /** The children with values \a values, log-weights at \a logWeights, and kernels at \a kernels, null with a
+     * shared kernel, of \a differences differences; all outlive this.
+     */
+    ChildBatch(
+        SampleSetMap<typename Set::SpaceType, Scalar> const & values,
+        Scalar * logWeights,
+        Scalar * kernels,
+        Eigen::Index differences
+    )
+        : m_values{values}
+        , m_logWeights{logWeights}
+        , m_kernels{kernels}
+        , m_differences{differences}
+    {}
+
+    /** \returns the number of children of the batch */
+    [[nodiscard]] Eigen::Index
+    size() const
+    {
+        return m_values.cols();
+    }
+
+private:
+
+    friend struct internal::ResampleViewAccess;
+
+    /** \returns the children's values, a column each, writable */
+    [[nodiscard]] SampleSetMap<typename Set::SpaceType, Scalar> &
+    values()
+    {
+        return m_values;
+    }
+
+    /** \returns the children's log-weights, writable */
+    [[nodiscard]] auto
+    logWeights()
+    {
+        return Eigen::Map<typename Set::WeightArrayType>{m_logWeights, size()};
+    }
+
+    /** \returns child \a j's kernel, writable */
+    [[nodiscard]] auto
+    kernel(Eigen::Index j)
+    {
+        EMRYS_FILTER_ASSERT(j >= 0 && j < size() && "a batch's column out of range");
+        Eigen::Index const d = m_differences;
+        if constexpr (Set::HasDiagonalKernels)
+        {
+            return typename Set::KernelMapType{m_kernels + d * j, d};
+        }
+        else
+        {
+            return typename Set::KernelMapType{m_kernels + d * d * j, d, d};
+        }
+    }
+
+    SampleSetMap<typename Set::SpaceType, Scalar> m_values;  ///< the children's values
+    Scalar * m_logWeights;                                   ///< their log-weights
+    Scalar * m_kernels;                                      ///< their kernels, or null
+    Eigen::Index m_differences;                              ///< the differences of a kernel
+};
+
+/** \ingroup Resamplers
+ * \returns \a parent's value
+ */
+template <typename Set>
+[[nodiscard]] auto
+value(ParentParticle<Set> const & parent)
+{
+    return internal::ResampleViewAccess::value(parent);
+}
+
+/** \ingroup Resamplers
+ * \returns \a parent's normalized log-weight
+ */
+template <typename Set>
+[[nodiscard]] typename Set::Scalar
+logWeight(ParentParticle<Set> const & parent)
+{
+    return internal::ResampleViewAccess::logWeight(parent);
+}
+
+/** \ingroup Resamplers
+ * \returns \a parent's kernel, in a set with a kernel per particle (see ParticleSet::kernel())
+ */
+template <typename Set>
+[[nodiscard]] auto
+kernel(ParentParticle<Set> const & parent)
+{
+    static_assert(
+        !Set::HasSharedKernel,
+        "a set with a shared kernel has no kernel per particle: give the set DiagonalKernels or FullKernels"
+    );
+    return internal::ResampleViewAccess::kernel(parent);
+}
+
+/** \ingroup Resamplers
+ * \returns \a child's value, writable, which the set normalizes after the function returns
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] auto
+value(ChildParticle<Set, W, K> & child)
+{
+    return internal::ResampleViewAccess::value(child);
+}
+
+/** \ingroup Resamplers
+ * \returns \a child's log-weight, writable, given writesWeights()
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] typename Set::Scalar &
+logWeight(ChildParticle<Set, W, K> & child)
+{
+    static_assert(W, "a resampler's function per child writes logWeight(child) given writesWeights()");
+    return internal::ResampleViewAccess::logWeight(child);
+}
+
+/** \ingroup Resamplers
+ * \returns \a child's kernel, writable, given writesKernels(): its variances, with DiagonalKernels, or its
+ * covariance, whose lower triangle is read, with FullKernels
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] auto
+kernel(ChildParticle<Set, W, K> & child)
+{
+    static_assert(K, "a resampler's function per child writes kernel(child) given writesKernels()");
+    return internal::ResampleViewAccess::kernel(child);
+}
+
+/** \ingroup Resamplers
+ * \returns \a parents' values, a column each
+ */
+template <typename Set>
+[[nodiscard]] decltype(auto)
+values(ParentBatch<Set> const & parents)
+{
+    return internal::ResampleViewAccess::values(parents);
+}
+
+/** \ingroup Resamplers
+ * \returns \a parents' normalized log-weights
+ */
+template <typename Set>
+[[nodiscard]] auto
+logWeights(ParentBatch<Set> const & parents)
+{
+    return internal::ResampleViewAccess::logWeights(parents);
+}
+
+/** \ingroup Resamplers
+ * \returns parent \a j's kernel, in a set with a kernel per particle
+ */
+template <typename Set>
+[[nodiscard]] auto
+kernel(ParentBatch<Set> const & parents, Eigen::Index j)
+{
+    static_assert(
+        !Set::HasSharedKernel,
+        "a set with a shared kernel has no kernel per particle: give the set DiagonalKernels or FullKernels"
+    );
+    return internal::ResampleViewAccess::kernel(parents, j);
+}
+
+/** \ingroup Resamplers
+ * \returns \a children's values, a column each, writable; the set normalizes them after the function returns
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] decltype(auto)
+values(ChildBatch<Set, W, K> & children)
+{
+    return internal::ResampleViewAccess::values(children);
+}
+
+/** \ingroup Resamplers
+ * \returns \a children's log-weights, writable, given writesWeights()
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] auto
+logWeights(ChildBatch<Set, W, K> & children)
+{
+    static_assert(W, "a resampler's function per child writes logWeights(children) given writesWeights()");
+    return internal::ResampleViewAccess::logWeights(children);
+}
+
+/** \ingroup Resamplers
+ * \returns child \a j's kernel, writable, given writesKernels()
+ */
+template <typename Set, bool W, bool K>
+[[nodiscard]] auto
+kernel(ChildBatch<Set, W, K> & children, Eigen::Index j)
+{
+    static_assert(K, "a resampler's function per child writes kernel(children, j) given writesKernels()");
+    return internal::ResampleViewAccess::kernel(children, j);
+}
 
 /** \ingroup Distributions
  * \brief Read-only view of a subset of the state entries of a ParticleSet.
@@ -2006,7 +3377,7 @@ private:
  * shape. Weights are those of the source.
  * A stored bandwidth is marginalized too, which keeps the kernel density estimate
  * exact: the marginal of a KDE is the KDE of the marginal particles with bandwidth
- * \f$ H_{aa} \f$.
+ * \f$ H_{aa} \f$. So is a kernel per particle, in copy().
  *
  * It is a random-access range over the particles, as the marginal of a mixture is over the
  * components (decisions.md [element-marginals]): each element, made when read, holds a particle's log-weight and
@@ -2045,12 +3416,13 @@ public:
     static constexpr int MaxDifferenceDimensionAtCompileTime =
         maxValueDimensionAtCompileTime<DifferenceSpace<SubSpace>>;
 
-    using SpaceType = SubSpace;                                        ///< the selected block's space
-    using allocator_type = typename Source::allocator_type;            ///< the source's allocator
-    using ParamsType = ParticleSet<SubSpace, Scalar, allocator_type>;  ///< what copy() returns
-    using MatrixType = typename ParamsType::MatrixType;                ///< a matrix over the marginal's differences
-    using WeightArrayType = typename ParamsType::WeightArrayType;      ///< one entry per particle
-    using LogWeightsType = typename Source::LogWeightsType;            ///< the source's log-weights map
+    using SpaceType = SubSpace;                              ///< the selected block's space
+    using allocator_type = typename Source::allocator_type;  ///< the source's allocator
+    /// what copy() returns
+    using ParamsType = ParticleSet<SubSpace, typename Source::KernelsType, Scalar, allocator_type>;
+    using MatrixType = typename ParamsType::MatrixType;            ///< a matrix over the marginal's differences
+    using WeightArrayType = typename ParamsType::WeightArrayType;  ///< one entry per particle
+    using LogWeightsType = typename Source::LogWeightsType;        ///< the source's log-weights map
 
     /** The selected state entries' indices. */
     using IndexVectorType = internal::IndexedSize<
@@ -2195,9 +3567,10 @@ public:
         return const_iterator{*this, size()};
     }
 
-    /** \returns the marginal of the stored bandwidth, if the source has one */
+    /** \returns the marginal of the stored bandwidth, if the source has one, with a shared kernel */
     [[nodiscard]] std::optional<MatrixType>
     bandwidth() const
+        requires Source::HasSharedKernel
     {
         auto const & full = source().bandwidth();
         if (!full)
@@ -2208,7 +3581,8 @@ public:
     }
 
     /** \returns an independent ParticleSet holding this marginal, with the
-     * source's weights, the marginal of any stored bandwidth, and the source's allocator
+     * source's weights, the marginal of any stored bandwidth or of each particle's kernel, and the source's
+     * allocator
      */
     [[nodiscard]] ParamsType
     copy() const
@@ -2221,9 +3595,29 @@ public:
     copy(allocator_type const & allocator) const
     {
         auto result = ParamsType{m_space, states(), logWeights(), allocator};
-        if (auto const h = bandwidth())
+        if constexpr (Source::HasSharedKernel)
         {
-            result.setBandwidth(*h);
+            if (auto const h = bandwidth())
+            {
+                result.setBandwidth(*h);
+            }
+        }
+        else if constexpr (Source::HasDiagonalKernels)
+        {
+            for (Index i = 0; i < size(); ++i)
+            {
+                result.setKernel(i, typename ParamsType::KernelType{source().kernel(i)(m_differenceIndices)});
+            }
+        }
+        else
+        {
+            for (Index i = 0; i < size(); ++i)
+            {
+                result.setKernel(
+                    i,
+                    internal::lowerSymmetricBlock(source().kernel(i), m_differenceIndices, m_differenceIndices)
+                );
+            }
         }
         return result;
     }
@@ -2256,9 +3650,9 @@ private:
  * in place of the sample count for weighted particles. Near-optimal for roughly %Gaussian
  * particle clouds; scale it down for multimodal ones.
  */
-template <typename Scalar, typename Space, typename Allocator>
-[[nodiscard]] std::expected<typename ParticleSet<Space, Scalar, Allocator>::MatrixType, WeightError>
-silvermanBandwidth(ParticleSet<Space, Scalar, Allocator> const & particles)
+template <typename Scalar, typename Space, typename Kernels, typename Allocator>
+[[nodiscard]] std::expected<typename ParticleSet<Space, Kernels, Scalar, Allocator>::MatrixType, WeightError>
+silvermanBandwidth(ParticleSet<Space, Kernels, Scalar, Allocator> const & particles)
 {
     return silvermanBandwidth(execution::sequential, particles);
 }
@@ -2267,11 +3661,11 @@ silvermanBandwidth(ParticleSet<Space, Scalar, Allocator> const & particles)
  * silvermanBandwidth() under \a policy: the total weight, effective sample size, and covariance
  * are reductions over the particles (see \ref Execution).
  */
-template <ExecutionPolicy P, typename Scalar, typename Space, typename Allocator>
-[[nodiscard]] std::expected<typename ParticleSet<Space, Scalar, Allocator>::MatrixType, WeightError>
-silvermanBandwidth(P && policy, ParticleSet<Space, Scalar, Allocator> const & particles)
+template <ExecutionPolicy P, typename Scalar, typename Space, typename Kernels, typename Allocator>
+[[nodiscard]] std::expected<typename ParticleSet<Space, Kernels, Scalar, Allocator>::MatrixType, WeightError>
+silvermanBandwidth(P && policy, ParticleSet<Space, Kernels, Scalar, Allocator> const & particles)
 {
-    using MomentsType = typename ParticleSet<Space, Scalar, Allocator>::MomentsType;
+    using MomentsType = typename ParticleSet<Space, Kernels, Scalar, Allocator>::MomentsType;
     return particles.logTotalWeight(policy).transform([&](Scalar) {
         return internal::silvermanBandwidth<MomentsType>(
             policy,
@@ -2299,9 +3693,9 @@ namespace internal
 /** Describes \a particles: their count, dimension, and effective sample size, and their weighted
  * mean and covariance, not the particles themselves.
  */
-template <typename Space_, typename Scalar_, typename Allocator_>
+template <typename Space_, typename Kernels_, typename Scalar_, typename Allocator_>
 void
-describe(std::ostream & stream, ParticleSet<Space_, Scalar_, Allocator_> const & particles, Indent indent)
+describe(std::ostream & stream, ParticleSet<Space_, Kernels_, Scalar_, Allocator_> const & particles, Indent indent)
 {
     stream << indent << "particle set of ";
     printCount(stream, particles.size(), "particle");

@@ -51,6 +51,7 @@ using Emrys::CovarianceUpdate;
 using Emrys::ExecutionPolicy;
 using Emrys::LossFunction;
 using Emrys::MixtureReductionPolicy;
+using Emrys::ParticleSetResampler;
 using Emrys::ReductionPolicy;
 using Emrys::Resampler;
 using Emrys::TransformMethod;
@@ -70,6 +71,7 @@ using Update = Emrys::MeasurementUpdate<State, Emrys::Linear<1>, 1>;
 using Jacobian = Eigen::Matrix<double, 1, 2> (*)(Eigen::Vector2d const &);
 using Generator = std::mt19937_64;
 using Particles = Emrys::ParticleSet<Emrys::Linear<1>>;
+using KernelParticles = Emrys::ParticleSet<Emrys::Linear<1>, Emrys::DiagonalKernels>;
 
 // A state no upkeep operation applies to, but None.
 struct AnyState
@@ -78,8 +80,8 @@ struct AnyState
 struct Velocity : Emrys::Linear<2>
 {};
 
-// The states the actions apply to beside Particles: a regular grid subdivides, a hybrid floors its modes,
-// and a Gaussian repairs its covariance.
+// The states the actions apply to beside Particles: a set with a kernel per particle, which resamples and doesn't
+// roughen, a grid, which prunes, a hybrid, which floors its modes, and a Gaussian, which repairs its covariance.
 using Grid = Emrys::GridGaussianParams<
     Emrys::PointGrid<Emrys::Composite<Position, Velocity>, Position, Emrys::GridCells<Position>>>;
 using Hybrid = Emrys::HybridGaussianParams<State, Emrys::Finite<2>>;
@@ -187,6 +189,46 @@ static_assert(Resampler<decltype(resamplers::stratified()), double, Generator>);
 static_assert(Resampler<decltype(resamplers::systematic()), double, Generator>);
 static_assert(Resampler<decltype(resamplers::residual(resamplers::stratified())), double, Generator>);
 
+// The resamplers a particle set runs beside those: the regularized one, and those made by resampler(), whose
+// parents come from a resampler or by offspring counts, with a function per child (decisions.md
+// [resampler-shape]). They are not Resamplers, since they write the set rather than the ancestors.
+namespace
+{
+
+// Two children of every particle.
+constexpr auto twoEach = [](auto const &, auto counts) {
+    for (auto & count : counts)
+    {
+        count = 2;
+    }
+};
+
+// A child moved by the half-width of its parent's kernel, each sibling to its own side.
+constexpr auto spread = [](auto const & parent, Eigen::Index rank, Eigen::Index, auto & child) {
+    Emrys::value(child) = Emrys::value(parent) + (rank == 0 ? -0.5 : 0.5) * Emrys::kernel(parent);
+    Emrys::kernel(child) = Emrys::kernel(parent) / 2;
+};
+
+}  // namespace
+
+static_assert(!Resampler<decltype(resamplers::regularized()), double, Generator>);
+static_assert(ParticleSetResampler<resamplers::Regularized<>, double, Generator>);
+static_assert(ParticleSetResampler<decltype(resamplers::regularized(resamplers::stratified())), double, Generator>);
+static_assert(ParticleSetResampler<resamplers::Systematic, double, Generator>);
+static_assert(!ParticleSetResampler<decltype(twoEach), double, Generator>);
+static_assert(!Resampler<decltype(Emrys::resampler(resamplers::systematic())), double, Generator>);
+static_assert(std::is_same_v<
+              decltype(Emrys::resampler(resamplers::systematic())),
+              Emrys::ComposedResampler<resamplers::Systematic>>);
+static_assert(decltype(Emrys::resampler(Emrys::offspring(twoEach)))::ByOffspring);
+static_assert(!decltype(Emrys::resampler(resamplers::systematic()))::ByOffspring);
+static_assert(decltype(Emrys::offspring(twoEach, Emrys::readsStates()))::FunctionReadsStates);
+using Split = decltype(Emrys::resampler(Emrys::offspring(twoEach), spread, Emrys::writesKernels()));
+static_assert(Split::HasChild && Split::ChildWritesKernels && !Split::ChildWritesWeights && !Split::ChildIsBatched);
+static_assert(ParticleSetResampler<Split, double, Generator>);
+static_assert(decltype(Emrys::resampler(resamplers::systematic(), spread, Emrys::batched(64)))::ChildIsBatched);
+static_assert(Emrys::resampler(resamplers::systematic(), spread, Emrys::batched(64)).batchSize() == 64);
+
 // splits: each a UnivariateSplit.
 static_assert(UnivariateSplit<splits::Binomial>);
 static_assert(UnivariateSplit<decltype(splits::binomial())>);
@@ -199,7 +241,6 @@ static_assert(UpkeepOperation<upkeep::Roughen<Generator>, Particles>);
 static_assert(UpkeepOperation<upkeep::PruneBelow<>, Particles>);
 static_assert(UpkeepOperation<upkeep::PruneTail<>, Particles>);
 static_assert(UpkeepOperation<upkeep::PruneToSize, Particles>);
-static_assert(UpkeepOperation<upkeep::Subdivide, Grid>);
 static_assert(UpkeepOperation<upkeep::FloorModes<>, Hybrid>);
 static_assert(UpkeepOperation<upkeep::RepairCovariance<>, Posterior>);
 static_assert(UpkeepOperation<upkeep::SplitByNonlinearity<RangeModel>, Mixture>);
@@ -227,7 +268,18 @@ static_assert(
 static_assert(UpkeepOperation<decltype(upkeep::pruneBelow(1e-6)), Particles>);
 static_assert(UpkeepOperation<decltype(upkeep::pruneTail(1e-3)), Particles>);
 static_assert(UpkeepOperation<decltype(upkeep::pruneToSize(16)), Particles>);
-static_assert(UpkeepOperation<decltype(upkeep::subdivide()), Grid>);
+static_assert(
+    UpkeepOperation<decltype(upkeep::resample(std::declval<Generator &>(), resamplers::regularized())), Particles>
+);
+static_assert(
+    UpkeepOperation<decltype(upkeep::resample(std::declval<Generator &>(), resamplers::regularized())), KernelParticles>
+);
+static_assert(
+    UpkeepOperation<decltype(upkeep::resample(std::declval<Generator &>(), std::declval<Split>())), KernelParticles>
+);
+static_assert(!UpkeepOperation<upkeep::Roughen<Generator>, KernelParticles>);
+static_assert(UpkeepOperation<upkeep::PruneBelow<>, KernelParticles>);
+static_assert(UpkeepOperation<upkeep::PruneBelow<>, Grid>);
 static_assert(UpkeepOperation<decltype(upkeep::floorModes(1e-3)), Hybrid>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance()), Posterior>);
 static_assert(UpkeepOperation<decltype(upkeep::repairCovariance(Emrys::roots::ridge<1.0, 1e-12>())), Posterior>);
@@ -250,7 +302,7 @@ static_assert(
 );
 static_assert(UpkeepOperation<decltype(upkeep::when(SizeAbove{}, upkeep::pruneToSize(16))), Particles>);
 static_assert(UpkeepOperation<decltype(upkeep::whenSize(std::greater{}, 32, upkeep::pruneToSize(16))), Particles>);
-static_assert(UpkeepOperation<decltype(upkeep::whenSize(std::less{}, 64, upkeep::subdivide(2))), Grid>);
+static_assert(UpkeepOperation<decltype(upkeep::whenSize(std::greater{}, 64, upkeep::pruneToSize(32))), Grid>);
 
 static_assert(UpkeepOperation<upkeep::Sequence<upkeep::PruneBelow<>>, Particles>);
 static_assert(UpkeepOperation<decltype(upkeep::sequence(upkeep::pruneBelow(1e-6))), Particles>);
@@ -258,20 +310,21 @@ static_assert(UpkeepOperation<upkeep::None, AnyState>);
 static_assert(UpkeepOperation<decltype(upkeep::none()), AnyState>);
 
 // Each operation is constrained on what it calls, so it answers truthfully whether it applies to a state
-// (decisions.md [upkeep]): AnyState has none of the members, and a trigger holding Subdivide doesn't apply to
-// Particles, which can't subdivide.
+// (decisions.md [upkeep]): AnyState has none of the members, and a trigger holding Roughen doesn't apply to a set
+// with a kernel per particle, which has no shared bandwidth.
 static_assert(!UpkeepOperation<upkeep::Resample<Generator>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::Roughen<Generator>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneBelow<>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::SplitByNonlinearity<RangeModel>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneTail<>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::PruneToSize, AnyState>);
-static_assert(!UpkeepOperation<upkeep::Subdivide, AnyState>);
 static_assert(!UpkeepOperation<upkeep::FloorModes<>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::RepairCovariance<>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::WhenSize<std::greater<>>, AnyState>);
 static_assert(!UpkeepOperation<upkeep::WhenEss<std::less<>, double>, AnyState>);
-static_assert(!UpkeepOperation<decltype(upkeep::whenSize(std::less{}, 64, upkeep::subdivide(2))), Particles>);
+static_assert(!UpkeepOperation<
+              decltype(upkeep::whenSize(std::less{}, 64, upkeep::roughen(std::declval<Generator &>()))),
+              KernelParticles>);
 
 // execution: the constant and its type.
 static_assert(ExecutionPolicy<execution::Sequential>);
@@ -355,7 +408,6 @@ TEST(Policies, FactoriesHoldTheirValues)
     EXPECT_EQ(upkeep::pruneBelow(1e-6).probability, 1e-6);
     EXPECT_EQ(upkeep::pruneTail(1e-3).fraction, 1e-3);
     EXPECT_EQ(upkeep::pruneToSize(16).maxSize, 16);
-    EXPECT_EQ(upkeep::subdivide(3).factor, 3);
     EXPECT_EQ(upkeep::floorModes(1e-3).probability, 1e-3);
     EXPECT_EQ(upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng)).predicate.fraction, 0.5);
     EXPECT_EQ(upkeep::whenSize(std::greater{}, 32).predicate.limit, 32);

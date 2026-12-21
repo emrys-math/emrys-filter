@@ -919,6 +919,30 @@ pinnedConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & co
     return PinnedConditioning{defaultRoot(pinned), std::move(gain), std::move(restCov)};
 }
 
+/** The rest's covariance of a joint %Gaussian whose fixed block is known exactly, as a static
+ * block's is after a propagation that does not write it: the rest's own block of the joint
+ * covariance, with no conditioning to do.
+ */
+template <typename Cov>
+struct RestMarginal
+{
+    Cov cov;  ///< \f$ P_{rr} \f$
+};
+
+/** \returns the RestMarginal of the joint covariance \a cov over the whole state, split by \a split:
+ * its rest's block, symmetrized
+ */
+template <typename Split, typename CovDerived>
+[[nodiscard]] auto
+restMarginal(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
+{
+    using RestMatrix = typename Moments<typename Split::RestSpace, typename CovDerived::Scalar>::MatrixType;
+    auto const & rest = split.restDifferenceIndices();
+    RestMatrix restCov = cov(rest, rest);
+    internal::symmetrize(restCov);
+    return RestMarginal<RestMatrix>{std::move(restCov)};
+}
+
 /** Draws the fixed block from a joint %Gaussian with mean \a mean (a whole state) and the
  * conditioning \a conditioning, with the standard normal draw \a z, and conditions the rest on
  * it: writes the block's draw to \a pinned and the rest's mean given it to \a restMean.

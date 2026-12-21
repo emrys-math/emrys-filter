@@ -445,6 +445,16 @@ private:
  * alone, except an update by a likelihood alone, which leaves the hybrids as they were.
  * state().modes() sums the particles' modes.
  *
+ * The sampled block is static when the process model's writes() name every block of the
+ * fixed-size state but the sampled one, as for a parameter the dynamics read and never change.
+ * propagate() then draws nothing: each particle keeps its value, and its %Gaussian over the rest
+ * becomes the rest's block of the propagation given it, which is exact because the block is known.
+ * This is a grid filter's propagation (see RbPointMassFilter) with the points chosen by sampling, and
+ * the particles may hold kernels of their own (DiagonalKernels or FullKernels), which a resampler
+ * built by resampler() splits where the probability gathers (decisions.md [resampler-shape]); a
+ * moved child keeps its parent's %Gaussian, the approximation of \ref He2019 "He, Khedher, and
+ * Spreij (2019)". step() and auxiliaryStep() have no value to propose and are refused.
+ *
  * The filter never resamples on its own; the caller applies upkeep to state() (see
  * \ref Upkeep), as with ParticleFilter.
  *
@@ -482,6 +492,8 @@ private:
  *                      SwitchingModel gives each particle a hybrid
  * \tparam Covariance_  SharedCovariance or PerPointCovariance; PerPointCovariance under a
  *                      SwitchingModel
+ * \tparam Kernels_     the particles' kernels: SharedKernel, the default, or with a static block DiagonalKernels or
+ *                      FullKernels (see ParticleSet)
  * \tparam Method_      the propagation method: Linearized, SecondOrder, or a sigma-point method; a FixedStepModel's
  *                      own; under a SwitchingModel, that of each mode whose model carries
  *                      none of its own (see withMethod()), and ModelsMethod with fixed-step models
@@ -497,13 +509,14 @@ template <
     typename Path_,
     typename Model_,
     typename Covariance_ = internal::PointCovarianceFor<Model_>,
+    typename Kernels_ = SharedKernel,
     typename Method_ = DefaultMethodFor<Model_>,
     RealScalar Scalar_ = double,
     typename Allocator_ = DefaultAllocator,
     typename Upkeep_ = upkeep::None>
 class RbParticleFilter
     : public internal::HeldUpkeep<
-          RbParticleFilter<Space_, Path_, Model_, Covariance_, Method_, Scalar_, Allocator_, Upkeep_>,
+          RbParticleFilter<Space_, Path_, Model_, Covariance_, Kernels_, Method_, Scalar_, Allocator_, Upkeep_>,
           Upkeep_>
 {
     using UpkeepBase = internal::HeldUpkeep<RbParticleFilter, Upkeep_>;  ///< what holds the upkeep
@@ -512,6 +525,17 @@ class RbParticleFilter
 
     /** Whether each particle holds a hybrid, an IMM filter's state, under a switching model. */
     static constexpr bool Switching = internal::isSwitchingPointModel<Model_>;
+
+    /** Whether the sampled block is static: the process model writes every coordinate of the rest once and none of
+     * the block, so propagate() draws nothing and keeps each particle's value (decisions.md [resampler-shape]).
+     */
+    static constexpr bool StaticBlock = !Switching && internal::leavesBlock<Model_, Space_, Path_>();
+
+    static_assert(
+        std::is_same_v<Kernels_, SharedKernel> || StaticBlock,
+        "kernels per particle need a static block: a process model whose writes() name every block of the fixed-size "
+        "state but the sampled one, which a propagation would otherwise move away from its kernel"
+    );
 
     using RestSpace = typename internal::BlockSplit<Space_, Path_>::RestSpace;  ///< the rest of the state
 
@@ -544,6 +568,7 @@ public:
         Space_,
         Path_,
         Covariance_,
+        Kernels_,
         Scalar_,
         Allocator_,
         typename internal::ParticleComponentOf<RestSpace, Scalar_, Allocator_, Model_>::type>;
@@ -1447,14 +1472,18 @@ private:
      * \a state's space: the check of the constructor and of setState().
      */
     void
-    assertModelPartitions(StateType const & state) const
+    assertModelPartitions([[maybe_unused]] StateType const & state) const
     {
-        internal::assertPartitions(
-            m_steps.model(),
-            state.space(),
-            Switching ? "every mode's process model must write every coordinate of the state space once"
-                      : "the process model must write every coordinate of the state space once"
-        );
+        // A static block's partition of the rest held at compile time, where StaticBlock was decided.
+        if constexpr (!StaticBlock)
+        {
+            internal::assertPartitions(
+                m_steps.model(),
+                state.space(),
+                Switching ? "every mode's process model must write every coordinate of the state space once"
+                          : "the process model must write every coordinate of the state space once"
+            );
+        }
     }
 
     /** \returns the number of modes of a hybrid particle */
@@ -1921,20 +1950,47 @@ private:
         Eigen::Index const count = m_state.size();
         Eigen::Index const pinnedSize = split.pinnedRows().size;
         Eigen::Index const normalSize = split.pinnedDifferenceRows().size;
-        m_normals.resize(std::size_t(normalSize * count));
-        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), normalSize, count};
+        // A static block is not drawn: each particle keeps its value, and its rest is the propagation's.
+        Eigen::Index const drawn = StaticBlock ? 0 : count;
+        m_normals.resize(std::size_t(normalSize * drawn));
+        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), normalSize, drawn};
         internal::fillStandardNormal(z, rng);
         // The particles and their Gaussians change below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
         auto const propagateGiven = wholePropagation(noise, propagate, inputs...);
 
-        m_moved.resize(std::size_t(pinnedSize * count));
-        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), pinnedSize, count};
+        m_moved.resize(std::size_t(pinnedSize * drawn));
+        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), pinnedSize, drawn};
+        // How the rest depends on the block under a propagation's covariance: conditioned on the block's draw, or,
+        // with a static block known exactly, the rest's own block.
+        auto const conditioningOf = [&](auto const & cov) {
+            if constexpr (StaticBlock)
+            {
+                return internal::restMarginal(split, cov);
+            }
+            else
+            {
+                return internal::pinnedConditioning(split, cov);
+            }
+        };
+        // Writes particle i's rest mean given the propagation's whole mean, and its draw of the block.
+        auto const place = [&]([[maybe_unused]] Eigen::Index i,
+                               [[maybe_unused]] auto const & conditioning,
+                               auto const & mean,
+                               auto && restMean) {
+            if constexpr (StaticBlock)
+            {
+                restMean = mean(split.restIndices());
+            }
+            else
+            {
+                internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), restMean);
+            }
+        };
         if constexpr (Shared)
         {
-            auto const conditioning =
-                internal::pinnedConditioning(split, propagateGiven(m_state.mostProbable()).covarianceLower());
+            auto const conditioning = conditioningOf(propagateGiven(m_state.mostProbable()).covarianceLower());
             auto means = conditionals.means();
             if constexpr (internal::isProcessStepValues<Propagate>)
             {
@@ -1969,7 +2025,7 @@ private:
                             Eigen::Index const i = begin + j;
                             auto mean = resolved.scattered(split.assemble(means.col(i), m_state.particle(i)), y.col(j));
                             normalizeValues(space, mean);
-                            internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
+                            place(i, conditioning, mean, means.col(i));
                         }
                     }
                 );
@@ -1979,7 +2035,7 @@ private:
                 internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
                     auto mean = propagate(split.assemble(means.col(i), m_state.particle(i)), inputs.mean()...);
                     normalizeValues(space, mean);
-                    internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), means.col(i));
+                    place(i, conditioning, mean, means.col(i));
                 });
             }
             conditionals.sharedCovariance() = conditioning.cov;
@@ -1989,8 +2045,8 @@ private:
             auto const conditionOn = [&](Eigen::Index i, GaussianParams<Space_, Scalar_> const & propagated) {
                 auto mean =
                     internal::uninitialized<typename Moments<typename StateType::RestSpace, Scalar_>::VectorType>();
-                auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
-                internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
+                auto conditioning = conditioningOf(propagated.covarianceLower());
+                place(i, conditioning, propagated.mean(), mean);
                 conditionals.conditional(i) =
                     ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.cov)};
             };
@@ -2086,7 +2142,10 @@ private:
                 });
             }
         }
-        m_state.m_particles.setStates(moved);
+        if constexpr (!StaticBlock)
+        {
+            m_state.m_particles.setStates(moved);
+        }
     }
 
     /** \returns a function of a particle's index that propagates the whole state given the
@@ -2381,6 +2440,10 @@ private:
     )
     {
         constexpr bool Guided = ProposesBy<M>;
+        static_assert(
+            !StaticBlock,
+            "a static block keeps each particle's value, so a step has no value to propose: propagate() and update()"
+        );
         static_assert(
             !Auxiliary || Guided,
             "an auxiliary step looks ahead by a Kalman update of each particle's propagation: observe the measurement "
@@ -3093,13 +3156,26 @@ template <
     typename Path,
     typename Model,
     typename Covariance,
+    typename Kernels,
     typename Method = DefaultMethodFor<Model>,
     typename Scalar,
     typename Allocator,
     typename Component>
     requires(!internal::UpkeepArgument<Method>)
-RbParticleFilter(Model, ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>, Method = {})
-    -> RbParticleFilter<Space, Path, internal::BoundStep<Model, Space, Scalar>, Covariance, Method, Scalar, Allocator>;
+RbParticleFilter(
+    Model,
+    ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>,
+    Method = {}
+)
+    -> RbParticleFilter<
+        Space,
+        Path,
+        internal::BoundStep<Model, Space, Scalar>,
+        Covariance,
+        Kernels,
+        Method,
+        Scalar,
+        Allocator>;
 
 template <
     typename Space,
@@ -3107,6 +3183,7 @@ template <
     typename Chain,
     typename Motion,
     typename Covariance,
+    typename Kernels,
     typename Method = DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
     typename Scalar,
     typename Allocator,
@@ -3115,7 +3192,7 @@ template <
 RbParticleFilter(
     Chain,
     Motion,
-    ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>,
+    ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>,
     Method = {}
 )
     -> RbParticleFilter<
@@ -3123,6 +3200,7 @@ RbParticleFilter(
         Path,
         internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, Space, Scalar>,
         Covariance,
+        Kernels,
         Method,
         Scalar,
         Allocator>;
@@ -3132,17 +3210,19 @@ template <
     typename Path,
     typename Model,
     typename Covariance,
+    typename Kernels,
     typename Scalar,
     typename Allocator,
     typename Component,
     typename U>
     requires internal::UpkeepArgument<U>
-RbParticleFilter(Model, ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>, U)
+RbParticleFilter(Model, ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>, U)
     -> RbParticleFilter<
         Space,
         Path,
         internal::BoundStep<Model, Space, Scalar>,
         Covariance,
+        Kernels,
         DefaultMethodFor<Model>,
         Scalar,
         Allocator,
@@ -3154,17 +3234,24 @@ template <
     typename Chain,
     typename Motion,
     typename Covariance,
+    typename Kernels,
     typename Scalar,
     typename Allocator,
     typename Component,
     typename U>
     requires(internal::isModeChain<Chain> && (internal::UpkeepArgument<U>))
-RbParticleFilter(Chain, Motion, ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>, U)
+RbParticleFilter(
+    Chain,
+    Motion,
+    ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>,
+    U
+)
     -> RbParticleFilter<
         Space,
         Path,
         internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, Space, Scalar>,
         Covariance,
+        Kernels,
         DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
         Scalar,
         Allocator,
@@ -3175,6 +3262,7 @@ template <
     typename Path,
     typename Model,
     typename Covariance,
+    typename Kernels,
     typename Method,
     typename Scalar,
     typename Allocator,
@@ -3182,16 +3270,27 @@ template <
     typename U>
 RbParticleFilter(
     Model,
-    ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>,
+    ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>,
     Method,
     U
-) -> RbParticleFilter<Space, Path, internal::BoundStep<Model, Space, Scalar>, Covariance, Method, Scalar, Allocator, U>;
+)
+    -> RbParticleFilter<
+        Space,
+        Path,
+        internal::BoundStep<Model, Space, Scalar>,
+        Covariance,
+        Kernels,
+        Method,
+        Scalar,
+        Allocator,
+        U>;
 template <
     typename Space,
     typename Path,
     typename Chain,
     typename Motion,
     typename Covariance,
+    typename Kernels,
     typename Method,
     typename Scalar,
     typename Allocator,
@@ -3201,7 +3300,7 @@ template <
 RbParticleFilter(
     Chain,
     Motion,
-    ParticleGaussianParams<Space, Path, Covariance, Scalar, Allocator, Component>,
+    ParticleGaussianParams<Space, Path, Covariance, Kernels, Scalar, Allocator, Component>,
     Method,
     U
 )
@@ -3210,6 +3309,7 @@ RbParticleFilter(
         Path,
         internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, Space, Scalar>,
         Covariance,
+        Kernels,
         Method,
         Scalar,
         Allocator,
@@ -3233,6 +3333,7 @@ template <
     typename Path_,
     typename Model_,
     typename Covariance_,
+    typename Kernels_,
     typename Method_,
     typename Scalar_,
     typename Allocator_,
@@ -3240,7 +3341,8 @@ template <
 void
 describe(
     std::ostream & stream,
-    RbParticleFilter<Space_, Path_, Model_, Covariance_, Method_, Scalar_, Allocator_, Upkeep_> const & filter,
+    RbParticleFilter<Space_, Path_, Model_, Covariance_, Kernels_, Method_, Scalar_, Allocator_, Upkeep_> const &
+        filter,
     Indent indent
 )
 {

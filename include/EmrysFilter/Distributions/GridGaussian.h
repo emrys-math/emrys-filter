@@ -4,7 +4,7 @@
  * Grids of points and the state over them (decisions.md [rb-point-mass], [rao-blackwellized-core]): GridAxis and
  * GridCells for a regular grid, PointCells for given points, PointGrid with regularGrid() and pointGrid() for fixed
  * points of one block with optional cell covariances, and GridGaussianParams, the live cells with their probabilities
- * and a %Gaussian or a hybrid of Gaussians over the rest each, which prunes and subdivides, the point-mass filters'
+ * and a %Gaussian or a hybrid of Gaussians over the rest each, which prunes, the point-mass filters'
  * state, with its density GridGaussian, which gives the collapse. Read ParticleGaussian.h next.
  */
 
@@ -182,8 +182,7 @@ struct IsGridCells<GridCells<Path>> : std::true_type
  * of the state only, with the rest %Gaussian [rb-point-mass].
  *
  * Each point is the center of its cell. With \a Cells_ GridCells, the grid is regular: the
- * centers are computed from the first one and the spacing, and the grid can be subdivided (see
- * subdivided()). Otherwise the centers are given and stored.
+ * centers are computed from the first one and the spacing. Otherwise the centers are given and stored.
  *
  * A cell may also have a covariance about its center: by default none, making each cell a point
  * mass. With \a CellCovariance_ SharedCovariance there is at most one, the same for every cell,
@@ -474,41 +473,6 @@ public:
         return m_split.restDifferenceIndices();
     }
 
-    /** \returns the regular grid with each cell split into \a factor cells along each axis: the
-     * spacing divided by \a factor, the centers spread evenly over each old cell, and the cell
-     * covariance divided by \a factor squared. The cell with coordinates \f$ c \f$ becomes the
-     * cells with coordinates \f$ \mathit{factor} \, c + a \f$, \f$ 0 \le a_i < \mathit{factor} \f$.
-     *
-     * With the covariance \f$ \mathrm{diag}(s^2 / 12) \f$ of a cell of width \f$ s \f$, the new
-     * cells' spread and covariances together match the old cell's covariance exactly.
-     */
-    [[nodiscard]] PointGrid
-    subdivided(Eigen::Index factor) const
-        requires(Shared && Regular)
-    {
-        EMRYS_FILTER_ASSERT(factor >= 1 && "subdivide each cell into at least one");
-        Cells_ cells = [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return Cells_{std::tuple_element_t<I, internal::DiscreteProductAxes<Cells_>>{
-                m_cells.template axis<I>().cardinality() * factor
-            }...};
-        }(std::make_index_sequence<Cells_::AxisCount>{});
-        PinnedVector spacing = m_spacing / Scalar(factor);
-        PinnedVector first = m_first - Scalar(0.5) * Scalar(factor - 1) * spacing;
-        auto cellCovariance = std::optional<PinnedMatrix>{};
-        if (hasCellCovariance())
-        {
-            cellCovariance = m_cellCovariances.front() / Scalar(factor * factor);
-        }
-        return PointGrid{
-            m_space,
-            std::move(cells),
-            std::move(first),
-            std::move(spacing),
-            std::move(cellCovariance),
-            get_allocator()
-        };
-    }
-
 private:
 
     friend struct internal::ConstraintAccess;  ///< constrain() projects a point grid's centers
@@ -716,7 +680,7 @@ regularGrid(
 /** \ingroup Distributions
  * regularGrid() with \a cellCovariances, each cell's covariance about its center in flat-index
  * order, as on a latitude-longitude grid whose cells narrow toward the poles. The grid needs a
- * PerPointCovariance filter, and can't be subdivided.
+ * PerPointCovariance filter.
  */
 template <typename P, Space S, typename FirstDerived, typename SpacingDerived, typename Allocator = DefaultAllocator>
 [[nodiscard]] auto
@@ -922,8 +886,8 @@ private:
  * PerPointCovariance, since mixing its modes gives each cell covariances of its own.
  *
  * Upkeep (see \ref Upkeep) keeps the number of live cells in bounds: pruneBelow(), pruneTail(),
- * and pruneToSize() remove the improbable cells, and on a regular grid with at most one cell covariance, subdivide()
- * splits every live cell.
+ * and pruneToSize() remove the improbable cells. The cells don't move or split; a particle set with a kernel per
+ * particle, resampled by a split of its kernels, refines where a grid can't (decisions.md [resampler-shape]).
  *
  * The live cells, their probabilities, and their Gaussians come from the grid's allocator (see
  * \ref Allocation), and removing cells reuses that storage.
@@ -933,7 +897,6 @@ private:
  * filter.state().marginal<GridAxis<Position, 0>>(); // CategoricalParams over the first axis
  * filter.state().toDensity()->collapsed();         // the whole state as one GaussianParams
  * upkeep::pruneBelow(1e-9)(filter.state());
- * upkeep::whenSize(std::less{}, 64, upkeep::subdivide(2))(filter.state());
  * \endcode
  *
  * \tparam Grid_        the grid (see PointGrid)
@@ -1026,7 +989,6 @@ public:
         , m_conditionals{conditional, m_grid.size(), m_grid.get_allocator()}
         , m_kept(IndexAllocator(m_grid.get_allocator()))
         , m_weightScratch(ScalarAllocator(m_grid.get_allocator()))
-        , m_children(ChildAllocator(m_grid.get_allocator()))
     {
         EMRYS_FILTER_ASSERT(
             conditional.space() == m_grid.restSpace() && "the Gaussian must be over the rest of the state"
@@ -1252,9 +1214,7 @@ public:
 
     /** Removes every live cell whose log-probability is below \a logThreshold, and renormalizes;
      * the most probable cell is always kept, the first of them if several are. The threshold is
-     * absolute: under subdivide(), which shares each cell's probability among its children, a
-     * caller who wants the same density cut lowers it by the log of the children per cell.
-     * upkeep::pruneBelow() calls it.
+     * absolute. upkeep::pruneBelow() calls it.
      *
      * \returns the log of the probability removed, -inf if nothing was
      *
@@ -1293,67 +1253,6 @@ public:
     pruneToSize(Eigen::Index maxSize)
     {
         return pruneWith(internal::PruneToSizeRule{maxSize});
-    }
-
-    /** Splits every live cell into \a factor cells along each axis (see PointGrid::subdivided()),
-     * each with an equal share of its probability and a copy of its %Gaussian. The grid is
-     * replaced by the subdivided one, so flat cell indices change.
-     *
-     * With the cell covariance \f$ \mathrm{diag}(s^2 / 12) \f$ of a cell of width \f$ s \f$, the
-     * collapsed mean and covariance don't change. Without a cell covariance the cells are point
-     * masses, and the children spread over their parent's cell: the mean doesn't change, and the
-     * variance along each axis grows by \f$ \tfrac{s^2}{12} (1 - 1 / k^2) \f$, \f$ k \f$ the factor.
-     * For a grid that samples a density at its centers, this brings it closer to that density;
-     * where the points mean exactly what they say, don't subdivide.
-     */
-    void
-    subdivide(Eigen::Index factor)
-        requires(Grid_::Regular && std::is_same_v<typename Grid_::CellCovarianceType, SharedCovariance>)
-    {
-        constexpr std::size_t D = CellsType::AxisCount;
-        EMRYS_FILTER_ASSERT(factor >= 1 && "subdivide each cell into at least one");
-        m_stamp.touchShape();
-        Grid_ refined = m_grid.subdivided(factor);
-        Eigen::Index offsets = 1;
-        for (std::size_t d = 0; d < D; ++d)
-        {
-            offsets *= factor;
-        }
-        auto & children = m_children;
-        children.clear();
-        children.reserve(m_cells.size() * std::size_t(offsets));
-        for (Eigen::Index i = 0; i < size(); ++i)
-        {
-            auto const parent = m_grid.cells().coordinates(m_cells[std::size_t(i)]);
-            for (Eigen::Index o = 0; o < offsets; ++o)
-            {
-                auto child = std::array<Eigen::Index, D>{};
-                Eigen::Index rest = o;
-                for (std::size_t d = D; d-- > 0;)
-                {
-                    child[d] = factor * parent[d] + rest % factor;
-                    rest /= factor;
-                }
-                children.emplace_back(refined.cells().value(child), i);
-            }
-        }
-        std::sort(children.begin(), children.end());
-        m_kept.clear();
-        m_weightScratch.clear();
-        Scalar const share = Eigen::numext::log(Scalar(offsets));
-        for (std::size_t k = 0; k < children.size(); ++k)
-        {
-            m_kept.push_back(children[k].second);
-            m_weightScratch.push_back(m_logWeights[std::size_t(children[k].second)] - share);
-        }
-        m_conditionals.select(m_kept);
-        m_grid = std::move(refined);
-        m_cells.resize(children.size());
-        for (std::size_t k = 0; k < children.size(); ++k)
-        {
-            m_cells[k] = children[k].first;
-        }
-        m_logWeights.swap(m_weightScratch);
     }
 
 private:
@@ -1558,14 +1457,6 @@ private:
     internal::Buffer<Eigen::Index, allocator_type> m_kept;  ///< positions of the cells kept by the last pass
 
     internal::Buffer<Scalar, allocator_type> m_weightScratch;  ///< log-probabilities being rebuilt
-
-    /** A cell subdivide() makes: its flat index in the refined grid and its parent's position. */
-    using Child = std::pair<Eigen::Index, Eigen::Index>;
-
-    /** The allocator of the children. */
-    using ChildAllocator = internal::ReBound<allocator_type, Child>;
-
-    internal::Buffer<Child, allocator_type> m_children;  ///< the cells the last subdivide() made, sorted
 
     internal::Stamp m_stamp;  ///< counts changes, for the density's check [view-stamp]
 };

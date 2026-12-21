@@ -44,6 +44,7 @@ Where the table names an example, read that example in full and use its structur
 | [rao_blackwellized.cpp](examples/rao_blackwellized.cpp) | A Rao-Blackwellized particle filter |
 | [point_mass_filter.cpp](examples/point_mass_filter.cpp) | A grid filter, and a measurement known only by its likelihood |
 | [terrain_lookup.cpp](examples/terrain_lookup.cpp) | A particle filter whose measurement looks up a terrain map, batched so that it takes every particle in one call |
+| [lattice_refinement.cpp](examples/lattice_refinement.cpp) | A Rao-Blackwellized particle filter over a static block, whose lattice of boxes a resampler splits where the probability gathers |
 
 ## 3. Write the space, the models, and the filter
 

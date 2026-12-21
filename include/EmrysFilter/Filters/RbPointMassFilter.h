@@ -174,8 +174,9 @@ private:
  *
  * Only live cells are stored, and a cell whose probability becomes zero is removed. The caller
  * keeps the number of live cells in bounds through state() (see \ref Upkeep): PruneBelow,
- * PruneTail, and PruneToSize remove the improbable cells, and Subdivide splits every live cell of a regular grid, to
- * resolve the fixed block more finely where the probability has gathered.
+ * PruneTail, and PruneToSize remove the improbable cells. The cells don't move or split: to resolve the fixed block
+ * more finely where the probability has gathered, an RbParticleFilter over a static block holds a kernel per
+ * particle that a resampler splits (decisions.md [resampler-shape]).
  *
  * With \a Model_ a SwitchingModel over the rest, each cell holds a HybridGaussian over the rest,
  * an IMM filter's state, so each cell is an IMM filter given its center: propagate() mixes each
@@ -225,7 +226,7 @@ private:
  *                      that of each mode whose model carries none of its own (see withMethod()),
  *                      and ModelsMethod with fixed-step models
  * \tparam Upkeep_      the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
- *                      one, such as pruning and subdividing
+ *                      one, such as pruning
  *
  * \sa GridGaussianParams, PointGrid, update(prior, measurement, given), \ref Filters
  */
@@ -414,7 +415,7 @@ public:
     }
 
     /** \returns the state, to change where it is between steps, as upkeep such as pruning or
-     * subdividing does. It must keep its space and allocator; setState() replaces it with another,
+     * normalizing does. It must keep its space and allocator; setState() replaces it with another,
      * and checks it.
      */
     [[nodiscard]] StateType &
@@ -614,8 +615,7 @@ public:
      * cell's %Gaussian as it was (decisions.md [likelihood-measurements]). Every block it reads must
      * lie in the grid's block, which is checked at compile time: given the rest, the rest would no
      * longer be %Gaussian. Its result has NIS NaN and an innovation of size 0. A cell's covariance
-     * about its center is ignored, so a likelihood narrower than the cells needs finer cells, from
-     * Subdivide.
+     * about its center is ignored, so a likelihood narrower than the cells needs finer cells.
      *
      * \returns the cells updated, each one's log-likelihood and NIS, the total log-likelihood, and
      * whether the measurement was accepted (see RbPointMassFilterUpdate), in storage from the
@@ -1339,10 +1339,9 @@ RbPointMassFilter(Grid_, Covariance_, Upkeep_) -> RbPointMassFilter<Grid_, Model
  * Its upkeep, given last, is run by maintain():
  *
  * \code
- * auto refining = PointMassFilter{grid, upkeep::sequence(upkeep::pruneBelow(1e-6),
- *                                                        upkeep::whenSize(std::less{}, 100, upkeep::subdivide(2)))};
- * (void)refining.update(range);
- * (void)refining.maintain();   // pruned, then refined if fewer than 100 cells are left
+ * auto pruning = PointMassFilter{grid, upkeep::sequence(upkeep::pruneBelow(1e-6), upkeep::pruneToSize(1000))};
+ * (void)pruning.update(range);
+ * (void)pruning.maintain();   // pruned below the threshold, then to at most 1000 cells
  * \endcode
  */
 template <typename Grid_, typename Covariance_ = SharedCovariance, typename Upkeep_ = upkeep::None>

@@ -2,7 +2,7 @@
 
 /** \file
  * Upkeep (decisions.md [upkeep], [rao-blackwellized-core]): the actions Resample, Roughen, PruneBelow,
- * PruneTail, PruneToSize, MergeToSize, MergeBelow, Subdivide, FloorModes, and RepairCovariance, the triggers When,
+ * PruneTail, PruneToSize, MergeToSize, MergeBelow, FloorModes, and RepairCovariance, the triggers When,
  * WhenEss, and WhenSize that run them, the Sequence that runs them all, and None, which a caller applies to a filter's
  * state between steps or gives the filter to run by maintain(). Read Divergence.h next.
  */
@@ -250,8 +250,11 @@ struct SizeTest
 template <typename State, typename G, typename R, typename P>
 concept ResamplableBy = requires(State & state, G & rng, Eigen::Index newSize, R const & resampler, P const & policy) {
     state.size();
-    requires(!isSequential<P>) || requires { state.resample(rng, newSize, resampler); };
-    requires isSequential<P> || requires { state.resample(policy, rng, newSize, resampler); };
+    requires resamplesByOffspring<R> || !isSequential<P> || requires { state.resample(rng, newSize, resampler); };
+    requires resamplesByOffspring<R> || isSequential<P>
+                 || requires { state.resample(policy, rng, newSize, resampler); };
+    requires !resamplesByOffspring<R> || !isSequential<P> || requires { state.resample(rng, resampler); };
+    requires !resamplesByOffspring<R> || isSequential<P> || requires { state.resample(policy, rng, resampler); };
 };
 
 /** The predicate of upkeep::sequence(): it holds for every state. */
@@ -287,7 +290,7 @@ concept UpkeepOperation = requires(T const & operation, State & state) {
 
 /** \ingroup Upkeep
  * \brief The upkeep operations, each made by its factory (decisions.md [policy-factories],
- * [upkeep]): the actions resample(), kldResample(), roughen(), pruneBelow(), pruneTail(), pruneToSize(), subdivide(),
+ * [upkeep]): the actions resample(), kldResample(), roughen(), pruneBelow(), pruneTail(), pruneToSize(),
  * floorModes(), and repairCovariance(), the
  * triggers when(), whenEss(), and whenSize(), sequence(), and none(). The types beside them name an
  * operation where a type is needed, as a class member or a filter's template argument.
@@ -302,8 +305,9 @@ namespace upkeep
  *
  * The state is anything with <tt>resample(rng, newSize, resampler)</tt> and \c size(), or under a
  * policy other than execution::sequential <tt>resample(policy, rng, newSize, resampler)</tt>, such as
- * a ParticleSet or a ParticleGaussianParams; its weights become equal. A size lets upkeep change the
- * particle count. A caller computing the count from the state makes the action at each step, since
+ * a ParticleSet or a ParticleGaussianParams; its weights become equal unless the resampler writes them. A size
+ * lets upkeep change the particle count; an offspring() resampler takes none, since its counts give the number
+ * of children (see \ref Resamplers). A caller computing the count from the state makes the action at each step, since
  * an action is a small value; KLD-sampling, whose count grows as it draws, is KldResample. The
  * action holds a reference to the generator, which must outlive it, and draws from it at each
  * call; a generator made in the call to resample() does not compile.
@@ -340,7 +344,15 @@ public:
     operator()(State & state) const
     {
         auto const resampled = [&] {
-            if constexpr (internal::isSequential<Policy_>)
+            if constexpr (internal::resamplesByOffspring<Resampler_> && internal::isSequential<Policy_>)
+            {
+                return state.resample(*generator_, resampler_);
+            }
+            else if constexpr (internal::resamplesByOffspring<Resampler_>)
+            {
+                return state.resample(policy_, *generator_, resampler_);
+            }
+            else if constexpr (internal::isSequential<Policy_>)
             {
                 return state.resample(*generator_, newSize(state), resampler_);
             }
@@ -422,6 +434,10 @@ template <std::uniform_random_bit_generator G, typename R = resamplers::Systemat
 resample(G & generator, Eigen::Index size, R resampler = {})
 {
     EMRYS_FILTER_ASSERT(size > 0 && "a resample needs a positive size");
+    static_assert(
+        !internal::resamplesByOffspring<R>,
+        "an offspring() resampler's number of children follows from its counts: resample without a size"
+    );
     return Resample<G, R>{generator, std::move(resampler), size};
 }
 
@@ -452,6 +468,10 @@ template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename R = r
 resample(P && policy, G & generator, Eigen::Index size, R resampler = {})
 {
     EMRYS_FILTER_ASSERT(size > 0 && "a resample needs a positive size");
+    static_assert(
+        !internal::resamplesByOffspring<R>,
+        "an offspring() resampler's number of children follows from its counts: resample without a size"
+    );
     return Resample<G, R, std::remove_cvref_t<P>>{generator, std::move(resampler), size, std::forward<P>(policy)};
 }
 
@@ -609,12 +629,13 @@ public:
         , policy_{std::move(policy)}
     {}
 
-    /** Moves each of \a particles by a draw from the kernel. \returns whether it moved them, false
-     * only for a zero scale, or a WeightError if the weights are invalid
+    /** Moves each of \a particles, which share a kernel, by a draw from the kernel. \returns whether it moved
+     * them, false only for a zero scale, or a WeightError if the weights are invalid. A set with a kernel per
+     * particle is moved by its kernels as resamplers::regularized() resamples it.
      */
     template <typename Space, typename Scalar, typename Allocator>
     [[nodiscard]] std::expected<bool, WeightError>
-    operator()(ParticleSet<Space, Scalar, Allocator> & particles) const
+    operator()(ParticleSet<Space, SharedKernel, Scalar, Allocator> & particles) const
     {
         return roughen(particles, [&](auto const & move) {
             particles.forEach(policy_, move);
@@ -761,8 +782,8 @@ roughen(P && policy, G & generator, Value scale = 1)
  * at the first error, which the trigger returns; actions that ran before it keep their effect.
  *
  * \code
- * auto const refine = upkeep::when([](auto const & grid) { return grid.size() < 64; }, upkeep::subdivide(2));
- * refine(filter.state());
+ * auto const thin = upkeep::when([](auto const & mixture) { return mixture.size() > 32; }, upkeep::mergeToSize(16));
+ * thin(filter.state());
  * \endcode
  */
 template <typename Predicate, typename... Actions>
@@ -874,9 +895,8 @@ whenEss(P && policy, Compare compare, Value fraction, Actions... actions)
  * <tt>upkeep::whenSize(std::greater{}, 32, reduce)</tt>, with \c reduce a caller's action that merges a
  * mixture down to 16 components, merges whenever there are more than 32, so the work is done in
  * batches rather than at every step (examples/gaussian_mixture.cpp).
- * <tt>upkeep::whenSize(std::less{}, 64, upkeep::subdivide(2))</tt> refines a grid whenever pruning has
- * left fewer than 64 cells; nothing there bounds how fine the grid becomes, and the caller stops
- * refining when the resolution is enough. Any predicate of two \c std::ptrdiff_t serves as the
+ * <tt>upkeep::whenSize(std::less{}, 64, upkeep::resample(rng, 256))</tt> draws a particle set back up to 256
+ * whenever pruning has left fewer than 64. Any predicate of two \c std::ptrdiff_t serves as the
  * comparator, the caller's own included; it is called as <tt>compare(size, limit)</tt>.
  */
 template <typename Compare, typename... Actions>
@@ -902,10 +922,9 @@ whenSize(Compare compare, std::ptrdiff_t limit, Actions... actions)
  * it keep their effect. It returns whether any action changed the state.
  *
  * \code
- * auto filter = PointMassFilter{grid, upkeep::sequence(upkeep::pruneBelow(1e-6),
- *                                                      upkeep::whenSize(std::less{}, 100, upkeep::subdivide(2)))};
+ * auto filter = PointMassFilter{grid, upkeep::sequence(upkeep::pruneBelow(1e-6), upkeep::pruneToSize(1000))};
  * (void)filter.update(range);
- * (void)filter.maintain();   // pruned, then refined if fewer than 100 cells are left
+ * (void)filter.maintain();   // pruned below the threshold, then to at most 1000 cells
  * \endcode
  */
 template <typename... Actions>
@@ -954,12 +973,12 @@ none()
  * ParticleGaussianParams, a MixtureParams, the state of a MixtureFilter, which fails as
  * logTotalWeight() does, or a GridGaussianParams, the state of an RbPointMassFilter, whose prune
  * can't fail. The threshold is absolute, the same whatever the number of points; a caller who wants
- * it relative to something, such as the cell size of a grid that subdivide() refines, adjusts it.
+ * it relative to something, such as the size of a set's cells, adjusts it.
  * It doesn't bound the probability removed, which on \f$ N \f$ points can reach \f$ (N - 1) \f$ times
  * the threshold: <tt>pruneBelow(1e-6)</tt> on a flat distribution over two million cells keeps only the
- * most probable. Under <tt>subdivide(k)</tt> in \f$ d \f$ dimensions each child holds \f$ 1/k^d \f$ of
- * its parent, so the same threshold cuts a density \f$ k^d \f$ times higher after each refinement; a
- * caller who wants the same cut divides the threshold by \f$ k^d \f$. PruneTail bounds the total.
+ * most probable. Where a resampler splits each point into \f$ k^d \f$ children that share its weight, the
+ * same threshold cuts a density \f$ k^d \f$ times higher after each split; a caller who wants the same cut
+ * divides the threshold by \f$ k^d \f$. PruneTail bounds the total.
  * \a Scalar_ is the type of \c probability, deduced from the one given
  * (<tt>upkeep::pruneBelow(1e-4f)</tt> holds a \c float).
  *
@@ -1003,7 +1022,7 @@ pruneBelow(Value probability)
  * The state is anything with <tt>pruneTail(logFraction)</tt>, as for PruneBelow. Unlike a threshold
  * on each point, the fraction bounds the probability removed, and so the change in the
  * distribution in total variation, however many points there are, and it removes about the same light
- * tail before a subdivide() as after it. It can remove a whole mode lighter than the fraction, which
+ * tail before a split of the points as after it. It can remove a whole mode lighter than the fraction, which
  * PruneBelow would keep if each of the mode's points were above its threshold. \a Scalar_ is the type of
  * \c fraction, deduced from the one given (<tt>upkeep::pruneTail(1e-3f)</tt> holds a \c float).
  *
@@ -1150,45 +1169,6 @@ template <typename Value>
 mergeBelow(Value maxCost)
 {
     return {internal::DeducedScalar<Value>(maxCost)};
-}
-
-/** \ingroup Upkeep
- * \brief Action that splits every point into \c factor points along each axis, sharing its
- * probability equally.
- *
- * The state is anything with <tt>subdivide(factor)</tt>, such as the GridGaussianParams of a regular
- * grid with at most one cell covariance (see GridGaussianParams::subdivide()). Splitting every cell at
- * once keeps the cells alike, so a filter that shares one covariance among them still can. On a grid
- * of point masses, with no cell covariance, it widens the distribution; GridGaussianParams::subdivide()
- * says by how much.
- *
- * Prune before subdividing: a PruneBelow after it, at the same threshold, removes more, since each
- * child holds a share of its parent's probability. A flat cell index saved before a subdivide means
- * nothing after it.
- */
-struct Subdivide
-{
-    std::ptrdiff_t factor = 2;  ///< the number of new cells along each axis per old cell
-
-    /** Subdivides \a state. \returns whether the factor was above one, so the cells changed */
-    template <typename State>
-        requires requires(State & state, Eigen::Index cells) { state.subdivide(cells); }
-    [[nodiscard]] std::expected<bool, WeightError>
-    operator()(State & state) const
-    {
-        state.subdivide(Eigen::Index(factor));
-        return factor > 1;
-    }
-};
-
-/** \ingroup Upkeep
- * \returns a Subdivide action splitting every point into \a factor points along each axis, 2 by
- * default
- */
-[[nodiscard]] constexpr Subdivide
-subdivide(std::ptrdiff_t factor = 2)
-{
-    return {factor};
 }
 
 /** \ingroup Upkeep

@@ -101,7 +101,7 @@ TEST(Smoothing, ParticleHistoryAssignsIntoTheStepsItHolds)
     using History = ParticleHistory<Line, double, Pmr>;
     auto first = std::pmr::monotonic_buffer_resource{};
     auto second = std::pmr::monotonic_buffer_resource{};
-    auto const set = ParticleSet<Line, double, Pmr>{Line{}, Row4{0, 1, 2, 3}, Pmr{&first}};
+    auto const set = ParticleSet<Line, Emrys::SharedKernel, double, Pmr>{Line{}, Row4{0, 1, 2, 3}, Pmr{&first}};
     auto history = History{Pmr{&first}};
     history.push(set);
     history.push(set);
@@ -675,7 +675,7 @@ TYPED_TEST(ParticleHistoryAxes, TraceTheirGenealogy)
         return result;
     };
     auto rng = std::mt19937_64{1};
-    auto set = ParticleSet<Space, Scalar>{space, states(0)};
+    auto set = ParticleSet<Space, Emrys::SharedKernel, Scalar>{space, states(0)};
     auto history = ParticleHistory<Space, Scalar>{};
     history.push(set);
     EXPECT_TRUE(set.resample(rng, GivenAncestors{{2, 2, 0, 1}}));

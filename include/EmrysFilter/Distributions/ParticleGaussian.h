@@ -38,6 +38,7 @@ template <
     Space Space_,
     typename Path_,
     typename Covariance_ = SharedCovariance,
+    typename Kernels_ = SharedKernel,
     RealScalar Scalar_ = double,
     typename Allocator_ = DefaultAllocator,
     typename Component_ = Gaussian<typename internal::BlockSplit<Space_, Path_>::RestSpace, Scalar_>>
@@ -48,6 +49,7 @@ template <
     typename Path_,
     typename Model_,
     typename Covariance_,
+    typename Kernels_,
     typename Method_,
     RealScalar Scalar_,
     typename Allocator_,
@@ -175,6 +177,8 @@ private:
  * \tparam Space_       the whole state space
  * \tparam Path_        the block the particles sample, as a tag or a TagPath
  * \tparam Covariance_  SharedCovariance or PerPointCovariance
+ * \tparam Kernels_     the particles' kernels: SharedKernel, the default, DiagonalKernels, or FullKernels (see
+ *                     ParticleSet)
  * \tparam Scalar_      scalar type, \c double by default
  * \tparam Allocator_   allocator for the particles and Gaussians (see \ref Allocation)
  * \tparam Component_   each particle's distribution over the rest: a Gaussian, by default, or a
@@ -186,6 +190,7 @@ template <
     Space Space_,
     typename Path_,
     typename Covariance_ = SharedCovariance,
+    typename Kernels_ = SharedKernel,
     RealScalar Scalar_ = double,
     typename Allocator_ = DefaultAllocator,
     typename Component_ = Gaussian<typename internal::BlockSplit<Space_, Path_>::RestSpace, Scalar_>>
@@ -224,14 +229,16 @@ public:
     using PinnedSpace = typename Split::PinnedSpace;  ///< the sampled block's space
     using RestSpace = typename Split::RestSpace;      ///< the rest's space, in order
     using CovarianceType = Covariance_;               ///< SharedCovariance or PerPointCovariance
+    using KernelsType = Kernels_;                     ///< the particles' kernels
     using ConditionalType = Params<Component_>;  ///< a particle's distribution over the rest: a %Gaussian or a hybrid
     using allocator_type = Allocator_;           ///< the allocator, re-bound per buffer
-    using ParticlesType = ParticleSet<PinnedSpace, Scalar_, Allocator_>;  ///< the particles of the block
-    using WeightArrayType = typename ParticlesType::WeightArrayType;      ///< one entry per particle
-    using LogWeightsType = typename ParticlesType::LogWeightsType;        ///< the particles' log-weights map
-    using MeansType = SampleSet<RestSpace, Scalar_>;                      ///< means over the rest, one per column
+    using ParticlesType = ParticleSet<PinnedSpace, Kernels_, Scalar_, Allocator_>;  ///< the particles of the block
+    using WeightArrayType = typename ParticlesType::WeightArrayType;                ///< one entry per particle
+    using LogWeightsType = typename ParticlesType::LogWeightsType;                  ///< the particles' log-weights map
+    using MeansType = SampleSet<RestSpace, Scalar_>;  ///< means over the rest, one per column
     using DensityType =
-        ParticleGaussian<Space_, Path_, Covariance_, Scalar_, Allocator_, Component_>;  ///< what toDensity() returns
+        ParticleGaussian<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_>;  ///< what toDensity()
+                                                                                                  ///< returns
 
     static constexpr bool IsParams = true;  ///< parameters, which views check
 
@@ -516,33 +523,36 @@ public:
     toDensity() const && = delete;
 
     /** Resamples the particles to \a newSize in proportion to their weights with \a resampler, as
-     * ParticleSet::resample() does, each new particle taking its ancestor's %Gaussian.
+     * ParticleSet::resample() does, each child taking its parent's %Gaussian, or its hybrid, unchanged: where the
+     * resampler moves the child, as the regularized resampler does, the %Gaussian is the one its parent had, as
+     * \ref He2019 "He, Khedher, and Spreij (2019)" keep each moved parameter's Kalman filter (decisions.md
+     * [resampler-shape]).
      *
      * \returns nothing on success, or a WeightError (with the state unchanged) if the weights
      * cannot be normalized
      */
     template <std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(G & rng, Eigen::Index newSize, R const & resampler = {})
     {
         return resample(execution::sequential, rng, newSize, resampler);
     }
 
-    /** Resamples to the current size(). */
+    /** Resamples to the current size(), or, by an offspring() resampler, to as many children as its counts give. */
     template <std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(G & rng, R const & resampler = {})
     {
-        return resample(execution::sequential, rng, size(), resampler);
+        return resample(execution::sequential, rng, resampler);
     }
 
-    /** resample() under \a policy, as ParticleSet::resample() runs under one, with the ancestors'
+    /** resample() under \a policy, as ParticleSet::resample() runs under one, with the parents'
      * Gaussians gathered as a for-each (see \ref Execution).
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(P && policy, G & rng, Eigen::Index newSize, R const & resampler = {})
     {
@@ -556,13 +566,22 @@ public:
         return {};
     }
 
-    /** resample() to the current size() under \a policy. */
+    /** resample() to the current size() under \a policy, or, by an offspring() resampler, to as many children as
+     * its counts give.
+     */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename R = resamplers::Systematic>
-        requires Resampler<R, Scalar, G>
+        requires ParticleSetResampler<R, Scalar, G>
     [[nodiscard]] std::expected<void, WeightError>
     resample(P && policy, G & rng, R const & resampler = {})
     {
-        return resample(std::forward<P>(policy), rng, size(), resampler);
+        auto const resampled = m_particles.resample(policy, rng, resampler);
+        if (!resampled)
+        {
+            return resampled;
+        }
+        m_stamp.touchShape();
+        m_conditionals.select(std::forward<P>(policy), m_particles.ancestors());
+        return {};
     }
 
     /** Removes every particle whose normalized log-weight is below \a logThreshold, with its
@@ -629,7 +648,7 @@ public:
 private:
 
     /** The filter reweights and replaces the Gaussians. */
-    template <Space, typename, typename, typename, typename, RealScalar, typename, typename>
+    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename>
     friend class RbParticleFilter;
 
     friend DensityType;  ///< the density reads the collapse
@@ -792,6 +811,7 @@ template <
     Space Space_,
     typename Path_,
     typename Covariance_,
+    typename Kernels_,
     RealScalar Scalar_,
     typename Allocator_,
     typename Component_>
@@ -799,10 +819,10 @@ class ParticleGaussian
 {
 public:
 
-    using ParamsType =
-        ParticleGaussianParams<Space_, Path_, Covariance_, Scalar_, Allocator_, Component_>;  ///< the parameters
-    using Scalar = Scalar_;                                                                   ///< the scalar type
-    using SpaceType = Space_;                                                                 ///< the whole state space
+    /// the parameters
+    using ParamsType = ParticleGaussianParams<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_>;
+    using Scalar = Scalar_;                                        ///< the scalar type
+    using SpaceType = Space_;                                      ///< the whole state space
     using PinnedSpace = typename ParamsType::PinnedSpace;          ///< the sampled block's space
     using RestSpace = typename ParamsType::RestSpace;              ///< the rest's space, in order
     using ConditionalType = typename ParamsType::ConditionalType;  ///< a particle's distribution over the rest
@@ -883,16 +903,22 @@ private:
  * in \a space, each with \a conditional as its %Gaussian over the rest, its covariance shared or
  * per particle as \a Covariance says
  */
-template <typename P, Space S, typename Scalar, typename Allocator, typename Covariance = SharedCovariance>
+template <
+    typename P,
+    Space S,
+    typename Kernels,
+    typename Scalar,
+    typename Allocator,
+    typename Covariance = SharedCovariance>
 [[nodiscard]] auto
 particleGaussian(
     S space,
-    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Scalar, Allocator> particles,
+    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Kernels, Scalar, Allocator> particles,
     GaussianParams<typename internal::BlockSplit<S, P>::RestSpace, Scalar> const & conditional,
     Covariance covariance = {}
 )
 {
-    return ParticleGaussianParams<S, P, Covariance, Scalar, Allocator>{
+    return ParticleGaussianParams<S, P, Covariance, Kernels, Scalar, Allocator>{
         std::move(space),
         std::move(particles),
         conditional,
@@ -908,6 +934,7 @@ particleGaussian(
 template <
     typename P,
     Space S,
+    typename Kernels,
     typename Scalar,
     typename Allocator,
     typename Component,
@@ -916,7 +943,7 @@ template <
 [[nodiscard]] auto
 particleGaussian(
     S space,
-    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Scalar, Allocator> particles,
+    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Kernels, Scalar, Allocator> particles,
     HybridParams<Component, ModeSpace, HybridAllocator> const & conditional
 )
 {
@@ -924,6 +951,7 @@ particleGaussian(
         S,
         P,
         PerPointCovariance,
+        Kernels,
         Scalar,
         Allocator,
         Hybrid<Component, ModeSpace, HybridAllocator>>{std::move(space), std::move(particles), conditional};
@@ -951,7 +979,7 @@ drawParticleGaussian(
     Allocator const & allocator = {}
 )
 {
-    using Result = ParticleGaussianParams<S, P, Covariance, Scalar, Allocator>;
+    using Result = ParticleGaussianParams<S, P, Covariance, SharedKernel, Scalar, Allocator>;
     using PinnedSamples = SampleSet<typename Result::PinnedSpace, Scalar>;
     using PinnedNormals = SampleSet<DifferenceSpace<typename Result::PinnedSpace>, Scalar>;
     EMRYS_FILTER_ASSERT(count > 0 && "draw at least one particle");
@@ -986,13 +1014,14 @@ template <
     typename Space_,
     typename Path_,
     typename Covariance_,
+    typename Kernels_,
     typename Scalar_,
     typename Allocator_,
     typename Component_>
 void
 describe(
     std::ostream & stream,
-    ParticleGaussianParams<Space_, Path_, Covariance_, Scalar_, Allocator_, Component_> const & state,
+    ParticleGaussianParams<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_> const & state,
     Indent indent
 )
 {

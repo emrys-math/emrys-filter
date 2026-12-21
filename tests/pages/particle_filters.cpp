@@ -8,10 +8,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
 #include <random>
+#include <span>
 
 namespace {
 
@@ -220,6 +222,53 @@ TEST(PagesParticleFilters, RaoBlackwellized) {
     // the prior put the velocity within about 1 m/s of zero on each axis.
     EXPECT_LT((estimate.mean().head<2>() - position).norm(), 2.0);
     EXPECT_LT((estimate.mean().tail<2>() - velocity).norm(), 0.8);
+}
+
+TEST(PagesParticleFilters, SplitsBoxes) {
+    using Index = Eigen::Index;
+    // Two boxes 4 wide side by side, each a particle at its center whose
+    // kernel holds the box's variances.
+    auto boxes = Emrys::ParticleSet<Position, Emrys::DiagonalKernels>{
+        Position{},
+        Eigen::Matrix2d{{-2.0, 2.0}, {0.0, 0.0}},
+        Eigen::Array2d::Zero(),
+        Eigen::Matrix2d::Constant(16.0 / 12)};
+    auto rng = std::mt19937_64{1};
+
+    // snippet: split
+    // Four children of every box.
+    auto const fourEach = [](auto const &, std::span<Index> counts) {
+        std::ranges::fill(counts, Index{4});
+    };
+    // Each child is a quarter of its parent's box: at the center of
+    // its quarter, half as wide, and with a quarter of the weight.
+    auto const quarter =
+        [](auto const & parent, Index rank, Index, auto & child) {
+            Eigen::Vector2d const variances = Emrys::kernel(parent);
+            Eigen::Vector2d const offset =
+                (12 * variances.array()).sqrt().matrix() / 4;
+            Eigen::Vector2d const side{
+                rank % 2 == 0 ? -1.0 : 1.0,
+                rank / 2 == 0 ? -1.0 : 1.0};
+            Emrys::value(child) =
+                Emrys::value(parent) + side.cwiseProduct(offset);
+            Emrys::kernel(child) = variances / 4;
+            Emrys::logWeight(child) = Emrys::logWeight(parent) - std::log(4.0);
+        };
+    auto const split = Emrys::resampler(
+        Emrys::offspring(fourEach),
+        quarter,
+        Emrys::writesWeights(),
+        Emrys::writesKernels());
+    if (!boxes.resample(rng, split)) {
+        return;
+    }
+    // end snippet: split
+
+    ASSERT_EQ(boxes.size(), 8);
+    EXPECT_NEAR(boxes.kernel(0)(0), 4.0 / 12, 1e-15);
+    EXPECT_NEAR(boxes.state(0)(0), -3.0, 1e-15);
+    EXPECT_NEAR(boxes.state(7)(1), 1.0, 1e-15);
 }
 
 }  // namespace

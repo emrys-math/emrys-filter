@@ -1027,16 +1027,15 @@ namespace
 using Rng = std::mt19937_64;
 
 // Whether each action applies to a state of type S: Resample, Roughen, the three prunes (all three or
-// none), the two merges (both or neither), Subdivide, FloorModes, and RepairCovariance, in the order of
-// the Upkeep module page's table.
+// none), the two merges (both or neither), FloorModes, and RepairCovariance, in the order of the Upkeep
+// module page's table.
 template <typename S>
-constexpr std::array<bool, 7> actionsApplying{
+constexpr std::array<bool, 6> actionsApplying{
     Emrys::UpkeepOperation<upkeep::Resample<Rng>, S>,
     Emrys::UpkeepOperation<upkeep::Roughen<Rng>, S>,
     Emrys::UpkeepOperation<upkeep::PruneBelow<>, S> && Emrys::UpkeepOperation<upkeep::PruneTail<>, S> &&
         Emrys::UpkeepOperation<upkeep::PruneToSize, S>,
     Emrys::UpkeepOperation<upkeep::MergeToSize, S> && Emrys::UpkeepOperation<upkeep::MergeBelow<>, S>,
-    Emrys::UpkeepOperation<upkeep::Subdivide, S>,
     Emrys::UpkeepOperation<upkeep::FloorModes<>, S>,
     Emrys::UpkeepOperation<upkeep::RepairCovariance<>, S>,
 };
@@ -1056,13 +1055,15 @@ constexpr bool prunesNone =
 
 // Every action is constrained on the members of the state it calls, and a trigger on its predicate and its
 // actions, so UpkeepOperation answers whether an operation applies to a state (decisions.md [upkeep]). The expected
-// answers are the states' members: a set of particles resamples, roughens, and prunes; a Gaussian mixture
-// prunes, merges, and repairs; a regular grid prunes and subdivides; a grid of points prunes only; a hybrid floors
+// answers are the states' members: a set of particles resamples, roughens, and prunes, and one with a kernel per
+// particle doesn't roughen, which reads the shared bandwidth; a Gaussian mixture prunes, merges, and repairs; a grid
+// prunes only; a hybrid floors
 // its modes and repairs; a mixture of hybrids prunes, floors each hybrid's modes, and repairs; a categorical
 // distribution floors; and a Gaussian repairs only.
 TEST(Upkeep, OperationsSayWhichStatesTheyApplyTo)
 {
     using Particles = ParticleSet<Linear<1>>;
+    using Kernels = ParticleSet<Linear<1>, Emrys::DiagonalKernels>;
     using RbParticles = Emrys::ParticleGaussianParams<Pair, Along>;
     using Mixture = GaussianMixtureParams<Linear<1>>;
     using Grid = GridStates::State;
@@ -1072,32 +1073,34 @@ TEST(Upkeep, OperationsSayWhichStatesTheyApplyTo)
     using Modes = CategoricalParams<Three>;
     using Gaussian = GaussianParams<Linear<1>>;
 
-    //                                       Res    Rgh    Prn    Mrg    Sub    Flr    Rep
-    static_assert(actionsApplying<Particles> == std::array{true, true, true, false, false, false, false});
-    static_assert(actionsApplying<RbParticles> == std::array{true, true, true, false, false, false, false});
-    static_assert(actionsApplying<Mixture> == std::array{false, false, true, true, false, false, true});
-    static_assert(actionsApplying<Grid> == std::array{false, false, true, false, true, false, false});
-    static_assert(actionsApplying<Points> == std::array{false, false, true, false, false, false, false});
-    static_assert(actionsApplying<Hybrid> == std::array{false, false, false, false, false, true, true});
-    static_assert(actionsApplying<Hybrids> == std::array{false, false, true, false, false, true, true});
-    static_assert(actionsApplying<Modes> == std::array{false, false, false, false, false, true, false});
-    static_assert(actionsApplying<Gaussian> == std::array{false, false, false, false, false, false, true});
+    //                                       Res    Rgh    Prn    Mrg    Flr    Rep
+    static_assert(actionsApplying<Particles> == std::array{true, true, true, false, false, false});
+    static_assert(actionsApplying<Kernels> == std::array{true, false, true, false, false, false});
+    static_assert(actionsApplying<RbParticles> == std::array{true, true, true, false, false, false});
+    static_assert(actionsApplying<Mixture> == std::array{false, false, true, true, false, true});
+    static_assert(actionsApplying<Grid> == std::array{false, false, true, false, false, false});
+    static_assert(actionsApplying<Points> == std::array{false, false, true, false, false, false});
+    static_assert(actionsApplying<Hybrid> == std::array{false, false, false, false, true, true});
+    static_assert(actionsApplying<Hybrids> == std::array{false, false, true, false, true, true});
+    static_assert(actionsApplying<Modes> == std::array{false, false, false, false, true, false});
+    static_assert(actionsApplying<Gaussian> == std::array{false, false, false, false, false, true});
     static_assert(prunesNone<Hybrid> && prunesNone<Modes> && prunesNone<Gaussian>);
 
     using Resample = upkeep::Resample<Rng>;
     using Roughen = upkeep::Roughen<Rng>;
     using PruneBelow = upkeep::PruneBelow<>;
-    using Subdivide = upkeep::Subdivide;
+    using MergeToSize = upkeep::MergeToSize;
     using Repair = upkeep::RepairCovariance<>;
 
     // A trigger applies where its predicate tests the state and each of its actions applies.
     using ResampleWhenEss = upkeep::WhenEss<std::less<>, double, Resample, Roughen>;
-    using SubdivideWhenFew = upkeep::WhenSize<std::less<>, Subdivide>;
+    using MergeWhenMany = upkeep::WhenSize<std::greater<>, MergeToSize>;
     static_assert(applies<ResampleWhenEss, Particles> && !applies<ResampleWhenEss, Grid>);
-    static_assert(applies<SubdivideWhenFew, Grid> && !applies<SubdivideWhenFew, Particles>);
-    static_assert(!applies<SubdivideWhenFew, Points>);
-    static_assert(applies<upkeep::Sequence<PruneBelow, SubdivideWhenFew>, Grid>);
-    static_assert(!applies<upkeep::Sequence<PruneBelow, SubdivideWhenFew>, Particles>);
+    static_assert(!applies<ResampleWhenEss, Kernels>);
+    static_assert(applies<MergeWhenMany, Mixture> && !applies<MergeWhenMany, Particles>);
+    static_assert(!applies<MergeWhenMany, Points>);
+    static_assert(applies<upkeep::Sequence<PruneBelow, MergeWhenMany>, Mixture>);
+    static_assert(!applies<upkeep::Sequence<PruneBelow, MergeWhenMany>, Particles>);
     static_assert(!applies<upkeep::Sequence<PruneBelow, Repair>, Particles>);
     static_assert(applies<upkeep::Sequence<PruneBelow, Repair>, Mixture>);
     static_assert(applies<upkeep::None, Points> && applies<upkeep::Sequence<>, Modes>);

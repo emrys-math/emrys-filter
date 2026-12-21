@@ -1,14 +1,13 @@
-// RbPointMassFilter, GridGaussian, and PointMassFilter ([rb-point-mass],
-// [rao-blackwellized-core], [fixed-step-models], [likelihood-measurements]): an update given a block matches the Kalman
-// update,
-// grids order their cells, shared and per-point covariances match a Kalman filter per cell, a fixed-step model matches
-// the step, collapsing over cells, localization on a fine grid, cell-dependent Jacobians, gates reject contradicted
-// cells, cells with covariances of their own, subdivision keeps the collapsed state and each cell's Gaussian, and
-// PointMassFilter matches the Bayes posterior under both covariance forms, takes a measurement known only by its
-// likelihood, which leaves a Rao-Blackwellized grid's Gaussians alone, deduces its defaults, and covers periodic and
-// bounded coordinates. With a switching model, each cell holds a hybrid and is an IMM filter given its
-// center, through ImmRecursion's update given a block.
-// The pure point-mass filter is in point_mass_filter.cpp, and the hybrid cells in rb_point_mass_hybrid.cpp.
+// RbPointMassFilter, GridGaussian, and PointMassFilter ([rb-point-mass], [rao-blackwellized-core],
+// [fixed-step-models], [likelihood-measurements]): an update given a block matches the Kalman update, grids order their
+// cells, shared and per-point covariances match a Kalman filter per cell, a fixed-step model matches the step,
+// collapsing over cells, localization on a fine grid, cell-dependent Jacobians, gates reject contradicted cells, cells
+// with covariances of their own, and PointMassFilter matches the Bayes posterior under both covariance forms, takes a
+// measurement known only by its likelihood, which leaves a Rao-Blackwellized grid's Gaussians alone, deduces its
+// defaults, and covers periodic and bounded coordinates. With a switching model, each cell holds a hybrid and is an
+// IMM filter given its center, through ImmRecursion's update given a block. The pure point-mass filter is in
+// point_mass_filter.cpp, the hybrid cells in rb_point_mass_hybrid.cpp, and refinement, by an RbParticleFilter over a
+// static block, in rb_static_block.cpp.
 
 #include "Filters/rb_point_mass_problem.h"
 
@@ -504,179 +503,6 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     auto const collapsed = filter.state().toDensity()->collapsed();
     EXPECT_TRUE(collapsed.mean().head<2>().isApprox(mean, 1e-12));
     EXPECT_TRUE((collapsed.covarianceLower().topLeftCorner<2, 2>().isApprox(cov, 1e-12)));
-}
-
-namespace
-{
-
-template <typename State>
-concept Subdividable = requires(State & state) { state.subdivide(Eigen::Index{2}); };
-
-}  // namespace
-
-// subdivide() exists for a regular grid with a shared cell covariance and not for an irregular
-// point grid, whose cells are PointCells, or a regular grid with a covariance per cell.
-TEST(GridGaussian, OnlyARegularGridWithOneCellCovarianceSubdivides)
-{
-    using Regular = decltype(regularGrid<State, Position>(Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {2, 2}));
-    using Irregular = decltype(pointGrid<State, Position>(Eigen::Matrix2d::Zero()));
-    using RegularPerCell = decltype(regularGrid<State, Position>(
-        Eigen::Vector2d::Zero(),
-        Eigen::Vector2d::Ones(),
-        {2, 2},
-        std::vector<Eigen::Matrix2d>{}
-    ));
-    static_assert(Regular::Regular && !Irregular::Regular && RegularPerCell::Regular);
-    static_assert(std::is_same_v<Irregular::CellsType, Emrys::PointCells<Position>>);
-    static_assert(Subdividable<GridGaussianParams<Regular>>);
-    static_assert(Subdividable<GridGaussianParams<Regular, PerPointCovariance>>);
-    static_assert(!Subdividable<GridGaussianParams<Irregular>>);
-    static_assert(!Subdividable<GridGaussianParams<RegularPerCell, PerPointCovariance>>);
-}
-
-// Splitting cells whose covariance is that of a uniform box leaves the collapsed state unchanged:
-// the children's spread and covariances add up to the parent's covariance.
-template <typename Covariance>
-void
-expectSubdivisionKeepsTheCollapsedState(Eigen::Index factor)
-{
-    auto const spacing = Eigen::Vector2d{2, 0.5};
-    Eigen::Matrix2d const box = (spacing.array().square() / 12).matrix().asDiagonal();
-    auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-10, 5}, spacing, {3, 4}, box);
-    auto state = GridGaussianParams{grid, initialRest(), Covariance{}};
-    Eigen::ArrayXd weights = Eigen::ArrayXd::LinSpaced(12, 1, 12);
-    weights(5) = 0;  // a dead cell has no children
-    ASSERT_TRUE(state.setWeights(Emrys::CategoricalParams{grid.cells(), weights.log()}));
-    ASSERT_EQ(state.size(), 11);
-    // Weights that give every live cell weight zero are refused, and the weights stay as they were
-    // ([update-outcomes]).
-    Eigen::ArrayXd const zero = Eigen::ArrayXd::Zero(12);
-    auto const refused = state.setWeights(Emrys::CategoricalParams{grid.cells(), zero.log()});
-    ASSERT_FALSE(refused);
-    EXPECT_EQ(refused.error(), Emrys::WeightError::ZeroSum);
-    ASSERT_EQ(state.size(), 11);
-    auto const before = state.toDensity()->collapsed();
-
-    state.subdivide(factor);
-    Eigen::Index const children = factor * factor;
-    ASSERT_EQ(state.size(), 11 * children);
-    EXPECT_TRUE(std::is_sorted(state.cells().begin(), state.cells().end()));
-    auto const & refined = state.grid();
-    EXPECT_EQ(refined.size(), 12 * children);
-    EXPECT_TRUE(refined.spacing().isApprox(spacing / double(factor), 1e-15));
-    EXPECT_TRUE(refined.cellCovariance(0).isApprox(box / double(children), 1e-15));
-    auto const after = state.toDensity()->collapsed();
-    EXPECT_TRUE(after.mean().isApprox(before.mean(), 1e-12));
-    EXPECT_TRUE(after.covarianceLower().isApprox(before.covarianceLower(), 1e-12));
-
-    // Cell (2, 3) of the old grid becomes (2 k + a, 3 k + b), each with a share of its
-    // probability, around its center.
-    Eigen::Vector2d const parentCenter = grid.center(grid.cells().value({2, 3}));
-    double const parentProbability = weights(grid.cells().value({2, 3})) / weights.sum();
-    Eigen::Vector2d meanOfChildren = Eigen::Vector2d::Zero();
-    for (Eigen::Index a = 0; a < factor; ++a)
-    {
-        for (Eigen::Index b = 0; b < factor; ++b)
-        {
-            auto const i = state.find(refined.cells().value({2 * factor + a, 3 * factor + b}));
-            ASSERT_TRUE(i.has_value());
-            EXPECT_NEAR(std::exp(state.logWeight(*i)), parentProbability / double(children), 1e-14);
-            EXPECT_EQ(state.conditional(*i).mean(), initialRest().mean());
-            meanOfChildren += state.center(*i) / double(children);
-        }
-    }
-    EXPECT_TRUE(meanOfChildren.isApprox(parentCenter, 1e-14));
-    EXPECT_FALSE(state.find(refined.cells().value({1 * factor, 1 * factor})).has_value());
-}
-
-// Splitting each live cell into factor-squared children with the uniform-box covariance leaves the
-// collapsed state unchanged, keeps the cells sorted, shares each parent's probability among its
-// children about its center, and gives a dead cell no children, for factors 2 and 3 and both
-// covariance forms.
-TEST(GridGaussian, SubdivisionKeepsTheCollapsedState)
-{
-    expectSubdivisionKeepsTheCollapsedState<SharedCovariance>(2);
-    expectSubdivisionKeepsTheCollapsedState<SharedCovariance>(3);
-    expectSubdivisionKeepsTheCollapsedState<PerPointCovariance>(2);
-}
-
-// upkeep::whenSize(std::less{}, 4, upkeep::subdivide(2)) subdivides when fewer than four cells are live, not after, and
-// each child gets a copy of its parent's Gaussian.
-TEST(GridGaussian, SubdivisionCarriesEachCellsGaussian)
-{
-    // Cells with Gaussians of their own: each child gets a copy of its parent's.
-    auto const grid = regularGrid<State, Position>(Eigen::Vector2d{0, 0}, Eigen::Vector2d{20, 20}, {3, 1});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), PerPointCovariance{}};
-    ASSERT_TRUE(filter.update(makeRange(rangeFrom(Eigen::Vector2d{20, 0}, 1, 0.5), beacons[1])));
-    auto parents = std::vector<GaussianParams<Rest>>{};
-    for (Eigen::Index i = 0; i < 3; ++i)
-    {
-        parents.push_back(filter.state().conditional(i));
-    }
-    ASSERT_NE(parents[0].mean(), parents[1].mean());
-
-    auto const refine = upkeep::whenSize(std::less{}, 4, upkeep::subdivide(2));
-    ASSERT_TRUE(refine(filter.state()).value());
-    ASSERT_EQ(filter.state().size(), 12);
-    EXPECT_FALSE(refine(filter.state()).value());  // 12 cells are enough
-    auto const & refined = filter.state().grid();
-    for (Eigen::Index i = 0; i < filter.state().size(); ++i)
-    {
-        auto const coordinates = refined.cells().coordinates(filter.state().cell(i));
-        auto const & parent = parents[std::size_t(coordinates[0] / 2)];
-        EXPECT_EQ(filter.state().conditional(i).mean(), parent.mean()) << i;
-        EXPECT_EQ(filter.state().conditional(i).covarianceLower(), parent.covarianceLower()) << i;
-    }
-}
-
-// Starting on a 5-unit grid and pruning and subdividing whenever fewer than 100 cells are live
-// reaches a 0.625-unit grid with under 1000 cells alive at once, the position within 1 unit, and
-// the bias within three standard deviations.
-TEST(RbPointMassFilter, RefinesACoarseGrid)
-{
-    // The receiver of LocalizesOnAFineGrid on a 5 m grid of 441 cells, each widened by its own
-    // box. Pruning and subdividing whenever fewer than 100 cells are left reach a 0.625 m grid.
-    auto rng = std::mt19937_64{3};
-    auto normal = std::normal_distribution<double>{};
-    double const spacing = 5;
-    Eigen::Matrix2d const box = Eigen::Matrix2d::Identity() * spacing * spacing / 12;
-    auto const grid =
-        regularGrid<State, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{spacing, spacing}, {21, 21}, box);
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest()};
-    auto const prune = upkeep::pruneBelow(1e-9);
-    auto const refine = upkeep::whenSize(std::less{}, 100, upkeep::subdivide(2));
-
-    auto const truth = Eigen::Vector2d{17.3, -8.6};
-    double bias = 1.0;
-    Eigen::Index mostCells = 0;
-    for (int k = 0; k < 60; ++k)
-    {
-        bias += 0.05;
-        std::size_t const b = std::size_t(k) % beacons.size();
-        filter.propagate(timeStep);
-        auto const result = filter.update(makeRange(
-            rangeFrom(truth, b, bias) + std::sqrt(rangeVariance) * normal(rng),
-            beacons[b],
-            methods::linearized()
-        ));
-        ASSERT_TRUE(result);
-        ASSERT_TRUE(result->accepted);
-        ASSERT_TRUE(prune(filter.state()).has_value());
-        if (filter.state().grid().spacing()(0) > 0.7)
-        {
-            ASSERT_TRUE(refine(filter.state()).has_value());
-        }
-        mostCells = std::max(mostCells, filter.state().size());
-    }
-    // Over 20 seeds the position error is at most 0.48 m, at most 324 cells are alive at once,
-    // and the bias error is within twice its standard deviation.
-    auto const & state = filter.state();
-    EXPECT_DOUBLE_EQ(state.grid().spacing()(0), 0.625);
-    EXPECT_LT(mostCells, 1000);
-    auto const estimate = state.toDensity()->collapsed();
-    EXPECT_LT((estimate.mean().head<2>() - truth).norm(), 1.0) << estimate.mean().transpose();
-    EXPECT_LT((state.center(state.mostProbable()) - truth).norm(), 1.0);
-    EXPECT_LT(std::abs(estimate.mean()(2) - bias), 3 * std::sqrt(estimate.covarianceLower()(2, 2)));
 }
 
 namespace

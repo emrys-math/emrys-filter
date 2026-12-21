@@ -50,6 +50,69 @@ TEST(Parallel, ParticleFilterMatchesSequential)
     expectSame(fixedInParallel.state().states(), fixed.state().states());
 }
 
+// A resampler built from its parts runs its function per child as a for-each [resampler-shape]: under par, by
+// offspring counts that the set lays out by a scan, with each child's value, weight, and kernel written from its
+// parent, one at a time and in batches, it gives Sequential's set bitwise.
+TEST(Parallel, BuiltResamplersMatchSequential)
+{
+    auto const particles = makeParticles(manyParticles, 37);
+    auto const kernels = Eigen::MatrixXd::Constant(particles.differenceDimension(), particles.size(), 0.5);
+    using Boxes = ParticleSet<State, Emrys::DiagonalKernels>;
+    auto const boxes = Boxes{State{}, particles.states(), particles.logWeights(), kernels};
+    // One child of each odd particle and two of each even one.
+    auto const counts = [](auto const &, std::span<Index> c) {
+        for (std::size_t i = 0; i < c.size(); ++i)
+        {
+            c[i] = i % 2 == 0 ? 2 : 1;
+        }
+    };
+    auto const split = [](auto const & parent, Index rank, Index count, auto & child) {
+        Emrys::value(child) = Emrys::value(parent);
+        Emrys::value(child)(0) += double(rank) - 0.5 * double(count - 1);
+        Emrys::kernel(child) = Emrys::kernel(parent) / double(count * count);
+        Emrys::logWeight(child) = Emrys::logWeight(parent) - std::log(double(count));
+    };
+    auto const splitInBatches =
+        [](auto const & parents, std::span<Index const> ranks, std::span<Index const> siblings, auto & children) {
+            for (Index j = 0; j < parents.size(); ++j)
+            {
+                auto const rank = ranks[std::size_t(j)];
+                auto const count = siblings[std::size_t(j)];
+                Emrys::values(children).col(j) = Emrys::values(parents).col(j);
+                Emrys::values(children)(0, j) += double(rank) - 0.5 * double(count - 1);
+                Emrys::kernel(children, j) = Emrys::kernel(parents, j) / double(count * count);
+                Emrys::logWeights(children)(j) = Emrys::logWeights(parents)(j) - std::log(double(count));
+            }
+        };
+    auto const one = Emrys::resampler(Emrys::offspring(counts), split, Emrys::writesWeights(), Emrys::writesKernels());
+    auto const batched = Emrys::resampler(
+        Emrys::offspring(counts),
+        splitInBatches,
+        Emrys::writesWeights(),
+        Emrys::writesKernels(),
+        Emrys::batched(Emrys::internal::chunkSize / 3)
+    );
+    auto const expectSameSet = [](Boxes const & a, Boxes const & b) {
+        expectSame(a.states(), b.states());
+        expectSame(a.logWeights(), b.logWeights());
+        ASSERT_EQ(a.size(), b.size());
+        for (Index i = 0; i < a.size(); ++i)
+        {
+            expectSame(a.kernel(i), b.kernel(i));
+        }
+    };
+    auto first = std::mt19937_64{41};
+    auto second = std::mt19937_64{41};
+    auto sequential = boxes;
+    ASSERT_TRUE(sequential.resample(first, one));
+    auto parallel = boxes;
+    ASSERT_TRUE(parallel.resample(std::execution::par, second, one));
+    expectSameSet(parallel, sequential);
+    auto inBatches = boxes;
+    ASSERT_TRUE(inBatches.resample(std::execution::par, second, batched));
+    expectSameSet(inBatches, sequential);
+}
+
 // A batched range with a bias, an uncertain input it is affine in, weighs points by one call per
 // chunk under par, with the Jacobian in the bias by autodiff over each chunk, and gives Sequential's
 // weights bitwise: each entry is written by one chunk, which computes it as one call over every point

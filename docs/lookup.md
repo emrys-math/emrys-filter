@@ -35,6 +35,8 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `measurementNoise()` | `forgetting()` | | | |
 | `reductions::gate()` | | | `reductions::` | |
 | `upkeep::resample()` | | | `resamplers::`, `execution::` | |
+| `resampler()` | `writesWeights()`, `writesKernels()`, `batched()` | | `resamplers::` | `readsStates()` |
+| `offspring()` | `readsStates()` | | | |
 | `upkeep::whenEss()` | | | `upkeep::`, `execution::` | |
 | `upkeep::whenSize()` | | | `upkeep::` | |
 | `upkeep::sequence()` | | | `upkeep::` | |
@@ -51,7 +53,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 |---|---|---|
 | `additiveNoise()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `affine()` | `processModel()`, `measurementModel()`, `transform()` | |
-| `batched()` | `processModel()`, `measurementModel()`, `transform()`, `logLikelihood()` | |
+| `batched()` | `processModel()`, `measurementModel()`, `transform()`, `logLikelihood()`, `resampler()` | |
 | `consider()` | `observe()` | |
 | `continuousNoise()` | `processModel()` | `measurementModel()` |
 | `forgetting()` | `measurementNoise()` | |
@@ -62,6 +64,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `outputSpace()` | `measurementModel()`, `transform()` | `processModel()` |
 | `processNoise()` | `propagate()` | `observe()` |
 | `reads()` | `processModel()`, `measurementModel()`, `transform()` | |
+| `readsStates()` | `offspring()` | `resampler()` |
 | `returnsIncrement()` | `processModel()` | `measurementModel()` |
 | `returnsTimeDerivative()` | `processModel()` | `measurementModel()` |
 | `sample()` | `measurementModel()` | `processModel()` |
@@ -69,6 +72,8 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `writes()` | `processModel()`, `measurementModel()`, `transform()` | |
 | `writesHessians()` | `processModel()`, `measurementModel()` | |
 | `writesJacobians()` | `processModel()`, `measurementModel()`, `transform()` | |
+| `writesKernels()` | `resampler()` | |
+| `writesWeights()` | `resampler()` | |
 
 <!-- end lookup -->
 
@@ -105,7 +110,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `losses::` | `methods::mEstimator()` |
 | `methods::` | `transform()`, `observe()`, `propagate()`, `fixedStep()`, `withMethod()`, `KalmanFilter{}`, `methods::iterated()`, `methods::spread()`, `methods::variationalBayes()`, `methods::mEstimator()` |
 | `reductions::` | `update()`, `reductions::gate()` |
-| `resamplers::` | `upkeep::resample()` |
+| `resamplers::` | `upkeep::resample()`, `resampler()` |
 | `roots::` | `observe()`, `toDensity()`, `methods::spread()`, `upkeep::repairCovariance()`, `roots::withFallbacks()` |
 | `updates::` | `observe()` |
 | `upkeep::` | `KalmanFilter{}`, `ParticleFilter{}`, `upkeep::whenEss()`, `upkeep::whenSize()`, `upkeep::sequence()` |

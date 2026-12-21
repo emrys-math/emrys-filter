@@ -32,7 +32,7 @@ constexpr double inf = std::numeric_limits<double>::infinity();
 template <typename Scalar, int Size, int MaxSize, int N>
 struct Config
 {
-    using Type = ParticleSet<Linear<Size, MaxSize>, Scalar>;
+    using Type = ParticleSet<Linear<Size, MaxSize>, Emrys::SharedKernel, Scalar>;
     static constexpr Eigen::Index n = N;
 };
 

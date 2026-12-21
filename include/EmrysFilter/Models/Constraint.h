@@ -947,12 +947,12 @@ template <
     std::size_t Count>
 [[nodiscard]] std::expected<void, NumericError>
 projectParticlesAt(
-    ParticleSet<Space, Scalar, Allocator> & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> & particles,
     LinearEquality<Coefficients, Values, Paths...> const & constraint,
     ConstraintBlocks<Count> const & blocks
 )
 {
-    using Set = ParticleSet<Space, Scalar, Allocator>;
+    using Set = ParticleSet<Space, SharedKernel, Scalar, Allocator>;
     using Matrix = typename Set::MomentsType::MatrixType;
     using Rows = MatrixOf<
         Scalar,
@@ -1044,7 +1044,7 @@ template <
     std::size_t Count>
 [[nodiscard]] std::expected<void, NumericError>
 truncateParticlesAt(
-    ParticleSet<Space, Scalar, Allocator> & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> & particles,
     LinearInequality<Coefficients, Bounds, Paths...> const & constraint,
     ConstraintBlocks<Count> const & blocks
 )
@@ -1223,7 +1223,7 @@ constrain(HybridParams<Component, ModeSpace, Allocator> & hybrid, Constraint con
 template <typename Space, typename Scalar, typename Allocator, typename Constraint>
     requires internal::isConstraint<Constraint>
 [[nodiscard]] std::expected<void, NumericError>
-constrain(ParticleSet<Space, Scalar, Allocator> & particles, Constraint const & constraint)
+constrain(ParticleSet<Space, SharedKernel, Scalar, Allocator> & particles, Constraint const & constraint)
 {
     auto const blocks = internal::resolveConstraint(constraint, particles.space());
     if constexpr (internal::isLinearEquality<Constraint>)
@@ -1599,11 +1599,11 @@ template <
     requires internal::isConstraint<Constraint>
 [[nodiscard]] std::expected<void, NumericError>
 constrain(
-    ParticleGaussianParams<S, Path, Covariance, Scalar, Allocator, Component> & state,
+    ParticleGaussianParams<S, Path, Covariance, SharedKernel, Scalar, Allocator, Component> & state,
     Constraint const & constraint
 )
 {
-    using State = ParticleGaussianParams<S, Path, Covariance, Scalar, Allocator, Component>;
+    using State = ParticleGaussianParams<S, Path, Covariance, SharedKernel, Scalar, Allocator, Component>;
     internal::checkConstraintSplit<Path, Constraint>();
     auto const blocks = internal::resolveConstraint(constraint, state.space());
     if constexpr (internal::constraintInPinned<Path, Constraint>)
@@ -1680,7 +1680,7 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
                 "[state-constraints])"
             );
             using PinnedSpace = typename State::PinnedSpace;
-            auto centers = ParticleSet<PinnedSpace, Scalar>{state.grid().pinnedSpace()};
+            auto centers = ParticleSet<PinnedSpace, SharedKernel, Scalar>{state.grid().pinnedSpace()};
             for (Eigen::Index i = 0; i < state.size(); ++i)
             {
                 centers.add(state.logWeight(i), state.center(i));

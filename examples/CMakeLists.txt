@@ -14,6 +14,7 @@ set(EMRYS_FILTER_EXAMPLES
   rao_blackwellized
   point_mass_filter
   terrain_lookup
+  lattice_refinement
 )
 
 foreach(example IN LISTS EMRYS_FILTER_EXAMPLES)

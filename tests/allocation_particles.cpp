@@ -54,6 +54,7 @@ using Emrys::RbParticleFilter;
 using Emrys::RbPointMassFilter;
 using Emrys::regularGrid;
 using Emrys::SharedCovariance;
+using Emrys::SharedKernel;
 
 namespace resamplers = Emrys::resamplers;
 namespace upkeep = Emrys::upkeep;
@@ -66,7 +67,7 @@ expectParticleFilterStepsWithinItsResource(Model const & model, Propagate const 
     auto const allocator = Pmr{&resource};
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
@@ -175,7 +176,7 @@ TEST(Allocation, ParticleFilterWithBatchedModelsStepsWithinItsResource)
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
@@ -201,7 +202,7 @@ TEST(Allocation, ParticleFilterSetStateFollowsTheAllocator)
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
     auto const draw = [&](auto const & allocator, Eigen::Index count) {
-        return ParticleSet<State, double, std::remove_cvref_t<decltype(allocator)>>{
+        return ParticleSet<State, SharedKernel, double, std::remove_cvref_t<decltype(allocator)>>{
             State{},
             Emrys::drawSamples(initial.toDensity().value(), count, rng),
             allocator
@@ -342,7 +343,7 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyStaysOffTheHeap)
     auto const policy = PolicyWithMemory{{}, &pool};
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
@@ -378,7 +379,7 @@ TEST(Allocation, ParticleFilterStepsByTheMeasurementWithinItsResource)
     auto rng = std::mt19937_64{5};
     auto resampling = std::mt19937_64{6};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
@@ -487,7 +488,7 @@ TEST(Allocation, ParticleFilterPropagatesWithAnUncertainInputFromConstructionOn)
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{7};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
@@ -521,7 +522,7 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyReusesItsDrawsForAnUncertainInpu
     auto const policy = PolicyWithMemory{{}, &scratch};
     auto rng = std::mt19937_64{9};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), count, rng),
         Pmr{&resource}
@@ -552,8 +553,11 @@ TEST(Allocation, RoughenKernelDensityAndSingleDrawsAllocateNothing)
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
     auto const gaussian = initial.toDensity().value();
-    auto particles =
-        ParticleSet<State, double, Pmr>{State{}, Emrys::drawSamples(gaussian, particleCount, rng), Pmr{&resource}};
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
+        State{},
+        Emrys::drawSamples(gaussian, particleCount, rng),
+        Pmr{&resource}
+    };
     particles.setCapacity(particleCount);
     auto const x = Vector4{0.5, -0.5, 0.1, 0.0};
     double total = 0;
@@ -588,7 +592,7 @@ expectResamplingAllocatesNothing(R const & resampler)
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{5};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
@@ -611,6 +615,60 @@ TEST(Allocation, EveryResamplerStaysWithinTheResource)
     expectResamplingAllocatesNothing(resamplers::systematic());
     expectResamplingAllocatesNothing(resamplers::residual());
     expectResamplingAllocatesNothing(resamplers::residual(resamplers::systematic()));
+    // A resampler built from its parts [resampler-shape]: by ancestors with a child function that moves each child,
+    // by offspring counts, which the set lays out in its own scratch, and the regularized resampler's draws.
+    expectResamplingAllocatesNothing(Emrys::resampler(resamplers::systematic(), [](auto const & parent, auto & child) {
+        Emrys::value(child) = Emrys::value(parent);
+        Emrys::value(child)(0) += 0.5;
+    }));
+    expectResamplingAllocatesNothing(
+        Emrys::resampler(Emrys::offspring([](auto const &, std::span<Eigen::Index> counts) {
+            std::ranges::fill(counts, Eigen::Index{1});
+        }))
+    );
+    expectResamplingAllocatesNothing(resamplers::regularized());
+}
+
+// A set with a kernel per particle splits each particle in two with half its kernel, then prunes back to its size,
+// within its resource after warm-up: the counts, the children's kernels, and the kept particles' all go to the
+// storage that setCapacity() reserved [resampler-shape].
+TEST(Allocation, KernelsPerParticleStayWithinTheResource)
+{
+    auto resource = CountingResource{arenaBytes};
+    auto rng = std::mt19937_64{6};
+    auto const initial = makeInitial();
+    using Boxes = ParticleSet<State, Emrys::DiagonalKernels, double, Pmr>;
+    auto const states = Emrys::drawSamples(initial.toDensity().value(), particleCount, rng);
+    auto particles = Boxes{
+        State{},
+        states,
+        Eigen::ArrayXd::Zero(particleCount),
+        Eigen::MatrixXd::Constant(states.rows(), particleCount, 0.25),
+        Pmr{&resource}
+    };
+    particles.setCapacity(2 * particleCount);
+    auto const split = Emrys::resampler(
+        Emrys::offspring([](auto const &, std::span<Eigen::Index> counts) {
+            std::ranges::fill(counts, Eigen::Index{2});
+        }),
+        [](auto const & parent, Eigen::Index rank, Eigen::Index, auto & child) {
+            Emrys::value(child) = Emrys::value(parent);
+            Emrys::value(child)(0) += rank == 0 ? -0.1 : 0.1;
+            Emrys::kernel(child) = Emrys::kernel(parent) / 4;
+            Emrys::logWeight(child) = Emrys::logWeight(parent) - std::log(2.0);
+        },
+        Emrys::writesWeights(),
+        Emrys::writesKernels()
+    );
+    expectStepsAllocateNothing(
+        [&](int) {
+            ASSERT_TRUE(particles.resample(rng, split));
+            ASSERT_EQ(particles.size(), 2 * particleCount);
+            ASSERT_TRUE(Emrys::upkeep::pruneToSize(particleCount)(particles));
+        },
+        &resource
+    );
+    EXPECT_EQ(particles.size(), particleCount);
 }
 
 // KLD-sampling draws within the set's capacity, into the scratch reserved for it and a table of
@@ -623,7 +681,7 @@ TEST(Allocation, KldResampleStaysWithinTheResource)
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{8};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
@@ -658,7 +716,7 @@ TEST(Allocation, CopiesKeepTheirSourcesResourceAndCapacity)
     auto const allocator = Pmr{&resource};
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
@@ -666,7 +724,7 @@ TEST(Allocation, CopiesKeepTheirSourcesResourceAndCapacity)
     particles.setCapacity(particleCount);
     auto filter = ParticleFilter{makeModel(), std::move(particles)};
 
-    ParticleSet<State, double, Pmr> const copied = filter.state();
+    ParticleSet<State, SharedKernel, double, Pmr> const copied = filter.state();
     EXPECT_EQ(copied.get_allocator(), allocator);
     EXPECT_EQ(copied.capacity(), particleCount);
 
@@ -708,7 +766,7 @@ TEST(Allocation, FixedLagParticleSmoothingStepsWithinItsResource)
     auto const allocator = Pmr{&resource};
     auto rng = std::mt19937_64{3};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         allocator
@@ -944,7 +1002,7 @@ TEST(Allocation, ParticlePrunesStayWithinTheResource)
     auto resource = CountingResource{arenaBytes};
     auto rng = std::mt19937_64{1};
     auto const initial = makeInitial();
-    auto particles = ParticleSet<State, double, Pmr>{
+    auto particles = ParticleSet<State, SharedKernel, double, Pmr>{
         State{},
         Emrys::drawSamples(initial.toDensity().value(), particleCount, rng),
         Pmr{&resource}
@@ -1166,6 +1224,7 @@ TEST(Allocation, HybridRbpFilterScratchFollowsAPropagatingAllocator)
         State,
         Position,
         PerPointCovariance,
+        SharedKernel,
         double,
         Allocator,
         Emrys::HybridGaussian<Rest, Maneuver, double, Allocator>>;
@@ -1183,7 +1242,11 @@ TEST(Allocation, HybridRbpFilterScratchFollowsAPropagatingAllocator)
         }
         return Hybrids{
             State{},
-            Emrys::ParticleSet<Position, double, Allocator>{Position{}, drawn.particles().states(), Allocator{id}},
+            Emrys::ParticleSet<Position, SharedKernel, double, Allocator>{
+                Position{},
+                drawn.particles().states(),
+                Allocator{id}
+            },
             hybrids
         };
     };

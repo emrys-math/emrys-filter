@@ -12,8 +12,11 @@
 #include <Eigen/Core>
 #include <unsupported/Eigen/AutoDiff>
 
+#include <algorithm>
 #include <array>
+#include <execution>
 #include <random>
+#include <span>
 #include <utility>
 
 namespace
@@ -247,7 +250,7 @@ drawCategorical()
 [[maybe_unused]] void
 roughen()
 {
-    auto particles = Emrys::ParticleSet<Position, Dual>{Eigen::Matrix<Dual, 2, 3>::Zero()};
+    auto particles = Emrys::ParticleSet<Position, Emrys::SharedKernel, Dual>{Eigen::Matrix<Dual, 2, 3>::Zero()};
     [[maybe_unused]] auto const result = Emrys::upkeep::roughen(rng)(particles);
 }
 #endif
@@ -851,6 +854,7 @@ using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
                                               State,
                                               Position,
                                               Emrys::PerPointCovariance,
+                                              Emrys::SharedKernel,
                                               double,
                                               Emrys::DefaultAllocator,
                                               Emrys::SqrtGaussian<Rest>>);
@@ -861,6 +865,7 @@ using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
                                               State,
                                               Position,
                                               Emrys::PerPointCovariance,
+                                              Emrys::SharedKernel,
                                               double,
                                               Emrys::DefaultAllocator,
                                               Emrys::Gaussian<State>>);
@@ -872,6 +877,7 @@ using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
                                               State,
                                               Position,
                                               Emrys::SharedCovariance,
+                                              Emrys::SharedKernel,
                                               double,
                                               Emrys::DefaultAllocator,
                                               Emrys::HybridGaussian<Rest, Maneuver>>);
@@ -1339,6 +1345,191 @@ struct NoGroup
 
 #if defined(PRODUCT_EACH_BUILT_ON_FIXED_BLOCK)  // static_assert: Product.h: onEach<Path>() places a factor on a
 [[maybe_unused]] auto const product = Emrys::Product{Pose{}, Emrys::onEach<Position>(Emrys::Variance{3.0})};
+#endif
+
+// The resamplers of resampler() and the regularized one, and the sets with a kernel per particle (decisions.md
+// [resampler-shape]).
+#if defined(PARTICLE_KERNELS_UNKNOWN)  // static_assert: ParticleSet.h: a particle set's kernels are SharedKernel
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::ParticleSet<Position, int>);
+#endif
+
+#if defined(RESAMPLER_ARGUMENT_UNKNOWN)  // static_assert: Resampling.h: resampler() takes the parents, a function per
+[[maybe_unused]] auto const r =
+    Emrys::resampler(Emrys::resamplers::systematic(), [](auto const &, auto &) {}, Emrys::readsStates());
+#endif
+
+#if defined(RESAMPLER_ARGUMENT_TWICE)  // static_assert: Resampling.h: resampler() takes each named argument at most
+[[maybe_unused]] auto const r = Emrys::resampler(
+    Emrys::resamplers::systematic(),
+    [](auto const &, auto &) {},
+    Emrys::writesWeights(),
+    Emrys::writesWeights()
+);
+#endif
+
+#if defined(RESAMPLER_PARENTS_UNKNOWN)  // static_assert: ParticleSet.h: a resampler's parents are chosen by a
+[[maybe_unused]] void
+parentsUnknown()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result = particles.resample(rng, Emrys::resampler(42));
+}
+#endif
+
+#if defined(RESAMPLER_CHILD_FORM_UNKNOWN)  // static_assert: ParticleSet.h: a resampler's function per child is called
+[[maybe_unused]] void
+childFormUnknown()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result =
+        particles.resample(rng, Emrys::resampler(Emrys::resamplers::systematic(), [](auto const &) {}));
+}
+#endif
+
+#if defined(RESAMPLER_CHILD_DRAWS_UNDER_PAR)  // static_assert: ParticleSet.h: a function per child that draws takes
+[[maybe_unused]] void
+childDrawsUnderPar()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    auto const draw = [](auto const &, auto & child, std::mt19937 & generator) {
+        Emrys::value(child)(0) = double(generator());
+    };
+    [[maybe_unused]] auto const result =
+        particles.resample(std::execution::par, rng, Emrys::resampler(Emrys::resamplers::systematic(), draw));
+}
+#endif
+
+#if defined(RESAMPLER_KERNELS_OF_SHARED_SET)  // static_assert: ParticleSet.h: writesKernels() writes a kernel per
+[[maybe_unused]] void
+kernelsOfSharedSet()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result = particles.resample(
+        rng,
+        Emrys::resampler(Emrys::resamplers::systematic(), [](auto const &, auto &) {}, Emrys::writesKernels())
+    );
+}
+#endif
+
+#if defined(PARENT_KERNEL)  // static_assert: ParticleSet.h: a set with a shared kernel has no kernel per particle
+[[maybe_unused]] void
+parentKernelOfSharedSet()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result = particles.resample(
+        rng,
+        Emrys::resampler(Emrys::resamplers::systematic(), [](auto const & parent, auto & child) {
+            Emrys::value(child) = Emrys::value(parent) + Emrys::kernel(parent);
+        })
+    );
+}
+#endif
+
+#if defined(CHILD_WEIGHT)  // static_assert: ParticleSet.h: a resampler's function per child writes logWeight(child)
+[[maybe_unused]] void
+weightUndeclared()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result =
+        particles.resample(rng, Emrys::resampler(Emrys::resamplers::systematic(), [](auto const &, auto & child) {
+                               Emrys::logWeight(child) = 0;
+                           }));
+}
+#endif
+
+#if defined(CHILD_KERNEL)  // static_assert: ParticleSet.h: a resampler's function per child writes kernel(child)
+[[maybe_unused]] void
+kernelUndeclared()
+{
+    auto particles = Emrys::ParticleSet<Position, Emrys::DiagonalKernels>{
+        Position{},
+        Eigen::Matrix<double, 2, 3>::Zero(),
+        Eigen::Array3d::Zero(),
+        Eigen::Matrix<double, 2, 3>::Zero()
+    };
+    [[maybe_unused]] auto const result =
+        particles.resample(rng, Emrys::resampler(Emrys::resamplers::systematic(), [](auto const &, auto & child) {
+                               Emrys::kernel(child).setZero();
+                           }));
+}
+#endif
+
+#if defined(BATCH_WEIGHTS)  // static_assert: ParticleSet.h: a resampler's function per child writes logWeights(
+[[maybe_unused]] void
+batchWeightsUndeclared()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    auto const f = [](auto const &, auto & children) {
+        Emrys::logWeights(children).setZero();
+    };
+    [[maybe_unused]] auto const result =
+        particles.resample(rng, Emrys::resampler(Emrys::resamplers::systematic(), f, Emrys::batched()));
+}
+#endif
+
+#if defined(BATCH_KERNEL)  // static_assert: ParticleSet.h: a resampler's function per child writes kernel(children
+[[maybe_unused]] void
+batchKernelUndeclared()
+{
+    auto particles = Emrys::ParticleSet<Position, Emrys::DiagonalKernels>{
+        Position{},
+        Eigen::Matrix<double, 2, 3>::Zero(),
+        Eigen::Array3d::Zero(),
+        Eigen::Matrix<double, 2, 3>::Zero()
+    };
+    auto const f = [](auto const &, auto & children) {
+        Emrys::kernel(children, 0).setZero();
+    };
+    [[maybe_unused]] auto const result =
+        particles.resample(rng, Emrys::resampler(Emrys::resamplers::systematic(), f, Emrys::batched()));
+}
+#endif
+
+#if defined(OFFSPRING_WITH_A_SIZE)  // static_assert: ParticleSet.h: an offspring() resampler's number of children
+[[maybe_unused]] void
+offspringWithASize()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    auto const one = Emrys::offspring([](auto const &, std::span<Eigen::Index> counts) {
+        std::ranges::fill(counts, Eigen::Index{1});
+    });
+    [[maybe_unused]] auto const result =
+        particles.resample(Emrys::execution::sequential, rng, 3, Emrys::resampler(one));
+}
+#endif
+
+#if defined(OFFSPRING_UPKEEP_WITH_A_SIZE)  // static_assert: Upkeep.h: an offspring() resampler's number of children
+[[maybe_unused]] auto const action =
+    Emrys::upkeep::resample(rng, 3, Emrys::resampler(Emrys::offspring([](auto const &, std::span<Eigen::Index>) {})));
+#endif
+
+#if defined(OFFSPRING_FORM_UNKNOWN)  // static_assert: ParticleSet.h: offspring() takes g(weights, counts) or
+[[maybe_unused]] void
+offspringFormUnknown()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    auto const none = Emrys::offspring([](std::span<Eigen::Index>) {});
+    [[maybe_unused]] auto const result = particles.resample(rng, Emrys::resampler(none));
+}
+#endif
+
+#if defined(OFFSPRING_STATES_FORM_UNKNOWN)  // static_assert: ParticleSet.h: offspring() given readsStates() takes
+[[maybe_unused]] void
+offspringStatesFormUnknown()
+{
+    auto particles = Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()};
+    auto const none = Emrys::offspring([](auto const &, std::span<Eigen::Index>) {}, Emrys::readsStates());
+    [[maybe_unused]] auto const result = particles.resample(rng, Emrys::resampler(none));
+}
+#endif
+
+#if defined(REGULARIZED_IN_DUAL)  // static_assert: ParticleSet.h: sampling requires a standard floating-point scalar
+[[maybe_unused]] void
+regularizedInDual()
+{
+    auto particles = Emrys::ParticleSet<Position, Emrys::SharedKernel, Dual>{Eigen::Matrix<Dual, 2, 3>::Zero()};
+    [[maybe_unused]] auto const result = particles.resample(rng, Emrys::resamplers::regularized());
+}
 #endif
 
 }  // namespace

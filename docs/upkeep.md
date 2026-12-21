@@ -45,29 +45,30 @@ auto const maintained = filter.maintain();
 
 ## Which state takes which action
 
-Every action leaves a state of the type it found, since the filter fixed that type for its cost (a shared covariance, a regular grid) and `state()` hands out a reference to it. Within the type it may change the size: the particles, components, or cells a prune leaves, the particles a `Resample` draws, a grid's cells after `Subdivide`. What changes the type, such as `drawSamples()` from a mixture, `fitMixture()` from particles, or collapsing a mixture into one Gaussian, is a conversion the caller makes outside the filter.
+Every action leaves a state of the type it found, since the filter fixed that type for its cost (a shared covariance, a regular grid) and `state()` hands out a reference to it. Within the type it may change the size: the particles, components, or cells a prune leaves, the particles a `Resample` draws, or splits. What changes the type, such as `drawSamples()` from a mixture, `fitMixture()` from particles, or collapsing a mixture into one Gaussian, is a conversion the caller makes outside the filter.
 
 Each operation applies to the states with the members it calls, and `UpkeepOperation` answers whether it does (Prune is all three prunes, Merge is both merges, Floor is `FloorModes`, and Repair is `RepairCovariance`):
 
-| State, and its filter | Resample | Roughen | Prune | Merge | Subdivide | Floor | Repair |
-|---|---|---|---|---|---|---|---|
-| `GaussianParams`: `KalmanFilter` | | | | | | | yes |
-| `ParticleSet`: `ParticleFilter` | yes | yes | yes | | | | |
-| `ParticleGaussianParams`: `RbParticleFilter` | yes | yes | yes | | | | |
-| `MixtureParams` of Gaussians: `MixtureFilter` | | | yes | yes | | | yes |
-| `MixtureParams` of hybrids: `MixtureFilter` | | | yes | | | yes | yes |
-| `HybridGaussianParams`: `ImmFilter`, `AmmFilter` | | | | | | yes | yes |
-| `GridGaussianParams`, regular: the point-mass filters | | | yes | | yes | | |
-| `GridGaussianParams` of given points | | | yes | | | | |
-| `CategoricalParams`: `HiddenMarkovFilter` | | | | | | yes | |
+| State, and its filter | Resample | Roughen | Prune | Merge | Floor | Repair |
+|---|---|---|---|---|---|---|
+| `GaussianParams`: `KalmanFilter` | | | | | | yes |
+| `ParticleSet`: `ParticleFilter` | yes | yes | yes | | | |
+| `ParticleSet` with a kernel per particle | yes | | yes | | | |
+| `ParticleGaussianParams`: `RbParticleFilter` | yes | yes | yes | | | |
+| `ParticleGaussianParams` with a kernel per particle: `RbParticleFilter` over a static block | yes | | yes | | | |
+| `MixtureParams` of Gaussians: `MixtureFilter` | | | yes | yes | | yes |
+| `MixtureParams` of hybrids: `MixtureFilter` | | | yes | | yes | yes |
+| `HybridGaussianParams`: `ImmFilter`, `AmmFilter` | | | | | yes | yes |
+| `GridGaussianParams`: the point-mass filters | | | yes | | | |
+| `CategoricalParams`: `HiddenMarkovFilter` | | | | | yes | |
 
-`WhenSize` needs only `size()`, and `WhenEss` `ess()`, which the particle states have. A grid isn't resampled, since two copies of a cell would evolve identically. Of the Gaussian forms only the covariance form repairs: the square-root form refuses a repair at compile time, and the information forms have none.
+`WhenSize` needs only `size()`, and `WhenEss` `ess()`, which the particle states have. A grid isn't resampled, since two copies of a cell would evolve identically; its points are sampled instead by a Rao-Blackwellized particle filter over a static block, whose resampler may split them ([grid-filters.md](grid-filters.md)). `Roughen` draws from the set's shared kernel, so a set with a kernel per particle is moved by `resamplers::regularized()` instead. Of the Gaussian forms only the covariance form repairs: the square-root form refuses a repair at compile time, and the information forms have none.
 
 ## Actions and triggers
 
 Each upkeep object is a function object called with the state alone. It returns whether it changed the state, or a `NumericError`: a `WeightError` if the weights are invalid, or a `GaussianError` if a covariance can't be repaired.
 
-Actions do the work unconditionally, and each the library names leaves the state unchanged when it returns an error. They are `Resample`, `KldResample`, `Roughen`, `PruneBelow`, `PruneTail`, `PruneToSize`, `Subdivide`, `FloorModes`, and `RepairCovariance`. An action returns true when it did its work and false when the work would have been nothing: a prune that removed nothing, `Subdivide` by one, `Roughen` by zero, `FloorModes` with no mode below the floor, `RepairCovariance` on covariances that factorize. `Resample` returns true even on equal weights, since it redraws the particles. What else an action needs is given to its factory: `Resample` and `Roughen` hold a reference to the random generator they draw from, which must outlive them, and a caller's action captures what it needs.
+Actions do the work unconditionally, and each the library names leaves the state unchanged when it returns an error. They are `Resample`, `KldResample`, `Roughen`, `PruneBelow`, `PruneTail`, `PruneToSize`, `FloorModes`, and `RepairCovariance`. An action returns true when it did its work and false when the work would have been nothing: a prune that removed nothing, `Roughen` by zero, `FloorModes` with no mode below the floor, `RepairCovariance` on covariances that factorize. `Resample` returns true even on equal weights, since it redraws the particles. What else an action needs is given to its factory: `Resample` and `Roughen` hold a reference to the random generator they draw from, which must outlive them, and a caller's action captures what it needs.
 
 Triggers decide whether to run the actions they hold, in order, on the same state. They are `When`, which runs its actions when a predicate of the state holds, and `WhenEss` and `WhenSize`, the two the library names, each testing what it is named for with a comparator given first, a standard one such as `std::less` or the caller's own. A trigger stops at the first error and returns it, and the actions that ran before it keep their effect, so a caller who needs all or nothing copies the state before the call. A trigger runs a caller's action too: any function object of the state that returns `std::expected<bool, WeightError>`.
 
@@ -111,7 +112,7 @@ auto const repaired = repair(kalmanFilter.state());
 
 An execution policy, when wanted, is given to the factory too, first, as it comes before the range in a standard algorithm ([execution.md](execution.md)): `Resample` and `Roughen` run their loops under it, and `whenEss(policy, ...)` takes the effective sample size under it. The other actions run sequentially and take none.
 
-Upkeep runs on the filter's state, which allocates through its allocator ([allocation.md](allocation.md)). Under `Emrys::execution::sequential`, `Resample` to a size within the set's capacity, `Roughen` on a `ParticleSet` or a Rao-Blackwellized state, the prunes once the state's capacity is set, and `FloorModes` allocate nothing. `Subdivide` allocates the larger grid, and `RepairCovariance` a copy of each covariance it repairs. Under another policy the standard algorithms allocate.
+Upkeep runs on the filter's state, which allocates through its allocator ([allocation.md](allocation.md)). Under `Emrys::execution::sequential`, `Resample` to a size within the set's capacity, `Roughen` on a `ParticleSet` or a Rao-Blackwellized state, the prunes once the state's capacity is set, and `FloorModes` allocate nothing. A `Resample` by a resampler whose function per child is batched allocates its batch scratch at its first call, and `RepairCovariance` a copy of each covariance it repairs. Under another policy the standard algorithms allocate.
 
 ## Sources
 

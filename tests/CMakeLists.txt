@@ -91,6 +91,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/gaussian_mixture.cpp
     Distributions/mixture_edit.cpp
     Distributions/particle_set.cpp
+    Distributions/particle_resampling.cpp
     Distributions/sampling.cpp
     Distributions/roots.cpp
     Distributions/kernel_density.cpp
@@ -164,6 +165,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/particle_axes.cpp
     Filters/particle_proposals.cpp
     Filters/rb_point_mass_filter.cpp
+    Filters/rb_static_block.cpp
     Filters/point_mass_filter.cpp
     Filters/rb_point_mass_hybrid.cpp
     Filters/rb_hybrid_updates.cpp

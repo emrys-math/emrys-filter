@@ -56,9 +56,9 @@ class KernelDensity
 {
 public:
 
-    using SpaceType = Space_;                                     ///< the particles' space
-    using ParamsType = ParticleSet<Space_, Scalar_, Allocator_>;  ///< the particles it reads
-    using allocator_type = Allocator_;                            ///< the particles' allocator
+    using SpaceType = Space_;                                                   ///< the particles' space
+    using ParamsType = ParticleSet<Space_, SharedKernel, Scalar_, Allocator_>;  ///< the particles it reads
+    using allocator_type = Allocator_;                                          ///< the particles' allocator
 
     /// the length of a state, or Eigen::Dynamic
     static constexpr int ValueDimensionAtCompileTime = ParamsType::ValueDimensionAtCompileTime;

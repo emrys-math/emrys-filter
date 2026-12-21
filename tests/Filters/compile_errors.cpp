@@ -188,8 +188,13 @@ everyCaseSharesThis()
 #endif
 
 #if defined(RB_PARTICLE_FIXED_STEP_METHOD)  // static_assert: RbParticleFilter.h: a filter with a fixed-step model
-[[maybe_unused]] constexpr auto size =
-    sizeof(Emrys::RbParticleFilter<State, Position, Fixed, Emrys::SharedCovariance, Emrys::methods::Unscented<>>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::RbParticleFilter<
+                                              State,
+                                              Position,
+                                              Fixed,
+                                              Emrys::SharedCovariance,
+                                              Emrys::SharedKernel,
+                                              Emrys::methods::Unscented<>>);
 #endif
 
 #if defined(RB_POINT_MASS_FIXED_STEP_METHOD)  // static_assert: RbPointMassFilter.h: a filter with a fixed-step model
@@ -224,8 +229,13 @@ kalmanIteratedPropagation()
 #endif
 
 #if defined(RB_PARTICLE_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
-[[maybe_unused]] constexpr auto size =
-    sizeof(Emrys::RbParticleFilter<State, Position, Model, Emrys::SharedCovariance, Emrys::methods::Iterated<>>);
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::RbParticleFilter<
+                                              State,
+                                              Position,
+                                              Model,
+                                              Emrys::SharedCovariance,
+                                              Emrys::SharedKernel,
+                                              Emrys::methods::Iterated<>>);
 #endif
 
 #if defined(RB_POINT_MASS_ITERATED_PROPAGATION)  // static_assert: ProcessModel.h: a propagation has no posterior to
@@ -350,6 +360,26 @@ rbAuxiliaryLikelihood()
     auto filter = makeRbParticle();
     [[maybe_unused]] auto const stepped = filter.auxiliaryStep(1.0, makeLikelihood<Position>(), rng);
 }
+#endif
+
+// Over a static block, whose process model leaves the sampled block as it is, a step has no value to propose; and
+// only a static block holds a kernel per particle (decisions.md [resampler-shape]).
+
+#if defined(RB_STATIC_BLOCK_STEP)  // static_assert: RbParticleFilter.h: a static block keeps each particle's value
+[[maybe_unused]] void
+rbStaticBlockStep()
+{
+    auto filter = Emrys::RbParticleFilter{
+        Emrys::RandomWalk<Velocity>{0.1},
+        Emrys::drawParticleGaussian<Position>(makeInitial(), 10, rng)
+    };
+    [[maybe_unused]] auto const stepped = filter.step(1.0, makeLikelihood<Position>(), rng);
+}
+#endif
+
+#if defined(RB_KERNELS_WITHOUT_STATIC_BLOCK)  // static_assert: RbParticleFilter.h: kernels per particle need a static
+[[maybe_unused]] constexpr auto size =
+    sizeof(Emrys::RbParticleFilter<State, Position, Model, Emrys::SharedCovariance, Emrys::DiagonalKernels>);
 #endif
 
 // Hybrid particles under a switching model whose modes move alike.

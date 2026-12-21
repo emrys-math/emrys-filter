@@ -157,6 +157,9 @@ R. Hartley, M. Ghaffari, R. M. Eustice, and J. W. Grizzle. Contact-aided invaria
 \anchor Hashimzade2024
 N. Hashimzade, O. Kirsanov, T. Kirsanova, and J. Maih. On Bayesian filtering for Markov regime switching models. arXiv:2402.08051, 2024. [doi:10.48550/arXiv.2402.08051](https://doi.org/10.48550/arXiv.2402.08051). Free: [arXiv](https://arxiv.org/abs/2402.08051).
 
+\anchor He2019
+J. He, A. Khedher, and P. Spreij. A Kalman particle filter for online parameter estimation with applications to affine models. arXiv:1905.08552, 2019. [doi:10.48550/arXiv.1905.08552](https://doi.org/10.48550/arXiv.1905.08552). Each particle a value of the static parameters with a Kalman filter of the state given it; after a resampling the parameters are moved by a kernel and each moved particle keeps its parent's Kalman filter, an approximation whose error the paper bounds by the square root of the kernel's size. A moved child of a Rao-Blackwellized state keeps its parent's %Gaussian as theirs do (decisions.md [resampler-shape]). Free: [arXiv](https://arxiv.org/abs/1905.08552).
+
 \anchor Helmick1995
 R. E. Helmick, W. D. Blair, and S. A. Hoffman. Fixed-interval smoothing for Markovian switching systems. *IEEE Transactions on Information Theory*, 41(6):1845–1855, 1995. [doi:10.1109/18.476310](https://doi.org/10.1109/18.476310). The two-filter IMM smoother, which decisions.md [smoothing] rejects, since it needs backward-time dynamics. No free copy found.
 
@@ -240,6 +243,9 @@ C. E. Miller. *Practical Consideration of Temporal Correlation in RTK GPS Survey
 
 \anchor Mueller2017
 M. W. Mueller, M. Hehn, and R. D'Andrea. Covariance correction step for Kalman filtering with an attitude. *Journal of Guidance, Control, and Dynamics*, 40(9):2301–2306, 2017. [doi:10.2514/1.g000848](https://doi.org/10.2514/1.g000848). The text checked is the authors' preprint. Free: [preprint](https://hiperlab.berkeley.edu/wp-content/uploads/2018/05/2016_CovarianceCorrectionStepForKalmanFilteringWithAnAttitude.pdf).
+
+\anchor Murangira2016
+A. Murangira, C. Musso, and K. Dahia. A mixture regularized Rao-Blackwellized particle filter for terrain positioning. *IEEE Transactions on Aerospace and Electronic Systems*, 52(4):1967–1984, 2016. [doi:10.1109/TAES.2016.150089](https://doi.org/10.1109/TAES.2016.150089). Its Appendix D, Algorithm 2, moves the %Gaussian of a regularized particle with the particle, by the regression of the rest on the sampled block within each of the particle set's clusters, found by mean-shift clustering. Considered for the regularized resampler and not taken, for the clustering it needs (decisions.md [resampler-shape]). No free copy found.
 
 \anchor Murray2016
 L. M. Murray, A. Lee, and P. E. Jacob. Parallel resampling in the particle filter. *Journal of Computational and Graphical Statistics*, 25(3):789–805, 2016. [doi:10.1080/10618600.2015.1062015](https://doi.org/10.1080/10618600.2015.1062015). Free: [arXiv](https://arxiv.org/abs/1301.4019).

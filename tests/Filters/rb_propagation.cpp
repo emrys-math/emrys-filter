@@ -173,6 +173,7 @@ using HybridParticles = ParticleGaussianParams<
     State,
     Position,
     PerPointCovariance,
+    Emrys::SharedKernel,
     double,
     Emrys::DefaultAllocator,
     Emrys::HybridGaussian<Rest, Mode>>;

@@ -57,7 +57,7 @@ The shared Rao-Blackwellized core, `PointGrid` and `GridCells`, the sparse `Grid
 - Decisions: [rb-point-mass], [rao-blackwellized-core], and [rb-particle-filter]; [allocation], [covariance-update-forms], [fixed-step-models], [returned-jacobians], [covariance-reset], [execution-policies], [component-first], [filters-and-recursions], [view-stamp], [time-steps], [printing-and-simulation].
 - Headers: `Distributions/Conditionals.h`, `Distributions/GridGaussian.h`, `Distributions/ParticleGaussian.h`, `Filters/RbUpdate.h`, `Filters/RbPointMassFilter.h`, `Filters/RbParticleFilter.h`, and `given()` in `Models/Measurement.h`.
 - Tests: `tests/Filters/rb_point_mass_filter`, `rb_particle_filter`, and their cases in `tests/allocation_particles`, `tests/parallel`, `tests/Filters/time_steps`.
-- The prune and `Subdivide` actions are `Upkeep.h`'s.
+- The prune actions are `Upkeep.h`'s; refinement is a resampler over a static block (`tests/Filters/rb_static_block`).
 
 ### 4. Smoothing
 

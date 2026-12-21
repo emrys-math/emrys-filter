@@ -71,7 +71,7 @@ if (!prune(filter.state())) {
 }
 ```
 
-The update is rejected, and leaves the weights alone, where no cell can explain the measurement. Pruning cannot be undone, and no probability passes between cells, so a cell that is dropped is gone: set the threshold for the worst measurement you expect, and gate or model outliers before it ([choosing.md](choosing.md)). `upkeep::subdivide()` refines the cells that are left, and a filter can hold its upkeep and apply it at `maintain()` ([upkeep.md](upkeep.md)).
+The update is rejected, and leaves the weights alone, where no cell can explain the measurement. Pruning cannot be undone, and no probability passes between cells, so a cell that is dropped is gone: set the threshold for the worst measurement you expect, and gate or model outliers before it ([choosing.md](choosing.md)). A filter can hold its upkeep and apply it at `maintain()` ([upkeep.md](upkeep.md)). A grid's cells don't split: to resolve the block more finely where the probability gathers, sample it with a Rao-Blackwellized particle filter over a static block, below.
 
 ## Reading the state
 
@@ -95,6 +95,8 @@ The cells holding most of the probability are a region of any shape, which is th
 ## A grid over one block
 
 `RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The gridded block still does not move. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
+
+An `RbParticleFilter` whose process model writes every block but the sampled one has a static block, and propagates as `RbPointMassFilter` does: each particle stays where it is, and its Gaussian over the rest moves. Its points are particles, so a resampler may add and move them. A set of particles with a kernel each (`DiagonalKernels` or `FullKernels`) starts as a lattice of boxes, and a resampler made by `resampler()` splits each box into smaller ones where the probability has gathered. [lattice_refinement.cpp](../examples/lattice_refinement.cpp) is the worked case, and [particle-filters.md](particle-filters.md) describes the resamplers.
 
 ## A hidden Markov model
 

@@ -65,7 +65,7 @@ Every count-sized step runs on the device with no particle crossing to the host.
 The caller chooses device memory by choosing the allocator, through the parameter [allocation] puts on every container:
 
 ```cpp
-using DeviceParticles = ParticleSet<State, float, thrust::universal_allocator<std::byte>>;
+using DeviceParticles = ParticleSet<State, SharedKernel, float, thrust::universal_allocator<std::byte>>;
 ParticleFilter filter{model, DeviceParticles{space, states, weights}};
 filter.propagate(Emrys::Device{stream}, dt, rng);
 ```
@@ -172,7 +172,7 @@ Allocation [allocation]:
 - [ ] A Rao-Blackwellized update under mixture noise allocates each point's branches, since its result, which now owns its arrays, has no slot to keep them in.
 - [ ] A point-mass filter with a hybrid per cell, and a particle filter with a hybrid per particle, allocate at every update the IMM result they reuse across the points (rao-blackwellized-filters.md Q26), and run their points only in order (Q25).
 - [ ] `drawSamples()` of a gamma, `drawParticleGaussian()`, the fitting, and the samplers' batches build owning sample sets, which a bounded space shouldn't need.
-- [ ] `GridGaussianParams::subdivide()`, `PointGrid::subdivided()`, and `collapseGivenPoints` allocate from the global heap (rao-blackwellized-filters.md Q18); `PoissonEmission`, `ExponentialEmission`, and `ArrivalInterval` copy their rates into every measurement (hidden-markov-filter.md Q5).
+- [ ] `collapseGivenPoints` allocates from the global heap (rao-blackwellized-filters.md Q18); `PoissonEmission`, `ExponentialEmission`, and `ArrivalInterval` copy their rates into every measurement (hidden-markov-filter.md Q5).
 - [ ] The smoothers refactorize each step's propagated covariance on every `smooth()`, and the information form builds the covariance where the root suffices. Left as they are, with reasons: the histories copy the filtered estimate into the smoothed slot at `push()`; `MixtureFitter` allocates per iteration; the measurement steps of FormSteps.h factorize the read block again after `Transform::root()`; `Transform` evaluates the function once more to size a resizable output.
 
 Decisions and comments that disagree with the code:

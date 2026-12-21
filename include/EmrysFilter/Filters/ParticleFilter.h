@@ -220,11 +220,11 @@ class ParticleFilter
 
 public:
 
-    using Scalar = Scalar_;                                      ///< the scalar type
-    using SpaceType = Space_;                                    ///< the state space
-    using ModelType = Model_;                                    ///< the process model
-    using StateType = ParticleSet<Space_, Scalar_, Allocator_>;  ///< the state the filter owns
-    using allocator_type = Allocator_;                           ///< the state's allocator
+    using Scalar = Scalar_;                                                    ///< the scalar type
+    using SpaceType = Space_;                                                  ///< the state space
+    using ModelType = Model_;                                                  ///< the process model
+    using StateType = ParticleSet<Space_, SharedKernel, Scalar_, Allocator_>;  ///< the state the filter owns
+    using allocator_type = Allocator_;                                         ///< the state's allocator
 
     /** A filter with process model \a model, initial particles \a state, which must not be empty,
      * and upkeep \a upkeep, which maintain() runs. Its scratch comes from the state's allocator, with
@@ -1500,14 +1500,14 @@ private:
 
 /// \cond DEDUCTION_GUIDES
 template <typename Space, typename Model, typename Scalar, typename Allocator>
-ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>) -> ParticleFilter<
+ParticleFilter(Model, ParticleSet<Space, SharedKernel, Scalar, Allocator>) -> ParticleFilter<
     Space,
     internal::BoundStep<Model, Space, Scalar, internal::propagationStepCaches | StepCaches::NoiseRoot>,
     Scalar,
     Allocator>;
 
 template <typename Space, typename Model, typename Scalar, typename Allocator, typename U>
-ParticleFilter(Model, ParticleSet<Space, Scalar, Allocator>, U) -> ParticleFilter<
+ParticleFilter(Model, ParticleSet<Space, SharedKernel, Scalar, Allocator>, U) -> ParticleFilter<
     Space,
     internal::BoundStep<Model, Space, Scalar, internal::propagationStepCaches | StepCaches::NoiseRoot>,
     Scalar,

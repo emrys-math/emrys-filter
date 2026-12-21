@@ -219,8 +219,8 @@ TEST(FilterUpkeep, AParticleFilterResamplesByItsUpkeep)
     EXPECT_TRUE(*result);
 }
 
-// The upkeep of review §6 as one value: a point-mass filter given a Sequence prunes to 100 cells and then
-// subdivides whenever fewer than 200 are left, halving the spacing at each call.
+// The upkeep of review §6 as one value: a point-mass filter given a Sequence prunes to 200 cells and then, when
+// more than 100 are left, to 100.
 TEST(FilterUpkeep, APointMassFilterRunsASequence)
 {
     using Whole = Composite<Position>;
@@ -233,7 +233,7 @@ TEST(FilterUpkeep, APointMassFilterRunsASequence)
         box
     );
     auto const steps =
-        upkeep::sequence(upkeep::pruneToSize(100), upkeep::whenSize(std::less{}, 200, upkeep::subdivide(2)));
+        upkeep::sequence(upkeep::pruneToSize(200), upkeep::whenSize(std::greater{}, 100, upkeep::pruneToSize(100)));
     auto filter = PointMassFilter{grid, steps};
     static_assert(std::is_same_v<
                   decltype(filter),
@@ -242,15 +242,11 @@ TEST(FilterUpkeep, APointMassFilterRunsASequence)
                       SharedCovariance,
                       std::remove_const_t<decltype(steps)>>>);
     ASSERT_EQ(filter.state().size(), 441);
-
-    for (double const expected : {2.5, 1.25})
-    {
-        auto const result = filter.maintain();
-        ASSERT_TRUE(result);
-        EXPECT_TRUE(*result);
-        EXPECT_EQ(filter.state().size(), 400);
-        EXPECT_EQ(filter.state().grid().spacing()(0), expected);
-    }
+    auto const result = filter.maintain();
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(*result);
+    EXPECT_EQ(filter.state().size(), 100);
+    EXPECT_EQ(filter.state().grid().spacing()(0), spacing);
 }
 
 // A Rao-Blackwellized point-mass filter takes its upkeep after the conditional, after a covariance form, or
@@ -564,6 +560,7 @@ TEST(FilterUpkeep, ARbParticleFilterTakesItsUpkeepAfterAMethodOrAChain)
         State,
         Position,
         Emrys::PerPointCovariance,
+        Emrys::SharedKernel,
         double,
         Emrys::DefaultAllocator,
         Emrys::HybridGaussian<Rest, Regime>>;

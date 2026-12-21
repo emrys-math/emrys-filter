@@ -4,7 +4,10 @@
  * The resamplers: function objects that draw ancestors in proportion to weights, which
  * ParticleSet::resample() and the Resample upkeep action call. Multinomial, stratified,
  * systematic, and residual resampling, sequentially or under an execution policy, with the
- * Resampler and ResamplerUnder concepts. Read ChiSquared.h next.
+ * Resampler and ResamplerUnder concepts; the regularized resampler; and a resampler made by
+ * resampler() from a choice of parents, by ancestors or by offspring counts, and a function per child,
+ * with its named arguments offspring(), readsStates(), writesWeights(), and writesKernels()
+ * (decisions.md [resampler-shape]). Read ChiSquared.h next.
  */
 
 #include <algorithm>
@@ -13,6 +16,7 @@
 #include <cstddef>
 #include <random>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,6 +54,26 @@ namespace Emrys
  * these resamplers need in parallel. The ancestors are Sequential's but for rounding at the
  * boundaries between particles, except that resamplers::Multinomial leaves them in the order of
  * its draws rather than sorted, which is the same draw of ancestors.
+ *
+ * A resampler may also do more than copy its ancestors (decisions.md [resampler-shape]). resampler() makes one from
+ * a choice of parents and a function per child, as measurementModel() makes a model from a function and named
+ * arguments. The parents are chosen by a resampler above, an ancestor per child, or by offspring(), a count of
+ * children per parent, the counts of \ref Douc2005 "Douc, Cappé, and Moulines (2005)", §2, laid out by a scan so
+ * that the children of a parent are adjacent and the number of children follows from the counts. The function
+ * per child, if given, writes each child from its parent: its value, and with writesWeights() its weight and with
+ * writesKernels() its kernel, into one output, as a model's function writes its value and its Jacobian. Without
+ * one, each child is a copy of its parent with weight \f$ 1/M \f$, which is what the resamplers above make.
+ *
+ * \code
+ * // Splits each particle whose box is wider than a tenth into 2^d boxes, each a child.
+ * auto const refine = Emrys::resampler(
+ *     Emrys::offspring([](auto const & states, auto const & weights, auto counts) { ... }, Emrys::readsStates()),
+ *     [](auto const & parent, Eigen::Index rank, Eigen::Index count, auto & child) { ... },
+ *     Emrys::writesWeights(), Emrys::writesKernels());
+ * \endcode
+ *
+ * resamplers::regularized() is the resampler of the regularized particle filter, which moves each child by a draw
+ * from the kernel of the set it was drawn from.
  *
  * \sa ParticleSet::resample()
  */
@@ -207,8 +231,298 @@ uniforms01(P const & policy, std::size_t count, G & rng)
 }  // namespace internal
 
 /** \ingroup Resamplers
+ * \brief The named argument that an offspring function reads the particles' states, made by readsStates().
+ */
+struct ReadsStates
+{};
+
+/** \ingroup NamedArguments
+ * \returns the named argument of offspring() that its function reads the particles' states, taken first, as a
+ * matrix of columns: <tt>g(states, weights, counts)</tt>
+ */
+[[nodiscard]] constexpr ReadsStates
+readsStates()
+{
+    return {};
+}
+
+/** \ingroup Resamplers
+ * \brief The named argument that a resampler's function per child writes the child's weight, made by
+ * writesWeights().
+ */
+struct WritesWeights
+{};
+
+/** \ingroup NamedArguments
+ * \returns the named argument of resampler() that its function per child writes the child's log-weight,
+ * <tt>logWeight(child)</tt>. Without it every child weighs \f$ 1/M \f$.
+ */
+[[nodiscard]] constexpr WritesWeights
+writesWeights()
+{
+    return {};
+}
+
+/** \ingroup Resamplers
+ * \brief The named argument that a resampler's function per child writes the child's kernel, made by
+ * writesKernels().
+ */
+struct WritesKernels
+{};
+
+/** \ingroup NamedArguments
+ * \returns the named argument of resampler() that its function per child writes the child's kernel,
+ * <tt>kernel(child)</tt>, which a set with a kernel per particle has (DiagonalKernels, FullKernels). Without it each
+ * child keeps its parent's kernel.
+ */
+[[nodiscard]] constexpr WritesKernels
+writesKernels()
+{
+    return {};
+}
+
+/** \ingroup Resamplers
+ * \brief A choice of parents by the number of children each has, made by offspring().
+ *
+ * \tparam G             the function that writes the counts
+ * \tparam ReadsStates_  whether it reads the particles' states, readsStates()
+ */
+template <typename G, bool ReadsStates_ = false>
+struct Offspring
+{
+    static constexpr bool FunctionReadsStates = ReadsStates_;  ///< whether the function reads the states
+
+    G function;  ///< writes the counts
+};
+
+/** \ingroup Resamplers
+ * \returns the choice of parents by \a function, which writes how many children each particle has, the offspring
+ * counts of \ref Douc2005 "Douc, Cappé, and Moulines (2005)", §2: <tt>g(weights, counts)</tt>, or
+ * <tt>g(weights, counts, rng)</tt> where it draws, told apart by their number of arguments. \c weights is a
+ * <tt>std::span\<Scalar const\></tt> of the normalized linear weights and \c counts a
+ * <tt>std::span\<Eigen::Index\></tt> of one count per particle, each at least zero, which sum to at least one. The
+ * children of a parent are adjacent, in the parents' order, so their number is the counts' sum.
+ */
+template <typename G>
+[[nodiscard]] constexpr Offspring<std::remove_cvref_t<G>>
+offspring(G && function)
+{
+    return {std::forward<G>(function)};
+}
+
+/** \ingroup Resamplers
+ * \returns offspring() whose \a function also reads the particles' states, first:
+ * <tt>g(states, weights, counts)</tt> or <tt>g(states, weights, counts, rng)</tt>, with \c states a matrix whose
+ * columns are the particles' values
+ */
+template <typename G>
+[[nodiscard]] constexpr Offspring<std::remove_cvref_t<G>, true>
+offspring(G && function, ReadsStates)
+{
+    return {std::forward<G>(function)};
+}
+
+namespace internal
+{
+
+/** The function per child of a resampler that has none: each child is a copy of its parent. */
+struct CopiesParents
+{};
+
+/** Whether \a T is an Offspring. */
+template <typename T>
+inline constexpr bool isOffspring = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename G, bool ReadsStates>
+inline constexpr bool isOffspring<Offspring<G, ReadsStates>>{true};
+/// \endcond
+
+/** Whether \a T is a named argument of resampler(). */
+template <typename T>
+concept ResamplerArgument =
+    std::same_as<std::remove_cvref_t<T>, WritesWeights> || std::same_as<std::remove_cvref_t<T>, WritesKernels>
+    || std::same_as<std::remove_cvref_t<T>, Batched>;
+
+/** How many of \a Arguments are \a T. */
+template <typename T, typename... Arguments>
+inline constexpr std::size_t countOf = (std::size_t(std::same_as<std::remove_cvref_t<Arguments>, T>) + ... + 0);
+
+/** The size of batched() among \a arguments, or the default batch size without it. */
+template <typename... Arguments>
+[[nodiscard]] constexpr Eigen::Index
+batchSizeOf(Arguments const &... arguments)
+{
+    Eigen::Index size = defaultBatchSize;
+    (
+        [&] {
+            if constexpr (std::same_as<Arguments, Batched>)
+            {
+                size = arguments.size;
+            }
+        }(),
+        ...
+    );
+    return size;
+}
+
+}  // namespace internal
+
+/** \ingroup Resamplers
+ * \brief A resampler made by resampler(): a choice of parents and a function per child (decisions.md
+ * [resampler-shape]).
+ *
+ * ParticleSet::resample() runs it: the parents first, by \a Parents_, a resampler that chooses an ancestor per
+ * child or an Offspring; then, if \a Child_ is a function, it once per child. Each child starts as a copy of its
+ * parent, with its value, its kernel, and a log-weight of \f$ -\log M \f$, and the function writes what it
+ * declares. It is called in one of four forms, told apart by their number of arguments:
+ *
+ * - <tt>f(parent, child)</tt>,
+ * - <tt>f(parent, child, rng)</tt>, where it draws,
+ * - <tt>f(parent, rank, count, child)</tt>, where it reads the child's place among its parent's \c count children,
+ *   \c rank from zero, and
+ * - <tt>f(parent, rank, count, child, rng)</tt>.
+ *
+ * \c parent is read through <tt>value(parent)</tt>, <tt>logWeight(parent)</tt>, its normalized log-weight, and, in
+ * a set with a kernel per particle, <tt>kernel(parent)</tt>; \c child is written through <tt>value(child)</tt>,
+ * and with writesWeights() <tt>logWeight(child)</tt> and with writesKernels() <tt>kernel(child)</tt>. Given
+ * batched(), the function is called with batches, \c parents and \c children, whose column \c j is child \c j's,
+ * read and written through <tt>values()</tt>, <tt>logWeights()</tt>, and <tt>kernel(batch, j)</tt>, and \c ranks
+ * and \c counts spans, as a model's batched function is (decisions.md [batched-functions]).
+ *
+ * \tparam Parents_        the resampler of the ancestors, or an Offspring
+ * \tparam Child_          the function per child, or internal::CopiesParents for none
+ * \tparam WritesWeights_  whether the function writes the children's weights, writesWeights()
+ * \tparam WritesKernels_  whether it writes their kernels, writesKernels()
+ * \tparam Batched_        whether it takes the children in batches, batched()
+ */
+template <
+    typename Parents_,
+    typename Child_ = internal::CopiesParents,
+    bool WritesWeights_ = false,
+    bool WritesKernels_ = false,
+    bool Batched_ = false>
+class ComposedResampler
+{
+public:
+
+    /** The choice of parents. */
+    using ParentsType = Parents_;
+    /** The function per child. */
+    using ChildType = Child_;
+
+    static constexpr bool ByOffspring = internal::isOffspring<Parents_>;  ///< whether the parents come by counts
+    static constexpr bool HasChild = !std::is_same_v<Child_, internal::CopiesParents>;  ///< whether a function runs
+    static constexpr bool ChildWritesWeights = WritesWeights_;  ///< whether the function writes the weights
+    static constexpr bool ChildWritesKernels = WritesKernels_;  ///< whether the function writes the kernels
+    static constexpr bool ChildIsBatched = Batched_;            ///< whether the function takes batches
+
+    /** The resampler of \a parents and \a child, whose batches hold at most \a batchSize children. */
+    template <typename P, typename C>
+    constexpr ComposedResampler(P && parents, C && child, Eigen::Index batchSize)
+        : m_parents(std::forward<P>(parents))
+        , m_child(std::forward<C>(child))
+        , m_batchSize{batchSize}
+    {}
+
+    /** \returns the choice of parents */
+    [[nodiscard]] constexpr Parents_ const &
+    parents() const noexcept
+    {
+        return m_parents;
+    }
+
+    /** \returns the function per child */
+    [[nodiscard]] constexpr Child_ const &
+    child() const noexcept
+    {
+        return m_child;
+    }
+
+    /** \returns the most children a batched function is given in one call */
+    [[nodiscard]] constexpr Eigen::Index
+    batchSize() const noexcept
+    {
+        return m_batchSize;
+    }
+
+private:
+
+    Parents_ m_parents;                             ///< the choice of parents
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS Child_ m_child;  ///< the function per child
+    Eigen::Index m_batchSize;                       ///< the most children of one batched call
+};
+
+/** \ingroup Resamplers
+ * \returns the resampler whose parents are chosen by \a parents, a resampler such as resamplers::systematic() or an
+ * offspring(), each child a copy of its parent with weight \f$ 1/M \f$
+ */
+template <typename P>
+    requires(!internal::ResamplerArgument<P>)
+[[nodiscard]] constexpr ComposedResampler<std::remove_cvref_t<P>>
+resampler(P && parents)
+{
+    return {std::forward<P>(parents), internal::CopiesParents{}, internal::defaultBatchSize};
+}
+
+/** \ingroup Resamplers
+ * \returns the resampler whose parents are chosen by \a parents and whose children are written by \a child, with
+ * the named arguments \a arguments: writesWeights(), writesKernels(), and batched(), each at most once (see
+ * ComposedResampler)
+ */
+template <typename P, typename C, typename... Arguments>
+    requires(!internal::ResamplerArgument<P> && !internal::ResamplerArgument<C>)
+[[nodiscard]] constexpr auto
+resampler(P && parents, C && child, Arguments &&... arguments)
+{
+    static_assert(
+        (internal::ResamplerArgument<Arguments> && ...),
+        "resampler() takes the parents, a function per child, then writesWeights(), writesKernels(), and batched()"
+    );
+    static_assert(
+        internal::countOf<WritesWeights, Arguments...> <= 1 && internal::countOf<WritesKernels, Arguments...> <= 1
+            && internal::countOf<Batched, Arguments...> <= 1,
+        "resampler() takes each named argument at most once"
+    );
+    return ComposedResampler<
+        std::remove_cvref_t<P>,
+        std::remove_cvref_t<C>,
+        internal::countOf<WritesWeights, Arguments...> == 1,
+        internal::countOf<WritesKernels, Arguments...> == 1,
+        internal::countOf<Batched, Arguments...> == 1>{
+        std::forward<P>(parents),
+        std::forward<C>(child),
+        internal::batchSizeOf(std::remove_cvref_t<Arguments>(arguments)...)
+    };
+}
+
+namespace internal
+{
+
+/** Whether \a T is a ComposedResampler. */
+template <typename T>
+inline constexpr bool isComposedResampler = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Parents, typename Child, bool W, bool K, bool B>
+inline constexpr bool isComposedResampler<ComposedResampler<Parents, Child, W, K, B>>{true};
+/// \endcond
+
+/** Whether \a R chooses its parents by offspring(), so that its counts give the number of children. */
+template <typename R>
+inline constexpr bool resamplesByOffspring = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Parents, typename Child, bool W, bool K, bool B>
+inline constexpr bool resamplesByOffspring<ComposedResampler<Parents, Child, W, K, B>>{isOffspring<Parents>};
+/// \endcond
+
+}  // namespace internal
+
+/** \ingroup Resamplers
  * \brief The resamplers, each made by its factory (decisions.md [policy-factories]): multinomial(),
- * stratified(), systematic(), and residual(). The types beside them name a resampler where a
+ * stratified(), systematic(), and residual(), which choose the ancestors, and regularized(), which moves the
+ * children too. The types beside them name a resampler where a
  * type is needed.
  */
 namespace resamplers
@@ -553,6 +867,62 @@ residual(Inner inner = {})
     return {std::move(inner)};
 }
 
+/** \ingroup Resamplers
+ * \brief Draws the ancestors with \a Inner, then moves each child by a draw from its parent's kernel: the
+ * resampling of the regularized particle filter.
+ *
+ * The regularized particle filter of \ref Musso2001 "Musso, Oudjane, and Le Gland (2001)", as given in
+ * \ref Arulampalam2002 "Arulampalam et al. (2002)", §V-B3, Algorithm 6: the children are drawn from the
+ * kernel density estimate of the weighted set, rather than from its particles. In a set with a shared kernel the
+ * kernel is the set's kdeBandwidth() before the draw, Silverman's rule unless one is stored, which for a
+ * %Gaussian kernel is Musso et al.'s optimal bandwidth with the effective sample size for the count; in a set
+ * with a kernel per particle it is the parent's own. Each child keeps its parent's kernel, and the moves are added
+ * in the tangent space and normalized. In a Rao-Blackwellized state each child keeps its parent's %Gaussian over
+ * the rest, as \ref He2019 "He, Khedher, and Spreij (2019)" keep each moved parameter's Kalman filter
+ * (decisions.md [resampler-shape]).
+ *
+ * The normals are drawn in the children's order, after the ancestors, so that the draws under a policy are
+ * Sequential's.
+ */
+template <typename Inner = Systematic>
+struct Regularized
+{
+    Inner inner{};  ///< the resampler of the ancestors
+};
+
+/** \ingroup Resamplers
+ * \returns the regularized resampler, a Regularized drawing the ancestors with \a inner (Systematic by default)
+ */
+template <typename Inner = Systematic>
+[[nodiscard]] constexpr Regularized<Inner>
+regularized(Inner inner = {})
+{
+    return {std::move(inner)};
+}
+
 }  // namespace resamplers
+
+namespace internal
+{
+
+/** Whether \a T is a resamplers::Regularized. */
+template <typename T>
+inline constexpr bool isRegularized = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Inner>
+inline constexpr bool isRegularized<resamplers::Regularized<Inner>>{true};
+/// \endcond
+
+}  // namespace internal
+
+/** \ingroup Resamplers
+ * Whether ParticleSet::resample() takes \a R with scalar \a Scalar and generator \a G: a Resampler, a
+ * resamplers::Regularized of one, or a ComposedResampler, whose parts are checked where it runs (decisions.md
+ * [resampler-shape]).
+ */
+template <typename R, typename Scalar, typename G>
+concept ParticleSetResampler =
+    Resampler<R, Scalar, G> || internal::isComposedResampler<R> || internal::isRegularized<R>;
 
 }  // namespace Emrys

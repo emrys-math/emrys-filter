@@ -97,7 +97,7 @@ struct FitSource
 /** \returns \a particles as a FitSource with no covariances, or FitError::InvalidWeights */
 template <typename Scalar, typename Space, typename Allocator>
 [[nodiscard]] std::expected<FitSource<Scalar, Space>, FitError>
-fitSource(ParticleSet<Space, Scalar, Allocator> const & particles)
+fitSource(ParticleSet<Space, SharedKernel, Scalar, Allocator> const & particles)
 {
     auto weights = particles.normalizedWeights();
     if (!weights)
@@ -534,7 +534,7 @@ private:
 template <typename Scalar, typename Space, typename Allocator, std::uniform_random_bit_generator G>
 [[nodiscard]] std::expected<MixtureFit<Space, Scalar, Allocator>, FitError>
 fitMixture(
-    ParticleSet<Space, Scalar, Allocator> const & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> const & particles,
     Eigen::Index k,
     G & rng,
     FitOptions<Scalar> const & options = {}
@@ -591,7 +591,7 @@ template <
     std::uniform_random_bit_generator G>
 [[nodiscard]] std::expected<MixtureFit<Space, Scalar, Allocator>, FitError>
 fitMixture(
-    ParticleSet<Space, Scalar, Allocator> const & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> const & particles,
     GaussianMixture<Space, Scalar, SeedAllocator> const & seedsFrom,
     Eigen::Index k,
     G & rng,
@@ -618,7 +618,7 @@ template <ExecutionPolicy P, typename Scalar, typename Space, typename Allocator
 [[nodiscard]] std::expected<MixtureFit<Space, Scalar, Allocator>, FitError>
 fitMixture(
     P && policy,
-    ParticleSet<Space, Scalar, Allocator> const & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> const & particles,
     Eigen::Index k,
     G & rng,
     FitOptions<Scalar> const & options = {}
@@ -666,7 +666,7 @@ template <
 [[nodiscard]] std::expected<MixtureFit<Space, Scalar, Allocator>, FitError>
 fitMixture(
     P && policy,
-    ParticleSet<Space, Scalar, Allocator> const & particles,
+    ParticleSet<Space, SharedKernel, Scalar, Allocator> const & particles,
     GaussianMixture<Space, Scalar, SeedAllocator> const & seedsFrom,
     Eigen::Index k,
     G & rng,

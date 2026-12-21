@@ -43,7 +43,7 @@ static_assert(std::is_nothrow_move_constructible_v<ParticleSet<Linear<3>>>);
 template <typename Scalar, int Size, int MaxSize, int N>
 struct Config
 {
-    using Type = ParticleSet<Linear<Size, MaxSize>, Scalar>;
+    using Type = ParticleSet<Linear<Size, MaxSize>, Emrys::SharedKernel, Scalar>;
     static constexpr Eigen::Index n = N;
 };
 
@@ -515,25 +515,28 @@ TEST(ParticleSet, ConstructsEmptyInEachForm)
     using Pmr = std::pmr::polymorphic_allocator<>;
     auto first = std::pmr::monotonic_buffer_resource{};
     auto second = std::pmr::monotonic_buffer_resource{};
-    auto const byLength = ParticleSet<Dynamic, double, Pmr>{3, Pmr{&first}};
+    auto const byLength = ParticleSet<Dynamic, Emrys::SharedKernel, double, Pmr>{3, Pmr{&first}};
     EXPECT_EQ(byLength.valueDimension(), 3);
     EXPECT_EQ(byLength.size(), 0);
-    auto const inSpace = ParticleSet<Linear<2>, double, Pmr>{Linear<2>{}, Pmr{&first}};
+    auto const inSpace = ParticleSet<Linear<2>, Emrys::SharedKernel, double, Pmr>{Linear<2>{}, Pmr{&first}};
     EXPECT_EQ(inSpace.valueDimension(), 2);
     EXPECT_EQ(inSpace.get_allocator(), Pmr{&first});
-    auto const reserved = ParticleSet<Linear<2>, double, Pmr>{Linear<2>{}, Emrys::Capacity{8}, Pmr{&first}};
+    auto const reserved =
+        ParticleSet<Linear<2>, Emrys::SharedKernel, double, Pmr>{Linear<2>{}, Emrys::Capacity{8}, Pmr{&first}};
     EXPECT_EQ(reserved.capacity(), 8);
     EXPECT_EQ(reserved.size(), 0);
-    auto const reservedFixed = ParticleSet<Linear<2>, double, Pmr>{Emrys::Capacity{8}, Pmr{&first}};
+    auto const reservedFixed =
+        ParticleSet<Linear<2>, Emrys::SharedKernel, double, Pmr>{Emrys::Capacity{8}, Pmr{&first}};
     EXPECT_EQ(reservedFixed.capacity(), 8);
     EXPECT_EQ(reservedFixed.valueDimension(), 2);
     EXPECT_EQ(reservedFixed.get_allocator(), Pmr{&first});
     static_assert(!std::is_constructible_v<ParticleSet<Dynamic>, Emrys::Capacity>);
-    auto const both = ParticleSet<Dynamic, double, Pmr>{Dynamic{3}, 3, Pmr{&first}};
+    auto const both = ParticleSet<Dynamic, Emrys::SharedKernel, double, Pmr>{Dynamic{3}, 3, Pmr{&first}};
     EXPECT_EQ(both.valueDimension(), 3);
 
-    auto source = ParticleSet<Linear<2>, double, Pmr>{Linear<2>{}, Eigen::Matrix2d::Identity(), Pmr{&first}};
-    auto const moved = ParticleSet<Linear<2>, double, Pmr>{std::move(source), Pmr{&second}};
+    auto source =
+        ParticleSet<Linear<2>, Emrys::SharedKernel, double, Pmr>{Linear<2>{}, Eigen::Matrix2d::Identity(), Pmr{&first}};
+    auto const moved = ParticleSet<Linear<2>, Emrys::SharedKernel, double, Pmr>{std::move(source), Pmr{&second}};
     EXPECT_EQ(moved.get_allocator(), Pmr{&second});
     EXPECT_EQ(moved.states(), Eigen::Matrix2d::Identity());
 }

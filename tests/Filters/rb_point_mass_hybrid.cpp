@@ -199,8 +199,7 @@ TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
 }
 
 // A grid of hybrids sums its cells' modes in modes(), collapses each cell's hybrid in collapsed(),
-// deduces PerPointCovariance from a hybrid conditional, and subdivides with each child holding its
-// parent's hybrid.
+// and deduces PerPointCovariance from a hybrid conditional.
 TEST(GridGaussian, HoldsAHybridPerCell)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
@@ -229,20 +228,6 @@ TEST(GridGaussian, HoldsAHybridPerCell)
     auto const fromHybrid = GridGaussianParams{grid, initialHybrid()};
     static_assert(std::is_same_v<decltype(fromHybrid)::CovarianceType, PerPointCovariance>);
     static_assert(std::is_same_v<decltype(fromHybrid)::ConditionalType, Emrys::HybridGaussianParams<Rest, Clock>>);
-
-    auto refined = state;
-    EXPECT_TRUE(upkeep::subdivide(2)(refined));
-    ASSERT_EQ(refined.size(), 4 * state.size());
-    for (Eigen::Index i = 0; i < refined.size(); ++i)
-    {
-        auto const parent = state.find(state.grid().cells().value([&] {
-            auto const child = refined.grid().cells().coordinates(refined.cell(i));
-            return std::array<Eigen::Index, 2>{child[0] / 2, child[1] / 2};
-        }()));
-        ASSERT_TRUE(parent) << i;
-        expectSameHybrid(refined.conditional(i), state.conditional(*parent), 0.0);
-    }
-    EXPECT_TRUE(refined.toDensity()->collapsed().mean().tail<2>().isApprox(restMean, 1e-12));
 }
 
 // setState() replaces the state with one over another grid: the steps that follow equal those of a

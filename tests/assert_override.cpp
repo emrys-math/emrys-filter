@@ -590,6 +590,7 @@ TEST(AssertOverride, AHybridParticleWithNoDensityForItsDrawnModeFiresTheAssertio
         State,
         Position,
         Emrys::PerPointCovariance,
+        Emrys::SharedKernel,
         double,
         Emrys::DefaultAllocator,
         Emrys::HybridGaussian<Rest, Flip>>;

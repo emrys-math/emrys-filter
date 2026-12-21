@@ -89,11 +89,11 @@ class ParticleHistory
 {
 public:
 
-    using Scalar = Scalar_;                                            ///< the scalar type
-    using SpaceType = Space_;                                          ///< the state space
-    using ParticleSetType = ParticleSet<Space_, Scalar_, Allocator_>;  ///< what each step records
-    using allocator_type = Allocator_;                                 ///< the allocator the steps come from
-    using Index = Eigen::Index;                                        ///< Eigen's index type
+    using Scalar = Scalar_;                                                          ///< the scalar type
+    using SpaceType = Space_;                                                        ///< the state space
+    using ParticleSetType = ParticleSet<Space_, SharedKernel, Scalar_, Allocator_>;  ///< what each step records
+    using allocator_type = Allocator_;  ///< the allocator the steps come from
+    using Index = Eigen::Index;         ///< Eigen's index type
 
 private:
 

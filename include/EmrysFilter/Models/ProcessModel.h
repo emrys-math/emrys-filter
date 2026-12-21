@@ -375,6 +375,34 @@ staticPartitionOfModel()
     }
 }
 
+/** \returns whether the types of the process model \a Model, or of the one a fixed-step model takes
+ * over its step, say that it writes every coordinate of the fixed-size \a Space once except those of
+ * the block at \a Path, which it writes none of: the model of a filter whose sampled block stays as
+ * it is, a static block (decisions.md [resampler-shape]). False where the types don't decide it: a
+ * resizable space, a whole-state model, or writes() that select repetitions.
+ */
+template <typename Model, typename Space, typename Path>
+consteval bool
+leavesBlock()
+{
+    if constexpr (requires { typename Model::ModelType; })
+    {
+        return leavesBlock<typename Model::ModelType, Space, Path>();
+    }
+    else if constexpr (!requires { Model::template has<NamedArgumentKind::writes>; })
+    {
+        return false;
+    }
+    else if constexpr (writesWholeState<Model> || writesSelected<Model> || Space::ValueDimensionStep != 0)
+    {
+        return false;
+    }
+    else
+    {
+        return pathsPartition<Space, WritePathsOf<Model>, TagPaths<Path>>();
+    }
+}
+
 /** The output space of the process model \a Model in the state space \a Space: the Composite of the
  * blocks written, or the state's space for a whole-state model.
  */
