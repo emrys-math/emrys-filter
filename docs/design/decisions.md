@@ -155,6 +155,7 @@ Read the index, then the decisions your change touches.
 | [eigen-partner](#eigen-partner) | The library is a partner to Eigen, not part of it |
 | [published-algorithms-only](#published-algorithms-only) | The library implements only algorithms from the public literature |
 | [published-compositions](#published-compositions) | A composition of published parts needs a source of its own when one part's approximation reaches a place where another part's source assumed exactness |
+| [filled-in-details](#filled-in-details) | A variant that a source names but does not work out counts as published when its details follow from the source's own construction, and its documentation says that the library filled them in |
 | [user-extension-points](#user-extension-points) | What the library won't implement, a user must be able to, against public contracts and without touching it |
 | [user-skills](#user-skills) | Skills for a user's agent install from the library, at its version, into the directory the user's project names |
 | [cmake-package](#cmake-package) | The install is a CMake package, and installs a fetched Eigen beside it |
@@ -1841,7 +1842,7 @@ The library also keeps the hooks that a split chosen another way needs, a proble
 
 *The library implements only algorithms from the public literature.*
 
-**Rule.** Every algorithm in the library implements one published in the public literature and cites it (style.md, Documentation), saying what the code takes from the source and where it departs. The library invents nothing, and its user documentation says so. A method with no source yet stays outside, as a problem on the research page, with only its published hooks inside [splitting-hooks]. A foundational concept, such as a distribution or a divergence, links its Wikipedia article. When a composition of published parts needs a source of its own is [published-compositions]. A citation separates credit from provenance: the original is cited for the method, and equation and section numbers come only from a source that was read, named beside the original when the original was not (the bibliography's opening).
+**Rule.** Every algorithm in the library implements one published in the public literature and cites it (style.md, Documentation), saying what the code takes from the source and where it departs. The library invents nothing, and its user documentation says so. A method with no source yet stays outside, as a problem on the research page, with only its published hooks inside [splitting-hooks]. A foundational concept, such as a distribution or a divergence, links its Wikipedia article. When a composition of published parts needs a source of its own is [published-compositions], and when a variant that a source names without its details counts as published is [filled-in-details]. A citation separates credit from provenance: the original is cited for the method, and equation and section numbers come only from a source that was read, named beside the original when the original was not (the bibliography's opening).
 
 **Why.** A user can check every algorithm against its source, and the library and its documentation can accompany a graduate course in state estimation. A feature request therefore brings its literature (CONTRIBUTING.md).
 
@@ -1860,6 +1861,18 @@ The library also keeps the hooks that a split chosen another way needs, a proble
 **Rejected.** A source for every composition: Rao-Blackwellizing a published filter, or running it in square-root form, would need a paper of its own. Refusing every new method at compile time: the types cannot tell an exact composition from an inexact one.
 
 **Where.** A sigma-point update on a Lie group under the carry of the other frame than the space's, which keeps an error its points were not spread in: it compiles when the user names the carry, since each step is still correct to first order, and the reference of the carries (`Spaces/Reset.h`) gives the table of the pairs that have a source [covariance-carries]. The point-mass filter's two exceptions [rb-point-mass]: an IMM per cell, whose evidence, from the IMM's mixing approximation, reweights the cells, where its sources take an exact likelihood, and a cell's covariance about its center; a Kalman filter per cell is exact.
+
+### filled-in-details
+
+*A variant that a source names but does not work out counts as published when its details follow from the source's own construction, and its documentation says that the library filled them in.*
+
+**Rule.** A source may name a variant without giving its details: it says the variant "can be carried out similarly", or claims a family of cases and gives the equations for one. The variant counts as published, and the library may build it, when its details follow from the source's construction by substitution alone, leaving no choice that changes the result. It cites the source as any algorithm does [published-algorithms-only]. Its documentation says that the source names the variant without its details, locates where the source names it, and states what the library filled in: which equations it derived and from which of the source's. Its test checks it against an exact reference where one exists, as any test does. A variant whose details need a choice the source does not make, such as an approximation, a parameter, or an order of steps that changes the result, is a new method under [published-compositions] and needs a source of its own.
+
+**Why.** A paper often works one case out in full and names its siblings, which its authors count as part of their result. Leaving those siblings out would lose methods the literature claims, and citing the source as though it gave their equations would send a reader looking for equations that aren't there. The note shows a reviewer the one derivation that no source checks.
+
+**Rejected.** Treating such a variant as having no source (the issue label `unsourced`): the authors claim it, and its derivation leaves no choice. Citing it as though the source gave it. An issue label of its own: a label marks work that cannot be built, and this work can be.
+
+**Where.** The Rao-Blackwellized particle filter's step under process noise correlated with the measurement's, timed as [carried-inputs] times it (#69): Saha and Gustafsson (2012) treat both timings of the dependence in parallel (§I) and give the marginalized particle filter for the other timing alone (§IV); the step for this timing is [rb-particle-filter]'s over the state with the input appended.
 
 ### user-extension-points
 
