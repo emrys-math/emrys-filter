@@ -158,6 +158,8 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/correlated_input_ud.cpp
     Filters/correlated_input_info.cpp
     Filters/correlated_input_sqrt_info.cpp
+    Filters/correlated_particles.cpp
+    Filters/correlated_rb_particles.cpp
     Filters/gaussian_mixture_filter.cpp
     Filters/imm_filter.cpp
     Filters/amm_filter.cpp

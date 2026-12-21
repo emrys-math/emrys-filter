@@ -21,7 +21,8 @@
  * that the histories of \ref Smoothers smooth [smoothing]. Recursion.h spells what KalmanFilter.h's and
  * MixtureFilter.h's filters ask of the recursion that runs their steps, so that one of the user's own runs inside them
  * [user-extension-points]. SageHusa.h keeps the Sage-Husa estimates of a Kalman filter's noises beside it
- * [adaptive-noise].
+ * [adaptive-noise]. CarriedInputs.h holds what the Kalman, particle, and Rao-Blackwellized filters' step() share to
+ * carry an uncertain input through the update [carried-inputs].
  *
  * docs/filters.md says how a filter's steps are called and what they return, docs/filter-structure.md what the
  * filters share and what each does with a part of its state that a measurement rules out, and docs/upkeep.md
@@ -30,6 +31,7 @@
  */
 
 #include <EmrysFilter/Filters/AmmFilter.h>
+#include <EmrysFilter/Filters/CarriedInputs.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/MixtureFilter.h>
 #include <EmrysFilter/Filters/HiddenMarkovFilter.h>

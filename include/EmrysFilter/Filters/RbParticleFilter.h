@@ -31,6 +31,7 @@
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
+#include <EmrysFilter/Filters/CarriedInputs.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/ImmFilter.h>
 #include <EmrysFilter/Filters/RbUpdate.h>
@@ -1090,6 +1091,20 @@ public:
      * The filter keeps a record of the step, which metropolisMove() reads; propagate(), update(),
      * and setState() end it. \a inputs are passed as in propagate().
      *
+     * An uncertain input, a %Gaussian given for an input of the model, is carried rather than drawn
+     * (decisions.md [carried-inputs]): the input is appended to the state's blocks and to each
+     * particle's %Gaussian over the rest, independent of it, and the step above runs over that
+     * state, with the model's other inputs, constant over the step, and with the measurement, which
+     * may read the input by its tag; each particle then keeps its %Gaussian's marginal on the rest.
+     * The rest conditioned on the drawn block carries the input's correlation with the process
+     * noise into the measurement, the dependence \f$ \mathrm{E}[w_{k-1} e_k^T] \ne 0 \f$ that
+     * \ref Saha2012 "Saha and Gustafsson (2012)" name type II, and the step is the marginalized
+     * particle filter of \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)" over the state
+     * with the input appended (decisions.md [filled-in-details]). A fixed-step model that holds its
+     * \f$ Q \f$ keeps it, padded with zeros on the input. A switching model's hybrids take no
+     * carried input; such a step keeps no record for metropolisMove(), and auxiliaryStep() takes a
+     * model's sure inputs alone.
+     *
      * \returns what update() returns, with the log-likelihood the sum of the proposal's
      * correction's and the update's logarithms, or an error with the state unchanged: the
      * WeightError of prior weights that define no distribution, NumericError::NotPositiveDefinite
@@ -1121,7 +1136,14 @@ public:
     {
         Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
         return intoNewResult([&](UpdateType & result) {
-            return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+            if constexpr (CarriesInputs<Inputs...>)
+            {
+                return stepCarrying(std::forward<P>(policy), measurement, result, rng, interval, inputs...);
+            }
+            else
+            {
+                return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+            }
         });
     }
 
@@ -1148,7 +1170,14 @@ public:
     {
         internal::rejectTimeStep<Inputs...>();
         return intoNewResult([&](UpdateType & result) {
-            return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+            if constexpr (CarriesInputs<Inputs...>)
+            {
+                return stepCarrying(std::forward<P>(policy), measurement, result, rng, Scalar_(0), inputs...);
+            }
+            else
+            {
+                return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+            }
         });
     }
 
@@ -1193,6 +1222,7 @@ public:
         Inputs const &... inputs
     )
     {
+        rejectCarriedInputs<Inputs...>();
         Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
         return intoNewResult([&](UpdateType & result) {
             return stepWith<true>(policy, measurement, rng, overInterval(interval, inputs...), result);
@@ -1220,6 +1250,7 @@ public:
     [[nodiscard]] std::expected<UpdateType, NumericError>
     auxiliaryStep(P && policy, M const & measurement, G & rng, Inputs const &... inputs)
     {
+        rejectCarriedInputs<Inputs...>();
         internal::rejectTimeStep<Inputs...>();
         return intoNewResult([&](UpdateType & result) {
             return stepWith<true>(policy, measurement, rng, overFixedStep(inputs...), result);
@@ -1269,7 +1300,14 @@ public:
     )
     {
         Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
-        return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+        if constexpr (CarriesInputs<Inputs...>)
+        {
+            return stepCarrying(std::forward<P>(policy), measurement, result, rng, interval, inputs...);
+        }
+        else
+        {
+            return stepWith<false>(policy, measurement, rng, overInterval(interval, inputs...), result);
+        }
     }
 
     /** As step(measurement, rng, inputs...) with a fixed-step model, but into \a result. */
@@ -1308,7 +1346,14 @@ public:
     )
     {
         internal::rejectTimeStep<Inputs...>();
-        return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+        if constexpr (CarriesInputs<Inputs...>)
+        {
+            return stepCarrying(std::forward<P>(policy), measurement, result, rng, Scalar_(0), inputs...);
+        }
+        else
+        {
+            return stepWith<false>(policy, measurement, rng, overFixedStep(inputs...), result);
+        }
     }
 
     /** As auxiliaryStep(dt, measurement, rng, inputs...), but into \a result, whose storage is
@@ -1350,6 +1395,7 @@ public:
         Inputs const &... inputs
     )
     {
+        rejectCarriedInputs<Inputs...>();
         Scalar_ const interval = internal::toScalarTime<Scalar_>(dt);
         return stepWith<true>(policy, measurement, rng, overInterval(interval, inputs...), result);
     }
@@ -1389,6 +1435,7 @@ public:
         Inputs const &... inputs
     )
     {
+        rejectCarriedInputs<Inputs...>();
         internal::rejectTimeStep<Inputs...>();
         return stepWith<true>(policy, measurement, rng, overFixedStep(inputs...), result);
     }
@@ -3111,6 +3158,314 @@ private:
         result.accepted = accepted;
         return {};
     }
+
+    /** Whether a step() with the inputs \a Inputs carries one (stepCarrying()); a static block's step() is refused
+     * whatever its inputs, by stepWith().
+     */
+    template <typename... Inputs>
+    static constexpr bool CarriesInputs = internal::carriedInputCount<Inputs...> > 0 && !StaticBlock;
+
+    /** Refuses an uncertain input to an auxiliary step, whose look-ahead and upkeep run before the step that would
+     * carry it.
+     */
+    template <typename... Inputs>
+    static constexpr void
+    rejectCarriedInputs()
+    {
+        static_assert(
+            internal::carriedInputCount<Inputs...> == 0,
+            "auxiliaryStep() of a Rao-Blackwellized particle filter takes a model's sure inputs, sure<Tag>(value); "
+            "step() carries an uncertain one through the measurement"
+        );
+    }
+
+    /** The body of a step() that carries the uncertain inputs among \a inputs (decisions.md [carried-inputs]),
+     * into \a result: over \a interval, or the fixed-step model's step, which ignores it.
+     */
+    template <typename P, typename M, typename ResultAllocator, typename G, typename... Inputs>
+    [[nodiscard]] std::expected<void, NumericError>
+    stepCarrying(
+        P && policy,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        [[maybe_unused]] Scalar_ interval,
+        Inputs const &... inputs
+    )
+    {
+        static_assert(
+            !Switching,
+            "step() under a switching model takes a model's sure inputs alone, sure<Tag>(value): an uncertain input is "
+            "carried in each particle's Gaussian over the rest, which a hybrid does not hold"
+        );
+        // Past the refusal, nothing more is compiled, so its message is the only error.
+        if constexpr (!Switching)
+        {
+            return std::apply(
+                [&](auto const &... carried) {
+                    return stepCarried(
+                        std::forward<P>(policy),
+                        measurement,
+                        result,
+                        rng,
+                        interval,
+                        internal::inputsWhere<false>(inputs...),
+                        carried...
+                    );
+                },
+                internal::inputsWhere<true>(inputs...)
+            );
+        }
+        else
+        {
+            return std::unexpected{NumericError::NotPositiveDefinite};
+        }
+    }
+
+    /** One step() that carries the uncertain inputs \a carried, the sure ones \a sure in a tuple, into \a result
+     * (decisions.md [carried-inputs], [filled-in-details]). Each input is appended to the state's blocks and to each
+     * particle's %Gaussian over the rest, independent of it; a filter over that state, whose model is the filter's,
+     * borrowed, beside a Constant for each input, steps as step() does, with the measurement, which may read the
+     * inputs by their tags; and the state takes back its particles and the marginal of each %Gaussian on the rest.
+     * The marginalized particle filter of \ref Saha2012 "Saha and Gustafsson (2012)", §IV, is given for their type I
+     * dependence, \f$ \mathrm{E}[w_k e_k^T] \ne 0 \f$; for the type II dependence that a carried input states,
+     * \f$ \mathrm{E}[w_{k-1} e_k^T] \ne 0 \f$, which they name and do not work out, it is this step of
+     * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)" over the state with the input appended: the
+     * propagation conditions the input with the rest on the drawn block, as their time update conditions the rest on
+     * it, and the update conditions both on the measurement. A fixed-step model that holds its \f$ Q \f$ keeps it and
+     * its factor, padded with zeros on the inputs.
+     */
+    template <typename P, typename M, typename ResultAllocator, typename G, typename Sure, typename... Carried>
+    [[nodiscard]] std::expected<void, NumericError>
+    stepCarried(
+        P && policy,
+        M const & measurement,
+        RbParticleFilterUpdate<Scalar, ResultAllocator> & result,
+        G & rng,
+        [[maybe_unused]] Scalar_ interval,
+        Sure const & sure,
+        Carried const &... carried
+    )
+    {
+        auto const & space = m_state.space();
+        auto const carrying = internal::carriedAfter(space, carried...);
+        using CarryingSpace = std::remove_cvref_t<decltype(carrying)>;
+        // A filter that steps holds no static block, so its particles share one kernel.
+        using CarryingState =
+            ParticleGaussianParams<CarryingSpace, Path_, Covariance_, SharedKernel, Scalar_, Allocator_>;
+        using CarryingRest = typename CarryingState::RestSpace;
+        using CarryingVector = typename Moments<CarryingRest, Scalar_>::VectorType;
+        using CarryingMatrix = typename Moments<CarryingRest, Scalar_>::MatrixType;
+        using RestMatrix = typename Moments<RestSpace, Scalar_>::MatrixType;
+        auto const carryingRest = internal::BlockSplit<CarryingSpace, Path_>{carrying}.restSpace();
+        Eigen::Index const restRows = valueDimension(m_state.restSpace());
+        Eigen::Index const restDifferences = differenceDimension(m_state.restSpace());
+        Eigen::Index const carryingRows = valueDimension(carryingRest);
+        Eigen::Index const carryingDifferences = differenceDimension(carryingRest);
+        // The inputs follow the rest's blocks in the rest of the state with them appended.
+        auto inputMeans = internal::uninitialized<CarryingVector>();
+        inputMeans.resize(carryingRows);
+        CarryingMatrix inputCovariance = CarryingMatrix::Zero(carryingDifferences, carryingDifferences);
+        {
+            Eigen::Index value = restRows;
+            Eigen::Index difference = restDifferences;
+            auto const place = [&](auto const & input) {
+                using InputMatrix =
+                    typename Moments<typename std::remove_cvref_t<decltype(input)>::SpaceType, Scalar_>::MatrixType;
+                Eigen::Index const values = input.valueDimension();
+                Eigen::Index const differences = input.differenceDimension();
+                inputMeans.segment(value, values) = input.mean();
+                inputCovariance.block(difference, difference, differences, differences) =
+                    internal::symmetricFromLower<InputMatrix>(covarianceLowerOf(input));
+                value += values;
+                difference += differences;
+            };
+            (place(carried), ...);
+            EMRYS_FILTER_ASSERT(value == carryingRows && difference == carryingDifferences);
+        }
+        // A particle's %Gaussian over the rest with the inputs appended, from its mean and covariance there.
+        auto const appended = [&](auto const & mean, auto const & covarianceLower) {
+            CarryingVector joint = inputMeans;
+            joint.head(restRows) = mean;
+            CarryingMatrix cov = inputCovariance;
+            cov.topLeftCorner(restDifferences, restDifferences) =
+                internal::symmetricFromLower<RestMatrix>(covarianceLower);
+            return std::pair{std::move(joint), std::move(cov)};
+        };
+        auto carryingState = [&] {
+            if constexpr (Shared)
+            {
+                auto const & conditionals = m_state.m_conditionals;
+                Eigen::Index const count = m_state.size();
+                Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic> means(carryingRows, count);
+                means.topRows(restRows) = conditionals.means();
+                means.bottomRows(carryingRows - restRows).colwise() = inputMeans.tail(carryingRows - restRows);
+                CarryingMatrix const cov =
+                    appended(conditionals.means().col(0), conditionals.sharedCovariance()).second;
+                return CarryingState{carrying, m_state.m_particles, means, cov};
+            }
+            else
+            {
+                auto const conditionalOf = [&](Eigen::Index i) {
+                    auto const & conditional = m_state.m_conditionals.conditional(i);
+                    auto [mean, cov] = appended(conditional.mean(), conditional.covarianceLower());
+                    return typename CarryingState::ConditionalType{carryingRest, std::move(mean), std::move(cov)};
+                };
+                auto state = CarryingState{carrying, m_state.m_particles, conditionalOf(0)};
+                for (Eigen::Index i = 1; i < state.size(); ++i)
+                {
+                    state.m_conditionals.conditional(i) = conditionalOf(i);
+                }
+                return state;
+            }
+        }();
+        auto const constants = internal::carriedConstants(carried...);
+        // Steps the carrying state by \a stepModel, the filter's own borrowed beside a Constant for each input, which
+        // this scope holds, and takes the state back: the step's result. \a fixed is the fixed-step model \a stepModel
+        // was taken from, or nullptr, a parameter so that a branch it has no member for is not checked.
+        auto const stepWithModel = [&](auto const & stepModel,
+                                       auto const & fixed) -> std::expected<void, NumericError> {
+            auto carryingModel = std::apply(
+                [&borrowed = stepModel](auto const &... constant) {
+                    return internal::borrowedBlockwise(borrowed, constant...);
+                },
+                constants
+            );
+            if constexpr (isFixedStep<Model_> && internal::reusesFixedNoise<Model_>)
+            {
+                using Stepped = FixedStepModel<
+                    CarryingSpace,
+                    decltype(carryingModel),
+                    typename Model_::MethodType,
+                    Scalar_,
+                    Model_::Caches>;
+                using NoiseMatrix = typename Stepped::NoiseMatrix;
+                Eigen::Index const size = differenceDimension(carrying);
+                auto noiseRoot = [&] {
+                    if constexpr (Stepped::HoldsNoiseRoot && Model_::HoldsNoiseRoot)
+                    {
+                        return internal::paddedNoise<NoiseMatrix>(fixed.rawNoiseRoot(), size, 0);
+                    }
+                    else if constexpr (Stepped::HoldsNoiseRoot)
+                    {
+                        // The filter's model caches its Q and not its factor, which the step over the state with the
+                        // inputs appended holds: the factor of that Q, padded as the Q is.
+                        return internal::paddedNoise<NoiseMatrix>(internal::defaultRoot(fixed.rawNoise()), size, 0);
+                    }
+                    else
+                    {
+                        return NoiseMatrix{};
+                    }
+                }();
+                auto filter = RbParticleFilter<
+                    CarryingSpace,
+                    Path_,
+                    Stepped,
+                    Covariance_,
+                    SharedKernel,
+                    Method_,
+                    Scalar_,
+                    Allocator_>{
+                    Stepped{
+                        internal::GivenNoise{},
+                        std::move(carryingModel),
+                        carrying,
+                        fixed.timeStep(),
+                        fixed.method(),
+                        internal::paddedNoise<NoiseMatrix>(fixed.rawNoise(), size, 0),
+                        std::move(noiseRoot)
+                    },
+                    std::move(carryingState)
+                };
+                auto const stepped = std::apply(
+                    [&](auto const &... known) {
+                        return filter.step(std::forward<P>(policy), measurement, result, rng, known...);
+                    },
+                    sure
+                );
+                takeCarried(filter.m_state);
+                return stepped;
+            }
+            else
+            {
+                using Method = std::remove_cvref_t<decltype(m_steps.method())>;
+                Scalar_ const step = [&] {
+                    if constexpr (isFixedStep<Model_>)
+                    {
+                        return Scalar_(fixed.timeStep());
+                    }
+                    else
+                    {
+                        return interval;
+                    }
+                }();
+                auto filter = RbParticleFilter<
+                    CarryingSpace,
+                    Path_,
+                    decltype(carryingModel),
+                    Covariance_,
+                    SharedKernel,
+                    Method,
+                    Scalar_,
+                    Allocator_>{std::move(carryingModel), std::move(carryingState), m_steps.method()};
+                auto const stepped = std::apply(
+                    [&](auto const &... known) {
+                        return filter.step(std::forward<P>(policy), step, measurement, result, rng, known...);
+                    },
+                    sure
+                );
+                takeCarried(filter.m_state);
+                return stepped;
+            }
+        };
+        if constexpr (isFixedStep<Model_>)
+        {
+            return stepWithModel(m_steps.model().model(), m_steps.model());
+        }
+        else
+        {
+            return stepWithModel(m_steps.model(), nullptr);
+        }
+    }
+
+    /** Takes back from \a carrying, the state of a step() that carried inputs (stepCarried()), the particles and the
+     * marginal of each %Gaussian on the rest, which leads its rest.
+     */
+    template <typename CarryingState>
+    void
+    takeCarried(CarryingState & carrying)
+    {
+        using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
+        using RestMatrix = typename Moments<RestSpace, Scalar_>::MatrixType;
+        Eigen::Index const restRows = valueDimension(m_state.restSpace());
+        Eigen::Index const restDifferences = differenceDimension(m_state.restSpace());
+        m_recorded = false;
+        m_state.m_stamp.touchValues();
+        m_state.m_particles = std::move(carrying.m_particles);
+        auto & conditionals = m_state.m_conditionals;
+        auto const & from = carrying.m_conditionals;
+        if constexpr (Shared)
+        {
+            conditionals.means() = from.means().topRows(restRows);
+            conditionals.sharedCovariance() = from.sharedCovariance().topLeftCorner(restDifferences, restDifferences);
+        }
+        else
+        {
+            for (Eigen::Index i = 0; i < m_state.size(); ++i)
+            {
+                auto const & joint = from.conditional(i);
+                conditionals.conditional(i) = ConditionalType{
+                    m_state.restSpace(),
+                    RestVector{joint.mean().head(restRows)},
+                    RestMatrix{joint.covarianceLower().topLeftCorner(restDifferences, restDifferences)}
+                };
+            }
+        }
+    }
+
+    /** A filter over the state with a step's carried inputs appended reads and takes its state from here. */
+    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename>
+    friend class RbParticleFilter;
 
     /** The particles' steps: the model and the method, or under a switching model the IMM
      * recursion, which holds them and the scratch of the hybrid updates.

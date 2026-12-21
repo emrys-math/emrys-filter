@@ -3,7 +3,8 @@
 // What the tests of the uncertain inputs carried through a step share (tests/Filters/correlated_inputs.cpp,
 // tests/Filters/correlated_inputs_continuous.cpp, tests/Filters/correlated_input_sqrt.cpp,
 // tests/Filters/correlated_input_ud.cpp, tests/Filters/correlated_input_info.cpp,
-// tests/Filters/correlated_input_sqrt_info.cpp): a position and a velocity driven by one odometry reading that the
+// tests/Filters/correlated_input_sqrt_info.cpp, tests/Filters/correlated_particles.cpp,
+// tests/Filters/correlated_rb_particles.cpp): a position and a velocity driven by one odometry reading that the
 // measurement also reads, the process and measurement noises as one correlated input, and the references in plain
 // Eigen.
 

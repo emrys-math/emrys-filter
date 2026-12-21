@@ -263,14 +263,13 @@ pointMassPropagateInput()
 }
 #endif
 
-// A particle filter's step that uses the measurement proposes from the process model's own noise,
-// so it takes sure inputs alone, and it proposes by a method that linearizes once, about a
-// measurement with noise of one component [particle-steps].
+// A particle filter's step that uses the measurement proposes by a method that linearizes once, about
+// a measurement with noise of one component [particle-steps]; its step carries an uncertain input in
+// the draws of a Composite state, and its auxiliary step takes sure inputs alone [carried-inputs].
 
-#if defined(PARTICLE_STEP_UNCERTAIN_INPUT)  // static_assert: ParticleFilter.h: a particle filter's step() takes a
-                                            // model's sure inputs
+#if defined(PARTICLE_AUXILIARY_UNCERTAIN_INPUT)  // static_assert: ParticleFilter.h: auxiliaryStep() of a particle
 [[maybe_unused]] void
-particleStepUncertainInput()
+particleAuxiliaryUncertainInput()
 {
     struct Force : Emrys::Linear<2>
     {};
@@ -296,7 +295,66 @@ particleStepUncertainInput()
         Emrys::additiveNoise(makeNoise())
     );
     auto const force = Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
-    [[maybe_unused]] auto const stepped = filter.step(1.0, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng, force);
+    [[maybe_unused]] auto const stepped =
+        filter.auxiliaryStep(1.0, Emrys::observe(fix, Eigen::Vector2d::Zero()), rng, force);
+}
+#endif
+
+#if defined(PARTICLE_PROPAGATE_DERIVATIVE_CARRIED)  // static_assert: ParticleFilter.h: propagate() through a
+[[maybe_unused]] void
+particlePropagateDerivativeCarried()
+{
+    struct Force : Emrys::Linear<2>
+    {};
+
+    auto const pushed = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
+            Emrys::DifferenceVector<Position, T> const rate =
+                Emrys::block<Velocity>(inSpace, x) + Emrys::block<Force>(inSpace, x);
+            return rate;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Force>),
+        Emrys::writes(Emrys::path<Position>)
+    );
+    auto const initial = makeInitial();
+    auto filter = Emrys::ParticleFilter{
+        pushed,
+        Emrys::ParticleSet<State>{Emrys::drawSamples(initial.toDensity().value(), 10, rng)}
+    };
+    filter.propagate(1.0, rng, Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()});
+}
+#endif
+
+#if defined(PARTICLE_STEP_NO_COMPOSITE)  // static_assert: ParticleFilter.h: step() of a particle filter carries
+[[maybe_unused]] void
+particleStepNoComposite()
+{
+    struct Odometry : Emrys::Linear<2>
+    {};
+
+    auto const driven = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x, double) {
+            auto y = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, y) =
+                Emrys::block<Position>(inSpace, x) + Emrys::block<Odometry>(inSpace, x);
+            return y;
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Odometry>),
+        Emrys::writes(Emrys::path<Position>)
+    );
+    auto const fix = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
+        Emrys::additiveNoise(makeNoise())
+    );
+    auto filter =
+        Emrys::ParticleFilter{driven, Emrys::ParticleSet<Position>{Position{}, Eigen::Matrix<double, 2, 3>::Zero()}};
+    [[maybe_unused]] auto const stepped = filter.step(
+        1.0,
+        Emrys::observe(fix, Eigen::Vector2d::Zero()),
+        rng,
+        Emrys::GaussianParams<Odometry>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
 }
 #endif
 
@@ -409,6 +467,41 @@ rbAuxiliaryHybrid()
     auto filter = makeRbHybrid();
     [[maybe_unused]] auto const stepped =
         filter.auxiliaryStep(1.0, makeFix(Emrys::methods::linearized(), makeNoise()), rng);
+}
+#endif
+
+#if defined(RB_STEP_SWITCHING_CARRIED)  // static_assert: RbParticleFilter.h: step() under a switching model takes
+[[maybe_unused]] void
+rbStepSwitchingCarried()
+{
+    struct Force : Emrys::Linear<2>
+    {};
+
+    auto filter = makeRbHybrid();
+    [[maybe_unused]] auto const stepped = filter.step(
+        1.0,
+        makeFix(Emrys::methods::linearized(), makeNoise()),
+        rng,
+        Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
+}
+#endif
+
+#if defined(RB_AUXILIARY_UNCERTAIN_INPUT)  // static_assert: RbParticleFilter.h: auxiliaryStep() of a
+                                           // Rao-Blackwellized particle filter
+[[maybe_unused]] void
+rbAuxiliaryUncertainInput()
+{
+    struct Force : Emrys::Linear<2>
+    {};
+
+    auto filter = makeRbParticle();
+    [[maybe_unused]] auto const stepped = filter.auxiliaryStep(
+        1.0,
+        makeFix(Emrys::methods::linearized(), makeNoise()),
+        rng,
+        Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
 }
 #endif
 

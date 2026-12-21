@@ -26,6 +26,7 @@
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
+#include <EmrysFilter/Filters/CarriedInputs.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/Recursion.h>
 #include <EmrysFilter/Spaces/Space.h>
@@ -349,7 +350,11 @@ public:
         auto const resolved = internal::resolveProcess(call, space);
         if constexpr (std::remove_cvref_t<decltype(resolved)>::DrawsFromState)
         {
-            rejectUncertainInputs<Inputs...>();
+            static_assert(
+                internal::carriedInputCount<Inputs...> == 0,
+                "propagate() through a model given returnsTimeDerivative(), or discretized(), takes a model's sure "
+                "inputs alone, sure<Tag>(value), since it draws from each particle's state by its own integrator"
+            );
             propagateFromState(std::forward<P>(policy), rng, resolved, step);
         }
         else
@@ -553,8 +558,24 @@ public:
      * The filter keeps a record of the step, which metropolisMove() reads: each particle's state
      * moved without noise, \f$ f(x) \f$, and its weight's factor. propagate(), update(), and
      * setState() end it. Several measurements at one time are a step with one of them and an update
-     * with each of the others, after which no move follows. \a inputs are the model's sure inputs;
-     * propagate() draws uncertain ones.
+     * with each of the others, after which no move follows.
+     *
+     * Each uncertain input among \a inputs is carried with the particle through the update
+     * (decisions.md [carried-inputs]), as KalmanFilter::step() carries it: a measurement model that
+     * reads it by its tag sees the draw the particle moved by, so one noisy reading that drives the
+     * dynamics and enters the measurement is counted once, and process noise correlated with the
+     * measurement noise, given as one input over both noises, is the type II dependence of
+     * \ref Saha2012 "Saha and Gustafsson (2012)", whose particle filter this is. The state's space
+     * must then be a Composite, to which the inputs are appended as blocks, and the particle's draws
+     * are those of the process noise and then of each input, as propagate() takes them. Without a
+     * method the particle and its inputs are drawn from the process model and the inputs, and its
+     * weight is multiplied by \f$ p(z \mid x', u) \f$: their prior proposal (Corollary 3). With one,
+     * the proposal is over all of those draws, the step's map from them taken from the process
+     * model's Jacobian at the particle and the inputs' means, so the model's function must be one
+     * Linearized differentiates; for an affine measurement and a step affine in the noise and the
+     * inputs it is their optimal proposal (Corollary 4), and otherwise a linearization of it, for
+     * which the weight corrects. A step that carries an input leaves no record for metropolisMove(),
+     * and auxiliaryStep() refuses one at compile time.
      *
      * \returns what update() returns: the observation's log-likelihood under the particles and
      * whether it was accepted, or the WeightError of prior weights that define no distribution, or
@@ -644,6 +665,7 @@ public:
         Inputs const &... inputs
     )
     {
+        rejectCarriedInputs<Inputs...>();
         return stepOver(std::forward<P>(policy), true, dt, measurement, rng, inputs...);
     }
 
@@ -664,6 +686,7 @@ public:
     [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
     auxiliaryStep(P && policy, M const & measurement, G & rng, Inputs const &... inputs)
     {
+        rejectCarriedInputs<Inputs...>();
         return stepFixed(std::forward<P>(policy), true, measurement, rng, inputs...);
     }
 
@@ -734,7 +757,7 @@ public:
         internal::forEachIndex(policy, count, [&](Eigen::Index j) {
             Vector const center = centers.col(j);
             Difference const normals = draws.col(j).head(noiseRows);
-            auto const drawn = proposeDraws<Guided>(sensor, center, m_noiseFactor, normals);
+            auto const drawn = proposeDraws<Guided>(space, sensor, center, m_noiseFactor, normals);
             if (!drawn)
             {
                 // Not reached: the step that wrote the record proposed from the same centers and
@@ -777,26 +800,35 @@ private:
 
     using ScalarAllocator = internal::ReBound<Allocator_, Scalar_>;  ///< allocates the scratch
 
-    /** A particle's draws from a proposal: the draws, and what the weight needs of them. */
-    struct ProposedDraws
+    /** A particle's draws from a proposal, over the differences of \a S, the state's space or the space a step
+     * carries its inputs in: the draws, and what the weight needs of them.
+     */
+    template <typename S>
+    struct ProposedDrawsOver
     {
-        DifferenceVector<Space_, Scalar_> draws;  ///< \f$ c \f$, which the noise's factor carries to the state
-        Scalar_ logRatio = 0;                     ///< \f$ \log \mathcal{N}(c; 0, I) - \log q(c) \f$
-        Scalar_ logLookAhead = 0;                 ///< the innovation's %Gaussian log-likelihood; zero without a method
+        DifferenceVector<S, Scalar_> draws;  ///< \f$ c \f$, which the noise's factor carries to the state
+        Scalar_ logRatio = 0;                ///< \f$ \log \mathcal{N}(c; 0, I) - \log q(c) \f$
+        Scalar_ logLookAhead = 0;            ///< the innovation's %Gaussian log-likelihood; zero without a method
     };
 
-    /** \returns the linearization of the measurement \a sensor, resolved against the state's space,
-     * about \a center by its method, as a Kalman update takes it: by the Jacobian at \a center for
-     * Linearized, and otherwise over the spread of \a factor, a factor of the process noise, about
-     * \a center at the blocks the measurement reads: by sigma points, or by SecondOrder's expansion with
-     * its \f$ \Omega \f$ added to \f$ S_0 \f$
+    using ProposedDraws = ProposedDrawsOver<Space_>;  ///< a particle's draws over the state's differences
+
+    /** \returns the linearization of the measurement \a sensor, resolved against \a space, the state's
+     * space or the space a step carries its inputs in, about \a center by its method, as a Kalman update
+     * takes it: by the Jacobian at \a center for Linearized, and otherwise over the spread of \a factor, a
+     * factor of the draws' covariance in \a space, about \a center at the blocks the measurement reads: by
+     * sigma points, or by SecondOrder's expansion with its \f$ \Omega \f$ added to \f$ S_0 \f$
      */
-    template <typename Sensor, typename Factor>
-    [[nodiscard]] auto
-    linearizeAbout(Sensor const & sensor, ValueVector<Space_, Scalar_> const & center, Factor const & factor) const
+    template <typename S, typename Sensor, typename Factor>
+    [[nodiscard]] static auto
+    linearizeAbout(
+        S const & space,
+        Sensor const & sensor,
+        ValueVector<S, Scalar_> const & center,
+        Factor const & factor
+    )
     {
         using Method = std::remove_cvref_t<decltype(sensor.method())>;
-        auto const & space = m_state.space();
         if constexpr (internal::isLinearMethod<Method>)
         {
             return internal::linearizeMeasurementAtPoint<Scalar_>(space, center, sensor);
@@ -814,8 +846,10 @@ private:
     }
 
     /** \returns a particle's draws \f$ c \f$ from its proposal, made from the standard normals
-     * \a normals, for the particle moved without noise to \a center and the factor \a factor of the
-     * process noise, \f$ F F^T = Q \f$.
+     * \a normals, for the particle moved without noise to \a center in \a space and the factor \a factor
+     * that carries the draws to it, \f$ F F^T = Q \f$ for the process noise alone. A step that carries
+     * inputs passes the space with them appended, its center, and the factor of its draws of the noise
+     * and of the inputs (stepCarried()).
      *
      * When \a Guided, the measurement \a sensor has a method, and the proposal is the %Gaussian the
      * draws have given the observation under the method's linearization
@@ -832,16 +866,17 @@ private:
      * \returns the draws, or NumericError::NotPositiveDefinite if \f$ S \f$ or \f$ S_0 \f$ is
      * singular, the second of which makes the proposal's covariance singular
      */
-    template <bool Guided, typename Sensor, typename Factor>
-    [[nodiscard]] std::expected<ProposedDraws, NumericError>
+    template <bool Guided, typename S, typename Sensor, typename Factor>
+    [[nodiscard]] static std::expected<ProposedDrawsOver<S>, NumericError>
     proposeDraws(
+        [[maybe_unused]] S const & space,
         [[maybe_unused]] Sensor const & sensor,
-        [[maybe_unused]] ValueVector<Space_, Scalar_> const & center,
+        [[maybe_unused]] ValueVector<S, Scalar_> const & center,
         [[maybe_unused]] Factor const & factor,
-        DifferenceVector<Space_, Scalar_> const & normals
-    ) const
+        DifferenceVector<S, Scalar_> const & normals
+    )
     {
-        auto result = ProposedDraws{};
+        auto result = ProposedDrawsOver<S>{};
         if constexpr (!Guided)
         {
             result.draws = normals;
@@ -862,8 +897,8 @@ private:
                 "a particle filter's step() proposes by a measurement with noise of one component; observe a "
                 "measurement with mixture noise without a method, and the step draws from the process model alone"
             );
-            using Matrix = typename Moments<Space_, Scalar_>::MatrixType;
-            auto const linearization = linearizeAbout(sensor, center, factor);
+            using Matrix = typename Moments<S, Scalar_>::MatrixType;
+            auto const linearization = linearizeAbout(space, sensor, center, factor);
             using Linearization = std::remove_cvref_t<decltype(linearization)>;
             using Jacobian = typename Linearization::JacobianMatrix;
             using Innovation = typename Linearization::NoiseMatrix;
@@ -916,15 +951,15 @@ private:
         return result;
     }
 
-    /** Refuses an uncertain input to a step that uses the measurement. */
+    /** Refuses an uncertain input to an auxiliary step, whose look-ahead has no draw of it. */
     template <typename... Inputs>
     static constexpr void
-    rejectUncertainInputs()
+    rejectCarriedInputs()
     {
         static_assert(
-            (!UncertainInput<Inputs> && ...),
-            "a particle filter's step() takes a model's sure inputs, sure<Tag>(value); propagate() draws an "
-            "uncertain one"
+            internal::carriedInputCount<Inputs...> == 0,
+            "auxiliaryStep() of a particle filter takes a model's sure inputs, sure<Tag>(value); step() carries an "
+            "uncertain one through the measurement"
         );
     }
 
@@ -957,15 +992,29 @@ private:
     [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
     stepOver(
         P && policy,
-        bool lookAhead,
+        [[maybe_unused]] bool lookAhead,
         TimeStep<Scalar_> auto const & dt,
         M const & measurement,
         G & rng,
         Inputs const &... inputs
     )
     {
-        rejectUncertainInputs<Inputs...>();
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
+        if constexpr (internal::carriedInputCount<Inputs...> > 0)
+        {
+            return stepCarrying(std::forward<P>(policy), m_model, step, NoFactor{}, measurement, rng, inputs...);
+        }
+        else
+        {
+            return stepOverSure(std::forward<P>(policy), lookAhead, step, measurement, rng, inputs...);
+        }
+    }
+
+    /** stepOver() with no input to carry, over the step \a step. */
+    template <typename P, typename M, typename G, typename... Inputs>
+    [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
+    stepOverSure(P && policy, bool lookAhead, Scalar_ step, M const & measurement, G & rng, Inputs const &... inputs)
+    {
         auto const call = internal::modelWith(std::cref(m_model), inputs...);
         auto const process = internal::resolveProcess(call, m_state.space());
         static_assert(
@@ -988,16 +1037,27 @@ private:
     /** The body of step() and, with \a lookAhead, of auxiliaryStep(), with a fixed-step model. */
     template <typename P, typename M, typename G, typename... Inputs>
     [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
-    stepFixed(P && policy, bool lookAhead, M const & measurement, G & rng, Inputs const &... inputs)
+    stepFixed(P && policy, [[maybe_unused]] bool lookAhead, M const & measurement, G & rng, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        rejectUncertainInputs<Inputs...>();
         static_assert(
             Model_::HoldsNoiseRoot,
             "a particle filter's fixed-step model keeps the factor of its noise: give the filter fixedStep(model, dt), "
             "or name its model with StepCaches::NoiseRoot"
         );
-        if constexpr (Model_::HoldsNoiseRoot)
+        if constexpr (Model_::HoldsNoiseRoot && internal::carriedInputCount<Inputs...> > 0)
+        {
+            return stepCarrying(
+                std::forward<P>(policy),
+                m_model.model(),
+                m_model.timeStep(),
+                internal::denseOf(internal::particleNoise(m_model.noiseRoot())),
+                measurement,
+                rng,
+                inputs...
+            );
+        }
+        else if constexpr (Model_::HoldsNoiseRoot)
         {
             auto const call = internal::modelWith(std::cref(m_model.model()), inputs...);
             auto const process = internal::resolveProcess(call, m_state.space());
@@ -1015,6 +1075,308 @@ private:
         {
             return std::unexpected{WeightError::NonFinite};
         }
+    }
+
+    /** Where stepCarrying() takes the factor of the process noise from the carrying model's noise over its step,
+     * which a fixed-step model holds instead.
+     */
+    struct NoFactor
+    {};
+
+    /** The body of a step() that carries the uncertain inputs among \a inputs (decisions.md [carried-inputs]): the
+     * state's blocks and the inputs' spaces form one Composite, the space the step carries the inputs in, and
+     * \a model, borrowed beside a Constant for each input, moves it over \a step. \a factor is the factor of the
+     * process noise over the state's differences, or NoFactor for the factor of the carrying model's noise there.
+     */
+    template <
+        typename P,
+        typename Model,
+        typename TimeScalar,
+        typename Factor,
+        typename M,
+        typename G,
+        typename... Inputs>
+    [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
+    stepCarrying(
+        P && policy,
+        Model const & model,
+        TimeScalar step,
+        Factor const & factor,
+        M const & measurement,
+        G & rng,
+        Inputs const &... inputs
+    )
+    {
+        static_assert(
+            internal::IsComposite<Space_>,
+            "step() of a particle filter carries an uncertain input with the state by appending it to the state's "
+            "blocks, which needs a Composite state space"
+        );
+        // Past the refusal, nothing more is compiled, so its message is the only error.
+        if constexpr (internal::IsComposite<Space_>)
+        {
+            auto const & space = m_state.space();
+            return std::apply(
+                [&](auto const &... carried) {
+                    auto const carrying = internal::carriedAfter(space, carried...);
+                    // The model is borrowed for the step, not copied, beside a Constant for each input, which this
+                    // scope holds.
+                    auto const constants = internal::carriedConstants(carried...);
+                    auto const carryingModel = std::apply(
+                        [&](auto const &... constant) {
+                            return internal::borrowedBlockwise(model, constant...);
+                        },
+                        constants
+                    );
+                    auto const call = std::apply(
+                        [&](auto const &... sure) {
+                            return internal::modelWith(std::cref(carryingModel), sure...);
+                        },
+                        internal::inputsWhere<false>(inputs...)
+                    );
+                    auto const process = internal::resolveProcess(call, carrying);
+                    static_assert(
+                        !std::remove_cvref_t<decltype(process)>::DrawsFromState,
+                        "step() and auxiliaryStep() propose from the step's value and one factor of its noise for "
+                        "every particle; a model given returnsTimeDerivative(), or discretized(), draws from each "
+                        "particle's state: give it to propagate(dt, rng) and then update()"
+                    );
+                    auto const stateFactor = [&] {
+                        if constexpr (std::is_same_v<Factor, NoFactor>)
+                        {
+                            // The carrying model's noise is the model's on the state's blocks and zero on the
+                            // inputs, which a Constant holds without noise.
+                            using Matrix = typename Moments<Space_, Scalar_>::MatrixType;
+                            Eigen::Index const n = differenceDimension(space);
+                            Matrix const noise =
+                                internal::denseOf(internal::particleNoise(process.template noise<Scalar_>(step)))
+                                    .topLeftCorner(n, n);
+                            return internal::defaultRoot(noise);
+                        }
+                        else
+                        {
+                            return factor;
+                        }
+                    }();
+                    return stepCarried(
+                        std::forward<P>(policy),
+                        carrying,
+                        process,
+                        step,
+                        stateFactor,
+                        measurement,
+                        rng,
+                        carried...
+                    );
+                },
+                internal::inputsWhere<true>(inputs...)
+            );
+        }
+        else
+        {
+            return std::unexpected{WeightError::NonFinite};
+        }
+    }
+
+    /** One step that carries the uncertain inputs \a carried, Saha and Gustafsson's (2012) for process noise
+     * correlated with the measurement's, \f$ \mathrm{E}[w_{k-1} v_k^T] \ne 0 \f$, their type II dependence: each
+     * particle's draws are those of the process noise, \f$ c \f$, through the factor \a factor of it, and those of
+     * each input, \f$ u = \mu \boxplus L z_u \f$ with \f$ L L^T \f$ its covariance, in that order, as propagate()
+     * draws them. The particle and the inputs drawn move by \a process, the resolved model over \a carrying that
+     * holds each input constant over \a step, to \f$ (f(x, u) \boxplus F c, u) \f$, and its weight is multiplied by
+     * \f$ p(z \mid x', u) \, \mathcal{N}(d; 0, I) / q(d) \f$ for its draws \f$ d = (c, z_u) \f$, which the
+     * measurement, resolved over \a carrying, gives whatever it reads of the inputs. Without a method the proposal
+     * is the prior of the draws, and the weight the likelihood: the prior proposal of their Corollary 3. With one,
+     * the proposal is proposeDraws()'s, over the draws, with the step's map from the draws to the carrying space
+     * taken from the process model's Jacobian at the particle and the inputs' means, \f$ J \f$, as
+     * \f$ \Phi = [\,(F; 0),\; J_u L\,] \f$: for an affine measurement and a step affine in the noise and the
+     * inputs, the optimal proposal of their Corollary 4, and otherwise its linearization, for which the weight
+     * corrects. The step leaves no record for metropolisMove().
+     */
+    template <
+        typename P,
+        typename Carrying,
+        typename Process,
+        typename TimeScalar,
+        typename Factor,
+        typename M,
+        typename G,
+        typename... Carried>
+    [[nodiscard]] std::expected<ParticleFilterUpdate<Scalar_>, WeightError>
+    stepCarried(
+        P && policy,
+        Carrying const & carrying,
+        Process const & process,
+        TimeScalar step,
+        Factor const & factor,
+        M const & measurement,
+        G & rng,
+        Carried const &... carried
+    )
+    {
+        using Vector = ValueVector<Space_, Scalar_>;
+        using Difference = DifferenceVector<Space_, Scalar_>;
+        using CarryingVector = ValueVector<Carrying, Scalar_>;
+        using CarryingDifference = DifferenceVector<Carrying, Scalar_>;
+        using CarryingMatrix = typename Moments<Carrying, Scalar_>::MatrixType;
+        using States = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
+        using Weights = typename StateType::WeightArrayType;
+        constexpr bool Guided = M::HasMethod;
+        constexpr int NoiseRows = internal::rowsAtCompileTime<true, Space_>;
+        Scalar_ const infinity = Eigen::NumTraits<Scalar_>::infinity();
+        m_recorded = false;
+        auto const & space = m_state.space();
+        auto const sensor = internal::resolveMeasurement<Scalar_>(measurement, carrying);
+        Eigen::Index const rows = valueDimension(space);
+        Eigen::Index const noiseRows = differenceDimension(space);
+        Eigen::Index const carryingRows = valueDimension(carrying);
+        Eigen::Index const carryingDifferences = differenceDimension(carrying);
+        // Initialized in order, each input taking its rows of a particle's draws after those before it, which are
+        // its rows of the carrying space's differences too.
+        [[maybe_unused]] Eigen::Index row = noiseRows;
+        auto const drawn = std::tuple{internal::DrawnInput<Carried>{carried, row}...};
+        EMRYS_FILTER_ASSERT(row == carryingDifferences);
+        auto const total = m_state.logTotalWeight(policy);
+        if (!total)
+        {
+            return std::unexpected{total.error()};
+        }
+        Eigen::Index const count = m_state.size();
+        m_draws.resize(std::size_t(carryingDifferences * count));
+        auto draws = Eigen::Map<States>{m_draws.data(), carryingDifferences, count};
+        auto normal = std::normal_distribution<Scalar_>{};
+        for (Eigen::Index j = 0; j < count; ++j)
+        {
+            auto column = draws.col(j);
+            internal::fillStandardNormal(internal::middleRowsOf<NoiseRows>(column, 0, noiseRows), rng, normal);
+            std::apply(
+                [&](auto const &... inputDraws) {
+                    (inputDraws.fill(column, rng, normal), ...);
+                },
+                drawn
+            );
+        }
+        // Particle j with its inputs at the draws d: the carrying space's value before the step.
+        auto const startOf = [&](Eigen::Index j, CarryingDifference const & d) {
+            auto start = internal::uninitialized<CarryingVector>();
+            start.resize(carryingRows);
+            start.head(rows) = std::as_const(m_state).state(j);
+            Eigen::Index value = rows;
+            std::apply(
+                [&](auto const &... inputDraws) {
+                    ((start.segment(value, inputDraws.input.valueDimension()) = inputDraws.at(d),
+                      value += inputDraws.input.valueDimension()),
+                     ...);
+                },
+                drawn
+            );
+            return start;
+        };
+        // Particle j moved by its draws d: the step from its start, and the process noise on the state's blocks.
+        auto const movedBy = [&](Eigen::Index j, CarryingDifference const & d) {
+            CarryingVector next{process.propagateValue(startOf(j, d), step)};
+            Vector state = next.head(rows);
+            Difference const c = internal::middleRowsOf<NoiseRows>(d, 0, noiseRows);
+            state = Emrys::plus(space, state, Difference{internal::multiply(factor, c)});
+            Emrys::normalizeValues(space, state);
+            next.head(rows) = state;
+            return next;
+        };
+        m_proposals.resize(std::size_t(carryingRows * count));
+        m_increments.resize(std::size_t(count));
+        m_ratios.resize(std::size_t(count));
+        m_logLikelihoods.resize(std::size_t(count));
+        auto proposals = Eigen::Map<States>{m_proposals.data(), carryingRows, count};
+        auto increments = Eigen::Map<Weights>{m_increments.data(), count};
+        auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
+        auto failed = std::atomic_flag{};
+        internal::forEachIndex(policy, count, [&](Eigen::Index j) {
+            CarryingDifference const normals = draws.col(j);
+            if constexpr (Guided)
+            {
+                // The step's map from the draws to the carrying space, linearized at the inputs' means.
+                CarryingDifference const zero = CarryingDifference::Zero(carryingDifferences);
+                CarryingVector const start = startOf(j, zero);
+                auto const f = internal::ProcessStep{process, step};
+                using Point = internal::PointInput<Carrying, Scalar_>;
+                using Problem = internal::Transform<decltype(f) const, Carrying, Point>;
+                auto const point = Point{carrying, start};
+                auto const linearized = internal::linearizeAt(methods::linearized(), Problem{f, carrying, point});
+                CarryingVector center = linearized.mean;
+                Emrys::normalizeValues(carrying, center);
+                CarryingMatrix map = CarryingMatrix::Zero(carryingDifferences, carryingDifferences);
+                map.topLeftCorner(noiseRows, noiseRows) = factor;
+                std::apply(
+                    [&](auto const &... inputDraws) {
+                        ((map.middleCols(inputDraws.firstRow, inputDraws.input.differenceDimension()).noalias() =
+                              linearized.jacobian
+                                  .middleCols(inputDraws.firstRow, inputDraws.input.differenceDimension())
+                              * inputDraws.factor),
+                         ...);
+                    },
+                    drawn
+                );
+                auto const proposed = proposeDraws<true>(carrying, sensor, center, map, normals);
+                if (!proposed)
+                {
+                    failed.test_and_set();
+                    return;
+                }
+                proposals.col(j) = movedBy(j, proposed->draws);
+                ratios(j) = proposed->logRatio;
+            }
+            else
+            {
+                proposals.col(j) = movedBy(j, normals);
+                ratios(j) = 0;
+            }
+        });
+        if (failed.test())
+        {
+            return std::unexpected{NumericError::NotPositiveDefinite};
+        }
+        internal::fillLogLikelihoods(
+            policy,
+            measurement,
+            carrying,
+            Eigen::Map<States const>{m_proposals.data(), carryingRows, count},
+            increments,
+            m_batch
+        );
+        increments += ratios;
+        auto logWeights = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
+        logWeights = increments + m_state.logWeights() - *total;
+        // A NaN log-likelihood at any particle makes the evidence NaN.
+        Scalar_ const logLikelihood = logSumExp(policy, logWeights);
+        if (!(logLikelihood < infinity))
+        {
+            return std::unexpected{WeightError::NonFinite};
+        }
+        auto result = ParticleFilterUpdate<Scalar_>{};
+        internal::UpdateAccess::logLikelihood(result) = logLikelihood;
+        result.accepted = logLikelihood > -infinity;
+        if (result.accepted)
+        {
+            m_state.forEach(std::forward<P>(policy), [&](auto & particle) {
+                particle.setState(proposals.col(particle.index()).head(rows));
+            });
+            internal::ParticleSetAccess::setNormalizedLogWeights(m_state, logWeights - logLikelihood);
+        }
+        else
+        {
+            // No particle explains the observation: the particles move by their draws from the process model and
+            // the inputs.
+            if constexpr (Guided)
+            {
+                internal::forEachIndex(policy, count, [&](Eigen::Index j) {
+                    proposals.col(j) = movedBy(j, CarryingDifference{draws.col(j)});
+                });
+            }
+            m_state.forEach(std::forward<P>(policy), [&](auto & particle) {
+                particle.setState(proposals.col(particle.index()).head(rows));
+            });
+        }
+        return result;
     }
 
     /** The body of every step(): with \a lookAhead the auxiliary step's first stage, multiplying
@@ -1074,7 +1436,7 @@ private:
                 Vector const center = centerOf(i);
                 if constexpr (Guided)
                 {
-                    auto const drawn = proposeDraws<true>(sensor, center, factor, zero);
+                    auto const drawn = proposeDraws<true>(space, sensor, center, factor, zero);
                     if (!drawn)
                     {
                         failed.test_and_set();
@@ -1151,7 +1513,7 @@ private:
             Emrys::normalizeValues(space, center);
             centers.col(j) = center;
             Difference const normals = draws.col(j);
-            auto const drawn = proposeDraws<Guided>(sensor, center, factor, normals);
+            auto const drawn = proposeDraws<Guided>(space, sensor, center, factor, normals);
             if (!drawn)
             {
                 failed.test_and_set();
