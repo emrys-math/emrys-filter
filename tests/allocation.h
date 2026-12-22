@@ -125,9 +125,7 @@ makeFix(Eigen::Vector2d const & z, Method const & method = {}, Args const &... a
 }
 
 // A noisy fix of the block named by P under noise of two components, an inlier and a wide outlier,
-// so that an update has a run-time number of branches. The fix reads its observation from \a z
-// at each update, so one fix built outside a step serves every step: building the mixture
-// allocates, which would hide what the filter allocates.
+// so that an update has a run-time number of branches. The fix holds a copy of \a z.
 template <typename P = Position, typename Method = methods::Linearized>
 auto
 makeMixtureFix(Eigen::Vector2d const & z, Method const & method = {})
@@ -214,6 +212,23 @@ inline Eigen::Vector2d
 fixAt(int k)
 {
     return Eigen::Vector2d{1.0, 0.5} * k + 0.8 * Eigen::Vector2d{std::cos(2.4 * k), std::sin(2.4 * k)};
+}
+
+// makeMixtureFix(fixAt(k)) for each step k from 0 to 100, the steps expectStepsAllocateNothing()
+// runs. They are made before the steps because building a fix's mixture noise allocates, which
+// would hide what the filter allocates, and a fix holds its observation by value.
+template <typename P = Position, typename Method = methods::Linearized>
+auto
+makeMixtureFixes(Method const & method = {})
+{
+    using Fix = decltype(makeMixtureFix<P>(fixAt(0), method));
+    auto fixes = std::vector<Fix>{};
+    fixes.reserve(101);
+    for (int k = 0; k <= 100; ++k)
+    {
+        fixes.push_back(makeMixtureFix<P>(fixAt(k), method));
+    }
+    return fixes;
 }
 
 // How many times a Propagating allocator of each identity, 0 to 3, has allocated, so that a test

@@ -161,14 +161,12 @@ TEST(Allocation, GaussianMixtureFilterWithMixtureNoiseStepsWithinItsResource)
         prior.add(std::log(0.6), makeInitial().moments());
         prior.add(std::log(0.4), Vector4{1.0, -1.0, 0.5, 0.5}, makeInitial().covarianceLower());
         auto filter = GaussianMixtureFilter{makeModel(), std::move(prior)};
-        auto z = Eigen::Vector2d{};
-        auto const fix = makeMixtureFix(z);
-        auto result = filter.emptyUpdate<decltype(fix)>();
+        auto const fixes = makeMixtureFixes();
+        auto result = filter.emptyUpdate<decltype(fixes)::value_type>();
         expectStepsAllocateNothing(
             [&](int k) {
-                z = fixAt(k);
                 propagateOverTheStep(filter);
-                ASSERT_TRUE(filter.update(fix, policy, result));
+                ASSERT_TRUE(filter.update(fixes[static_cast<std::size_t>(k)], policy, result));
                 EXPECT_EQ(result.posteriorIndices(1).back() + 1, filter.state().size());
                 ASSERT_TRUE(filter.state().pruneToSize(2));
             },
@@ -240,15 +238,13 @@ TEST(Allocation, ImmFilterWithMixtureNoiseStepsWithinItsResource)
         byMode<Maneuver>(when<Cruise>(makeModel(0.01)), when<Maneuvering>(makeModel(4.0))),
         std::move(initial)
     };
-    auto z = Eigen::Vector2d{};
-    auto const fix = makeMixtureFix(z);
-    auto result = filter.emptyUpdate<decltype(fix)>();
+    auto const fixes = makeMixtureFixes();
+    auto result = filter.emptyUpdate<decltype(fixes)::value_type>();
     EXPECT_EQ(result.get_allocator(), allocator);
     expectStepsAllocateNothing(
         [&](int k) {
-            z = fixAt(k);
             propagateOverTheStep(filter);
-            ASSERT_TRUE(filter.update(fix, reductions::collapse(), result));
+            ASSERT_TRUE(filter.update(fixes[static_cast<std::size_t>(k)], reductions::collapse(), result));
         },
         &resource
     );
@@ -760,9 +756,8 @@ TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
     auto const motion = blockwise(Emrys::RandomWalk<Position>{0.1}, Emrys::Constant<Marks>{});
     auto filter = GaussianMixtureFilter{motion, std::move(prior)};
 
-    auto z = Eigen::Vector2d{};
-    auto const fix = makeMixtureFix(z);
-    auto result = filter.template emptyUpdate<decltype(fix)>();
+    auto const fixes = makeMixtureFixes();
+    auto result = filter.template emptyUpdate<typename decltype(fixes)::value_type>();
     using Joint = GaussianMixturePropagatedJoint<Bounded, double, Pmr>;
     auto joint = Joint{
         typename Joint::LogWeightsType(allocator),
@@ -771,10 +766,9 @@ TEST(Allocation, BoundedMixtureSmoothingAllocatesNothingOnceFull)
     };
     auto window = GaussianMixtureHistory<Bounded, double, Pmr>{Lag{lag}, allocator};
     auto const step = [&](int k) {
-        z = fixAt(k);
         propagateJointOverTheStep(filter, joint);
         window.push(joint);
-        ASSERT_TRUE(filter.update(fix, reductions::keep(), result));
+        ASSERT_TRUE(filter.update(fixes[static_cast<std::size_t>(k)], reductions::keep(), result));
         while (filter.state().size() > 3)
         {
             static_cast<void>(filter.state().merge(0, 1));

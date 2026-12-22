@@ -101,27 +101,28 @@ TEST(Allocation, KalmanFilterUpdatesByALinearModelWithoutAllocating)
 // steps allocate nothing once the result has held the branches ([allocation], [innovation-statistics] as amended).
 TEST(Allocation, KalmanFilterWithMixtureNoiseRefillsItsUpdate)
 {
-    auto z = Eigen::Vector2d{};
-    auto const fix = makeMixtureFix(z);
+    auto const fixes = makeMixtureFixes();
+    using Fix = decltype(fixes)::value_type;
+    auto const fixOf = [&](int k) -> Fix const & {
+        return fixes[static_cast<std::size_t>(k)];
+    };
     auto collapsing = KalmanFilter{makeModel(), makeInitial()};
-    auto result = collapsing.emptyUpdate<decltype(fix)>();
+    auto result = collapsing.emptyUpdate<Fix>();
     using Update = decltype(result);
-    static_assert(std::is_same_v<Update, decltype(collapsing.update(fix))::value_type>);
+    static_assert(std::is_same_v<Update, decltype(collapsing.update(fixOf(0)))::value_type>);
     static_assert(Update::BranchCount == std::dynamic_extent);
     expectStepsAllocateNothing([&](int k) {
-        z = fixAt(k);
         collapsing.propagate(timeStep);
-        EXPECT_TRUE(collapsing.update(fix, Emrys::reductions::collapse(), result));
+        EXPECT_TRUE(collapsing.update(fixOf(k), Emrys::reductions::collapse(), result));
     });
     EXPECT_TRUE(result.accepted);
     EXPECT_EQ(result.branches.size(), 2);
 
     auto selecting = KalmanFilter{makeModel(), makeInitial()};
-    auto selected = selecting.emptyUpdate<decltype(fix)>();
+    auto selected = selecting.emptyUpdate<Fix>();
     expectStepsAllocateNothing([&](int k) {
-        z = fixAt(k);
         selecting.propagate(timeStep);
-        EXPECT_TRUE(selecting.update(fix, Emrys::reductions::select(), selected));
+        EXPECT_TRUE(selecting.update(fixOf(k), Emrys::reductions::select(), selected));
     });
     EXPECT_TRUE(selected.accepted);
 }
