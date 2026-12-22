@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+using Emrys::chiSquaredCdf;
 using Emrys::chiSquaredQuantile;
 using Emrys::NisMonitor;
 
@@ -37,8 +38,9 @@ TEST(NisMonitor, BoundsInFloat)
 }
 
 // A monitor of window three keeps the last three NIS values and their degrees of freedom, its
-// bounds are the chi-squared quantiles of the summed degrees of freedom, verdict() compares the
-// sum against them, and reset() empties it, whether the window is fixed, bounded, or unbounded.
+// bounds are the chi-squared quantiles of the summed degrees of freedom, its confidence is the
+// chi-squared CDF of them at the sum, verdict() compares the sum against the bounds, and reset()
+// empties it, whether the window is fixed, bounded, or unbounded.
 TEST(NisMonitor, KeepsTheMostRecentWindow)
 {
     auto const check = [](auto monitor) {
@@ -53,6 +55,7 @@ TEST(NisMonitor, KeepsTheMostRecentWindow)
         EXPECT_EQ(monitor.sum(), 9.0);
         EXPECT_EQ(monitor.degreesOfFreedom(), 5);
         EXPECT_NEAR(monitor.average().value(), 1.8, 1e-15);
+        EXPECT_EQ(monitor.confidence(), chiSquaredCdf<double>(9.0, 5));
 
         auto const [lower, upper] = monitor.bounds(0.9).value();
         EXPECT_NEAR(lower, chiSquaredQuantile<double>(0.05, 5), 1e-15);
@@ -93,7 +96,8 @@ TEST(NisMonitor, CopiesIntoAnotherAllocator)
 
 // A Cumulative monitor drops nothing: its sum and degrees of freedom run over every value since
 // construction or reset(), its bounds are those of the total, and a NaN stays until reset(), so
-// that average() and verdict() fail with NonFinite while bounds(), which reads no sum, does not.
+// that average(), confidence(), and verdict() fail with NonFinite while bounds(), which reads no
+// sum, does not.
 TEST(NisMonitor, CumulativeKeepsEveryUpdate)
 {
     auto monitor = NisMonitor<Emrys::Cumulative>{};
@@ -109,6 +113,7 @@ TEST(NisMonitor, CumulativeKeepsEveryUpdate)
     EXPECT_NEAR(lower, chiSquaredQuantile<double>(0.005, 2000), 1e-9);
     EXPECT_NEAR(upper, chiSquaredQuantile<double>(0.995, 2000), 1e-9);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
+    EXPECT_EQ(monitor.confidence(), chiSquaredCdf<double>(2000.0, 2000));
 
     monitor.add(std::numeric_limits<double>::quiet_NaN(), 2);
     for (int k = 0; k < 1000; ++k)
@@ -116,6 +121,7 @@ TEST(NisMonitor, CumulativeKeepsEveryUpdate)
         monitor.add(2.0, 2);
     }
     EXPECT_EQ(monitor.average().error(), Emrys::NumericError::NonFinite);
+    EXPECT_EQ(monitor.confidence().error(), Emrys::NumericError::NonFinite);
     EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::NonFinite);
     EXPECT_TRUE(monitor.bounds(0.99));
     monitor.reset();
@@ -124,16 +130,18 @@ TEST(NisMonitor, CumulativeKeepsEveryUpdate)
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
 }
 
-// An empty monitor has no average, bounds, or verdict, and says so with Empty, whatever its
+// An empty monitor has no average, confidence, bounds, or verdict, and says so with Empty, whatever its
 // window: a monitor fed only the runs a test trusts is empty when the test trusts none.
 TEST(NisMonitor, EmptyHasNoVerdict)
 {
     auto const check = [](auto monitor) {
         EXPECT_EQ(monitor.average().error(), Emrys::NumericError::Empty);
+        EXPECT_EQ(monitor.confidence().error(), Emrys::NumericError::Empty);
         EXPECT_EQ(monitor.bounds(0.99).error(), Emrys::NumericError::Empty);
         EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::Empty);
         monitor.add(2.0, 2);
         monitor.reset();
+        EXPECT_EQ(monitor.confidence().error(), Emrys::NumericError::Empty);
         EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::Empty);
     };
     check(NisMonitor{3});
@@ -143,7 +151,9 @@ TEST(NisMonitor, EmptyHasNoVerdict)
 }
 
 // The verdict says which side of the bounds the sum is on: below the lower an underconfident
-// filter's, above the upper an overconfident one's, and each tail holds (1 - p) / 2.
+// filter's, above the upper an overconfident one's, and each tail holds (1 - p) / 2. The
+// confidence says the same: below (1 - p) / 2 where the verdict is Underconfident, and above
+// (1 + p) / 2 where it is Overconfident.
 TEST(NisMonitor, VerdictNamesTheSide)
 {
     auto monitor = NisMonitor<Emrys::Cumulative>{};
@@ -151,15 +161,19 @@ TEST(NisMonitor, VerdictNamesTheSide)
     double const upper = chiSquaredQuantile<double>(0.995, 10);
     monitor.add(0.99 * lower, 10);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Underconfident);
+    EXPECT_LT(monitor.confidence().value(), 0.005);
     monitor.reset();
     monitor.add(1.01 * lower, 10);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
+    EXPECT_GT(monitor.confidence().value(), 0.005);
     monitor.reset();
     monitor.add(0.99 * upper, 10);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
+    EXPECT_LT(monitor.confidence().value(), 0.995);
     monitor.reset();
     monitor.add(1.01 * upper, 10);
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Overconfident);
+    EXPECT_GT(monitor.confidence().value(), 0.995);
 }
 
 // An unbounded window takes its ring from the allocator once, at construction, so a monitor
@@ -386,9 +400,11 @@ TEST(NeesMonitor, AddsEachEstimateWithItsDimension)
     EXPECT_EQ(monitor.degreesOfFreedom(), 3);
     EXPECT_EQ(monitor.sum(), Emrys::nees(truth, estimate).value());
     EXPECT_EQ(monitor.verdict(0.99), Emrys::Consistency::Consistent);
+    EXPECT_EQ(monitor.confidence(), chiSquaredCdf<double>(monitor.sum(), 3));
 
     auto const broken = Emrys::GaussianParams<Emrys::Linear<3>>{Eigen::Vector3d::Zero(), -Eigen::Matrix3d::Identity()};
     monitor.add(truth, broken);
+    EXPECT_EQ(monitor.confidence().error(), Emrys::NumericError::NonFinite);
     EXPECT_EQ(monitor.verdict(0.99).error(), Emrys::NumericError::NonFinite);
     monitor.add(truth, estimate);
     monitor.add(truth, estimate);

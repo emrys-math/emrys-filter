@@ -96,9 +96,39 @@ public:
         return total / internal::scalarFromCount<Scalar>(derived().degreesOfFreedom());
     }
 
+    /** \returns the confidence of sum(): the chi-squared CDF with degreesOfFreedom() at sum(),
+     * \f$ F_{\chi^2_k}(\mathrm{sum}) \f$; or Empty of NumericError if the window holds no
+     * statistic, or NonFinite if one it holds is NaN
+     *
+     * For a consistent filter it is the probability that the sum lies below its value, and
+     * uniform on \f$ [0, 1] \f$ over runs, so it reads the test as a number to log or plot where
+     * verdict() gives one of three outcomes. verdict() at \a p is Overconfident where it is above
+     * \f$ (1 + p) / 2 \f$ and Underconfident where it is below \f$ (1 - p) / 2 \f$, up to the
+     * rounding of the quantiles bounds() compares with. It is Gaussian::confidence() with the sum
+     * in place of a squared Mahalanobis distance.
+     *
+     * \sa bounds(), verdict(), chiSquaredCdf()
+     */
+    [[nodiscard]] std::expected<Scalar, NumericError>
+    confidence() const
+    {
+        if (derived().count() == 0)
+        {
+            return std::unexpected{NumericError::Empty};
+        }
+        Scalar const total = derived().sum();
+        if (isNaN(total))
+        {
+            return std::unexpected{NumericError::NonFinite};
+        }
+        return chiSquaredCdf<Scalar>(total, internal::scalarFromCount<Scalar>(derived().degreesOfFreedom()));
+    }
+
     /** \returns the two-sided bounds on sum() that a consistent filter stays within with
      * probability \a probability, below the lower with probability (1 - \a probability) / 2 and
      * above the upper with the same; or Empty of NumericError if the window holds no statistic
+     *
+     * \sa confidence(), verdict()
      */
     [[nodiscard]] std::expected<std::pair<Scalar, Scalar>, NumericError>
     bounds(Scalar probability) const
@@ -118,6 +148,8 @@ public:
      * NumericError if the window holds no statistic, or NonFinite if one it holds is NaN. The
      * verdict is no \c bool, so that <tt>!monitor.verdict(p)</tt>, which tests whether there is
      * one, can't be read as a test of consistency.
+     *
+     * \sa confidence(), bounds()
      */
     [[nodiscard]] std::expected<Consistency, NumericError>
     verdict(Scalar probability) const
@@ -370,6 +402,7 @@ using ChiSquaredWindowFor = std::conditional_t<
  * the window is chi-squared with the total. verdict() tests that sum against two-sided
  * bounds: above them the filter is overconfident, such as with noise set too small, an error;
  * below them it is underconfident, a loss of precision but no error (see Consistency).
+ * confidence() gives where the sum lies in that chi-squared distribution, as a number to log.
  *
  * The monitor is fed by the caller, so a filter that doesn't use one pays nothing:
  *
