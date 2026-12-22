@@ -16,7 +16,8 @@
  * Measurement.h, with the measurement models of MeasurementModel.h, the named arguments of NamedArguments.h, and the
  * placements and blockwise models of Placement.h, are the models [model-arguments], [model-placement],
  * [affine-coordinates], [templated-measurements], [method-per-measurement], [additive-noise], [sensors],
- * [continuous-time-noise], [weighted-branches], and [propagation-inputs]; SwitchingModel.h adds a mode chain
+ * [continuous-time-noise], [weighted-branches], and [propagation-inputs], with the colored noise of ColoredNoise.h
+ * [colored-noise]; SwitchingModel.h adds a mode chain
  * [switching-models], [imm], and ByMode.h a part per value of a mode axis [by-mode]; Emission.h measures a discrete
  * state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test them [weighted-branches],
  * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
@@ -73,6 +74,7 @@
 #include <EmrysFilter/Models/AffineConstants.h>
 #include <EmrysFilter/Models/Batched.h>
 #include <EmrysFilter/Models/ByMode.h>
+#include <EmrysFilter/Models/ColoredNoise.h>
 #include <EmrysFilter/Models/Condition.h>
 #include <EmrysFilter/Models/Consistency.h>
 #include <EmrysFilter/Models/Constraint.h>

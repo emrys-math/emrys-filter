@@ -30,7 +30,7 @@ auto const relative = Emrys::measurementModel(
 
 Its noise is given for one repetition, `onEach<>()` placing it on every one.
 
-A constant term, $z = H x + c + v$, is an `offset()` beside the matrices, as in `affine(on<Position>(H), offset(c))`. A model with no `reads()` reads the whole state, which suits a plain `Linear<N>` state with nothing to name, and its one matrix is `affine(H)`: `measurementModel(affine(H), additiveNoise(R))`, as [first-filter.md](first-filter.md) writes it. The additive noise is given as its covariance alone when it is zero-mean, as a Gaussian, or as a Gaussian mixture, of which an update takes a branch per component ([filters.md](filters.md#measurements-and-reduction-policies)).
+A constant term, $z = H x + c + v$, is an `offset()` beside the matrices, as in `affine(on<Position>(H), offset(c))`. A sensor's colored error, a `ColoredNoise` block ([process-models.md](process-models.md#colored-noise)), is read by its `output()` beside the matrices, as in `affine(on<Rate>(H), gyroError.output())`, which adds the sum of the error's pieces to the measurement. A model with no `reads()` reads the whole state, which suits a plain `Linear<N>` state with nothing to name, and its one matrix is `affine(H)`: `measurementModel(affine(H), additiveNoise(R))`, as [first-filter.md](first-filter.md) writes it. The additive noise is given as its covariance alone when it is zero-mean, as a Gaussian, or as a Gaussian mixture, of which an update takes a branch per component ([filters.md](filters.md#measurements-and-reduction-policies)).
 
 ## Measurement functions
 

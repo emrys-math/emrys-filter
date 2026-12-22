@@ -4,8 +4,9 @@
  * Process models as functions with reads and writes (decisions.md [model-arguments], [continuous-time-noise],
  * [propagation-inputs], [time-steps]): the ProcessFunction that processModel() builds from a function and its named
  * arguments; the built-in models RandomWalk, the Kinematic chains ConstantVelocity and ConstantAcceleration,
- * OuProcess, Constant, and Zero, each the same object; ouCascade(), which stacks OuProcess
- * blocks that each revert to the next, discretized exactly; blockwise(), which puts process models side by side; the
+ * OuProcess, Constant, and Zero, each the same object, and, written with no path, a piece of a ColoredNoise
+ * (ColoredNoise.h); ouCascade(), which stacks OuProcess blocks that each revert to the next, discretized exactly, and
+ * OuCascadeOf, the type of a cascade of pieces; blockwise(), which puts process models side by side; the
  * ProcessModel concept; propagate(), which moves a %Gaussian through one by any transform method with the discretized
  * process noise added, and propagateJoint(), which also keeps the %Gaussian it started from and its cross-covariance
  * with the propagation, a PropagatedJoint, which is what a smoother records [smoothing]; propagate(), the noise-free
@@ -1955,6 +1956,23 @@ struct ZeroNoise
     }
 };
 
+/** The block of one coordinate that a built-in model written with no path names, \a K counting its blocks from zero:
+ * such a model, <tt>OuProcess<></tt>, is a piece of a ColoredNoise, which places it, and moves no state of its own
+ * (decisions.md [colored-noise]).
+ */
+template <int K>
+struct UnplacedBlock : Linear<1>
+{};
+
+/** Whether \a T is an UnplacedBlock. */
+template <typename T>
+inline constexpr bool isUnplacedBlock = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <int K>
+inline constexpr bool isUnplacedBlock<UnplacedBlock<K>> = true;
+/// \endcond
+
 }  // namespace internal
 
 /** \ingroup Models
@@ -1967,11 +1985,13 @@ struct ZeroNoise
  * UnitQuaternion attitude holds the attitude and adds the noise to its rotation vector
  * (decisions.md [continuous-time-noise]). It is the exact discretization of a Wiener process. The model is affine in
  * its block and returns its Jacobian, the identity, so Linearized propagates it exactly without differentiating.
+ * Written with no path, <tt>RandomWalk<>{q}</tt>, it is a piece of a ColoredNoise, with \f$ Q_c \f$ that of each
+ * coordinate (decisions.md [colored-noise]).
  *
  * \a Scalar_ is the type of \f$ Q_c \f$. The step computes in the scalar of the step it is given,
  * the filter's, converting \f$ Q_c \f$ to it where the two differ.
  */
-template <typename Path, RealScalar Scalar_ = double>
+template <typename Path = internal::UnplacedBlock<0>, RealScalar Scalar_ = double>
 class RandomWalk
     : public ProcessFunction<
           internal::IdentityStep,
@@ -2238,9 +2258,10 @@ DampingRatio(Value) -> DampingRatio<internal::DeducedScalar<Value>>;
  * [continuous-time-noise]).
  *
  * A block that reverts to a mean, such as a bias that wanders about an unknown offset, is an
- * ouCascade() of this model and the mean, which may itself revert to another block.
+ * ouCascade() of this model and the mean, which may itself revert to another block. Written with no path,
+ * <tt>OuProcess<>{...}</tt>, it is a piece of a ColoredNoise (decisions.md [colored-noise]).
  */
-template <typename Path, RealScalar Scalar_ = double>
+template <typename Path = internal::UnplacedBlock<0>, RealScalar Scalar_ = double>
 class OuProcess
     : public ProcessFunction<
           internal::OuStep<Scalar_>,
@@ -2296,9 +2317,10 @@ public:
 /** \ingroup Models
  * \brief The block named by \a Path does not change, and has no process noise, such as a
  * fixed calibration parameter. The model is affine in its block and returns its Jacobian, the
- * identity.
+ * identity. Written with no path, <tt>Constant<>{}</tt>, it is the bottom of an ouCascade() that is a piece of a
+ * ColoredNoise (decisions.md [colored-noise]).
  */
-template <typename Path>
+template <typename Path = internal::UnplacedBlock<0>>
 class Constant
     : public ProcessFunction<
           internal::IdentityStep,
@@ -2454,6 +2476,54 @@ struct ModelPathOf<RandomWalk<P, S>>
 /** The path of the block that the model \a T writes (ModelPathOf). */
 template <typename T>
 using ModelPath = typename ModelPathOf<T>::type;
+
+/** Whether the item \a T of an ouCascade() names no block: an OuProcess, RandomWalk, or Constant model written with
+ * no path, the item of a cascade that is a piece of a ColoredNoise (decisions.md [colored-noise]).
+ */
+template <typename T>
+inline constexpr bool isUnplacedItem = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename S>
+inline constexpr bool isUnplacedItem<OuProcess<UnplacedBlock<0>, S>> = true;
+
+template <typename S>
+inline constexpr bool isUnplacedItem<RandomWalk<UnplacedBlock<0>, S>> = true;
+
+template <>
+inline constexpr bool isUnplacedItem<Constant<UnplacedBlock<0>>> = true;
+
+/// \endcond
+
+/** The bottom \a T of an ouCascade() whose items name no block, written on the block UnplacedBlock<K>, \a K the number
+ * of layers, so that it ends in a tag of its own; any other bottom as it is.
+ */
+template <typename T, int K>
+struct UnplacedBottomOf
+{
+    using type = T;  ///< the bottom as it is
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename S, int K>
+struct UnplacedBottomOf<RandomWalk<UnplacedBlock<0>, S>, K>
+{
+    using type = RandomWalk<UnplacedBlock<K>, S>;
+};
+
+template <int K>
+struct UnplacedBottomOf<Constant<UnplacedBlock<0>>, K>
+{
+    using type = Constant<UnplacedBlock<K>>;
+};
+
+/// \endcond
+
+/** The path of layer \a I of an ouCascade() whose layer is the item \a Item: the UnplacedBlock of index \a I where the
+ * items name no block, \a Unplaced, so that each layer ends in a tag of its own, and the item's own path otherwise.
+ */
+template <bool Unplaced, typename Item, std::size_t I>
+using CascadeLayerPath = std::conditional_t<Unplaced, UnplacedBlock<int(I)>, ModelPath<Item>>;
 
 /** \returns whether no two of \a Tags are the same type */
 template <typename First, typename... Rest>
@@ -2978,6 +3048,10 @@ public:
  * A path holds its block fixed over the step, which is exact where the block is an input of the call or a block that
  * Constant writes. Where another model moves it, such as a RandomWalk beside the cascade in a blockwise(), the step is
  * right only to first order in \f$ \Delta t / \tau \f$, and the model that moves the block belongs in the cascade.
+ *
+ * Items written with no path, <tt>ouCascade(OuProcess<>{...}, OuProcess<>{...}, RandomWalk<>{q})</tt>, make a cascade
+ * that is a piece of a ColoredNoise, whose type is OuCascadeOf: its last item is an OuProcess, RandomWalk, or Constant
+ * model with no path too, and the items either all name their blocks or none does (decisions.md [colored-noise]).
  */
 template <typename... Items>
 [[nodiscard]] auto
@@ -3038,6 +3112,8 @@ ouCascade(Items const &... items)
                     return true;
                 }
             }();
+            constexpr bool Unplaced = (internal::isUnplacedItem<Items> && ...);
+            constexpr bool Placed = ((!internal::isUnplacedItem<Items>) && ...);
             if constexpr (!layersShareScalar || !bottomSharesScalar)
             {
                 static_assert(
@@ -3046,12 +3122,27 @@ ouCascade(Items const &... items)
                 );
                 return internal::RevertsToZero{};
             }
+            else if constexpr (!Unplaced && !Placed)
+            {
+                static_assert(
+                    internal::alwaysFalse<List>,
+                    "the items of an Ornstein-Uhlenbeck cascade all name their blocks, or none does, as in a cascade "
+                    "that is a piece of a ColoredNoise"
+                );
+                return internal::RevertsToZero{};
+            }
             else
             {
-                using Bottom = std::conditional_t<ToZero, internal::RevertsToZero, Last>;
+                using Bottom = std::conditional_t<
+                    ToZero,
+                    internal::RevertsToZero,
+                    typename internal::UnplacedBottomOf<Last, int(Layers)>::type>;
                 auto const all = std::forward_as_tuple(items...);
                 return [&]<std::size_t... I>(std::index_sequence<I...>) {
-                    using Cascade = OuCascade<Scalar, Bottom, internal::ModelPath<std::tuple_element_t<I, List>>...>;
+                    using Cascade = OuCascade<
+                        Scalar,
+                        Bottom,
+                        internal::CascadeLayerPath<Unplaced, std::tuple_element_t<I, List>, I>...>;
                     auto const timeConstants = std::array<Scalar, Layers>{std::get<I>(all).timeConstant()...};
                     auto const variances = std::array<Scalar, Layers>{std::get<I>(all).variance()...};
                     if constexpr (internal::isRandomWalk<Last>)
@@ -3067,6 +3158,14 @@ ouCascade(Items const &... items)
         }
     }
 }
+
+/** \ingroup Models
+ * \brief The type of the ouCascade() of items of the types \a Items: the kind that the states of a ColoredNoise list
+ * for a cascade of items written with no path, <tt>OuCascadeOf<OuProcess<>, OuProcess<>, RandomWalk<>></tt>, since an
+ * OuCascade's own template arguments are not its items (decisions.md [colored-noise]).
+ */
+template <typename... Items>
+using OuCascadeOf = decltype(ouCascade(std::declval<Items const &>()...));
 
 namespace internal
 {
@@ -3299,11 +3398,15 @@ struct DampedOscillatorParts
  * of their own (decisions.md [continuous-time-noise]). \a Scalar_ is the type of the parameters, given by name,
  * <tt>DampedOscillator<Bias, BiasRate>{NaturalFrequency{0.6}, DampingRatio{0.1}, StationaryVariance{0.25}}</tt>,
  * since as three numbers of one type they would swap silently. The step computes in the scalar of the step it is
- * given, as OuProcess's does.
+ * given, as OuProcess's does. Written with no paths, <tt>DampedOscillator<>{...}</tt>, it is a piece of a ColoredNoise
+ * (decisions.md [colored-noise]).
  *
- * \sa OuProcess, ouCascade()
+ * \sa OuProcess, ouCascade(), ColoredNoise
  */
-template <typename Value, typename Rate, RealScalar Scalar_ = double>
+template <
+    typename Value = internal::UnplacedBlock<0>,
+    typename Rate = internal::UnplacedBlock<1>,
+    RealScalar Scalar_ = double>
 class DampedOscillator
     : public ProcessFunction<
           typename internal::DampedOscillatorParts<Scalar_, Value, Rate>::Step,

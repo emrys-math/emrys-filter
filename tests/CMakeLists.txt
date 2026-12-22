@@ -259,6 +259,9 @@ if(EMRYS_FILTER_TEST_SHARD_models_1)
     Models/ou_unscented.cpp
     Models/ou_cascade.cpp
     Models/damped_oscillator.cpp
+    Models/colored_noise.cpp
+    Models/colored_noise_stationary.cpp
+    Models/colored_noise_steps.cpp
     Models/model_arguments.cpp
     Models/batched.cpp
     Models/batched_updates.cpp
@@ -347,6 +350,7 @@ if(EMRYS_FILTER_TEST_SHARD_programs_2)
     pages/manifolds.cpp
     pages/distributions.cpp
     pages/process_models.cpp
+    pages/colored_noise.cpp
     pages/measurement_models.cpp
     pages/filters.cpp
     pages/kalman_forms.cpp

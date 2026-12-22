@@ -27,6 +27,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `KalmanFilter{}` | | | `methods::`, `upkeep::` | |
 | `ParticleFilter{}` | | | `upkeep::` | |
 | `Product{}` | | `on()`, `onEach()` | | |
+| `ColoredNoise{}` | | `weighted()` | | |
 | `toDensity()` | | | `roots::` | |
 | `methods::iterated()` | | | `methods::` | |
 | `methods::spread()` | | | `methods::`, `roots::` | |
@@ -94,6 +95,7 @@ A row is a call, and its cells are what it takes directly among its arguments, i
 | `shared()` | `affine()` |
 | `std::cref()` | `additiveNoise()` |
 | `sure()` | `transform()`, `observe()`, `propagate()` |
+| `weighted()` | `ColoredNoise{}` |
 | `when()` | `byMode()` |
 | `withCross()` | `transform()` |
 | `withSecondDifferences()` | `transform()` |

@@ -4,7 +4,7 @@ A process model says how the state moves over a step. It moves the whole state, 
 
 ## The built-in models
 
-A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `DampedOscillator<B, R>{NaturalFrequency{w0}, DampingRatio{zeta}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `Emrys::ouCascade(items...)` stacks `OuProcess` blocks that each revert to the next, and `DampedOscillator` gives a block whose correlation swings past zero (both below). Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
+A process model writes some blocks of the state from the blocks it reads, and `Emrys::blockwise(models...)` puts models side by side: `ConstantVelocity<Position, Velocity>{q}`, `ConstantAcceleration`, `RandomWalk<B>{q}`, `OuProcess<B>{TimeConstant{tau}, StationaryVariance{s}}`, `DampedOscillator<B, R>{NaturalFrequency{w0}, DampingRatio{zeta}, StationaryVariance{s}}`, `Constant<B>{}`, and `Zero<B>{variance}` are built in. `Emrys::ouCascade(items...)` stacks `OuProcess` blocks that each revert to the next, `DampedOscillator` gives a block whose correlation swings past zero, and `ColoredNoise` holds a sum of these as one block (all below). Their parameters are continuous-time spectral densities, discretized exactly over each step; `Zero` resets its block to zero with its variance over any step, for the block of a switching model's mode in which the quantity is zero. Every coordinate of the state must be written by exactly one model, so a block that doesn't move still needs `Constant` or `RandomWalk`. Motion the library doesn't provide, such as a unicycle or a gyroscope turning an attitude, is a model you write with `Emrys::processModel()` (below). Wrap the model in `Emrys::fixedStep(model, dt)` when the step never changes: the filter it is given computes the process noise over its state's space once, and the transition where the model is affine, and its `propagate()` then takes no step.
 
 The built-in models take their tags as template arguments and the scalar of their parameters last, `double` by default:
 
@@ -69,6 +69,49 @@ auto const propagated =
 ```
 
 Below $\zeta = 1$ the correlation is $\sigma^2 e^{-\zeta \omega_0 |\tau|} (\cos \omega_d \tau + \frac{\zeta \omega_0}{\omega_d} \sin \omega_d |\tau|)$ with $\omega_d = \omega_0 \sqrt{1 - \zeta^2}$: it swings past zero once a period, and the smaller $\zeta$, the longer it rings and the sharper the spectrum's peak near $\omega_d$. From $\zeta = 1$ up the correlation no longer swings, and falls smoothly, flat at zero lag. Choose it over `OuProcess` when the correlation swings or the value is smooth with its rate a block of the state; an `OuProcess` takes one block fewer. The step is the exact discretization of the spring model of [Särkkä and Solin (2019)](reference/bibliography.md#Sarkka2019), for every $\zeta$ and step; over a step far shorter than $1 / \omega_0$ the value's noise loses its digits, in float all of them ([#163](https://github.com/emrys-math/emrys-filter/issues/163)).
+
+### Colored noise
+
+A sensor's error is often a sum of such processes: a bias that wanders slowly, a part that reverts over seconds, a vibration. Each needs its own states, a block for an `OuProcess`, two for a `DampedOscillator`, yet none of them is read alone, only their sum. `Emrys::ColoredNoiseStates<N, Kinds...>` is the space of those states, the base of a tag of your own, and `Emrys::ColoredNoise<Tag>` is its process model, the shaping filter of [Gelb (1974)](reference/bibliography.md#Gelb1974): it takes one piece of each kind the tag lists, in order, each one of the built-in models written with no block:
+
+<!-- snippet: tests/pages/colored_noise.cpp colored-noise-tags colored-noise -->
+```cpp
+struct Rate : Emrys::Linear<1> {};
+// A gyroscope's error: a slow wander and a vibration near 1 Hz.
+using Wander = Emrys::OuProcess<>;
+using Vibration = Emrys::DampedOscillator<>;
+struct GyroError : Emrys::ColoredNoiseStates<1, Wander, Vibration> {};
+using State = Emrys::Composite<Rate, GyroError>;
+
+auto const gyroError = Emrys::ColoredNoise<GyroError>{
+    Wander{Emrys::TimeConstant{100.0}, Emrys::StationaryVariance{1e-4}},
+    Vibration{
+        Emrys::NaturalFrequency{6.3},
+        Emrys::DampingRatio{0.05},
+        Emrys::StationaryVariance{4e-6}}};
+auto const motion =
+    Emrys::blockwise(Emrys::RandomWalk<Rate>{1e-3}, gyroError);
+// The rate's prior beside the error's stationary one.
+auto const prior = Emrys::independent(
+    Emrys::GaussianParams<Rate>{
+        Emrys::ValueVector<Rate>{0.0},
+        Emrys::DifferenceMatrix<Rate>{{1.0}}},
+    gyroError.stationary());
+auto filter = Emrys::KalmanFilter{motion, prior};
+
+// The gyroscope reads the rate plus the error's output.
+auto const gyroscope = Emrys::measurementModel(
+    Emrys::affine(
+        Emrys::on<Rate>(Eigen::Matrix<double, 1, 1>::Identity()),
+        gyroError.output()),
+    Emrys::additiveNoise(readingNoise));
+filter.propagate(dt);
+auto const updated = filter.update(Emrys::observe(gyroscope, z));
+```
+
+Each state of a piece is a block of `N` coordinates, which move independently with the same parameters, so one `ColoredNoise` serves the axes of a sensor whose axes err alike. A kind is `RandomWalk<>`, `OuProcess<>`, `DampedOscillator<>`, an `OuCascadeOf<Items...>` of these whose bottom is zero, a `RandomWalk<>`, or a `Constant<>` (`ouCascade()` with its items written with no block), or a `LinearTimeDerivative<A, L>` of fixed size, $x' = A x + L w$ with $w$ white of unit spectral density. The pieces are independent, so the model is their models side by side, the sum of Särkkä and Solin's [Algorithm 12.9](reference/bibliography.md#Sarkka2019), and each piece is discretized exactly, as it is alone.
+
+`output()` is the sum's matrix, placed on the block, for `affine()` beside the other blocks a measurement reads, and `output(x)` is the sum of a value of the block, for a measurement function. Each piece adds its first state, its value, unless it is given as `weighted(piece, w...)`, with a weight for each of its states, as a `DampedOscillator` whose rate also reaches the output, or a `LinearTimeDerivative` whose output is a combination of its states. `stationary()` is the Gaussian of the block in which the noise has run forever, the stationary covariance of each piece, $P_\infty$ of $A P_\infty + P_\infty A^T + L L^T = 0$ (Särkkä and Solin's (6.69)): start the filter there rather than at a guess, or the filter believes the error is better known than it is. A `RandomWalk<>` has no stationary covariance, nor has a cascade whose bottom walks or is constant, so a `ColoredNoise` with one of those has no `stationary()`; give that part its prior yourself. `Piece<K>` of the tag names the states of the `K`-th piece, `path<GyroError, GyroError::Piece<1>>`, for reading them in a diagnosis.
 
 ## Writing a process model
 

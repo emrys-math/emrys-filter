@@ -1,11 +1,11 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
 // NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
-// TimeDerivatives.h, Constraint.h, AdaptiveNoise.h): each case
+// TimeDerivatives.h, Constraint.h, AdaptiveNoise.h, ColoredNoise.h): each case
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
-// [consider-states], [state-constraints], and [adaptive-noise].
+// [consider-states], [state-constraints], [adaptive-noise], and [colored-noise].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -815,6 +815,55 @@ updatedBy(Model const & model)
 
 #if defined(DAMPED_OSCILLATOR_SAME_TAG)  // static_assert: ProcessModel.h: damped oscillator end in different tags
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::DampedOscillator<Position, Emrys::TagPath<Speed, Position>>);
+#endif
+
+#if defined(OU_CASCADE_SOME_UNPLACED)  // static_assert: ProcessModel.h: all name their blocks, or none does
+[[maybe_unused]] auto const cascade = Emrys::ouCascade(
+    Emrys::OuProcess<>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}},
+    Emrys::RandomWalk<Speed>{1.0}
+);
+#endif
+
+#if defined(COLORED_NOISE_SIZE)  // static_assert: ColoredNoise.h: blocks of a fixed, positive number of coordinates
+struct Empty : Emrys::ColoredNoiseStates<0, Emrys::OuProcess<>>
+{};
+
+[[maybe_unused]] constexpr auto size = sizeof(Empty);
+#endif
+
+#if defined(COLORED_NOISE_KIND)  // static_assert: ColoredNoise.h: each kind of a ColoredNoiseStates is a model written
+struct Placed : Emrys::ColoredNoiseStates<1, Emrys::OuProcess<Speed>>
+{};
+
+[[maybe_unused]] constexpr auto size = sizeof(Placed);
+#endif
+
+#if defined(COLORED_NOISE_PIECES)  // static_assert: ColoredNoise.h: a ColoredNoise takes one piece of each kind
+struct Wandering : Emrys::ColoredNoiseStates<1, Emrys::OuProcess<>>
+{};
+
+[[maybe_unused]] auto const noise = Emrys::ColoredNoise<Wandering>{Emrys::RandomWalk<>{1.0}};
+#endif
+
+#if defined(COLORED_NOISE_NOT_STATES)  // static_assert: ColoredNoise.h: block whose tag derives from ColoredNoiseStates
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::ColoredNoise<Speed>);
+#endif
+
+#if defined(COLORED_NOISE_NOT_STATIONARY)  // static_assert: ColoredNoise.h: to have a stationary covariance
+struct Walking : Emrys::ColoredNoiseStates<1, Emrys::RandomWalk<>>
+{};
+
+[[maybe_unused]] auto const prior = Emrys::ColoredNoise<Walking>{Emrys::RandomWalk<>{1.0}}.stationary();
+#endif
+
+#if defined(WEIGHTED_NOT_A_PIECE)  // static_assert: ColoredNoise.h: weighted() takes a piece of a ColoredNoise
+[[maybe_unused]] auto const piece =
+    Emrys::weighted(Emrys::OuProcess<Speed>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}}, 1.0);
+#endif
+
+#if defined(WEIGHTED_COUNT)  // static_assert: ColoredNoise.h: weighted() gives one weight per state of its piece
+[[maybe_unused]] auto const piece =
+    Emrys::weighted(Emrys::OuProcess<>{Emrys::TimeConstant{1.0}, Emrys::StationaryVariance{1.0}}, 1.0, 0.5);
 #endif
 
 #if defined(ZERO_QUATERNION)  // static_assert: ProcessModel.h: the block of a Zero model must have differences
