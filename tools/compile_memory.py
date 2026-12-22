@@ -34,11 +34,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # The test files held to no limit, each with the issue that gives the reason.
-EXEMPT = {
-    # The only test of SqrtInfoFilter's own propagation of frame-placed noise, which costs more to compile than a
-    # split can save.
-    'tests/Models/group_model_info_forms.cpp': '#153',
-}
+EXEMPT = {}
 
 
 def record(directory, command):

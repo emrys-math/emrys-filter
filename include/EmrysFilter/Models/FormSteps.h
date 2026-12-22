@@ -2483,9 +2483,9 @@ propagateInPlace(
  * \f[ Q^T \begin{bmatrix} I & 0 & 0 \\ -R F^{-1} G & R F^{-1} & r \end{bmatrix}
  *     = \begin{bmatrix} R_{ww} & R_{wx} & r_w \\ 0 & R' & r' \end{bmatrix}, \f]
  * and the trailing block is the propagated array, the marginal over \f$ x' \f$ (see
- * SqrtInfoGaussianParams::marginal()). A prior with no information propagates as any
- * other, which is what the form is for; the step's Jacobian must be invertible instead. Bierman
- * whitens the noise by its own factor; here \f$ w \f$ is standard normal and \f$ G \f$ carries the
+ * SqrtInfoGaussianParams::marginal()); propagateRootInfoByInverse() forms it without the identity's rows. A prior
+ * with no information propagates as any other, which is what the form is for; the step's Jacobian must be invertible
+ * instead. Bierman whitens the noise by its own factor; here \f$ w \f$ is standard normal and \f$ G \f$ carries the
  * covariance, so a singular \f$ Q \f$ works too.
  *
  * \returns nothing, or GaussianError::Singular if \a transition is singular
@@ -2509,9 +2509,52 @@ propagateRootInfo(
     return {};
 }
 
+/** The reflection of propagateRootInfoByInverse() that zeroes noise column \a k of Bierman's array below its
+ * identity, given the array's bottom rows as \a noise, \f$ -R F^{-1} G \f$ as the earlier reflections left it, and
+ * \a columns, \f$ [\,R F^{-1} \;\; r\,] \f$ as they left it.
+ *
+ * Row \a k of the identity is still \f$ e_k^T \f$, since each earlier reflection read and wrote only its own row of
+ * the identity and the bottom rows, so the reflection acts on that row and the bottom rows alone: on
+ * \f$ (1, w) \f$, with \f$ w \f$ noise column \a k, it is \f$ I - \tau u u^T \f$ with \f$ u = (1, v) \f$,
+ * \f$ v = w / (1 + \ell) \f$, \f$ \tau = (1 + \ell) / \ell \f$, and \f$ \ell = \sqrt{1 + w^T w} \f$, as Eigen's
+ * makeHouseholder() gives it. Every other column it touches is zero in row \a k, so its bottom rows \f$ c \f$ become
+ * \f$ c - \tau v (v^T c) \f$; row \a k, which the marginal drops, is not formed. The noise columns before \a k are
+ * zero and stay so, which lets every reflection take the whole of \a noise, at the one size of every column.
+ */
+template <typename NoiseColumns, typename StateColumns>
+void
+reflectTimeUpdateNoise(NoiseColumns & noise, StateColumns & columns, Eigen::Index k)
+{
+    using Scalar = typename NoiseColumns::Scalar;
+    using Column = MatrixOf<Scalar, NoiseColumns::RowsAtCompileTime, 1, NoiseColumns::MaxRowsAtCompileTime, 1>;
+    using NoiseWeights = MatrixOf<Scalar, 1, NoiseColumns::ColsAtCompileTime, 1, NoiseColumns::MaxColsAtCompileTime>;
+    using StateWeights = MatrixOf<Scalar, 1, StateColumns::ColsAtCompileTime, 1, StateColumns::MaxColsAtCompileTime>;
+    Scalar const tailNorm = noise.col(k).squaredNorm();
+    // As Eigen's makeHouseholder(): no reflection where the column is zero, and a NaN reflected through.
+    if (!(tailNorm == Scalar(0)))
+    {
+        Scalar const length = Eigen::numext::sqrt(Scalar(1) + tailNorm);
+        auto const v = plainFrom<Column>(noise.col(k) / (Scalar(1) + length));
+        auto const tauV = plainFrom<Column>(v * ((Scalar(1) + length) / length));
+        auto const noiseWeights = plainFrom<NoiseWeights>(multiply(v.transpose(), noise));
+        auto const stateWeights = plainFrom<StateWeights>(multiply(v.transpose(), columns));
+        noise.noalias() -= multiply(tauV, noiseWeights);
+        columns.noalias() -= multiply(tauV, stateWeights);
+        noise.col(k).setZero();
+    }
+}
+
 /** propagateRootInfo() with the transition's inverse \a inverse already in hand, as a
  * FixedStepModel keeps it, so that a fixed step inverts the transition once rather than on every
  * propagation.
+ *
+ * Bierman's array is \f$ 2n \f$ by \f$ 2n + 1 \f$, but its top rows are the identity beside zeros, and the marginal
+ * over \f$ x' \f$ is its bottom right. So each noise column is zeroed below the identity by one reflection of its
+ * own row of the identity and the bottom rows (reflectTimeUpdateNoise()), which leaves the identity's rows out of
+ * the work, and the bottom rows' state columns are then triangularized, an \f$ n \f$ by \f$ n + 1 \f$ array in
+ * place of the whole. The factor is the same, to rounding, and the reflections skip the identity's rows, which the
+ * whole array's triangularization carries through each of its first \f$ n \f$ reflections; every reflection has the
+ * same sizes, so they share one instantiation where the whole array's took one for each of its \f$ 2n \f$ columns.
  */
 template <typename Space, typename Scalar, typename Inverse, typename NoiseRoot>
 void
@@ -2526,21 +2569,25 @@ propagateRootInfoByInverse(
     using MatrixType = typename Form::MatrixType;
     constexpr int N = Form::DifferenceDimensionAtCompileTime;
     constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
-    using Stacked = MatrixOf<Scalar, sizeSum<N, N>, sizeSum<N, N, 1>, sizeSum<NMax, NMax>, sizeSum<NMax, NMax, 1>>;
+    using StateColumns = MatrixOf<Scalar, N, sizeSum<N, 1>, NMax, sizeSum<NMax, 1>>;
     Eigen::Index const n = state.differenceDimension();
 
     MatrixType const scaled = multiply(asTriangular<Eigen::Upper>(state.infoRoot()), inverse);
-    Stacked stacked = Stacked::Zero(2 * n, 2 * n + 1);
-    stacked.topLeftCorner(n, n).setIdentity();
-    stacked.block(n, 0, n, n).noalias() = -multiply(scaled, noiseRoot);
-    stacked.block(n, n, n, n) = scaled;
-    stacked.col(2 * n).tail(n) = state.whitenedOffset();
-    triangularize(stacked);
+    auto noise = plainFrom<MatrixType>(-multiply(scaled, noiseRoot));
+    auto columns = internal::uninitialized<StateColumns>();
+    columns.resize(n, n + 1);
+    columns.leftCols(n) = scaled;
+    columns.col(n) = state.whitenedOffset();
+    for (Eigen::Index k = 0; k < n; ++k)
+    {
+        reflectTimeUpdateNoise(noise, columns, k);
+    }
+    triangularize(columns);
     state = Form{
         state.space(),
         std::move(propagated),
-        MatrixType{stacked.block(n, n, n, n)},
-        typename Form::DifferenceVectorType{stacked.col(2 * n).tail(n)}
+        MatrixType{columns.leftCols(n)},
+        typename Form::DifferenceVectorType{columns.col(n)}
     };
 }
 
