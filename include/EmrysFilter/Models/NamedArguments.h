@@ -1320,26 +1320,91 @@ inline constexpr bool isModeNoiseGaussian<GaussianParams<Space_, Scalar_>> = tru
 
 /// \endcond
 
-/** \returns the alternatives of \a noise, one %Gaussian per value of its axis, as a mixture in the axis's
- * order, with their weights, or equal ones
+/** Whether \a T, however qualified, is a value of the axis's noise that additiveNoise(byMode<Axis>(...)) takes: a
+ * GaussianParams, a zero-mean covariance, dense or diagonal, or a Variance or a StandardDeviation [by-mode].
  */
-template <typename P, typename... Alternatives>
-[[nodiscard]] auto
-modeNoiseMixture(ByMode<P, Alternatives...> const & noise)
+template <typename T>
+concept ModeNoisePart =
+    isModeNoiseGaussian<std::remove_cvref_t<T>> || CovarianceExpression<std::remove_cvref_t<T>> || VarianceArgument<T>;
+
+/** \returns the difference coordinates at compile time of \a T, a ModeNoisePart: a GaussianParams's, a covariance's
+ * rows, or the entries of a Variance or a StandardDeviation of a vector, Eigen::Dynamic where only a run time knows,
+ * and 0 for one of a scalar, which sizes nothing
+ */
+template <typename T>
+[[nodiscard]] consteval int
+modeNoisePartRows()
 {
-    using NoiseGaussian = std::remove_cvref_t<typename ByMode<P, Alternatives...>::template PartType<0>>;
-    static_assert(
-        (std::is_same_v<std::remove_cvref_t<typename Alternatives::PartType>, NoiseGaussian> && ...),
-        "additiveNoise(byMode<Axis>(...)) takes one GaussianParams type for every value of the axis"
-    );
-    static_assert(
-        isModeNoiseGaussian<NoiseGaussian>,
-        "additiveNoise(byMode<Axis>(...)) takes a GaussianParams per value of the axis, the noise in its modes"
-    );
+    using Part = std::remove_cvref_t<T>;
+    if constexpr (isModeNoiseGaussian<Part>)
+    {
+        return valueDimensionAtCompileTime<DifferenceSpace<typename Part::SpaceType>>;
+    }
+    else if constexpr (VarianceArgument<Part>)
+    {
+        if constexpr (holdsScalar<Part>)
+        {
+            return 0;
+        }
+        else
+        {
+            return std::remove_cvref_t<decltype(std::declval<Part const &>().value)>::RowsAtCompileTime;
+        }
+    }
+    else
+    {
+        return Part::RowsAtCompileTime;
+    }
+}
+
+/** \returns the difference coordinates of \a part, a ModeNoisePart that sizes the noise (modeNoisePartRows() is not
+ * 0)
+ */
+template <typename T>
+[[nodiscard]] Eigen::Index
+modeNoisePartSize(T const & part)
+{
+    if constexpr (isModeNoiseGaussian<T>)
+    {
+        return Emrys::differenceDimension(part.space());
+    }
+    else if constexpr (VarianceArgument<T>)
+    {
+        return Eigen::Index(part.value.size());
+    }
+    else
+    {
+        return Eigen::Index(part.rows());
+    }
+}
+
+/** The scalar of \a T, a ModeNoisePart. */
+template <typename T>
+struct ModeNoisePartScalarOf
+{
+    /// A %Gaussian's or a covariance's scalar.
+    using type = typename std::remove_cvref_t<T>::Scalar;
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <VarianceArgument T>
+struct ModeNoisePartScalarOf<T>
+{
+    using type = VarianceScalar<T>;  ///< the scalar the Variance or the StandardDeviation holds
+};
+
+/// \endcond
+
+/** \returns the alternatives of \a noise, one %Gaussian per value of its axis, as a mixture of \a NoiseGaussian over
+ * \a space in the axis's order, with their weights, or equal ones. An alternative that is not a NoiseGaussian is the
+ * zero-mean one over \a space of its covariance or its spread, whose size it must have, which is asserted.
+ */
+template <typename NoiseGaussian, typename P, typename... Alternatives>
+[[nodiscard]] auto
+modeNoiseMixture(ByMode<P, Alternatives...> const & noise, typename NoiseGaussian::SpaceType const & space)
+{
     using Scalar = typename NoiseGaussian::Scalar;
-    auto mixture = GaussianMixtureParams<typename NoiseGaussian::SpaceType, Scalar>{
-        std::get<0>(noise.alternatives()).part().space()
-    };
+    auto mixture = GaussianMixtureParams<typename NoiseGaussian::SpaceType, Scalar>{space};
     Eigen::Index const values = noise.values();
     mixture.reserve(values);
     for (Eigen::Index v = 0; v < values; ++v)
@@ -1349,26 +1414,207 @@ modeNoiseMixture(ByMode<P, Alternatives...> const & noise)
         {
             logWeight = std::log(Scalar(noise.weightFor(v)));
         }
-        noise.visit(v, [&](NoiseGaussian const & component) {
-            mixture.add(logWeight, component);
+        noise.visit(v, [&]<typename Part>(Part const & part) {
+            if constexpr (isModeNoiseGaussian<Part>)
+            {
+                static_assert(
+                    std::is_same_v<Part, NoiseGaussian>,
+                    "additiveNoise(byMode<Axis>(...)) takes one GaussianParams type for every value of the axis"
+                );
+                mixture.add(logWeight, part);
+            }
+            else
+            {
+                if constexpr (modeNoisePartRows<Part>() != 0)
+                {
+                    EMRYS_FILTER_ASSERT(
+                        modeNoisePartSize(part) == Emrys::differenceDimension(space)
+                        && "each value's noise of additiveNoise(byMode<Axis>(...)) has as many rows as the others"
+                    );
+                }
+                mixture.add(logWeight, part);
+            }
         });
     }
     return mixture;
 }
 
+/** What modeNoiseRows() returns where the values' noise fixes different rows. */
+inline constexpr int modeNoiseRowsDisagree = -2;
+
+/** \returns the rows at compile time of noise by mode axis whose values' noise has \a rows each
+ * (modeNoisePartRows()): those any value fixes, Eigen::Dynamic if none fixes them, 0 if none sizes the noise, and
+ * modeNoiseRowsDisagree if two fix different rows
+ */
+template <std::size_t N>
+[[nodiscard]] consteval int
+modeNoiseRows(std::array<int, N> const & rows)
+{
+    int common = 0;
+    for (int const r : rows)
+    {
+        if (r == 0 || r == Eigen::Dynamic)
+        {
+            common = common == 0 ? r : common;
+        }
+        else if (common == 0 || common == Eigen::Dynamic)
+        {
+            common = r;
+        }
+        else if (common != r)
+        {
+            return modeNoiseRowsDisagree;
+        }
+    }
+    return common;
+}
+
+/** \returns the noise of the first value of \a alternatives, the alternatives of a ByMode, that is a GaussianParams */
+template <std::size_t I = 0, typename Alternatives>
+[[nodiscard]] auto const &
+firstModeNoiseGaussian(Alternatives const & alternatives)
+{
+    if constexpr (isModeNoiseGaussian<std::remove_cvref_t<decltype(std::get<I>(alternatives).part())>>)
+    {
+        return std::get<I>(alternatives).part();
+    }
+    else
+    {
+        return firstModeNoiseGaussian<I + 1>(alternatives);
+    }
+}
+
+/** \brief additiveNoise(byMode<Axis>(...)) with a value's noise that is not a GaussianParams, held as given until the
+ * measurement model that takes it is made, which builds its ModeNoise (sizedModeNoise()) [by-mode].
+ *
+ * \tparam Noise  the ByMode given
+ */
+template <typename Noise>
+struct UnsizedModeNoise
+{
+    Noise noise;  ///< the noise by mode axis, as given
+};
+
+/** Whether \a T is an UnsizedModeNoise. */
+template <typename T>
+inline constexpr bool isUnsizedModeNoise = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Noise>
+inline constexpr bool isUnsizedModeNoise<UnsizedModeNoise<Noise>> = true;
+
+/// \endcond
+
+/** \returns the ModeNoise of \a given, noise by mode axis whose values' noise is not all GaussianParams, for a
+ * measurement model whose output space before it meets a state is \a Known, or \c void where it is not known
+ * (knownOutputType()). The noise is a mixture of one GaussianParams type:
+ *
+ * - a GaussianParams among the values', over its space;
+ * - else over Linear coordinates, as many as the values' covariances or vector spreads have, which must agree, fixed at
+ *   compile time where one of them fixes them;
+ * - else as many as \a Known has difference coordinates, where they are fixed at compile time.
+ *
+ * A Variance or a StandardDeviation of a scalar sizes nothing, so noise that is only such spreads is refused at
+ * compile time where \a Known does not fix its size.
+ */
+template <typename Known, typename P, typename... Alternatives>
+[[nodiscard]] auto
+sizedModeNoise(UnsizedModeNoise<ByMode<P, Alternatives...>> const & given)
+{
+    using Noise = ByMode<P, Alternatives...>;
+    constexpr bool AnyGaussian = (isModeNoiseGaussian<std::remove_cvref_t<typename Alternatives::PartType>> || ...);
+    // The rows fixed at compile time by any value's noise, Eigen::Dynamic if none fixes them, and 0 if none sizes it.
+    constexpr int PartRows = modeNoiseRows(std::array{modeNoisePartRows<typename Alternatives::PartType>()...});
+    static_assert(
+        PartRows != modeNoiseRowsDisagree,
+        "each value's noise of additiveNoise(byMode<Axis>(...)) has as many rows as the others"
+    );
+    if constexpr (AnyGaussian)
+    {
+        auto const & first = firstModeNoiseGaussian(given.noise.alternatives());
+        using NoiseGaussian = std::remove_cvref_t<decltype(first)>;
+        return ModeNoise<
+            P,
+            GaussianMixtureParams<typename NoiseGaussian::SpaceType, typename NoiseGaussian::Scalar>,
+            Noise::Weighted>{modeNoiseMixture<NoiseGaussian>(given.noise, first.space())};
+    }
+    else
+    {
+        constexpr int KnownRows = [] {
+            if constexpr (std::is_void_v<Known>)
+            {
+                return Eigen::Dynamic;
+            }
+            else
+            {
+                return valueDimensionAtCompileTime<DifferenceSpace<Known>>;
+            }
+        }();
+        static_assert(
+            KnownRows != Eigen::Dynamic || PartRows != 0,
+            "a Variance or a StandardDeviation of a scalar sizes no noise, and this measurement model's output space "
+            "is "
+            "not fixed at compile time: give one value's noise as a vector, StandardDeviation{v}, or as "
+            "GaussianParams<Linear<N>>{StandardDeviation{s}} ([by-mode])"
+        );
+        using Scalar = std::common_type_t<typename ModeNoisePartScalarOf<typename Alternatives::PartType>::type...>;
+        // The rows a value's noise fixes, which the model checks against its output space (noiseFits()), else the
+        // output space's, else sized at run time; rows that disagree, refused above, are sized at run time too.
+        constexpr int Size = PartRows > 0 ? PartRows : KnownRows;
+        using NoiseGaussian = GaussianParams<Linear<Size>, Scalar>;
+        auto space = Linear<Size>{};
+        if constexpr (Size == Eigen::Dynamic)
+        {
+            Eigen::Index n = 0;
+            for (Eigen::Index v = 0; v < Noise::values(); ++v)
+            {
+                given.noise.visit(v, [&]<typename Part>(Part const & part) {
+                    if constexpr (modeNoisePartRows<Part>() != 0)
+                    {
+                        n = modeNoisePartSize(part);
+                    }
+                });
+            }
+            fitValueDimension(space, n);
+        }
+        return ModeNoise<P, GaussianMixtureParams<Linear<Size>, Scalar>, Noise::Weighted>{
+            modeNoiseMixture<NoiseGaussian>(given.noise, space)
+        };
+    }
+}
+
 }  // namespace internal
 
 /** \ingroup NamedArguments
- * \returns the additive noise by mode axis of \a noise, one %Gaussian per value of the axis (see
- * ModeNoise): <tt>additiveNoise(byMode<Sensor>(when<Inlier>(inlier).weight(0.9),
- * when<Outlier>(outlier).weight(0.1)))</tt> [by-mode]
+ * \returns the additive noise by mode axis of \a noise, one %Gaussian per value of the axis (see ModeNoise):
+ * <tt>additiveNoise(byMode<Sensor>(when<Inlier>(inlier).weight(0.9), when<Outlier>(outlier).weight(0.1)))</tt>
+ * [by-mode]. A value's noise is a GaussianParams, or a zero-mean covariance, dense or diagonal, or a Variance or a
+ * StandardDeviation: <tt>when<Outlier>(StandardDeviation{10.0})</tt>. Noise given only as GaussianParams is built
+ * here; any other is built by the measurement model that takes it, over the model's output space where that is fixed
+ * at compile time, and else sized by a value's covariance or vector spread. A spread of a scalar alone sizes nothing,
+ * so a model whose output space is not fixed at compile time refuses it at compile time.
  */
 template <typename P, typename... Alternatives>
 [[nodiscard]] auto
 additiveNoise(ByMode<P, Alternatives...> const & noise)
 {
-    using NoiseMixture = decltype(internal::modeNoiseMixture(noise));
-    return ModeNoise<P, NoiseMixture, ByMode<P, Alternatives...>::Weighted>{internal::modeNoiseMixture(noise)};
+    static_assert(
+        (internal::ModeNoisePart<typename Alternatives::PartType> && ...),
+        "additiveNoise(byMode<Axis>(...)) takes for each value of the axis a GaussianParams, a covariance, or a "
+        "Variance or a StandardDeviation, the noise in its modes"
+    );
+    using Noise = ByMode<P, Alternatives...>;
+    if constexpr ((internal::isModeNoiseGaussian<std::remove_cvref_t<typename Alternatives::PartType>> && ...))
+    {
+        using NoiseGaussian = std::remove_cvref_t<typename Noise::template PartType<0>>;
+        auto const & space = std::get<0>(noise.alternatives()).part().space();
+        using NoiseMixture = GaussianMixtureParams<typename NoiseGaussian::SpaceType, typename NoiseGaussian::Scalar>;
+        return ModeNoise<P, NoiseMixture, Noise::Weighted>{internal::modeNoiseMixture<NoiseGaussian>(noise, space)};
+    }
+    else
+    {
+        return internal::UnsizedModeNoise<Noise>{noise};
+    }
 }
 
 /** \ingroup NamedArguments
@@ -1758,6 +2004,11 @@ inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<AdditiveNois
 
 template <typename Axis, typename Part, bool Weighted>
 inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<ModeNoise<Axis, Part, Weighted>>{
+    NamedArgumentKind::additiveNoise
+};
+
+template <typename Noise>
+inline constexpr std::optional<NamedArgumentKind> namedArgumentKind<UnsizedModeNoise<Noise>>{
     NamedArgumentKind::additiveNoise
 };
 

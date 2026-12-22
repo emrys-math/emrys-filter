@@ -121,13 +121,15 @@ auto const chain = Emrys::ContinuousTimeMarkovChain<Mode>::independent(
     *maneuverChain,
     *sensorChain);
 // The fix's noise is by the sensor's axis, and the motion by the
-// maneuver's: each names the axis it depends on.
+// maneuver's: each names the axis it depends on. The model sizes each
+// standard deviation by the fix's two coordinates.
 auto const gps = Emrys::measurementModel(
     Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(
         Emrys::byMode<Sensor>(
-            Emrys::when<Inlier>(inlier).weight(0.95),
-            Emrys::when<Outlier>(outlier).weight(0.05))));
+            Emrys::when<Inlier>(Emrys::StandardDeviation{1.0}).weight(0.95),
+            Emrys::when<Outlier>(Emrys::StandardDeviation{50.0})
+                .weight(0.05))));
 auto filter = Emrys::ImmFilter{
     chain,
     motion,

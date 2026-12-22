@@ -2911,12 +2911,53 @@ struct Cells : Emrys::Finite<2>
     Emrys::additiveNoise(Emrys::byMode<Sensor>(Emrys::when<Inlier>(makeNoise()), Emrys::when<Outlier>(makeOffset())));
 #endif
 
-#if defined(BY_MODE_NOISE_NOT_GAUSSIAN)  // static_assert: NamedArguments.h: additiveNoise(byMode<Axis>(...)) takes a
-                                         // GaussianParams per
-[[maybe_unused]] auto const noise = Emrys::additiveNoise(
-    Emrys::byMode<Sensor>(
-        Emrys::when<Inlier>(Eigen::Matrix2d::Identity().eval()),
-        Emrys::when<Outlier>(Eigen::Matrix2d::Identity().eval())
+#if defined(BY_MODE_NOISE_NOT_NOISE)  // static_assert: NamedArguments.h: additiveNoise(byMode<Axis>(...)) takes for
+                                      // each value
+[[maybe_unused]] auto const noise =
+    Emrys::additiveNoise(Emrys::byMode<Sensor>(Emrys::when<Inlier>(1.0), Emrys::when<Outlier>(100.0)));
+#endif
+
+#if defined(BY_MODE_NOISE_ROWS)  // static_assert: NamedArguments.h: each value's noise of
+                                 // additiveNoise(byMode<Axis>(...)) has
+[[maybe_unused]] auto const fix = Emrys::measurementModel(
+    [](auto const & x) {
+        return x.template head<2>().eval();
+    },
+    Emrys::additiveNoise(
+        Emrys::byMode<Sensor>(
+            Emrys::when<Inlier>(Eigen::Matrix2d::Identity().eval()),
+            Emrys::when<Outlier>(Emrys::Variance{Eigen::Vector3d::Ones()})
+        )
+    )
+);
+#endif
+
+#if defined(BY_MODE_NOISE_UNSIZED)  // static_assert: NamedArguments.h: a Variance or a StandardDeviation of a scalar
+                                    // sizes no noise
+[[maybe_unused]] auto const fix = Emrys::measurementModel(
+    [](auto const & x) {
+        return x.template head<2>().eval();
+    },
+    Emrys::additiveNoise(
+        Emrys::byMode<Sensor>(
+            Emrys::when<Inlier>(Emrys::StandardDeviation{1.0}),
+            Emrys::when<Outlier>(Emrys::StandardDeviation{10.0})
+        )
+    )
+);
+#endif
+
+#if defined(BY_MODE_NOISE_PROCESS)  // static_assert: ProcessModel.h: additiveNoise(byMode<Axis>(...)) is a measurement
+                                    // model's noise
+[[maybe_unused]] auto const step = Emrys::processModel(
+    [](auto const & x, auto) {
+        return x.eval();
+    },
+    Emrys::additiveNoise(
+        Emrys::byMode<Sensor>(
+            Emrys::when<Inlier>(Emrys::StandardDeviation{1.0}),
+            Emrys::when<Outlier>(Emrys::StandardDeviation{10.0})
+        )
     )
 );
 #endif

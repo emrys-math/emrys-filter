@@ -732,6 +732,10 @@ checkProcessNamedArguments()
         "a process model's noise is continuousNoise(), discretized over the step, or additiveNoise(), a fixed Q, not "
         "both"
     );
+    static_assert(
+        !isUnsizedModeNoise<typename Set::template Type<NamedArgumentKind::additiveNoise>>,
+        "additiveNoise(byMode<Axis>(...)) is a measurement model's noise, whose output space sizes it"
+    );
     return true;
 }
 

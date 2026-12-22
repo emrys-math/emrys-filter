@@ -1,11 +1,12 @@
-// ImmFilter and HybridGaussian ([switching-models], [unused-blocks], [imm], [fixed-step-models]):
-// collapsing over modes and by dimension, one mode is a Kalman filter, a hand-computed IMM step with Markov outlier
-// states, noise by mode axis read as memoryless outliers by a Kalman filter and matched by an IMM with a memoryless
-// chain, a measurement per value of a mode axis, fixed-step models fix the step and the method, the mode moves by the
-// chain over each step, fixed-step models take a continuous-time chain over their step, each mode propagates by its own
-// method, rejected modes lose their probability, a maneuver is detected, a cruise mode that resets the acceleration it
-// doesn't use hands the maneuvering mode none after a maneuver, a burst of outliers is ridden out, and a recursion of
-// the user's own runs the steps ([filters-and-recursions], [user-extension-points]).
+// ImmFilter and HybridGaussian ([switching-models], [unused-blocks], [imm], [fixed-step-models],
+// [zero-mean-gaussians]): collapsing over modes and by dimension, one mode is a Kalman filter, a hand-computed IMM step
+// with Markov outlier states, noise by mode axis read as memoryless outliers by a Kalman filter and matched by an IMM
+// with a memoryless chain, noise by mode axis given as a covariance or a spread, a measurement per value of a mode
+// axis, fixed-step models fix the step and the method, the mode moves by the chain over each step, fixed-step models
+// take a continuous-time chain over their step, each mode propagates by its own method, rejected modes lose their
+// probability, a maneuver is detected, a cruise mode that resets the acceleration it doesn't use hands the maneuvering
+// mode none after a maneuver, a burst of outliers is ridden out, and a recursion of the user's own runs the steps
+// ([filters-and-recursions], [user-extension-points]).
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -1531,6 +1532,49 @@ TEST(ImmFilter, ACruiseModeResetsTheAccelerationItDoesNotUse)
     }
     EXPECT_LT(reset.mergedAfterwards, 0.2);
     EXPECT_GT(held.mergedAfterwards, 0.5);
+}
+
+// Noise by mode axis given as a covariance and a spread is built by the measurement model that takes it: over the
+// output space the model's matrix fixes, which sizes a spread of a scalar, and else as many rows as a value's
+// covariance has, here a matrix sized at run time. Each update matches the one with the GaussianParams the arguments
+// stand for ([by-mode], [zero-mean-gaussians]).
+TEST(ImmFilter, NoiseByModeTakesACovarianceOrASpread)
+{
+    GaussianParams<State> const initial = makeGaussian(Vector4{0, 0, 10, 0}, Vector4{10, 10, 4, 4});
+    auto const chain = ContinuousTimeMarkovChain<Sensor>::persistent(0.1);
+    auto const modes = CategoricalParams<Sensor>::fromWeights(Sensor{}, Eigen::Vector2d{0.95, 0.05});
+    auto const gaussians = additiveNoise(
+        byMode<Sensor>(
+            when<Inlier>(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), R}).weight(0.9),
+            when<Outlier>(
+                GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{100, 0}, {0, 100}}}
+            ).weight(0.1)
+        )
+    );
+    auto const bySpace = additiveNoise(
+        byMode<Sensor>(when<Inlier>(R).weight(0.9), when<Outlier>(Emrys::StandardDeviation{10.0}).weight(0.1))
+    );
+    Eigen::MatrixXd const sizedR = R;
+    auto const byRows = additiveNoise(
+        byMode<Sensor>(when<Inlier>(sizedR).weight(0.9), when<Outlier>(Emrys::Variance{100.0}).weight(0.1))
+    );
+    Eigen::Vector2d const z{9.0, 1.5};
+    Eigen::Vector2d const zeroBias = Eigen::Vector2d::Zero();
+    auto run = [&](auto const & fix) {
+        auto filter = ImmFilter{chain, makeModel(quiet), HybridParams{modes, initial}};
+        filter.propagate(timeStep);
+        EXPECT_TRUE(filter.update(fix));
+        return filter.state().toDensity()->collapsed();
+    };
+    auto const reference = run(observeFix(z, gaussians));
+    for (auto const & built :
+         {run(observeFix(z, bySpace)),
+          run(makeBiasedFixWith(z, zeroBias, gaussians)),
+          run(makeBiasedFixWith(z, zeroBias, byRows))})
+    {
+        EXPECT_LE((built.mean() - reference.mean()).norm(), 1e-12);
+        EXPECT_LE((built.covarianceLower() - reference.covarianceLower()).norm(), 1e-12);
+    }
 }
 
 // With the sensor state as the mode and a 50-unit bias on five consecutive fixes, the outlier

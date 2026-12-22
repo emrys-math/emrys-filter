@@ -957,6 +957,17 @@ noiseFits(AdditiveNoise<Parts...> const *)
     return (noisePartFits<Out>(static_cast<std::remove_cvref_t<Parts> const *>(nullptr)) && ...);
 }
 
+/** \returns whether noise by mode axis held unsized covers the output space \a Out, as the ModeNoise the model
+ * builds of it over \a Out (sizedModeNoise())
+ */
+template <typename Out, typename Noise>
+[[nodiscard]] consteval bool
+noiseFits(UnsizedModeNoise<Noise> const *)
+{
+    using Sized = decltype(sizedModeNoise<Out>(std::declval<UnsizedModeNoise<Noise> const &>()));
+    return noiseFits<Out>(static_cast<Sized const *>(nullptr));
+}
+
 /** Checks what a measurement model of the function \a F and the named arguments \a Set can be checked for
  * before it meets a state: that a function whose parameters its type gives takes one of the three
  * forms, and that additive noise has a row for each difference coordinate of an output space known
@@ -997,6 +1008,40 @@ checkMeasurementFunction()
         );
     }
     return true;
+}
+
+/** \returns \a namedArgument, one of the named arguments \a Set of a measurement model of the function \a F, as the
+ * model holds it: noise by mode axis held unsized built into its ModeNoise over the model's output space where that is
+ * known before the model meets a state (sizedModeNoise(), knownOutputType()), and any other as it is [by-mode]
+ */
+template <typename F, typename Set, typename N>
+[[nodiscard]] decltype(auto)
+heldNamedArgument(N && namedArgument)
+{
+    if constexpr (isUnsizedModeNoise<std::remove_cvref_t<N>>)
+    {
+        return sizedModeNoise<typename decltype(knownOutputType<F, Set>())::type>(namedArgument);
+    }
+    else
+    {
+        return std::forward<N>(namedArgument);
+    }
+}
+
+/** \returns the MeasurementFunction of \a function, which makes an \a F, with \a namedArguments as the model holds
+ * them (heldNamedArgument())
+ */
+template <typename F, typename G, typename... NamedArguments>
+[[nodiscard]] auto
+measurementFunctionOf(G && function, NamedArguments &&... namedArguments)
+{
+    using Set = NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
+    return MeasurementFunction<
+        F,
+        std::remove_cvref_t<decltype(heldNamedArgument<F, Set>(std::forward<NamedArguments>(namedArguments)))>...>{
+        std::forward<G>(function),
+        heldNamedArgument<F, Set>(std::forward<NamedArguments>(namedArguments))...
+    };
 }
 
 }  // namespace internal
@@ -1095,10 +1140,10 @@ measurementModel(F && function, NamedArguments &&... namedArguments)
         using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
         static_assert(internal::checkMeasurementNamedArguments<Set>());
         static_assert(internal::checkMeasurementFunction<std::decay_t<F>, Set>());
-        return MeasurementFunction<std::decay_t<F>, std::remove_cvref_t<NamedArguments>...>{
+        return internal::measurementFunctionOf<std::decay_t<F>>(
             std::forward<F>(function),
             std::forward<NamedArguments>(namedArguments)...
-        };
+        );
     }
 }
 
@@ -1124,10 +1169,10 @@ measurementModelOfMatrix(Matrix && matrix, NamedArguments &&... namedArguments)
     using Set = internal::NamedArgumentSet<std::remove_cvref_t<NamedArguments>...>;
     static_assert(internal::checkMeasurementNamedArguments<Set>());
     static_assert(internal::checkMeasurementFunction<internal::LinearFunction<Plain>, Set>());
-    return MeasurementFunction<internal::LinearFunction<Plain>, std::remove_cvref_t<NamedArguments>...>{
+    return internal::measurementFunctionOf<internal::LinearFunction<Plain>>(
         internal::LinearFunction<Plain>{Plain{std::forward<Matrix>(matrix)}},
         std::forward<NamedArguments>(namedArguments)...
-    };
+    );
 }
 
 }  // namespace internal
@@ -1165,30 +1210,23 @@ measurementModelOfColumns(Columns<Placed...> columns, NamedArguments &&... named
             std::remove_cvref_t<decltype(space)>,
             std::remove_cvref_t<NamedArguments>...>;
         static_assert(internal::checkMeasurementFunction<Function, Set>());
-        return MeasurementFunction<
-            Function,
-            std::remove_cvref_t<decltype(read)>,
-            std::remove_cvref_t<decltype(space)>,
-            std::remove_cvref_t<NamedArguments>...>{
+        return measurementFunctionOf<Function>(
             Function{std::move(columns)},
             read,
             space,
             std::forward<NamedArguments>(namedArguments)...
-        };
+        );
     }
     else
     {
         using Set =
             internal::NamedArgumentSet<std::remove_cvref_t<decltype(read)>, std::remove_cvref_t<NamedArguments>...>;
         static_assert(internal::checkMeasurementFunction<Function, Set>());
-        return MeasurementFunction<
-            Function,
-            std::remove_cvref_t<decltype(read)>,
-            std::remove_cvref_t<NamedArguments>...>{
+        return measurementFunctionOf<Function>(
             Function{std::move(columns)},
             read,
             std::forward<NamedArguments>(namedArguments)...
-        };
+        );
     }
 }
 
@@ -1245,12 +1283,10 @@ measurementModel(NamedArguments &&... namedArguments)
                 [](auto && function, auto &&... made) {
                     using Set = internal::NamedArgumentSet<std::remove_cvref_t<decltype(made)>...>;
                     static_assert(internal::checkMeasurementNamedArguments<Set>());
-                    return MeasurementFunction<
-                        std::remove_cvref_t<decltype(function)>,
-                        std::remove_cvref_t<decltype(made)>...>{
+                    return internal::measurementFunctionOf<std::remove_cvref_t<decltype(function)>>(
                         std::forward<decltype(function)>(function),
                         std::forward<decltype(made)>(made)...
-                    };
+                    );
                 },
                 affineArgument,
                 others
