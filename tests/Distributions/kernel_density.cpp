@@ -3,7 +3,7 @@
 // degenerate particles fail, the view checks its set [view-stamp], and samples match the estimate, in a
 // batch or one draw at a time [allocation].
 
-#include <EmrysFilter/Distributions/KernelDensity.h>
+#include <EmrysFilter/Distributions/ParticleSet.h>
 
 #include <gtest/gtest.h>
 

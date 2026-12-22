@@ -53,7 +53,6 @@
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/InverseGamma.h>
 #include <EmrysFilter/Distributions/InverseWishart.h>
-#include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/Params.h>

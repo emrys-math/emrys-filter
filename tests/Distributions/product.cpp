@@ -10,7 +10,6 @@
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
-#include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/Product.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>

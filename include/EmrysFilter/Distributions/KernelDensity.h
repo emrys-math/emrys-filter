@@ -2,8 +2,9 @@
 
 /** \file
  * KernelDensity: the %Gaussian kernel density estimate over a ParticleSet, the read-only view
- * that ParticleSet::toDensity() returns, with its draws. Included by ParticleSet.h at its end;
- * include either. Read Fitting.h next.
+ * that ParticleSet::toDensity() returns, with its draws. ParticleSet.h includes it: include that.
+ * This header declares ParticleSet without defining it, so that the two headers include in one
+ * direction. Read Fitting.h next.
  */
 
 #include <cstddef>
@@ -23,8 +24,6 @@
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
-// NOLINTNEXTLINE(misc-header-include-cycle): ParticleSet.h includes this header last, to complete toDensity()
-#include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/Statistics.h>
@@ -32,6 +31,12 @@
 
 namespace Emrys
 {
+
+// Defined in ParticleSet.h, which includes this header; a KernelDensity is instantiated only after it.
+struct SharedKernel;
+
+template <Space Space_, typename Kernels_, RealScalar Scalar_, typename Allocator_>
+class ParticleSet;
 
 /** \ingroup Distributions
  * \brief %Gaussian kernel density estimate over a ParticleSet.

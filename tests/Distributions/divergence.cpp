@@ -10,7 +10,6 @@
 #include <EmrysFilter/Distributions/Hybrid.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
-#include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>

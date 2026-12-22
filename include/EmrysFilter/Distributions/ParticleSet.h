@@ -5,9 +5,8 @@
  * weights and particles, insert() and erase() on a resizable block, and a kernel bandwidth shared by
  * the particles (SharedKernel) or a kernel per particle (DiagonalKernels, FullKernels); the particles
  * a resampler's function per child reads and writes, ParentParticle and ChildParticle, and their
- * batches; its marginal view ParticleSetMarginal; and Silverman's bandwidth. KernelDensity.h completes
- * toDensity() and is included at the end. The particle filter's state [upkeep]. Read
- * KernelDensity.h next.
+ * batches; its marginal view ParticleSetMarginal; and Silverman's bandwidth. It includes KernelDensity.h, the
+ * view toDensity() returns. The particle filter's state [upkeep]. Read KernelDensity.h next.
  */
 
 #include <algorithm>
@@ -41,6 +40,7 @@
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
+#include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
@@ -101,9 +101,6 @@ class ParentBatch;
 
 template <typename Set, bool WritesWeights, bool WritesKernels>
 class ChildBatch;
-
-template <Space Space_, RealScalar Scalar_, typename Allocator_>
-class KernelDensity;
 
 template <typename Source, typename Selection, typename SubSpace>
 class ParticleSetMarginal;
@@ -3677,10 +3674,6 @@ silvermanBandwidth(P && policy, ParticleSet<Space, Kernels, Scalar, Allocator> c
 }
 
 }  // namespace Emrys
-
-// KernelDensity completes ParticleSet::toDensity(); it includes this header first.
-// NOLINTNEXTLINE(misc-header-include-cycle): the cycle is this completion, which #pragma once ends
-#include <EmrysFilter/Distributions/KernelDensity.h>
 
 #ifndef EMRYS_FILTER_NO_IO
 

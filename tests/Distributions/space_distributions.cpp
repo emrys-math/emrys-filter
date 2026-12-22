@@ -4,7 +4,6 @@
 
 #include <EmrysFilter/Distributions/Fitting.h>
 #include <EmrysFilter/Distributions/Mixture.h>
-#include <EmrysFilter/Distributions/KernelDensity.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 
