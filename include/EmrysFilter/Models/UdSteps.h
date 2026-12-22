@@ -855,7 +855,9 @@ propagateInPlace(
 }
 
 /** The U-D form's fixed-step propagation reads the model's root of the noise, whose columns it stacks with unit
- * weights, which a filter in that form keeps (decisions.md [fixed-step-models]).
+ * weights, which a filter in that form keeps (decisions.md [fixed-step-models]). A cache of the noise's own U-D
+ * factors would gain nothing: modifiedWeightedGramSchmidt() takes a root's columns with unit weights as it takes the
+ * factors' columns with theirs.
  */
 template <typename Space, typename Scalar>
 inline constexpr StepCaches stepCachesRead<UdGaussianParams<Space, Scalar>> =

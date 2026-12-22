@@ -29,18 +29,26 @@ namespace Emrys
  * Propagation factorizes \f$ F U D U^T F^T + Q \f$ by the modified weighted Gram-Schmidt algorithm on
  * \f$ [\,F U \;\; C\,] \f$ with the weights of \f$ D \f$ and of the noise's columns \f$ C \f$
  * (\ref Thornton1976 "Thornton (1976)", Section 3.3), with \f$ F \f$ the model's transition or the step's Jacobian,
- * or under a sigma-point method on the weighted deviations of points spread from a root of the covariance. The
- * update folds a measurement in one scalar at a time by the update of \ref Bierman1977 "Bierman (1977)" (as given in
+ * or under a sigma-point method on the weighted deviations of points spread from the form's own axes,
+ * \f$ U D^{1/2} \f$ as the factors give it, unless the method names others [sigma-point-axes]. The update folds a
+ * measurement in one scalar at a time by the update of \ref Bierman1977 "Bierman (1977)" (as given in
  * \ref Thornton1976 "Thornton (1976)", Section 2.5), after the measurement's noise has been made diagonal by its own
  * factors (\ref Ramos2022 "Ramos et al. (2022)", Appendix III.D), with \f$ H \f$ and \f$ S_0 \f$ the statistical
  * linearization of the measurement by its own method [covariance-update-forms]. Neither step subtracts covariances
  * or takes a square root of the state's factors, and no entry of \f$ D \f$ becomes negative, so the covariance stays
  * positive semidefinite where the covariance form's subtraction can lose that, which is the case of a measurement
  * far more precise than the prior. It is the alternative to SqrtKalmanFilter, which triangularizes arrays by
- * Householder reflections and keeps the covariance positive semidefinite too. On the example of
- * \ref Thornton1976 "Thornton (1976)", Section 2.6, two precise measurements of a state known poorly, in \c float,
- * this filter's covariance agrees with the one computed in \c double to rounding, and the square-root filter's
- * does not (tests/Filters/ud_filter.cpp measures both).
+ * Householder reflections and keeps the covariance positive semidefinite too. Their rounding differs: the
+ * square-root update triangularizes an array that holds the prior's root beside the noise's, so its error is
+ * relative to the larger of the two, while Bierman's update forms each new entry of \f$ D \f$ as
+ * \f$ d_j \alpha_{j-1} / \alpha_j \f$, a product and a quotient of sums of terms that are not negative, so its error
+ * is relative to each entry. On the example of \ref Thornton1976 "Thornton (1976)", Section 2.6, two precise
+ * measurements of a state known poorly, in \c float, this filter's covariance agrees with the one computed in
+ * \c double to rounding, and the square-root filter's keeps about half the digits (tests/Filters/ud_filter.cpp
+ * measures both). Neither form is the more accurate on every such measurement: in \c float, on the ranging
+ * benchmark's first update, from a prior of metres to far more precise ranges, this filter's mean strays further from
+ * the \c double filter's than the square-root filter's does, and over the updates after it neither form stays the
+ * more accurate (\c emrys_filter_kfcore_benchmark).
  *
  * propagate() returns a \c std::expected, empty only when an Unscented with a negative center weight leaves the
  * propagated covariance indefinite; update() returns one too, empty when a scalar's innovation has no variance

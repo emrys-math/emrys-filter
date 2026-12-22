@@ -58,7 +58,9 @@ struct UdAccess;
  * alternative where a square root is costly, and the form of a filter whose measurements arrive as scalars.
  *
  * Only the part of \f$ U \f$ above its diagonal is kept of a matrix passed in: the diagonal is set to one and what is
- * below it to zero. No entry of \f$ D \f$ may be negative. A zero in \f$ D \f$ makes the covariance singular:
+ * below it to zero. No entry of \f$ D \f$ may be negative, which the constructors and setUd() assert rather than
+ * return as an error: no step of a filter makes one, so one can come only from the caller. A zero in \f$ D \f$ makes
+ * the covariance singular:
  * covariance() and covarianceRoot() still succeed, and precision(), precisionRoot(), and toDensity() return
  * GaussianError::NotPositiveDefinite.
  *
