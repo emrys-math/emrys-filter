@@ -1,8 +1,9 @@
 // GaussianMixtureFilter ([mixture-filter], [fixed-step-models]): deduction and accessors, a fixed-step
 // model fixes the step and the method, one component matches KalmanFilter under every method, components are reweighted
 // by their likelihoods, Keep matches the exact posterior under mixture noise, an ambiguity is carried until a
-// measurement resolves it, Gate drops components and rejects when none survive, and Keep with truncation rides out
-// injected outliers.
+// measurement resolves it, Gate drops components and rejects when none survive, Keep with truncation rides out
+// injected outliers, and a policy of the user's own adds by move, by copy, or by constructor arguments
+// ([zero-mean-gaussians]).
 
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Filters/MixtureFilter.h>
@@ -997,8 +998,9 @@ TEST(GaussianMixtureFilter, UserRecursionRunsAFixedStepModelAndRecordsAJoint)
     EXPECT_TRUE(timed.propagate(timeStep));
 }
 
-// A policy of the user's own that adds a branch's component by copy, as a const reference, leaves the same components
-// and weights as one that adds it by move, and leaves the branch intact for the policy to read again.
+// A policy of the user's own that adds a branch's component by copy, as a const reference, or by the arguments of its
+// constructor, a mean and a covariance built in the filter's space, leaves the same components and weights as one that
+// adds it by move, and leaves the branch intact for the policy to read again.
 TEST(GaussianMixtureFilter, APolicyMayAddAComponentByCopy)
 {
     auto noise = GaussianMixtureParams<Linear<2>>{2};
@@ -1028,11 +1030,23 @@ TEST(GaussianMixtureFilter, APolicyMayAddAComponentByCopy)
             }
         }
     };
+    auto const byArguments = [](auto && branches, auto & out) {
+        for (auto & branch : branches)
+        {
+            if (branch.component == 0)
+            {
+                out.add(branch.logWeight, branch.posterior.mean(), branch.posterior.covarianceLower());
+            }
+        }
+    };
     auto moved = initial;
     auto copied = initial;
+    auto built = initial;
     auto const movedResult = moved.update(fix, byMove);
     auto const copiedResult = copied.update(fix, byCopy);
-    ASSERT_TRUE(movedResult && copiedResult);
+    auto const builtResult = built.update(fix, byArguments);
+    ASSERT_TRUE(movedResult && copiedResult && builtResult);
+    ASSERT_EQ(built.state().size(), 2);
     ASSERT_EQ(copied.state().size(), 2);
     ASSERT_EQ(moved.state().size(), copied.state().size());
     for (Eigen::Index i = 0; i < 2; ++i)
@@ -1040,6 +1054,9 @@ TEST(GaussianMixtureFilter, APolicyMayAddAComponentByCopy)
         EXPECT_EQ(copied.state()[i].logWeight, moved.state()[i].logWeight);
         EXPECT_EQ(copied.state()[i].component.mean(), moved.state()[i].component.mean());
         EXPECT_EQ(copied.state()[i].component.covarianceLower(), moved.state()[i].component.covarianceLower());
+        EXPECT_EQ(built.state()[i].logWeight, moved.state()[i].logWeight);
+        EXPECT_EQ(built.state()[i].component.mean(), moved.state()[i].component.mean());
+        EXPECT_EQ(built.state()[i].component.covarianceLower(), moved.state()[i].component.covarianceLower());
     }
     EXPECT_EQ(copiedResult->logLikelihood(), movedResult->logLikelihood());
 }

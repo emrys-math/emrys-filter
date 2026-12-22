@@ -1,7 +1,8 @@
 // Inserting into and erasing from a resizable block of every form of the Gaussian, in the parameters each stores
 // (#109): the square-root form's root, the U-D form's factors, the information form's precision, and the
 // square-root information form's data array. Each form's insert() of entries that are an affine function of the
-// state, insert() of independent entries, and erase() is compared with GaussianParams's, which forms the covariance
+// state, insert() of independent entries, by a covariance, a diagonal, or a StandardDeviation ([zero-mean-gaussians]),
+// and erase() is compared with GaussianParams's, which forms the covariance
 // and cross-covariance directly, before, between, and after the existing elements; erasing what was inserted
 // restores the state; a noiseless insertion is singular in the root forms and has no precision in the information
 // forms; and an information form erases a block with no information by its pseudo-inverse. Headers under test:
@@ -194,6 +195,24 @@ TYPED_TEST(FormInsertion, AnIndependentInsertAgreesWithTheCovarianceForm)
         expected.template insert<Landmarks>(element, landmarkMean(), landmarkNoise());
         form.template insert<Landmarks>(element, landmarkMean(), landmarkNoise());
         expectAgrees(expected, form, 1e-10);
+    }
+}
+
+// Each form inserts entries given their spread, a StandardDeviation or a diagonal, as GaussianParams's insert() of the
+// dense covariance they stand for gives them ([zero-mean-gaussians]).
+TYPED_TEST(FormInsertion, AnInsertTakesASpreadOrADiagonal)
+{
+    auto const variances = Eigen::Vector3d{0.25, 0.25, 0.25};
+    for (Eigen::Index element = 0; element <= 2; ++element)
+    {
+        auto expected = prior();
+        auto bySpread = convert<TypeParam>(expected);
+        auto byDiagonal = convert<TypeParam>(expected);
+        expected.template insert<Landmarks>(element, landmarkMean(), Eigen::Matrix3d(variances.asDiagonal()));
+        bySpread.template insert<Landmarks>(element, landmarkMean(), Emrys::StandardDeviation{0.5});
+        byDiagonal.template insert<Landmarks>(element, landmarkMean(), variances.asDiagonal());
+        expectAgrees(expected, bySpread, 1e-10);
+        expectAgrees(expected, byDiagonal, 1e-10);
     }
 }
 

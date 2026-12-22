@@ -4,7 +4,8 @@
 // which a Gaussian mixture built by hand confirms, as does merging two entries of a mixture; and a
 // mixture of hybrids has the density and moments of the Gaussian mixture it flattens to. The square-root and U-D
 // forms are components too, whose collapse, density, merge, and marginals are the covariance form's, and the
-// information forms are not.
+// information forms are not. A square-root mixture builds its components from that form's constructor arguments
+// ([zero-mean-gaussians]).
 // Tolerances are rounding on sums of a few terms.
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/Component.h>
@@ -744,6 +745,23 @@ TEST(Component, AMixtureOfSqrtFormsHasTheCovarianceFormsDensity)
     EXPECT_NEAR(squareRoot.begin()->logWeight, covariance.begin()->logWeight, 1e-12);
     Eigen::Matrix2d const merged = covariance.begin()->component.covarianceLower().selfadjointView<Eigen::Lower>();
     EXPECT_LT((covarianceOf(squareRoot.begin()->component) - merged).norm(), 1e-12);
+}
+
+// A mixture of another form builds its components from that form's constructor arguments: a square-root mixture adds
+// a mean and a root, and a mean and a StandardDeviation, which becomes the root ([zero-mean-gaussians]).
+TEST(Component, ASqrtMixtureAddsFromTheFormsArguments)
+{
+    auto mixture = MixtureParams<SqrtGaussian<Plane>>{Plane{}};
+    auto const root = Eigen::Matrix2d{{2.0, 0.0}, {0.5, 1.0}};
+    mixture.add(0.0, Eigen::Vector2d{1.0, 2.0}, root);
+    mixture.add(0.0, Eigen::Vector2d{3.0, 4.0}, Emrys::StandardDeviation{Eigen::Vector2d{0.5, 3.0}});
+    ASSERT_EQ(mixture.size(), 2);
+    EXPECT_EQ(mixture[0].component.root(), root);
+    EXPECT_EQ(mixture[1].component.mean(), (Eigen::Vector2d{3.0, 4.0}));
+    EXPECT_EQ(mixture[1].component.root(), Eigen::Matrix2d(Eigen::Vector2d{0.5, 3.0}.asDiagonal()));
+    mixture.setComponent(0, Emrys::Variance{4.0});
+    EXPECT_EQ(mixture[0].component.mean(), Eigen::Vector2d::Zero());
+    EXPECT_EQ(mixture[0].component.root(), 2.0 * Eigen::Matrix2d::Identity());
 }
 
 // factorize() reports a factor with a zero on its diagonal, which a mixture names by component.

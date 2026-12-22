@@ -1459,6 +1459,17 @@ private:
         {
             add(weight, ComponentType(component));
         }
+
+        /** Adds the component built from \a args in the filter's space, as MixtureParams::add() builds one, with
+         * log-weight \a weight among the branches.
+         */
+        template <typename... Args>
+            requires std::constructible_from<ComponentType, typename ComponentType::SpaceType const &, Args...>
+        void
+        add(Scalar weight, Args &&... args)
+        {
+            add(weight, ComponentType{filter.m_posterior.space(), std::forward<Args>(args)...});
+        }
     };
 
     /** \returns the log of the posterior probability of the branches the component \a update

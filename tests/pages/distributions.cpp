@@ -94,7 +94,6 @@ TEST(PagesDistributions, AZeroMeanGaussianIsGivenByItsSpread) {
     auto const space =
         State{Position{}, Attitude{}, GyroBias{}, Landmarks{Landmark{}, 3}};
     Eigen::Vector2d const fix{4.0, -2.0};
-    Eigen::Matrix2d const fixCovariance{{1.0, 0.2}, {0.2, 2.0}};
     Eigen::Matrix2d const landmarkCovariance{{9.0, 0.0}, {0.0, 4.0}};
 
     // snippet: zero-mean
@@ -103,8 +102,8 @@ TEST(PagesDistributions, AZeroMeanGaussianIsGivenByItsSpread) {
         Emrys::GaussianParams<GyroBias>{Emrys::StandardDeviation{0.01}};
     auto const prior = Emrys::Product{
         space,
-        // The arguments of GaussianParams: a mean and a covariance.
-        Emrys::on<Position>(fix, fixCovariance),
+        // The arguments of GaussianParams: a mean, 2 m on each axis.
+        Emrys::on<Position>(fix, Emrys::StandardDeviation{2.0}),
         // The identity attitude, 0.1 rad on each axis.
         Emrys::on<Attitude>(Emrys::StandardDeviation{0.1}),
         Emrys::on<GyroBias>(bias),
@@ -120,6 +119,8 @@ TEST(PagesDistributions, AZeroMeanGaussianIsGivenByItsSpread) {
     EXPECT_NEAR(moments.covarianceLower()(2, 2), 0.01, 1e-15);
     EXPECT_NEAR(moments.covarianceLower()(5, 5), 1e-4, 1e-18);
     EXPECT_EQ(moments.covarianceLower()(11, 11), 4.0);
+    EXPECT_EQ(moments.covarianceLower()(0, 0), 4.0);
+    EXPECT_EQ(moments.covarianceLower()(1, 0), 0.0);
 }
 
 }  // namespace

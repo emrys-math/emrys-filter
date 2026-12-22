@@ -1,6 +1,7 @@
 // A zero-mean Gaussian from its covariance alone ([zero-mean-gaussians]): each form of the Gaussian takes one argument,
 // a matrix of its own kind, a Variance, or a StandardDeviation, with or without its space, and has the identity of its
-// space as its mean, a resizable space sized by the argument; a Product builds the factor that on() and onEach() give
+// space as its mean, a resizable space sized by the argument; each form takes a mean with a Variance or a
+// StandardDeviation too, a resizable space sized by the mean; a Product builds the factor that on() and onEach() give
 // it from one such argument or from the arguments of GaussianParams, in the block's space, on selected repetitions too.
 // Headers under test: Distributions/ZeroMean.h, the constructors of the five forms, and Distributions/Product.h.
 
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <type_traits>
 
 #include "relative_difference.h"
@@ -104,6 +106,31 @@ expectEachForm(Argument const & argument, Eigen::Matrix3d const & covariance)
     }
 }
 
+/// Checks that each of the five forms, built from \a mean and \a spread, has \a mean and \a covariance, the
+/// information forms with the mean as their reference point.
+template <typename Space, typename Spread>
+void
+expectEachFormWithMean(Eigen::Vector3d const & mean, Spread const & spread, Eigen::Matrix3d const & covariance)
+{
+    auto const moments = GaussianParams<Space>{mean, spread};
+    auto const root = SqrtGaussianParams<Space>{mean, spread};
+    auto const ud = UdGaussianParams<Space>{mean, spread};
+    auto const info = InfoGaussianParams<Space>{mean, spread};
+    auto const sqrtInfo = SqrtInfoGaussianParams<Space>{Space{}, mean, spread};
+    EXPECT_EQ(moments.mean(), mean);
+    EXPECT_EQ(root.mean(), mean);
+    EXPECT_EQ(ud.mean(), mean);
+    EXPECT_EQ(info.reference(), mean);
+    EXPECT_EQ(info.infoVector(), Eigen::Vector3d::Zero());
+    EXPECT_EQ(sqrtInfo.reference(), mean);
+    EXPECT_EQ(sqrtInfo.whitenedOffset(), Eigen::Vector3d::Zero());
+    for (Eigen::MatrixXd const & formed :
+         {covarianceOf(moments), covarianceOf(root), covarianceOf(ud), covarianceOf(info), covarianceOf(sqrtInfo)})
+    {
+        EXPECT_LT(relativeDifference(formed, covariance), 1e-14);
+    }
+}
+
 }  // namespace
 
 // A Variance or a StandardDeviation, a scalar for every axis or a vector of one per axis, is the covariance of each
@@ -179,6 +206,46 @@ TEST(ZeroMeanGaussian, TheMeanIsTheIdentityOfTheSpace)
     EXPECT_EQ(covarianceOf(sqrtInfoFromSpace), Eigen::MatrixXd::Identity(2, 2));
 }
 
+// A mean followed by a Variance or a StandardDeviation is a Gaussian about that mean in each form, after the space or
+// without it: the covariance form holds the variances, the square-root form the standard deviations as its root, the
+// U-D form U = I and the variances, and the information forms the mean as their reference with a zero information
+// vector or whitened offset. A unit quaternion's spread is over its three differences, and a resizable space takes its
+// size from the mean.
+TEST(ZeroMeanGaussian, EachFormTakesAMeanWithItsSpread)
+{
+    auto const mean = Eigen::Vector3d{1.0, -2.0, 3.0};
+    expectEachFormWithMean<Bias>(mean, Variance{0.25}, Eigen::Matrix3d(0.25 * Eigen::Matrix3d::Identity()));
+    auto const variances = Eigen::Matrix3d(Eigen::Vector3d{1.0, 4.0, 9.0}.asDiagonal());
+    expectEachFormWithMean<Bias>(mean, StandardDeviation{Eigen::Vector3d{1.0, 2.0, 3.0}}, variances);
+
+    auto const root = SqrtGaussianParams<Bias>{Bias{}, mean, StandardDeviation{Eigen::Vector3d{1.0, 2.0, 3.0}}};
+    EXPECT_EQ(root.root(), Eigen::Matrix3d(Eigen::Vector3d{1.0, 2.0, 3.0}.asDiagonal()));
+    auto const ud = UdGaussianParams<Bias>{Bias{}, mean, Variance{Eigen::Vector3d{1.0, 4.0, 9.0}}};
+    EXPECT_EQ(ud.ud().unitUpper, Eigen::Matrix3d::Identity());
+    EXPECT_EQ(ud.ud().diagonal, (Eigen::Vector3d{1.0, 4.0, 9.0}));
+    auto const sqrtInfo = SqrtInfoGaussianParams<Bias>{mean, StandardDeviation{2.0}};
+    EXPECT_EQ(sqrtInfo.infoRoot(), Eigen::Matrix3d(0.5 * Eigen::Matrix3d::Identity()));
+
+    // A quarter turn about z: four values and three differences.
+    auto const turn = Eigen::Vector4d{0.0, 0.0, std::sqrt(0.5), std::sqrt(0.5)};
+    auto const attitude = GaussianParams<Attitude>{turn, StandardDeviation{0.1}};
+    EXPECT_LT(relativeDifference(Eigen::VectorXd(attitude.mean()), Eigen::VectorXd(turn)), 1e-15);
+    EXPECT_LT(relativeDifference(covarianceOf(attitude), Eigen::MatrixXd(0.01 * Eigen::Matrix3d::Identity())), 1e-15);
+    auto const infoAttitude = InfoGaussianParams<Attitude>{Attitude{}, turn, Variance{0.01}};
+    EXPECT_LT(relativeDifference(Eigen::VectorXd(infoAttitude.reference()), Eigen::VectorXd(turn)), 1e-15);
+
+    auto const fromMean = GaussianParams<Landmarks>{Eigen::VectorXd::LinSpaced(5, 1.0, 5.0), Variance{2.0}};
+    EXPECT_EQ(fromMean.valueDimension(), 5);
+    EXPECT_EQ(covarianceOf(fromMean), Eigen::MatrixXd(2.0 * Eigen::MatrixXd::Identity(5, 5)));
+    auto const fromSpace = UdGaussianParams<Landmarks>{
+        Landmarks{2},
+        Eigen::Vector2d{1.0, 2.0},
+        StandardDeviation{Eigen::Vector2d{1.0, 3.0}}
+    };
+    EXPECT_EQ(fromSpace.valueDimension(), 2);
+    EXPECT_EQ(covarianceOf(fromSpace), Eigen::MatrixXd(Eigen::Vector2d{1.0, 9.0}.asDiagonal()));
+}
+
 // on() of one argument gives a Product the zero-mean Gaussian of it, in the block's space, beside a factor of its own;
 // on() of several builds GaussianParams from them, the mean and the covariance.
 TEST(ZeroMeanGaussian, AProductBuildsItsFactors)
@@ -201,6 +268,19 @@ TEST(ZeroMeanGaussian, AProductBuildsItsFactors)
     expectedCovariance.block<3, 3>(2, 2) = 0.01 * Eigen::Matrix3d::Identity();
     expectedCovariance.bottomRightCorner<3, 3>() = Eigen::Vector3d{1e-4, 2e-4, 3e-4}.asDiagonal();
     EXPECT_LT(relativeDifference(lowerOf(moments), expectedCovariance), 1e-15);
+
+    // on() of a mean and its spread builds GaussianParams from them.
+    auto const spread = Product{
+        State{},
+        on<Position>(Eigen::Vector2d{1.0, 2.0}, StandardDeviation{3.0}),
+        on<Attitude>(Variance{0.01}),
+        on<Bias>(Eigen::Vector3d{0.1, 0.2, 0.3}, Variance{Eigen::Vector3d{1e-4, 2e-4, 3e-4}})
+    };
+    auto const spreadMoments = spread.moments();
+    expectedMean.tail<3>() = Eigen::Vector3d{0.1, 0.2, 0.3};
+    EXPECT_EQ(spreadMoments.mean(), expectedMean);
+    expectedCovariance.topLeftCorner<2, 2>() = 9.0 * Eigen::Matrix2d::Identity();
+    EXPECT_LT(relativeDifference(lowerOf(spreadMoments), expectedCovariance), 1e-15);
 }
 
 // onEach() of one argument places the zero-mean Gaussian on every repetition, and on() and onEach() of selected

@@ -2,7 +2,8 @@
 // [forwarded-matrices]): log-density and moments against references, weight scale invariance, effective sample size,
 // error reporting that names the failing component, and the editing operations (remove, merged, merge, split, removeIf,
 // the prunes, the merges by the cost of Runnalls (2007), normalize, assign, append, resize) that upkeep and the
-// filters build on, the lineage those operations keep for the mixture smoother ([smoothing]), and the view checks
+// filters build on, the lineage those operations keep for the mixture smoother ([smoothing]), add() and
+// setComponent() built from the component's constructor arguments ([zero-mean-gaussians]), and the view checks
 // and death tests Gaussian has [view-stamp].
 
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -1115,6 +1116,48 @@ TEST(GaussianMixtureParams, MovesRvalueMeanAndCov)
     mixture.setCovariance(added, std::move(newCov));
     EXPECT_EQ(mixture[added].component.mean().data(), meanData);
     EXPECT_EQ(mixture[added].component.covarianceLower().data(), covData);
+}
+
+// add() and setComponent() build the component from what its constructors take after the space ([zero-mean-gaussians]):
+// a mean and a covariance, dense or diagonal, a mean and a Variance or a StandardDeviation, a spread alone about a zero
+// mean, or moments; a mixture's and an entry's setCovariance() take a diagonal, as GaussianParams::setCovariance()
+// does.
+TEST(GaussianMixtureParams, AddAndSetComponentForwardToTheConstructor)
+{
+    auto mixture = Mixture2{};
+    auto const mean = Eigen::Vector2d{1.0, -1.0};
+    mixture.add(0.0, mean, Emrys::StandardDeviation{2.0});
+    mixture.add(0.0, mean, Eigen::Vector2d{1.0, 4.0}.asDiagonal());
+    mixture.add(0.0, Emrys::Variance{Eigen::Vector2d{2.0, 3.0}});
+    mixture.add(0.0, Emrys::Moments<Linear<2>>{mean, Eigen::Matrix2d::Identity()});
+    ASSERT_EQ(mixture.size(), 4);
+    EXPECT_EQ(mixture[0].component.mean(), mean);
+    EXPECT_EQ(mixture[0].component.covarianceLower(), 4.0 * Eigen::Matrix2d::Identity());
+    EXPECT_EQ(mixture[1].component.covarianceLower(), Eigen::Matrix2d(Eigen::Vector2d{1.0, 4.0}.asDiagonal()));
+    EXPECT_EQ(mixture[2].component.mean(), Eigen::Vector2d::Zero());
+    EXPECT_EQ(mixture[2].component.covarianceLower(), Eigen::Matrix2d(Eigen::Vector2d{2.0, 3.0}.asDiagonal()));
+    EXPECT_EQ(mixture[3].component.covarianceLower(), Eigen::Matrix2d::Identity());
+
+    mixture.setComponent(0, Eigen::Vector2d{5.0, 6.0}, Emrys::Variance{0.5});
+    EXPECT_EQ(mixture[0].component.mean(), (Eigen::Vector2d{5.0, 6.0}));
+    EXPECT_EQ(mixture[0].component.covarianceLower(), 0.5 * Eigen::Matrix2d::Identity());
+    mixture.setCovariance(1, Eigen::Vector2d{7.0, 8.0}.asDiagonal());
+    EXPECT_EQ(mixture[1].component.covarianceLower(), Eigen::Matrix2d(Eigen::Vector2d{7.0, 8.0}.asDiagonal()));
+
+    mixture.forEach([&](auto & entry) {
+        if (entry.index() == 2)
+        {
+            entry.setComponent(mean, Emrys::StandardDeviation{Eigen::Vector2d{1.0, 3.0}});
+        }
+        else if (entry.index() == 3)
+        {
+            entry.setCovariance(Eigen::Vector2d{2.0, 2.0}.asDiagonal());
+        }
+    });
+    EXPECT_EQ(mixture[2].component.mean(), mean);
+    EXPECT_EQ(mixture[2].component.covarianceLower(), Eigen::Matrix2d(Eigen::Vector2d{1.0, 9.0}.asDiagonal()));
+    EXPECT_EQ(mixture[3].component.covarianceLower(), 2.0 * Eigen::Matrix2d::Identity());
+    EXPECT_EQ(mixture.lineage().size(), 0);
 }
 
 // Before startLineage() a mixture has no lineage; after it each component is its own parent, a

@@ -2,7 +2,8 @@
 // [fixed-step-models], [likelihood-measurements]): an update given a block matches the Kalman update, grids order their
 // cells, shared and per-point covariances match a Kalman filter per cell, a fixed-step model matches the step,
 // collapsing over cells, localization on a fine grid, cell-dependent Jacobians, gates reject contradicted cells, cells
-// with covariances of their own, which serve the collapse and no update, a range that considers a block of the rest
+// with covariances of their own, which serve the collapse and no update, a shared cell covariance given by its spread
+// [zero-mean-gaussians], a range that considers a block of the rest
 // [consider-states], and PointMassFilter matches the Bayes posterior under both covariance forms, takes a
 // measurement known only by its likelihood, which leaves a Rao-Blackwellized grid's Gaussians alone, deduces its
 // defaults, and covers periodic and bounded coordinates. With a switching model, each cell holds a hybrid and is an
@@ -492,6 +493,36 @@ TEST(RbPointMassFilter, AGateRejectsCellsAMeasurementContradicts)
     EXPECT_EQ(filter.state().conditional(0).mean(), before);
     EXPECT_EQ(filter.state().size(), 1);
     EXPECT_EQ(filter.state().logWeight(0), 0.0);
+}
+
+// A shared cell covariance is given as a covariance, dense or diagonal, or by a Variance or a StandardDeviation over
+// the block, which the grid holds as the dense diagonal of the variances; given nothing or std::nullopt, the cells are
+// point masses ([zero-mean-gaussians]).
+TEST(RbPointMassFilter, ASharedCellCovarianceTakesItsSpread)
+{
+    auto const centers = Eigen::Matrix<double, 2, 3>{{-5, 0, 8}, {2, 0, -3}};
+    auto const bySpread = pointGrid<State, Position>(centers, Emrys::StandardDeviation{0.5});
+    static_assert(std::is_same_v<decltype(bySpread)::CellCovarianceType, SharedCovariance>);
+    EXPECT_EQ(bySpread.cellCovariance(1), 0.25 * Eigen::Matrix2d::Identity());
+    auto const byDiagonal = pointGrid<State, Position>(centers, Eigen::Vector2d{1.0, 2.0}.asDiagonal());
+    EXPECT_EQ(byDiagonal.cellCovariance(0), Eigen::Matrix2d(Eigen::Vector2d{1.0, 2.0}.asDiagonal()));
+    auto const byMatrix = pointGrid<State, Position>(centers, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.5}});
+    EXPECT_EQ(byMatrix.cellCovariance(2), (Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.5}}));
+    EXPECT_FALSE((pointGrid<State, Position>(centers).hasCellCovariance()));
+    EXPECT_FALSE((pointGrid<State, Position>(centers, std::nullopt).hasCellCovariance()));
+
+    // A regular grid's cells, each uniform over its extent, have the variances of the spacing squared over 12.
+    auto const spacing = Eigen::Vector2d{1.0, 2.0};
+    auto const regular = regularGrid<State, Position>(
+        Eigen::Vector2d{-5, 0},
+        spacing,
+        {3, 1},
+        Emrys::Variance{spacing.array().square() / 12.0}
+    );
+    static_assert(std::is_same_v<decltype(regular)::CellCovarianceType, SharedCovariance>);
+    EXPECT_TRUE(
+        regular.cellCovariance(0).isApprox(Eigen::Matrix2d(Eigen::Vector2d{1.0 / 12.0, 4.0 / 12.0}.asDiagonal()))
+    );
 }
 
 // pointGrid() with a covariance per cell leaves each cell's update the Kalman update given its center,

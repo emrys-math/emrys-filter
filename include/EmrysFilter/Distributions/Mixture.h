@@ -45,6 +45,7 @@
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/Statistics.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Indexing.h>
 #include <EmrysFilter/Spaces/Selection.h>
@@ -829,6 +830,20 @@ public:
             MixtureParams::assignComponent(m_entry, std::forward<C>(component));
         }
 
+        /** Replaces the entry's component with the one built from \a args in its space,
+         * <tt>ComponentType{space, args...}</tt>, as MixtureParams::add() builds one.
+         */
+        template <typename... Args>
+            requires std::constructible_from<ComponentType, SpaceType const &, Args...>
+        void
+        setComponent(Args &&... args)
+        {
+            MixtureParams::assignComponent(
+                m_entry,
+                ComponentType{m_entry.component.space(), std::forward<Args>(args)...}
+            );
+        }
+
         /** \returns \a f called with the entry's component, to change it in place, as a filter's
          * step does; \a f must keep the component's space, which is asserted after
          */
@@ -874,7 +889,7 @@ public:
         }
 
         /** Sets the component's covariance; see GaussianParams::setCovariance(). */
-        template <MatrixExpression Cov>
+        template <CovarianceExpression Cov>
             requires(isGaussian<ComponentType>)
         void
         setCovariance(Cov && cov)
@@ -1157,16 +1172,20 @@ public:
      * cross-covariance \a cross with each component's existing entries. See
      * GaussianParams::insertWithCross().
      */
-    template <typename Path, typename MeanDerived, typename CovDerived, typename CrossDerived>
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov, typename CrossDerived>
         requires(isGaussian<ComponentType>)
     void
     insertWithCross(
         Index element,
         Eigen::MatrixBase<MeanDerived> const & mean,
-        Eigen::MatrixBase<CovDerived> const & cov,
+        Cov const & given,
         Eigen::MatrixBase<CrossDerived> const & cross
     )
     {
+        auto const & cov = internal::denseInsertedCovariance<Path, SpaceType, Scalar, MatrixType::MaxRowsAtCompileTime>(
+            given,
+            mean.size()
+        );
         m_stamp.touchShape();
         static_cast<void>(internal::growBlock<Path>(m_space, element, mean.size()));
         for (auto & entry : m_entries)
@@ -1175,17 +1194,23 @@ public:
         }
     }
 
-    /** insertWithCross() of entries independent of the existing ones, with covariance \a cov. */
-    template <typename Path, typename MeanDerived, typename CovDerived>
+    /** insertWithCross() of entries independent of the existing ones, with covariance \a cov: dense or diagonal, or a
+     * Variance or a StandardDeviation, as GaussianParams::insert() takes it.
+     */
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov>
         requires(isGaussian<ComponentType>)
     void
-    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Cov const & given)
     {
+        auto const & cov = internal::denseInsertedCovariance<Path, SpaceType, Scalar, MatrixType::MaxRowsAtCompileTime>(
+            given,
+            mean.size()
+        );
         using Cross = internal::MatrixOf<
             Scalar,
             Eigen::Dynamic,
             Eigen::Dynamic,
-            CovDerived::MaxRowsAtCompileTime,
+            std::remove_cvref_t<decltype(cov)>::MaxRowsAtCompileTime,
             MomentsType::MatrixType::MaxColsAtCompileTime>;
         insertWithCross<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
     }
@@ -1306,26 +1331,18 @@ public:
         return size() - 1;
     }
 
-    /** Appends the %Gaussian with \a moments. \returns the index of its entry. */
-    Index
-    add(Scalar logWeight, MomentsType moments)
-        requires(isGaussian<ComponentType>)
-    {
-        EMRYS_FILTER_ASSERT(
-            moments.valueDimension() == valueDimension() && moments.differenceDimension() == differenceDimension()
-        );
-        return add(logWeight, ComponentType{m_space, std::move(moments)});
-    }
-
-    /** add() of the %Gaussian with mean \a mean and covariance \a cov, moving either one passed as
-     * an rvalue of the stored type.
+    /** Appends the component built from \a args in the mixture's space, <tt>ComponentType{space(), args...}</tt>, with
+     * log-weight \a logWeight: whatever the component's constructors take after a space, such as a mean and a
+     * covariance, dense or diagonal, a mean and a Variance or a StandardDeviation, or moments
+     * (decisions.md [zero-mean-gaussians]): <tt>mixture.add(std::log(0.5), mean, StandardDeviation{0.1})</tt>.
+     * \returns the index of its entry.
      */
-    template <MatrixExpression Mean, MatrixExpression Cov>
-        requires(isGaussian<ComponentType>)
+    template <typename... Args>
+        requires std::constructible_from<ComponentType, SpaceType const &, Args...>
     Index
-    add(Scalar logWeight, Mean && mean, Cov && cov)
+    add(Scalar logWeight, Args &&... args)
     {
-        return add(logWeight, MomentsType{std::forward<Mean>(mean), std::forward<Cov>(cov)});
+        return add(logWeight, ComponentType{m_space, std::forward<Args>(args)...});
     }
 
     /** Removes entry \a i by moving the last entry into its place. */
@@ -1343,6 +1360,15 @@ public:
     {
         EMRYS_FILTER_ASSERT(component.space() == m_space && "the component must be in the mixture's space");
         assignComponent(mutableAt(i), std::move(component));
+    }
+
+    /** Replaces component \a i with the one built from \a args in the mixture's space, as add() builds one. */
+    template <typename... Args>
+        requires std::constructible_from<ComponentType, SpaceType const &, Args...>
+    void
+    setComponent(Index i, Args &&... args)
+    {
+        setComponent(i, ComponentType{m_space, std::forward<Args>(args)...});
     }
 
     /** Sets the mean and covariance of %Gaussian \a i to \a moments. */
@@ -1363,7 +1389,7 @@ public:
     }
 
     /** Sets the covariance of %Gaussian \a i; see GaussianParams::setCovariance(). */
-    template <MatrixExpression Cov>
+    template <CovarianceExpression Cov>
         requires(isGaussian<ComponentType>)
     void
     setCovariance(Index i, Cov && cov)

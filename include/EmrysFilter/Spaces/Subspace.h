@@ -398,6 +398,21 @@ growBlock(Space & space, Eigen::Index element, Eigen::Index rows)
     };
 }
 
+/** \returns the number of difference coordinates of \a rows value coordinates, whole elements, of the elementwise
+ * block named by \a Path in a space of type \a Space: the rows of differences growBlock() would give them
+ */
+template <typename Path, typename Space>
+[[nodiscard]] Eigen::Index
+insertedDifferenceCount(Eigen::Index rows)
+{
+    using Block =
+        std::remove_pointer_t<std::tuple_element_t<2, decltype(locateElementwise<Path>(std::declval<Space &>()))>>;
+    constexpr Eigen::Index elementSize = Block::ValueDimensionStep;
+    constexpr Eigen::Index differenceElementSize = SizedAs<true, Block>::ValueDimensionStep;
+    EMRYS_FILTER_ASSERT(rows % elementSize == 0 && "insert whole elements");
+    return rows / elementSize * differenceElementSize;
+}
+
 /** Shrinks the elementwise block named by \a Path by \a elements elements starting at its
  * element \a element. \returns the rows they occupied, in values and in differences.
  */

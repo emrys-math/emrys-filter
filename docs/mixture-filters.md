@@ -111,11 +111,11 @@ auto noise = Emrys::GaussianMixtureParams<Position>{};
 noise.add(
     std::log(0.8),
     Eigen::Vector2d::Zero(),
-    Eigen::Matrix2d::Identity());
+    Emrys::StandardDeviation{1.0});
 noise.add(
     std::log(0.2),
     Eigen::Vector2d::Zero(),
-    100.0 * Eigen::Matrix2d::Identity());
+    Emrys::StandardDeviation{10.0});
 auto const gps = Emrys::measurementModel(
     Emrys::affine(Emrys::on<Position>(Eigen::Matrix2d::Identity())),
     Emrys::additiveNoise(noise));

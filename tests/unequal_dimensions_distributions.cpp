@@ -1,7 +1,8 @@
 // A space whose values have more coordinates than its differences, the unit quaternion of
 // tests/unequal_dimensions.h, through spaces, Gaussians, their marginals and conditionals, whose
 // covariances are carried to the tangent space at the moved mean ([covariance-reset]), samples, particle
-// sets, kernel densities, mixtures, a resizable block of quaternions, and products of independent
+// sets, kernel densities, mixtures, a resizable block of quaternions, inserted by a spread over their differences
+// ([zero-mean-gaussians]), and products of independent
 // factors over them and over a pose. The quaternion is the library's ([unit-quaternion]). The filters are in
 // unequal_dimensions_filters.cpp and the transforms and a user-written space in unequal_dimensions_transforms.cpp.
 
@@ -234,6 +235,52 @@ TEST(UnequalDimensions, InsertAndEraseAResizableBlock)
     EXPECT_EQ(g.differenceDimension(), 5);
     EXPECT_TRUE((g.covarianceLower().bottomRightCorner<3, 3>().isApprox(0.2 * Eigen::Matrix3d::Identity())));
     EXPECT_DOUBLE_EQ(g.covarianceLower()(2, 0), 0.0);
+}
+
+// insert() and insertWithCross() take the new entries' covariance as a Variance or a StandardDeviation, over their
+// differences, three per quaternion landmark and not four, or as a diagonal; a mixture inserts into each component
+// alike ([zero-mean-gaussians]).
+TEST(UnequalDimensions, InsertTakesASpreadOverTheDifferences)
+{
+    auto g = GaussianParams<Map>{
+        Map{Position{}, Landmarks{Landmark{}, 0}},
+        Eigen::Vector2d{1.0, 2.0},
+        Eigen::Matrix2d::Identity()
+    };
+    auto const two =
+        Eigen::Matrix<double, 8, 1>{(Eigen::Matrix<double, 8, 1>() << turned, Quaternion<double>::UnitW()).finished()};
+    g.insert<Landmarks>(0, two, Emrys::StandardDeviation{0.3});
+    EXPECT_EQ(g.differenceDimension(), 8);
+    EXPECT_TRUE(
+        (g.covarianceLower().bottomRightCorner<6, 6>().isApprox(0.09 * Eigen::Matrix<double, 6, 6>::Identity()))
+    );
+    EXPECT_EQ((g.covarianceLower().block<6, 2>(2, 0)), (Eigen::Matrix<double, 6, 2>::Zero()));
+
+    auto cross = Eigen::Matrix<double, 3, 8>::Zero().eval();
+    cross(0, 0) = 0.1;
+    g.insertWithCross<Landmarks>(2, turned, Emrys::Variance{Eigen::Vector3d{0.1, 0.2, 0.3}}, cross);
+    EXPECT_EQ(g.differenceDimension(), 11);
+    EXPECT_TRUE((g.covarianceLower().bottomRightCorner<3, 3>().isApprox(
+        Eigen::Matrix3d(Eigen::Vector3d{0.1, 0.2, 0.3}.asDiagonal())
+    )));
+    EXPECT_DOUBLE_EQ(g.covarianceLower()(8, 0), 0.1);
+
+    g.insert<Landmarks>(0, turned, Eigen::Vector3d{0.4, 0.5, 0.6}.asDiagonal());
+    EXPECT_TRUE(g.marginal<Landmarks>(0).copy().covarianceLower().isApprox(
+        Eigen::Matrix3d(Eigen::Vector3d{0.4, 0.5, 0.6}.asDiagonal())
+    ));
+
+    auto mixture = GaussianMixtureParams<Map>{Map{Position{}, Landmarks{Landmark{}, 0}}};
+    mixture.add(0.0, Eigen::Vector2d{1.0, 2.0}, Emrys::Variance{1.0});
+    mixture.add(0.0, Eigen::Vector2d{3.0, 4.0}, Emrys::Variance{2.0});
+    mixture.insert<Landmarks>(0, turned, Emrys::StandardDeviation{0.3});
+    for (auto const & entry : mixture)
+    {
+        EXPECT_EQ(entry.component.differenceDimension(), 5);
+        EXPECT_TRUE(
+            (entry.component.covarianceLower().bottomRightCorner<3, 3>().isApprox(0.09 * Eigen::Matrix3d::Identity()))
+        );
+    }
 }
 
 // The full covariance of \a moments, from its lower triangle.

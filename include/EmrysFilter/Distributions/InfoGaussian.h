@@ -257,6 +257,33 @@ public:
         : InfoGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}
 
+    /** Constructs the %Gaussian from \a mean and \a spread, a Variance or a StandardDeviation of a scalar for every
+     * axis or a vector of one entry per axis, about the mean as its reference point, with a zero information vector and
+     * the diagonal of the inverse variances as its precision, each of which must be positive, in a default space sized
+     * by the mean (decisions.md [zero-mean-gaussians]).
+     */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+        requires internal::SizedByLength<Space_>
+    InfoGaussianParams(Mean && mean, Spread const & spread)
+        : InfoGaussianParams{
+              std::in_place,
+              internal::spaceFittedToMean(Space_{}, mean),
+              std::forward<Mean>(mean),
+              spread
+          }
+    {}
+
+    /** InfoGaussianParams(mean, spread) in \a space, which is resized to fit the mean if it has one resizable block. */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+    InfoGaussianParams(Space_ space, Mean && mean, Spread const & spread)
+        : InfoGaussianParams{
+              std::in_place,
+              internal::spaceFittedToMean(std::move(space), mean),
+              std::forward<Mean>(mean),
+              spread
+          }
+    {}
+
     /** \returns the number of coordinates of a value (see \ref Spaces) */
     [[nodiscard]] Index
     valueDimension() const
@@ -429,17 +456,22 @@ public:
     }
 
     /** insert() of entries independent of the existing ones, with mean \a mean, which becomes their
-     * reference, and covariance \a cov, of which only the lower triangle is read.
+     * reference, and covariance \a cov, of which only the lower triangle is read: dense or diagonal, or a Variance or
+     * a StandardDeviation, as the constructors take it.
      */
-    template <typename Path, typename MeanDerived, typename CovDerived>
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov>
     void
-    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Cov const & given)
     {
+        auto const & cov = internal::denseInsertedCovariance<Path, Space_, Scalar, MaxDifferenceDimensionAtCompileTime>(
+            given,
+            mean.size()
+        );
         using Jacobian = internal::MatrixOf<
             Scalar,
             Eigen::Dynamic,
             Eigen::Dynamic,
-            CovDerived::MaxRowsAtCompileTime,
+            std::remove_cvref_t<decltype(cov)>::MaxRowsAtCompileTime,
             MaxDifferenceDimensionAtCompileTime>;
         insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
     }
@@ -773,6 +805,20 @@ private:
         : m_reference{internal::zeroMeanIn<Scalar_>(space)}
         , m_infoMatrix{internal::zeroMeanMatrix<internal::DiagonalOf::precisions, MatrixType>(
               std::forward<Given>(given),
+              Emrys::differenceDimension(space)
+          )}
+        , m_infoVector{DifferenceVectorType::Zero(Emrys::differenceDimension(space))}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
+
+    /** The %Gaussian of \a mean and \a spread in \a space, already sized for them. */
+    template <typename Mean, typename Spread>
+    InfoGaussianParams(std::in_place_t, Space_ space, Mean && mean, Spread const & spread)
+        : m_reference{std::forward<Mean>(mean)}
+        , m_infoMatrix{internal::zeroMeanMatrix<internal::DiagonalOf::precisions, MatrixType>(
+              spread,
               Emrys::differenceDimension(space)
           )}
         , m_infoVector{DifferenceVectorType::Zero(Emrys::differenceDimension(space))}

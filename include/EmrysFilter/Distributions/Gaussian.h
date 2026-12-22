@@ -562,6 +562,27 @@ public:
         : GaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}
 
+    /** Constructs a %Gaussian from \a mean and \a spread, a Variance or a StandardDeviation of a scalar for every axis
+     * or a vector of one entry per axis, whose covariance is the diagonal of its variances, in a default space sized
+     * by the mean (decisions.md [zero-mean-gaussians]): <tt>GaussianParams<State>{mean, StandardDeviation{0.1}}</tt>.
+     */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+        requires internal::SizedByLength<Space_>
+    GaussianParams(Mean && mean, Spread const & spread)
+        : GaussianParams{std::in_place, internal::spaceFittedToMean(Space_{}, mean), std::forward<Mean>(mean), spread}
+    {}
+
+    /** GaussianParams(mean, spread) in \a space, which is resized to fit the mean if it has one resizable block. */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+    GaussianParams(Space_ space, Mean && mean, Spread const & spread)
+        : GaussianParams{
+              std::in_place,
+              internal::spaceFittedToMean(std::move(space), mean),
+              std::forward<Mean>(mean),
+              spread
+          }
+    {}
+
     /** Copies the data and any valid factorization. Views of \a other do not see the copy. */
     GaussianParams(GaussianParams const & other)
         : m_moments{other.m_moments}
@@ -669,19 +690,24 @@ public:
      * is every form's.
      *
      * An element is one repetition of a Repeated block, or one coordinate of a resizable
-     * Linear or Periodic block; \a mean holds one or more whole elements.
+     * Linear or Periodic block; \a mean holds one or more whole elements. \a cov is a covariance,
+     * dense or diagonal, or a Variance or a StandardDeviation, as the constructors take it.
      */
-    template <typename Path, typename MeanDerived, typename CovDerived, typename CrossDerived>
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov, typename CrossDerived>
     void
     insertWithCross(
         Index element,
         Eigen::MatrixBase<MeanDerived> const & mean,
-        Eigen::MatrixBase<CovDerived> const & cov,
+        Cov const & given,
         Eigen::MatrixBase<CrossDerived> const & cross
     )
     {
         m_stamp.touchShape();
         EMRYS_FILTER_ASSERT(cross.cols() == differenceDimension());
+        auto const & cov = internal::denseInsertedCovariance<Path, Space_, Scalar, MaxDifferenceDimensionAtCompileTime>(
+            given,
+            mean.size()
+        );
         auto const rows = internal::growBlock<Path>(m_space, element, mean.size());
         EMRYS_FILTER_ASSERT(
             cov.rows() == rows.differenceCount && cov.cols() == rows.differenceCount
@@ -737,16 +763,22 @@ public:
         insertWithCross<Path>(element, mean, cov, cross);
     }
 
-    /** insert() of entries independent of the existing ones, with covariance \a cov. */
-    template <typename Path, typename MeanDerived, typename CovDerived>
+    /** insert() of entries independent of the existing ones, with covariance \a cov: dense or
+     * diagonal, or a Variance or a StandardDeviation, as insertWithCross() takes it.
+     */
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov>
     void
-    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Cov const & given)
     {
+        auto const & cov = internal::denseInsertedCovariance<Path, Space_, Scalar, MaxDifferenceDimensionAtCompileTime>(
+            given,
+            mean.size()
+        );
         using Cross = internal::MatrixOf<
             Scalar,
             Eigen::Dynamic,
             Eigen::Dynamic,
-            CovDerived::MaxRowsAtCompileTime,
+            std::remove_cvref_t<decltype(cov)>::MaxRowsAtCompileTime,
             MomentsType::MatrixType::MaxColsAtCompileTime>;
         insertWithCross<Path>(element, mean, cov, Cross::Zero(cov.rows(), differenceDimension()));
     }
@@ -1204,6 +1236,15 @@ private:
     template <typename Given>
     GaussianParams(std::in_place_t, Space_ space, Given && given)
         : m_moments{internal::zeroMeanIn<Scalar_>(space), internal::zeroMeanCovariance<Scalar_, DifferenceDimensionAtCompileTime, MaxDifferenceDimensionAtCompileTime>(std::forward<Given>(given), Emrys::differenceDimension(space))}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
+
+    /** The %Gaussian of \a mean and \a spread in \a space, already sized for them. */
+    template <typename Mean, typename Spread>
+    GaussianParams(std::in_place_t, Space_ space, Mean && mean, Spread const & spread)
+        : m_moments{std::forward<Mean>(mean), internal::diagonalFrom<internal::DiagonalOf::variances, Scalar_, DifferenceDimensionAtCompileTime, MaxDifferenceDimensionAtCompileTime>(spread, Emrys::differenceDimension(space))}
         , m_space{std::move(space)}
     {
         fitSpace();

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <expected>
 #include <cmath>
 #include <cstddef>
@@ -35,6 +36,7 @@
 #include <EmrysFilter/Distributions/Params.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Statistics.h>
+#include <EmrysFilter/Distributions/ZeroMean.h>
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/Space.h>
 #include <EmrysFilter/Spaces/Subspace.h>
@@ -172,6 +174,36 @@ template <typename Path>
 struct IsGridCells<GridCells<Path>> : std::true_type
 {};
 
+/** The covariance matrix of a cell of the block named by the path \a P, in \a Scalar. */
+template <typename P, typename Scalar>
+using CellMatrix = typename Moments<PathTag<P>, Scalar>::MatrixType;
+
+/** \returns \a given, a CellCovarianceArgument, as the \a Matrix over \a n difference coordinates of the block, or
+ * none: a \c std::optional as it is, \c std::nullopt as none, a covariance as a dense matrix, and a Variance or a
+ * StandardDeviation as the dense diagonal of its variances
+ */
+template <typename Matrix, typename T>
+[[nodiscard]] std::optional<Matrix>
+cellCovarianceOf(T const & given, [[maybe_unused]] Eigen::Index n)
+{
+    if constexpr (std::same_as<T, std::optional<Matrix>>)
+    {
+        return given;
+    }
+    else if constexpr (std::same_as<T, std::nullopt_t>)
+    {
+        return std::nullopt;
+    }
+    else if constexpr (VarianceArgument<T>)
+    {
+        return zeroMeanMatrix<DiagonalOf::variances, Matrix>(given, n);
+    }
+    else
+    {
+        return Matrix(given);
+    }
+}
+
 }  // namespace internal
 
 /** \ingroup Distributions
@@ -186,7 +218,8 @@ struct IsGridCells<GridCells<Path>> : std::true_type
  *
  * A cell may also have a covariance about its center: by default none, making each cell a point
  * mass. With \a CellCovariance_ SharedCovariance there is at most one, the same for every cell,
- * such as \f$ \mathrm{diag}(s^2 / 12) \f$ for a grid with spacing \f$ s \f$. With
+ * such as \f$ \mathrm{diag}(s^2 / 12) \f$ for a grid with spacing \f$ s \f$, given as a covariance, dense or
+ * diagonal, or by a Variance or a StandardDeviation, as <tt>Variance{spacing.array().square() / 12}</tt>. With
  * PerPointCovariance, each cell has its own, as cells of different sizes do (an irregular set of
  * points, or a latitude-longitude grid). See RbPointMassFilter for what a cell covariance does and
  * doesn't account for.
@@ -261,20 +294,23 @@ public:
     );
 
     /** Points in \a space with \a centers, one column per value of \a cells in flat-index order, and
-     * \a cellCovariance, every cell's covariance about its center (none by default). The centers are
+     * \a cellCovariance, every cell's covariance about its center (none by default): a covariance, dense or
+     * diagonal, a Variance or a StandardDeviation, or a \c std::optional of a covariance. The centers are
      * copied into the grid's storage, so a map over a buffer of one's own passes them without
      * allocating.
      */
-    template <typename CentersDerived>
+    template <
+        typename CentersDerived,
+        internal::CellCovarianceArgument<PinnedMatrix> Cell = std::optional<PinnedMatrix>>
     PointGrid(
         Space_ space,
         Cells_ cells,
         Eigen::MatrixBase<CentersDerived> const & centers,
-        std::optional<PinnedMatrix> cellCovariance = {},
+        Cell const & cellCovariance = {},
         Allocator_ const & allocator = {}
     )
         requires(Shared && !Regular)
-        : PointGrid{Parts{}, std::move(space), std::move(cells), listOf(cellCovariance), allocator}
+        : PointGrid{Parts{}, std::move(space), std::move(cells), cellCovariance, allocator}
     {
         setCenters(centers);
     }
@@ -300,18 +336,19 @@ public:
     /** A regular grid in \a space over \a cells, whose cell with coordinates \f$ c \f$ (see
      * DiscreteProduct::coordinates()) has its center at \f$ \mathit{first} + c \, \mathit{spacing} \f$,
      * each coordinate scaling its axis's spacing, and \a cellCovariance, every cell's covariance
-     * about its center (none by default).
+     * about its center (none by default), as PointGrid(space, cells, centers, cellCovariance) takes it.
      */
+    template <internal::CellCovarianceArgument<PinnedMatrix> Cell = std::optional<PinnedMatrix>>
     PointGrid(
         Space_ space,
         Cells_ cells,
         PinnedVector first,
         PinnedVector spacing,
-        std::optional<PinnedMatrix> cellCovariance = {},
+        Cell const & cellCovariance = {},
         Allocator_ const & allocator = {}
     )
         requires(Shared && Regular)
-        : PointGrid{Parts{}, std::move(space), std::move(cells), listOf(cellCovariance), allocator}
+        : PointGrid{Parts{}, std::move(space), std::move(cells), cellCovariance, allocator}
     {
         setGeometry(std::move(first), std::move(spacing));
     }
@@ -481,11 +518,18 @@ private:
     struct Parts
     {};
 
-    /** \returns \a covariance as a list of zero or one covariances, borrowed from it */
-    [[nodiscard]] static std::span<PinnedMatrix const>
-    listOf(std::optional<PinnedMatrix> const & covariance)
+    /** Stores \a space and \a cells, and \a cellCovariance, a CellCovarianceArgument, over the block's differences as
+     * the one covariance of every cell, if it gives one, through \a allocator; the centers or geometry follow.
+     */
+    template <typename Cell>
+    PointGrid(Parts, Space_ space, Cells_ cells, Cell const & cellCovariance, Allocator_ const & allocator)
+        : PointGrid{Parts{}, std::move(space), std::move(cells), std::span<PinnedMatrix const>{}, allocator}
     {
-        return covariance ? std::span<PinnedMatrix const>{&*covariance, 1} : std::span<PinnedMatrix const>{};
+        if (auto covariance = internal::cellCovarianceOf<PinnedMatrix>(cellCovariance, pinnedDifferenceRows().size))
+        {
+            checkCovariance(*covariance);
+            m_cellCovariances.push_back(std::move(*covariance));
+        }
     }
 
     /** Stores \a space, \a cells, and \a cellCovariances, none, one, or one per cell, through
@@ -569,17 +613,23 @@ private:
  * one per column, with cells (<tt>PointCells\<P\></tt>) numbered in column order, and each cell's covariance about its
  * center \a cellCovariance (none by default), stored through \a allocator
  */
-template <typename P, Space S, typename Derived, typename Allocator = DefaultAllocator>
+template <
+    typename P,
+    Space S,
+    typename Derived,
+    typename Cell = std::optional<internal::CellMatrix<P, typename Derived::Scalar>>,
+    typename Allocator = DefaultAllocator>
+    requires internal::CellCovarianceArgument<Cell, internal::CellMatrix<P, typename Derived::Scalar>>
 [[nodiscard]] auto
 pointGrid(
     S space,
     Eigen::MatrixBase<Derived> const & centers,
-    std::optional<typename Moments<internal::PathTag<P>, typename Derived::Scalar>::MatrixType> cellCovariance = {},
+    Cell const & cellCovariance = {},
     Allocator const & allocator = {}
 )
 {
     using Grid = PointGrid<S, P, PointCells<P>, SharedCovariance, typename Derived::Scalar, Allocator>;
-    return Grid{std::move(space), PointCells<P>{centers.cols()}, centers, std::move(cellCovariance), allocator};
+    return Grid{std::move(space), PointCells<P>{centers.cols()}, centers, cellCovariance, allocator};
 }
 
 /** \ingroup Distributions
@@ -604,15 +654,21 @@ pointGrid(
  * pointGrid(space, centers, ...) in the FixedSizeSpace \a S, named as the first template argument:
  * <tt>pointGrid<State, Position>(centers)</tt> (decisions.md [space-storage]).
  */
-template <FixedSizeSpace S, typename P, typename Derived, typename Allocator = DefaultAllocator>
+template <
+    FixedSizeSpace S,
+    typename P,
+    typename Derived,
+    typename Cell = std::optional<internal::CellMatrix<P, typename Derived::Scalar>>,
+    typename Allocator = DefaultAllocator>
+    requires internal::CellCovarianceArgument<Cell, internal::CellMatrix<P, typename Derived::Scalar>>
 [[nodiscard]] auto
 pointGrid(
     Eigen::MatrixBase<Derived> const & centers,
-    std::optional<typename Moments<internal::PathTag<P>, typename Derived::Scalar>::MatrixType> cellCovariance = {},
+    Cell const & cellCovariance = {},
     Allocator const & allocator = {}
 )
 {
-    return pointGrid<P>(S{}, centers, std::move(cellCovariance), allocator);
+    return pointGrid<P>(S{}, centers, cellCovariance, allocator);
 }
 
 /** \ingroup Distributions
@@ -653,15 +709,21 @@ regularCells(std::array<Eigen::Index, D> const & counts)
  * (<tt>marginal<GridAxis<Position, 0>>()</tt>). A GridGaussian over the grid allocates through
  * \a allocator.
  */
-template <typename P, Space S, typename FirstDerived, typename SpacingDerived, typename Allocator = DefaultAllocator>
+template <
+    typename P,
+    Space S,
+    typename FirstDerived,
+    typename SpacingDerived,
+    typename Cell = std::optional<internal::CellMatrix<P, typename FirstDerived::Scalar>>,
+    typename Allocator = DefaultAllocator>
+    requires internal::CellCovarianceArgument<Cell, internal::CellMatrix<P, typename FirstDerived::Scalar>>
 [[nodiscard]] auto
 regularGrid(
     S space,
     Eigen::MatrixBase<FirstDerived> const & first,
     Eigen::MatrixBase<SpacingDerived> const & spacing,
     std::array<Eigen::Index, std::size_t(internal::PathTag<P>::FixedValueDimension)> const & counts,
-    std::optional<typename Moments<internal::PathTag<P>, typename FirstDerived::Scalar>::MatrixType> cellCovariance =
-        {},
+    Cell const & cellCovariance = {},
     Allocator const & allocator = {}
 )
 {
@@ -672,7 +734,7 @@ regularGrid(
         internal::regularCells<typename Grid::CellsType>(counts),
         typename Grid::PinnedVector{first},
         typename Grid::PinnedVector{spacing},
-        std::move(cellCovariance),
+        cellCovariance,
         allocator
     };
 }
@@ -715,18 +777,19 @@ template <
     typename P,
     typename FirstDerived,
     typename SpacingDerived,
+    typename Cell = std::optional<internal::CellMatrix<P, typename FirstDerived::Scalar>>,
     typename Allocator = DefaultAllocator>
+    requires internal::CellCovarianceArgument<Cell, internal::CellMatrix<P, typename FirstDerived::Scalar>>
 [[nodiscard]] auto
 regularGrid(
     Eigen::MatrixBase<FirstDerived> const & first,
     Eigen::MatrixBase<SpacingDerived> const & spacing,
     std::array<Eigen::Index, std::size_t(internal::PathTag<P>::FixedValueDimension)> const & counts,
-    std::optional<typename Moments<internal::PathTag<P>, typename FirstDerived::Scalar>::MatrixType> cellCovariance =
-        {},
+    Cell const & cellCovariance = {},
     Allocator const & allocator = {}
 )
 {
-    return regularGrid<P>(S{}, first, spacing, counts, std::move(cellCovariance), allocator);
+    return regularGrid<P>(S{}, first, spacing, counts, cellCovariance, allocator);
 }
 
 /** \ingroup Distributions

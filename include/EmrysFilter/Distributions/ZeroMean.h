@@ -1,13 +1,15 @@
 #pragma once
 
 /** \file
- * What the five forms of the %Gaussian share to be built zero-mean from one argument, and what a Product shares with
- * them to place one by on() or onEach() (decisions.md [zero-mean-gaussians]): the identity of the space as the mean,
- * a default space sized by the argument, and the compile errors for a bare scalar, a bare vector, and a space with no
+ * What the five forms of the %Gaussian share to be built zero-mean from one argument, or from a mean and a Variance or
+ * a StandardDeviation, and what a Product shares with them to place one by on() or onEach() (decisions.md
+ * [zero-mean-gaussians]): the identity of the space as the mean, a default space sized by the argument or the mean, the
+ * covariance of entries an insert() adds, and the compile errors for a bare scalar, a bare vector, and a space with no
  * identity. Everything here is in `internal`. Read Gaussian.h next.
  */
 
 #include <concepts>
+#include <optional>
 #include <type_traits>
 
 #include <Eigen/Core>
@@ -20,6 +22,7 @@
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Group.h>
 #include <EmrysFilter/Spaces/Space.h>
+#include <EmrysFilter/Spaces/Subspace.h>
 
 namespace Emrys::internal
 {
@@ -160,6 +163,63 @@ fittedSpace(S space, T const & given)
         }
     }
     return space;
+}
+
+/** \returns \a space sized by \a mean, which a form's constructor takes with a Variance or a StandardDeviation: a
+ * space with one resizable block is resized to the mean's coordinates, and any other must already have them, which is
+ * asserted (fitValueDimension())
+ */
+template <typename S, typename Mean>
+[[nodiscard]] S
+spaceFittedToMean(S space, Mean const & mean)
+{
+    fitValueDimension(space, Eigen::Index(mean.size()));
+    return space;
+}
+
+/** Whether \a T, however qualified, is the covariance of entries inserted with their mean, as insert() takes it: a
+ * covariance, dense or diagonal, or a Variance or a StandardDeviation.
+ */
+template <typename T>
+concept InsertedCovariance = CovarianceExpression<T> || VarianceArgument<T>;
+
+// Here rather than in GridGaussian.h, where Doxygen 1.18 misreads the class GridGaussian after a concept defined
+// in the file.
+/** Whether \a T, however qualified, is the covariance every cell of a PointGrid has about its center, \a Matrix over
+ * the block's differences, as a grid with SharedCovariance takes it: a \c std::optional of \a Matrix, none if empty, or
+ * \c std::nullopt; a covariance, dense or diagonal; or a Variance or a StandardDeviation, of a scalar for every axis of
+ * the block or a vector of one entry per axis (decisions.md [zero-mean-gaussians]).
+ */
+template <typename T, typename Matrix>
+concept CellCovarianceArgument =
+    std::same_as<std::remove_cvref_t<T>, std::optional<Matrix>> || std::same_as<std::remove_cvref_t<T>, std::nullopt_t>
+    || CovarianceExpression<T> || VarianceArgument<T>;
+
+/** \returns \a cov, the InsertedCovariance of entries of \a rows value coordinates inserted into the block named by
+ * \a Path of a space of type \a S, as a dense matrix of \a Scalar with at most \a MaxRows rows: a dense matrix itself,
+ * a diagonal's dense matrix, and a Variance's or a StandardDeviation's dense diagonal of its variances, over the
+ * entries' difference coordinates
+ */
+template <typename Path, typename S, typename Scalar, int MaxRows, InsertedCovariance T>
+[[nodiscard]] decltype(auto)
+denseInsertedCovariance(T const & cov, [[maybe_unused]] Eigen::Index rows)
+{
+    if constexpr (VarianceArgument<T>)
+    {
+        return diagonalFrom<DiagonalOf::variances, Scalar, Eigen::Dynamic, MaxRows>(
+                   cov,
+                   insertedDifferenceCount<Path, S>(rows)
+        )
+            .toDenseMatrix();
+    }
+    else if constexpr (DiagonalExpression<T>)
+    {
+        return cov.toDenseMatrix();
+    }
+    else
+    {
+        return (cov);
+    }
 }
 
 /** \returns a default instance of \a S sized by \a given (fittedSpace()). A Variance or a StandardDeviation of a

@@ -151,6 +151,13 @@ struct SeveralComponentOutput
     void
     add(Scalar, Component const &)
     {}
+
+    /** Discards the arguments of a component built in place, as a MixtureFilter's output takes them. */
+    template <typename... Args>
+        requires std::constructible_from<Component, typename Component::SpaceType const &, Args...>
+    void
+    add(Scalar, Args &&...)
+    {}
 };
 
 /** Whether \a P, given the branches \a Branches, returns the one component it keeps, of type
@@ -634,7 +641,8 @@ gate(NisThreshold<Scalar> threshold, Inner inner = {})
  * A filter whose output holds one component, a KalmanRecursion's and those that reduce per mode
  * or per point, requires this of its policy; a policy that adds twice fails an assertion, and
  * Keep, which requires an output that holds several, fails the constraint. A MixtureFilter's
- * output holds several (see MixtureReductionPolicy). docs/recursions.md
+ * output holds several (see MixtureReductionPolicy), and also takes what the component's constructors take after a
+ * space, <tt>out.add(logWeight, mean, cov)</tt>, building the component in the filter's space. docs/recursions.md
  * shows one of the user's own (decisions.md [user-extension-points]).
  */
 template <typename P, typename Update, typename State>

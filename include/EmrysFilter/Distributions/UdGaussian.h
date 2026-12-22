@@ -196,6 +196,27 @@ public:
         : UdGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}
 
+    /** Constructs a UdGaussianParams from \a mean and \a spread, a Variance or a StandardDeviation of a scalar for
+     * every axis or a vector of one entry per axis, with \f$ U = I \f$ and \f$ D \f$ the variances, in a default space
+     * sized by the mean (decisions.md [zero-mean-gaussians]).
+     */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+        requires internal::SizedByLength<Space_>
+    UdGaussianParams(Mean && mean, Spread const & spread)
+        : UdGaussianParams{std::in_place, internal::spaceFittedToMean(Space_{}, mean), std::forward<Mean>(mean), spread}
+    {}
+
+    /** UdGaussianParams(mean, spread) in \a space, which is resized to fit the mean if it has one resizable block. */
+    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+    UdGaussianParams(Space_ space, Mean && mean, Spread const & spread)
+        : UdGaussianParams{
+              std::in_place,
+              internal::spaceFittedToMean(std::move(space), mean),
+              std::forward<Mean>(mean),
+              spread
+          }
+    {}
+
     /** \returns the number of coordinates of the mean (see \ref Spaces) */
     [[nodiscard]] Index
     valueDimension() const
@@ -375,17 +396,21 @@ public:
     }
 
     /** insert() of entries independent of the existing ones, with covariance \a cov, of which only the lower
-     * triangle is read.
+     * triangle is read: dense or diagonal, or a Variance or a StandardDeviation, as the constructors take it.
      */
-    template <typename Path, typename MeanDerived, typename CovDerived>
+    template <typename Path, typename MeanDerived, internal::InsertedCovariance Cov>
     void
-    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Eigen::MatrixBase<CovDerived> const & cov)
+    insert(Index element, Eigen::MatrixBase<MeanDerived> const & mean, Cov const & given)
     {
+        auto const & cov = internal::denseInsertedCovariance<Path, Space_, Scalar, MaxDifferenceDimensionAtCompileTime>(
+            given,
+            mean.size()
+        );
         using Jacobian = internal::MatrixOf<
             Scalar,
             Eigen::Dynamic,
             Eigen::Dynamic,
-            CovDerived::MaxRowsAtCompileTime,
+            std::remove_cvref_t<decltype(cov)>::MaxRowsAtCompileTime,
             MaxDifferenceDimensionAtCompileTime>;
         insert<Path>(element, mean, Jacobian::Zero(cov.rows(), differenceDimension()), cov);
     }
@@ -589,6 +614,16 @@ private:
     UdGaussianParams(std::in_place_t, Space_ space, Given && given)
         : m_mean{internal::zeroMeanIn<Scalar_>(space)}
         , m_ud{udOf(std::forward<Given>(given), Emrys::differenceDimension(space))}
+        , m_space{std::move(space)}
+    {
+        fitSpace();
+    }
+
+    /** The %Gaussian of \a mean and \a spread in \a space, already sized for them. */
+    template <typename Mean, typename Spread>
+    UdGaussianParams(std::in_place_t, Space_ space, Mean && mean, Spread const & spread)
+        : m_mean{std::forward<Mean>(mean)}
+        , m_ud{udOf(spread, Emrys::differenceDimension(space))}
         , m_space{std::move(space)}
     {
         fitSpace();
