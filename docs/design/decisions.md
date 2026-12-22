@@ -97,6 +97,7 @@ Read the index, then the decisions your change touches.
 | [propagation-inputs](#propagation-inputs) | Propagation takes inputs by the tag of their space, uncertain or sure |
 | [model-arguments](#model-arguments) | A model is a function with named arguments given as calls, and a blockwise model's method is given at the call |
 | [function-scalars](#function-scalars) | A function the library calls with a vector may take the vector's scalar as its one template parameter, which the call supplies |
+| [filter-scalars](#filter-scalars) | The filters and smoothers run in `float` and `double` only, which the documentation says and no compile-time check enforces |
 | [model-placement](#model-placement) | A model is placed on a block by prefixing its paths, on every repetition by onEach, and blockwise models sit side by side |
 | [selected-reads](#selected-reads) | A model reads selected repetitions under the tag of their space, and holds the selection |
 | [placed-selected-values](#placed-selected-values) | A factor, a sensor's matrix, or noise is placed on selected repetitions by a selected path |
@@ -1158,6 +1159,18 @@ Read the index, then the decisions your change touches.
 **Evidence.** `tests/Models/whole_state_models.cpp` tells each form with and without the parameter and checks the scalar the call supplies; `tests/Models/simulation.cpp` and `tests/Models/batched_particles.cpp` cover `sample()` and `logLikelihood()`.
 
 **Where.** `Models/Methods.h` (`internal::WithScalar`, `internal::callForm()`), `Models/TransformArgs.h`, `Models/MeasurementReads.h`, `Models/Placement.h`; `Spaces/TagPath.h` (`zeros()`).
+
+### filter-scalars
+
+*The filters and smoothers run in `float` and `double` only, which the documentation says and no compile-time check enforces.*
+
+**Rule.** A filter's or smoother's scalar is `float` or `double`. Running one over `Eigen::AutoDiffScalar`, to differentiate a run's log-likelihood in the model's parameters, is not supported, whether or not a given combination compiles; [usage.md](../usage.md) says so. Automatic Jacobians are apart from this: they differentiate a model's function inside a filter that runs in `float` or `double` [function-scalars]. The `Gaussian`, `StudentT`, and `Gamma` densities take an `AutoDiffScalar`, and their tests use one.
+
+**Why.** Code that is right in `double` can fail over dual numbers with no `double` test noticing: a call to Eigen's `allFinite()` does not compile, and a cast can drop a derivative and leave a wrong gradient. So support would need gradients checked by value for each filter, form, and method, at the cost of compiling each again, and every later change to the shared model code would have to keep them passing. Resampling, pruning, and gates have no useful derivative in any case. Support breaks no code when it is added, so it can wait for a user who needs it (#40).
+
+**Rejected.** A `static_assert` in each filter and smoother: each claimed compile error needs a negative compile test, a cost for a use the library never offered. Support for `KalmanFilter` alone, with linear and linearized models, and one test of the gradient against finite differences: the scope to start from if support is added.
+
+**Where.** `docs/usage.md`, Known issues; `Filters/KalmanFilter.h` (the class comment).
 
 ### model-placement
 
