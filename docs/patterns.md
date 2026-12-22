@@ -80,8 +80,8 @@ The types below are built with braces and no template arguments, which they dedu
 | `AmmFilter` | `{motion, prior, [method], [upkeep]}` | A `HybridParams`; the mode never changes, so no chain is given |
 | `ParticleFilter` | `{model, particles, [upkeep]}` | A `ParticleSet` |
 | `RbParticleFilter` | `{model, particles, [method], [upkeep]}`, `{chain, motion, particles, [method], [upkeep]}` | A `ParticleGaussianParams`, as `drawParticleGaussian<Block>()` returns |
-| `RbPointMassFilter` | `{model, grid, conditional, [covariance], [upkeep]}`, `{model, grid, conditional, covariance, method, [upkeep]}`, and each with `chain, motion` in place of `model` | The grid `regularGrid()` returns; the conditional a `GaussianParams` over the rest of the state, or a `HybridParams` of them given a chain and a motion; the covariance `SharedCovariance{}` or `PerPointCovariance{}`, by default the second under a switching model and the first otherwise |
-| `PointMassFilter` | `{grid, [covariance], [upkeep]}` | As for `RbPointMassFilter`, over a grid of the whole state |
+| `RbPointMassFilter` | `{model, grid, conditional, [covariance], [upkeep]}`, `{model, grid, conditional, covariance, method, [upkeep]}`, and each with `chain, motion` in place of `model` | The grid `regularGrid()` returns; the conditional a `GaussianParams` over the rest of the state, or a `HybridParams` of them given a chain and a motion; the covariance `SharedCovariance{}` or `PerPointCovariance{}`, by default the second under a switching model or a model that writes the gridded block too, and the first otherwise |
+| `PointMassFilter` | `{grid, [covariance], [upkeep]}`, `{model, grid, [covariance], [upkeep]}`, `{model, grid, covariance, method, [upkeep]}` | As for `RbPointMassFilter`, over a grid of the whole state, which moves only given a model |
 | `HiddenMarkovFilter` | `{chain}`, `{chain, prior, [upkeep]}` | A `CategoricalParams`; without it the filter starts from the uniform distribution |
 | `FixedPointSmoother` | `{fixed}` | The `GaussianParams` a filter holds at the step to smooth |
 | `SwitchingModel` | `{chain, motion}` | The model an `ImmFilter` given a chain and a motion builds |

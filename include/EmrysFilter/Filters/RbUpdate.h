@@ -7,6 +7,7 @@
  * in `internal`. Read RbPointMassFilter.h and RbParticleFilter.h next.
  */
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -32,6 +33,7 @@
 #include <EmrysFilter/Distributions/Statistics.h>
 #include <EmrysFilter/Models/Likelihood.h>
 #include <EmrysFilter/Models/Measurement.h>
+#include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Models/Reduction.h>
 
@@ -691,6 +693,266 @@ inline constexpr bool isSwitchingPointModel = requires { typename Model::ModeSpa
  */
 template <typename Model>
 using PointCovarianceFor = std::conditional_t<isSwitchingPointModel<Model>, PerPointCovariance, SharedCovariance>;
+
+/** The whole state's step \a Step given a particle's value or a cell's center \a Pinned, as a function of the rest of
+ * the state, \a Split assembling the two (see ConditionalSplit): what a transform over a particle's
+ * %Gaussian calls, at one rest or, where the step evaluates batches, at a batch of rests in one call
+ * (decisions.md [batched-functions]). Where the model's function gives its Jacobian, the call returns
+ * the step's Jacobian in the rest, its columns of the whole state's, which Linearized takes in place
+ * of differentiating (decisions.md [returned-jacobians]); a sigma point's call gives the value alone
+ * (values()). Valid while its parts are.
+ */
+template <typename Step, typename Split, typename Pinned>
+class PinnedStep
+{
+public:
+
+    /// whether the transforms evaluate a batch of points in one call, evaluateBatch()
+    static constexpr bool EvaluatesBatches = requires { requires Step::EvaluatesBatches; };
+
+    /** The step \a step given the particle \a pinned, assembled by \a split; all three outlive this. */
+    PinnedStep(Step const & step, Split const & split, Pinned const & pinned)
+        : m_step{step}
+        , m_split{split}
+        , m_pinned{pinned}
+    {}
+
+    /** \returns the most points the step's batched function is given in one call (decisions.md [batched-functions]) */
+    [[nodiscard]] Eigen::Index
+    batchSize() const
+        requires EvaluatesBatches
+    {
+        return m_step.batchSize();
+    }
+
+    /** \returns the whole state assembled from \a rest and the particle, moved forward at the
+     * uncertain inputs \a inputs, with, where the model's function gives one, the Jacobian in the
+     * rest and in each input, as ArgumentJacobians
+     */
+    template <typename Rest, typename... Inputs>
+    [[nodiscard]] auto
+    operator()(Rest const & rest, Inputs const &... inputs) const
+    {
+        if constexpr (StepsResolved)
+        {
+            auto returned = m_step.resolved().propagate(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+            if constexpr (isWithJacobian<decltype(returned)>)
+            {
+                return splitReturned<sizeof...(Inputs)>(std::move(returned.value), returned.jacobian);
+            }
+            else
+            {
+                return returned;
+            }
+        }
+        else
+        {
+            return m_step(m_split.assemble(rest, m_pinned), inputs...);
+        }
+    }
+
+    /** \returns what operator()() returns without uncertain inputs from the whole state's next value
+     * \a value and its Jacobian \a jacobian over the whole state's differences, as a staged step
+     * evaluated them in a batch (internal::evaluateEachForStep(), decisions.md [batched-functions])
+     */
+    template <typename Value, typename J>
+    [[nodiscard]] auto
+    returnedFrom(Value value, J const & jacobian) const
+    {
+        return splitReturned<0>(std::move(value), jacobian);
+    }
+
+    /// whether values() gives the step for the value alone, which a transform evaluates: where the step
+    /// holds a resolved model and a time step, whose call gives a Jacobian too; otherwise the call is the
+    /// step's own
+    static constexpr bool EvaluatesValues = requires(Step const & step) {
+        step.resolved();
+        step.timeStep();
+    };
+
+    /** The step whose call gives the whole state's next value alone. */
+    struct Values
+    {
+        PinnedStep const & pinned;  ///< the step
+
+        /** \returns the next value of the whole state assembled from \a rest and the particle */
+        template <typename Rest, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(Rest const & rest, Inputs const &... inputs) const
+        {
+            return valueOf(pinned.m_step(pinned.m_split.assemble(rest, pinned.m_pinned), inputs...));
+        }
+    };
+
+    /** \returns the step whose call gives the value alone, which a transform evaluates at each of its
+     * points, so that a function given writesJacobians() is asked for no Jacobian there
+     */
+    [[nodiscard]] Values
+    values() const
+    {
+        return {*this};
+    }
+
+    /// whether the step's model is given writesHessians(), so that hessiansPart() asks for them
+    static constexpr bool WritesHessians = EvaluatesValues && requires(Step const & step) {
+        requires std::remove_cvref_t<decltype(step.resolved())>::WritesHessians;
+    };
+
+    /** \returns operator()() of a step whose model is given writesHessians(), asked for its Hessians: a
+     * WithHessians whose Jacobian and Hessians are in the joint differences of the rest \a rest and then each
+     * of \a inputs, the particle being held fixed (decisions.md [second-order-methods])
+     */
+    template <typename Rest, typename... Inputs>
+    [[nodiscard]] auto
+    hessiansAt(Rest const & rest, Inputs const &... inputs) const
+        requires WritesHessians
+    {
+        auto written =
+            m_step.resolved().propagateHessians(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+        using Written = std::remove_cvref_t<decltype(written.jacobian)>;
+        constexpr int MaxCols = Written::MaxColsAtCompileTime;
+        auto const & restColumns = m_split.restDifferenceIndices();
+        Eigen::Index const state = written.jacobian.rows();
+        Eigen::Index const inputColumns = written.jacobian.cols() - state;
+        auto keep = internal::uninitialized<IndexVector<Eigen::Dynamic, MaxCols>>();
+        keep.resize(restColumns.size() + inputColumns);
+        keep.head(restColumns.size()) = restColumns;
+        for (Eigen::Index j = 0; j < inputColumns; ++j)
+        {
+            keep(restColumns.size() + j) = state + j;
+        }
+        return keptColumns<Eigen::Dynamic, MaxCols>(std::move(written), keep);
+    }
+
+    /** The step that asks the model's function for its Hessians, hessiansAt(). */
+    struct HessiansPart
+    {
+        PinnedStep const & pinned;  ///< the step
+
+        /** \returns hessiansAt() of \a rest and \a inputs */
+        template <typename Rest, typename... Inputs>
+        [[nodiscard]] auto
+        operator()(Rest const & rest, Inputs const &... inputs) const
+        {
+            return pinned.hessiansAt(rest, inputs...);
+        }
+    };
+
+    /** \returns the step that asks the model's function for its Hessians, for methods::secondOrder() */
+    [[nodiscard]] HessiansPart
+    hessiansPart() const
+        requires WritesHessians
+    {
+        return {*this};
+    }
+
+    /** Writes into \a y the whole states assembled from the columns of \a rests and the particle,
+     * moved forward at the columns of each of \a inputs, by one call of the step's batch
+     */
+    template <typename Y, typename Rests, typename... Inputs>
+    void
+    evaluateBatch(Y & y, Rests const & rests, Inputs const &... inputs) const
+        requires EvaluatesBatches
+    {
+        using T = typename Rests::Scalar;
+        using States =
+            MatrixOf<T, Y::RowsAtCompileTime, Y::ColsAtCompileTime, Y::MaxRowsAtCompileTime, Y::MaxColsAtCompileTime>;
+        auto states = internal::uninitialized<States>();
+        states.resize(y.rows(), rests.cols());
+        for (Eigen::Index j = 0; j < rests.cols(); ++j)
+        {
+            states.col(j) = m_split.assemble(rests.col(j), m_pinned);
+        }
+        m_step.evaluateBatch(y, states, inputs...);
+    }
+
+private:
+
+    /// whether the step holds a resolved model and a time step, whose propagate() gives the Jacobian
+    static constexpr bool StepsResolved = EvaluatesValues;
+
+    /** \returns \a value with the Jacobian \a blocks of the whole state's step, one over the whole
+     * state's differences and then, given \a InputCount uncertain inputs, one per input, as
+     * ArgumentJacobians over <tt>(rest, inputs...)</tt>: the whole state's columns of the rest
+     */
+    template <std::size_t InputCount, typename Value, typename Blocks>
+    [[nodiscard]] auto
+    splitReturned(Value value, Blocks const & blocks) const
+    {
+        auto const & whole = jacobianBlock<0>(blocks);
+        using Whole = std::remove_cvref_t<decltype(whole)>;
+        using RestJacobian = MatrixOf<
+            typename Whole::Scalar,
+            Whole::RowsAtCompileTime,
+            Eigen::Dynamic,
+            Whole::MaxRowsAtCompileTime,
+            Whole::MaxColsAtCompileTime>;
+        auto rest = RestJacobian{whole(Eigen::placeholders::all, m_split.restDifferenceIndices())};
+        return [&]<std::size_t... K>(std::index_sequence<K...>) {
+            using Tuple = std::tuple<RestJacobian, std::remove_cvref_t<decltype(jacobianBlock<1 + K>(blocks))>...>;
+            return withJacobian(
+                std::move(value),
+                ArgumentJacobians<Tuple>{Tuple{std::move(rest), jacobianBlock<1 + K>(blocks)...}}
+            );
+        }(std::make_index_sequence<InputCount>{});
+    }
+
+    Step const & m_step;      ///< the whole state's step
+    Split const & m_split;    ///< assembles a whole state
+    Pinned const & m_pinned;  ///< the particle's value
+};
+
+/** \returns the step of the resolved process model \a resolved over \a step as a function of a whole state and
+ * a vector per uncertain input, which gives the next state's value: a ProcessStepValues, which refers to
+ * \a resolved, where the function is batched or writes its Hessians, and the call alone otherwise.
+ */
+template <typename R, typename TimeScalar>
+[[nodiscard]] auto
+wholeStep(R const & resolved, TimeScalar step)
+{
+    if constexpr (R::BatchedFunction || R::WritesHessians)
+    {
+        return ProcessStepValues<R, TimeScalar>{resolved, step};
+    }
+    else
+    {
+        return [&resolved, step](auto const & x, auto const &... inputs) {
+            return resolved.propagateValue(x, step, inputs...);
+        };
+    }
+}
+
+/** The error of a loop over points that may run in parallel: the first set, under a sequential
+ * loop, and one of those set under another.
+ */
+class FirstError
+{
+public:
+
+    /** Keeps \a error unless an error is kept already. */
+    void
+    set(NumericError error)
+    {
+        int none = -1;
+        m_code.compare_exchange_strong(none, static_cast<int>(error));
+    }
+
+    /** \returns nothing, or the error kept */
+    [[nodiscard]] std::expected<void, NumericError>
+    result() const
+    {
+        int const code = m_code.load();
+        if (code < 0)
+        {
+            return {};
+        }
+        return std::unexpected{static_cast<NumericError>(code)};
+    }
+
+private:
+
+    std::atomic<int> m_code{-1};  ///< the error's value, or -1 for none
+};
 
 /** A Kalman filter's steps for every point: the process model and the propagation method. */
 template <typename Model_, typename Method_>

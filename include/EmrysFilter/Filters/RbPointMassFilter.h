@@ -1,9 +1,9 @@
 #pragma once
 
 /** \file
- * RbPointMassFilter (decisions.md [rb-point-mass] and [rao-blackwellized-core]): fixed points for one block of the
- * state, each carrying a Kalman filter over the rest, or an IMM filter under a switching model, with the
- * PointMassFilter alias for a grid that covers the whole state. The last header to read.
+ * RbPointMassFilter (decisions.md [rb-point-mass] and [rao-blackwellized-core]): a grid of points for one block of
+ * the state, each carrying a Kalman filter over the rest, or an IMM filter under a switching model, with the
+ * PointMassFilter for a grid that covers the whole state. The last header to read.
  */
 
 #include <expected>
@@ -51,6 +51,97 @@ struct CellComponentOf<Grid, Model, true>
         typename Model::ModeSpaceType,
         typename Grid::allocator_type>;
 };
+
+/** Whether \a Grid is a PointGrid. */
+template <typename Grid>
+inline constexpr bool isPointGrid = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Space_, typename Path_, typename Cells_, typename Covariance_, typename Scalar_, typename Allocator_>
+inline constexpr bool isPointGrid<PointGrid<Space_, Path_, Cells_, Covariance_, Scalar_, Allocator_>> = true;
+
+/// \endcond
+
+/** Whether \a Grid is a PointGrid over the whole state, so that its rest is empty. */
+template <typename Grid>
+inline constexpr bool isWholeStateGrid = [] {
+    if constexpr (isPointGrid<Grid>)
+    {
+        return std::is_same_v<typename Grid::RestSpace, Linear<0>>;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** \returns whether the process model \a Model, or the one a fixed-step model takes over its step, moves the block
+ * that \a Grid divides into cells: any model, where the grid covers the whole state, and otherwise one whose
+ * writes(), by their types, are every coordinate of the fixed-size state once, the block's included. A model without
+ * writes() is one over the rest, and so is one whose types don't decide it.
+ */
+template <typename Grid, typename Model>
+consteval bool
+movesGriddedBlock()
+{
+    if constexpr (!isPointGrid<Grid> || std::is_same_v<Model, NoProcessModel> || isSwitchingPointModel<Model>)
+    {
+        return false;
+    }
+    else if constexpr (isWholeStateGrid<Grid>)
+    {
+        return true;
+    }
+    else if constexpr (requires { typename Model::ModelType; })
+    {
+        return movesGriddedBlock<Grid, typename Model::ModelType>();
+    }
+    else if constexpr (!requires { Model::template has<NamedArgumentKind::writes>; })
+    {
+        return false;
+    }
+    else if constexpr (writesWholeState<Model>)
+    {
+        return false;
+    }
+    else
+    {
+        return staticPartition<Model, typename Grid::SpaceType>() == StaticPartition::holds;
+    }
+}
+
+/** The space that a point-mass filter's process model writes: the rest of the state, or the whole state where the
+ * model moves the gridded block. It has no type where \a Grid is no grid, so that a deduction guide naming it drops
+ * out.
+ */
+template <typename Grid, typename Model>
+struct GridStepSpaceOf
+{};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Grid, typename Model>
+    requires isPointGrid<Grid>
+struct GridStepSpaceOf<Grid, Model>
+{
+    using type =
+        std::conditional_t<movesGriddedBlock<Grid, Model>(), typename Grid::SpaceType, typename Grid::RestSpace>;
+};
+
+/// \endcond
+
+/** The space that a point-mass filter's process model writes (GridStepSpaceOf). */
+template <typename Grid, typename Model>
+using GridStepSpace = typename GridStepSpaceOf<Grid, Model>::type;
+
+/** The covariance form a point-mass filter over \a Grid with \a Model takes by default: PerPointCovariance where the
+ * model moves the block, since the cells' Gaussians are merged, unless there is no rest; and otherwise
+ * PointCovarianceFor.
+ */
+template <typename Grid, typename Model>
+using GridCovarianceFor = std::conditional_t<
+    movesGriddedBlock<Grid, Model>() && !isWholeStateGrid<Grid>,
+    PerPointCovariance,
+    PointCovarianceFor<Model>>;
 
 }  // namespace internal
 
@@ -137,19 +228,44 @@ private:
 };
 
 /** \ingroup Filters
- * \brief A Rao-Blackwellized point-mass filter: fixed points for one block of the state, such as
+ * \brief A Rao-Blackwellized point-mass filter: a grid of points for one block of the state, such as
  * a coarse position, each carrying a Kalman filter over the rest.
  *
  * The state is a GridGaussianParams, whose density, a GridGaussian, is
  * \f$ p(x) = \sum_c P(c) \, \delta(x_p - p_c) \, \mathcal{N}(x_r; \mu_c, \Sigma_c) \f$:
  * the block \f$ x_p \f$ named by the grid's path sits at the cell's center \f$ p_c \f$, and the
- * rest \f$ x_r \f$ is %Gaussian given the cell. It is a Rao-Blackwellized particle filter whose
- * particles never move: the points are fixed, the process model moves only the rest, and no
- * probability passes between cells. propagate() moves each cell's %Gaussian through the process
- * model, which covers the rest of the state. update() updates each cell's %Gaussian given its
+ * rest \f$ x_r \f$ is %Gaussian given the cell. The centers never move. What the process model writes says
+ * whether the block does:
+ *
+ * - A model of the rest alone leaves the block as it is. propagate() moves each cell's %Gaussian through the
+ *   model, and no probability passes between cells.
+ * - A model whose writes() are the whole state moves the block. propagate() passes probability between the
+ *   cells, as below.
+ *
+ * update() updates each cell's %Gaussian given its
  * center (see update(prior, measurement, given)) and multiplies each cell's probability by
  * \f$ p(z \mid c) \f$, so measurements nonlinear in the fixed block, such as ranges or a terrain
  * map, weigh the cells exactly, while the rest gets Kalman updates.
+ *
+ * Where the model moves the block, propagate() is the published filter's, \ref Pocoma2023 "Pocoma et al. (2023)",
+ * Algorithm 1 and §III-D. Each live cell \f$ c \f$ propagates the whole state given its center, by the filter's
+ * method, to a %Gaussian whose block has mean \f$ m_c \f$ and covariance \f$ S_c \f$, and the cell with center
+ * \f$ p_j \f$ gets the probability
+ * \f$ P(j) \propto \sum_c P(c) \, \mathcal{N}(p_j; m_c, S_c) \f$ (equations (21) and (22)). The rest given that move is
+ * the %Gaussian conditioned on the block at \f$ p_j \f$ (equations (23) and (24)), and the Gaussians that reach a cell
+ * are merged into one with their mean and covariance (equations (25) and (26)). With nothing left %Gaussian
+ * it is the propagation of \ref Bucy1971 "Bucy and Senne (1971)". The grid must be regular, as the sum gives every
+ * cell the same volume, and the covariance PerPointCovariance, the default then, as the merge gives each cell its own.
+ * It has these limits:
+ *
+ * - The sum reads the block's density at the centers alone, so it needs \f$ S_c \f$ wide against the cells: a
+ *   standard deviation of at least about half the spacing along each axis. Below that the probabilities and the
+ *   spread are wrong, and nothing reports it. \f$ S_c \f$ holds the process noise on the block over the step and the
+ * rest's own uncertainty as it moves the block, so a longer step widens it. An RbParticleFilter has no such limit.
+ * - The grid stays where it is. Probability that moves off its edge is lost, and the rest is normalized.
+ * - Every cell of the grid sums over every live cell, so a step costs their product: prune between steps. A cell
+ * farther than rounding from every source gets nothing and is not live.
+ * - A switching model covers the rest alone.
  *
  * With \a Covariance_ SharedCovariance, every cell has the same covariance: one transform, at the
  * most probable cell, gives the innovation covariance and gain for all of them, and each cell
@@ -176,7 +292,7 @@ private:
  *
  * Only live cells are stored, and a cell whose probability becomes zero is removed. The caller
  * keeps the number of live cells in bounds through state() (see \ref Upkeep): PruneBelow,
- * PruneTail, and PruneToSize remove the improbable cells. The cells don't move or split: to resolve the fixed block
+ * PruneTail, and PruneToSize remove the improbable cells. The cells don't split: to resolve a fixed block
  * more finely where the probability has gathered, an RbParticleFilter over a static block holds a kernel per
  * particle that a resampler splits (decisions.md [resampler-shape]).
  *
@@ -198,9 +314,8 @@ private:
  * §II-C and §II-D: a grid over one block and a Kalman filter per cell. The update given each
  * cell is the Rao-Blackwellized update the particle filters share (see RbUpdate.h); where the
  * measurement does not depend on the rest it reduces to Pocoma et al.'s correction, Algorithm 1,
- * equations (17) and (18). It departs from the published filter in its propagation, which moves
- * only the rest: the published one also moves probability between cells, with the rest as noise
- * on the block (§III-D) [rb-point-mass]. The cell covariance about each center has no source and
+ * equations (17) and (18). A model of the rest alone is the published filter's propagation for a block that does
+ * not move, without its sum over cells [rb-point-mass]. The cell covariance about each center has no source and
  * is the other exception to [published-algorithms-only].
  *
  * The state and the filter's scratch come from the grid's allocator (see \ref Allocation), and the
@@ -216,14 +331,18 @@ private:
  * filter.state().marginal<GridAxis<Position, 0>>();
  * filter.state().toDensity()->collapsed();    // the whole state as one GaussianParams
  * upkeep::pruneBelow(1e-12)(filter.state());
+ *
+ * // A block that moves: the model writes the position and the velocity.
+ * auto moving = RbPointMassFilter{ConstantVelocity<Position, Velocity>{q}, positions, initialVelocity};
+ * if (!moving.propagate(dt)) { ... }   // no probability reached the grid: the state is unchanged
  * \endcode
  *
  * \tparam Grid_        the fixed points (see PointGrid)
- * \tparam Model_       the process model over the rest of the state, such as a ProcessModel, or
- *                      a FixedStepModel over the grid's restSpace(), with which propagate() takes
- *                      no time step; a SwitchingModel gives each cell a hybrid
+ * \tparam Model_       the process model over the rest of the state, or over the whole state for a block that
+ *                      moves, such as a ProcessModel, or a FixedStepModel over the grid's restSpace() or
+ *                      space(), with which propagate() takes no time step; a SwitchingModel gives each cell a hybrid
  * \tparam Covariance_  SharedCovariance or PerPointCovariance; PerPointCovariance under a
- *                      SwitchingModel
+ *                      SwitchingModel, or where the model moves the block
  * \tparam Method_      the propagation method; a FixedStepModel's own; under a SwitchingModel,
  *                      that of each mode whose model carries none of its own (see withMethod()),
  *                      and ModelsMethod with fixed-step models
@@ -235,7 +354,7 @@ private:
 template <
     typename Grid_,
     typename Model_,
-    typename Covariance_ = internal::PointCovarianceFor<Model_>,
+    typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
     typename Method_ = DefaultMethodFor<Model_>,
     typename Upkeep_ = upkeep::None>
 class RbPointMassFilter
@@ -247,6 +366,23 @@ class RbPointMassFilter
 
     /** Whether each cell holds a hybrid, an IMM filter's state, under a switching model. */
     static constexpr bool Switching = internal::isSwitchingPointModel<Model_>;
+
+    /** Whether the grid covers the whole state, so that nothing is left %Gaussian. */
+    static constexpr bool WholeState = internal::isWholeStateGrid<Grid_>;
+
+    /** Whether the process model moves the gridded block, so that propagate() passes probability between cells. */
+    static constexpr bool MovesBlock = internal::movesGriddedBlock<Grid_, Model_>();
+
+    static_assert(
+        !MovesBlock || Grid_::Regular,
+        "a process model that moves the gridded block needs a regular grid, regularGrid(): the sum over cells that "
+        "propagates it gives each the same volume (decisions.md [rb-point-mass])"
+    );
+    static_assert(
+        !MovesBlock || WholeState || !Shared,
+        "a process model that moves the gridded block merges the Gaussians that reach each cell, which gives each a "
+        "covariance of its own: pass PerPointCovariance (decisions.md [rb-point-mass])"
+    );
 
     /** A compile-time error unless the cells' steps may run under \a P. */
     template <typename P>
@@ -281,15 +417,15 @@ public:
     /** A filter with process model \a model over the rest of the state, points \a grid,
      * \a conditional as every cell's %Gaussian over the rest, or its hybrid under a switching
      * model, with every cell equally probable, propagation method \a method, which a fixed-step
-     * model carries instead, and upkeep \a upkeep, which maintain() runs. The model is not deduced
-     * from here, so that the deduction guide below, which binds fixedStep()'s result to the rest of
-     * the state, deduces the filter's arguments.
+     * model carries instead, and upkeep \a upkeep, which maintain() runs. The model, the grid, and the
+     * covariance form are not deduced from here, so that the deduction guides below, which bind fixedStep()'s
+     * result to the space the model steps and tell a covariance form from a method, deduce the filter's arguments.
      */
     RbPointMassFilter(
         std::type_identity_t<Model_> model,
-        Grid_ grid,
+        std::type_identity_t<Grid_> grid,
         ConditionalType const & conditional,
-        Covariance_ = {},
+        std::type_identity_t<Covariance_> = {},
         MethodFor<Model_, Method_> method = {}
     )
         : RbPointMassFilter{std::in_place, std::move(model), std::move(grid), conditional, std::move(method), Upkeep_{}}
@@ -300,9 +436,9 @@ public:
      */
     RbPointMassFilter(
         std::type_identity_t<Model_> model,
-        Grid_ grid,
+        std::type_identity_t<Grid_> grid,
         ConditionalType const & conditional,
-        Covariance_,
+        std::type_identity_t<Covariance_>,
         MethodFor<Model_, Method_> method,
         std::type_identity_t<Upkeep_> upkeep
     )
@@ -319,7 +455,7 @@ public:
     /** As RbPointMassFilter(model, grid, conditional), with upkeep \a upkeep, which maintain() runs. */
     RbPointMassFilter(
         std::type_identity_t<Model_> model,
-        Grid_ grid,
+        std::type_identity_t<Grid_> grid,
         ConditionalType const & conditional,
         std::type_identity_t<Upkeep_> upkeep
     )
@@ -339,9 +475,9 @@ public:
      */
     RbPointMassFilter(
         std::type_identity_t<Model_> model,
-        Grid_ grid,
+        std::type_identity_t<Grid_> grid,
         ConditionalType const & conditional,
-        Covariance_,
+        std::type_identity_t<Covariance_>,
         std::type_identity_t<Upkeep_> upkeep
     )
         requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
@@ -370,7 +506,7 @@ public:
           }
     {}
 
-    /** A filter whose points cover the whole state (see PointMassFilter), with every cell equally
+    /** A filter whose points cover the whole state (see PointMassFilter), which does not move, with every cell equally
      * probable.
      */
     explicit RbPointMassFilter(Grid_ grid, Covariance_ = {})
@@ -426,8 +562,8 @@ public:
         return m_state;
     }
 
-    /** Replaces the state, as when reinitializing, with one whose rest space the process model's
-     * writes partition, as the constructor's must. The scratch follows the new state's allocator
+    /** Replaces the state, as when reinitializing, with one whose rest, or whole state where the process model moves
+     * the block, the model's writes partition, as the constructor's must. The scratch follows the new state's allocator
      * and its number of live cells.
      */
     void
@@ -444,6 +580,7 @@ public:
             // The assignment carried the new state's allocator in, so the scratch follows it.
             m_posterior = decltype(m_posterior){m_state.m_conditionals, m_state.get_allocator()};
             m_batch = decltype(m_batch){internal::ReBound<allocator_type, Scalar>(m_state.get_allocator())};
+            m_moves = decltype(m_moves){internal::ReBound<allocator_type, CellMove>(m_state.get_allocator())};
             if constexpr (Switching)
             {
                 m_steps.resetScratch(m_state.get_allocator());
@@ -473,12 +610,107 @@ public:
         return m_steps.method();
     }
 
-    /** Moves each live cell's %Gaussian forward by \a dt, any TimeStep (see \ref Time), through the
-     * process model, with \a inputs passed as in Emrys::propagate(). The points and their
-     * probabilities don't change.
+    /** Moves the gridded block and the rest forward by \a dt, any TimeStep (see \ref Time), through the process
+     * model, which writes the whole state, with \a inputs passed as in Emrys::propagate(): every cell's probability
+     * and %Gaussian become those that the live cells' propagations give it (see the class). A PointMassFilter takes
+     * sure inputs alone.
+     *
+     * \returns nothing; or, with the state unchanged, NumericError::NotPositiveDefinite if the block's propagated
+     *          covariance is not positive definite, as without process noise on the block, NumericError::ZeroSum if no
+     *          cell gets any probability, as when the state has left the grid, or NumericError::NonFinite if a
+     *          probability is NaN
      */
     template <typename... Inputs>
-        requires(!isFixedStep<Model_>)
+        requires(!isFixedStep<Model_> && MovesBlock)
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    {
+        return propagate(execution::sequential, dt, inputs...);
+    }
+
+    /** propagate(dt, inputs...) of a model that moves the block, under \a policy: a for-each over the live cells and
+     * then over the grid's, so the result matches Sequential's to the rounding of the total probability (see
+     * \ref Execution). The process model's function then runs for several cells at once.
+     */
+    template <ExecutionPolicy P, typename... Inputs>
+        requires(!isFixedStep<Model_> && MovesBlock)
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(P && policy, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
+    {
+        Scalar const step = internal::toScalarTime<Scalar>(dt);
+        auto const call = internal::modelWith(std::cref(m_steps.model()), inputs...);
+        auto const resolved = internal::resolveProcess(call, m_state.grid().space());
+        return moveBetweenCells(policy, resolved, internal::particleNoise(resolved.template noise<Scalar>(step)), step);
+    }
+
+    /** Moves the gridded block and the rest forward by the fixed-step model's step, as propagate(dt, inputs...) does,
+     * and returns what it does.
+     */
+    template <typename... Inputs>
+        requires(
+            isFixedStep<Model_> && MovesBlock
+            && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>
+        )
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(Inputs const &... inputs)
+    {
+        internal::rejectTimeStep<Inputs...>();
+        return propagate(execution::sequential, inputs...);
+    }
+
+    /** propagate(inputs...) of a model that moves the block, under \a policy, as propagate(policy, dt, inputs...)
+     * runs.
+     */
+    template <ExecutionPolicy P, typename... Inputs>
+        requires(isFixedStep<Model_> && MovesBlock && !internal::leadsWithSteps<Inputs...>)
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(P && policy, Inputs const &... inputs)
+    {
+        internal::rejectTimeStep<Inputs...>();
+        auto const & model = m_steps.model();
+        auto const call = internal::modelWith(std::cref(model.model()), inputs...);
+        auto const resolved = internal::resolveProcess(call, m_state.grid().space());
+        return moveBetweenCells(policy, resolved, internal::particleNoise(model.noise()), model.timeStep());
+    }
+
+    /** Moves the gridded block and the rest forward by \a steps of the fixed-step model, as that many calls of
+     * propagate(inputs...) do, with \a inputs at every step.
+     *
+     * \returns nothing, or the first failed step's error, with the state as the steps before it left it
+     */
+    template <typename... Inputs>
+        requires(isFixedStep<Model_> && MovesBlock)
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(Steps steps, Inputs const &... inputs)
+    {
+        return propagate(execution::sequential, steps, inputs...);
+    }
+
+    /** propagate(steps, inputs...) of a model that moves the block, under \a policy, as that many calls of
+     * propagate(policy, inputs...) run.
+     */
+    template <ExecutionPolicy P, typename... Inputs>
+        requires(isFixedStep<Model_> && MovesBlock)
+    [[nodiscard]] std::expected<void, NumericError>
+    propagate(P && policy, Steps steps, Inputs const &... inputs)
+    {
+        EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
+        for (Eigen::Index i = 0; i < steps.count; ++i)
+        {
+            if (auto const moved = propagate(policy, inputs...); !moved)
+            {
+                return moved;
+            }
+        }
+        return {};
+    }
+
+    /** Moves each live cell's %Gaussian forward by \a dt, any TimeStep (see \ref Time), through the
+     * process model, with \a inputs passed as in Emrys::propagate(). The points and their
+     * probabilities don't change, as the model leaves the block as it is.
+     */
+    template <typename... Inputs>
+        requires(!isFixedStep<Model_> && !MovesBlock)
     void
     propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
@@ -487,11 +719,11 @@ public:
 
     /** propagate(dt, inputs...) under \a policy, a for-each over the live cells, so the result is
      * Sequential's (see \ref Execution). The process model's function then runs for several
-     * cells at once. A PointMassFilter, whose points cover the whole state, has nothing to move.
+     * cells at once. A PointMassFilter without a process model has nothing to move.
      * Hybrid cells take Sequential alone.
      */
     template <ExecutionPolicy P, typename... Inputs>
-        requires(!isFixedStep<Model_>)
+        requires(!isFixedStep<Model_> && !MovesBlock)
     void
     propagate([[maybe_unused]] P && policy, TimeStep<Scalar> auto const & dt, [[maybe_unused]] Inputs const &... inputs)
     {
@@ -523,7 +755,10 @@ public:
         }
         else
         {
-            static_assert(sizeof...(Inputs) == 0, "a point-mass filter over the whole state takes no input");
+            static_assert(
+                sizeof...(Inputs) == 0,
+                "a point-mass filter over the whole state without a process model takes no input"
+            );
         }
     }
 
@@ -531,7 +766,10 @@ public:
      * passed as in Emrys::propagate(). The points and their probabilities don't change.
      */
     template <typename... Inputs>
-        requires(isFixedStep<Model_> && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>)
+        requires(
+            isFixedStep<Model_> && !MovesBlock
+            && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>
+        )
     void
     propagate(Inputs const &... inputs)
     {
@@ -541,7 +779,7 @@ public:
 
     /** propagate(inputs...) under \a policy, as propagate(policy, dt, inputs...) runs. */
     template <ExecutionPolicy P, typename... Inputs>
-        requires(isFixedStep<Model_> && !internal::leadsWithSteps<Inputs...>)
+        requires(isFixedStep<Model_> && !MovesBlock && !internal::leadsWithSteps<Inputs...>)
     void
     propagate(P && policy, Inputs const &... inputs)
     {
@@ -577,7 +815,7 @@ public:
      * calls of propagate(inputs...) do, with \a inputs at every step.
      */
     template <typename... Inputs>
-        requires isFixedStep<Model_>
+        requires(isFixedStep<Model_> && !MovesBlock)
     void
     propagate(Steps steps, Inputs const &... inputs)
     {
@@ -588,7 +826,7 @@ public:
      * run.
      */
     template <ExecutionPolicy P, typename... Inputs>
-        requires isFixedStep<Model_>
+        requires(isFixedStep<Model_> && !MovesBlock)
     void
     propagate(P && policy, Steps steps, Inputs const &... inputs)
     {
@@ -847,11 +1085,11 @@ public:
         }
     }
 
-private:
+protected:
 
-    /** The constructor the public ones that take a model forward to: each argument by rvalue reference, so that
-     * the model and the grid move once, from the public constructor's parameters into the filter (decisions.md
-     * [moved-models]).
+    /** The constructor the public ones that take a model, and PointMassFilter's, forward to: each argument by rvalue
+     * reference, so that the model and the grid move once, from the public constructor's parameters into the filter
+     * (decisions.md [moved-models]).
      */
     RbPointMassFilter(
         std::in_place_t,
@@ -870,9 +1108,11 @@ private:
         reserve();
     }
 
+private:
+
     /** Asserts that the process model's writes, or every mode's under a switching model, partition
-     * the rest of \a state's space: the check of the constructor that takes a model, and of
-     * setState().
+     * the rest of \a state's space, or the whole of it where the model moves the block: the check of the constructor
+     * that takes a model, and of setState().
      */
     void
     assertModelPartitions([[maybe_unused]] StateType const & state) const
@@ -883,6 +1123,10 @@ private:
                 m_steps.partitions(state.grid().restSpace())
                 && "every mode's process model must write every coordinate of the rest of the state once"
             );
+        }
+        else if constexpr (MovesBlock)
+        {
+            internal::assertPartitions(m_steps.model(), state.grid().space());
         }
         else
         {
@@ -936,6 +1180,208 @@ private:
             return updated;
         }
         return finish<false>(std::forward<P>(policy), result);
+    }
+
+    using PinnedVector = typename Grid_::PinnedVector;               ///< a value of the gridded block
+    using RestMoments = Moments<typename Grid_::RestSpace, Scalar>;  ///< a mean and covariance of the rest
+    /** A gain from the gridded block's differences to the rest's. */
+    using BlockGain = internal::MatrixOf<
+        Scalar,
+        RestMoments::DifferenceDimensionAtCompileTime,
+        Moments<typename Grid_::PinnedSpace, Scalar>::DifferenceDimensionAtCompileTime,
+        RestMoments::MaxDifferenceDimensionAtCompileTime,
+        Moments<typename Grid_::PinnedSpace, Scalar>::MaxDifferenceDimensionAtCompileTime>;
+
+    /** A live cell's propagation over the whole state, as the cells it reaches read it: where it puts the block, and
+     * the rest given the block there.
+     */
+    struct CellMove
+    {
+        Scalar logWeight = 0;                                       ///< the cell's log-probability
+        GaussianParams<typename Grid_::PinnedSpace, Scalar> block;  ///< the block propagated, factorized
+        RestMoments rest;  ///< the rest's propagated mean, and its covariance given the block
+        BlockGain gain;    ///< how the block's offset from its mean moves the rest's mean
+
+        /** \returns the log of the cell's probability times the density at \a center of the block propagated from it;
+         * \f$ -\infty \f$ farther from its mean than where the density has fallen by the scalar's rounding, so that a
+         * cell no source reaches is not live
+         */
+        [[nodiscard]] Scalar
+        logArrivalAt(PinnedVector const & center) const
+        {
+            Scalar const reach = Scalar(-2) * Eigen::numext::log(Eigen::NumTraits<Scalar>::epsilon());
+            Scalar const distance = internal::FactorizedGaussian::squaredMahalanobisDistance(block, center);
+            // A NaN distance is not beyond the reach, so it goes on to the total, which reports it.
+            return distance > reach
+                     ? -Eigen::NumTraits<Scalar>::infinity()
+                     : Scalar(logWeight + internal::FactorizedGaussian::logPeak(block) - Scalar(0.5) * distance);
+        }
+    };
+
+    /** \returns the CellMove of the live cell at position \a i through \a propagate, the whole state's step, with the
+     * process noise \a noise and the uncertain inputs \a inputs, or NotPositiveDefinite if the block's covariance is
+     * not positive definite
+     */
+    template <typename Split, typename Noise, typename Propagate, typename... Inputs>
+    [[nodiscard]] std::expected<CellMove, NumericError>
+    moveOf(
+        Eigen::Index i,
+        Split const & split,
+        Noise const & noise,
+        Propagate const & propagate,
+        Inputs const &... inputs
+    ) const
+    {
+        using WholeMoments = Moments<SpaceType, Scalar>;
+        constexpr int BlockValues = valueDimensionAtCompileTime<typename Grid_::PinnedSpace>;
+        constexpr int BlockDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Grid_::PinnedSpace>>;
+        auto const & space = m_state.grid().space();
+        PinnedVector const pinned = m_state.center(i);
+        auto const whole = [&]() -> GaussianParams<SpaceType, Scalar> {
+            if constexpr (WholeState)
+            {
+                static_assert(
+                    sizeof...(Inputs) == 0,
+                    "a PointMassFilter's propagation has no Gaussian part to carry an uncertain input: "
+                    "give it as a sure input, and its covariance as process noise"
+                );
+                typename WholeMoments::VectorType mean =
+                    propagate(split.assemble(m_state.conditional(i).mean(), pinned));
+                normalizeValues(space, mean);
+                return {space, std::move(mean), internal::denseCovariance<typename WholeMoments::MatrixType>(noise)};
+            }
+            else
+            {
+                auto const step = internal::PinnedStep<Propagate, Split, PinnedVector>{propagate, split, pinned};
+                auto propagated = internal::transformBy(
+                    m_steps.method(),
+                    step,
+                    space,
+                    m_state.m_conditionals.conditional(i),
+                    inputs...
+                );
+                propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
+                return propagated;
+            }
+        }();
+        auto const & cov = whole.covarianceLower();
+        BlockRows const rows = split.pinnedRows();
+        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        auto move = CellMove{};
+        move.logWeight = m_state.logWeight(i);
+        move.block = GaussianParams<typename Grid_::PinnedSpace, Scalar>{
+            split.pinnedSpace(),
+            PinnedVector{internal::middleRowsOf<BlockValues>(whole.mean(), rows.start, rows.size)},
+            typename Grid_::PinnedMatrix{internal::blockOf<BlockDifferences, BlockDifferences>(
+                cov,
+                differenceRows.start,
+                differenceRows.start,
+                differenceRows.size,
+                differenceRows.size
+            )}
+        };
+        if (auto const factorized = move.block.factorize(); !factorized)
+        {
+            return std::unexpected{factorized.error()};
+        }
+        if constexpr (!WholeState)
+        {
+            auto conditioning = internal::pinnedConditioning(split, cov);
+            move.rest.mean() = whole.mean()(split.restIndices());
+            move.rest.covarianceLower() = std::move(conditioning.cov);
+            move.gain = std::move(conditioning.gain);
+        }
+        return move;
+    }
+
+    /** Passes probability between the cells by the resolved process model \a resolved over \a step, with the process
+     * noise \a noise: the body of every form of propagate() of a model that moves the block, \ref Pocoma2023
+     * "Pocoma et al. (2023)", Algorithm 1, equations (21) to (26). The state is written once the total probability is
+     * known to be finite and nonzero.
+     */
+    template <typename P, typename Resolved, typename Noise, typename TimeScalar>
+    [[nodiscard]] std::expected<void, NumericError>
+    moveBetweenCells(P && policy, Resolved const & resolved, Noise const & noise, TimeScalar step)
+    {
+        auto const & grid = m_state.grid();
+        auto const split = internal::BlockSplit<SpaceType, typename Grid_::PathType>{grid.space()};
+        auto const propagate = internal::wholeStep(resolved, step);
+        Eigen::Index const sources = m_state.size();
+        m_moves.resize(std::size_t(sources));
+        auto failure = internal::FirstError{};
+        internal::forEachIndex(policy, sources, [&](Eigen::Index i) {
+            auto move = std::apply(
+                [&](auto const &... uncertain) {
+                    return moveOf(i, split, noise, propagate, internal::inputOf(uncertain)...);
+                },
+                resolved.inputs()
+            );
+            if (move)
+            {
+                m_moves[std::size_t(i)] = *std::move(move);
+            }
+            else
+            {
+                failure.set(move.error());
+            }
+        });
+        if (auto const moved = failure.result(); !moved)
+        {
+            return moved;
+        }
+        // Each cell's probability, equations (21) and (22). The cells' volume is the same, so it is left to the total.
+        m_batch.resize(std::size_t(grid.size()));
+        internal::forEachIndex(policy, grid.size(), [&](Eigen::Index c) {
+            PinnedVector const center = grid.center(c);
+            auto arriving = LogSumExp<Scalar>{};
+            for (CellMove const & move : m_moves)
+            {
+                arriving.add(move.logArrivalAt(center));
+            }
+            m_batch[std::size_t(c)] = arriving.value();
+        });
+        auto const arrived = std::span<Scalar const>{m_batch.data(), m_batch.size()};
+        auto const total = internal::logTotalWeight<Scalar>(policy, arrived);
+        if (!total)
+        {
+            return std::unexpected{total.error()};
+        }
+        m_state.setCells(arrived, *total);
+        if constexpr (!WholeState)
+        {
+            // The rest at each live cell: the Gaussians conditioned on the block there, equations (23) and (24), merged
+            // by their moments, equations (25) and (26).
+            internal::forEachIndex(policy, m_state.size(), [&](Eigen::Index i) {
+                PinnedVector const center = m_state.center(i);
+                m_state.m_conditionals.conditional(i) = ConditionalType{
+                    split.restSpace(),
+                    internal::mixtureMomentsIn<RestMoments>(
+                        split.restSpace(),
+                        sources,
+                        [&](Eigen::Index k) {
+                            CellMove const & move = m_moves[std::size_t(k)];
+                            typename RestMoments::VectorType mean = Emrys::plus(
+                                split.restSpace(),
+                                move.rest.mean(),
+                                internal::multiply(
+                                    move.gain,
+                                    Emrys::minus(split.pinnedSpace(), center, move.block.mean()).eval()
+                                )
+                            );
+                            return mean;
+                        },
+                        [&](Eigen::Index k) -> auto const & {
+                            return m_moves[std::size_t(k)].rest.covarianceLower();
+                        },
+                        [&](Eigen::Index k) {
+                            return m_moves[std::size_t(k)].logArrivalAt(center);
+                        },
+                        arrived[std::size_t(m_state.cell(i))]
+                    )
+                };
+            });
+        }
+        return {};
     }
 
     /** Whether propagate() moves the cells' Gaussians, each its own, with \a Inputs by one call of
@@ -1146,7 +1592,11 @@ private:
 
     // Scratch, reused across steps.
     typename StateType::ConditionalsType m_posterior;  ///< the updated distributions
-    /// a batched step's input and output, batchColumns() columns
+    /// the live cells' propagations, where the model moves the block
+    internal::Buffer<CellMove, allocator_type> m_moves{
+        internal::ReBound<allocator_type, CellMove>(m_state.get_allocator())
+    };
+    /// a batched step's input and output, batchColumns() columns, or each cell's probability in a move between cells
     internal::Buffer<Scalar, allocator_type> m_batch{
         internal::ReBound<allocator_type, Scalar>(m_state.get_allocator())
     };
@@ -1166,18 +1616,19 @@ concept GridUpkeepArgument =
 
 /// \cond DEDUCTION_GUIDES
 // The method argument's type depends on the model, so it is deduced here; the parameters are in
-// the class's order so MSVC also deduces through the PointMassFilter alias. An upkeep, given last,
-// is told from a covariance form or a method by its type.
+// the class's order. An upkeep, given last, is told from a covariance form or a method by its type.
 template <
     typename Grid_,
     typename Model_,
-    typename Covariance_ = internal::PointCovarianceFor<Model_>,
+    typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
     typename Method_ = DefaultMethodFor<Model_>,
     typename Conditional>
-    requires(!internal::GridUpkeepArgument<Covariance_> && !internal::UpkeepArgument<Method_>)
+    requires(
+        internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_> && !internal::UpkeepArgument<Method_>
+    )
 RbPointMassFilter(Model_, Grid_, Conditional, Covariance_ = {}, Method_ = {}) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
     Method_>;
 
@@ -1201,14 +1652,14 @@ RbPointMassFilter(Chain, Motion, Grid_, Conditional, Covariance_ = {}, Method_ =
 template <
     typename Grid_,
     typename Model_,
-    typename Covariance_ = internal::PointCovarianceFor<Model_>,
+    typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
     typename Method_ = DefaultMethodFor<Model_>,
     typename Upkeep_,
     typename Conditional>
-    requires internal::GridUpkeepArgument<Upkeep_>
+    requires(internal::isPointGrid<Grid_> && internal::GridUpkeepArgument<Upkeep_>)
 RbPointMassFilter(Model_, Grid_, Conditional, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
     Method_,
     Upkeep_>;
@@ -1236,10 +1687,13 @@ template <
     typename Method_ = DefaultMethodFor<Model_>,
     typename Upkeep_,
     typename Conditional>
-    requires(!internal::GridUpkeepArgument<Covariance_> && internal::GridUpkeepArgument<Upkeep_>)
+    requires(
+        internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_>
+        && internal::GridUpkeepArgument<Upkeep_>
+    )
 RbPointMassFilter(Model_, Grid_, Conditional, Covariance_, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
     Method_,
     Upkeep_>;
@@ -1270,9 +1724,10 @@ template <
     typename Method_,
     typename Upkeep_,
     typename Conditional>
+    requires internal::isPointGrid<Grid_>
 RbPointMassFilter(Model_, Grid_, Conditional, Covariance_, Method_, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
     Method_,
     Upkeep_>;
@@ -1293,35 +1748,25 @@ RbPointMassFilter(Chain, Motion, Grid_, Conditional, Covariance_, Method_, Upkee
     Method_,
     Upkeep_>;
 
-// The whole-state guides take PointMassFilter's parameters first, in its order, so that MSVC
-// 19.52 deduces through the alias; the model and the method follow, since MSVC 19.50 deduces
-// through it only a guide that names them as parameters.
-template <
-    typename Grid_,
-    typename Covariance_ = SharedCovariance,
-    typename Upkeep_ = upkeep::None,
-    typename Model_ = NoProcessModel,
-    typename Method_ = methods::Linearized>
-    requires(!internal::GridUpkeepArgument<Covariance_>)
-RbPointMassFilter(Grid_, Covariance_ = {}) -> RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>;
+// A grid alone, over the whole state.
+template <typename Grid_, typename Covariance_ = SharedCovariance>
+    requires(internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_>)
+RbPointMassFilter(Grid_, Covariance_ = {})
+    -> RbPointMassFilter<Grid_, NoProcessModel, Covariance_, methods::Linearized>;
 
-template <
-    typename Grid_,
-    typename Covariance_ = SharedCovariance,
-    typename Upkeep_ = upkeep::None,
-    typename Model_ = NoProcessModel,
-    typename Method_ = methods::Linearized>
-    requires internal::GridUpkeepArgument<Upkeep_>
-RbPointMassFilter(Grid_, Upkeep_) -> RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>;
+template <typename Grid_, typename Upkeep_>
+    requires(internal::isPointGrid<Grid_> && internal::GridUpkeepArgument<Upkeep_>)
+RbPointMassFilter(Grid_, Upkeep_)
+    -> RbPointMassFilter<Grid_, NoProcessModel, SharedCovariance, methods::Linearized, Upkeep_>;
 
-template <
-    typename Grid_,
-    typename Covariance_,
-    typename Upkeep_,
-    typename Model_ = NoProcessModel,
-    typename Method_ = methods::Linearized>
-    requires(!internal::GridUpkeepArgument<Covariance_> && internal::GridUpkeepArgument<Upkeep_>)
-RbPointMassFilter(Grid_, Covariance_, Upkeep_) -> RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>;
+template <typename Grid_, typename Covariance_, typename Upkeep_>
+    requires(
+        internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_>
+        && internal::GridUpkeepArgument<Upkeep_>
+    )
+RbPointMassFilter(Grid_, Covariance_, Upkeep_)
+    -> RbPointMassFilter<Grid_, NoProcessModel, Covariance_, methods::Linearized, Upkeep_>;
+
 /// \endcond
 
 /** \ingroup Filters
@@ -1329,23 +1774,31 @@ RbPointMassFilter(Grid_, Covariance_, Upkeep_) -> RbPointMassFilter<Grid_, Model
  * state, so nothing is left %Gaussian.
  *
  * The state is \f$ p(x) = \sum_c P(c) \, \delta(x - p_c) \f$ over the grid's cells, and an update
- * multiplies each cell's probability by \f$ p(z \mid c) \f$. As in the Rao-Blackwellized filter,
- * no probability passes between cells, so the filter suits a state that doesn't move, or moves
- * little against the cell spacing, such as a receiver's position or a fixed bias. The grid's path
- * names a block that is the whole state: <tt>regularGrid<Composite<Position>, Position>(...)</tt>.
- * Cells may have covariances about their centers as in PointGrid. Mixture noise and gates need
- * PerPointCovariance, under which each cell's innovation is evaluated on its own. A measurement
- * known only by its likelihood (a model with logLikelihood(g) and no function), whatever the shape
- * of its error, weights the cells exactly under either form (decisions.md [likelihood-measurements]).
+ * multiplies each cell's probability by \f$ p(z \mid c) \f$. Given a grid alone, the state doesn't move, as a
+ * receiver's position or a fixed bias doesn't, and propagate() changes nothing. Given a process model before the grid,
+ * propagate() passes probability between the cells, as RbPointMassFilter describes, with the limits it lists: the
+ * process noise over a step needs a standard deviation of at least about half the spacing. The grid's path names a
+ * block that is the whole state: <tt>regularGrid<Composite<Position>, Position>(...)</tt>. Cells may have covariances
+ * about their centers as in PointGrid. Mixture noise and gates need PerPointCovariance, under which each cell's
+ * innovation is evaluated on its own. A measurement known only by its likelihood (a model with logLikelihood(g) and no
+ * function), whatever the shape of its error, weights the cells exactly under either form (decisions.md
+ * [likelihood-measurements]).
  *
- * The point-mass filter of \ref Bucy1971 "Bucy and Senne (1971)" for a state that does not
- * move, as \ref Bergman1999 "Bergman (1999)", chapter 5, uses it for a position on a terrain
- * map.
+ * The point-mass filter of \ref Bucy1971 "Bucy and Senne (1971)", as given in \ref Bergman1999 "Bergman (1999)",
+ * chapter 5, for a position on a terrain map. Bergman's grid is translated by a known displacement, and refined and
+ * coarsened as the probability gathers and spreads (§5.2.3); this one is fixed.
  *
  * \code
  * auto filter = PointMassFilter{regularGrid<Composite<Position>, Position>(first, spacing, {200, 200})};
  * filter.update(range);                       // reads Position
  * filter.state().marginal<GridAxis<Position, 0>>();
+ * \endcode
+ *
+ * A state that moves:
+ *
+ * \code
+ * auto moving = PointMassFilter{RandomWalk<Position>{q}, grid};
+ * if (!moving.propagate(dt)) { ... }          // no probability reached the grid: the state is unchanged
  * \endcode
  *
  * Its upkeep, given last, is run by maintain():
@@ -1355,9 +1808,180 @@ RbPointMassFilter(Grid_, Covariance_, Upkeep_) -> RbPointMassFilter<Grid_, Model
  * (void)pruning.update(range);
  * (void)pruning.maintain();   // pruned below the threshold, then to at most 1000 cells
  * \endcode
+ *
+ * It is the RbPointMassFilter it names with nothing added, as a derived class rather than an alias so that its
+ * arguments deduce on every compiler, a fixed-step model's own method included (decisions.md [rb-point-mass]).
+ *
+ * \tparam Grid_        the PointGrid over the whole state
+ * \tparam Covariance_  SharedCovariance or PerPointCovariance
+ * \tparam Upkeep_      the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given one
+ * \tparam Model_       the process model that moves the state, or NoProcessModel
+ * \tparam Method_      the propagation method; a FixedStepModel's own
  */
-template <typename Grid_, typename Covariance_ = SharedCovariance, typename Upkeep_ = upkeep::None>
-using PointMassFilter = RbPointMassFilter<Grid_, NoProcessModel, Covariance_, methods::Linearized, Upkeep_>;
+template <
+    typename Grid_,
+    typename Covariance_ = SharedCovariance,
+    typename Upkeep_ = upkeep::None,
+    typename Model_ = NoProcessModel,
+    typename Method_ = DefaultMethodFor<Model_>>
+class PointMassFilter : public RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>
+{
+public:
+
+    /// The filter this is.
+    using Base = RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>;
+
+    /** A filter over the points \a grid of a state that does not move, with every cell equally probable. Nothing is
+     * deduced from the constructors, so that the deduction guides below deduce the filter's arguments.
+     */
+    explicit PointMassFilter(std::type_identity_t<Grid_> grid, std::type_identity_t<Covariance_> = {})
+        requires(internal::isWholeStateGrid<Grid_> && std::is_same_v<Model_, NoProcessModel>)
+        : Base{std::move(grid), Covariance_{}}
+    {}
+
+    /** As PointMassFilter(grid, covariance), with upkeep \a upkeep, which maintain() runs. */
+    PointMassFilter(
+        std::type_identity_t<Grid_> grid,
+        std::type_identity_t<Covariance_>,
+        std::type_identity_t<Upkeep_> upkeep
+    )
+        requires(
+            internal::isWholeStateGrid<Grid_> && std::is_same_v<Model_, NoProcessModel>
+            && !std::same_as<Upkeep_, Emrys::upkeep::None>
+        )
+        : Base{std::move(grid), Covariance_{}, std::move(upkeep)}
+    {}
+
+    /** As PointMassFilter(grid), with upkeep \a upkeep, which maintain() runs. */
+    PointMassFilter(std::type_identity_t<Grid_> grid, std::type_identity_t<Upkeep_> upkeep)
+        requires(
+            internal::isWholeStateGrid<Grid_> && std::is_same_v<Model_, NoProcessModel>
+            && !std::same_as<Upkeep_, Emrys::upkeep::None>
+        )
+        : Base{std::move(grid), Covariance_{}, std::move(upkeep)}
+    {}
+
+    /** A filter over the points \a grid of a state that \a model moves, with every cell equally probable, propagation
+     * method \a method, which a fixed-step model carries instead, and upkeep \a upkeep, which maintain() runs.
+     */
+    PointMassFilter(
+        std::type_identity_t<Model_> model,
+        std::type_identity_t<Grid_> grid,
+        std::type_identity_t<Covariance_> = {},
+        MethodFor<Model_, Method_> method = {},
+        std::type_identity_t<Upkeep_> upkeep = {}
+    )
+        requires(internal::isWholeStateGrid<Grid_> && !std::is_same_v<Model_, NoProcessModel>)
+        : Base{
+              std::in_place,
+              std::move(model),
+              std::move(grid),
+              typename Base::ConditionalType{},
+              std::move(method),
+              std::move(upkeep)
+          }
+    {}
+
+    /** As PointMassFilter(model, grid, covariance), with upkeep \a upkeep, which maintain() runs. */
+    PointMassFilter(
+        std::type_identity_t<Model_> model,
+        std::type_identity_t<Grid_> grid,
+        std::type_identity_t<Covariance_> covariance,
+        std::type_identity_t<Upkeep_> upkeep
+    )
+        requires(
+            internal::isWholeStateGrid<Grid_> && !std::is_same_v<Model_, NoProcessModel>
+            && !std::same_as<Upkeep_, Emrys::upkeep::None>
+        )
+        : PointMassFilter{
+              std::move(model),
+              std::move(grid),
+              covariance,
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
+    {}
+
+    /** As PointMassFilter(model, grid), with upkeep \a upkeep, which maintain() runs. */
+    PointMassFilter(
+        std::type_identity_t<Model_> model,
+        std::type_identity_t<Grid_> grid,
+        std::type_identity_t<Upkeep_> upkeep
+    )
+        requires(
+            internal::isWholeStateGrid<Grid_> && !std::is_same_v<Model_, NoProcessModel>
+            && !std::same_as<Upkeep_, Emrys::upkeep::None>
+        )
+        : PointMassFilter{
+              std::move(model),
+              std::move(grid),
+              Covariance_{},
+              MethodFor<Model_, Method_>{},
+              std::move(upkeep)
+          }
+    {}
+};
+
+/// \cond DEDUCTION_GUIDES
+// A grid alone, then a process model before it, each with a covariance form and an upkeep after it or not.
+template <typename Grid_, typename Covariance_ = SharedCovariance>
+    requires(internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_>)
+PointMassFilter(Grid_, Covariance_ = {}) -> PointMassFilter<Grid_, Covariance_>;
+
+template <typename Grid_, typename Upkeep_>
+    requires(internal::isPointGrid<Grid_> && internal::GridUpkeepArgument<Upkeep_>)
+PointMassFilter(Grid_, Upkeep_) -> PointMassFilter<Grid_, SharedCovariance, Upkeep_>;
+
+template <typename Grid_, typename Covariance_, typename Upkeep_>
+    requires(
+        internal::isPointGrid<Grid_> && internal::CovarianceForm<Covariance_> && internal::GridUpkeepArgument<Upkeep_>
+    )
+PointMassFilter(Grid_, Covariance_, Upkeep_) -> PointMassFilter<Grid_, Covariance_, Upkeep_>;
+
+template <
+    typename Model_,
+    typename Grid_,
+    typename Covariance_ = SharedCovariance,
+    typename Method_ = DefaultMethodFor<Model_>>
+    requires(
+        internal::isPointGrid<Grid_> && internal::CovarianceForm<Covariance_> && !internal::UpkeepArgument<Method_>
+    )
+PointMassFilter(Model_, Grid_, Covariance_ = {}, Method_ = {}) -> PointMassFilter<
+    Grid_,
+    Covariance_,
+    upkeep::None,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    Method_>;
+
+template <typename Model_, typename Grid_, typename Upkeep_>
+    requires(internal::isPointGrid<Grid_> && internal::GridUpkeepArgument<Upkeep_>)
+PointMassFilter(Model_, Grid_, Upkeep_) -> PointMassFilter<
+    Grid_,
+    SharedCovariance,
+    Upkeep_,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    DefaultMethodFor<Model_>>;
+
+template <typename Model_, typename Grid_, typename Covariance_, typename Upkeep_>
+    requires(
+        internal::isPointGrid<Grid_> && internal::CovarianceForm<Covariance_> && internal::GridUpkeepArgument<Upkeep_>
+    )
+PointMassFilter(Model_, Grid_, Covariance_, Upkeep_) -> PointMassFilter<
+    Grid_,
+    Covariance_,
+    Upkeep_,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    DefaultMethodFor<Model_>>;
+
+template <typename Model_, typename Grid_, typename Covariance_, typename Method_, typename Upkeep_>
+    requires(internal::isPointGrid<Grid_> && internal::CovarianceForm<Covariance_>)
+PointMassFilter(Model_, Grid_, Covariance_, Method_, Upkeep_) -> PointMassFilter<
+    Grid_,
+    Covariance_,
+    Upkeep_,
+    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    Method_>;
+/// \endcond
 
 }  // namespace Emrys
 

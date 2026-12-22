@@ -2,7 +2,8 @@
 // each region into the page. The first test is the problem of
 // examples/point_mass_filter.cpp with a simpler error: a tag at a fixed
 // place, located by ranges whose error has heavy tails. The second is a
-// hidden Markov model of two values.
+// cart on a line, whose place is gridded and moves. The third is a hidden
+// Markov model of two values.
 
 #include <EmrysFilter/EmrysFilter.h>
 
@@ -100,6 +101,66 @@ TEST(PagesGridFilters, PointMass) {
     // The most probable cell is the tag's, and the mean is within a cell.
     EXPECT_LT((mode - truth).cwiseAbs().maxCoeff(), 0.1 + 1e-12);
     EXPECT_LT((moments.mean() - truth).norm(), 0.2);
+}
+
+TEST(PagesGridFilters, MovingBlock) {
+    double const dt = 1.0;
+    double const q = 0.5;
+
+    // snippet: moving
+    struct Place : Emrys::Linear<1> {};
+    struct Speed : Emrys::Linear<1> {};
+    using Cart = Emrys::Composite<Place, Speed>;
+    // 121 cells of 0.25 m, from -15 m to 15 m along the track.
+    auto const track = Emrys::regularGrid<Cart, Place>(
+        Emrys::ValueVector<Place>{-15.0},
+        Emrys::DifferenceVector<Place>{0.25},
+        {121});
+    auto const speed = Emrys::GaussianParams<Speed>{
+        Emrys::ValueVector<Speed>{1.0},
+        Emrys::DifferenceMatrix<Speed>{{0.04}}};
+    // The model writes the place and the speed, so the place moves.
+    auto cart = Emrys::RbPointMassFilter{
+        Emrys::ConstantVelocity<Place, Speed>{q},
+        track,
+        speed};
+    auto const pruneCart = Emrys::upkeep::pruneBelow(1e-9);
+    // end snippet: moving
+
+    for (int k = 1; k <= 5; ++k) {
+        // A place read from a sensor, with a variance of 0.1.
+        auto const read =
+            [](auto const & inSpace, auto const &, auto const & x) {
+                return Emrys::block<Place>(inSpace, x).eval();
+            };
+        auto const fix = Emrys::observe(
+            Emrys::methods::linearized(),
+            Emrys::measurementModel(
+                read,
+                Emrys::reads(Emrys::path<Place>),
+                Emrys::additiveNoise(
+                    Emrys::GaussianParams<Emrys::Linear<1>>{
+                        Emrys::ValueVector<Emrys::Linear<1>>{0.0},
+                        Emrys::DifferenceMatrix<Emrys::Linear<1>>{{0.1}}})),
+            Emrys::ValueVector<Emrys::Linear<1>>{1.0 * k});
+
+        // snippet: moving-step
+        if (!cart.propagate(dt)) {
+            break;  // no probability on the grid: the state is as it was
+        }
+        auto const updated = cart.update(fix);
+        if (!updated || !updated->accepted) {
+            break;
+        }
+        if (!pruneCart(cart.state())) {
+            break;
+        }
+        // end snippet: moving-step
+    }
+    auto const density = cart.state().toDensity();
+    ASSERT_TRUE(density);
+    EXPECT_NEAR(density->moments().mean()(0), 5.0, 0.2);
+    EXPECT_NEAR(density->moments().mean()(1), 1.0, 0.2);
 }
 
 // snippet: weather

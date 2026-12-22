@@ -206,7 +206,7 @@ if (!density) {
 Emrys::GaussianParams<State> const estimate = density->collapsed();
 ```
 
-`RbPointMassFilter` is the same split over the cells of a grid in place of particles, for a sampled block that does not move. An `RbParticleFilter` whose process model doesn't write the sampled block holds it static in the same way, with particles in place of cells. [filter-structure.md](filter-structure.md) says what the Rao-Blackwellized filters share with the others.
+`RbPointMassFilter` is the same split over the cells of a grid in place of particles, best for a block that does not move. An `RbParticleFilter` whose process model doesn't write the sampled block holds it static in the same way, with particles in place of cells. [filter-structure.md](filter-structure.md) says what the Rao-Blackwellized filters share with the others.
 
 ## Smoothing
 

@@ -878,16 +878,18 @@ private:
  * stored, in increasing order of their flat index, so a cell is addressed two ways: by its
  * position \a i among the live cells (conditional(i), center(i), logWeight(i)), and by its flat
  * index in the grid's cells (cell(i), find()). A cell whose probability becomes zero, by a
- * gate, by pruning, or by setWeights(), is removed for good, since nothing moves
- * probability between cells.
+ * gate, by pruning, or by setWeights(), is removed. Where a filter's process model leaves the block as it is,
+ * nothing moves probability between cells, so the cell is removed for good; where it moves the block, a
+ * propagation makes a cell that probability reaches live again (see RbPointMassFilter).
  *
  * With \a Covariance_ SharedCovariance, every cell has the same covariance; with
  * PerPointCovariance, each has its own (see RbPointMassFilter). A cell that holds a hybrid has
  * PerPointCovariance, since mixing its modes gives each cell covariances of its own.
  *
  * Upkeep (see \ref Upkeep) keeps the number of live cells in bounds: pruneBelow(), pruneTail(),
- * and pruneToSize() remove the improbable cells. The cells don't move or split; a particle set with a kernel per
- * particle, resampled by a split of its kernels, refines where a grid can't (decisions.md [resampler-shape]).
+ * and pruneToSize() remove the improbable cells. The centers don't move, and the cells don't split; a particle set with
+ * a kernel per particle, resampled by a split of its kernels, refines where a grid can't (decisions.md
+ * [resampler-shape]).
  *
  * The live cells, their probabilities, and their Gaussians come from the grid's allocator (see
  * \ref Allocation), and removing cells reuses that storage.
@@ -1373,6 +1375,28 @@ private:
         place();
         normalizeAndRemoveDead();
         return {*evidence, true};
+    }
+
+    /** Replaces the live cells with those of the grid to which \a logWeights, one per cell in flat-index order,
+     * gives a nonzero weight, their weights normalized by \a logTotal, the log of their finite sum. Every live
+     * cell's %Gaussian is left for the caller to write.
+     */
+    void
+    setCells(std::span<Scalar const> logWeights, Scalar logTotal)
+    {
+        EMRYS_FILTER_ASSERT(Eigen::Index(logWeights.size()) == m_grid.size() && "give one log-weight per cell");
+        m_stamp.touchShape();
+        m_cells.clear();
+        m_logWeights.clear();
+        for (std::size_t c = 0; c < logWeights.size(); ++c)
+        {
+            if (logWeights[c] > -Eigen::NumTraits<Scalar>::infinity())
+            {
+                m_cells.push_back(Eigen::Index(c));
+                m_logWeights.push_back(logWeights[c] - logTotal);
+            }
+        }
+        m_conditionals.resize(size());
     }
 
     /** The body of pruneBelow(), pruneTail(), and pruneToSize(): gives the cells that \a rule's cut

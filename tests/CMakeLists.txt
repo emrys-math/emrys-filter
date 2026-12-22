@@ -170,6 +170,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/rb_point_mass_filter.cpp
     Filters/rb_static_block.cpp
     Filters/point_mass_filter.cpp
+    Filters/grid_propagation.cpp
     Filters/rb_point_mass_hybrid.cpp
     Filters/rb_hybrid_updates.cpp
     Filters/rb_propagation.cpp

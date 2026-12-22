@@ -31,7 +31,7 @@ checkPointMassMatchesBayes()
     auto const grid = regularGrid<Whole, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{5, 5}, {21, 21});
     auto filter = PointMassFilter{grid, Covariance{}};
     static_assert(std::is_same_v<
-                  decltype(filter),
+                  typename decltype(filter)::Base,
                   RbPointMassFilter<
                       std::remove_const_t<decltype(grid)>,
                       Emrys::NoProcessModel,
@@ -92,8 +92,8 @@ TEST(PointMassFilter, MatchesTheBayesPosteriorWithPerPointCovariance)
     checkPointMassMatchesBayes<PerPointCovariance>();
 }
 
-// PointMassFilter{grid} deduces the default model, covariance form, and method, the same as
-// RbPointMassFilter{grid}, and starts uniform.
+// PointMassFilter{grid} deduces the default model, covariance form, and method, is the filter that
+// RbPointMassFilter{grid} deduces, and starts uniform.
 TEST(PointMassFilter, DeducesTheDefaultsWithoutACovarianceForm)
 {
     auto const grid =
@@ -101,7 +101,7 @@ TEST(PointMassFilter, DeducesTheDefaultsWithoutACovarianceForm)
     auto const filter = PointMassFilter{grid};
     static_assert(std::is_same_v<decltype(filter), PointMassFilter<std::remove_const_t<decltype(grid)>> const>);
     auto const full = RbPointMassFilter{grid};
-    static_assert(std::is_same_v<decltype(full), decltype(filter)>);
+    static_assert(std::is_same_v<std::remove_const_t<decltype(full)>, decltype(filter)::Base>);
     EXPECT_NEAR(filter.state().logWeights().exp().sum(), 1.0, 1e-15);
     auto copy = full;
     EXPECT_EQ(&copy.model(), &std::as_const(copy).model());

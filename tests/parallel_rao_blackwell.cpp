@@ -281,4 +281,31 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     check(PerPointCovariance{});
 }
 
+// The propagation of a model that moves the gridded block, a for-each over the live cells and one over the grid's,
+// agrees with Sequential's to the rounding of the total probability.
+TEST(Parallel, GridPropagationMatchesSequential)
+{
+    using Whole = Composite<Bias, Drift>;
+    auto const grid = Emrys::regularGrid<Whole, Bias>(Vector1{-10.0}, Vector1{0.1}, {201});
+    using Rest = std::remove_cvref_t<decltype(grid)>::RestSpace;
+    auto sequential = Emrys::RbPointMassFilter{
+        ConstantVelocity<Bias, Drift>{0.5},
+        grid,
+        GaussianParams<Rest>{Rest{}, Vector1{0.5}, Vector1{0.2}}
+    };
+    auto parallel = sequential;
+    ASSERT_TRUE(sequential.propagate(1.0));
+    ASSERT_TRUE(parallel.propagate(std::execution::par, 1.0));
+    ASSERT_EQ(parallel.state().size(), sequential.state().size());
+    expectNear(parallel.state().logWeights(), sequential.state().logWeights(), 1e-12);
+    for (Index i : {Index{0}, Index{100}, sequential.state().size() - 1})
+    {
+        expectSame(parallel.state().conditional(i).mean(), sequential.state().conditional(i).mean());
+        expectSame(
+            parallel.state().conditional(i).covarianceLower(),
+            sequential.state().conditional(i).covarianceLower()
+        );
+    }
+}
+
 #endif  // EMRYS_FILTER_TEST_STANDARD_POLICIES

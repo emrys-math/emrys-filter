@@ -1,11 +1,11 @@
 # Grid filters and hidden Markov models
 
-Some states are best carried as a probability for each of a fixed set of values: the cells of a grid laid over a block that does not move, or the values of a discrete space that a chain moves between. Neither needs a method or a Gaussian. An update multiplies each probability by the likelihood of the measurement at its value, whatever the shape of the measurement's error.
+Some states are best carried as a probability for each of a fixed set of values: the cells of a grid laid over a block, best one that does not move, or the values of a discrete space that a chain moves between. Neither needs a method or a Gaussian. An update multiplies each probability by the likelihood of the measurement at its value, whatever the shape of the measurement's error.
 
 | Filter | Its values | They move by |
 |---|---|---|
-| `PointMassFilter` | The cells of a grid over the whole state | Nothing: the state is fixed |
-| `RbPointMassFilter` | The cells of a grid over one block, with a Gaussian of the other blocks for each cell | A process model for the Gaussian blocks |
+| `PointMassFilter` | The cells of a grid over the whole state | Nothing, for a fixed state, or a process model |
+| `RbPointMassFilter` | The cells of a grid over one block, with a Gaussian of the other blocks for each cell | A process model for the Gaussian blocks, or for the whole state |
 | `HiddenMarkovFilter` | The values of a discrete space | A Markov chain |
 
 [choosing.md](choosing.md) says when a grid fits a problem, under "Choosing a representation": a bounded block of one to three dimensions that is constant over the run. The worked cases are [point_mass_filter.cpp](../examples/point_mass_filter.cpp) and [terrain_lookup.cpp](../examples/terrain_lookup.cpp).
@@ -71,7 +71,7 @@ if (!prune(filter.state())) {
 }
 ```
 
-The update is rejected, and leaves the weights alone, where no cell can explain the measurement. Pruning cannot be undone, and no probability passes between cells, so a cell that is dropped is gone: set the threshold for the worst measurement you expect, and gate or model outliers before it ([choosing.md](choosing.md)). A filter can hold its upkeep and apply it at `maintain()` ([upkeep.md](upkeep.md)). A grid's cells don't split: to resolve the block more finely where the probability gathers, sample it with a Rao-Blackwellized particle filter over a static block, below.
+The update is rejected, and leaves the weights alone, where no cell can explain the measurement. Pruning cannot be undone, and no probability passes between the cells of a fixed state, so a cell that is dropped is gone: set the threshold for the worst measurement you expect, and gate or model outliers before it ([choosing.md](choosing.md)). A filter can hold its upkeep and apply it at `maintain()` ([upkeep.md](upkeep.md)). A grid's cells don't split: to resolve the block more finely where the probability gathers, sample it with a Rao-Blackwellized particle filter over a static block, below.
 
 ## Reading the state
 
@@ -94,9 +94,55 @@ The cells holding most of the probability are a region of any shape, which is th
 
 ## A grid over one block
 
-`RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The gridded block still does not move. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
+`RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The gridded block still does not move, unless the model writes it too, as below. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
 
 An `RbParticleFilter` whose process model writes every block but the sampled one has a static block, and propagates as `RbPointMassFilter` does: each particle stays where it is, and its Gaussian over the rest moves. Its points are particles, so a resampler may add and move them. A set of particles with a kernel each (`DiagonalKernels` or `FullKernels`) starts as a lattice of boxes, and a resampler made by `resampler()` splits each box into smaller ones where the probability has gathered. [lattice_refinement.cpp](../examples/lattice_refinement.cpp) is the worked case, and [particle-filters.md](particle-filters.md) describes the resamplers.
+
+## A block that moves
+
+A process model that writes the whole state, the gridded block included, moves the block: `propagate()` passes probability between the cells. Here a position on a line is gridded, and each cell carries a Gaussian of the velocity:
+
+<!-- snippet: tests/pages/grid_filters.cpp moving moving-step -->
+```cpp
+struct Place : Emrys::Linear<1> {};
+struct Speed : Emrys::Linear<1> {};
+using Cart = Emrys::Composite<Place, Speed>;
+// 121 cells of 0.25 m, from -15 m to 15 m along the track.
+auto const track = Emrys::regularGrid<Cart, Place>(
+    Emrys::ValueVector<Place>{-15.0},
+    Emrys::DifferenceVector<Place>{0.25},
+    {121});
+auto const speed = Emrys::GaussianParams<Speed>{
+    Emrys::ValueVector<Speed>{1.0},
+    Emrys::DifferenceMatrix<Speed>{{0.04}}};
+// The model writes the place and the speed, so the place moves.
+auto cart = Emrys::RbPointMassFilter{
+    Emrys::ConstantVelocity<Place, Speed>{q},
+    track,
+    speed};
+auto const pruneCart = Emrys::upkeep::pruneBelow(1e-9);
+
+if (!cart.propagate(dt)) {
+    break;  // no probability on the grid: the state is as it was
+}
+auto const updated = cart.update(fix);
+if (!updated || !updated->accepted) {
+    break;
+}
+if (!pruneCart(cart.state())) {
+    break;
+}
+```
+
+A `PointMassFilter` takes its process model before the grid: `PointMassFilter{RandomWalk<Position>{q}, grid}`.
+
+Each live cell propagates the whole state from its center. Every cell then collects, from each of them, the probability that its center is given, and the Gaussians that arrive with it are merged into one with their mean and covariance. The grid is regular, from `regularGrid()`, and stays where it is. This is the propagation of the published point-mass filters, with their limits:
+
+- **The noise must be wide against the cells.** The sum reads the density of the moved block at the cells' centers alone, so along each axis the block's standard deviation over the step, from the process noise and from the uncertainty of the Gaussian blocks that move it, must be at least about half the spacing. Below that the weights and the spread are wrong, and nothing reports it. Propagate over a longer step, or make the cells finer.
+- **The grid must cover the run.** Probability that moves off the edge is lost, and what is left is normalized.
+- **The cost is every cell of the grid times every live cell**, so prune between steps. A pruned cell that probability reaches is live again.
+
+`propagate()` returns a `std::expected` here, and leaves the state unchanged when it holds an error: `ZeroSum` when no cell gets any probability, as when the state has left the grid, and `NotPositiveDefinite` when nothing makes the block's motion uncertain. An `RbParticleFilter` has none of these limits, and is usually the better choice for a block that moves ([particle-filters.md](particle-filters.md)).
 
 ## The size of a cell
 
@@ -152,4 +198,4 @@ A `CategoricalHistory` smooths the run, and gives the most probable sequence of 
 
 ## Sources
 
-The point-mass filter is that of [Bucy and Senne (1971)](reference/bibliography.md#Bucy1971), for a state that does not move, and the hidden Markov model filter is the forward algorithm of [Rabiner (1989)](reference/bibliography.md#Rabiner1989). The reference entries of the filters give the texts they follow and their departures.
+The point-mass filter is that of [Bucy and Senne (1971)](reference/bibliography.md#Bucy1971), its propagation over a grid of one block is Algorithm 1 of [Pocoma et al. (2023)](reference/bibliography.md#Pocoma2023), and the hidden Markov model filter is the forward algorithm of [Rabiner (1989)](reference/bibliography.md#Rabiner1989). The reference entries of the filters give the texts they follow and their departures.

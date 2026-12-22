@@ -334,6 +334,16 @@ public:
         m_means.resize(std::size_t(m_rows * m_count));
     }
 
+    /** Makes this \a count points, with every mean left to be written, and the space and the shared covariance as
+     * they were (see \ref Allocation).
+     */
+    void
+    resize(Eigen::Index count)
+    {
+        m_count = count;
+        m_means.resize(std::size_t(m_rows * m_count));
+    }
+
     /** Exchanges the points with \a other, which must use an equal allocator. */
     void
     swap(Conditionals & other) noexcept
@@ -548,6 +558,14 @@ public:
         requires IsGaussian
     {
         m_conditionals.resize(other.m_conditionals.size());
+    }
+
+    /** Makes this \a count points, with each %Gaussian left to be written (see \ref Allocation). */
+    void
+    resize(Eigen::Index count)
+        requires IsGaussian
+    {
+        m_conditionals.resize(std::size_t(count));
     }
 
     /** Exchanges the points with \a other, which must use an equal allocator. */

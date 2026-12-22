@@ -5006,7 +5006,7 @@ concept ProcessModel = decltype(internal::processFunctionBase(std::declval<std::
                     || decltype(internal::compositionBase(std::declval<std::remove_cvref_t<M> const *>()))::value;
 
 /** \ingroup Models
- * \brief The process model of a state with nothing to move: what a PointMassFilter, whose grid
+ * \brief The process model of a state with nothing to move: what a PointMassFilter given a grid alone, which
  * covers the whole state, holds in place of one. It writes nothing, so it partitions only an empty
  * space.
  */

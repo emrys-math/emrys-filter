@@ -202,7 +202,7 @@ everyCaseSharesThis()
     sizeof(Emrys::RbPointMassFilter<
            decltype(Emrys::regularGrid<Position>(State{}, Eigen::Vector2d{}, Eigen::Vector2d{}, {3, 4})),
            Fixed,
-           Emrys::SharedCovariance,
+           Emrys::PerPointCovariance,
            Emrys::methods::Unscented<>>);
 #endif
 
@@ -243,7 +243,7 @@ kalmanIteratedPropagation()
     sizeof(Emrys::RbPointMassFilter<
            decltype(Emrys::regularGrid<Position>(State{}, Eigen::Vector2d{}, Eigen::Vector2d{}, {3, 4})),
            Model,
-           Emrys::SharedCovariance,
+           Emrys::PerPointCovariance,
            Emrys::methods::Iterated<>>);
 #endif
 
@@ -260,6 +260,64 @@ pointMassPropagateInput()
         Emrys::regularGrid<Position>(Whole{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4})
     };
     filter.propagate(1.0, Emrys::sure<Velocity>(Eigen::Vector2d::Zero()));
+}
+#endif
+
+// A model that writes the whole state moves the gridded block, which takes a regular grid, a covariance per cell, and,
+// with no Gaussian part, sure inputs alone [rb-point-mass].
+
+#if defined(RB_POINT_MASS_MOVES_SHARED)  // static_assert: RbPointMassFilter.h: merges the Gaussians that reach each
+                                         // cell
+[[maybe_unused]] void
+rbPointMassMovesShared()
+{
+    auto const grid = Emrys::regularGrid<Position>(State{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4});
+    using Rest = std::remove_cvref_t<decltype(grid)>::RestSpace;
+    [[maybe_unused]] auto filter = Emrys::RbPointMassFilter{
+        makeModel(),
+        grid,
+        Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
+        Emrys::SharedCovariance{}
+    };
+}
+#endif
+
+#if defined(POINT_MASS_MOVES_GIVEN_POINTS)  // static_assert: RbPointMassFilter.h: needs a regular grid, regularGrid()
+[[maybe_unused]] void
+pointMassMovesGivenPoints()
+{
+    using Whole = Emrys::Composite<Position>;
+    [[maybe_unused]] auto filter = Emrys::PointMassFilter{
+        Emrys::RandomWalk<Position>{0.1},
+        Emrys::pointGrid<Position>(Whole{}, Eigen::Matrix<double, 2, 3>::Zero())
+    };
+}
+#endif
+
+#if defined(POINT_MASS_UNCERTAIN_INPUT)  // static_assert: RbPointMassFilter.h: has no Gaussian part to carry an
+                                         // uncertain input
+[[maybe_unused]] void
+pointMassUncertainInput()
+{
+    using Whole = Emrys::Composite<Position>;
+    auto const driven = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+            return Eigen::Matrix<T, 2, 1>{
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x)
+            };
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>),
+        Emrys::continuousNoise(Emrys::on<Position>(Eigen::Matrix2d::Identity().eval()))
+    );
+    auto filter = Emrys::PointMassFilter{
+        driven,
+        Emrys::regularGrid<Position>(Whole{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4})
+    };
+    [[maybe_unused]] auto const moved = filter.propagate(
+        1.0,
+        Emrys::GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+    );
 }
 #endif
 

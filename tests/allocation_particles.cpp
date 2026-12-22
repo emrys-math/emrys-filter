@@ -1130,6 +1130,57 @@ TEST(Allocation, RbpmFilterStepsWithinItsResource)
     expectRbpmFilterStepsWithinItsResource<PerPointCovariance, true>();
 }
 
+// A point-mass filter whose process model moves the gridded block passes probability between its cells, updates, and
+// prunes within the grid's resource, allocating nothing after warm-up, with a time step and a fixed one.
+template <bool FixedStep>
+void
+expectMovingGridStepsWithinItsResource()
+{
+    auto resource = CountingResource{arenaBytes};
+    auto grid = regularGrid<State, Position>(
+        Eigen::Vector2d{-4, -4},
+        Eigen::Vector2d{2, 2},
+        {5, 5},
+        std::nullopt,
+        Pmr{&resource}
+    );
+    using Rest = typename decltype(grid)::RestSpace;
+    auto const velocity = GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    auto const chosen = [&] {
+        if constexpr (FixedStep)
+        {
+            return FixedStepModel{makeModel(), State{}, timeStep};
+        }
+        else
+        {
+            return makeModel();
+        }
+    }();
+    auto filter = RbPointMassFilter{chosen, std::move(grid), velocity};
+    auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
+    expectStepsAllocateNothing(
+        [&](int) {
+            if constexpr (FixedStep)
+            {
+                EXPECT_TRUE(filter.propagate());
+            }
+            else
+            {
+                EXPECT_TRUE(filter.propagate(timeStep));
+            }
+            EXPECT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5}), result));
+            static_cast<void>(upkeep::pruneBelow(1e-6)(filter.state()));
+        },
+        &resource
+    );
+}
+
+TEST(Allocation, MovingGridStepsWithinItsResource)
+{
+    expectMovingGridStepsWithinItsResource<false>();
+    expectMovingGridStepsWithinItsResource<true>();
+}
+
 // A Rao-Blackwellized point-mass filter given a state over a larger grid whose allocator propagates
 // on assignment and differs from its own takes it by setState(), and its scratch follows: the
 // steps after allocate nothing through the allocator it had.

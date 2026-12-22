@@ -40,7 +40,7 @@ Every filter's update reports its outcome in one shape, which "Failure is a valu
 | `KalmanFilter` and the form filters | (one part) |
 | `GaussianMixtureFilter` | the component is dropped |
 | `ImmFilter`, `AmmFilter` | the mode keeps its prior Gaussian with probability 0, which the chain can revive |
-| `RbPointMassFilter` | the cell is removed, since nothing moves probability between cells |
+| `RbPointMassFilter` | the cell is removed; only a process model that moves the gridded block can bring it back |
 | `RbParticleFilter` | the particle keeps its Gaussian with weight 0, until resampled |
 | `ParticleFilter`, `HiddenMarkovFilter` | (no policy); an observation nothing explains leaves the weights |
 
