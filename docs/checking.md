@@ -50,7 +50,7 @@ for (auto const & z : fixes) {
 
 ## The least error any filter could reach
 
-`PosteriorCramerRaoBound` gives, along the truths that `simulate()` draws, the least mean squared error that any filter could reach (`CramerRao.h`). It runs no filter: each step reads the models' Jacobians at the true states, given as a column per Monte Carlo run, and takes its expectations as the means over the columns. Here `motion` is a process model and `range` a measurement model with additive Gaussian noise. `propagate()` takes the truths at the start of its step, so it is called before they are advanced:
+`PosteriorCramerRaoBound` gives, along the truths that `simulate()` draws, the least mean squared error that any filter could reach (`CramerRao.h`). It runs no filter: each step reads the models' Jacobians at the true states, given as a column per Monte Carlo run, and takes its expectations as the means over the columns. Here `motion` is a process model and `range` a measurement model with additive Gaussian noise. `propagate()` takes the truths at the start of its step, so it is called before they are advanced. A block with no process noise, such as a constant bias or a position that only integrates a velocity, is taken where it moves affinely and the model says so: write it as a part of its own in `blockwise()` that names in `affine()` the blocks it reads. A block with no noise that the state reaches nonlinearly, such as a unicycle's position, is refused with `GaussianError::NotPositiveDefinite`, since its bound would be too low to compare a filter with; give it the noise it has:
 
 <!-- snippet: tests/pages/checking.cpp cramer-rao -->
 ```cpp

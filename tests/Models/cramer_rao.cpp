@@ -5,8 +5,9 @@
 // and on one with a unit quaternion; over several truths it averages the Jacobian products before
 // it inverts, as the paper's expectations do; a fixed-step model steps it as its model does; through
 // a singular Q an affine model takes the covariance form of Bergman (1999), Theorem 4.6, and is the
-// Kalman filter's covariance again; and a singular Q without a transition matrix, a singular R, or
-// a singular prior is refused. The evidence for decisions.md [cramer-rao-bound].
+// Kalman filter's covariance again, and a nonlinear one whose noiseless blocks are affine is the bound of
+// the whole trajectory's information; and a singular Q on a block reached nonlinearly, a singular R, or a
+// singular prior is refused. The evidence for decisions.md [cramer-rao-bound].
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/CramerRao.h>
@@ -172,8 +173,94 @@ boundCovariance(Bound const & bound)
     using Matrix = typename Bound::MatrixType;
     auto const covariance = bound.covariance();
     EXPECT_TRUE(covariance.has_value());
-    return covariance.value_or(Matrix{Matrix::Zero()});
+    return covariance.value_or(Matrix{Matrix::Zero(bound.info().rows(), bound.info().cols())});
 }
+
+// A place that integrates a speed, which drag slows as its cube, and a constant wind that carries the place:
+// the speed alone has noise, and the two noiseless blocks are affine.
+struct Place : Linear<1>
+{};
+
+struct Speed : Linear<1>
+{};
+
+struct Wind : Linear<1>
+{};
+
+using Drifting = Composite<Place, Speed, Wind>;
+using Vector1 = Eigen::Matrix<double, 1, 1>;
+using Vector3 = Eigen::Vector3d;
+using Matrix3 = Eigen::Matrix3d;
+
+constexpr double windGain = 0.2;
+constexpr double dragRate = 0.2;
+constexpr double dragDensity = 0.6;
+
+// v' = v - c dt v^3 with noise.
+auto
+makeDrag()
+{
+    return Emrys::processModel(
+        []<typename T>(auto const &, auto const &, auto const & x, double dt) {
+            T const speed = x(0);
+            return Eigen::Matrix<T, 1, 1>{speed - T(dragRate * dt) * speed * speed * speed};
+        },
+        reads(path<Speed>),
+        Emrys::writes(path<Speed>),
+        Emrys::continuousNoise(on<Speed>(dragDensity))
+    );
+}
+
+double
+dragSlope(double speed, double dt)
+{
+    return 1.0 - 3.0 * dragRate * dt * speed * speed;
+}
+
+auto
+makeDrifting()
+{
+    auto const integrate = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+            return Eigen::Matrix<T, 1, 1>{
+                block<Place>(inSpace, x)(0) + T(dt) * block<Speed>(inSpace, x)(0)
+                + T(windGain) * block<Wind>(inSpace, x)(0)
+            };
+        },
+        reads(path<Place>, path<Speed>, path<Wind>),
+        Emrys::writes(path<Place>),
+        affine(path<Place>, path<Speed>, path<Wind>)
+    );
+    return blockwise(integrate, makeDrag(), Constant<Wind>{});
+}
+
+GaussianParams<Drifting>
+makeDriftingInitial()
+{
+    return {Drifting{}, Vector3{0.0, 0.5, -0.2}, Matrix3{Vector3{4.0, 1.0, 0.5}.asDiagonal()}};
+}
+
+// The Jacobian of makeDrifting() at the state truth.
+Matrix3
+driftingJacobian(Vector3 const & truth, double dt)
+{
+    return Matrix3{{1.0, dt, windGain}, {0.0, dragSlope(truth(1), dt), 0.0}, {0.0, 0.0, 1.0}};
+}
+
+// An input of the call, which scales how far a speed carries the place.
+struct Throttle : Linear<1>
+{};
+
+// Marks, each a level.
+struct Mark : Linear<1>
+{};
+
+struct Marks : Emrys::Repeated<Mark, 4>
+{
+    using Repeated::Repeated;
+};
+
+constexpr double markShrink = 0.9;
 
 }  // namespace
 
@@ -432,12 +519,224 @@ TEST(PosteriorCramerRaoBound, IsTheKalmanCovarianceThroughASingularQ)
     }
 }
 
+// A nonlinear block with noise beside affine ones without (Tichavsky et al. 1998, Section IV, Proposition 2):
+// over several truths the bound is that of the whole trajectory's information. The reference forms that
+// information in plain Eigen with no singular density: the trajectory is a linear function of the free
+// variables u = (x_0, v_1, ..., v_N), x_k = T_k u, so its information over u sums the prior's, each drag step's
+// mean g^T g / q with g = d(v_{k+1} - f(v_k))/du, and each fix's, and the bound of x_k is T_k I^-1 T_k^T. The truths
+// need only be the points the expectations are taken over, so they move by a fixed kick rather than a draw.
+TEST(PosteriorCramerRaoBound, IsTheTrajectorysBoundWithANoiselessAffineBlock)
+{
+    constexpr double dt = 0.5;
+    constexpr double fixVariance = 0.25;
+    constexpr int steps = 5;
+    constexpr int stateSize = 3;
+    auto const model = makeDrifting();
+    auto const initial = makeDriftingInitial();
+    auto const fix = measurementModel(
+        affine(on<Place>(Vector1{1.0})),
+        additiveNoise(GaussianParams<Linear<1>>{Vector1{0.0}, Vector1{fixVariance}})
+    );
+    auto truths = Emrys::SampleSet<Drifting>(stateSize, 4);
+    truths << 0.0, 1.0, -2.0, 0.5,  //
+        0.5, -1.2, 1.6, 0.1,        //
+        -0.2, 0.4, 0.0, 0.9;
+    auto bound = PosteriorCramerRaoBound<Drifting>::create(initial).value();
+
+    Eigen::MatrixXd info = Eigen::MatrixXd::Zero(stateSize + steps, stateSize + steps);
+    info.topLeftCorner<stateSize, stateSize>() = Matrix3{initial.covarianceLower()}.inverse();
+    Eigen::MatrixXd state = Eigen::MatrixXd::Identity(stateSize, stateSize + steps);  // T_k
+    for (int k = 0; k < steps; ++k)
+    {
+        ASSERT_TRUE(bound.propagate(model, truths, dt).has_value());
+        Eigen::MatrixXd next = Eigen::MatrixXd::Zero(stateSize, stateSize + steps);
+        next.row(0) = state.row(0) + dt * state.row(1) + windGain * state.row(2);
+        next(1, stateSize + k) = 1.0;
+        next.row(2) = state.row(2);
+        for (Eigen::Index i = 0; i < truths.cols(); ++i)
+        {
+            Eigen::RowVectorXd const residual = next.row(1) - dragSlope(truths(1, i), dt) * state.row(1);
+            info += residual.transpose() * residual / (dragDensity * dt) / double(truths.cols());
+            Vector3 const moved = Emrys::propagate(Drifting{}, Vector3{truths.col(i)}, model, dt);
+            truths.col(i) = moved + Vector3{0.0, 0.3 * double(i - 1), 0.0};
+        }
+        state = next;
+        // The variables after this step have no information yet.
+        auto const boundOf = [&] {
+            int const known = stateSize + k + 1;
+            Eigen::MatrixXd const covariance = info.topLeftCorner(known, known).inverse();
+            return Matrix3{state.leftCols(known) * covariance * state.leftCols(known).transpose()};
+        };
+        EXPECT_TRUE(boundCovariance(bound).isApprox(boundOf(), 1e-10)) << "propagation " << k;
+        ASSERT_TRUE(bound.update(truths, fix).has_value());
+        info += state.row(0).transpose() * state.row(0) / fixVariance;
+        EXPECT_TRUE(boundCovariance(bound).isApprox(boundOf(), 1e-10)) << "fix " << k;
+    }
+}
+
+// Along one truth the spread of the Jacobian is zero, and a step through a singular Q is F P F^T + Q with F at the
+// truth: the covariance of an extended Kalman filter linearized about the truth, wherever its own mean is, the
+// parametric bound of Bergman (1999), Theorem 4.3. A fixed-step model takes the same step.
+TEST(PosteriorCramerRaoBound, OneTruthThroughASingularQIsAFilterLinearizedAboutIt)
+{
+    constexpr double dt = 0.5;
+    auto const model = makeDrifting();
+    auto const initial = makeDriftingInitial();
+    Vector3 const truth{3.0, -1.4, 0.7};
+    auto filter = KalmanFilter{model, initial};
+    auto bound = PosteriorCramerRaoBound<Drifting>::create(initial).value();
+    auto fixed = bound;
+    filter.propagate(dt, Emrys::linearizedAbout(truth));
+    ASSERT_TRUE(bound.propagate(model, truth, dt).has_value());
+    ASSERT_TRUE(fixed.propagate(Emrys::fixedStep(model, dt), truth).has_value());
+    Matrix3 const f = driftingJacobian(truth, dt);
+    Matrix3 expected = f * initial.covarianceLower() * f.transpose();
+    expected(1, 1) += dragDensity * dt;
+    EXPECT_TRUE(boundCovariance(bound).isApprox(expected, 1e-12));
+    EXPECT_TRUE(boundCovariance(bound).isApprox(filter.state().covarianceLower(), 1e-12));
+    EXPECT_EQ(fixed.info(), bound.info());
+}
+
+// Proposition 1's step with a small noise on the place and the wind, which makes Q invertible, is the step through
+// the singular Q to within about that noise, over several truths, whose Jacobians differ.
+TEST(PosteriorCramerRaoBound, TheSingularStepIsTheLimitOfTheInvertibleOne)
+{
+    constexpr double dt = 0.5;
+    constexpr double small = 1e-7;
+    auto const model = makeDrifting();
+    auto truths = Emrys::SampleSet<Drifting>(3, 3);
+    truths << 0.0, 1.0, -2.0,  //
+        0.5, -1.2, 1.6,        //
+        -0.2, 0.4, 0.0;
+    auto singular = PosteriorCramerRaoBound<Drifting>::create(makeDriftingInitial()).value();
+    auto invertible = singular;
+    ASSERT_TRUE(singular.propagate(model, truths, dt).has_value());
+    Matrix3 const noise = Vector3{small, dragDensity * dt, small}.asDiagonal();
+    ASSERT_TRUE(invertible.propagate(model, truths, dt, Emrys::processNoise(noise)).has_value());
+    EXPECT_LT((boundCovariance(invertible) - boundCovariance(singular)).norm(), 10.0 * small);
+}
+
+// A noiseless part affine in the state given a sure input, which it need not name in affine(): the input is one
+// for every truth, so the part's Jacobian is too. Checked by hand along one truth.
+TEST(PosteriorCramerRaoBound, ASureInputLeavesANoiselessBlockAffine)
+{
+    using Driven = Composite<Place, Speed>;
+    constexpr double dt = 0.5;
+    constexpr double throttle = 1.7;
+    auto const carry = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double step) {
+            return Eigen::Matrix<T, 1, 1>{
+                block<Place>(inSpace, x)(0) + T(step) * block<Throttle>(inSpace, x)(0) * block<Speed>(inSpace, x)(0)
+            };
+        },
+        reads(path<Place>, path<Speed>, path<Throttle>),
+        Emrys::writes(path<Place>),
+        affine(path<Place>, path<Speed>)
+    );
+    Eigen::Matrix2d const prior{{2.0, 0.3}, {0.3, 1.0}};
+    auto bound = PosteriorCramerRaoBound<Driven>{Driven{}, Eigen::Matrix2d{prior.inverse()}};
+    Eigen::Vector2d const truth{1.0, 0.8};
+    ASSERT_TRUE(
+        bound.propagate(blockwise(carry, makeDrag()), truth, dt, Emrys::sure<Throttle>(Vector1{throttle})).has_value()
+    );
+    Eigen::Matrix2d const f{{1.0, dt * throttle}, {0.0, dragSlope(truth(1), dt)}};
+    Eigen::Matrix2d expected = f * prior * f.transpose();
+    expected(1, 1) += dragDensity * dt;
+    EXPECT_TRUE(boundCovariance(bound).isApprox(expected, 1e-12));
+}
+
+// Parts that write repetitions of a block, a list and one, keep each to its rows: marks 0 and 2 shrink without
+// noise, and mark 1 slows as its cube with noise. Checked by hand along one truth, as the marks don't interact.
+TEST(PosteriorCramerRaoBound, ASingularQOnSelectedRepetitions)
+{
+    constexpr double dt = 0.5;
+    auto const quiet = Emrys::processModel(
+        []<typename T>(auto const & x, double) {
+            return Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor, 4, 1>{T(markShrink) * x};
+        },
+        reads(path<Marks>[std::array{0, 2}]),
+        Emrys::writes(path<Marks>[std::array{0, 2}]),
+        affine(path<Marks>)
+    );
+    auto const slowing = Emrys::processModel(
+        []<typename T>(auto const & x, double step) {
+            T const level = x(0);
+            return Eigen::Matrix<T, 1, 1>{level - T(dragRate * step) * level * level * level};
+        },
+        reads(path<Marks>[1]),
+        Emrys::writes(path<Marks>[1]),
+        Emrys::continuousNoise(dragDensity)
+    );
+    auto const variances = Vector3{4.0, 1.0, 0.5};
+    auto const marks = Marks{Mark{}, 3};
+    auto bound = PosteriorCramerRaoBound<Marks>{marks, Eigen::MatrixXd{variances.cwiseInverse().asDiagonal()}};
+    Vector3 const truth{2.0, 0.8, -1.0};
+    ASSERT_TRUE(bound.propagate(blockwise(slowing, quiet), truth, dt).has_value());
+    double const slope = dragSlope(truth(1), dt);
+    Vector3 const expected{
+        markShrink * markShrink * variances(0),
+        slope * slope * variances(1) + dragDensity * dt,
+        markShrink * markShrink * variances(2)
+    };
+    EXPECT_TRUE(Matrix3{boundCovariance(bound)}.isApprox(Matrix3{expected.asDiagonal()}, 1e-12));
+}
+
+// Beside affine noiseless blocks, what has no exact step is still refused and leaves the bound as it was: a
+// noiseless block the state reaches nonlinearly (Tichavsky et al. 1998, Section IV, eq. (79), gives only a
+// limit), and a singular noise given by the call with a covariance between a block that varies and one that does
+// not. From no information the inverse the step takes does not exist.
+TEST(PosteriorCramerRaoBound, ASingularQOnANonlinearBlockIsRefused)
+{
+    constexpr double dt = 0.5;
+    Vector3 const truth{1.0, 0.5, -0.3};
+    auto bound = PosteriorCramerRaoBound<Drifting>::create(makeDriftingInitial()).value();
+    Matrix3 const before = bound.info();
+    auto const swing = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double step) {
+            T const speed = block<Speed>(inSpace, x)(0);
+            return Eigen::Matrix<T, 1, 1>{block<Place>(inSpace, x)(0) + T(step) * Eigen::numext::sin(speed)};
+        },
+        reads(path<Place>, path<Speed>),
+        Emrys::writes(path<Place>)
+    );
+    EXPECT_EQ(
+        bound.propagate(blockwise(swing, makeDrag(), Constant<Wind>{}), truth, dt).error(),
+        GaussianError::NotPositiveDefinite
+    );
+    Matrix3 const crossed{{0.2, 0.1, 0.0}, {0.1, 0.3, 0.0}, {0.0, 0.0, 0.0}};
+    EXPECT_EQ(
+        bound.propagate(makeDrifting(), truth, dt, Emrys::processNoise(crossed)).error(),
+        GaussianError::NotPositiveDefinite
+    );
+    EXPECT_EQ(bound.info(), before);
+
+    auto blind = PosteriorCramerRaoBound<Drifting>{Drifting{}, Matrix3::Zero()};
+    EXPECT_EQ(blind.propagate(makeDrifting(), truth, dt).error(), GaussianError::Singular);
+    EXPECT_EQ(blind.info(), Matrix3::Zero());
+}
+
+// The call's processNoise() takes the place of a fixed-step model's Q as it does of any model's.
+TEST(PosteriorCramerRaoBound, AFixedStepTakesTheCallsProcessNoise)
+{
+    constexpr double dt = 0.5;
+    Vector3 const truth{1.0, 0.5, -0.3};
+    Matrix3 const noise{{0.2, 0.1, 0.0}, {0.1, 0.3, 0.0}, {0.0, 0.0, 0.4}};
+    auto byStep = PosteriorCramerRaoBound<Drifting>::create(makeDriftingInitial()).value();
+    auto byFixed = byStep;
+    ASSERT_TRUE(byStep.propagate(makeDrifting(), truth, dt, Emrys::processNoise(noise)).has_value());
+    ASSERT_TRUE(byFixed.propagate(Emrys::fixedStep(makeDrifting(), dt), truth, Emrys::processNoise(noise)).has_value());
+    Matrix3 const f = driftingJacobian(truth, dt);
+    Matrix3 const expected = f * makeDriftingInitial().covarianceLower() * f.transpose() + noise;
+    EXPECT_TRUE(boundCovariance(byStep).isApprox(expected, 1e-12));
+    EXPECT_EQ(byFixed.info(), byStep.info());
+}
+
 // Through a singular Q the propagation inverts J, so it needs information in every direction: from
 // none it is refused and the bound is left as it was. A model with no noise at all and the identity
-// transition leaves J as it was. A model that gives no transition matrix has only Tichavsky et al.'s
+// transition leaves J as it was. A model that names nothing affine has only Tichavsky et al.'s
 // limit for a singular Q (Section IV, eq. (79)) and is refused. A transition that loses a direction
 // with no noise in it leaves no information to invert.
-TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndATransitionMatrix)
+TEST(PosteriorCramerRaoBound, ASingularQNeedsInformationAndAnAffineModel)
 {
     Vector4 const truth = Vector4::Zero();
     auto const noiseless = blockwise(Constant<Position>{}, Constant<Velocity>{});

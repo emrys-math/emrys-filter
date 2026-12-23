@@ -5232,6 +5232,77 @@ touchesPoseParts()
     }
 }
 
+/** \returns whether the Jacobian of \a Model over the blocks it reads from the state space \a Space is the same
+ * at every state, with the call's inputs held: the model names each of those blocks in its affine(), or for a
+ * whole-state model its function says it is affine, and it touches no part of a pose. Where \a TurnsPoses, the
+ * composition the model is a part of turns the columns of a pose with the state (turnsParentPoses()), so a
+ * model that reads one has no such Jacobian.
+ */
+template <typename Model, typename Space, bool TurnsPoses>
+[[nodiscard]] consteval bool
+constantInState()
+{
+    if constexpr (readsWholeState<Model>)
+    {
+        return !TurnsPoses && affineInEverything<Model>();
+    }
+    else
+    {
+        using AffineArgument = typename Model::template NamedArgumentType<NamedArgumentKind::affine>;
+        constexpr bool affine =
+            []<typename... Items>(std::tuple<Items...> *) {
+                constexpr auto constantIn = []<typename Item, typename First, typename... Rest>(
+                                                std::type_identity<Item>,
+                                                TagPath<First, Rest...> *
+                                            ) {
+                    return countTag<First, Space>() == 0
+                        || (affineNames<AffineArgument, typename Item::NameType>
+                            && !(TurnsPoses && containsPose<typename Item::NameType>()));
+                };
+                return (
+                    constantIn(std::type_identity<Items>{}, static_cast<typename Items::PathType *>(nullptr)) && ...
+                    && true
+                );
+            }(static_cast<
+                typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type *>(
+                nullptr
+            ));
+        return affine && !touchesPoseParts<Model, Space>();
+    }
+}
+
+/** \returns for each block that \a Model writes, in order, whether its rows of the step's Jacobian over the
+ * blocks read from the state space \a Space are the same at every state (constantInState())
+ */
+template <typename Space, bool TurnsPoses, typename Model>
+[[nodiscard]] consteval std::array<bool, writeCount<Model>>
+constantJacobianWrites(std::type_identity<Model>)
+{
+    std::array<bool, writeCount<Model>> constant{};
+    constant.fill(constantInState<Model, Space, TurnsPoses>());
+    return constant;
+}
+
+/** constantJacobianWrites() of a blockwise model: its parts' in order, since each part's rows depend on what
+ * that part reads alone, where the affine() of the whole holds only what every part is affine in.
+ */
+template <typename Space, bool TurnsPoses, bool Borrows, typename... Models>
+[[nodiscard]] consteval std::array<bool, (writeCount<Models> + ... + 0)>
+constantJacobianWrites(std::type_identity<BlockwiseOf<Borrows, Models...>>)
+{
+    std::array<bool, (writeCount<Models> + ... + 0)> constant{};
+    std::size_t next = 0;
+    auto const append = [&](auto const & part) {
+        for (bool const each : part)
+        {
+            constant[next] = each;
+            ++next;
+        }
+    };
+    (append(constantJacobianWrites<Space, TurnsPoses>(std::type_identity<Models>{})), ...);
+    return constant;
+}
+
 /** \returns whether the step of \a Model over the state space \a Space turns a PoseGroup in its parent frame whole
  * (ResolvedProcess::turnParentPoses()): when the space holds such a pose and the model reads or writes a part of any
  * pose. A model that reads and writes its poses whole has its Jacobian over their differences already.
@@ -6155,6 +6226,53 @@ public:
     /// the state's differences is the same at every point
     static constexpr bool Affine = affineInEverything<Model>() && !touchesPoseParts<Model, Space>();
 
+    /** \returns whether a row of the step's Jacobian over the state's differences is known from the types to be
+     * the same at every state (constantJacobianRows())
+     */
+    [[nodiscard]] static consteval bool
+    hasConstantJacobianRows()
+    {
+        for (bool const constant : constantWrites())
+        {
+            if (constant)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** \returns a vector over the state's differences in \a Scalar, one in each coordinate whose row of the
+     * step's Jacobian over the state is the same at every state, by constantJacobianWrites(), and zero in the
+     * others
+     */
+    template <typename Scalar>
+    [[nodiscard]] DifferenceVector<Space, Scalar>
+    constantJacobianRows() const
+    {
+        constexpr std::array<bool, WriteCount> constant = constantWrites();
+        DifferenceVector<Space, Scalar> rows = DifferenceVector<Space, Scalar>::Zero(m_stateDifferenceSize);
+        for (std::size_t k = 0; k < WriteCount; ++k)
+        {
+            if (!constant[k])
+            {
+                continue;
+            }
+            if constexpr (Runs)
+            {
+                rows.segment(m_writeDifferenceRows[k].start, m_writeDifferenceRows[k].size).setOnes();
+            }
+            else
+            {
+                for (Eigen::Index r = 0; r < m_outDifferenceRows[k].size; ++r)
+                {
+                    rows(m_writeDifferenceIndices(m_outDifferenceRows[k].start + r)) = Scalar(1);
+                }
+            }
+        }
+        return rows;
+    }
+
     /// whether the function returns its Jacobian with its value
     static constexpr bool ReturnsJacobian = returnsStepJacobianIn<Model, Space, double>;
 
@@ -6184,6 +6302,24 @@ private:
     using Base::m_stateDifferenceSize;
     using Base::stateIndexOf;
     using Base::stateItems;
+
+    /** \returns for each block written, whether its rows of the step's Jacobian over the state are the same at
+     * every state: constantJacobianWrites(), or for a whole-state model whether it is affine
+     */
+    [[nodiscard]] static consteval std::array<bool, WriteCount>
+    constantWrites()
+    {
+        if constexpr (Whole)
+        {
+            std::array<bool, WriteCount> constant{};
+            constant.fill(Affine);
+            return constant;
+        }
+        else
+        {
+            return constantJacobianWrites<Space, turnsParentPoses<Model, Space>()>(std::type_identity<Model>{});
+        }
+    }
 
 public:
 

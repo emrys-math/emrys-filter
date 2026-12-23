@@ -186,6 +186,43 @@ TEST(Parallel, PosteriorCramerRaoBoundMatchesSequential)
     }
 }
 
+// The bound's step through a singular Q with a nonlinear noisy block, whose spread of the Jacobian over the truths
+// is a reduction that joins the chunks' means and scatters: over several chunks of truths it agrees with
+// Sequential's to rounding.
+TEST(Parallel, PosteriorCramerRaoBoundThroughASingularQMatchesSequential)
+{
+    auto const particles = makeParticles(manyParticles, 89);
+    auto const & truths = particles.states();
+    auto const integrate = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const &, auto const & x, double dt) {
+            return Eigen::Matrix<T, 2, 1>{
+                Emrys::block<Position>(inSpace, x) + T(dt) * Emrys::block<Velocity>(inSpace, x)
+            };
+        },
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>),
+        Emrys::affine(Emrys::path<Position>, Emrys::path<Velocity>)
+    );
+    auto const drag = Emrys::processModel(
+        []<typename T>(auto const &, auto const &, auto const & x, double dt) {
+            Eigen::Matrix<T, 2, 1> const v = x;
+            return Eigen::Matrix<T, 2, 1>{v - T(0.02 * dt) * v.squaredNorm() * v};
+        },
+        Emrys::reads(Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Velocity>),
+        Emrys::continuousNoise(0.05)
+    );
+    auto const model = Emrys::blockwise(integrate, drag);
+    auto sequential = Emrys::PosteriorCramerRaoBound<State>::create(makeInitial()).value();
+    auto parallel = sequential;
+    for (int k = 0; k < 3; ++k)
+    {
+        ASSERT_TRUE(sequential.propagate(model, truths, 0.5));
+        ASSERT_TRUE(parallel.propagate(std::execution::par, model, truths, 0.5));
+        expectNear(parallel.info(), sequential.info(), 1e-10);
+    }
+}
+
 // A Gaussian mixture filter updated under a policy that keeps one component per component (Collapse, Select, or a
 // Gate) updates each component as a for-each into slots and then reweights in order
 // (MixtureFilter::updateComponents()), so the state, the evidence, and each component's update are Sequential's

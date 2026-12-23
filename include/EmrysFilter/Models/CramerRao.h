@@ -56,6 +56,15 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
     return a;
 }
 
+/** The mean of a step's Jacobian over a range of true states and its scatter about that mean. */
+template <typename Matrix>
+struct JacobianScatter
+{
+    Matrix mean;             ///< the mean Jacobian, \f$ \bar F \f$
+    Matrix scatter;          ///< the sum of \f$ (F - \bar F)^T Q^{-1} (F - \bar F) \f$ over the rows that vary
+    Eigen::Index count = 0;  ///< how many states
+};
+
 }  // namespace internal
 
 /** \ingroup Models
@@ -95,13 +104,39 @@ addInfoSums(InfoSums<Matrix> a, InfoSums<Matrix> const & b)
  *
  * A noiseless block, such as a Constant one, or noise that drives only some coordinates, makes
  * \f$ Q \f$ singular and the transition density with it, so the recursion above, which inverts
- * \f$ Q \f$, does not apply. For a model that gives its transition matrix \f$ F \f$ (an affine
- * model with no inputs), propagate() then takes the covariance form of
+ * \f$ Q \f$, does not apply. For an affine model propagate() then takes the covariance form of
  * \ref Bergman1999 "Bergman (1999)", Theorem 4.6, \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$,
- * which inverts \f$ J \f$ and never \f$ Q \f$, so the information must already have an inverse
- * (covariance()). Any other model with a singular \f$ Q \f$ is refused: a noiseless block that
- * the state reaches nonlinearly has only the limit of Tichavský et al., Section IV, eq. (79). A
- * model's inputs are the true ones, as simulate() takes them. The measurements are a
+ * which inverts \f$ J \f$ and never \f$ Q \f$. For a nonlinear model whose blocks without
+ * invertible noise move affinely, the linear noiseless block of Tichavský et al., Section IV,
+ * Proposition 2, it takes the same form after the nonlinear blocks' part of the recursion:
+ * \f[ J \leftarrow (\bar F (J + C)^{-1} \bar F^T + Q)^{-1}, \qquad
+ *     C = \mathrm{E}[(F_v - \bar F_v)^T Q_v^{-1} (F_v - \bar F_v)], \f]
+ * with \f$ F_v \f$ and \f$ Q_v \f$ the rows of \f$ F \f$ that vary with the state and their
+ * noise. This is Bergman's step on the state joined with the nonlinear blocks' next values, whose
+ * information is Proposition 1's, so it is the paper's bound without its larger recursion on
+ * \f$ [x^{(1)}_{n-1}, x_n] \f$, and needs no inverse of the transition: the information must have
+ * one instead (covariance()). Where \f$ Q \f$ is invertible it equals the recursion above.
+ *
+ * Which blocks move affinely is read from the model: each part of a blockwise() model that names in
+ * affine() every block of the state it reads, as a built-in model does. So a position that
+ * integrates a velocity with drag is a part of its own:
+ * \code
+ * blockwise(
+ *     processModel(integrate, reads(path<Position>, path<Velocity>), writes(path<Position>),
+ *                  affine(path<Position>, path<Velocity>)),
+ *     processModel(drag, reads(path<Velocity>), writes(path<Velocity>), continuousNoise(q)))
+ * \endcode
+ *
+ * A singular \f$ Q \f$ on a block that the state reaches nonlinearly, such as a unicycle's position,
+ * is refused. Tichavský et al. give it only a limit, eq. (79), of noise \f$ \varepsilon I \f$ on
+ * the block as \f$ \varepsilon \to 0 \f$, in which \f$ C \f$ grows without limit in every direction
+ * where the block's Jacobian varies between the true states: the bound goes to that of a filter
+ * told those directions exactly at each step, which is below any filter's error and says nothing of
+ * how near one is. Give such a block the noise it has, or compare the filter with an extended Kalman
+ * filter linearized about the truth (<tt>linearizedAbout(truth)</tt>), whose covariance along one
+ * trajectory is the parametric bound of Bergman (1999), Theorems 4.3 and 4.4, for any \f$ Q \f$.
+ *
+ * A model's inputs are the true ones, as simulate() takes them. The measurements are a
  * measurement model's (see measurementModel()), with no observation, since the bound averages
  * over the measurements the model would draw. Its noise must be additive and %Gaussian
  * (AdditiveNoise of a Gaussian), with \f$ R \f$ positive definite.
@@ -196,33 +231,23 @@ public:
     [[nodiscard]] std::expected<MatrixType, GaussianError>
     covariance() const
     {
-        auto const cholesky = CholeskyFactorization<MatrixType>{m_info};
-        if (!cholesky.isPositiveDefinite())
-        {
-            return std::unexpected{GaussianError::Singular};
-        }
-        Scalar_ const tolerance = Scalar_(8) * Scalar_(m_info.rows()) * std::numeric_limits<Scalar_>::epsilon();
-        MatrixType margin = m_info;
-        margin.diagonal() -= tolerance * m_scale;
-        if (!CholeskyFactorization<MatrixType>{margin}.isPositiveDefinite())
-        {
-            return std::unexpected{GaussianError::Singular};
-        }
-        return inverseOf(cholesky);
+        return covarianceOf(m_info, m_scale);
     }
 
     /** Moves the bound forward by \a dt, any TimeStep (see \ref Time), through the process model
      * \a model with the true inputs \a inputs, from the true states \a truths, a column each:
      * \f$ J \leftarrow Q^{-1} - Q^{-1} \bar F (J + D^{11})^{-1} \bar F^T Q^{-1} \f$, with \a model's
      * Jacobian \f$ F \f$ at each column. A model that gives its transition matrix is not
-     * differentiated, and its truths are not read; where its \f$ Q \f$ is singular the step is
-     * \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$, \ref Bergman1999 "Bergman (1999)",
-     * Theorem 4.6.
+     * differentiated, and its truths are not read. Where \f$ Q \f$ is singular the step is
+     * \f$ J \leftarrow (\bar F (J + C)^{-1} \bar F^T + Q)^{-1} \f$, with \f$ C \f$ the spread of the
+     * Jacobian over the columns, zero for an affine model (see the class).
      *
      * \returns nothing, or GaussianError::NotPositiveDefinite where \f$ Q \f$ is not positive
-     *          definite and the model gives no transition matrix, and GaussianError::Singular
-     *          where \f$ J + D^{11} \f$ has no inverse, or, through a singular \f$ Q \f$, where
-     *          \f$ J \f$ or \f$ F J^{-1} F^T + Q \f$ has none; the bound is then unchanged
+     *          definite over the blocks that the model does not move affinely, or, being singular, has
+     *          a covariance between them and the others, which only a call's processNoise() gives; and
+     *          GaussianError::Singular where \f$ J + D^{11} \f$ has no inverse, or, through a singular
+     *          \f$ Q \f$, where \f$ J + C \f$ or \f$ \bar F (J + C)^{-1} \bar F^T + Q \f$ has none; the
+     *          bound is then unchanged
      */
     template <ProcessModel Model, typename Truths, typename... Inputs>
         requires(!ExecutionPolicy<Model>)
@@ -422,6 +447,29 @@ private:
         return symmetric(std::move(result));
     }
 
+    /** \returns the inverse of the information \a info, whose coordinates were formed from terms of the size
+     *          \a scale, or GaussianError::Singular where a direction of it is within rounding of zero
+     *          (covariance())
+     */
+    template <typename Scale>
+    [[nodiscard]] static std::expected<MatrixType, GaussianError>
+    covarianceOf(MatrixType const & info, Eigen::MatrixBase<Scale> const & scale)
+    {
+        auto const cholesky = CholeskyFactorization<MatrixType>{info};
+        if (!cholesky.isPositiveDefinite())
+        {
+            return std::unexpected{GaussianError::Singular};
+        }
+        Scalar_ const tolerance = Scalar_(8) * Scalar_(info.rows()) * std::numeric_limits<Scalar_>::epsilon();
+        MatrixType margin = info;
+        margin.diagonal() -= tolerance * scale;
+        if (!CholeskyFactorization<MatrixType>{margin}.isPositiveDefinite())
+        {
+            return std::unexpected{GaussianError::Singular};
+        }
+        return inverseOf(cholesky);
+    }
+
     /** propagate() of \a model over the step \a step, in the bound's scalar: with the Q of a model that holds one
      * step (internal::holdsOneStep) where \a HeldStep, as fixedStep() takes the model, and from the resolved call
      * over the step otherwise
@@ -446,9 +494,10 @@ private:
         auto const resolved = internal::resolveProcess(call, m_space);
         using R = std::remove_cvref_t<decltype(resolved)>;
         // A model that holds one step, as fixedStep() takes it, has its Q from processNoise(), which a fixed-step
-        // model computes too, and any other from its resolved call over the step.
+        // model computes too, and any other, or one whose call gives processNoise(), from its resolved call
+        // over the step.
         auto const noise = [&] {
-            if constexpr (HeldStep)
+            if constexpr (HeldStep && !internal::givesProcessNoise<Inputs...>)
             {
                 static_assert(
                     !internal::turnsNoise<Model, Space_>,
@@ -477,7 +526,7 @@ private:
             MatrixType const transition = resolved.template transition<Scalar_>(step);
             if (!noiseCholesky.isPositiveDefinite())
             {
-                return propagateCovariance(noise, transition);
+                return propagateCovariance(noise, transition, covariance());
             }
             return propagateFrom(noiseCholesky, [&](auto const & whiten) {
                 internal::InfoSums<MatrixType> sums{whiten(transition), MatrixType{}, true};
@@ -487,10 +536,6 @@ private:
         }
         else
         {
-            if (!noiseCholesky.isPositiveDefinite())
-            {
-                return std::unexpected{GaussianError::NotPositiveDefinite};
-            }
             assertTruths(truths);
             auto const f = [&](auto const & x) {
                 return resolved.propagate(x, step);
@@ -498,16 +543,36 @@ private:
             using Input = internal::PointInput<Space_, Scalar_>;
             using Problem = internal::Transform<decltype(f) const, Space_, Input>;
             Eigen::Index const count = truths.cols();
+            auto const jacobianAt = [&](Eigen::Index i) {
+                // The problem holds its inputs by reference, so the point is named first.
+                auto const point = Input{m_space, VectorType{truths.col(i)}};
+                auto const problem = Problem{f, m_space, point};
+                auto const linearized = internal::linearizeAt(methods::linearized(), problem);
+                return MatrixType{linearized.jacobian.leftCols(differenceDimension(m_space))};
+            };
+            if (!noiseCholesky.isPositiveDefinite())
+            {
+                if constexpr (R::hasConstantJacobianRows())
+                {
+                    return propagateThroughSingular(
+                        std::forward<P>(policy),
+                        noise,
+                        resolved.template constantJacobianRows<Scalar_>(),
+                        count,
+                        jacobianAt
+                    );
+                }
+                else
+                {
+                    return std::unexpected{GaussianError::NotPositiveDefinite};
+                }
+            }
             return propagateFrom(noiseCholesky, [&](auto const & whiten) {
                 return averageOver(
                     std::forward<P>(policy),
                     count,
                     [&](Eigen::Index i, internal::InfoSums<MatrixType> & sums) {
-                        // The problem holds its inputs by reference, so the point is named first.
-                        auto const point = Input{m_space, VectorType{truths.col(i)}};
-                        auto const problem = Problem{f, m_space, point};
-                        auto const linearized = internal::linearizeAt(methods::linearized(), problem);
-                        MatrixType const whitened = whiten(linearized.jacobian.leftCols(differenceDimension(m_space)));
+                        MatrixType const whitened = whiten(jacobianAt(i));
                         sums.first += whitened;
                         sums.second.noalias() += internal::multiply(whitened.transpose(), whitened);
                     }
@@ -516,17 +581,117 @@ private:
         }
     }
 
+    /** The propagation with the process noise \a noise, \f$ Q \f$, positive semidefinite and singular, of
+     * a model whose Jacobian at true state \a i of \a count is \a jacobianAt(i), its rows the same at every
+     * state where \a constantRows is one: \f$ J \leftarrow (\bar F (J + C)^{-1} \bar F^T + Q)^{-1} \f$.
+     *
+     * Write \f$ y \f$ for the next values of the rows that vary, with noise \f$ Q_v \f$ independent of the
+     * others'. The information of \f$ (x, y) \f$ is Proposition 1's of \ref Tichavsky1998 "Tichavský et al.
+     * (1998)", and its inverse has the blocks \f$ S = (J + C)^{-1} \f$, \f$ \bar F_v S \f$, and
+     * \f$ \bar F_v S \bar F_v^T + Q_v \f$. The next state is linear in \f$ (x, y) \f$ with the others'
+     * noise, so its bound is propagateCovariance()'s, for any such noise. \f$ C \f$ is formed from the
+     * deviations about the running mean, a sum of squares, rather than as
+     * \f$ D^{11} - \bar F^T Q^{-1} \bar F \f$, whose terms cancel: it is exactly zero for one true state.
+     */
+    template <ExecutionPolicy P, typename Rows, typename JacobianAt>
+    [[nodiscard]] std::expected<void, GaussianError>
+    propagateThroughSingular(
+        P && policy,
+        MatrixType const & noise,
+        Eigen::MatrixBase<Rows> const & constantRows,
+        Eigen::Index count,
+        JacobianAt const & jacobianAt
+    )
+    {
+        Eigen::Index const n = differenceDimension(m_space);
+        auto const isConstant = [&](Eigen::Index row) {
+            return constantRows(row) != Scalar_(0);
+        };
+        // Q_v, with the identity in place of the other rows' noise, so that one factorization of the
+        // state's size serves whichever rows vary.
+        MatrixType varying = noise;
+        for (Eigen::Index r = 0; r < n; ++r)
+        {
+            for (Eigen::Index c = 0; c < n; ++c)
+            {
+                if (isConstant(r) != isConstant(c) && noise(r, c) != Scalar_(0))
+                {
+                    return std::unexpected{GaussianError::NotPositiveDefinite};
+                }
+                if (isConstant(r) && isConstant(c))
+                {
+                    varying(r, c) = Scalar_(r == c ? 1 : 0);
+                }
+            }
+        }
+        auto const cholesky = CholeskyFactorization<MatrixType>{varying};
+        if (!cholesky.isPositiveDefinite())
+        {
+            return std::unexpected{GaussianError::NotPositiveDefinite};
+        }
+        // Adds weight (d_v^T Q_v^-1 d_v) for the deviation d of a Jacobian.
+        auto const addSquare = [&](MatrixType & scatter, MatrixType deviation, Scalar_ weight) {
+            for (Eigen::Index r = 0; r < n; ++r)
+            {
+                if (isConstant(r))
+                {
+                    deviation.row(r).setZero();
+                }
+            }
+            cholesky.whitenInPlace(deviation);
+            MatrixType const square = internal::multiply(deviation.transpose(), deviation);
+            scatter += weight * square;
+        };
+        using Scatter = internal::JacobianScatter<MatrixType>;
+        Scatter const sums = internal::reduceRanges(
+            std::forward<P>(policy),
+            count,
+            [&](Eigen::Index begin, Eigen::Index length) {
+                auto range = Scatter{MatrixType::Zero(n, n), MatrixType::Zero(n, n), 0};
+                for (Eigen::Index i = begin; i < begin + length; ++i)
+                {
+                    MatrixType const deviation = jacobianAt(i) - range.mean;
+                    ++range.count;
+                    range.mean += deviation / Scalar_(range.count);
+                    if (range.count > 1)
+                    {
+                        addSquare(range.scatter, deviation, Scalar_(range.count - 1) / Scalar_(range.count));
+                    }
+                }
+                return range;
+            },
+            [&](Scatter a, Scatter const & b) {
+                Scalar_ const share = Scalar_(b.count) / Scalar_(a.count + b.count);
+                MatrixType const deviation = b.mean - a.mean;
+                a.mean += share * deviation;
+                a.scatter += b.scatter;
+                addSquare(a.scatter, deviation, Scalar_(a.count) * share);
+                a.count += b.count;
+                return a;
+            }
+        );
+        MatrixType const spread = symmetric(MatrixType{sums.scatter / Scalar_(count)});
+        return propagateCovariance(
+            noise,
+            sums.mean,
+            covarianceOf(MatrixType{m_info + spread}, m_scale + spread.diagonal())
+        );
+    }
+
     /** The propagation through the transition matrix \a transition, \f$ F \f$, with the process
      * noise \a noise, \f$ Q \f$, positive semidefinite and singular, by the covariance form of
      * \ref Bergman1999 "Bergman (1999)", Theorem 4.6: \f$ J \leftarrow (F J^{-1} F^T + Q)^{-1} \f$.
-     * \f$ J^{-1} \f$ is covariance()'s, so a direction whose information is only rounding is
-     * refused here as there. Nothing cancels in forming the result, so the size of its terms is
-     * its own diagonal.
+     * \a prior is \f$ J^{-1} \f$ from covarianceOf(), so a direction whose information is only rounding
+     * is refused here as in covariance(). Nothing cancels in forming the result, so the size of its
+     * terms is its own diagonal.
      */
     [[nodiscard]] std::expected<void, GaussianError>
-    propagateCovariance(MatrixType const & noise, MatrixType const & transition)
+    propagateCovariance(
+        MatrixType const & noise,
+        MatrixType const & transition,
+        std::expected<MatrixType, GaussianError> const & prior
+    )
     {
-        auto const prior = covariance();
         if (!prior.has_value())
         {
             return std::unexpected{prior.error()};
