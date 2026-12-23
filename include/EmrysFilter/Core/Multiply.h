@@ -103,14 +103,13 @@ concept EigenPlainObject = std::derived_from<T, Eigen::PlainObjectBase<T>>;
 /** \returns a \a T whose contents the caller writes before reading: an Eigen matrix or array with
  * its coefficients left uninitialized, and any other type value-initialized, as `T{}` makes it.
  *
- * `Matrix{}` value-initializes, and where Eigen's storage has a defaulted constructor, as it has
- * under `EIGEN_NO_DEBUG` (which `NDEBUG` sets), value-initialization zero-fills every coefficient
- * before the caller writes them; in a Debug build it leaves them uninitialized. The optimizer drops
- * the zeros only where it sees each coefficient written after them, which it does not for a large
- * matrix written by a loop: a 24×24 innovation covariance zeroed and then overwritten by its product
- * cost more than the rest of a diagonal-noise update's difference from a dense one (#113, #124). A
- * matrix that must start at zero says so, by `Matrix::Zero()`. A dynamic-size matrix holds nothing
- * until it is resized, either way.
+ * `Matrix{}` value-initializes, and since Eigen's `Matrix()` is defaulted, value-initialization
+ * zero-fills every coefficient before the caller writes them, in Debug and Release builds alike, which
+ * Eigen keeps on purpose (#124). The optimizer drops the zeros only where it sees each coefficient
+ * written after them, which it does not for a large matrix written by a loop: a 24×24 innovation
+ * covariance zeroed and then overwritten by its product cost more than the rest of a diagonal-noise
+ * update's difference from a dense one (#113). A matrix that must start at zero says so, by
+ * `Matrix::Zero()`. A dynamic-size matrix holds nothing until it is resized, either way.
  *
  * A matrix of at most 32 bytes, such as four doubles, is zeroed all the same: it is returned in
  * registers on x86-64 and arm64, where the return copies it rather than building it in the caller,
@@ -131,8 +130,8 @@ uninitialized()
     {
         if constexpr (T::SizeAtCompileTime != Eigen::Dynamic)
         {
-            // T{} does not zero an Eigen matrix where its default constructor is user-provided, as in a
-            // build without NDEBUG, and GCC's -Wuninitialized then rejects the copy on return.
+            // Zeroed explicitly, since GCC's -Wuninitialized rejects copying uninitialized coefficients on
+            // return. T{} would zero them too, but only because Eigen's Matrix() is defaulted (#124).
             return T::Zero();
         }
         else
@@ -149,9 +148,10 @@ uninitialized()
 /** \returns a \a T holding \a expression, a dense expression or another matrix: \a expression itself where it
  * is a \a T, else a \a T written from it without being zeroed first.
  *
- * Eigen's constructor from an expression value-initializes its storage before writing it, and where that
- * storage's constructor is defaulted, as under `EIGEN_NO_DEBUG`, a fixed-size matrix is zero-filled first, as
- * uninitialized() describes for `Matrix{}` (#124).
+ * In Eigen 5.0.1, copy-initialization from an expression, `Matrix m = expression;`, takes the constructor from
+ * an `EigenBase`, which value-initializes the storage, so a fixed-size matrix is zero-filled before it is
+ * written, as uninitialized() describes for `Matrix{}` (#124). Eigen's master branch no longer value-initializes
+ * there, and this function goes once the library requires a release with that fix (#185).
  */
 template <typename T, typename Expression>
 [[nodiscard]] T
