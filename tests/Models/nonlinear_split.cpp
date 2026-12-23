@@ -279,7 +279,7 @@ rangeBearingNees(Method const & method)
         return Eigen::Matrix<T, 1, 1>{Eigen::numext::sqrt(x.squaredNorm())};
     };
     auto const bearing = []<typename T>(auto const & x) {
-        return Eigen::Matrix<T, 1, 1>{Eigen::numext::atan2(x(1), x(0))};
+        return Eigen::Matrix<T, 1, 1>{Emrys::atan2Of<T>(x(1), x(0))};
     };
     double const rangeSd = 0.1;
     double const bearingSd = 0.5;

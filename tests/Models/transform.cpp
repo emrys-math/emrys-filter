@@ -328,11 +328,10 @@ TEST(Transform, AutoDiffMatchesAReturnedJacobian)
     // The test calls it too, so it deduces its scalar rather than taking it as a template parameter.
     auto const rangeBearing = [](auto const & inSpace, auto const & x) {
         using T = ScalarOf<decltype(x)>;
-        using std::atan2;
         using std::sqrt;
         Eigen::Matrix<T, 2, 1> const d =
             Emrys::block<State>(inSpace, x).template head<2>() - Emrys::block<SensorPosition>(inSpace, x);
-        return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), atan2(d(1), d(0))};
+        return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), Emrys::atan2Of<T>(d(1), d(0))};
     };
     auto const jacobian = [](Eigen::Vector4d const & x, Eigen::Vector2d const & sensor) {
         Eigen::Vector2d const d = x.head<2>() - sensor;
@@ -411,10 +410,9 @@ TEST(Transform, UnscentedAveragesAcrossTheSeam)
     auto const heading =
         GaussianParams<Linear<1>>{Eigen::Matrix<double, 1, 1>{pi - 0.05}, Eigen::Matrix<double, 1, 1>{0.01}};
     auto const turn = []<typename T>(auto const & theta) {
-        using std::atan2;
         using std::cos;
         using std::sin;
-        return Eigen::Matrix<T, 1, 1>{atan2(sin(theta(0) + T(0.1)), cos(theta(0) + T(0.1)))};
+        return Eigen::Matrix<T, 1, 1>{Emrys::atan2Of<T>(sin(theta(0) + T(0.1)), cos(theta(0) + T(0.1)))};
     };
     auto const turned = Emrys::transform(Emrys::methods::unscented(), turn, outputSpace(RadiansPi<>{}), heading);
     EXPECT_NEAR(turned.mean()(0), -pi + 0.05, 1e-12);

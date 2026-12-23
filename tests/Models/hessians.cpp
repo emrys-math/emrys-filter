@@ -255,7 +255,7 @@ TEST(Hessians, JointInputIsInTheOrderGiven)
 TEST(Hessians, RangeAndBearingMatchTheirClosedForms)
 {
     auto const rangeBearing = []<typename T>(auto const & x) {
-        return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(x.squaredNorm()), Eigen::numext::atan2(x(1), x(0))};
+        return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(x.squaredNorm()), Emrys::atan2Of<T>(x(1), x(0))};
     };
     auto const x = GaussianParams<Linear<2>>{Eigen::Vector2d{3.0, 4.0}, 0.04 * Eigen::Matrix2d::Identity()};
     double const r = 5.0;

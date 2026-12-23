@@ -13,6 +13,8 @@
 
 #include <Eigen/Core>
 
+#include <EmrysFilter/Core/Math.h>
+
 namespace Emrys
 {
 
@@ -133,7 +135,7 @@ struct Cayley
     [[nodiscard]] static T
     angle(T const & norm)
     {
-        return T(T(2 * Order) * Eigen::numext::atan2(norm, T(2 * Order)));
+        return T(T(2 * Order) * atan2Of<T>(norm, T(2 * Order)));
     }
 };
 
@@ -199,7 +201,7 @@ struct GeneralizedRodriguesChart
         T const norm2 = T(norm * norm);
         T const c = T(T(T(-A) * norm2 + f * Eigen::numext::sqrt(T(f * f + T(1 - A * A) * norm2))) / T(f * f + norm2));
         T const s = T(norm * T(T(A) + c) / f);
-        return T(T(2) * Eigen::numext::atan2(s, c));
+        return T(T(2) * atan2Of<T>(s, c));
     }
 };
 

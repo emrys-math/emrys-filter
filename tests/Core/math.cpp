@@ -1,6 +1,6 @@
 // The constants and scalar functions of Core/Math.h: pi(), log2Pi(), scalarFromCount(), logGamma(), logOnePlus(),
-// erfcOf(), erfOf(), floorOf(), isFinite(), and isNaN() in each scalar kind they serve, a floating-point type, Eigen's
-// AutoDiffScalar, and a scalar whose literal type is itself, standing in for a multiprecision type; and
+// erfcOf(), erfOf(), floorOf(), atan2Of(), isFinite(), and isNaN() in each scalar kind they serve, a floating-point
+// type, Eigen's AutoDiffScalar, and a scalar whose literal type is itself, standing in for a multiprecision type; and
 // compileTimeSqrt(), in double.
 
 #include <EmrysFilter/Core/Math.h>
@@ -90,6 +90,15 @@ erf(Extended x)
 {
     ++erfCalls;
     return Extended{std::erf(x.value)};
+}
+
+int atan2Calls = 0;
+
+Extended
+atan2(Extended y, Extended x)
+{
+    ++atan2Calls;
+    return Extended{std::atan2(y.value, x.value)};
 }
 
 }  // namespace
@@ -311,6 +320,79 @@ TEST(Math, FloorOfInEachScalarKind)
     Dual const floor = Emrys::floorOf<Dual>(x + y);
     EXPECT_EQ(floor.value(), 2.0);
     EXPECT_EQ(floor.derivatives(), Eigen::Vector2d::Zero());
+}
+
+// atan2Of() is std::atan2 for floating-point scalars, the scalar's own atan2 otherwise, and for an AutoDiffScalar the
+// values' atan2 with derivatives (x dy - y dx) / (x^2 + y^2) in the arguments' own derivative type, which Eigen's
+// atan2 returns at a dynamic size. The expected values are by hand at (x, y) = (2, 1), where r^2 = 5: d/dy = 2 / 5 and
+// d/dx = -1 / 5. An expression of Duals converts to a Dual first: atan2(y + x, x) at the same point has r^2 = 13,
+// d/dy = 2 / 13, and d/dx = (2 - 3) / 13. A constant of run-time size, which has no derivatives, takes the other
+// argument's size.
+TEST(Math, Atan2OfInEachScalarKind)
+{
+    double const y = atRunTime(1.0);
+    double const x = atRunTime(2.0);
+    float const yFloat = atRunTime(1.0f);
+    float const xFloat = atRunTime(-2.0f);
+    long double const yLong = atRunTime(1.0L);
+    long double const xLong = atRunTime(2.0L);
+    EXPECT_EQ(Emrys::atan2Of<double>(y, x), std::atan2(y, x));
+    EXPECT_EQ(Emrys::atan2Of<float>(yFloat, xFloat), std::atan2(yFloat, xFloat));
+    EXPECT_EQ(Emrys::atan2Of<long double>(yLong, xLong), std::atan2(yLong, xLong));
+
+    atan2Calls = 0;
+    EXPECT_EQ(Emrys::atan2Of<Extended>(Extended{yLong}, Extended{xLong}).value, std::atan2(yLong, xLong));
+    EXPECT_EQ(atan2Calls, 1);
+
+    auto const dy = Dual{y, Eigen::Vector2d{1.0, 0.0}};
+    auto const dx = Dual{x, Eigen::Vector2d{0.0, 1.0}};
+    Dual const angle = Emrys::atan2Of<Dual>(dy, dx);
+    EXPECT_EQ(angle.value(), std::atan2(y, x));
+    EXPECT_NEAR(angle.derivatives()(0), 0.4, 1e-16);
+    EXPECT_NEAR(angle.derivatives()(1), -0.2, 1e-16);
+
+    Dual const ofSum = Emrys::atan2Of<Dual>(dy + dx, dx);
+    EXPECT_EQ(ofSum.value(), std::atan2(atRunTime(3.0), x));
+    EXPECT_NEAR(ofSum.derivatives()(0), 2.0 / 13.0, 1e-16);
+    EXPECT_NEAR(ofSum.derivatives()(1), -1.0 / 13.0, 1e-16);
+
+    using RunTimeDual = Eigen::AutoDiffScalar<Eigen::VectorXd>;
+    auto const variable = RunTimeDual{y, 2, 0};
+    auto const constant = RunTimeDual{x};
+    ASSERT_EQ(constant.derivatives().size(), 0);
+    RunTimeDual const ofVariable = Emrys::atan2Of<RunTimeDual>(variable, constant);
+    ASSERT_EQ(ofVariable.derivatives().size(), 2);
+    EXPECT_NEAR(ofVariable.derivatives()(0), 0.4, 1e-16);
+    EXPECT_EQ(ofVariable.derivatives()(1), 0.0);
+    RunTimeDual const ofConstant = Emrys::atan2Of<RunTimeDual>(RunTimeDual{y}, RunTimeDual{x, 2, 1});
+    ASSERT_EQ(ofConstant.derivatives().size(), 2);
+    EXPECT_EQ(ofConstant.derivatives()(0), 0.0);
+    EXPECT_NEAR(ofConstant.derivatives()(1), -0.2, 1e-16);
+}
+
+// atan2Of() of a dual of duals, as hessians() differentiates in, carries the second derivatives of atan2(y, x),
+// by hand at (x, y) = (2, 1), where r^4 = 25: d2/dy2 = -2xy / r^4 = -4 / 25, d2/dx2 = 2xy / r^4 = 4 / 25, and
+// d2/dx dy = (y^2 - x^2) / r^4 = -3 / 25, the first derivatives as Atan2OfInEachScalarKind's. The second derivatives
+// pass through more roundings than the first, so they are compared to 1e-15, a few ulps of their size.
+TEST(Math, Atan2OfCarriesSecondDerivatives)
+{
+    using Inner = Eigen::AutoDiffScalar<Eigen::Vector2d>;
+    using Outer = Eigen::AutoDiffScalar<Eigen::Matrix<Inner, 2, 1>>;
+    auto const seed = [](double value, Eigen::Index i) {
+        auto derivatives = Eigen::Matrix<Inner, 2, 1>::Constant(Inner{0.0, Eigen::Vector2d::Zero()}).eval();
+        derivatives(i) = Inner{1.0, Eigen::Vector2d::Zero()};
+        return Outer{Inner{value, Eigen::Vector2d::Unit(i)}, derivatives};
+    };
+    Outer const angle = Emrys::atan2Of<Outer>(seed(atRunTime(1.0), 0), seed(atRunTime(2.0), 1));
+    EXPECT_EQ(angle.value().value(), std::atan2(atRunTime(1.0), atRunTime(2.0)));
+    EXPECT_NEAR(angle.value().derivatives()(0), 0.4, 1e-16);
+    EXPECT_NEAR(angle.value().derivatives()(1), -0.2, 1e-16);
+    EXPECT_NEAR(angle.derivatives()(0).value(), 0.4, 1e-16);
+    EXPECT_NEAR(angle.derivatives()(1).value(), -0.2, 1e-16);
+    EXPECT_NEAR(angle.derivatives()(0).derivatives()(0), -0.16, 1e-15);
+    EXPECT_NEAR(angle.derivatives()(0).derivatives()(1), -0.12, 1e-15);
+    EXPECT_NEAR(angle.derivatives()(1).derivatives()(0), -0.12, 1e-15);
+    EXPECT_NEAR(angle.derivatives()(1).derivatives()(1), 0.16, 1e-15);
 }
 
 // isFinite() and isNaN() of an AutoDiffScalar ask of its value, which Eigen's numext::isfinite

@@ -7,7 +7,7 @@
 auto const rangeBearing = []<typename T>(auto const & x) {
     return Eigen::Matrix<T, 2, 1>{
         Eigen::numext::sqrt(x.template head<2>().squaredNorm()),
-        Eigen::numext::atan2(x(1), x(0))};
+        Emrys::atan2Of<T>(x(1), x(0))};
 };
 auto const predicted = Emrys::transform(
     Emrys::methods::linearized(),

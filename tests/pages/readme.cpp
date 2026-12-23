@@ -56,7 +56,7 @@ int addRadar(auto & filter) {
     auto const radar = measurementModel(
         []<typename T>(auto const & inSpace, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            return Eigen::Matrix<T, 2, 1>{p.norm(), atan2(p(1), p(0))};
+            return Eigen::Matrix<T, 2, 1>{p.norm(), atan2Of<T>(p(1), p(0))};
         },
         reads(path<Position>),
         writes(path<Range>, path<Bearing>),

@@ -78,7 +78,7 @@ auto const rangeBearing = [](auto const & landmark, auto const & pose) {
     using T = ScalarOf<decltype(landmark)>;
     T const dx = T(landmark(0)) - T(pose(0));
     T const dy = T(landmark(1)) - T(pose(1));
-    return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(T(dx * dx + dy * dy)), T(Eigen::numext::atan2(dy, dx))};
+    return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(T(dx * dx + dy * dy)), T(Emrys::atan2Of<T>(dy, dx))};
 };
 
 // the ranges and bearings of the landmarks, one per repetition of the output space out; a function

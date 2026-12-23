@@ -87,7 +87,7 @@ auto sighting(Eigen::Index k) {
             Emrys::DifferenceVector<Position, T> const offset =
                 block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
             auto const direction = Emrys::ValueVector<Heading, T>{
-                Eigen::numext::atan2(offset(1), offset(0))};
+                Emrys::atan2Of<T>(offset(1), offset(0))};
             Emrys::DifferenceVector<Heading, T> const bearing =
                 Emrys::minus<Heading>(direction, block<Heading>(inSpace, x));
             return Emrys::ValueVector<RangeBearing, T>{
@@ -135,4 +135,4 @@ A measurement whose error is not Gaussian is a model known by its likelihood, `m
 
 ## Generic functions
 
-`Linearized` differentiates a function by automatic differentiation, so the function must be generic in its scalar type. Write it as a template over the block's type, compute in that type's scalar with `Eigen::numext::sin`, `atan2`, and `sqrt`, and return a concrete `Eigen::Matrix`, not an expression, such as `Emrys::ValueVector<Measurement, T>` for a named output space. Captured constants and known inputs may stay `double`: Eigen mixes them with the dual numbers, so they need no `.cast<T>()`, and a scalar such as `dt` needs no `T(dt)`. A `float` filter is the exception: a `double` vector does not mix with its `float` ones, so hold its constants in `float`. A function that knows its Jacobian writes it into its output, and its model is given `writesJacobians()`.
+`Linearized` differentiates a function by automatic differentiation, so the function must be generic in its scalar type. Write it as a template over the block's type, compute in that type's scalar with `Eigen::numext::sin` and `sqrt` and its angles with `Emrys::atan2Of<T>(y, x)` (`Eigen::numext::atan2` of two dual numbers allocates at each call), and return a concrete `Eigen::Matrix`, not an expression, such as `Emrys::ValueVector<Measurement, T>` for a named output space. Captured constants and known inputs may stay `double`: Eigen mixes them with the dual numbers, so they need no `.cast<T>()`, and a scalar such as `dt` needs no `T(dt)`. A `float` filter is the exception: a `double` vector does not mix with its `float` ones, so hold its constants in `float`. A function that knows its Jacobian writes it into its output, and its model is given `writesJacobians()`.

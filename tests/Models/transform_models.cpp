@@ -299,10 +299,9 @@ TEST(TransformModels, AReturnedJacobianOfAFunctionThatReadsASurelyKnownInputIsTh
     Eigen::Vector2d const shift{-1.0, 0.5};
     auto const automatic = [](auto const & inSpace, auto const & x) {
         using T = ScalarOf<decltype(x)>;
-        using std::atan2;
         using std::sqrt;
         Eigen::Matrix<T, 2, 1> const d = block<Position>(inSpace, x) + block<Offset>(inSpace, x);
-        return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), atan2(d(1), d(0))};
+        return Eigen::Matrix<T, 2, 1>{sqrt(d.squaredNorm()), Emrys::atan2Of<T>(d(1), d(0))};
     };
     auto const supplied = [&](auto const & inSpace, Eigen::Matrix<double, 4, 1> const & joint, auto & output) {
         Eigen::Vector2d const d =
@@ -374,7 +373,7 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
             auto const p = block<Position>(inSpace, x);
             auto const o = block<Offset>(inSpace, x);
             block<Range>(outSpace, y)(0) = Eigen::numext::sqrt(T(p.squaredNorm()));
-            block<Bearing>(outSpace, y)(0) = Eigen::numext::atan2(T(p(1) + o(1)), T(p(0) + o(0)));
+            block<Bearing>(outSpace, y)(0) = Emrys::atan2Of<T>(T(p(1) + o(1)), T(p(0) + o(0)));
             return y;
         },
         reads(path<Position>, path<Offset>),
@@ -391,7 +390,7 @@ TEST(TransformModels, AutomaticDifferentiationOfABatchedModelUsesTheOutputSpaces
             {
                 block<Range>(outSpace, Emrys::values(y))(0, j) = Eigen::numext::sqrt(T(p.col(j).squaredNorm()));
                 block<Bearing>(outSpace, Emrys::values(y))(0, j) =
-                    Eigen::numext::atan2(T(p(1, j) + o(1, j)), T(p(0, j) + o(0, j)));
+                    Emrys::atan2Of<T>(T(p(1, j) + o(1, j)), T(p(0, j) + o(0, j)));
             }
         },
         Emrys::batched(),

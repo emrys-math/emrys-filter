@@ -5,7 +5,8 @@
  * accepts, where the standard library and Eigen serve only some of them. Library code calls these
  * rather than their \c std:: or \c Eigen::numext:: counterparts, and they are public so that a
  * user's function evaluated in such a scalar, such as a measurement under \c methods::linearized(), can
- * too: pi(), log2Pi(), logGamma(), logOnePlus(), erfcOf(), erfOf(), isFinite(), isNaN(), and allFinite().
+ * too: pi(), log2Pi(), logGamma(), logOnePlus(), erfcOf(), erfOf(), floorOf(), atan2Of(), isFinite(), isNaN(), and
+ * allFinite().
  *
  * <b>Why this header exists.</b> Every distribution, model, and filter takes a \c Scalar, and
  * RealScalar admits any real number type, not only \c float, \c double, and <tt>long
@@ -32,6 +33,8 @@
  * - \c AutoDiffScalar has no \c lgamma, \c log1p, \c erfc, \c floor, \c isfinite, or \c isnan, so the \c numext
  *   versions, \c std versions found through a <tt>using std::f;</tt> line, and Eigen's own
  *   <tt>DenseBase::allFinite()</tt> fail to compile for it.
+ * - \c AutoDiffScalar's \c atan2 returns derivatives of dynamic size whatever its arguments' are, so it compiles but
+ *   allocates at each call, and a function differentiated through it can't run without a heap.
  * - Arithmetic on \c AutoDiffScalar values yields expression types
  *   (<tt>AutoDiffScalar<CwiseBinaryOp<...>></tt>). A \c numext function deduces its type from
  *   such an argument and then cannot convert its result back, so <tt>numext::log(a * b)</tt>
@@ -49,7 +52,7 @@
  * of each branch in \c tests/Core/math.cpp, and, if a density uses it, a case in
  * \c tests/Distributions/autodiff_scalars.cpp, which evaluates the densities in
  * \c AutoDiffScalar and so catches the next gap. Functions that \c AutoDiffScalar and Eigen
- * both support (\c log, \c exp, \c sqrt, \c atan2) go through \c Eigen::numext::
+ * both support (\c log, \c exp, \c sqrt) go through \c Eigen::numext::
  * directly, with a plain \a Scalar argument.
  *
  * Read Forwarding.h next.
@@ -360,6 +363,59 @@ floorOf(std::type_identity_t<Scalar> const & x)
     else
     {
         return Eigen::numext::floor(x);
+    }
+}
+
+/** \ingroup Core
+ * \returns \f$ \operatorname{atan2}(y, x) \f$, the angle of the point \f$ (x, y) \f$ from the positive \f$ x \f$ axis,
+ * in \f$ [-\pi, \pi] \f$, as a \a Scalar.
+ *
+ * In place of \c Eigen::numext::atan2, whose overload for \c AutoDiffScalar returns derivatives of dynamic size
+ * whatever its arguments' are, and so allocates at each call. A floating-point \a Scalar takes \c std::atan2. An
+ * \c Eigen::AutoDiffScalar takes its values' and carries the derivatives by
+ * \f$ d \operatorname{atan2}(y, x) = (x \, dy - y \, dx) / (x^2 + y^2) \f$ in its own derivative type, which keeps
+ * a fixed or bounded size, and a dual whose values are themselves duals, as hessians() differentiates in, takes
+ * the same rule at each level. Any other scalar goes through \c Eigen::numext::atan2.
+ *
+ * At \f$ x = y = 0 \f$ the derivatives are NaN, where \c atan2 has none.
+ *
+ * \a Scalar is not deduced, as for logGamma(): a call names it, as in <tt>atan2Of<T>(p(1), p(0))</tt>.
+ */
+template <typename Scalar>
+[[nodiscard]] Scalar
+atan2Of(std::type_identity_t<Scalar> const & y, std::type_identity_t<Scalar> const & x)
+{
+    if constexpr (std::floating_point<Scalar>)
+    {
+        return std::atan2(y, x);
+    }
+    else if constexpr (internal::isAutoDiffScalar<Scalar>)
+    {
+        using Value = typename Scalar::DerType::Scalar;
+        Value const yValue = y.value();
+        Value const xValue = x.value();
+        Value const squaredNorm = Value(yValue * yValue + xValue * xValue);
+        Value const angle = atan2Of<Value>(yValue, xValue);
+        Value const slopeInY = Value(xValue / squaredNorm);
+        Value const slopeInX = Value(-yValue / squaredNorm);
+        if constexpr (Scalar::DerType::SizeAtCompileTime == Eigen::Dynamic)
+        {
+            // A constant converted to a dual of run-time size has no derivatives, and is the only argument whose size
+            // can differ from the other's.
+            if (y.derivatives().size() == 0)
+            {
+                return Scalar{angle, x.derivatives() * slopeInX};
+            }
+            if (x.derivatives().size() == 0)
+            {
+                return Scalar{angle, y.derivatives() * slopeInY};
+            }
+        }
+        return Scalar{angle, y.derivatives() * slopeInY + x.derivatives() * slopeInX};
+    }
+    else
+    {
+        return Eigen::numext::atan2(y, x);
     }
 }
 

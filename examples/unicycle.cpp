@@ -101,7 +101,7 @@ landmarkModels()
 
                 // The bearing is the direction to the landmark less the heading, which minus()
                 // takes the short way around, in [-pi, pi).
-                auto const direction = Emrys::ValueVector<Heading, T>{Eigen::numext::atan2(offset(1), offset(0))};
+                auto const direction = Emrys::ValueVector<Heading, T>{Emrys::atan2Of<T>(offset(1), offset(0))};
                 Emrys::DifferenceVector<Heading, T> const bearing =
                     Emrys::minus<Heading>(direction, Emrys::block<Heading>(inSpace, x));
                 return Emrys::ValueVector<Measurement, T>{T(offset.norm()), bearing(0)};

@@ -25,6 +25,7 @@
 
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
+#include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
@@ -382,7 +383,7 @@ struct UnitQuaternion
             return v * T(T(2) / w * T(T(1) - s2 / T(T(3) * w * w)));
         }
         T const s = Eigen::numext::sqrt(s2);
-        T const angle = T(2) * Eigen::numext::atan2(s, w);
+        T const angle = T(2) * atan2Of<T>(s, w);
         return v * T(angle / s);
     }
 

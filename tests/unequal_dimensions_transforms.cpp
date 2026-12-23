@@ -144,7 +144,7 @@ struct Direction
             Eigen::Matrix<T, 3, 1> turn = axis;
             if (sine > T(1e-12))
             {
-                turn *= T(Eigen::numext::atan2(sine, T(from.dot(to))) / sine);
+                turn *= T(Emrys::atan2Of<T>(sine, T(from.dot(to))) / sine);
             }
             out.col(j) = basis(from).transpose() * turn;
         }

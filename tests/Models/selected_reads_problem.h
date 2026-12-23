@@ -119,7 +119,7 @@ auto const sighting = []<typename T>(auto const & inSpace, auto const & x) {
     Eigen::Vector<T, 2> const d = block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
     return Eigen::Vector<T, 2>{
         T(Eigen::numext::sqrt(T(d.squaredNorm()))),
-        T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))
+        T(Emrys::atan2Of<T>(d(1), d(0)) - block<Heading>(inSpace, x)(0))
     };
 };
 

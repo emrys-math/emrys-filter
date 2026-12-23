@@ -107,10 +107,7 @@ makeRangeBearingModel(Noise noise)
     return measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            return Eigen::Matrix<T, 2, 1>{
-                Eigen::numext::sqrt(T(p.squaredNorm())),
-                Eigen::numext::atan2(T(p(1)), T(p(0)))
-            };
+            return Eigen::Matrix<T, 2, 1>{Eigen::numext::sqrt(T(p.squaredNorm())), Emrys::atan2Of<T>(T(p(1)), T(p(0)))};
         },
         reads(path<Position>),
         outputSpace(RangeBearingSpace{}),

@@ -36,7 +36,7 @@ namespace
 auto const rangeBearingOfState = []<typename T>(auto const & x) {
     return Eigen::Matrix<T, 2, 1>{
         Eigen::numext::sqrt(T(x.template head<2>().squaredNorm())),
-        Eigen::numext::atan2(T(x(1)), T(x(0)))
+        Emrys::atan2Of<T>(T(x(1)), T(x(0)))
     };
 };
 

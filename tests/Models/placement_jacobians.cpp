@@ -205,7 +205,7 @@ bearingPart()
     return measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            return T{Eigen::numext::atan2(p(1), p(0))};
+            return T{Emrys::atan2Of<T>(p(1), p(0))};
         },
         reads(path<Position>),
         writes(path<Bearing>),
@@ -297,13 +297,13 @@ bearingPartWithLikelihood(double deviation)
     return measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            return T{Eigen::numext::atan2(p(1), p(0))};
+            return T{Emrys::atan2Of<T>(p(1), p(0))};
         },
         reads(path<Position>),
         writes(path<Bearing>),
         Emrys::logLikelihood([deviation]<typename T>(auto const & inSpace, auto const & x, auto const & observed) {
             auto const p = block<Position>(inSpace, x);
-            T const r = (T(observed(0)) - Eigen::numext::atan2(T(p(1)), T(p(0)))) / T(deviation);
+            T const r = (T(observed(0)) - Emrys::atan2Of<T>(T(p(1)), T(p(0)))) / T(deviation);
             return T(-0.5) * r * r;
         })
     );

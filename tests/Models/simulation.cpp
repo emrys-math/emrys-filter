@@ -209,7 +209,7 @@ TEST(SimulateMeasurement, APeriodicMeasurementStaysInItsInterval)
     auto const bearing = measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            return Eigen::Matrix<T, 1, 1>{Eigen::numext::atan2(T(p(1)), T(p(0)))};
+            return Eigen::Matrix<T, 1, 1>{Emrys::atan2Of<T>(T(p(1)), T(p(0)))};
         },
         reads(path<Position>),
         outputSpace(HeadingState{}),

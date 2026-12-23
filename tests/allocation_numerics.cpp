@@ -1,8 +1,9 @@
 // Allocation control [allocation] of the numerics beside the filters: the roots of a bounded covariance and solves
 // with them, a transform marked for its second differences, hessians(), splitting by nonlinearity
-// ([splitting-hooks]), the posterior Cramer-Rao bound's step, the closed-form divergences [divergences], and single
-// draws with their log-densities and the Monte Carlo divergences under Sequential allocate nothing. Part of the
-// allocation test target, built with EIGEN_RUNTIME_NO_MALLOC; allocation.cpp replaces the global operator new.
+// ([splitting-hooks]), a bearing by atan2Of() under automatic differentiation, the posterior Cramer-Rao bound's step,
+// the closed-form divergences [divergences], and single draws with their log-densities and the Monte Carlo divergences
+// under Sequential allocate nothing. Part of the allocation test target, built with EIGEN_RUNTIME_NO_MALLOC;
+// allocation.cpp replaces the global operator new.
 
 #include <EmrysFilter/Distributions/Categorical.h>
 #include <EmrysFilter/Distributions/ContinuousTimeMarkovChain.h>
@@ -162,6 +163,26 @@ TEST(Allocation, HessiansAllocateNothing)
         total += Emrys::hessians(Emrys::finiteDifferences(), range, position).hessians().sum();
         total += Emrys::hessians(written, position, velocity).hessians().sum();
         total += Emrys::hessians(Emrys::sigmaPointDifferences(), range, position).hessians().sum();
+    });
+    EXPECT_TRUE(std::isfinite(total));
+}
+
+// A bearing by atan2Of() allocates nothing under automatic differentiation, where Eigen's atan2 of two AutoDiffScalar
+// values returns derivatives of dynamic size: linearized over a fixed state and over a bounded one, whose dual numbers
+// have a run-time number of derivatives, and its Hessians forward over forward over each.
+TEST(Allocation, BearingsByAutomaticDifferentiationAllocateNothing)
+{
+    GaussianParams<State> const state = makeInitial();
+    GaussianParams<BoundedState> const bounded = makeBoundedInitial();
+    auto const bearing = []<typename T>(auto const & x) {
+        return Eigen::Matrix<T, 1, 1>{Emrys::atan2Of<T>(x(1) + 1.0, x(0) + 2.0)};
+    };
+    double total = 0.0;
+    expectStepsAllocateNothing([&](int /*k*/) {
+        total += Emrys::transform(methods::linearized(), bearing, state).mean().sum();
+        total += Emrys::transform(methods::linearized(), bearing, bounded).mean().sum();
+        total += Emrys::hessians(bearing, state).hessians().sum();
+        total += Emrys::hessians(bearing, bounded).hessians().sum();
     });
     EXPECT_TRUE(std::isfinite(total));
 }

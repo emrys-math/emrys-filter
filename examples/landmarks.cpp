@@ -87,7 +87,7 @@ sightingOf(Eigen::Index k)
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             Emrys::DifferenceVector<Position, T> const offset =
                 Emrys::block<Landmark>(inSpace, x) - Emrys::block<Position>(inSpace, x);
-            auto const direction = Emrys::ValueVector<Heading, T>{Eigen::numext::atan2(offset(1), offset(0))};
+            auto const direction = Emrys::ValueVector<Heading, T>{Emrys::atan2Of<T>(offset(1), offset(0))};
             Emrys::DifferenceVector<Heading, T> const bearing =
                 Emrys::minus<Heading>(direction, Emrys::block<Heading>(inSpace, x));
             return Emrys::ValueVector<Sighting, T>{T(offset.norm()), bearing(0)};

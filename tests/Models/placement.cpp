@@ -320,8 +320,7 @@ TEST(Placement, ComposedMeasurementsMatchOneModel)
     auto const bearing = measurementModel(
         []<typename T>(auto const & inSpace, auto const &, auto const & x) {
             auto const p = block<Position>(inSpace, x);
-            using std::atan2;
-            return T{atan2(p(1), p(0))};
+            return T{Emrys::atan2Of<T>(p(1), p(0))};
         },
         reads(path<Position>),
         writes(path<Bearing>),
@@ -333,9 +332,8 @@ TEST(Placement, ComposedMeasurementsMatchOneModel)
         []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
             auto const p = block<Position>(inSpace, x);
             auto y = zeros<T>(outSpace);
-            using std::atan2;
             block<Range>(outSpace, y)(0) = p.norm();
-            block<Bearing>(outSpace, y)(0) = atan2(p(1), p(0));
+            block<Bearing>(outSpace, y)(0) = Emrys::atan2Of<T>(p(1), p(0));
             return y;
         },
         reads(path<Position>),

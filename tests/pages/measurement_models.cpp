@@ -118,7 +118,7 @@ auto sighting(Eigen::Index k) {
             Emrys::DifferenceVector<Position, T> const offset =
                 block<Landmark>(inSpace, x) - block<Position>(inSpace, x);
             auto const direction = Emrys::ValueVector<Heading, T>{
-                Eigen::numext::atan2(offset(1), offset(0))};
+                Emrys::atan2Of<T>(offset(1), offset(0))};
             Emrys::DifferenceVector<Heading, T> const bearing =
                 Emrys::minus<Heading>(direction, block<Heading>(inSpace, x));
             return Emrys::ValueVector<RangeBearing, T>{
@@ -313,7 +313,7 @@ TEST(PagesTransforms, ATransformGivesWhatAnUpdateConditionsOn) {
     auto const rangeBearing = []<typename T>(auto const & x) {
         return Eigen::Matrix<T, 2, 1>{
             Eigen::numext::sqrt(x.template head<2>().squaredNorm()),
-            Eigen::numext::atan2(x(1), x(0))};
+            Emrys::atan2Of<T>(x(1), x(0))};
     };
     auto const predicted = Emrys::transform(
         Emrys::methods::linearized(),

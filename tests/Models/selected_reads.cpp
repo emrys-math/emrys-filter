@@ -141,7 +141,7 @@ TEST(SelectedReads, OneRepetitionSpreadsOverWhatItReads)
         Eigen::Vector<T, 2> const d = block<Landmarks>(inSpace, x, 1) - block<Position>(inSpace, x);
         return Eigen::Vector<T, 2>{
             T(Eigen::numext::sqrt(T(d.squaredNorm()))),
-            T(Eigen::numext::atan2(d(1), d(0)) - block<Heading>(inSpace, x)(0))
+            T(Emrys::atan2Of<T>(d(1), d(0)) - block<Heading>(inSpace, x)(0))
         };
     };
     auto const selected = measurementModel(
