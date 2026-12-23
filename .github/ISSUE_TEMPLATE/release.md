@@ -28,4 +28,5 @@ The steps of release X.Y.Z, in order. Replace X.Y.Z with the version and P.Q.R w
 
 - [ ] **A commit after the tag** with what the tagged commit can't hold: the Conan recipe's `sha256` and the vcpkg port's `SHA512`, which are hashes of the tag's archive; and the DOI in the README and `CITATION.cff`, if Zenodo's DOI for X.Y.Z replaces the one there.
 - [ ] **Dispatch `Pages`** from `dev`, which publishes the reference.
+- [ ] **The organization's profile**, `profile/README.md` in `emrys-math/.github`, which github.com/emrys-math shows: check it against `CHANGELOG.md`'s section for X.Y.Z, and change what X.Y.Z makes out of date, such as a feature it lists or leaves out, or a claim about the library.
 - [ ] Close the milestone.
