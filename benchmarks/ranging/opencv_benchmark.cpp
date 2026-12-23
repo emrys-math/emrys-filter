@@ -1,6 +1,6 @@
 // The ranging benchmark against OpenCV: times EmrysFilter's EKF of emrys_ranging_kinds.h against
-// cv::KalmanFilter run as an EKF in opencv_ranging.h, over the planar and spatial cases of
-// benchmark.cpp, with the analytic Jacobian, the only one OpenCV has, and reports the ratio of
+// cv::KalmanFilter run as an EKF in opencv_ranging.h, at the three sizes of
+// scenario.h, with the analytic Jacobian, the only one OpenCV has, and reports the ratio of
 // their time per propagate-update step.
 //
 // OpenCV's filter never mirrors its covariance, and the asymmetry that rounding leaves in it grows
@@ -56,14 +56,14 @@ constexpr int TimingLabelWidth = 17;
 /// Benchmarks one case in \a Scalar and prints its row, marked in float, in which the pair does not
 /// agree (cases.h, OpenCvDisagreementCases). Reports that the filters disagree in double, or
 /// are further apart than disagreementBound in float, and returns false.
-template <int D, int A, typename Scalar>
+template <typename P, typename Scalar>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
 {
-    using EmrysFilter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>;
-    using CvFilter = Ranging::OpenCvRanging<D, A, Scalar>;
+    using EmrysFilter = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, Scalar>;
+    using CvFilter = Ranging::OpenCvRanging<P, Scalar>;
     constexpr bool Agrees = std::is_same_v<Scalar, double>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, static_cast<int>(AgreedLength), 1));
     auto const makeEmrys = [&] {
         return EmrysFilter{scenario};
@@ -93,8 +93,8 @@ benchmarkCase(Options const & options)
         {
             std::printf(
                 "%dD, %2d anchors, %s: the filters %s (mean %.3g, covariance %.3g relative)\n",
-                D,
-                A,
+                P::Dimension,
+                P::AnchorCount,
                 Ranging::scalarName<Scalar>(),
                 Agrees ? "disagree" : "are further apart than a marked pair may be",
                 d.mean,
@@ -114,35 +114,43 @@ benchmarkCase(Options const & options)
     Benchmark::consume(double(emrys.filter().mean().sum() + cv.filter().mean().sum()));
 
     char label[TimingLabelWidth + 1];
-    std::snprintf(label, sizeof label, "%dD %3d   %-6s%s", D, A, Ranging::scalarName<Scalar>(), Agrees ? "" : " *");
+    std::snprintf(
+        label,
+        sizeof label,
+        "%dD %3d   %-6s%s",
+        P::Dimension,
+        P::AnchorCount,
+        Ranging::scalarName<Scalar>(),
+        Agrees ? "" : " *"
+    );
     Benchmark::printRow(label, TimingLabelWidth, timing);
     return true;
 }
 
 /// Benchmarks the pair at a dimension and anchor count, in double and in float.
-template <int D, int A>
+template <typename P>
 [[nodiscard]] bool
 benchmarkSize(Options const & options)
 {
-    bool const inDouble = benchmarkCase<D, A, double>(options);
-    bool const inFloat = benchmarkCase<D, A, float>(options);
+    bool const inDouble = benchmarkCase<P, double>(options);
+    bool const inFloat = benchmarkCase<P, float>(options);
     return inDouble && inFloat;
 }
 
 /// Prints the row of the long-run table for one case: OpenCV's distance from EmrysFilter in double
 /// at steps 1000, 2000, and 3000, and EmrysFilter's largest distance from its long double self.
-template <int D, int A>
+template <typename P>
 void
 longRunRow()
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, LongLength, 1);
     auto const longDoubleRanges = Ranging::rangesIn<long double>(run);
-    auto reference = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, long double>{scenario};
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf>{scenario};
-    auto cv = Ranging::OpenCvRanging<D, A>{scenario};
+    auto reference = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, long double>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf>{scenario};
+    auto cv = Ranging::OpenCvRanging<P>{scenario};
     auto worstEmrys = Distance{0, 0};
-    std::printf("%dD %3d ", D, A);
+    std::printf("%dD %3d ", P::Dimension, P::AnchorCount);
     for (int k = 0; k < LongLength; ++k)
     {
         reference.propagate();
@@ -172,16 +180,16 @@ longRunRow()
 
 /// Prints the row of the float table for one case: the largest distance of each library's float EKF
 /// from the double EmrysFilter EKF over the timed run.
-template <int D, int A>
+template <typename P>
 void
 floatRow()
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, static_cast<int>(AgreedLength), 1);
     auto const floatRanges = Ranging::rangesIn<float>(run);
-    auto reference = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf>{scenario};
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, float>{scenario};
-    auto cv = Ranging::OpenCvRanging<D, A, float>{scenario};
+    auto reference = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, float>{scenario};
+    auto cv = Ranging::OpenCvRanging<P, float>{scenario};
     auto worstEmrys = Distance{0, 0};
     auto worstCv = Distance{0, 0};
     for (std::size_t k = 0; k < AgreedLength; ++k)
@@ -201,8 +209,8 @@ floatRow()
     }
     std::printf(
         "%dD %3d    %10.2e %10.2e    %10.2e %10.2e\n",
-        D,
-        A,
+        P::Dimension,
+        P::AnchorCount,
         worstEmrys.mean,
         worstEmrys.cov,
         worstCv.mean,
@@ -236,12 +244,9 @@ main(int argc, char ** argv)
     }
 
     bool ok = true;
-    ok = benchmarkSize<2, 4>(options) && ok;
-    ok = benchmarkSize<2, 8>(options) && ok;
-    ok = benchmarkSize<2, 16>(options) && ok;
-    ok = benchmarkSize<3, 6>(options) && ok;
-    ok = benchmarkSize<3, 12>(options) && ok;
-    ok = benchmarkSize<3, 24>(options) && ok;
+    ok = benchmarkSize<Ranging::Small>(options) && ok;
+    ok = benchmarkSize<Ranging::Middle>(options) && ok;
+    ok = benchmarkSize<Ranging::Large>(options) && ok;
     if (options.count)
     {
         return ok ? 0 : 1;
@@ -272,12 +277,9 @@ main(int argc, char ** argv)
         "mean",
         "cov"
     );
-    longRunRow<2, 4>();
-    longRunRow<2, 8>();
-    longRunRow<2, 16>();
-    longRunRow<3, 6>();
-    longRunRow<3, 12>();
-    longRunRow<3, 24>();
+    longRunRow<Ranging::Small>();
+    longRunRow<Ranging::Middle>();
+    longRunRow<Ranging::Large>();
 
     std::printf(
         "\nThe EKF in float: the largest distance from the double EmrysFilter EKF over %zu steps, ",
@@ -286,11 +288,8 @@ main(int argc, char ** argv)
     std::printf("relative to the size of its mean and of its covariance.\n\n");
     std::printf("%-*s    %-21s    %s\n", LabelWidth, "", "EmrysFilter", "OpenCV");
     std::printf("%-*s    %10s %10s    %10s %10s\n", LabelWidth, "case", "mean", "covariance", "mean", "covariance");
-    floatRow<2, 4>();
-    floatRow<2, 8>();
-    floatRow<2, 16>();
-    floatRow<3, 6>();
-    floatRow<3, 12>();
-    floatRow<3, 24>();
+    floatRow<Ranging::Small>();
+    floatRow<Ranging::Middle>();
+    floatRow<Ranging::Large>();
     return ok ? 0 : 1;
 }

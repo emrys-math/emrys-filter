@@ -1,5 +1,5 @@
 // The ranging benchmark against KFCore: times EmrysFilter's U-D EKF of emrys_ranging_kinds.h
-// against KFCore's of kfcore_ranging.h, over the planar and spatial cases of benchmark.cpp, in
+// against KFCore's of kfcore_ranging.h, at the three sizes of scenario.h, in
 // float, the only scalar KFCore has, with the analytic Jacobian, the only one it has, and reports
 // the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by its
 // variances (decisions.md [diagonal-noise]), as every benchmark gives them, and as KFCore takes R by
@@ -63,13 +63,13 @@ constexpr std::size_t TrajectoryLength = 1000;
 constexpr int TimingLabelWidth = 8;
 
 /// Benchmarks one case and prints its row. Reports that the filters disagree and returns false.
-template <int D, int A>
+template <typename P>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
 {
-    using EmrysFilter = Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float>;
-    using KfCoreFilter = Ranging::KfCoreRanging<D, A>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    using EmrysFilter = Ranging::EmrysRangingKind<P, FilterKind::UdEkf, float>;
+    using KfCoreFilter = Ranging::KfCoreRanging<P>;
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1));
     auto const makeEmrys = [&] {
         return EmrysFilter{scenario};
@@ -99,8 +99,8 @@ benchmarkCase(Options const & options)
         {
             std::printf(
                 "%dD, %2d anchors: the filters disagree (mean %.3g, covariance %.3g relative)\n",
-                D,
-                A,
+                P::Dimension,
+                P::AnchorCount,
                 d.mean,
                 d.cov
             );
@@ -118,7 +118,7 @@ benchmarkCase(Options const & options)
     Benchmark::consume(double(emrys.filter().mean().sum() + kfcore.filter().mean().sum()));
 
     char label[TimingLabelWidth + 1];
-    std::snprintf(label, sizeof label, "%dD %3d", D, A);
+    std::snprintf(label, sizeof label, "%dD %3d", P::Dimension, P::AnchorCount);
     Benchmark::printRow(label, TimingLabelWidth, timing);
     return true;
 }
@@ -297,26 +297,26 @@ printAccuracy(Accuracy const & accuracy, bool ofMean)
     }
 }
 
-/// Prints the rows of the ranging table for the case of dimension D with A anchors at the range
+/// Prints the rows of the ranging table for the size P at the range
 /// standard deviation \a rangeStdDev: each float filter's largest distance from the double
 /// EmrysFilter EKF over the run, of the mean and of the covariance.
-template <int D, int A>
+template <typename P>
 void
 rangingRows(double rangeStdDev)
 {
-    auto scenario = Ranging::makeScenario<D, A>();
+    auto scenario = Ranging::makeScenarioOf<P>();
     scenario.rangeStdDev = rangeStdDev;
     auto const run = Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1);
-    auto const reference = Ranging::EmrysRangingKind<D, A, FilterKind::Ekf>{scenario};
+    auto const reference = Ranging::EmrysRangingKind<P, FilterKind::Ekf>{scenario};
     std::array<Accuracy, 4> const accuracies{
-        accuracyOver(Ranging::EmrysRangingKind<D, A, FilterKind::Ekf, float>{scenario}, reference, run),
-        accuracyOver(Ranging::EmrysRangingKind<D, A, FilterKind::SqrtEkf, float>{scenario}, reference, run),
-        accuracyOver(Ranging::EmrysRangingKind<D, A, FilterKind::UdEkf, float>{scenario}, reference, run),
-        accuracyOver(Ranging::KfCoreRanging<D, A>{scenario}, reference, run)
+        accuracyOver(Ranging::EmrysRangingKind<P, FilterKind::Ekf, float>{scenario}, reference, run),
+        accuracyOver(Ranging::EmrysRangingKind<P, FilterKind::SqrtEkf, float>{scenario}, reference, run),
+        accuracyOver(Ranging::EmrysRangingKind<P, FilterKind::UdEkf, float>{scenario}, reference, run),
+        accuracyOver(Ranging::KfCoreRanging<P>{scenario}, reference, run)
     };
     for (bool const ofMean : {true, false})
     {
-        std::printf("%dD %3d  %8.0e  %-10s", D, A, rangeStdDev, ofMean ? "mean" : "covariance");
+        std::printf("%dD %3d  %8.0e  %-10s", P::Dimension, P::AnchorCount, rangeStdDev, ofMean ? "mean" : "covariance");
         for (Accuracy const & accuracy : accuracies)
         {
             printAccuracy(accuracy, ofMean);
@@ -346,12 +346,9 @@ main(int argc, char ** argv)
     }
 
     bool ok = true;
-    ok = benchmarkCase<2, 4>(options) && ok;
-    ok = benchmarkCase<2, 8>(options) && ok;
-    ok = benchmarkCase<2, 16>(options) && ok;
-    ok = benchmarkCase<3, 6>(options) && ok;
-    ok = benchmarkCase<3, 12>(options) && ok;
-    ok = benchmarkCase<3, 24>(options) && ok;
+    ok = benchmarkCase<Ranging::Small>(options) && ok;
+    ok = benchmarkCase<Ranging::Middle>(options) && ok;
+    ok = benchmarkCase<Ranging::Large>(options) && ok;
     if (options.count)
     {
         return ok ? 0 : 1;
@@ -383,11 +380,15 @@ main(int argc, char ** argv)
     );
     for (double const rangeStdDev : {3e-1, 3e-2, 3e-3, 3e-4})
     {
-        rangingRows<2, 4>(rangeStdDev);
+        rangingRows<Ranging::Small>(rangeStdDev);
     }
     for (double const rangeStdDev : {3e-1, 3e-2, 3e-3, 3e-4})
     {
-        rangingRows<3, 6>(rangeStdDev);
+        rangingRows<Ranging::Middle>(rangeStdDev);
+    }
+    for (double const rangeStdDev : {3e-1, 3e-2, 3e-3, 3e-4})
+    {
+        rangingRows<Ranging::Large>(rangeStdDev);
     }
     return ok ? 0 : 1;
 }

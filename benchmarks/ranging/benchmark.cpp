@@ -1,5 +1,5 @@
 // The ranging benchmark: times the EmrysFilter EKF of emrys_ranging.h against the plain-Eigen EKF
-// of eigen_ranging.h, over planar and spatial cases with growing anchor counts, both
+// of eigen_ranging.h, at the problem's three sizes (scenario.h), under both
 // linearizations, and double and float, and reports the ratio of their time per propagate-update
 // step. It does so twice: against the plain-Eigen EKF that factorizes the innovation covariance as
 // the library does, which measures the library's overhead, and then against the one that
@@ -49,30 +49,30 @@ constexpr std::size_t TrajectoryLength = 1000;
 /// the scalar.
 constexpr int LabelWidth = 25;
 
-template <int D, int A, Jacobian K, typename S>
+template <typename P, Jacobian K, typename S>
 [[nodiscard]] auto const &
-meanOf(EmrysRanging<D, A, K, S> const & filter)
+meanOf(EmrysRanging<P, K, S> const & filter)
 {
     return filter.state().mean();
 }
 
-template <int D, int A, Jacobian K, typename S>
+template <typename P, Jacobian K, typename S>
 [[nodiscard]] auto const &
-covOf(EmrysRanging<D, A, K, S> const & filter)
+covOf(EmrysRanging<P, K, S> const & filter)
 {
     return filter.state().covarianceLower();
 }
 
-template <int D, int A, Jacobian K, typename S, Factorization F>
+template <typename P, Jacobian K, typename S, Factorization F>
 [[nodiscard]] auto const &
-meanOf(EigenRanging<D, A, K, S, F> const & filter)
+meanOf(EigenRanging<P, K, S, F> const & filter)
 {
     return filter.mean();
 }
 
-template <int D, int A, Jacobian K, typename S, Factorization F>
+template <typename P, Jacobian K, typename S, Factorization F>
 [[nodiscard]] auto const &
-covOf(EigenRanging<D, A, K, S, F> const & filter)
+covOf(EigenRanging<P, K, S, F> const & filter)
 {
     return filter.covarianceLower();
 }
@@ -126,27 +126,35 @@ nameOf()
 
 /// Benchmarks one case, prints its row of the first table and keeps its row of the second, or
 /// reports that the filters disagree and returns false.
-template <int D, int A, Jacobian K, typename Scalar>
+template <typename P, Jacobian K, typename Scalar>
 [[nodiscard]] bool
 benchmarkCase(Options const & options)
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1));
     auto const makeEmrys = [&] {
-        return EmrysRanging<D, A, K, Scalar>{scenario};
+        return EmrysRanging<P, K, Scalar>{scenario};
     };
     auto const makeEigen = [&] {
-        return EigenRanging<D, A, K, Scalar>{scenario};
+        return EigenRanging<P, K, Scalar>{scenario};
     };
     auto const makeEigenLlt = [&] {
-        return EigenRanging<D, A, K, Scalar, Factorization::EigenLlt>{scenario};
+        return EigenRanging<P, K, Scalar, Factorization::EigenLlt>{scenario};
     };
     auto const step = [&](auto & filter, std::size_t k) {
         filter.propagate();
         filter.update(ranges[k]);
     };
     char label[LabelWidth + 1];
-    std::snprintf(label, sizeof label, "%dD %3d   %-8s  %-6s", D, A, nameOf(K), nameOf<Scalar>());
+    std::snprintf(
+        label,
+        sizeof label,
+        "%dD %3d   %-8s  %-6s",
+        P::Dimension,
+        P::AnchorCount,
+        nameOf(K),
+        nameOf<Scalar>()
+    );
 
     // The agreement pass: one pass of each filter over the whole run, then a comparison.
     {
@@ -182,15 +190,15 @@ benchmarkCase(Options const & options)
     return true;
 }
 
-/// Benchmarks a dimension and anchor count under both linearizations, in double and in float.
-template <int D, int A>
+/// Benchmarks the size P under both linearizations, in double and in float.
+template <typename P>
 [[nodiscard]] bool
 benchmarkSize(Options const & options)
 {
-    bool const analytic = benchmarkCase<D, A, Jacobian::Analytic, double>(options);
-    bool const autodiff = benchmarkCase<D, A, Jacobian::AutoDiff, double>(options);
-    bool const analyticFloat = benchmarkCase<D, A, Jacobian::Analytic, float>(options);
-    bool const autodiffFloat = benchmarkCase<D, A, Jacobian::AutoDiff, float>(options);
+    bool const analytic = benchmarkCase<P, Jacobian::Analytic, double>(options);
+    bool const autodiff = benchmarkCase<P, Jacobian::AutoDiff, double>(options);
+    bool const analyticFloat = benchmarkCase<P, Jacobian::Analytic, float>(options);
+    bool const autodiffFloat = benchmarkCase<P, Jacobian::AutoDiff, float>(options);
     return analytic && autodiff && analyticFloat && autodiffFloat;
 }
 
@@ -209,17 +217,15 @@ main(int argc, char ** argv)
     {
         Benchmark::printPreamble("Ranging EKF");
         std::printf("Nanoseconds per propagate-update step, %d batches of each filter per case.\n\n", options.samples);
-        std::printf("Case: dimension and anchor count. Ratio: EmrysFilter's time over Eigen's.\n\n");
+        std::printf("Case: dimension and anchor count.\n");
+        std::printf("Ratio: EmrysFilter's time over Eigen's.\n\n");
         Benchmark::printColumns("case     Jacobian  scalar", LabelWidth);
     }
 
     bool ok = true;
-    ok = benchmarkSize<2, 4>(options) && ok;
-    ok = benchmarkSize<2, 8>(options) && ok;
-    ok = benchmarkSize<2, 16>(options) && ok;
-    ok = benchmarkSize<3, 6>(options) && ok;
-    ok = benchmarkSize<3, 12>(options) && ok;
-    ok = benchmarkSize<3, 24>(options) && ok;
+    ok = benchmarkSize<Ranging::Small>(options) && ok;
+    ok = benchmarkSize<Ranging::Middle>(options) && ok;
+    ok = benchmarkSize<Ranging::Large>(options) && ok;
     if (!options.count)
     {
         std::printf("\nAgainst the plain-Eigen EKF that factorizes the innovation covariance by Eigen's LLT.\n\n");

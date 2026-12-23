@@ -40,12 +40,11 @@ constexpr std::size_t CountedSteps = 20;
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingOpenCvAllocation, EmrysFilterStepsDoNotAllocate)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, int(CountedSteps) + 1, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, Scalar>{scenario};
     emrys.propagate();
     emrys.update(ranges[0]);
 
@@ -67,12 +66,11 @@ TYPED_TEST(RangingOpenCvAllocation, EmrysFilterStepsDoNotAllocate)
 // only the replaced operator new sees it.
 TYPED_TEST(RangingOpenCvAllocation, OpenCvStepsAreCounted)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, int(CountedSteps) + 1, 1));
-    auto cv = Ranging::OpenCvRanging<D, A, Scalar>{scenario};
+    auto cv = Ranging::OpenCvRanging<P, Scalar>{scenario};
     cv.propagate();
     cv.update(ranges[0]);
 
@@ -86,7 +84,7 @@ TYPED_TEST(RangingOpenCvAllocation, OpenCvStepsAreCounted)
     Benchmark::countingHeap = false;
     double const perStep = double(Benchmark::heapAllocations) / double(CountedSteps);
     ::testing::Test::RecordProperty("heap_allocations_per_step", std::to_string(perStep));
-    std::printf("OpenCV, %dD with %d anchors: %g heap allocations per step\n", D, A, perStep);
+    std::printf("OpenCV, %dD with %d anchors: %g heap allocations per step\n", P::Dimension, P::AnchorCount, perStep);
 }
 
 }  // namespace

@@ -1,8 +1,9 @@
 """Prints the Cortex-M footprint programs' sizes as Markdown: each program's .text, .data, and .bss
-from arm-none-eabi-size, its .text and .bss less the simulator program's of the same core, which
-every program shares, and the largest stack frame from GCC's -fstack-usage files.
+from arm-none-eabi-size, its .text and .bss less the simulator program's of the same core and size
+of the problem, which every program of that size shares, and the largest stack frame from GCC's
+-fstack-usage files.
 
-usage: footprint.py <size tool> (<core> <program> <elf> <object dir>)...
+usage: footprint.py <size tool> (<core> <problem size> <program> <elf> <object dir>)...
 
 The program named "simulator" runs the simulation alone; the others add one filter to it.
 """
@@ -33,24 +34,29 @@ def frames(object_dir):
 
 def main(arguments):
     size_tool, rest = arguments[0], arguments[1:]
-    programs = [rest[i : i + 4] for i in range(0, len(rest), 4)]
-    measured = {(core, name): (sizes(size_tool, elf), frames(object_dir)) for core, name, elf, object_dir in programs}
-    print("| Core | Program | .text | .data | .bss | .text less the simulator's | .bss less the simulator's | Largest stack frame |")
-    print("|---|---|---:|---:|---:|---:|---:|---|")
-    for core, name, _, _ in programs:
-        (text, data, bss), largest = measured[(core, name)]
-        base = measured.get((core, "simulator"))
+    programs = [rest[i : i + 5] for i in range(0, len(rest), 5)]
+    measured = {
+        (core, size, name): (sizes(size_tool, elf), frames(object_dir)) for core, size, name, elf, object_dir in programs
+    }
+    print(
+        "| Core | Size | Program | .text | .data | .bss | .text less the simulator's | .bss less the simulator's"
+        " | Largest stack frame |"
+    )
+    print("|---|---|---|---:|---:|---:|---:|---:|---|")
+    for core, size, name, _, _ in programs:
+        (text, data, bss), largest = measured[(core, size, name)]
+        base = measured.get((core, size, "simulator"))
         if base is None or name == "simulator":
             extra_text = extra_bss = ""
         else:
             extra_text = str(text - base[0][0])
             extra_bss = str(bss - base[0][2])
         frame = f"{largest[0][0]} B, {largest[0][1]}" if largest else "none"
-        print(f"| {core} | {name} | {text} | {data} | {bss} | {extra_text} | {extra_bss} | {frame} |")
-    for core, name, _, _ in programs:
-        print(f"\n{core}, {name}, largest frames (bytes, function, GCC's kind):\n")
-        for size, function, kind in measured[(core, name)][1][:5]:
-            print(f"- {size} `{function}` ({kind})")
+        print(f"| {core} | {size} | {name} | {text} | {data} | {bss} | {extra_text} | {extra_bss} | {frame} |")
+    for core, size, name, _, _ in programs:
+        print(f"\n{core}, {size}, {name}, largest frames (bytes, function, GCC's kind):\n")
+        for frame_size, function, kind in measured[(core, size, name)][1][:5]:
+            print(f"- {frame_size} `{function}` ({kind})")
 
 
 if __name__ == "__main__":

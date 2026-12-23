@@ -31,13 +31,12 @@ TYPED_TEST_SUITE(RangingTinyEkfAllocation, Ranging::TinyEkfCases);
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingTinyEkfAllocation, StepsDoNotAllocate)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 21, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
-    auto tiny = Ranging::TinyEkfRanging<D, A, Scalar>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, Scalar>{scenario};
+    auto tiny = Ranging::TinyEkfRanging<P, Scalar>{scenario};
     emrys.propagate();
     emrys.update(ranges[0]);
     tiny.propagate();

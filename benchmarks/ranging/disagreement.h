@@ -23,17 +23,17 @@ namespace Ranging
 /// other library's, \a other, moved by `otherStep(other, k)`, goes beyond that tolerance, without
 /// which the pair needs no mark, and stays within disagreementBound, so that it is still a filter
 /// of the same problem.
-template <int Dimension, int AnchorCount, typename Other, typename OtherStep>
+template <int Dimension, int AnchorCount, Motion M, typename Other, typename OtherStep>
 void
 expectOnlyTheOtherStrays(
-    Scenario<Dimension, AnchorCount> const & scenario,
-    Trajectory<Dimension, AnchorCount> const & run,
+    Scenario<Dimension, AnchorCount, M> const & scenario,
+    Trajectory<Dimension, AnchorCount, M> const & run,
     Other & other,
     OtherStep const & otherStep
 )
 {
-    using Reference = EmrysRangingKind<Dimension, AnchorCount, FilterKind::Ekf>;
-    using EmrysFloat = EmrysRangingKind<Dimension, AnchorCount, FilterKind::Ekf, float>;
+    using Reference = EmrysRangingKind<ProblemSize<Dimension, AnchorCount, M>, FilterKind::Ekf>;
+    using EmrysFloat = EmrysRangingKind<ProblemSize<Dimension, AnchorCount, M>, FilterKind::Ekf, float>;
     auto const floatRanges = rangesIn<float>(run);
     std::size_t const steps = run.ranges.size();
     auto const referenceStep = [&](Reference & filter, std::size_t k) {

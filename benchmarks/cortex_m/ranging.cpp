@@ -1,4 +1,4 @@
-// The ranging benchmark's agreement tests (ranging/agreement.cpp) on a Cortex-M [embedded-builds]:
+// The ranging benchmark's agreement tests (ranging/agreement.h) on a Cortex-M [embedded-builds]:
 // the float cases, with no heap, no exceptions, and no RTTI, the simulation stepped as the filters
 // go since there is no heap to record it in. GoogleTest needs both, so the checks are plain code
 // that reports through semihosting, with the tolerances of the hosted tests.
@@ -48,18 +48,18 @@ report(char const * name, char const * test, int step)
 
 /// Both float implementations, driven through the same simulated run, agree at every step to
 /// agreementTolerance<float>; returns the first step where they do not, or -1.
-template <int D, int A, Jacobian Kind>
+template <typename P, Jacobian Kind>
 [[nodiscard]] int
 implementationsAgree()
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
-    auto simulator = Ranging::Simulator<D, A>{scenario, 1};
+    auto const scenario = Ranging::makeScenarioOf<P>();
+    auto simulator = Ranging::SimulatorOf<P>{scenario, 1};
     double const tolerance = Ranging::agreementTolerance<float>;
-    auto emrys = EmrysRanging<D, A, Kind, float>{scenario};
-    auto eigen = EigenRanging<D, A, Kind, float>{scenario};
+    auto emrys = EmrysRanging<P, Kind, float>{scenario};
+    auto eigen = EigenRanging<P, Kind, float>{scenario};
     for (int k = 0; k < 500; ++k)
     {
-        Eigen::Matrix<float, A, 1> const z = simulator.step().template cast<float>();
+        Eigen::Matrix<float, P::AnchorCount, 1> const z = simulator.step().template cast<float>();
         emrys.propagate();
         eigen.propagate();
         emrys.update(z);
@@ -77,14 +77,14 @@ implementationsAgree()
 
 /// The float EKF stays within 1e-4, relative to the state's and covariance's size, of the double
 /// one over the same run; returns the first step where it does not, or -1.
-template <int D, int A, Jacobian Kind>
+template <typename P, Jacobian Kind>
 [[nodiscard]] int
 floatTracksDouble()
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
-    auto simulator = Ranging::Simulator<D, A>{scenario, 1};
-    auto filter = EmrysRanging<D, A, Kind, float>{scenario};
-    auto reference = EmrysRanging<D, A, Kind>{scenario};
+    auto const scenario = Ranging::makeScenarioOf<P>();
+    auto simulator = Ranging::SimulatorOf<P>{scenario, 1};
+    auto filter = EmrysRanging<P, Kind, float>{scenario};
+    auto reference = EmrysRanging<P, Kind>{scenario};
     for (int k = 0; k < 500; ++k)
     {
         auto const z = simulator.step();
@@ -107,26 +107,26 @@ floatTracksDouble()
 /// The float EKF is consistent: over 50 independent runs, the average NEES at every 25th step lies
 /// in the two-sided 99.9% interval of a chi-squared with 50 times the state's degrees of freedom,
 /// divided by 50; returns the first checked step where it does not, or -1.
-template <int D, int A, Jacobian Kind>
+template <typename P, Jacobian Kind>
 [[nodiscard]] int
 consistent()
 {
     constexpr int runs = 50;
     constexpr int steps = 100;
     constexpr int checkEvery = 25;
-    auto const scenario = Ranging::makeScenario<D, A>();
-    double const dof = runs * 2.0 * D;
+    auto const scenario = Ranging::makeScenarioOf<P>();
+    double const dof = runs * double(Ranging::ScenarioOf<P>::StateSize);
     double const lower = Emrys::chiSquaredQuantile<double>(0.0005, dof) / runs;
     double const upper = Emrys::chiSquaredQuantile<double>(0.9995, dof) / runs;
 
     auto nees = std::array<double, steps / checkEvery>{};
     for (int r = 0; r < runs; ++r)
     {
-        auto simulator = Ranging::Simulator<D, A>{scenario, 100u + unsigned(r)};
-        auto filter = EmrysRanging<D, A, Kind, float>{scenario};
+        auto simulator = Ranging::SimulatorOf<P>{scenario, 100u + unsigned(r)};
+        auto filter = EmrysRanging<P, Kind, float>{scenario};
         for (int k = 0; k < steps; ++k)
         {
-            Eigen::Matrix<float, A, 1> const z = simulator.step().template cast<float>();
+            Eigen::Matrix<float, P::AnchorCount, 1> const z = simulator.step().template cast<float>();
             filter.propagate();
             filter.update(z);
             if ((k + 1) % checkEvery == 0)
@@ -148,14 +148,14 @@ consistent()
 }
 
 /// Runs every check of one case and returns how many failed.
-template <int D, int A, Jacobian Kind>
+template <typename P, Jacobian Kind>
 [[nodiscard]] int
 runCase(char const * name)
 {
     int failures = 0;
-    failures += !report(name, "implementations agree", implementationsAgree<D, A, Kind>());
-    failures += !report(name, "float tracks double", floatTracksDouble<D, A, Kind>());
-    failures += !report(name, "consistent", consistent<D, A, Kind>());
+    failures += !report(name, "implementations agree", implementationsAgree<P, Kind>());
+    failures += !report(name, "float tracks double", floatTracksDouble<P, Kind>());
+    failures += !report(name, "consistent", consistent<P, Kind>());
     return failures;
 }
 
@@ -165,10 +165,12 @@ int
 program()
 {
     int failures = 0;
-    failures += runCase<2, 4, Jacobian::Analytic>("2D, 4 anchors, analytic");
-    failures += runCase<2, 4, Jacobian::AutoDiff>("2D, 4 anchors, autodiff");
-    failures += runCase<3, 6, Jacobian::Analytic>("3D, 6 anchors, analytic");
-    failures += runCase<3, 6, Jacobian::AutoDiff>("3D, 6 anchors, autodiff");
+    failures += runCase<Ranging::Small, Jacobian::Analytic>("2D, 2 anchors, analytic");
+    failures += runCase<Ranging::Small, Jacobian::AutoDiff>("2D, 2 anchors, autodiff");
+    failures += runCase<Ranging::Middle, Jacobian::Analytic>("3D, 6 anchors, analytic");
+    failures += runCase<Ranging::Middle, Jacobian::AutoDiff>("3D, 6 anchors, autodiff");
+    failures += runCase<Ranging::Large, Jacobian::Analytic>("3D, 24 anchors, analytic");
+    failures += runCase<Ranging::Large, Jacobian::AutoDiff>("3D, 24 anchors, autodiff");
     Semihosting::write(failures == 0 ? "all checks passed\n" : "checks failed\n");
     return failures;
 }

@@ -1,5 +1,5 @@
 // The cases of the ranging benchmark against mherb/kalman for the extended Kalman filter in double:
-// its timing rows at each dimension and anchor count, and both libraries' runs for the tables
+// its timing rows at each size, and both libraries' runs for the tables
 // of distances. mherb_benchmark.h says why each kind in each scalar has a translation unit of
 // its own.
 
@@ -9,42 +9,24 @@ namespace Ranging::Mherb
 {
 
 template bool
-benchmarkCase<2, 4, FilterKind::Ekf, double>(Benchmark::Options const &);
+benchmarkCase<Ranging::Small, FilterKind::Ekf, double>(Benchmark::Options const &);
 template bool
-benchmarkCase<2, 8, FilterKind::Ekf, double>(Benchmark::Options const &);
+benchmarkCase<Ranging::Middle, FilterKind::Ekf, double>(Benchmark::Options const &);
 template bool
-benchmarkCase<2, 16, FilterKind::Ekf, double>(Benchmark::Options const &);
-template bool
-benchmarkCase<3, 6, FilterKind::Ekf, double>(Benchmark::Options const &);
-template bool
-benchmarkCase<3, 12, FilterKind::Ekf, double>(Benchmark::Options const &);
-template bool
-benchmarkCase<3, 24, FilterKind::Ekf, double>(Benchmark::Options const &);
+benchmarkCase<Ranging::Large, FilterKind::Ekf, double>(Benchmark::Options const &);
 
 template Run
-emrysRun<2, 4, FilterKind::Ekf, double>();
+emrysRun<Ranging::Small, FilterKind::Ekf, double>();
 template Run
-emrysRun<2, 8, FilterKind::Ekf, double>();
+emrysRun<Ranging::Middle, FilterKind::Ekf, double>();
 template Run
-emrysRun<2, 16, FilterKind::Ekf, double>();
-template Run
-emrysRun<3, 6, FilterKind::Ekf, double>();
-template Run
-emrysRun<3, 12, FilterKind::Ekf, double>();
-template Run
-emrysRun<3, 24, FilterKind::Ekf, double>();
+emrysRun<Ranging::Large, FilterKind::Ekf, double>();
 
 template Run
-mherbRun<2, 4, FilterKind::Ekf, double>();
+mherbRun<Ranging::Small, FilterKind::Ekf, double>();
 template Run
-mherbRun<2, 8, FilterKind::Ekf, double>();
+mherbRun<Ranging::Middle, FilterKind::Ekf, double>();
 template Run
-mherbRun<2, 16, FilterKind::Ekf, double>();
-template Run
-mherbRun<3, 6, FilterKind::Ekf, double>();
-template Run
-mherbRun<3, 12, FilterKind::Ekf, double>();
-template Run
-mherbRun<3, 24, FilterKind::Ekf, double>();
+mherbRun<Ranging::Large, FilterKind::Ekf, double>();
 
 }  // namespace Ranging::Mherb

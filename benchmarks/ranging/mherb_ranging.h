@@ -38,64 +38,66 @@
 namespace Ranging
 {
 
-/// The constant-velocity model in \a Dimension dimensions as a mherb/kalman system model over
-/// \a Base, Kalman::StandardBase or Kalman::SquareRootBase. Its step is fixed, so F, W, and Q are
-/// set once in the constructor, and updateJacobians(), which the extended filters call before
-/// every propagation, has nothing to do.
-template <int Dimension, typename Scalar, template <class> class Base>
-class MherbConstantVelocity
-    : public Kalman::LinearizedSystemModel<Kalman::Vector<Scalar, 2 * Dimension>, Kalman::Vector<Scalar, 1>, Base>
+/// The chain of \a Order derivatives in \a Dimension dimensions, constant velocity or constant acceleration, as a
+/// mherb/kalman system model over \a Base, Kalman::StandardBase or Kalman::SquareRootBase. Its step is fixed, so F,
+/// W, and Q are set once in the constructor, and updateJacobians(), which the extended filters call before every
+/// propagation, has nothing to do.
+template <int Dimension, int Order, typename Scalar, template <class> class Base>
+class MherbKinematic
+    : public Kalman::LinearizedSystemModel<Kalman::Vector<Scalar, Order * Dimension>, Kalman::Vector<Scalar, 1>, Base>
 {
 public:
 
-    using State = Kalman::Vector<Scalar, 2 * Dimension>;
+    using State = Kalman::Vector<Scalar, Order * Dimension>;
     using Control = Kalman::Vector<Scalar, 1>;
+    using SquareMatrix = Eigen::Matrix<Scalar, Order * Dimension, Order * Dimension>;
 
-    /// The model with the time step \a dt and the white-noise acceleration's spectral density
-    /// \a accelDensity.
-    MherbConstantVelocity(Scalar dt, Scalar accelDensity)
-        : m_timeStep{dt}
+    /// The model with the transition \a transition and the process noise \a processNoise over the step, from
+    /// transitionOf() and processNoiseOf().
+    MherbKinematic(SquareMatrix const & transition, SquareMatrix const & processNoise)
     {
-        using PositionMatrix = Eigen::Matrix<Scalar, Dimension, Dimension>;
-        PositionMatrix const identity = PositionMatrix::Identity();
-        this->F.setIdentity();
-        this->F.template topRightCorner<Dimension, Dimension>() = dt * identity;
+        this->F = transition;
         this->W.setIdentity();
-        auto processNoise = Kalman::Covariance<State>{};
-        processNoise << dt * dt * dt / 3 * identity, dt * dt / 2 * identity, dt * dt / 2 * identity, dt * identity;
-        this->setCovariance(accelDensity * processNoise);
+        this->setCovariance(Kalman::Covariance<State>{processNoise});
     }
 
+    /// F x a block at a time: each block gains the blocks after it, times their coefficients in F, before those
+    /// change.
     [[nodiscard]] State
     f(State const & x, Control const &) const override
     {
         State next = x;
-        next.template head<Dimension>() += m_timeStep * x.template tail<Dimension>();
+        for (int i = 0; i < Order - 1; ++i)
+        {
+            for (int j = i + 1; j < Order; ++j)
+            {
+                next.template segment<Dimension>(i * Dimension) +=
+                    this->F(i * Dimension, j * Dimension) * next.template segment<Dimension>(j * Dimension);
+            }
+        }
         return next;
     }
 
     void
     updateJacobians(State const &, Control const &) override
     {}
-
-private:
-
-    Scalar m_timeStep;  ///< the fixed time between measurements
 };
 
-/// The ranging filter \a Kind with mherb/kalman in \a Scalar, with the analytic Jacobian.
-template <int Dimension, int AnchorCount, FilterKind Kind = FilterKind::Ekf, typename Scalar = double>
+/// The ranging filter \a Kind with mherb/kalman at the size \a Problem in \a Scalar, with the analytic Jacobian.
+template <typename Problem, FilterKind Kind = FilterKind::Ekf, typename Scalar = double>
 class MherbRanging
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
     static constexpr int StateSize = ScenarioType::StateSize;
     using State = Kalman::Vector<Scalar, StateSize>;
     using Ranges = Kalman::Vector<Scalar, AnchorCount>;
 
     explicit MherbRanging(ScenarioType const & scenario)
-        : m_system{Scalar(scenario.timeStep), Scalar(scenario.accelDensity)}
+        : m_system{transitionOf<Scalar>(scenario), processNoiseOf<Scalar>(scenario)}
         , m_measurement{scenario.anchors.template cast<Scalar>(), Scalar(scenario.rangeStdDev)}
         , m_filter{makeFilter()}
     {
@@ -131,7 +133,7 @@ public:
         return result;
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] State const &
     mean() const
     {
@@ -169,7 +171,7 @@ private:
         }
 
         /// The Jacobian in position, each anchor's unit line of sight to the position, negated; the
-        /// velocity columns stay zero.
+        /// other blocks' columns stay zero.
         void
         updateJacobians(State const & x) override
         {
@@ -187,8 +189,8 @@ private:
 
     using System = std::conditional_t<
         isSqrt(Kind),
-        MherbConstantVelocity<Dimension, Scalar, Kalman::SquareRootBase>,
-        MherbConstantVelocity<Dimension, Scalar, Kalman::StandardBase>>;
+        MherbKinematic<Dimension, ScenarioType::Order, Scalar, Kalman::SquareRootBase>,
+        MherbKinematic<Dimension, ScenarioType::Order, Scalar, Kalman::StandardBase>>;
     using Measurement = std::
         conditional_t<isSqrt(Kind), MeasurementOver<Kalman::SquareRootBase>, MeasurementOver<Kalman::StandardBase>>;
     using Filter = std::conditional_t<

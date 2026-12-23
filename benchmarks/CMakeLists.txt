@@ -136,8 +136,12 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
   include(GoogleTest)
   add_executable(emrys_filter_benchmark_tests
     heap_counter.cpp
-    ranging/agreement.cpp
-    ranging/allocation.cpp
+    ranging/agreement_small.cpp
+    ranging/agreement_middle.cpp
+    ranging/agreement_large.cpp
+    ranging/allocation_small.cpp
+    ranging/allocation_middle.cpp
+    ranging/allocation_large.cpp
     particles/agreement.cpp
     particles/allocation.cpp
     attitude/agreement.cpp
@@ -151,8 +155,31 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
   )
   if(EMRYS_FILTER_BENCHMARK_MHERB)
     target_sources(emrys_filter_benchmark_tests PRIVATE
-      ranging/mherb_agreement.cpp
-      ranging/mherb_allocation.cpp
+      ranging/mherb_agreement_small_ekf.cpp
+      ranging/mherb_agreement_small_ukf.cpp
+      ranging/mherb_agreement_small_sqrt_ekf.cpp
+      ranging/mherb_agreement_small_sqrt_ukf.cpp
+      ranging/mherb_agreement_middle_ekf.cpp
+      ranging/mherb_agreement_middle_ukf.cpp
+      ranging/mherb_agreement_middle_sqrt_ekf.cpp
+      ranging/mherb_agreement_middle_sqrt_ukf.cpp
+      ranging/mherb_agreement_large_ekf.cpp
+      ranging/mherb_agreement_large_ukf.cpp
+      ranging/mherb_agreement_large_sqrt_ekf.cpp
+      ranging/mherb_agreement_large_sqrt_ukf.cpp
+      ranging/mherb_allocation_small_ekf.cpp
+      ranging/mherb_allocation_small_ukf.cpp
+      ranging/mherb_allocation_small_sqrt_ekf.cpp
+      ranging/mherb_allocation_small_sqrt_ukf.cpp
+      ranging/mherb_allocation_middle_ekf.cpp
+      ranging/mherb_allocation_middle_ukf.cpp
+      ranging/mherb_allocation_middle_sqrt_ekf.cpp
+      ranging/mherb_allocation_middle_sqrt_ukf.cpp
+      ranging/mherb_allocation_large_ekf.cpp
+      ranging/mherb_allocation_large_ukf.cpp
+      ranging/mherb_allocation_large_sqrt_ekf.cpp
+      ranging/mherb_allocation_large_sqrt_ukf_double.cpp
+      ranging/mherb_allocation_large_sqrt_ukf_float.cpp
     )
     target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_mherb_kalman)
   endif()

@@ -1,7 +1,7 @@
 #pragma once
 
 // The ranging problem solved with EmrysFilter's particle filter: the bootstrap filter over a tagged
-// position-velocity state, moved by the constant-velocity model with a draw of its noise, weighted
+// state of position and velocity, moved by the constant-velocity model with a draw of its noise, weighted
 // by the likelihood of every anchor's range, and resampled systematically when the effective
 // sample size falls below half the particle count. Compare eigen_particles.h, the same filter
 // written from scratch.
@@ -33,13 +33,15 @@ template <int Dimension>
 struct Velocity : Emrys::Linear<Dimension>
 {};
 
-/// The ranging bootstrap filter with EmrysFilter, weighting the particles as \a Kind says.
-template <int Dimension, int AnchorCount, Likelihood Kind>
+/// The ranging bootstrap filter with EmrysFilter at the size \a Problem, weighting the particles as \a Kind says.
+template <typename Problem, Likelihood Kind>
 class EmrysParticles
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
     using State = Emrys::Composite<Position<Dimension>, Velocity<Dimension>>;
     using Ranges = typename ScenarioType::Ranges;
     using States = Eigen::Matrix<double, ScenarioType::StateSize, Eigen::Dynamic>;
@@ -52,14 +54,7 @@ public:
         , m_rangeVariance{scenario.rangeStdDev * scenario.rangeStdDev}
         , m_logNormalizer{-0.5 * AnchorCount * std::log(2 * std::numbers::pi * m_rangeVariance)}
         , m_rangeNoise{Ranges::Zero(), RangeMatrix{m_rangeVariance * RangeMatrix::Identity()}}
-        , m_filter{
-              Model{
-                  Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>>{scenario.accelDensity},
-                  State{},
-                  scenario.timeStep
-              },
-              makeParticles(initial)
-          }
+        , m_filter{Model{Motion{scenario.noiseDensity}, State{}, scenario.timeStep}, makeParticles(initial)}
         , m_rng{seed}
     {}
 

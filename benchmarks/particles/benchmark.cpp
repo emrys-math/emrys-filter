@@ -1,6 +1,6 @@
 // The particle benchmark: times the EmrysFilter bootstrap filter of emrys_particles.h against the
-// plain-Eigen one of eigen_particles.h on the ranging problem, over planar and spatial cases,
-// growing particle counts, and each likelihood, and reports the ratio of their time per particle
+// plain-Eigen one of eigen_particles.h on the ranging problem, at the three sizes of ../ranging/scenario.h,
+// with growing particle counts and each likelihood, and reports the ratio of their time per particle
 // per propagate-update-housekeep step.
 //
 // Each case first runs both filters, seeded alike, through the same simulated run and checks
@@ -52,18 +52,18 @@ nameOf(Likelihood kind)
 
 /// Benchmarks one case at \a count particles and prints its row, or reports that the filters
 /// disagree and returns false.
-template <int D, int A, Likelihood K>
+template <typename P, Likelihood K>
 [[nodiscard]] bool
 benchmarkCase(Options const & options, Eigen::Index count)
 {
-    auto const scenario = Particles::makeScenario<D, A>();
+    auto const scenario = Particles::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, static_cast<int>(TrajectoryLength), 1);
     auto const initial = Particles::drawInitialParticles(scenario, count, 2);
     auto const makeEmrys = [&] {
-        return EmrysParticles<D, A, K>{scenario, initial, 3};
+        return EmrysParticles<P, K>{scenario, initial, 3};
     };
     auto const makeEigen = [&] {
-        return EigenParticles<D, A>{scenario, initial, 3};
+        return EigenParticles<P>{scenario, initial, 3};
     };
     auto const step = [&](auto & filter, std::size_t k) {
         filter.propagate();
@@ -86,8 +86,8 @@ benchmarkCase(Options const & options, Eigen::Index count)
         {
             std::printf(
                 "%dD, %2d anchors, %lld particles, %s: the filters disagree (particles %.3g, weights %.3g relative)\n",
-                D,
-                A,
+                P::Dimension,
+                P::AnchorCount,
                 static_cast<long long>(count),
                 nameOf(K),
                 stateError,
@@ -111,19 +111,27 @@ benchmarkCase(Options const & options, Eigen::Index count)
         perStep.reference / static_cast<double>(count)
     };
     char label[LabelWidth + 1];
-    std::snprintf(label, sizeof label, "%dD %3d  %7lld  %-5s", D, A, static_cast<long long>(count), nameOf(K));
+    std::snprintf(
+        label,
+        sizeof label,
+        "%dD %3d  %7lld  %-5s",
+        P::Dimension,
+        P::AnchorCount,
+        static_cast<long long>(count),
+        nameOf(K)
+    );
     Benchmark::printRow(label, LabelWidth, perParticle, 1);
     return true;
 }
 
 /// Benchmarks a dimension and anchor count at \a count particles under each likelihood.
-template <int D, int A>
+template <typename P>
 [[nodiscard]] bool
 benchmarkSize(Options const & options, Eigen::Index count)
 {
-    bool const noise = benchmarkCase<D, A, Likelihood::Noise>(options, count);
-    bool const own = benchmarkCase<D, A, Likelihood::Own>(options, count);
-    bool const batch = benchmarkCase<D, A, Likelihood::Batched>(options, count);
+    bool const noise = benchmarkCase<P, Likelihood::Noise>(options, count);
+    bool const own = benchmarkCase<P, Likelihood::Own>(options, count);
+    bool const batch = benchmarkCase<P, Likelihood::Batched>(options, count);
     return noise && own && batch;
 }
 
@@ -162,14 +170,21 @@ main(int argc, char ** argv)
     {
         if (wanted(count))
         {
-            ok = benchmarkSize<2, 4>(options, count) && ok;
+            ok = benchmarkSize<Ranging::Small>(options, count) && ok;
         }
     }
     for (Eigen::Index const count : counts)
     {
         if (wanted(count))
         {
-            ok = benchmarkSize<3, 6>(options, count) && ok;
+            ok = benchmarkSize<Ranging::Middle>(options, count) && ok;
+        }
+    }
+    for (Eigen::Index const count : counts)
+    {
+        if (wanted(count))
+        {
+            ok = benchmarkSize<Ranging::Large>(options, count) && ok;
         }
     }
     return ok ? 0 : 1;

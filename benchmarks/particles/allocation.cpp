@@ -33,14 +33,13 @@ TYPED_TEST_SUITE(ParticlesAllocation, Particles::Cases);
 // rest.
 TYPED_TEST(ParticlesAllocation, StepsDoNotAllocate)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     constexpr std::size_t warmUp = 5;
-    auto const scenario = Particles::makeScenario<D, A>();
+    auto const scenario = Particles::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, warmUp + 20, 1);
     auto const initial = Particles::drawInitialParticles(scenario, TypeParam::ParticleCount, 2);
-    auto emrys = Particles::EmrysParticles<D, A, TypeParam::Kind>{scenario, initial, 3};
-    auto eigen = Particles::EigenParticles<D, A>{scenario, initial, 3};
+    auto emrys = Particles::EmrysParticles<P, TypeParam::Kind>{scenario, initial, 3};
+    auto eigen = Particles::EigenParticles<P>{scenario, initial, 3};
     auto const step = [&](std::size_t k) {
         emrys.propagate();
         emrys.update(run.ranges[k]);

@@ -1,9 +1,12 @@
+#pragma once
+
 // The ranging benchmark's preconditions [benchmarks]: before any timing counts, the EmrysFilter and
 // plain-Eigen EKFs of emrys_ranging.h and eigen_ranging.h must agree in state and covariance to
 // rounding, under both the analytic and the autodiff Jacobian and in double and in float, and must
 // be consistent by an NEES test; a float filter must also stay within float's precision of the
-// double one. Covers the planar and spatial constant-velocity cases. Roadmap: Verification,
-// Benchmarks.
+// double one. The tests are typed-parameterized: a translation unit for each of the three sizes
+// instantiates them (agreement_small.cpp and its siblings), so that each unit compiles within the
+// memory of a CI runner. Roadmap: Verification, Benchmarks.
 
 #include "cases.h"
 #include "eigen_ranging.h"
@@ -19,7 +22,7 @@
 #include <cstddef>
 #include <type_traits>
 
-namespace
+namespace Ranging::AgreementTests
 {
 
 using Ranging::EigenRanging;
@@ -29,7 +32,7 @@ template <typename C>
 class RangingTest : public ::testing::Test
 {};
 
-TYPED_TEST_SUITE(RangingTest, Ranging::Cases);
+TYPED_TEST_SUITE_P(RangingTest);
 
 /// The norm of the lower triangle of \a difference, a difference of covariances, cast to double:
 /// the part the library guarantees.
@@ -46,14 +49,13 @@ template <typename C, Ranging::Factorization F>
 void
 expectAgreement()
 {
-    constexpr int D = C::Dimension;
-    constexpr int A = C::AnchorCount;
+    using P = typename C::Problem;
     using Scalar = typename C::Scalar;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 500, 1));
     double const tolerance = Ranging::agreementTolerance<Scalar>;
-    auto emrys = EmrysRanging<D, A, C::Kind, Scalar>{scenario};
-    auto eigen = EigenRanging<D, A, C::Kind, Scalar, F>{scenario};
+    auto emrys = EmrysRanging<P, C::Kind, Scalar>{scenario};
+    auto eigen = EigenRanging<P, C::Kind, Scalar, F>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
         emrys.propagate();
@@ -75,7 +77,7 @@ expectAgreement()
 // rounding accumulated over 500 steps and nothing more, since a modeling difference, such as a
 // wrong sign or a missed term, is of order one. The worst differences seen are 1e-14 in double and
 // 4e-6 in float. The covariance is compared on its lower triangle.
-TYPED_TEST(RangingTest, ImplementationsAgree)
+TYPED_TEST_P(RangingTest, ImplementationsAgree)
 {
     expectAgreement<TypeParam, Ranging::Factorization::WrittenOut>();
 }
@@ -83,7 +85,7 @@ TYPED_TEST(RangingTest, ImplementationsAgree)
 // So does the plain-Eigen EKF that factorizes the innovation covariance by Eigen's LLT and solves
 // for the gain by its solve(), which differs from the library's factorization without square roots
 // by rounding alone.
-TYPED_TEST(RangingTest, ImplementationsAgreeByEigensFactorization)
+TYPED_TEST_P(RangingTest, ImplementationsAgreeByEigensFactorization)
 {
     expectAgreement<TypeParam, Ranging::Factorization::EigenLlt>();
 }
@@ -94,10 +96,9 @@ TYPED_TEST(RangingTest, ImplementationsAgreeByEigensFactorization)
 // agreement test carries the result to the plain-Eigen EKF, which mirrors its covariance's lower
 // triangle as the library does: without the mirror its two triangles drift apart, and it strays
 // from double ten times as far.
-TYPED_TEST(RangingTest, FloatTracksDouble)
+TYPED_TEST_P(RangingTest, FloatTracksDouble)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
     if constexpr (std::is_same_v<Scalar, double>)
     {
@@ -105,11 +106,11 @@ TYPED_TEST(RangingTest, FloatTracksDouble)
     }
     else
     {
-        auto const scenario = Ranging::makeScenario<D, A>();
+        auto const scenario = Ranging::makeScenarioOf<P>();
         auto const run = Ranging::simulate(scenario, 500, 1);
         auto const ranges = Ranging::rangesIn<Scalar>(run);
-        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
-        auto reference = EmrysRanging<D, A, TypeParam::Kind>{scenario};
+        auto filter = EmrysRanging<P, TypeParam::Kind, Scalar>{scenario};
+        auto reference = EmrysRanging<P, TypeParam::Kind>{scenario};
         for (std::size_t k = 0; k < ranges.size(); ++k)
         {
             filter.propagate();
@@ -140,16 +141,15 @@ TYPED_TEST(RangingTest, FloatTracksDouble)
 // and the simulator draws the truth from the filter's own model, so only a wrong filter, or the
 // 0.1% chance per checked step, fails. The agreement test carries the result to the plain-Eigen
 // EKF.
-TYPED_TEST(RangingTest, Consistent)
+TYPED_TEST_P(RangingTest, Consistent)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
     constexpr int runs = 50;
     constexpr int steps = 100;
     constexpr int checkEvery = 25;
-    auto const scenario = Ranging::makeScenario<D, A>();
-    double const dof = runs * 2.0 * D;
+    auto const scenario = Ranging::makeScenarioOf<P>();
+    double const dof = runs * double(Ranging::ScenarioOf<P>::StateSize);
     double const lower = Emrys::chiSquaredQuantile<double>(0.0005, dof) / runs;
     double const upper = Emrys::chiSquaredQuantile<double>(0.9995, dof) / runs;
 
@@ -158,7 +158,7 @@ TYPED_TEST(RangingTest, Consistent)
     {
         auto const run = Ranging::simulate(scenario, steps, 100 + unsigned(r));
         auto const ranges = Ranging::rangesIn<Scalar>(run);
-        auto filter = EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
+        auto filter = EmrysRanging<P, TypeParam::Kind, Scalar>{scenario};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
             filter.propagate();
@@ -178,4 +178,12 @@ TYPED_TEST(RangingTest, Consistent)
     }
 }
 
-}  // namespace
+REGISTER_TYPED_TEST_SUITE_P(
+    RangingTest,
+    ImplementationsAgree,
+    ImplementationsAgreeByEigensFactorization,
+    FloatTracksDouble,
+    Consistent
+);
+
+}  // namespace Ranging::AgreementTests

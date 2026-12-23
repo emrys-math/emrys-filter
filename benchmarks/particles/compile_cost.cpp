@@ -18,15 +18,15 @@ namespace Particles
 /// log weights, which keeps the steps alive under optimization.
 double
 filterRun(
-    Scenario<2, 4> const & scenario,
-    Ranging::Trajectory<2, 4> const & run,
-    Eigen::Matrix<double, Scenario<2, 4>::StateSize, Eigen::Dynamic> const & initial
+    ScenarioOf<Ranging::Small> const & scenario,
+    Ranging::TrajectoryOf<Ranging::Small> const & run,
+    Eigen::Matrix<double, ScenarioOf<Ranging::Small>::StateSize, Eigen::Dynamic> const & initial
 )
 {
 #if COMPILE_COST_EMRYS
-    auto filter = EmrysParticles<2, 4, Likelihood::COMPILE_COST_KIND>{scenario, initial, 3};
+    auto filter = EmrysParticles<Ranging::Small, Likelihood::COMPILE_COST_KIND>{scenario, initial, 3};
 #else
-    auto filter = EigenParticles<2, 4>{scenario, initial, 3};
+    auto filter = EigenParticles<Ranging::Small>{scenario, initial, 3};
 #endif
     for (auto const & z : run.ranges)
     {

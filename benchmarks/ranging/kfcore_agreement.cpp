@@ -34,13 +34,12 @@ TYPED_TEST_SUITE(RangingKfCoreTest, Ranging::KfCoreCases);
 // covariance is compared on its lower triangle, the part EmrysFilter guarantees.
 TYPED_TEST(RangingKfCoreTest, ImplementationsAgree)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     double const tolerance = Ranging::agreementTolerance<float>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, 500, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>{scenario};
-    auto kfcore = Ranging::KfCoreRanging<D, A>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::UdEkf, float>{scenario};
+    auto kfcore = Ranging::KfCoreRanging<P>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
         emrys.propagate();

@@ -5,7 +5,7 @@
 // each over a covariance (KalmanFilter) or a square root of it (SqrtKalmanFilter); and by the
 // extended filter over the factors U and D of the covariance (UdKalmanFilter), the counterpart of
 // kfcore_ranging.h. The propagation
-// is the fixed-step constant-velocity model of emrys_ranging.h in every kind, which is exact for
+// is the fixed-step kinematic model of emrys_ranging.h in every kind, which is exact for
 // this linear model as sigma points through it are. The extended kinds update by the ranges'
 // analytic Jacobian over the position, as emrys_ranging.h does. The unscented kinds update by
 // methods::unscented() at alpha = 1, beta = 2, kappa = 0, the defaults of both libraries, with a
@@ -31,14 +31,17 @@
 namespace Ranging
 {
 
-/// The ranging filter \a Kind with EmrysFilter in \a Scalar, given the ranges' noise by its variances.
-template <int Dimension, int AnchorCount, FilterKind Kind, typename Scalar = double>
+/// The ranging filter \a Kind with EmrysFilter at the size \a Problem in \a Scalar, given the ranges' noise by its
+/// variances.
+template <typename Problem, FilterKind Kind, typename Scalar = double>
 class EmrysRangingKind
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
-    using State = Emrys::Composite<Position<Dimension>, Velocity<Dimension>>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
+    using State = StateOf<Problem>;
     using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
     using StateVector = Eigen::Matrix<Scalar, ScenarioType::StateSize, 1>;
     using StateMatrix = Eigen::Matrix<Scalar, ScenarioType::StateSize, ScenarioType::StateSize>;
@@ -137,7 +140,7 @@ public:
         }
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] StateVector const &
     mean() const
     {
@@ -164,7 +167,7 @@ private:
     /// Whether the filter keeps a root or factors of the covariance, and its steps return a result.
     static constexpr bool KeepsFactors = isSqrt(Kind) || isUd(Kind);
 
-    using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
+    using Model = MotionModelOf<Problem, Scalar>;
     // Each form reads the noise and the transition, and the square-root and U-D forms the factor of the noise.
     using StepModel = Emrys::FixedStepModel<
         State,
@@ -185,7 +188,7 @@ private:
     [[nodiscard]] static Filter
     makeFilter(ScenarioType const & scenario)
     {
-        auto step = StepModel{Model{Scalar(scenario.accelDensity)}, State{}, Scalar(scenario.timeStep)};
+        auto step = StepModel{Model{Scalar(scenario.noiseDensity)}, State{}, Scalar(scenario.timeStep)};
         auto initial = Emrys::GaussianParams<State, Scalar>{
             State{},
             StateVector{scenario.initialMean.template cast<Scalar>()},

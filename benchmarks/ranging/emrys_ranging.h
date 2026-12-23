@@ -1,13 +1,14 @@
 #pragma once
 
-// The ranging problem solved with EmrysFilter: an extended Kalman filter over a tagged
-// position-velocity state, with a constant-velocity process model and one measurement of every
-// anchor's range per step, in double or in float, given the ranges' noise by its variances, as a
-// user gives a diagonal noise. Compare eigen_ranging.h, the same filter written from scratch.
+// The ranging problem solved with EmrysFilter: an extended Kalman filter over a tagged state of position, velocity,
+// and, under constant acceleration, acceleration, with the library's kinematic process model and one measurement of
+// every anchor's range per step, in double or in float, given the ranges' noise by its variances, as a user gives a
+// diagonal noise. Compare eigen_ranging.h, the same filter written from scratch.
 
 #include "scenario.h"
 
 #include <cstdlib>
+#include <type_traits>
 
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -26,6 +27,30 @@ template <int Dimension>
 struct Velocity : Emrys::Linear<Dimension>
 {};
 
+template <int Dimension>
+struct Acceleration : Emrys::Linear<Dimension>
+{};
+
+/// The state of the problem of size \a Problem: position and velocity, and acceleration under constant
+/// acceleration.
+template <typename Problem>
+using StateOf = std::conditional_t<
+    Problem::M == Motion::ConstantVelocity,
+    Emrys::Composite<Position<Problem::Dimension>, Velocity<Problem::Dimension>>,
+    Emrys::Composite<Position<Problem::Dimension>, Velocity<Problem::Dimension>, Acceleration<Problem::Dimension>>>;
+
+/// The process model of the problem of size \a Problem in \a Scalar: the library's constant-velocity or
+/// constant-acceleration model, as the scenario's motion says.
+template <typename Problem, typename Scalar>
+using MotionModelOf = std::conditional_t<
+    Problem::M == Motion::ConstantVelocity,
+    Emrys::ConstantVelocity<Position<Problem::Dimension>, Velocity<Problem::Dimension>, Scalar>,
+    Emrys::ConstantAcceleration<
+        Position<Problem::Dimension>,
+        Velocity<Problem::Dimension>,
+        Acceleration<Problem::Dimension>,
+        Scalar>>;
+
 /// The ranges' independent noise, by its variances, which the library keeps diagonal, so that it
 /// adds the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
 /// (decisions.md [diagonal-noise]).
@@ -33,31 +58,33 @@ template <int AnchorCount, typename Scalar>
 using RangeVariances = Eigen::DiagonalMatrix<Scalar, AnchorCount>;
 
 /// The ranges' noise of \a scenario in \a Scalar, by its variances.
-template <typename Scalar, int Dimension, int AnchorCount>
+template <typename Scalar, int Dimension, int AnchorCount, Motion M>
 [[nodiscard]] RangeVariances<AnchorCount, Scalar>
-rangeVariances(Scenario<Dimension, AnchorCount> const & scenario)
+rangeVariances(Scenario<Dimension, AnchorCount, M> const & scenario)
 {
     return RangeVariances<AnchorCount, Scalar>{
         Eigen::Matrix<Scalar, AnchorCount, 1>::Constant(Scalar(scenario.rangeStdDev * scenario.rangeStdDev))
     };
 }
 
-/// The ranging EKF with EmrysFilter in \a Scalar, linearizing the ranges as \a Kind says and given
-/// their noise by its variances.
-template <int Dimension, int AnchorCount, Jacobian Kind, typename Scalar = double>
+/// The ranging EKF with EmrysFilter at the size \a Problem in \a Scalar, linearizing the ranges as \a Kind says and
+/// given their noise by its variances.
+template <typename Problem, Jacobian Kind, typename Scalar = double>
 class EmrysRanging
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
-    using State = Emrys::Composite<Position<Dimension>, Velocity<Dimension>>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
+    using State = StateOf<Problem>;
     using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
 
     explicit EmrysRanging(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
         , m_rangeNoise{rangeVariances<Scalar>(scenario)}
         , m_filter{
-              StepModel{Model{Scalar(scenario.accelDensity)}, State{}, Scalar(scenario.timeStep)},
+              StepModel{Model{Scalar(scenario.noiseDensity)}, State{}, Scalar(scenario.timeStep)},
               Emrys::GaussianParams<State, Scalar>{
                   State{},
                   StateVector{scenario.initialMean.template cast<Scalar>()},
@@ -66,9 +93,9 @@ public:
           }
     {}
 
-    /// Moves the estimate forward by the scenario's time step. The constant-velocity block is
-    /// affine, so the fixed-step model holds its transition F and noise Q from construction, and
-    /// the propagation is F P F^T + Q without linearizing.
+    /// Moves the estimate forward by the scenario's time step. The kinematic model is affine, so
+    /// the fixed-step model holds its transition F and noise Q from construction, and the
+    /// propagation is F P F^T + Q without linearizing.
     void
     propagate()
     {
@@ -117,7 +144,7 @@ public:
         }
     }
 
-    /// The current estimate, position then velocity.
+    /// The current estimate, position, velocity, then any acceleration.
     [[nodiscard]] Emrys::GaussianParams<State, Scalar> const &
     state() const
     {
@@ -128,7 +155,7 @@ private:
 
     using StateVector = Eigen::Matrix<Scalar, ScenarioType::StateSize, 1>;
     using StateMatrix = Eigen::Matrix<Scalar, ScenarioType::StateSize, ScenarioType::StateSize>;
-    using Model = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>, Scalar>;
+    using Model = MotionModelOf<Problem, Scalar>;
     using StepModel = Emrys::FixedStepModel<
         State,
         Model,

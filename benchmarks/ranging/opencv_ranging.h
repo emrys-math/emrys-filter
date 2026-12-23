@@ -24,22 +24,24 @@
 namespace Ranging
 {
 
-/// The ranging EKF with OpenCV's cv::KalmanFilter in \a Scalar, double or float, with the analytic
-/// Jacobian.
-template <int Dimension, int AnchorCount, typename Scalar = double>
+/// The ranging EKF with OpenCV's cv::KalmanFilter at the size \a Problem in \a Scalar, double or float, with the
+/// analytic Jacobian.
+template <typename Problem, typename Scalar = double>
 class OpenCvRanging
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
     static constexpr int StateSize = ScenarioType::StateSize;
     using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
     using State = Eigen::Matrix<Scalar, StateSize, 1>;
     using Covariance = Eigen::Matrix<Scalar, StateSize, StateSize>;
 
     /// The filter at \a scenario's initial estimate. The step is fixed, so the transition, the
-    /// process noise, and the range noise are set once here, and the velocity columns of the
-    /// measurement matrix, which stay zero.
+    /// process noise, and the range noise are set once here, and the columns of the measurement
+    /// matrix past the position, which stay zero.
     explicit OpenCvRanging(ScenarioType const & scenario)
         : m_filter{StateSize, AnchorCount, 0, cv::traits::Type<Scalar>::value}
         , m_pseudoMeasurement{AnchorCount, 1, cv::traits::Type<Scalar>::value}
@@ -51,19 +53,15 @@ public:
                 m_anchors(j, i) = Scalar(scenario.anchors(j, i));
             }
         }
-        Scalar const dt = Scalar(scenario.timeStep);
-        Scalar const q = Scalar(scenario.accelDensity);
-        cv::setIdentity(m_filter.transitionMatrix);
-        m_filter.processNoiseCov.setTo(0);
-        for (int i = 0; i < Dimension; ++i)
+        auto const transition = transitionOf<Scalar>(scenario);
+        auto const processNoise = processNoiseOf<Scalar>(scenario);
+        for (int i = 0; i < StateSize; ++i)
         {
-            int const p = i;              // the position coordinate
-            int const v = Dimension + i;  // its velocity
-            m_filter.transitionMatrix.template at<Scalar>(p, v) = dt;
-            m_filter.processNoiseCov.template at<Scalar>(p, p) = q * dt * dt * dt / 3;
-            m_filter.processNoiseCov.template at<Scalar>(p, v) = q * dt * dt / 2;
-            m_filter.processNoiseCov.template at<Scalar>(v, p) = q * dt * dt / 2;
-            m_filter.processNoiseCov.template at<Scalar>(v, v) = q * dt;
+            for (int j = 0; j < StateSize; ++j)
+            {
+                m_filter.transitionMatrix.template at<Scalar>(i, j) = transition(i, j);
+                m_filter.processNoiseCov.template at<Scalar>(i, j) = processNoise(i, j);
+            }
         }
         Scalar const rangeStdDev = Scalar(scenario.rangeStdDev);
         cv::setIdentity(m_filter.measurementNoiseCov, cv::Scalar::all(double(rangeStdDev * rangeStdDev)));
@@ -99,7 +97,7 @@ public:
                 squared += d * d;
             }
             Scalar const range = std::sqrt(squared);
-            // h(x) is the range, and H x of its row is the position's part, its velocity columns zero.
+            // h(x) is the range, and H x of its row is the position's part, its other columns zero.
             Scalar linear = 0;
             for (int j = 0; j < Dimension; ++j)
             {
@@ -112,7 +110,7 @@ public:
         m_filter.correct(m_pseudoMeasurement);
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] State
     mean() const
     {

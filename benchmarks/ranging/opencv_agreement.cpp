@@ -41,14 +41,13 @@ TYPED_TEST_SUITE(RangingOpenCvTest, Ranging::OpenCvAgreementCases);
 // update, the two agree to 2e-15 over 3000 steps. opencv_benchmark.cpp prints the long run.
 TYPED_TEST(RangingOpenCvTest, ImplementationsAgree)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
     double const tolerance = Ranging::agreementTolerance<Scalar>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 300, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
-    auto cv = Ranging::OpenCvRanging<D, A, Scalar>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, Scalar>{scenario};
+    auto cv = Ranging::OpenCvRanging<P, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
         emrys.propagate();
@@ -79,10 +78,9 @@ TYPED_TEST_SUITE(RangingOpenCvDisagreementTest, Ranging::OpenCvDisagreementCases
 // is mirrored after it.
 TYPED_TEST(RangingOpenCvDisagreementTest, OnlyOpenCvStraysInFloat)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
-    using CvFilter = Ranging::OpenCvRanging<D, A, float>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    using P = typename TypeParam::Problem;
+    using CvFilter = Ranging::OpenCvRanging<P, float>;
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, 300, 1);
     auto const ranges = Ranging::rangesIn<float>(run);
     auto cv = CvFilter{scenario};

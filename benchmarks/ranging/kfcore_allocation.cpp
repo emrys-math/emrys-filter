@@ -32,12 +32,11 @@ TYPED_TEST_SUITE(RangingKfCoreAllocation, Ranging::KfCoreCases);
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
 TYPED_TEST(RangingKfCoreAllocation, StepsDoNotAllocate)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    using P = typename TypeParam::Problem;
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<float>(Ranging::simulate(scenario, 21, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>{scenario};
-    auto kfcore = Ranging::KfCoreRanging<D, A>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::UdEkf, float>{scenario};
+    auto kfcore = Ranging::KfCoreRanging<P>{scenario};
     emrys.propagate();
     emrys.update(ranges[0]);
     kfcore.propagate();

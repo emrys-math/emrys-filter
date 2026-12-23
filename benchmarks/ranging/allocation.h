@@ -1,8 +1,12 @@
+#pragma once
+
 // Neither ranging EKF, the EmrysFilter one of emrys_ranging.h nor the plain-Eigen one of
 // eigen_ranging.h, allocates on the heap in its steps, so the benchmark's timings contain no
 // allocator. The target is built with EIGEN_RUNTIME_NO_MALLOC, so Eigen asserts on any heap
 // allocation while it is forbidden, and heap_counter.cpp's operator new counts what anything else
-// asks of the heap. Roadmap: Verification, Benchmarks.
+// asks of the heap. A translation unit for each size instantiates the test (allocation_small.cpp
+// and its siblings), so that each unit compiles within the memory of a CI runner. Roadmap:
+// Verification, Benchmarks.
 
 #include "../heap_counter.h"
 #include "cases.h"
@@ -18,28 +22,27 @@
 #    error "the allocation tests need EIGEN_RUNTIME_NO_MALLOC for the whole target"
 #endif
 
-namespace
+namespace Ranging::AllocationTests
 {
 
 template <typename C>
 class RangingAllocation : public ::testing::Test
 {};
 
-TYPED_TEST_SUITE(RangingAllocation, Ranging::Cases);
+TYPED_TEST_SUITE_P(RangingAllocation);
 
 // After one step to warm up, twenty propagate-update steps of each implementation, the plain-Eigen
 // one with either factorization, make no heap
 // allocation: Eigen's assertion catches its own, and the replaced operator new counts the rest.
-TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
+TYPED_TEST_P(RangingAllocation, StepsDoNotAllocate)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    using P = typename TypeParam::Problem;
+    auto const scenario = Ranging::makeScenarioOf<P>();
     using Scalar = typename TypeParam::Scalar;
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 21, 1));
-    auto emrys = Ranging::EmrysRanging<D, A, TypeParam::Kind, Scalar>{scenario};
-    auto eigen = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar>{scenario};
-    auto eigenLlt = Ranging::EigenRanging<D, A, TypeParam::Kind, Scalar, Ranging::Factorization::EigenLlt>{scenario};
+    auto emrys = Ranging::EmrysRanging<P, TypeParam::Kind, Scalar>{scenario};
+    auto eigen = Ranging::EigenRanging<P, TypeParam::Kind, Scalar>{scenario};
+    auto eigenLlt = Ranging::EigenRanging<P, TypeParam::Kind, Scalar, Ranging::Factorization::EigenLlt>{scenario};
     emrys.propagate();
     emrys.update(ranges[0]);
     eigen.propagate();
@@ -64,4 +67,6 @@ TYPED_TEST(RangingAllocation, StepsDoNotAllocate)
     EXPECT_EQ(Benchmark::heapAllocations, 0);
 }
 
-}  // namespace
+REGISTER_TYPED_TEST_SUITE_P(RangingAllocation, StepsDoNotAllocate);
+
+}  // namespace Ranging::AllocationTests

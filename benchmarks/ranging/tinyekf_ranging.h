@@ -45,47 +45,21 @@ struct TinyEkf;
 #define TINYEKF_INSTANCE_NAMESPACE(n, m, scalar) TINYEKF_INSTANCE_NAMESPACE_EXPANDED(n, m, scalar)
 #define TINYEKF_INSTANCE_NAMESPACE_EXPANDED(n, m, scalar) tinyekf_##n##_##m##_##scalar
 
-// The planar cases: 4 states, and 4, 8, or 16 anchors.
+// The three sizes of scenario.h: 4 states and 2 anchors, 6 and 6, and 6 and 24.
 #define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 4
+#define TINYEKF_INSTANCE_M 2
 #define TINYEKF_INSTANCE_SCALAR double
 #include "tinyekf_instance.h"
 #define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 4
+#define TINYEKF_INSTANCE_M 2
 #define TINYEKF_INSTANCE_SCALAR float
 #include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 8
-#define TINYEKF_INSTANCE_SCALAR double
-#include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 8
-#define TINYEKF_INSTANCE_SCALAR float
-#include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 16
-#define TINYEKF_INSTANCE_SCALAR double
-#include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 4
-#define TINYEKF_INSTANCE_M 16
-#define TINYEKF_INSTANCE_SCALAR float
-#include "tinyekf_instance.h"
-
-// The spatial cases: 6 states, and 6, 12, or 24 anchors.
 #define TINYEKF_INSTANCE_N 6
 #define TINYEKF_INSTANCE_M 6
 #define TINYEKF_INSTANCE_SCALAR double
 #include "tinyekf_instance.h"
 #define TINYEKF_INSTANCE_N 6
 #define TINYEKF_INSTANCE_M 6
-#define TINYEKF_INSTANCE_SCALAR float
-#include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 6
-#define TINYEKF_INSTANCE_M 12
-#define TINYEKF_INSTANCE_SCALAR double
-#include "tinyekf_instance.h"
-#define TINYEKF_INSTANCE_N 6
-#define TINYEKF_INSTANCE_M 12
 #define TINYEKF_INSTANCE_SCALAR float
 #include "tinyekf_instance.h"
 #define TINYEKF_INSTANCE_N 6
@@ -100,22 +74,24 @@ struct TinyEkf;
 #undef TINYEKF_INSTANCE_NAMESPACE
 #undef TINYEKF_INSTANCE_NAMESPACE_EXPANDED
 
-/// The ranging EKF with TinyEKF in \a Scalar, with the analytic Jacobian.
-template <int Dimension, int AnchorCount, typename Scalar = double>
+/// The ranging EKF with TinyEKF at the size \a Problem in \a Scalar, with the analytic Jacobian.
+template <typename Problem, typename Scalar = double>
 class TinyEkfRanging
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
+    static constexpr int Order = ScenarioType::Order;
     static constexpr int StateSize = ScenarioType::StateSize;
     using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
     using State = Eigen::Matrix<Scalar, StateSize, 1>;
     using Covariance = Eigen::Matrix<Scalar, StateSize, StateSize>;
 
     /// The filter at \a scenario's initial estimate. The step is fixed, so F, Q, and R are set once
-    /// here, and the velocity columns of H, which stay zero.
+    /// here, and the columns of H past the position, which stay zero.
     explicit TinyEkfRanging(ScenarioType const & scenario)
-        : m_timeStep{Scalar(scenario.timeStep)}
     {
         for (int i = 0; i < AnchorCount; ++i)
         {
@@ -124,19 +100,15 @@ public:
                 m_anchors[i * Dimension + j] = Scalar(scenario.anchors(j, i));
             }
         }
-        Scalar const dt = m_timeStep;
-        Scalar const q = Scalar(scenario.accelDensity);
-        for (int i = 0; i < Dimension; ++i)
+        auto const transition = transitionOf<Scalar>(scenario);
+        auto const processNoise = processNoiseOf<Scalar>(scenario);
+        for (int i = 0; i < StateSize; ++i)
         {
-            int const p = i;              // the position coordinate
-            int const v = Dimension + i;  // its velocity
-            m_F[p * StateSize + p] = 1;
-            m_F[p * StateSize + v] = dt;
-            m_F[v * StateSize + v] = 1;
-            m_Q[p * StateSize + p] = q * dt * dt * dt / 3;
-            m_Q[p * StateSize + v] = q * dt * dt / 2;
-            m_Q[v * StateSize + p] = q * dt * dt / 2;
-            m_Q[v * StateSize + v] = q * dt;
+            for (int j = 0; j < StateSize; ++j)
+            {
+                m_F[i * StateSize + j] = transition(i, j);
+                m_Q[i * StateSize + j] = processNoise(i, j);
+            }
         }
         Scalar const rangeStdDev = Scalar(scenario.rangeStdDev);
         for (int i = 0; i < AnchorCount; ++i)
@@ -157,11 +129,20 @@ public:
     void
     propagate()
     {
+        // F x a block at a time: each coordinate gains those of the blocks after it, times their coefficients in F.
         Scalar fx[std::size_t(StateSize)];
-        for (int i = 0; i < Dimension; ++i)
+        for (int b = 0; b < Order; ++b)
         {
-            fx[i] = m_ekf.x[i] + m_timeStep * m_ekf.x[Dimension + i];
-            fx[Dimension + i] = m_ekf.x[Dimension + i];
+            for (int i = 0; i < Dimension; ++i)
+            {
+                int const row = b * Dimension + i;
+                fx[row] = m_ekf.x[row];
+                for (int c = b + 1; c < Order; ++c)
+                {
+                    int const column = c * Dimension + i;
+                    fx[row] += m_F[row * StateSize + column] * m_ekf.x[column];
+                }
+            }
         }
         Api::propagate(m_ekf, fx, m_F, m_Q);
     }
@@ -193,7 +174,7 @@ public:
         }
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] State
     mean() const
     {
@@ -211,7 +192,6 @@ private:
 
     using Api = TinyEkf<StateSize, AnchorCount, Scalar>;
 
-    Scalar m_timeStep;  ///< the fixed time between measurements
     // The extents are converted, since GCC warns of a sign conversion at an int one.
     Scalar m_anchors[std::size_t(AnchorCount * Dimension)]{};  ///< one anchor per row
     Scalar m_F[std::size_t(StateSize * StateSize)]{};          ///< the state transition, row-major

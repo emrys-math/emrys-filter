@@ -6,7 +6,7 @@
 // KFCore's header documents it. The propagation is kalman_udu_predict(), Thornton's modified
 // weighted Gram-Schmidt algorithm over [Phi U, G] with the weights of D and of a diagonal process
 // noise, so the process noise goes in by its own U-D factors, G their unit upper factor and Q their
-// diagonal, computed once here. The update is kalman_udu(), Bierman's update one range at a time,
+// diagonal, factorized once here in double. The update is kalman_udu(), Bierman's update one range at a time,
 // with the ranges' noise diagonal as it is. KFCore's update is linear: it takes z and the rows of H,
 // and forms each scalar's innovation as z_i - H_i x from the mean the ranges before it left. So
 // the caller passes z - h(x) + H x, computed at the propagated mean, and each scalar's innovation
@@ -27,21 +27,23 @@
 namespace Ranging
 {
 
-/// The ranging EKF with KFCore's U-D filter, in float, with the analytic Jacobian.
-template <int Dimension, int AnchorCount>
+/// The ranging EKF with KFCore's U-D filter at the size \a Problem, in float, with the analytic Jacobian.
+template <typename Problem>
 class KfCoreRanging
 {
 public:
 
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
     using Scalar = float;
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    using ScenarioType = ScenarioOf<Problem>;
     static constexpr int StateSize = ScenarioType::StateSize;
     using Ranges = Eigen::Matrix<Scalar, AnchorCount, 1>;
     using State = Eigen::Matrix<Scalar, StateSize, 1>;
     using Covariance = Eigen::Matrix<Scalar, StateSize, StateSize>;
 
     /// The filter at \a scenario's initial estimate. The step is fixed, so Phi, G, Q, and R are set
-    /// once here, and the velocity entries of the rows of H, which stay zero.
+    /// once here, and the entries of the rows of H past the position, which stay zero.
     explicit KfCoreRanging(ScenarioType const & scenario)
     {
         for (int i = 0; i < AnchorCount; ++i)
@@ -51,23 +53,39 @@ public:
                 m_anchors[at(j, i, Dimension)] = Scalar(scenario.anchors(j, i));
             }
         }
-        // Each axis's process noise is q [dt^3/3, dt^2/2; dt^2/2, dt] over its position and
-        // velocity, whose U-D factors are d = (q dt^3 / 12, q dt) and u = dt / 2 above the diagonal.
-        double const dt = scenario.timeStep;
-        double const q = scenario.accelDensity;
+        // The process noise Q = G diag(q) G^T, with G unit upper triangular, factorized a column at a time from the
+        // last: d_j is Q_jj less the columns after j, and column j of G is column j of Q less the same, over d_j.
+        auto const transition = transitionOf<double>(scenario);
+        auto const processNoise = processNoiseOf<double>(scenario);
+        double factor[std::size_t(StateSize * StateSize)]{};
+        double diagonal[std::size_t(StateSize)]{};
+        for (int j = StateSize - 1; j >= 0; --j)
+        {
+            double pivot = processNoise(j, j);
+            for (int k = j + 1; k < StateSize; ++k)
+            {
+                pivot -= diagonal[k] * factor[at(j, k)] * factor[at(j, k)];
+            }
+            diagonal[j] = pivot;
+            factor[at(j, j)] = 1;
+            for (int i = 0; i < j; ++i)
+            {
+                double entry = processNoise(i, j);
+                for (int k = j + 1; k < StateSize; ++k)
+                {
+                    entry -= diagonal[k] * factor[at(i, k)] * factor[at(j, k)];
+                }
+                factor[at(i, j)] = entry / pivot;
+            }
+        }
         for (int i = 0; i < StateSize; ++i)
         {
-            m_Phi[at(i, i)] = 1;
-            m_G[at(i, i)] = 1;
-        }
-        for (int i = 0; i < Dimension; ++i)
-        {
-            int const p = i;              // the position coordinate
-            int const v = Dimension + i;  // its velocity
-            m_Phi[at(p, v)] = Scalar(dt);
-            m_G[at(p, v)] = Scalar(dt / 2);
-            m_Q[p] = Scalar(q * dt * dt * dt / 12);
-            m_Q[v] = Scalar(q * dt);
+            m_Q[i] = Scalar(diagonal[i]);
+            for (int j = 0; j < StateSize; ++j)
+            {
+                m_Phi[at(i, j)] = Scalar(transition(i, j));
+                m_G[at(i, j)] = Scalar(factor[at(i, j)]);
+            }
         }
         Scalar const variance = Scalar(scenario.rangeStdDev * scenario.rangeStdDev);
         for (int i = 0; i < AnchorCount; ++i)
@@ -142,7 +160,7 @@ public:
         return kalman_udu(m_x, m_U, m_d, m_z, m_R, m_Ht, StateSize, AnchorCount, 0.0F, 0) == 0;
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] State
     mean() const
     {

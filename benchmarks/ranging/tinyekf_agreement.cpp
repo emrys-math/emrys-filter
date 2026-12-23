@@ -1,11 +1,11 @@
 // The precondition of the ranging benchmark against TinyEKF [benchmarks]: before any timing counts,
 // EmrysFilter's EKF of emrys_ranging_kinds.h and TinyEKF's of tinyekf_ranging.h must agree in
 // state and covariance, with the analytic Jacobian, the only one TinyEKF has, or the difference
-// must be shown to be TinyEKF's. They agree in double (cases.h, TinyEkfAgreementCases). In float,
-// TinyEKF's default scalar, they do not, and the pair is timed with a mark
-// (TinyEkfDisagreementCases), which the second test here backs. The EmrysFilter EKF's consistency
-// carries to TinyEKF's through the agreement; agreement.cpp tests it. Roadmap: the benchmarks
-// against other libraries.
+// must be shown to be TinyEKF's. They agree in double, and in float at the small size (cases.h,
+// TinyEkfAgreementCases). In float at the two larger sizes, TinyEKF's default scalar, they do not,
+// and the pair is timed with a mark (TinyEkfDisagreementCases), which the second test here backs. The EmrysFilter EKF's
+// consistency carries to TinyEKF's through the agreement; agreement.cpp tests it. Roadmap: the benchmarks against other
+// libraries.
 
 #include "cases.h"
 #include "disagreement.h"
@@ -41,14 +41,13 @@ TYPED_TEST_SUITE(RangingTinyEkfTest, Ranging::TinyEkfAgreementCases);
 // the solve and the form, or the mirroring alone do not.
 TYPED_TEST(RangingTinyEkfTest, ImplementationsAgree)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename TypeParam::Problem;
     using Scalar = typename TypeParam::Scalar;
     double const tolerance = Ranging::agreementTolerance<Scalar>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const ranges = Ranging::rangesIn<Scalar>(Ranging::simulate(scenario, 500, 1));
-    auto emrys = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::Ekf, Scalar>{scenario};
-    auto tiny = Ranging::TinyEkfRanging<D, A, Scalar>{scenario};
+    auto emrys = Ranging::EmrysRangingKind<P, Ranging::FilterKind::Ekf, Scalar>{scenario};
+    auto tiny = Ranging::TinyEkfRanging<P, Scalar>{scenario};
     for (std::size_t k = 0; k < ranges.size(); ++k)
     {
         emrys.propagate();
@@ -72,15 +71,15 @@ class RangingTinyEkfDisagreementTest : public ::testing::Test
 TYPED_TEST_SUITE(RangingTinyEkfDisagreementTest, Ranging::TinyEkfDisagreementCases);
 
 // In float the pair is timed with a mark, since over the same 500 steps only TinyEKF's EKF strays
-// from the double estimate (disagreement.h): by 4e-4 relative in the mean and 1e-3 in the
-// covariance in 2D with 4 anchors, where EmrysFilter's float EKF stays within 4e-6. The cause is
-// the three choices above together, which the copy of its header described there shows.
+// from the double estimate (disagreement.h), at the two larger sizes, beyond agreementTolerance,
+// where EmrysFilter's float EKF stays within it; tinyekf_benchmark.cpp prints both distances. The
+// cause is the three choices above together, which the copy of its header described there shows.
+// At the small size TinyEKF's float EKF stays as close as EmrysFilter's (cases.h).
 TYPED_TEST(RangingTinyEkfDisagreementTest, OnlyTinyEkfStraysInFloat)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
-    using TinyFilter = Ranging::TinyEkfRanging<D, A, float>;
-    auto const scenario = Ranging::makeScenario<D, A>();
+    using P = typename TypeParam::Problem;
+    using TinyFilter = Ranging::TinyEkfRanging<P, float>;
+    auto const scenario = Ranging::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, 500, 1);
     auto const ranges = Ranging::rangesIn<float>(run);
     auto tiny = TinyFilter{scenario};

@@ -1,6 +1,6 @@
 # The Cortex-M build [embedded-builds]: the ranging benchmark's float tests for the Cortex-M4F and
 # the Cortex-M7, with no heap, no exceptions, and no RTTI, run under QEMU or on a board, the code
-# size and stack use of one ranging EKF by each implementation, EmrysFilter, the hand-written Eigen
+# size and stack use of the ranging EKF at each of its three sizes by each implementation, EmrysFilter, the hand-written Eigen
 # EKF, and TinyEKF, and of the ranging EKF in U-D form by EmrysFilter and KFCore, beside the
 # simulator they share, and on a board the cycles of a step of each (claim 6). A project of its own, built with the Arm GNU toolchain (arm-none-eabi.cmake):
 #
@@ -169,27 +169,33 @@ function(emrys_cortex_m_program target core test)
   set_tests_properties(${test} PROPERTIES TIMEOUT 900)
 endfunction()
 
-# The footprint programs, by the value of FOOTPRINT_FILTER that footprint.cpp reads.
+# The footprint programs, by the values of FOOTPRINT_FILTER and FOOTPRINT_SIZE that footprint.cpp
+# reads: each implementation, and the simulator alone, at each of the three sizes of
+# ../ranging/scenario.h.
 set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf emrysfilter_ud kfcore)
+set(EMRYS_FOOTPRINT_SIZES small middle large)
 
 set(footprint_arguments)
 set(footprint_targets)
 set(cycles_targets)
 foreach(core IN LISTS EMRYS_CORES)
   emrys_cortex_m_program(ranging_${core} ${core} cortex_m.ranging.${core} ranging.cpp startup.cpp)
-  foreach(index RANGE 5)
-    list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
-    set(target footprint_${name}_${core})
-    emrys_cortex_m_program(${target} ${core} cortex_m.footprint.${name}.${core} footprint.cpp startup.cpp)
-    target_compile_definitions(${target} PRIVATE FOOTPRINT_FILTER=${index})
-    if(name STREQUAL "tinyekf")
-      target_include_directories(${target} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
-    elseif(name STREQUAL "kfcore")
-      emrys_cortex_m_kfcore(${target})
-    endif()
-    list(APPEND footprint_arguments
-      ${core} ${name} $<TARGET_FILE:${target}> ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir)
-    list(APPEND footprint_targets ${target})
+  foreach(size_index RANGE 2)
+    list(GET EMRYS_FOOTPRINT_SIZES ${size_index} size)
+    foreach(index RANGE 5)
+      list(GET EMRYS_FOOTPRINT_PROGRAMS ${index} name)
+      set(target footprint_${name}_${size}_${core})
+      emrys_cortex_m_program(${target} ${core} cortex_m.footprint.${name}.${size}.${core} footprint.cpp startup.cpp)
+      target_compile_definitions(${target} PRIVATE FOOTPRINT_FILTER=${index} FOOTPRINT_SIZE=${size_index})
+      if(name STREQUAL "tinyekf")
+        target_include_directories(${target} SYSTEM PRIVATE "${tinyekf_SOURCE_DIR}/src")
+      elseif(name STREQUAL "kfcore")
+        emrys_cortex_m_kfcore(${target})
+      endif()
+      list(APPEND footprint_arguments
+        ${core} ${size} ${name} $<TARGET_FILE:${target}> ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir)
+      list(APPEND footprint_targets ${target})
+    endforeach()
   endforeach()
   # The cycles of a step, on a board only, since QEMU does not model the cycle counter: a program
   # per filter, by the value of CYCLES_FILTER that cycles.cpp reads, numbered as the footprint's.

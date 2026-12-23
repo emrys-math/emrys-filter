@@ -18,10 +18,12 @@
 namespace Ranging::Mherb
 {
 
-/// Whether the two libraries' filters \a Kind agree in \a Scalar (cases.h): the EKF in double, and
-/// the square-root EKF in both scalars. The other pairs are timed with a mark.
-template <FilterKind Kind, typename Scalar>
-constexpr bool Agrees = Kind == FilterKind::SqrtEkf || (Kind == FilterKind::Ekf && std::is_same_v<Scalar, double>);
+/// Whether the two libraries' filters \a Kind agree in \a Scalar at the size \a P (cases.h): the EKF in double and,
+/// at the small size, in float, and the square-root EKF in both scalars. The other pairs are timed with a mark.
+template <typename P, FilterKind Kind, typename Scalar>
+constexpr bool Agrees =
+    Kind == FilterKind::SqrtEkf
+    || (Kind == FilterKind::Ekf && (std::is_same_v<Scalar, double> || std::is_same_v<P, Ranging::Small>));
 
 /// The name of a filter, for the tables.
 [[nodiscard]] inline char const *
@@ -43,13 +45,13 @@ nameOf(FilterKind kind)
     return "";
 }
 
-template <int D, int A, FilterKind Kind, typename Scalar>
+template <typename P, FilterKind Kind, typename Scalar>
 bool
 benchmarkCase(Benchmark::Options const & options)
 {
-    using EmrysFilter = EmrysRangingKind<D, A, Kind, Scalar>;
-    using MherbFilter = MherbRanging<D, A, Kind, Scalar>;
-    auto const scenario = makeScenario<D, A>();
+    using EmrysFilter = EmrysRangingKind<P, Kind, Scalar>;
+    using MherbFilter = MherbRanging<P, Kind, Scalar>;
+    auto const scenario = makeScenarioOf<P>();
     auto const ranges = rangesIn<Scalar>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
     auto const mherbRanges = MherbFilter::rangesOf(ranges);
     auto const makeEmrys = [&] {
@@ -75,16 +77,16 @@ benchmarkCase(Benchmark::Options const & options)
         Benchmark::runSteps(mherb, mherbStep, 0, TrajectoryLength);
         Distance const d = distance(emrys.mean(), emrys.covarianceLower(), mherb.mean(), mherb.covariance());
         Benchmark::consume(double(emrys.mean().sum() + mherb.mean().sum()));
-        double const tolerance = Agrees<Kind, Scalar> ? agreementTolerance<Scalar> : disagreementBound;
+        double const tolerance = Agrees<P, Kind, Scalar> ? agreementTolerance<Scalar> : disagreementBound;
         if (!(d.mean < tolerance && d.cov < tolerance))
         {
             std::printf(
                 "%dD, %2d anchors, %s, %s: the filters %s (mean %.3g, covariance %.3g relative)\n",
-                D,
-                A,
+                P::Dimension,
+                P::AnchorCount,
                 nameOf(Kind),
                 scalarName<Scalar>(),
-                Agrees<Kind, Scalar> ? "disagree" : "are further apart than a marked pair may be",
+                Agrees<P, Kind, Scalar> ? "disagree" : "are further apart than a marked pair may be",
                 d.mean,
                 d.cov
             );
@@ -106,11 +108,11 @@ benchmarkCase(Benchmark::Options const & options)
         label,
         sizeof label,
         "%dD %3d   %-9s %-6s%s",
-        D,
-        A,
+        P::Dimension,
+        P::AnchorCount,
         nameOf(Kind),
         scalarName<Scalar>(),
-        Agrees<Kind, Scalar> ? "" : " *"
+        Agrees<P, Kind, Scalar> ? "" : " *"
     );
     Benchmark::printRow(label, LabelWidth, timing);
     return true;
@@ -135,21 +137,21 @@ runOf(ScenarioType const & scenario, Ranges const & ranges)
     return run;
 }
 
-template <int D, int A, FilterKind Kind, typename Scalar>
+template <typename P, FilterKind Kind, typename Scalar>
 Run
 emrysRun()
 {
-    auto const scenario = makeScenario<D, A>();
+    auto const scenario = makeScenarioOf<P>();
     auto const ranges = rangesIn<Scalar>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
-    return runOf<EmrysRangingKind<D, A, Kind, Scalar>>(scenario, ranges);
+    return runOf<EmrysRangingKind<P, Kind, Scalar>>(scenario, ranges);
 }
 
-template <int D, int A, FilterKind Kind, typename Scalar>
+template <typename P, FilterKind Kind, typename Scalar>
 Run
 mherbRun()
 {
-    using MherbFilter = MherbRanging<D, A, Kind, Scalar>;
-    auto const scenario = makeScenario<D, A>();
+    using MherbFilter = MherbRanging<P, Kind, Scalar>;
+    auto const scenario = makeScenarioOf<P>();
     auto const ranges = rangesIn<Scalar>(simulate(scenario, static_cast<int>(TrajectoryLength), 1));
     return runOf<MherbFilter>(scenario, MherbFilter::rangesOf(ranges));
 }

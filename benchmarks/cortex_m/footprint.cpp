@@ -1,11 +1,10 @@
 // One implementation of the ranging EKF on a Cortex-M, for the footprint table of claim 6
-// [embedded-builds]: the case of 3D with 6 anchors in float with the analytic Jacobian, stepped
-// over a simulated run, by the implementation FOOTPRINT_FILTER names: 1 EmrysFilter, 2 the
-// hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form 4 EmrysFilter and 5
-// KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives
-// them. 0 runs the simulator alone, which every
-// program shares, so that a filter's footprint is its program's less that one's. A program passes
-// when its estimate ends within 2 m of the true position, which each filter's does.
+// [embedded-builds]: the size of ../ranging/scenario.h that FOOTPRINT_SIZE names, 0 the small, 1 the middle, and 2 the
+// large, in float with the analytic Jacobian, stepped over a simulated run, by the implementation FOOTPRINT_FILTER
+// names: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form 4 EmrysFilter and 5
+// KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives them. 0 runs the
+// simulator alone at that size, which every program of the size shares, so that a filter's footprint is its program's
+// less that one's. A program passes when its estimate ends within 2 m of the true position, which each filter's does.
 
 #include "../ranging/scenario.h"
 #include "semihosting.h"
@@ -29,25 +28,34 @@
 namespace
 {
 
-constexpr int Dimension = 3;
-constexpr int AnchorCount = 6;
+#if FOOTPRINT_SIZE == 0
+using Problem = Ranging::Small;
+#elif FOOTPRINT_SIZE == 1
+using Problem = Ranging::Middle;
+#elif FOOTPRINT_SIZE == 2
+using Problem = Ranging::Large;
+#else
+#    error "FOOTPRINT_SIZE is 0, 1, or 2, the small, middle, or large size"
+#endif
+constexpr int Dimension = Problem::Dimension;
+constexpr int AnchorCount = Problem::AnchorCount;
 constexpr int Steps = 200;
 
 #if FOOTPRINT_FILTER == 1
-using Filter = Ranging::EmrysRanging<Dimension, AnchorCount, Ranging::Jacobian::Analytic, float>;
+using Filter = Ranging::EmrysRanging<Problem, Ranging::Jacobian::Analytic, float>;
 constexpr char const * Name = "EmrysFilter";
 #elif FOOTPRINT_FILTER == 2
-using Filter = Ranging::EigenRanging<Dimension, AnchorCount, Ranging::Jacobian::Analytic, float>;
+using Filter = Ranging::EigenRanging<Problem, Ranging::Jacobian::Analytic, float>;
 constexpr char const * Name = "hand code";
 #elif FOOTPRINT_FILTER == 3
-using Filter = Ranging::TinyEkfRanging<Dimension, AnchorCount, float>;
+using Filter = Ranging::TinyEkfRanging<Problem, float>;
 constexpr char const * Name = "TinyEKF";
 #elif FOOTPRINT_FILTER == 4
 using Ranging::FilterKind;
-using Filter = Ranging::EmrysRangingKind<Dimension, AnchorCount, FilterKind::UdEkf, float>;
+using Filter = Ranging::EmrysRangingKind<Problem, FilterKind::UdEkf, float>;
 constexpr char const * Name = "EmrysFilter U-D";
 #elif FOOTPRINT_FILTER == 5
-using Filter = Ranging::KfCoreRanging<Dimension, AnchorCount>;
+using Filter = Ranging::KfCoreRanging<Problem>;
 constexpr char const * Name = "KFCore";
 #else
 constexpr char const * Name = "simulator";
@@ -56,7 +64,7 @@ constexpr char const * Name = "simulator";
 #if FOOTPRINT_FILTER != 0
 /// The mean of \a filter, whose accessor differs by implementation.
 template <typename F>
-[[nodiscard]] Eigen::Matrix<float, 2 * Dimension, 1>
+[[nodiscard]] Eigen::Matrix<float, Ranging::ScenarioOf<Problem>::StateSize, 1>
 meanOf(F const & filter)
 {
     if constexpr (requires { filter.state().mean(); })
@@ -75,8 +83,8 @@ meanOf(F const & filter)
 int
 program()
 {
-    auto const scenario = Ranging::makeScenario<Dimension, AnchorCount>();
-    auto simulator = Ranging::Simulator<Dimension, AnchorCount>{scenario, 1};
+    auto const scenario = Ranging::makeScenarioOf<Problem>();
+    auto simulator = Ranging::SimulatorOf<Problem>{scenario, 1};
 #if FOOTPRINT_FILTER == 0
     double sum = 0;
     for (int k = 0; k < Steps; ++k)
@@ -92,7 +100,8 @@ program()
         filter.propagate();
         filter.update(z);
     }
-    Eigen::Vector3d const position = meanOf(filter).template head<Dimension>().template cast<double>();
+    Eigen::Matrix<double, Dimension, 1> const position =
+        meanOf(filter).template head<Dimension>().template cast<double>();
     double const error = (simulator.truth().template head<Dimension>() - position).norm();
     bool const passed = error < 2.0;
 #endif

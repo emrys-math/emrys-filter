@@ -17,12 +17,12 @@ namespace Ranging
 /// Filters every range of \a run and returns a sum of the final mean, which keeps the steps alive
 /// under optimization.
 double
-filterRun(Scenario<2, 4> const & scenario, Trajectory<2, 4> const & run)
+filterRun(ScenarioOf<Small> const & scenario, TrajectoryOf<Small> const & run)
 {
 #if COMPILE_COST_EMRYS
-    auto filter = EmrysRanging<2, 4, Jacobian::COMPILE_COST_KIND>{scenario};
+    auto filter = EmrysRanging<Small, Jacobian::COMPILE_COST_KIND>{scenario};
 #else
-    auto filter = EigenRanging<2, 4, Jacobian::COMPILE_COST_KIND>{scenario};
+    auto filter = EigenRanging<Small, Jacobian::COMPILE_COST_KIND>{scenario};
 #endif
     for (auto const & z : run.ranges)
     {

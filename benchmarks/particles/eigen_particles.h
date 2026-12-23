@@ -28,13 +28,16 @@
 namespace Particles
 {
 
-/// The ranging bootstrap filter in plain Eigen.
-template <int Dimension, int AnchorCount>
+/// The ranging bootstrap filter in plain Eigen at the size \a Problem.
+template <typename Problem>
 class EigenParticles
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
+    static constexpr int Order = ScenarioType::Order;
     using StateVector = typename ScenarioType::StateVector;
     using StateMatrix = typename ScenarioType::StateMatrix;
     using Ranges = typename ScenarioType::Ranges;
@@ -47,8 +50,8 @@ public:
         : m_anchors{scenario.anchors}
         , m_rangeVariance{scenario.rangeStdDev * scenario.rangeStdDev}
         , m_logNormalizer{-0.5 * AnchorCount * std::log(2 * std::numbers::pi * m_rangeVariance)}
-        , m_timeStep{scenario.timeStep}
-        , m_noiseRoot{noiseRoot(processNoiseOver(scenario.timeStep, scenario.accelDensity))}
+        , m_transition{Ranging::transitionOf<double>(scenario)}
+        , m_noiseRoot{noiseRoot(Ranging::processNoiseOf<double>(scenario))}
         , m_states{initial}
         , m_logWeights{Weights::Constant(initial.cols(), -std::log(double(initial.cols())))}
         , m_scratch{StateSize, initial.cols()}
@@ -71,7 +74,17 @@ public:
                 coefficient = normal(m_rng);
             }
             auto particle = m_states.col(i);
-            particle.template head<Dimension>() += m_timeStep * particle.template tail<Dimension>();
+            // F x a block at a time: each block gains the blocks after it, times their coefficients in F, before
+            // those change.
+            for (int b = 0; b < Order - 1; ++b)
+            {
+                for (int c = b + 1; c < Order; ++c)
+                {
+                    particle.template segment<Dimension>(b * Dimension) +=
+                        m_transition(b * Dimension, c * Dimension)
+                        * particle.template segment<Dimension>(c * Dimension);
+                }
+            }
             particle.noalias() += m_noiseRoot * z;
         }
     }
@@ -173,18 +186,6 @@ private:
 
     static constexpr int StateSize = ScenarioType::StateSize;
     using PositionVector = Eigen::Matrix<double, Dimension, 1>;
-    using PositionMatrix = Eigen::Matrix<double, Dimension, Dimension>;
-
-    /// The process noise Q over the step \a dt, the exact discretization of white-noise
-    /// acceleration of spectral density \a accelDensity.
-    [[nodiscard]] static StateMatrix
-    processNoiseOver(double dt, double accelDensity)
-    {
-        PositionMatrix const identity = PositionMatrix::Identity();
-        auto processNoise = StateMatrix{};
-        processNoise << dt * dt * dt / 3 * identity, dt * dt / 2 * identity, dt * dt / 2 * identity, dt * identity;
-        return accelDensity * processNoise;
-    }
 
     /// A factor L with L L^T = \a a for a positive semidefinite \a a, as the library's
     /// internal::defaultRoot() computes it: the Cholesky factor, or where it fails P^T L D^{1/2}
@@ -244,7 +245,7 @@ private:
     typename ScenarioType::Anchors m_anchors;  ///< one anchor per column
     double m_rangeVariance;                    ///< the variance of each range
     double m_logNormalizer;                    ///< the log of the ranges' density's normalizer
-    double m_timeStep;                         ///< the fixed time between measurements
+    StateMatrix m_transition;                  ///< F over the step
     StateMatrix m_noiseRoot;                   ///< L with L L^T = Q over the step
     States m_states;                           ///< the particles, one per column
     Weights m_logWeights;                      ///< their log weights

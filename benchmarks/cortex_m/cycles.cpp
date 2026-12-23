@@ -1,5 +1,5 @@
-// Cycles per step of the ranging EKF on a Cortex-M board, for claim 6 [embedded-builds]: the cases
-// of 2D with 4 anchors and 3D with 6 in float with the analytic Jacobian, each stepped over the same
+// Cycles per step of the ranging EKF on a Cortex-M board, for claim 6 [embedded-builds]: the three sizes of
+// ../ranging/scenario.h in float with the analytic Jacobian, each stepped over the same
 // simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
 // does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form
 // 4 EmrysFilter and 5 KFCore. EmrysFilter's filters are given the ranges' noise by its variances, as
@@ -41,24 +41,24 @@ namespace
 using Ranging::Jacobian;
 
 #if CYCLES_FILTER == 1
-template <int D, int A>
-using Filter = Ranging::EmrysRanging<D, A, Jacobian::Analytic, float>;
+template <typename P>
+using Filter = Ranging::EmrysRanging<P, Jacobian::Analytic, float>;
 constexpr char const * Name = "EmrysFilter";
 #elif CYCLES_FILTER == 2
-template <int D, int A>
-using Filter = Ranging::EigenRanging<D, A, Jacobian::Analytic, float>;
+template <typename P>
+using Filter = Ranging::EigenRanging<P, Jacobian::Analytic, float>;
 constexpr char const * Name = "hand code";
 #elif CYCLES_FILTER == 3
-template <int D, int A>
-using Filter = Ranging::TinyEkfRanging<D, A, float>;
+template <typename P>
+using Filter = Ranging::TinyEkfRanging<P, float>;
 constexpr char const * Name = "TinyEKF";
 #elif CYCLES_FILTER == 4
-template <int D, int A>
-using Filter = Ranging::EmrysRangingKind<D, A, Ranging::FilterKind::UdEkf, float>;
+template <typename P>
+using Filter = Ranging::EmrysRangingKind<P, Ranging::FilterKind::UdEkf, float>;
 constexpr char const * Name = "EmrysFilter U-D";
 #else
-template <int D, int A>
-using Filter = Ranging::KfCoreRanging<D, A>;
+template <typename P>
+using Filter = Ranging::KfCoreRanging<P>;
 constexpr char const * Name = "KFCore";
 #endif
 
@@ -74,13 +74,12 @@ struct Cycles
     bool near;
 };
 
-/// A simulated run of the case of dimension D with A anchors: the ranges of each step in float, and
-/// the true position after the last.
-template <int D, int A>
+/// A simulated run of the size P: the ranges of each step in float, and the true position after the last.
+template <typename P>
 struct Run
 {
-    std::array<Eigen::Matrix<float, A, 1>, Steps> ranges;
-    Eigen::Matrix<double, D, 1> position;
+    std::array<Eigen::Matrix<float, P::AnchorCount, 1>, Steps> ranges;
+    Eigen::Matrix<double, P::Dimension, 1> position;
 };
 
 /// Writes \a thousandths, a count of thousandths, as a decimal with one place, rounded.
@@ -109,11 +108,11 @@ meanOf(F const & filter)
 }
 
 /// Steps the filter over \a run from \a scenario's prior, and returns the cycles of a step.
-template <int D, int A>
+template <typename P>
 [[nodiscard]] Cycles
-measure(Ranging::Scenario<D, A> const & scenario, Run<D, A> const & run)
+measure(Ranging::ScenarioOf<P> const & scenario, Run<P> const & run)
 {
-    auto filter = Filter<D, A>{scenario};
+    auto filter = Filter<P>{scenario};
     CycleCounter::escape(filter);
     CycleCounter::escape(run);
     std::array<std::uint32_t, Steps> cycles{};
@@ -124,25 +123,25 @@ measure(Ranging::Scenario<D, A> const & scenario, Run<D, A> const & run)
         filter.update(run.ranges[static_cast<std::size_t>(k)]);
         cycles[static_cast<std::size_t>(k)] = CycleCounter::now() - start;
     }
-    Eigen::Matrix<double, D, 1> const position = meanOf(filter).template head<D>().template cast<double>();
+    Eigen::Matrix<double, P::Dimension, 1> const position =
+        meanOf(filter).template head<P::Dimension>().template cast<double>();
     std::ranges::sort(cycles);
     return {cycles.front(), cycles[Steps / 2], cycles.back(), (run.position - position).norm() < 2.0};
 }
 
-/// Times the filter on the case of dimension D with A anchors, writes its row, and returns whether
-/// it ended near the true position.
-template <int D, int A>
+/// Times the filter at the size P, writes its row, and returns whether it ended near the true position.
+template <typename P>
 [[nodiscard]] bool
 timeCase(char const * caseName)
 {
-    auto const scenario = Ranging::makeScenario<D, A>();
-    auto simulator = Ranging::Simulator<D, A>{scenario, 1};
-    auto run = Run<D, A>{};
+    auto const scenario = Ranging::makeScenarioOf<P>();
+    auto simulator = Ranging::SimulatorOf<P>{scenario, 1};
+    auto run = Run<P>{};
     for (auto & ranges : run.ranges)
     {
         ranges = simulator.step().template cast<float>();
     }
-    run.position = simulator.truth().template head<D>();
+    run.position = simulator.truth().template head<P::Dimension>();
 
     Cycles const cycles = measure(scenario, run);
     Semihosting::write("| ");
@@ -171,9 +170,10 @@ program()
     Semihosting::write(Board::description());
     Semihosting::write("\n\n| Case | Implementation | Least cycles | Median | Most | Median us |\n");
     Semihosting::write("|---|---|---:|---:|---:|---:|\n");
-    bool const planar = timeCase<2, 4>("2D, 4 anchors");
-    bool const spatial = timeCase<3, 6>("3D, 6 anchors");
-    bool const passed = planar && spatial;
+    bool const small = timeCase<Ranging::Small>("2D, 2 anchors");
+    bool const middle = timeCase<Ranging::Middle>("3D, 6 anchors");
+    bool const large = timeCase<Ranging::Large>("3D, 24 anchors");
+    bool const passed = small && middle && large;
     Semihosting::write(passed ? "PASS every estimate ended within 2 m\n" : "FAIL an estimate ended 2 m or more away\n");
     return passed ? 0 : 1;
 }

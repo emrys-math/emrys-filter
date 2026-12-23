@@ -24,19 +24,17 @@
 namespace Ranging
 {
 
-/// The ranging EKF in plain Eigen in \a Scalar, linearizing the ranges as \a Kind says and
+/// The ranging EKF in plain Eigen at the size \a Problem in \a Scalar, linearizing the ranges as \a Kind says and
 /// factorizing the innovation covariance as \a F says.
-template <
-    int Dimension,
-    int AnchorCount,
-    Jacobian Kind,
-    typename Scalar = double,
-    Factorization F = Factorization::WrittenOut>
+template <typename Problem, Jacobian Kind, typename Scalar = double, Factorization F = Factorization::WrittenOut>
 class EigenRanging
 {
 public:
 
-    using ScenarioType = Scenario<Dimension, AnchorCount>;
+    static constexpr int Dimension = Problem::Dimension;
+    static constexpr int AnchorCount = Problem::AnchorCount;
+    using ScenarioType = ScenarioOf<Problem>;
+    static constexpr int Order = ScenarioType::Order;
     static constexpr int StateSize = ScenarioType::StateSize;
     using StateVector = Eigen::Matrix<Scalar, StateSize, 1>;
     using StateMatrix = Eigen::Matrix<Scalar, StateSize, StateSize>;
@@ -45,9 +43,8 @@ public:
     explicit EigenRanging(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
         , m_rangeVariances{Ranges::Constant(Scalar(scenario.rangeStdDev * scenario.rangeStdDev))}
-        , m_timeStep{Scalar(scenario.timeStep)}
-        , m_transition{transitionOver(m_timeStep)}
-        , m_processNoise{processNoiseOver(m_timeStep, Scalar(scenario.accelDensity))}
+        , m_transition{transitionOf<Scalar>(scenario)}
+        , m_processNoise{processNoiseOf<Scalar>(scenario)}
         , m_mean{scenario.initialMean.template cast<Scalar>()}
         , m_cov{scenario.initialCov.template cast<Scalar>()}
     {}
@@ -57,7 +54,16 @@ public:
     void
     propagate()
     {
-        m_mean.template head<Dimension>() += m_timeStep * m_mean.template tail<Dimension>();
+        // F x a block at a time, as a user writes a chain of derivatives: each block gains the blocks after it, times
+        // their coefficients in F, before those change.
+        for (int i = 0; i < Order - 1; ++i)
+        {
+            for (int j = i + 1; j < Order; ++j)
+            {
+                m_mean.template segment<Dimension>(i * Dimension) +=
+                    m_transition(i * Dimension, j * Dimension) * m_mean.template segment<Dimension>(j * Dimension);
+            }
+        }
         StateMatrix propagated;
         propagated.noalias() = m_transition * m_cov;
         m_cov.noalias() = propagated * m_transition.transpose();
@@ -85,14 +91,14 @@ public:
     void
     update(Ranges const & z)
     {
-        // The residual z - h(x) and the Jacobian of h in position; h does not depend on velocity.
+        // The residual z - h(x) and the Jacobian of h in position; h depends on position alone.
         // Scratch is left uninitialized wherever it is written whole before it is read, as the
         // library leaves it: Eigen zeroes a matrix initialized by {}.
         Ranges residual;
         Eigen::Matrix<Scalar, AnchorCount, Dimension> h;
         linearize(z, residual, h);
 
-        // Pxy = P H^T, where H is h's Jacobian padded with zero velocity columns.
+        // Pxy = P H^T, where H is h's Jacobian padded with zero columns for the other blocks.
         Eigen::Matrix<Scalar, StateSize, AnchorCount> cross;
         cross.noalias() = product(m_cov.template leftCols<Dimension>(), h.transpose());
         // S = H Pxy + R, with R's variances added to the diagonal alone, as the library adds a
@@ -199,7 +205,7 @@ public:
         m_cov.noalias() -= product(gain, cross.transpose());
     }
 
-    /// The current mean, position then velocity.
+    /// The current mean, position, velocity, then any acceleration.
     [[nodiscard]] StateVector const &
     mean() const
     {
@@ -216,28 +222,7 @@ public:
 private:
 
     using PositionVector = Eigen::Matrix<Scalar, Dimension, 1>;
-    using PositionMatrix = Eigen::Matrix<Scalar, Dimension, Dimension>;
     using RangeMatrix = Eigen::Matrix<Scalar, AnchorCount, AnchorCount>;
-
-    /// The constant-velocity transition F over the step \a dt.
-    [[nodiscard]] static StateMatrix
-    transitionOver(Scalar dt)
-    {
-        StateMatrix transition = StateMatrix::Identity();
-        transition.template topRightCorner<Dimension, Dimension>() = dt * PositionMatrix::Identity();
-        return transition;
-    }
-
-    /// The process noise Q over the step \a dt, the exact discretization of white-noise
-    /// acceleration of spectral density \a accelDensity.
-    [[nodiscard]] static StateMatrix
-    processNoiseOver(Scalar dt, Scalar accelDensity)
-    {
-        PositionMatrix const identity = PositionMatrix::Identity();
-        auto processNoise = StateMatrix{};
-        processNoise << dt * dt * dt / 3 * identity, dt * dt / 2 * identity, dt * dt / 2 * identity, dt * identity;
-        return accelDensity * processNoise;
-    }
 
     /// Writes the residual z - h(x) at the mean to \a residual and h's Jacobian in position to \a
     /// h.
@@ -275,7 +260,6 @@ private:
 
     Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
     Ranges m_rangeVariances;                                  ///< the ranges' noise R, by its variances
-    Scalar m_timeStep;                                        ///< the fixed time between measurements
     StateMatrix m_transition;                                 ///< F over the step
     StateMatrix m_processNoise;                               ///< Q over the step
     StateVector m_mean;                                       ///< the estimate's mean

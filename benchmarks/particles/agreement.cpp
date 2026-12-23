@@ -1,7 +1,7 @@
 // The particle benchmark's preconditions [benchmarks]: before any timing counts, the EmrysFilter and
 // plain-Eigen bootstrap filters of emrys_particles.h and eigen_particles.h, seeded alike, must
-// agree particle by particle and weight by weight to rounding, under both likelihoods, and the
-// EmrysFilter one must be consistent by an NEES test. Covers the planar and spatial cases.
+// agree particle by particle and weight by weight to rounding, under each likelihood, and the
+// EmrysFilter one must be consistent by an NEES test. Covers the three sizes.
 // Roadmap: Verification, Benchmarks; benchmarks.md, claim 3.
 
 #include "cases.h"
@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <type_traits>
 
 namespace
 {
@@ -29,6 +30,12 @@ class ParticlesTest : public ::testing::Test
 
 TYPED_TEST_SUITE(ParticlesTest, Particles::Cases);
 
+template <typename C>
+class ParticlesConsistencyTest : public ::testing::Test
+{};
+
+TYPED_TEST_SUITE(ParticlesConsistencyTest, Particles::ConsistencyCases);
+
 // Both implementations, started from the same particles and seeded alike, hold the same particles
 // with the same log weights at every step. They draw the same normals and the same resampling
 // offset in the same order and compute the same products in nearly the same order, so they
@@ -38,13 +45,12 @@ TYPED_TEST_SUITE(ParticlesTest, Particles::Cases);
 // which is what the timing rows claim.
 TYPED_TEST(ParticlesTest, ImplementationsAgree)
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
-    auto const scenario = Particles::makeScenario<D, A>();
+    using P = typename TypeParam::Problem;
+    auto const scenario = Particles::makeScenarioOf<P>();
     auto const run = Ranging::simulate(scenario, 300, 1);
     auto const initial = Particles::drawInitialParticles(scenario, TypeParam::ParticleCount, 2);
-    auto emrys = EmrysParticles<D, A, TypeParam::Kind>{scenario, initial, 3};
-    auto eigen = EigenParticles<D, A>{scenario, initial, 3};
+    auto emrys = EmrysParticles<P, TypeParam::Kind>{scenario, initial, 3};
+    auto eigen = EigenParticles<P>{scenario, initial, 3};
     for (std::size_t k = 0; k < run.ranges.size(); ++k)
     {
         emrys.propagate();
@@ -77,16 +83,24 @@ TYPED_TEST(ParticlesTest, ImplementationsAgree)
 // Kirubarajan (2001), §5.4). A particle filter is consistent only in the limit of many particles,
 // so the interval is widened by a quarter on each side for the sample-size bias of a thousand;
 // a wrong likelihood or a lost resampling step moves the NEES by a factor, not a quarter. The
-// agreement test carries the result to the plain-Eigen filter.
-TYPED_TEST(ParticlesTest, Consistent)
+// agreement test carries the result to the plain-Eigen filter and to the other likelihoods
+// (ConsistencyCases).
+//
+// MSVC's Debug build doesn't optimize, and there the large size's 50 runs of 16,000 particles take
+// over an hour, so it skips them; GCC's and Clang's builds, at -Og or above, run them, and the
+// agreement test still runs at the large size under MSVC. The test calls checkConsistent() from the
+// branch the skip discards, since MSVC warns (C4702) of the code after an unconditional
+// GTEST_SKIP() as unreachable.
+template <typename C>
+void
+checkConsistent()
 {
-    constexpr int D = TypeParam::Dimension;
-    constexpr int A = TypeParam::AnchorCount;
+    using P = typename C::Problem;
     constexpr int runs = 50;
     constexpr int steps = 100;
     constexpr int checkEvery = 25;
-    auto const scenario = Particles::makeScenario<D, A>();
-    double const dof = runs * 2.0 * D;
+    auto const scenario = Particles::makeScenarioOf<P>();
+    double const dof = runs * double(Ranging::ScenarioOf<P>::StateSize);
     double const lower = 0.75 * Emrys::chiSquaredQuantile<double>(0.0005, dof) / runs;
     double const upper = 1.25 * Emrys::chiSquaredQuantile<double>(0.9995, dof) / runs;
 
@@ -95,8 +109,8 @@ TYPED_TEST(ParticlesTest, Consistent)
     {
         auto const seed = static_cast<unsigned>(r);
         auto const run = Ranging::simulate(scenario, steps, 100 + seed);
-        auto const initial = Particles::drawInitialParticles(scenario, TypeParam::ParticleCount, 200 + seed);
-        auto filter = EmrysParticles<D, A, TypeParam::Kind>{scenario, initial, 300 + seed};
+        auto const initial = Particles::drawInitialParticles(scenario, C::ParticleCount, 200 + seed);
+        auto filter = EmrysParticles<P, C::Kind>{scenario, initial, 300 + seed};
         for (std::size_t k = 0; k < std::size_t(steps); ++k)
         {
             filter.propagate();
@@ -115,6 +129,20 @@ TYPED_TEST(ParticlesTest, Consistent)
     {
         EXPECT_GT(nees[c], lower) << "at step " << (c + 1) * checkEvery;
         EXPECT_LT(nees[c], upper) << "at step " << (c + 1) * checkEvery;
+    }
+}
+
+TYPED_TEST(ParticlesConsistencyTest, Consistent)
+{
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_DEBUG)
+    if constexpr (std::is_same_v<typename TypeParam::Problem, Ranging::Large>)
+    {
+        GTEST_SKIP() << "the large size takes over an hour in MSVC's unoptimized Debug build";
+    }
+    else
+#endif
+    {
+        checkConsistent<TypeParam>();
     }
 }
 
