@@ -365,15 +365,17 @@ particlePropagateDerivativeCarried()
     struct Force : Emrys::Linear<2>
     {};
 
+    // The model writes the whole state, so that the refusal of the uncertain input is the only error.
     auto const pushed = Emrys::processModel(
-        []<typename T>(auto const & inSpace, auto const &, auto const & x) {
-            Emrys::DifferenceVector<Position, T> const rate =
-                Emrys::block<Velocity>(inSpace, x) + Emrys::block<Force>(inSpace, x);
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto rate = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, rate) = Emrys::block<Velocity>(inSpace, x);
+            Emrys::block<Velocity>(outSpace, rate) = Emrys::block<Force>(inSpace, x);
             return rate;
         },
         Emrys::returnsTimeDerivative(),
         Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>, Emrys::path<Force>),
-        Emrys::writes(Emrys::path<Position>)
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
     );
     auto const initial = makeInitial();
     auto filter = Emrys::ParticleFilter{
