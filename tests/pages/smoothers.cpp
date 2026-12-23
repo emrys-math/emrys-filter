@@ -357,16 +357,15 @@ TEST(PagesSmoothers, Particles) {
     EXPECT_LT((last - expected->smoothed.mean()).norm(), 0.3);
 
     // snippet: backward-simulation
-    // The density of the state after a step given the state before it, up
-    // to a constant: here the model's own, a Gaussian about the transition.
-    // The step holds the noise and the transition it is asked for.
-    using enum Emrys::StepCaches;
-    auto const caches = Emrys::stepCaches<Noise | Transition>;
-    auto const step = Emrys::FixedStepModel{motion, State{}, dt, caches};
-    Eigen::LLT<Eigen::Matrix4d> const noise{step.noise()};
+    // The density of the state after a step given the state before it:
+    // the model's own, a Gaussian about its step. A model whose noise is
+    // singular has none, and transitionDensity() returns an error.
+    auto const transition = Emrys::transitionDensity(State{}, motion, dt);
+    if (!transition) {
+        return;
+    }
     auto const logTransition = [&](auto const & from, auto const & to) {
-        Eigen::Vector4d const residual = to - step.transition() * from;
-        return -0.5 * noise.matrixL().solve(residual).squaredNorm();
+        return transition->logDensity(from, to);
     };
     // 200 trajectories, each drawn backward through every recorded step.
     history

@@ -138,6 +138,7 @@ Read the index, then the decisions your change touches.
 | [rb-point-mass](#rb-point-mass) | The Rao-Blackwellized point-mass filter grids one block, and passes probability between cells only where the process model moves the block |
 | [rb-particle-filter](#rb-particle-filter) | The Rao-Blackwellized particle filter propagates each particle with its Gaussian and conditions on the draw |
 | [smoothing](#smoothing) | Smoothing is a backward pass over a record the caller keeps of the forward pass |
+| [transition-density](#transition-density) | A process model's transition density is the Gaussian of its own positive definite noise about its step, and a singular noise is refused |
 | [filters-and-recursions](#filters-and-recursions) | A filter holds a state and runs a recursion, and the mixture filter is generic in its component |
 | [autonomous-multiple-model](#autonomous-multiple-model) | The autonomous multiple model estimator is the IMM on the identity chain, and a floor on the mode probabilities is upkeep |
 | [state-access](#state-access) | Every filter has a mutable `state()` to change its state in place and `setState()` to replace it |
@@ -1665,6 +1666,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** The two-filter IMM smoother (Helmick, Blair, and Hoffman 1995): it needs backward-time dynamics the process models don't have. Smoothing each mixture component against the next step's collapsed moments: it has no source and mixes every component's evidence. A flag the caller passes to the particle history: it can be forgotten without a sign. A growing vector for the history.
 
 **Where.** `Smoothers/`, whose headers state where each smoother departs from its source.
+
+### transition-density
+
+*A process model's transition density is the Gaussian of its own positive definite noise about its step, and a singular noise is refused.*
+
+**Rule.** `transitionDensity(space, model, dt, inputs...)` returns a `TransitionDensity`, whose `logDensity(from, to)` is $\log p(x_{k+1} \mid x_k)$, the %Gaussian of the tangent residual $x_{k+1} \boxminus f(x_k)$ under the model's process noise $Q$ over the step, the density of the state `simulate()` draws; `mean(from)` with `logDensityAbout(mean, to)` evaluates the function once for many next states. $Q$ is factorized once, as a diagonal where the model gives its variances [diagonal-noise], and the factory returns `NumericError::NotPositiveDefinite` where $Q$ is singular and `NumericError::NonFinite` where it holds NaN or infinity [checked-factories]. It takes a model in discrete time, whose noise is the same for every state, and sure inputs: an uncertain input and a model given `returnsTimeDerivative()` are refused at compile time, and noise placed in the other frame than its group's as a filter of particles refuses it.
+
+**Why.** Backward simulation weighs each earlier particle by the density of the state drawn after it. With a singular $Q$, as beside a `Constant` block or where one acceleration drives a position and a velocity, the next state lies on the directions the noise reaches from the state it was drawn from, so every other earlier particle has a density of zero for it and backward simulation keeps each particle's own ancestor, as ancestor tracing does; a forward-backward smoother does not apply to such a model (Lindsten, Bunch, Singh, and Schön 2015, §5.3, citing Lindsten and Schön 2013, §4.6). An uncertain input passes noise through the function, and a continuous-time model's step, which `simulate()` draws by the Euler-Maruyama method, has no density in closed form.
+
+**Rejected.** The degenerate %Gaussian's density on the directions the noise reaches, with the pseudo-determinant, and $-\infty$ off them within a rounding tolerance: it gives backward simulation nothing ancestor tracing doesn't, at the cost of every pair of particles, and its answer turns on the tolerance. The density over $\ell$ steps, $\mathcal{N}(A^{\ell+1} x, C_\ell C_\ell^T)$, nonsingular where $(A, F)$ is controllable, with the states between drawn by a Kalman filter and backward simulator (Lindsten et al. 2015, eq. 30): it holds for linear %Gaussian dynamics alone and changes what the backward pass draws, so it waits on a smoother that needs it (#22).
+
+**Where.** `Models/TransitionDensity.h`; `docs/smoothers.md`.
 
 ### filters-and-recursions
 

@@ -235,6 +235,12 @@ W. Li, M. Zhan, and H. Feng. Sage–Husa algorithm based on adaptive double forg
 \anchor Lin1991
 J. Lin. Divergence measures based on the Shannon entropy. *IEEE Transactions on Information Theory*, 37(1):145–151, 1991. [doi:10.1109/18.61115](https://doi.org/10.1109/18.61115). **Not read.** Described in [Jensen-Shannon divergence](https://en.wikipedia.org/wiki/Jensen%E2%80%93Shannon_divergence#Definition). No free copy found.
 
+\anchor Lindsten2013
+F. Lindsten and T. B. Schön. Backward simulation methods for Monte Carlo statistical inference. *Foundations and Trends in Machine Learning*, 6(1):1–143, 2013. [doi:10.1561/2200000045](https://doi.org/10.1561/2200000045). **Not read.** Cited for §4.6, which \ref Lindsten2015 "Lindsten et al. (2015)", §5.3, cites as showing that a forward-backward smoother does not apply to a model whose process noise is singular. Free: [authors' copy](https://people.isy.liu.se/rt/schon/Publications/LindstenS2013.pdf), whose host did not resolve when it was checked.
+
+\anchor Lindsten2015
+F. Lindsten, P. Bunch, S. S. Singh, and T. B. Schön. Particle ancestor sampling for near-degenerate or intractable state transition models. arXiv:1505.06356, 2015. [doi:10.48550/arXiv.1505.06356](https://doi.org/10.48550/arXiv.1505.06356). The read parts are §1, §2.2, and §5.3: with noise \f$ F v \f$ of rank below the state's dimension, the density of a state from an earlier one is zero unless their residual is in the column space of \f$ F \f$, so a backward kernel keeps the ancestor the state was drawn from (§5.3), and an \f$ \ell \f$-step density, nonsingular where \f$ (A, F) \f$ is controllable, replaces it for linear Gaussian dynamics, eq. (30). Free: [arXiv:1505.06356](https://arxiv.org/abs/1505.06356).
+
 \anchor Liu1998
 J. S. Liu and R. Chen. Sequential Monte Carlo methods for dynamic systems. *Journal of the American Statistical Association*, 93(443):1032–1044, 1998. [doi:10.1080/01621459.1998.10473765](https://doi.org/10.1080/01621459.1998.10473765). **Not read.** Residual resampling is described in \ref Douc2005 "Douc et al. (2005)", §2.2, and resampling on the effective sample size in \ref Arulampalam2002 "Arulampalam et al. (2002)", §V-A. No free copy found.
 

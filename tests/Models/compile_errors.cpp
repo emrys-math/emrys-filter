@@ -2510,6 +2510,50 @@ observesASampledInput()
 }
 #endif
 
+// A transition density is that of a discrete-time model's own noise about its step, so it takes sure
+// inputs alone and refuses a model in continuous time [transition-density].
+
+#if defined(TRANSITION_DENSITY_UNCERTAIN_INPUT)  // static_assert: TransitionDensity.h: an uncertain input passes
+[[maybe_unused]] void
+takesTheDensityOfAnUncertainInput()
+{
+    auto const force = Emrys::GaussianParams<Force>{Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()};
+    static_cast<void>(Emrys::transitionDensity(State{}, pushed(), 1.0, force));
+}
+#endif
+
+#if defined(TRANSITION_DENSITY_CONTINUOUS_TIME)  // static_assert: TransitionDensity.h: a model in continuous time
+[[maybe_unused]] void
+takesTheDensityOfATimeDerivative()
+{
+    auto const drift = Emrys::processModel(
+        []<typename T>(auto const & inSpace, auto const & outSpace, auto const & x) {
+            auto rate = Emrys::zeros<T>(outSpace);
+            Emrys::block<Position>(outSpace, rate) = Emrys::block<Velocity>(inSpace, x);
+            return rate;
+        },
+        Emrys::returnsTimeDerivative(),
+        Emrys::reads(Emrys::path<Position>, Emrys::path<Velocity>),
+        Emrys::writes(Emrys::path<Position>, Emrys::path<Velocity>)
+    );
+    static_cast<void>(Emrys::transitionDensity(State{}, drift, 1.0));
+}
+#endif
+
+// A transition density's resolved model refers to its own space and call, so a density is copied
+// and not assigned.
+
+#if defined(TRANSITION_DENSITY_ASSIGNED)  // deleted: TransitionDensity.h: operator=(TransitionDensity const &)
+[[maybe_unused]] void
+assignsATransitionDensity()
+{
+    auto const model = Emrys::ConstantVelocity<Position, Velocity>{0.1};
+    auto const first = Emrys::transitionDensity(State{}, model, 0.5).value();
+    auto second = Emrys::transitionDensity(State{}, model, 1.0).value();
+    second = first;
+}
+#endif
+
 #if defined(EACH_PARTIAL_WRITES)  // static_assert: Placement.h: onEach<Path>(model) places a model that writes every
 [[maybe_unused]] auto const model = Emrys::onEach<Fleet>(Emrys::RandomWalk<Position>{0.1});
 #endif

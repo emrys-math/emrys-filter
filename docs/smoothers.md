@@ -205,16 +205,15 @@ Backward simulation does not lose its spread. It draws whole trajectories backwa
 
 <!-- snippet: tests/pages/smoothers.cpp backward-simulation -->
 ```cpp
-// The density of the state after a step given the state before it, up
-// to a constant: here the model's own, a Gaussian about the transition.
-// The step holds the noise and the transition it is asked for.
-using enum Emrys::StepCaches;
-auto const caches = Emrys::stepCaches<Noise | Transition>;
-auto const step = Emrys::FixedStepModel{motion, State{}, dt, caches};
-Eigen::LLT<Eigen::Matrix4d> const noise{step.noise()};
+// The density of the state after a step given the state before it:
+// the model's own, a Gaussian about its step. A model whose noise is
+// singular has none, and transitionDensity() returns an error.
+auto const transition = Emrys::transitionDensity(State{}, motion, dt);
+if (!transition) {
+    return;
+}
 auto const logTransition = [&](auto const & from, auto const & to) {
-    Eigen::Vector4d const residual = to - step.transition() * from;
-    return -0.5 * noise.matrixL().solve(residual).squaredNorm();
+    return transition->logDensity(from, to);
 };
 // 200 trajectories, each drawn backward through every recorded step.
 history
@@ -223,6 +222,8 @@ auto const first = history.front().smoothed.moments();
 ```
 
 Each step's smoothed set then holds one particle for each trajectory, with equal weights, and read across the steps a particle is one draw of the whole trajectory. Each trajectory costs the transition density at every particle of every step, twice. It does not read the resamples, so the record may hold resamples of any kind.
+
+`transitionDensity(space, model, dt)` gives a process model's own density, the density of the state that `simulate()` draws, with the noise over the step factorized once (`TransitionDensity.h`). It returns `NumericError::NotPositiveDefinite` for a model whose noise over a step is singular, as beside a `Constant` block, or where one acceleration drives a position and a velocity: the next state then lies on the directions the noise reaches, every earlier state but the one it was drawn from has a density of zero for it, and backward simulation by that density keeps each particle's own ancestor, as ancestor tracing does (Lindsten, Bunch, Singh, and Schön, 2015, §5.3). It takes a model in discrete time, whose noise is the same for every state, and sure inputs alone.
 
 ## A hidden Markov model
 

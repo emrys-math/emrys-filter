@@ -21,7 +21,8 @@
  * [switching-models], [imm], and ByMode.h a part per value of a mode axis [by-mode]; Emission.h measures a discrete
  * state [emissions]; Reduction.h and Consistency.h reduce an update's branches and test them [weighted-branches],
  * [reduction-policies], [composed-features], and Simulation.h draws the true states that Consistency.h's nees() tests a
- * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound];
+ * filter against, and CramerRao.h's posterior Cramér-Rao bound bounds its error along them [cramer-rao-bound], and
+ * TransitionDensity.h evaluates the density of the next state that Simulation.h draws [transition-density];
  * FormSteps.h holds the steps of the square-root and information forms of the %Gaussian and UdSteps.h those of the
  * U-D form [gaussian-forms]; Batched.h marks a function that takes every point at once [batched-functions];
  * Increments.h holds a process model's function that returns the increment of the blocks it writes, and
@@ -105,5 +106,6 @@
 #include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Models/TimeDerivatives.h>
 #include <EmrysFilter/Models/Transform.h>
+#include <EmrysFilter/Models/TransitionDensity.h>
 #include <EmrysFilter/Models/UdSteps.h>
 #include <EmrysFilter/Models/TransformArgs.h>

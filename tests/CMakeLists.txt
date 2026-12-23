@@ -317,6 +317,7 @@ if(EMRYS_FILTER_TEST_SHARD_models_2)
     Models/consistency.cpp
     Models/cramer_rao.cpp
     Models/simulation.cpp
+    Models/transition_density.cpp
     Models/emission.cpp
     Models/carries.cpp
     Models/carries_forms.cpp
