@@ -340,7 +340,7 @@ static_assert(std::same_as<decltype(methods::iterated(methods::cubature())), met
 static_assert(std::same_as<decltype(methods::variationalBayes()), methods::VariationalBayes<>>);
 static_assert(std::same_as<decltype(methods::mEstimator(losses::huber())), methods::MEstimator<>>);
 static_assert(std::same_as<decltype(reductions::gate(0.997)), reductions::Gate<>>);
-static_assert(std::same_as<decltype(resamplers::residual()), resamplers::Residual<resamplers::Multinomial>>);
+static_assert(std::same_as<decltype(resamplers::residual()), resamplers::Residual<resamplers::Stratified>>);
 static_assert(std::same_as<
               decltype(upkeep::resample(std::declval<Generator &>())),
               upkeep::Resample<Generator, resamplers::Systematic, execution::Sequential>>);

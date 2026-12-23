@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], Q9 [residual-remainder], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -327,7 +327,7 @@ All four invert the cumulative weights at $M$ positions in $[0, 1)$ (`internal::
 | `resamplers::Multinomial` | $M$ independent uniforms, sorted | binomial; highest variance | [Gordon et al. (1993)](../reference/bibliography.md#gordon1993) |
 | `resamplers::Stratified` | one uniform in each of $M$ equal strata | lower variance | [Kitagawa (1996)](../reference/bibliography.md#kitagawa1996) |
 | `resamplers::Systematic` | one uniform offset, then evenly spaced | $\lfloor M \hat w_i \rfloor$ or $\lceil M \hat w_i \rceil$; the default | [Carpenter, Clifford, and Fearnhead (1999)](../reference/bibliography.md#carpenter1999) |
-| `resamplers::Residual<R>` | $\lfloor M \hat w_i \rfloor$ copies first, then `R` on the fractional parts | at least $\lfloor M \hat w_i \rfloor$; `R` is multinomial by default | [Liu and Chen (1998)](../reference/bibliography.md#liu1998) |
+| `resamplers::Residual<R>` | $\lfloor M \hat w_i \rfloor$ copies first, then `R` on the fractional parts | at least $\lfloor M \hat w_i \rfloor$; `R` is stratified by default, or multinomial or systematic | [Liu and Chen (1998)](../reference/bibliography.md#liu1998); the stratified remainder [Douc et al. (2005)](../reference/bibliography.md#douc2005), §3.3; the systematic one [Bolić, Djurić, and Hong (2004)](../reference/bibliography.md#bolic2004) |
 
 The code takes each position rule as the header's citation states it. What it adds is shared by all four: `internal::uniform01` clamps a uniform that `std::uniform_real_distribution` rounds to 1 down to the largest value below it, and the inversion never stops past the last positive weight.
 
@@ -338,19 +338,20 @@ On the weights $(0.8, 0.4, 0, 1.6, 0.2, 0)$, six ancestors, offspring counts ove
 resamplers::Multinomial           0 0 0 1 3 3      1.17 0.68 1.48 0.37                         3.70
 resamplers::Stratified            0 0 3 3 3 4      0.24 0.48 0.47 0.24                         1.43
 resamplers::Systematic            0 0 1 3 3 3      0.24 0.17 0.17 0.24                         0.81
-resamplers::Residual<>            0 3 3 3 0 0      0.42 0.48 0.18 0.32                         1.40
+resamplers::Residual<>            0 3 3 3 0 1      0.24 0.48 0.16 0.24                         1.12
+resamplers::Residual<Multinomial> 0 3 3 3 0 0      0.42 0.48 0.18 0.32                         1.40
 resamplers::Residual<Systematic>  0 3 3 3 0 1      0.24 0.17 0.17 0.24                         0.81
 ```
 
-Multinomial's variances are the binomial $M \hat w_i (1 - \hat w_i)$. Systematic's are the least possible for counts restricted to floor or ceiling, and residual with a systematic remainder is the same here. Three smaller observations:
+Multinomial's variances are the binomial $M \hat w_i (1 - \hat w_i)$. Systematic's are the least possible for counts restricted to floor or ceiling, and residual with a systematic remainder is the same here. The default stratified remainder lies between: no higher than the multinomial remainder at any index, as Douc et al. (2005), §3.3, prove it must be, and lower in total. Three smaller observations:
 
 - The residual resampler's ancestors are not sorted: the deterministic copies come first, then the remainder's. The others produce sorted ancestors under `Sequential`; under a parallel policy the multinomial resampler leaves its ancestors in the order of its draws (§11). Nothing in the library depends on order, but a caller resampling in place might.
-- `ParticleSet::resample()` and the `ParticleSet` class comment say repeated resampling at a steady size doesn't allocate, and that now holds of all four: the systematic and stratified resamplers need no storage, and the multinomial and residual ones take `resample()`'s scratch as `ResamplerWithScratch` (§6), where their three-argument forms allocate. `Allocation.EveryResamplerStaysWithinTheResource` checks all five configurations of the table.
+- `ParticleSet::resample()` and the `ParticleSet` class comment say repeated resampling at a steady size doesn't allocate, and that now holds of all four: the systematic and stratified resamplers need no storage, and the multinomial and residual ones take `resample()`'s scratch as `ResamplerWithScratch` (§6), where their three-argument forms allocate. `Allocation.EveryResamplerStaysWithinTheResource` checks all six configurations of the table.
 - The resamplers require `std::floating_point` weights, while `ParticleSet` accepts any `RealScalar`, including autodiff types. A set with an autodiff scalar can't resample, and since `internal::fillStandardNormal()` requires a floating-point scalar too (a `static_assert`), a filter over one can't propagate either.
 
 > **Q8.** *Decided [allocation]: scratch from the set.* ~~Make the resamplers allocation-free, so the claim in `resample()` holds whichever is passed?~~ A resampler that needs storage takes it as `r(weights, ancestors, rng, scratch)`, and `resample()` passes scratch it keeps, so all four resample within the set's resource; [allocation] names `ResamplerWithScratch` as the way a function object passed in is given scratch. The multinomial resampler still sorts its $M$ uniforms, in that scratch; generating them in order by exponential spacings, or the resamplers of #74 that need no sort, would remove the $O(M \log M)$.
 
-> **Q9.** Should the residual resampler's default remainder be systematic rather than multinomial? It gives the lowest variance of the five above, and `resamplers::Residual<>` is what a user who asks for "residual" will get. Multinomial remainder is the textbook definition (Liu and Chen), which is the case for keeping it.
+> **Q9.** *Decided [residual-remainder]: a stratified remainder by default, which Douc et al. (2005), §3.3, prove can only lower the conditional variance against the multinomial one, with the multinomial and systematic remainders as options. Systematic's lowest variance above is one set of weights; their §3.4 gives weights on which systematic sampling does worse than multinomial.* ~~Should the residual resampler's default remainder be systematic rather than multinomial? It gives the lowest variance of the five above, and `resamplers::Residual<>` is what a user who asks for "residual" will get. Multinomial remainder is the textbook definition (Liu and Chen), which is the case for keeping it.~~
 
 ### A missing precondition check
 
@@ -517,7 +518,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 6. ~~A likelihood-only measurement concept for sample-based filters (§4).~~ Decided [likelihood-measurements].
 7. Measurements whose scalar differs from the state's, now that models may (§4).
 8. ~~Allocation-free resamplers, or a narrower claim in `resample()` (§7).~~ Decided [allocation]: they take the set's scratch.
-9. Systematic as the residual resampler's default remainder (§7).
+9. ~~Systematic as the residual resampler's default remainder (§7).~~ Decided [residual-remainder]: stratified by default, multinomial and systematic as options.
 10. `Roughen` with Liu–West shrinkage, preserving the covariance (§8).
 11. ~~A recursion for the particle filter, or [filters-and-recursions] scoped to component filters (§15).~~ Decided [particle-steps]: no recursion.
 12. ~~`update()` on weights that can't be normalized: reject rather than assert and dereference (§4).~~ Decided [update-outcomes]: return the `WeightError`.

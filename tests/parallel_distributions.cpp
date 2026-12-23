@@ -135,7 +135,7 @@ TEST(Parallel, ParticleSetReweightAndRemoveIfMatchSequential)
 
 // Each resampler under a policy draws from the generator as the sequential form does and inverts
 // the same cumulative weights, so the ancestors are Sequential's (resamplers::Multinomial's in the
-// order of its draws, so compared sorted, as is the residual resampler's multinomial remainder).
+// order of its draws, so compared sorted, as is the residual resampler's with a multinomial remainder).
 // Random weights put no position within rounding of a boundary.
 TEST(Parallel, ResamplersMatchSequential)
 {
@@ -172,7 +172,8 @@ TEST(Parallel, ResamplersMatchSequential)
     check(Emrys::resamplers::stratified(), false);
     check(Emrys::resamplers::multinomial(), true);
     check(Emrys::resamplers::residual(Emrys::resamplers::systematic()), false);
-    check(Emrys::resamplers::residual(), true);
+    check(Emrys::resamplers::residual(), false);
+    check(Emrys::resamplers::residual(Emrys::resamplers::multinomial()), true);
     static_assert(Emrys::ResamplerUnder<
                   Emrys::resamplers::Systematic,
                   decltype(std::execution::par) const &,

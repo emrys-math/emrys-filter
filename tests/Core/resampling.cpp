@@ -1,7 +1,8 @@
 // The resamplers of Core/Resampling.h ([upkeep]): Multinomial, Stratified, Systematic, and
 // Residual draw offspring counts in proportion to the weights, never choose a zero-weight particle,
-// and the low-variance ones keep each count within one of its expectation. Each typed test runs
-// over all four, with weights in double and in float, the two scalars a resampler takes.
+// and the low-variance ones keep each count within one of its expectation; the residual resampler's default,
+// stratified remainder varies no more than a multinomial one [residual-remainder]. Each typed test runs over all
+// four, the residual one with each remainder, with weights in double and in float, the two scalars a resampler takes.
 
 #include <EmrysFilter/Core/Resampling.h>
 #include <EmrysFilter/Core/Weights.h>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <random>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 #include "user_policies.h"
@@ -28,6 +30,7 @@ static_assert(Emrys::Resampler<resamplers::Residual<resamplers::Systematic>, flo
 // The resamplers that need storage sized by the counts take it as scratch; the others don't.
 static_assert(Emrys::ResamplerWithScratch<resamplers::Multinomial, double, std::mt19937_64>);
 static_assert(Emrys::ResamplerWithScratch<resamplers::Residual<>, double, std::mt19937_64>);
+static_assert(Emrys::ResamplerWithScratch<resamplers::Residual<resamplers::Multinomial>, double, std::mt19937_64>);
 static_assert(Emrys::ResamplerWithScratch<resamplers::Residual<resamplers::Systematic>, float, std::mt19937>);
 static_assert(!Emrys::ResamplerWithScratch<resamplers::Stratified, double, std::mt19937_64>);
 static_assert(!Emrys::ResamplerWithScratch<resamplers::Systematic, double, std::mt19937_64>);
@@ -80,6 +83,7 @@ using Resamplers = ::testing::Types<
     resamplers::Stratified,
     resamplers::Systematic,
     resamplers::Residual<>,
+    resamplers::Residual<resamplers::Multinomial>,
     resamplers::Residual<resamplers::Systematic>>;
 
 }  // namespace
@@ -213,6 +217,50 @@ TEST(ResidualResampler, CountsAtLeastFloor)
             EXPECT_GE(double(counts[i]), std::floor(double(m) * weights[i] / totalWeight)) << "index " << i;
         }
     }
+}
+
+// The residual resampler's default remainder is stratified [residual-remainder], whose conditional variance
+// can only be lower than the multinomial remainder's (Douc, Cappé, and Moulines 2005, §3.3): over 4,000 seeds, the
+// variance of each index's count is no greater with it, and their sum is lower.
+TEST(ResidualResampler, AStratifiedRemainderVariesNoMoreThanAMultinomialOne)
+{
+    // 13 leaves three draws to the remainder, past its floors of 3, 1, 0, 6, 0, 0: with one draw
+    // left, as 17 leaves, a stratified draw is a multinomial one.
+    constexpr std::size_t m = 13;
+    constexpr std::uint64_t seeds = 4000;
+    auto const variances = [&](auto const & resampler) {
+        auto sum = std::vector<double>(weights.size(), 0.0);
+        auto squares = std::vector<double>(weights.size(), 0.0);
+        for (std::uint64_t seed = 0; seed < seeds; ++seed)
+        {
+            auto const counts = countOffspring(resampler, m, seed);
+            for (std::size_t i = 0; i < weights.size(); ++i)
+            {
+                sum[i] += double(counts[i]);
+                squares[i] += double(counts[i]) * double(counts[i]);
+            }
+        }
+        auto result = std::vector<double>(weights.size());
+        for (std::size_t i = 0; i < weights.size(); ++i)
+        {
+            double const mean = sum[i] / double(seeds);
+            result[i] = squares[i] / double(seeds) - mean * mean;
+        }
+        return result;
+    };
+    static_assert(std::is_same_v<decltype(resamplers::residual()), resamplers::Residual<resamplers::Stratified>>);
+    auto const stratified = variances(resamplers::residual());
+    auto const multinomial = variances(resamplers::residual(resamplers::multinomial()));
+    double stratifiedTotal = 0.0;
+    double multinomialTotal = 0.0;
+    for (std::size_t i = 0; i < weights.size(); ++i)
+    {
+        // A tenth of a count squared covers the sampling error of 4,000 seeds.
+        EXPECT_LE(stratified[i], multinomial[i] + 0.1) << "index " << i;
+        stratifiedTotal += stratified[i];
+        multinomialTotal += multinomial[i];
+    }
+    EXPECT_LT(stratifiedTotal, multinomialTotal);
 }
 
 // A single draw by its weights takes the last index of positive weight when the draw falls past

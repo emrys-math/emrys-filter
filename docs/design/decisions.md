@@ -62,6 +62,7 @@ Read the index, then the decisions your change touches.
 | [particle-steps](#particle-steps) | A particle filter's step that uses the measurement is `step(dt, measurement, rng, inputs...)`, the measurement's method chooses the proposal, and `metropolisMove()` reads a record of the step |
 | [kld-resampling](#kld-resampling) | An adaptive particle count is KLD-resampling, an upkeep action that draws one particle at a time and stops at Fox's bound for the bins its draws occupy |
 | [resampler-shape](#resampler-shape) | A resampler is built as a model is: parents by ancestors or offspring counts, then a function per child that writes what its named arguments declare |
+| [residual-remainder](#residual-remainder) | The residual resampler draws its remainder by stratified sampling unless told otherwise |
 | [rao-blackwellized-core](#rao-blackwellized-core) | Rao-Blackwellized states share one core, and upkeep keeps a state's type |
 | [density-names](#density-names) | Continuous distributions evaluate `logDensity()` and `density()`; discrete ones a `probability()` |
 | [divergences](#divergences) | Divergences are free functions over factorized views, and only Wasserstein takes a ground metric |
@@ -731,6 +732,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** An edit of the set, as a mixture's [mixture-entries]: run in order, through a stack of free slots, it could not run under a policy, and it is needed only for a child with two parents, which no published resampler has. Three functions, for the value, the weight, and the kernel: they share their work. Stages over every child, each operation on all of them before the next: each reads the set once more. The regression of the rest on the sampled block within each cluster for a moved child's Gaussian (Murangira, Musso, and Dahia 2016, Appendix D): it needs mean-shift clustering of the set, and without it the regression is wrong in the multimodal case a particle filter is used for. `GridGaussianParams::subdivide()`: a grid's points are sampled instead, by a static block whose resampler splits them. Adding it back would break nothing (new members under `requires` and new upkeep names) unless the library meanwhile promises something that relies on cells never being split: that a grid's flat cell indices never change, in the documentation or in a smoother keyed by flat index; that a grid's cell count is fixed by its type or bounded when it is built, where a regular grid's axis sizes are run-time values today because subdividing multiplied them; or a point-mass smoother (#79) whose record can't tell that the grid changed between records, which comparing each record's spacing and cell count with the previous one's would tell with no new member.
 
 **Where.** `Core/Resampling.h`, `Distributions/ParticleSet.h`, `Distributions/ParticleGaussian.h`, `Filters/RbParticleFilter.h`, `tests/Distributions/particle_resampling.cpp`, `tests/Filters/rb_static_block.cpp`, `examples/lattice_refinement.cpp`.
+
+### residual-remainder
+
+*The residual resampler draws its remainder by stratified sampling unless told otherwise.*
+
+**Rule.** `resamplers::Residual<Inner>` gives each index $\lfloor M w_i \rfloor$ copies and draws the rest from the fractional parts with `Inner`, whose default is `Stratified`. `Multinomial`, the remainder of Liu and Chen's (1998) definition, and `Systematic`, residual systematic resampling (Bolić, Djurić, and Hong 2004), are the other two; `resamplers::residual(inner)` names each.
+
+**Why.** A user who asks for residual resampling wants its lower variance, and the published result covers a stratified remainder: Douc, Cappé, and Moulines (2005), §3.3, show that stratified sampling of the indices drawn at random can only lower the conditional variance against the multinomial remainder. Systematic sampling has no such guarantee; their §3.4 gives weights on which it does worse than multinomial.
+
+**Rejected.** A systematic default: the variance measured in particle-filter.md §7 is lowest on one set of weights, but no source read proves it in general. Keeping the multinomial default: it is the textbook definition, but the remainder that the same paper proves better costs nothing more, and the textbook one is one argument away.
+
+**Where.** `Core/Resampling.h`, `tests/Core/resampling.cpp`; particle-filter.md Q9.
 
 ### rao-blackwellized-core
 

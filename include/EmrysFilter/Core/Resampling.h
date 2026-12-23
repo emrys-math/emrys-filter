@@ -711,9 +711,13 @@ systematic()
  * Residual resampling (\ref Liu1998 "Liu and Chen (1998)"), as given in
  * \ref Douc2005 "Douc, Cappé, and Moulines (2005)", §2.2, equations (4) and (5): the integer parts are
  * deterministic, and only the \f$ M - \sum_i \lfloor M w_i / \sum w \rfloor \f$ remaining
- * ancestors are random.
+ * ancestors are random. \a Inner draws them (decisions.md [residual-remainder]):
+ * - Stratified, the default: by Douc et al., §3.3, stratified sampling of the remainder can only lower
+ *   the conditional variance against the multinomial remainder.
+ * - Multinomial: the remainder of Liu and Chen's definition, which Douc et al. give.
+ * - Systematic: residual systematic resampling, after \ref Bolic2004 "Bolić, Djurić, and Hong (2004)".
  */
-template <typename Inner = Multinomial>
+template <typename Inner = Stratified>
 struct Residual
 {
     Inner fractional{};  ///< the resampler for the remainder, applied to the fractional parts
@@ -857,10 +861,10 @@ struct Residual
 };
 
 /** \ingroup Resamplers
- * \returns the residual resampler, a Residual drawing the remainder with \a inner (Multinomial by
- * default)
+ * \returns the residual resampler, a Residual drawing the remainder with \a inner: Stratified by
+ * default, or multinomial() or systematic()
  */
-template <typename Inner = Multinomial>
+template <typename Inner = Stratified>
 [[nodiscard]] constexpr Residual<Inner>
 residual(Inner inner = {})
 {

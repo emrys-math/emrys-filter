@@ -70,6 +70,9 @@ G. J. Bierman. *Factorization Methods for Discrete Sequential Estimation*. Acade
 \anchor Blom1988
 H. A. P. Blom and Y. Bar-Shalom. The interacting multiple model algorithm for systems with Markovian switching coefficients. *IEEE Transactions on Automatic Control*, 33(8):780–783, 1988. [doi:10.1109/9.1299](https://doi.org/10.1109/9.1299). **Not read.** Described in \ref Hashimzade2024 "Hashimzade et al. (2024)", §2.2.3. No free copy found.
 
+\anchor Bolic2004
+M. Bolić, P. M. Djurić, and S. Hong. Resampling algorithms for particle filters: a computational complexity perspective. *EURASIP Journal on Advances in Signal Processing*, 2004(15):403686, 2004. [doi:10.1155/S1110865704405149](https://doi.org/10.1155/S1110865704405149). **Not read.** Cited for residual systematic resampling, the residual resampler with a systematic remainder, `resamplers::Residual<resamplers::Systematic>`; the attribution follows the literature's usual citation and has not been checked against the paper. Free: [SpringerOpen](https://asp-eurasipjournals.springeropen.com/articles/10.1155/S1110865704405149), open access.
+
 \anchor Brossard2020
 M. Brossard, A. Barrau, and S. Bonnabel. A code for unscented Kalman filtering on manifolds (UKF-M). In *IEEE International Conference on Robotics and Automation (ICRA)*, pages 5701–5708, 2020. [doi:10.1109/ICRA40945.2020.9197489](https://doi.org/10.1109/ICRA40945.2020.9197489). The unscented filter on a Lie group with its uncertainty on the left or on the right of the mean. Free: [arXiv](https://arxiv.org/abs/2002.00878).
 

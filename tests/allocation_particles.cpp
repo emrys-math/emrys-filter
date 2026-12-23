@@ -670,6 +670,7 @@ TEST(Allocation, EveryResamplerStaysWithinTheResource)
     expectResamplingAllocatesNothing(resamplers::stratified());
     expectResamplingAllocatesNothing(resamplers::systematic());
     expectResamplingAllocatesNothing(resamplers::residual());
+    expectResamplingAllocatesNothing(resamplers::residual(resamplers::multinomial()));
     expectResamplingAllocatesNothing(resamplers::residual(resamplers::systematic()));
     // A resampler built from its parts [resampler-shape]: by ancestors with a child function that moves each child,
     // by offspring counts, which the set lays out in its own scratch, and the regularized resampler's draws.
