@@ -90,9 +90,10 @@ namespace internal
 {
 
 /** Writes what a filter's result shows only through accessors, its log-likelihood, through
- * \c logLikelihood() (decisions.md [update-outcomes]), and a mixture filter's posterior indices,
- * through \c posteriorIndices(): each result names this struct its friend, and the filter that
- * fills the result writes through it.
+ * \c logLikelihood() (decisions.md [update-outcomes]), a mixture filter's posterior indices,
+ * through \c posteriorIndices(), and a particle filter's per-particle log-likelihoods, through
+ * \c logLikelihoods(): each result names this struct its friend, and the filter that fills the
+ * result writes through it.
  */
 struct UpdateAccess
 {
@@ -102,6 +103,17 @@ struct UpdateAccess
     logLikelihood(Update & update)
     {
         return update.m_logLikelihood;
+    }
+
+    /** Makes \a update view \a count per-particle log-likelihoods at \a data, scratch that the
+     * filter keeps.
+     */
+    template <typename Update, typename Scalar>
+    static void
+    viewLogLikelihoods(Update & update, Scalar const * data, Eigen::Index count)
+    {
+        update.m_logLikelihoodData = data;
+        update.m_count = count;
     }
 
     /** \returns the end of each prior component's posterior indices that \a update holds, to write */

@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], Q9 [residual-remainder], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], Q5 [allocation], Q9 [residual-remainder], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -236,7 +236,7 @@ auto const boundedFix = measurementModel(
 
 The result carries less than the Rao-Blackwellized particle filter's, which also has the per-particle `logLikelihoods`, a per-particle `nis`, and `innovationSize`. A NIS has no meaning for a bare particle, but the per-particle log-likelihoods are computed anyway, into the filter's scratch, and not returned.
 
-> **Q5.** Return the per-particle log-likelihoods in `ParticleFilterUpdate`, as the RBPF does? They are already in the filter's scratch, so a view of them costs nothing, valid until the next update, as the RBPF's are (rao-blackwellized-filters.md §14 asks whether such views should be owned instead). They are what a likelihood-based consistency check would read and what a caller needs to see which particles an observation favored. The alternative is that callers who want them call `logLikelihoods()` themselves, evaluating the measurement twice.
+> **Q5.** *Decided [allocation]: `ParticleFilterUpdate::logLikelihoods()` is a view of the filter's scratch, valid until the filter's next call that is not const, so it costs nothing and holds no memory a caller who never reads it must keep. The scratch keeps the log-likelihoods, and the weights are computed from them rather than over them: at the particles for `update()`, and at the moved particles for `step()` and `auxiliaryStep()`, before the proposal's correction. The rule of [allocation] changed with it: a result views what the filter's scratch already holds, and no filter adds scratch for a view.* ~~Return the per-particle log-likelihoods in `ParticleFilterUpdate`, as the RBPF does? They are already in the filter's scratch, so a view of them costs nothing, valid until the next update, as the RBPF's are (rao-blackwellized-filters.md §14 asks whether such views should be owned instead). They are what a likelihood-based consistency check would read and what a caller needs to see which particles an observation favored. The alternative is that callers who want them call `logLikelihoods()` themselves, evaluating the measurement twice.~~
 
 Without a NIS, a particle filter has no consistency check that runs on real data, and checking.md now tells the caller to build one: evaluate the measurement function at each particle before the update, take the weighted mean and covariance of the values, add the noise covariance, and give the innovation's squared Mahalanobis length to `NisMonitor::add(nis, dimension)`. A user's agent building a TDOA geolocator did exactly that, which evaluates the measurement function twice per particle, once there and once in `update()`.
 
@@ -514,7 +514,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 2. ~~Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling named argument (§3).~~ Decided [sampled-inputs]: a sampled input, drawn per particle.
 3. ~~Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).~~ Decided [generator-arguments]: after the required arguments, before the optional ones.
 4. A gate for the particle filter, on the evidence (§4).
-5. Return the per-particle log-likelihoods from `update()` (§4).
+5. ~~Return the per-particle log-likelihoods from `update()` (§4).~~ Decided [allocation]: a view of the filter's scratch.
 6. ~~A likelihood-only measurement concept for sample-based filters (§4).~~ Decided [likelihood-measurements].
 7. Measurements whose scalar differs from the state's, now that models may (§4).
 8. ~~Allocation-free resamplers, or a narrower claim in `resample()` (§7).~~ Decided [allocation]: they take the set's scratch.

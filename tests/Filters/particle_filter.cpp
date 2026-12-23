@@ -567,6 +567,9 @@ TEST(ParticleFilter, UpdateMultipliesEachWeightByItsLikelihood)
     EXPECT_NEAR(result->logLikelihood(), evidence, 1e-12);
     EXPECT_LT((filter.state().logWeights() - (joint - evidence)).abs().maxCoeff(), 1e-12);
     EXPECT_EQ(filter.state().states(), particles.states());
+    // The result views each particle's log-likelihood in the filter's scratch, as computed.
+    ASSERT_EQ(result->logLikelihoods().size(), 50);
+    EXPECT_LT((result->logLikelihoods() - likelihoods).abs().maxCoeff(), 1e-12);
     // The update records the log total weight it normalized to, without summing the weights again.
     EXPECT_EQ(filter.state().logTotalWeight().value(), 0.0);
 }

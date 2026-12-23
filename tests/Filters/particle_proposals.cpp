@@ -183,6 +183,37 @@ TEST(ParticleProposals, AStepWithoutAMethodIsPropagateThenUpdate)
     EXPECT_EQ(fused.state().states(), separate.state().states());
     EXPECT_EQ(stepped->logLikelihood(), updated->logLikelihood());
     EXPECT_TRUE((fused.state().logWeights() == separate.state().logWeights()).all());
+    EXPECT_TRUE((stepped->logLikelihoods() == updated->logLikelihoods()).all());
+}
+
+// A guided step's and an auxiliary step's results view the measurement's log-likelihood at each
+// particle's state after the step, in the order of the filter's particles: the measurement's own
+// logLikelihoods() there, to rounding, since the step computes them in the space it carries its
+// inputs in. The proposal's correction is in the weights alone.
+TEST(ParticleProposals, AStepsLogLikelihoodsAreAtTheMovedParticles)
+{
+    auto seed = std::mt19937_64{4};
+    auto const particles = drawParticles(300, seed);
+    auto const fix = observe(Emrys::methods::linearized(), fixModel(0.25), fixAt(1));
+    auto guided = ParticleFilter{makeModel(), particles};
+    auto rng = std::mt19937_64{11};
+    auto const stepped = guided.step(1.0, fix, rng);
+    ASSERT_TRUE(stepped.has_value());
+    ASSERT_TRUE(stepped->accepted);
+    Eigen::ArrayXd const atMoved = Emrys::logLikelihoods<State>(fix, guided.state().states());
+    ASSERT_EQ(stepped->logLikelihoods().size(), particles.size());
+    EXPECT_LT((stepped->logLikelihoods() - atMoved).abs().maxCoeff(), 1e-12);
+    // The optimal proposal weights by the state moved from, so the weights less the likelihoods vary.
+    Eigen::ArrayXd const correction = guided.state().logWeights() - stepped->logLikelihoods();
+    EXPECT_GT((correction - correction.mean()).abs().maxCoeff(), 1e-3);
+
+    auto resampling = std::mt19937_64{12};
+    auto auxiliary = ParticleFilter{makeModel(), particles, upkeep::resample(resampling)};
+    auto const auxiliaryStepped = auxiliary.auxiliaryStep(1.0, fix, rng);
+    ASSERT_TRUE(auxiliaryStepped.has_value());
+    ASSERT_TRUE(auxiliaryStepped->accepted);
+    Eigen::ArrayXd const atAuxiliary = Emrys::logLikelihoods<State>(fix, auxiliary.state().states());
+    EXPECT_LT((auxiliaryStepped->logLikelihoods() - atAuxiliary).abs().maxCoeff(), 1e-12);
 }
 
 // With a measurement affine in the state and Gaussian noise, the Linearized proposal is the

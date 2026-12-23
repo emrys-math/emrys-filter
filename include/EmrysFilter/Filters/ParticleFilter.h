@@ -40,16 +40,22 @@ namespace Emrys
 
 /** \ingroup Filters
  * \brief What a particle filter's update did: the observation's log-likelihood under the
- * particles, and whether it was accepted.
+ * particles and at each particle, and whether it was accepted.
  *
  * When \c accepted is false, the observation had zero likelihood at every particle, its
  * log-likelihood is \f$ -\infty \f$, and the weights were left as they were (decisions.md
  * [update-outcomes]).
+ *
+ * logLikelihoods() is a view of the filter's scratch, where the update computed them, so it costs
+ * nothing and holds no memory of its own: it is valid until the next call of a member of the
+ * filter that is not const, and while the filter lives (decisions.md [allocation]).
  */
 template <typename Scalar = double>
 class ParticleFilterUpdate
 {
 public:
+
+    using ArrayType = Eigen::Map<Eigen::Array<Scalar, Eigen::Dynamic, 1> const>;  ///< a per-particle array
 
     /** \returns \f$ \log \sum_i \hat w_i \, p(z \mid x_i) \f$, with the prior weights normalized */
     [[nodiscard]] Scalar
@@ -58,13 +64,26 @@ public:
         return m_logLikelihood;
     }
 
+    /** \returns \f$ \log p(z \mid x_i) \f$ at each particle, in the order of the filter's
+     * particles: at its state for update(), and at the state it was moved to for step() and
+     * auxiliaryStep(), before the proposal's correction of the weight. A view of the filter's
+     * scratch, valid until the next call of a member of the filter that is not const.
+     */
+    [[nodiscard]] ArrayType
+    logLikelihoods() const
+    {
+        return ArrayType{m_logLikelihoodData, m_count};
+    }
+
     bool accepted = false;  ///< whether any particle could explain the observation
 
 private:
 
     friend struct internal::UpdateAccess;
 
-    Scalar m_logLikelihood = 0;  ///< the observation's log-likelihood
+    Scalar m_logLikelihood = 0;                    ///< the observation's log-likelihood
+    Scalar const * m_logLikelihoodData = nullptr;  ///< each particle's, in the filter's scratch
+    Eigen::Index m_count = 0;                      ///< the number of particles
 };
 
 namespace internal
@@ -596,9 +615,11 @@ public:
             return std::unexpected{logTotal.error()};
         }
         m_logLikelihoods.resize(std::size_t(m_state.size()));
-        auto logWeights = Eigen::Map<typename StateType::WeightArrayType>{m_logLikelihoods.data(), m_state.size()};
-        internal::fillLogLikelihoods(policy, measurement, m_state.space(), m_state.states(), logWeights, m_batch);
-        logWeights += m_state.logWeights() - *logTotal;
+        auto logLikelihoods = Eigen::Map<typename StateType::WeightArrayType>{m_logLikelihoods.data(), m_state.size()};
+        internal::fillLogLikelihoods(policy, measurement, m_state.space(), m_state.states(), logLikelihoods, m_batch);
+        // An expression over the scratch, which keeps the log-likelihoods the result views; each
+        // weight is written from its own coefficient alone.
+        auto const logWeights = logLikelihoods + (m_state.logWeights() - *logTotal);
         // A NaN log-likelihood at any particle makes the evidence NaN.
         Scalar_ const logLikelihood = logSumExp(std::forward<P>(policy), logWeights);
         if (!(logLikelihood < Eigen::NumTraits<Scalar_>::infinity()))
@@ -607,6 +628,7 @@ public:
         }
         auto result = ParticleFilterUpdate<Scalar_>{};
         internal::UpdateAccess::logLikelihood(result) = logLikelihood;
+        internal::UpdateAccess::viewLogLikelihoods(result, m_logLikelihoods.data(), m_state.size());
         result.accepted = logLikelihood > -Eigen::NumTraits<Scalar_>::infinity();
         if (result.accepted)
         {
@@ -1421,17 +1443,19 @@ private:
         {
             return std::unexpected{NumericError::NotPositiveDefinite};
         }
+        auto logLikelihoods = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
         internal::fillLogLikelihoods(
             policy,
             measurement,
             carrying,
             Eigen::Map<States const>{m_proposals.data(), carryingRows, count},
-            increments,
+            logLikelihoods,
             m_batch
         );
-        increments += ratios;
-        auto logWeights = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
-        logWeights = increments + m_state.logWeights() - *total;
+        increments = logLikelihoods + ratios;
+        // An expression over the scratch, which keeps the log-likelihoods the result views; each
+        // weight is written from its own coefficient alone.
+        auto const logWeights = increments + m_state.logWeights() - *total;
         // A NaN log-likelihood at any particle makes the evidence NaN.
         Scalar_ const logLikelihood = logSumExp(policy, logWeights);
         if (!(logLikelihood < infinity))
@@ -1440,6 +1464,7 @@ private:
         }
         auto result = ParticleFilterUpdate<Scalar_>{};
         internal::UpdateAccess::logLikelihood(result) = logLikelihood;
+        internal::UpdateAccess::viewLogLikelihoods(result, m_logLikelihoods.data(), count);
         result.accepted = logLikelihood > -infinity;
         if (result.accepted)
         {
@@ -1619,15 +1644,16 @@ private:
         {
             return std::unexpected{NumericError::NotPositiveDefinite};
         }
+        auto logLikelihoods = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
         internal::fillLogLikelihoods(
             policy,
             measurement,
             space,
             Eigen::Map<States const>{m_proposals.data(), rows, count},
-            increments,
+            logLikelihoods,
             m_batch
         );
-        increments += ratios;
+        increments = logLikelihoods + ratios;
         if constexpr (!Guided)
         {
             if (divided)
@@ -1642,7 +1668,9 @@ private:
                 );
             }
         }
-        auto logWeights = Eigen::Map<Weights>{m_logLikelihoods.data(), count};
+        // The weights go in the ratios' scratch, which increments now hold, so that the scratch of the
+        // log-likelihoods keeps them for the result to view.
+        auto logWeights = Eigen::Map<Weights>{m_ratios.data(), count};
         logWeights = increments + m_state.logWeights() - *total;
         if (divided)
         {
@@ -1656,6 +1684,7 @@ private:
         }
         auto result = ParticleFilterUpdate<Scalar_>{};
         internal::UpdateAccess::logLikelihood(result) = logFirstStage + logSecondStage;
+        internal::UpdateAccess::viewLogLikelihoods(result, m_logLikelihoods.data(), count);
         result.accepted = logSecondStage > -infinity;
         if (result.accepted)
         {
