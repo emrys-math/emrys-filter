@@ -26,12 +26,14 @@ Two implementations are timed only after tests show that they compute the same e
 
 A range covers every case of its row. The rows against a library on the desktop are with Clang on Linux, in `double` over the six sizes of the problem but for KFCore, which runs in `float` alone. The Cortex-M rows are cycles per step in `float`, on two boards at two sizes. The rows against Eigen and hand code are with Clang on Linux, over the cases that the table under [Against hand-written Eigen](#against-hand-written-eigen) covers. A row marked \* compares filters that do not compute the same estimate ([The marked pairs](#the-marked-pairs)).
 
-- **Other libraries.** EmrysFilter's EKF takes less time than mherb/kalman's, TinyEKF's, and OpenCV's at every size of the ranging problem, and its U-D EKF less than KFCore's. In `float`, the default of TinyEKF and OpenCV, EmrysFilter's ratios are lower still, and those libraries' estimates stray from the `double` estimate. On the attitude UKF and the right-invariant EKF on SE(3), EmrysFilter takes about as long as sfwa/ukf and kalmanif, whose UKF does less work.
+- **Other libraries.** On the ranging problem EmrysFilter's EKF takes 0.15 to 0.90 of mherb/kalman's time, 0.34 to 0.86 of TinyEKF's, and 2 to 5% of OpenCV's, and its U-D EKF 0.53 to 0.85 of KFCore's. In `float`, the default of TinyEKF and OpenCV, EmrysFilter's ratios are lower, and those libraries' estimates stray from the `double` estimate. On the attitude UKF and the right-invariant EKF on SE(3), EmrysFilter takes about as long as sfwa/ukf and kalmanif, whose UKF does less work.
 - **Hand-written Eigen.** The library's EKF takes less time than the EKF a careful user of Eigen writes, with `Eigen::LLT`, on the ranging problem, and 1.19 to 1.38 times as much on the attitude problem and on SE(3). Against the fastest hand code we know how to write, the ratio is the library's overhead.
 - **Microcontrollers.** The optimization level decides. At `-O3` EmrysFilter's step takes fewer cycles than TinyEKF's but at 2D with 4 anchors on the Cortex-M4F, and at `-Os` 1.4 to 1.8 times as many. EmrysFilter's code is 1.8 times the hand code's and 5.5 to 6.0 times TinyEKF's.
 - **Compile time.** A benchmark's program compiles in 1.6 to 2.2 times the time of the same program written by hand.
 
 ## Against other libraries
+
+The libraries compared are popular, established, and well engineered, and their users find them fast enough for their work. The comparison shows whether EmrysFilter's steps take time in the same range as theirs. A library with fewer filters to serve can be tuned further for them than EmrysFilter can, so a ratio here is of the commit of each library that `benchmarks/CMakeLists.txt` fetches, and changes as the library does.
 
 The ranging problem run by the Kalman filters of other libraries, each written as its users write it, with the analytic Jacobian, the only one they have. A receiver moving at nearly constant velocity measures its range to fixed anchors; a column such as "2D, 4" is a case in the plane with 4 anchors.
 
@@ -89,9 +91,9 @@ KFCore's U-D filter is built as C and runs in `float` alone, so its pair is Emry
 
 The attitude UKF is EmrysFilter's `KalmanFilter` with `Unscented` over a `UnitQuaternion` in the Gibbs vector's chart, with sfwa/ukf's parameters, propagated by a gyroscope and updated by two reference vectors. The invariant pair is the right-invariant EKF over a pose in $SE(3)$, propagated by a twist and updated by four landmarks. In both, EmrysFilter's step runs fewer instructions and takes about as long.
 
-- **Against TinyEKF** EmrysFilter's EKF is faster at every size: 0.34 to 0.86 of TinyEKF's time in `double`, 0.29 to 0.66 in `float`.
-- **Against mherb/kalman** EmrysFilter's EKF, square-root EKF, and square-root UKF are faster at every size, and its UKF at every size but 2D with 4 anchors in `float`, where the two are level (1.04).
-- **Against KFCore** EmrysFilter's U-D EKF is faster at every size, 0.53 to 0.85 of KFCore's time.
+- **Against TinyEKF** EmrysFilter's EKF takes 0.34 to 0.86 of TinyEKF's time in `double`, 0.29 to 0.66 in `float`.
+- **Against mherb/kalman** EmrysFilter's EKF takes 0.13 to 0.90 of mherb/kalman's time, its square-root EKF 0.20 to 0.40, its UKF 0.27 to 1.04, and its square-root UKF 0.36 to 0.68, over the sizes and both scalars.
+- **Against KFCore** EmrysFilter's U-D EKF takes 0.53 to 0.85 of KFCore's time.
 - **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 5% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables, and of the summary.
 
 ## Against hand-written Eigen

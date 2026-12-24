@@ -144,7 +144,7 @@ The first measurement, on 2026-11-01, on an Intel Core of family 6, model 183 (R
 - `Core.h` alone costs 0.3 s more than `Spaces.h`, which includes part of it, on every compiler but GCC: some header of `Core/`, or a standard header only it includes, is to be found by tracing each alone.
 - MSVC generates code on several threads, so its CPU time is 2 to 3 times its wall time, and its CPU ratios (up to 2.9) exceed its wall ratios. The table gives wall time, which is what a user waits through, and `compile_cost.json` holds both.
 
-**9. The other libraries.** At most one for each claim and kind of user (the rule above; the user's decisions, 2026-11-28):
+**9. The other libraries.** At most one for each claim and kind of user (the rule above; the user's decisions, 2026-11-28). Each is popular, established, and well engineered, and fast enough for its users, so the pair asks whether EmrysFilter's step takes time in the same range, not whether it wins: a library with fewer filters to serve can be tuned further for them, and the results are stated as ratios against the commit fetched, never as a promise to stay ahead (the user's decision, 2026-12-24). When a pair finds an easy speedup in the other library, it may be offered upstream, as an issue labeled `upstream`.
 
 | Claim | The user who doubts it | Library | Status |
 |---|---|---|---|
