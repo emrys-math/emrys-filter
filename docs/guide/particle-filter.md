@@ -143,11 +143,18 @@ auto const drivenModel = processModel(
 
 // std::mt19937_64 rng{42}
 auto const accel = GaussianParams<SpecificForce>{Eigen::Vector2d{0.3, -0.1}, diag(0.2, 0.1)};
-uncertain.propagate(1.0, rng, accel);                       // sd [0.225, 0.157, 0.451, 0.315]
-// sd [0.224, 0.158, 0.447, 0.316]
-propagate(methods::linearized(), exact, drivenModel, 1.0, accel).covarianceLower();
+// Two particle filters over drivenModel, each with its 40,000 particles at the known state
+uncertain.propagate(1.0, rng, accel);
+// sd [0.225, 0.157, 0.451, 0.315]
 known.propagate(1.0, rng, sure<SpecificForce>(Eigen::Vector2d{0.3, -0.1}));
 // sd [0, 0, 0, 0], mean [1.150, 0.450, 1.300, 0.400]
+```
+
+The particle filter's `propagate()` takes no method: it evaluates the model at each particle and linearizes nothing. The uncertain input's spread can be checked against the Kalman propagation, the free function `Emrys::propagate()`, which carries a Gaussian and so does take a method. The model is affine in the state and the input, so linearizing it is exact. Here `exact` is the Gaussian at the known state with zero covariance:
+
+```cpp
+auto const reference = Emrys::propagate(methods::linearized(), exact, drivenModel, 1.0, accel);
+// sd, from reference.covarianceLower(): [0.224, 0.158, 0.447, 0.316]
 ```
 
 The test suite checks the uncertain input to five standard errors in every mean and covariance entry with 40,000 particles, with process noise of the model's own added (`PropagateMatchesTheKalmanPropagationInDistribution`). A known input reached the propagation through an internal `fill()` whose signature had fallen behind the uncertain input's, which no test caught and which failed to compile from 2026-10-31 until the model rewrite gathered the sure value into the input instead (Q15). `tests/Filters/particle_filter.cpp` still has no case with a sure input; the example above is the check of it here.
