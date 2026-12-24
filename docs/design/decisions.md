@@ -288,7 +288,7 @@ Read the index, then the decisions your change touches.
 
 **Why.** Eigen's factorization and solves were most of a small step: for a 4×4 matrix and four right-hand sides they take 78 ns where this takes 36, each call waiting on the one before as a filter's steps do. That wait decides the form. With square roots a column waits on a root and a division, and the same code took 54 ns; without them it waits on one division, and the pivots, and so what fails, are the same. And an `Eigen::LLT` cannot be filled from a factor made elsewhere, so the factorization needs a type, which keeps what its readers take.
 
-**Rejected.** The upper triangle as the one whose values count: Eigen stores a matrix by columns, and a column's update uses its lower part. Copying the lower triangle into zeros first, so that nothing above the diagonal is loaded: 36 ns in place of 13 for a 4×4 alone, for the same bits. Waiting on Eigen: users have Eigen 5.0 as released; the report upstream (#125) waits on GCC, MSVC, and ARM.
+**Rejected.** The upper triangle as the one whose values count: Eigen stores a matrix by columns, and a column's update uses its lower part. Copying the lower triangle into zeros first, so that nothing above the diagonal is loaded: 36 ns in place of 13 for a 4×4 alone, for the same bits. Waiting on Eigen: users have Eigen 5.0 as released; the gap, and the sizes, compilers, and processors where it shows, are reported to Eigen (#125).
 
 **Evidence.** `tests/Core/cholesky*.cpp`; the timings in [benchmarks.md](benchmarks.md), claim 9.
 
